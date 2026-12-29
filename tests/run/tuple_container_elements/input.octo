@@ -1,0 +1,126 @@
+enum Wrap:
+    Empty
+    Pair((Int, List[Str]))
+    WithOpt((Option[Str], Result[Str, Str]))
+
+struct Holder:
+    id: Int
+    t: ((List[Int], Option[Str]), (Int, Str))
+    v: (Vector[Int, 4], Bool)
+
+def mk_wrap(k: Int) -> Wrap:
+    if k == 0:
+        return Wrap.Pair((1, ["a" + "b", "c" + "d"]))
+    if k == 1:
+        return Wrap.WithOpt((Some("x" + "y"), Err("e" + "f")))
+    return Wrap.Empty
+
+def show_wrap(w: Wrap) -> Int:
+    match w:
+        case Wrap.Empty:
+            return 0
+        case Wrap.Pair(p):
+            return p.0 + len(p.1.clone())
+        case Wrap.WithOpt(q):
+            oq = q.0.clone()
+            match oq:
+                case Some(s):
+                    return len(s)
+                case None:
+                    return -1
+
+def sum_tuple(t: (List[Int], Option[Str], Result[Int, Bool])) -> Int:
+    n = len(t.0)
+    o = t.1.clone()
+    match o:
+        case Some(s):
+            n += len(s)
+        case None:
+            n += 0
+    r = t.2
+    match r:
+        case Ok(v):
+            n += v
+        case Err(b):
+            if b:
+                n += 100
+    return n
+
+def make_tuple(n: Int) -> (List[Int], Option[Str], Result[Int, Bool]):
+    return ([n, n + 1], Some("q" + "r"), Ok(n * 2))
+
+def list_test():
+    ws: List[Wrap] = [mk_wrap(0), mk_wrap(1), mk_wrap(2)]
+    wl = ws.clone()
+    for i in 0..len(wl):
+        print(show_wrap(wl[i].clone()))
+    p0 = mk_wrap(0)
+    p1 = mk_wrap(1)
+    p2 = mk_wrap(2)
+    print(show_wrap(p0))
+    print(show_wrap(p1))
+    print(show_wrap(p2))
+
+def main():
+    for k in 0..4:
+        w = mk_wrap(k)
+        wc = w.clone()
+        print(show_wrap(wc.clone()))
+        match wc:
+            case Wrap.Empty:
+                print(0)
+            case Wrap.Pair(p):
+                print(p.0)
+                print(len(p.1))
+            case Wrap.WithOpt(q):
+                print(1)
+
+    t: (List[Int], Option[Str], Result[Int, Bool]) = ([1, 2, 3], Some("a" + "b"), Ok(9))
+    t2 = t.clone()
+    print(sum_tuple(t2))
+    (xs, os, rr) = t.clone()
+    print(len(xs))
+    match os:
+        case Some(s):
+            print(len(s))
+        case None:
+            print(0)
+    match rr:
+        case Ok(v):
+            print(v)
+        case Err(b):
+            print(0)
+
+    v: Vector[Int, 4] = [4, 5, 6, 7]
+    h = Holder(3, (([8, 9], Some("m" + "n")), (10, "p" + "q")), (v, True))
+    print(h.id)
+    print(len(h.t.0.0))
+    ho = h.t.0.1.clone()
+    match ho:
+        case Some(s):
+            print(len(s))
+        case None:
+            print(0)
+    print(len(h.t.1.1))
+    print(h.v.0.lane(2))
+    if h.v.1:
+        print(7)
+    hc = h.clone()
+    hc.t = (([10], None), (11, "z" + "w"))
+    print(len(hc.t.0.0))
+    print(len(h.t.0.0))
+    h.t.0.0 = [4, 4, 4, 4]
+    print(h.t.0.0[3])
+    h.t.0.1 = Some("new" + "!")
+    match h.t.0.1.clone():
+        case Some(s):
+            print(len(s))
+        case None:
+            print(0)
+
+    for i in 0..3:
+        u = make_tuple(i)
+        uc = u.clone()
+        print(sum_tuple(uc))
+    list_test()
+

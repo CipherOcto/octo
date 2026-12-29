@@ -3,7 +3,11 @@
 
 use std::process::ExitCode;
 
-use octo_dev::{audit, check_counts, derive_facts, find_root, outline_file, refresh, write_counts};
+use octo_dev::{
+    audit, check_counts, derive_facts, differential_file, differential_fuzz, find_root,
+    legality_evidence_file, legality_file, outline_file, plans_file, refresh, write_counts,
+    x86_64_file,
+};
 
 const HELP: &str = "\
 octo-dev — repository development helpers for octo
@@ -13,6 +17,12 @@ Usage:
   octo-dev counts [--check|--write]  Print derived counts; verify or rewrite the marked block in docs/handover.md
   octo-dev audit                 Check decision references, canonical document roles/forward-design sections, diagnostic codes, fixture layout, and counts
   octo-dev outline <file>        Print a deterministic source outline (declarations and signatures)
+  octo-dev legality <file>       Print deterministic V1 legality findings for a source file
+  octo-dev legality-evidence <file>  Print V1 legality findings with proof-lite evidence
+  octo-dev plans <file>          Print deterministic V2 plan recipes (default native profile)
+  octo-dev x86-64 <file>         Print deterministic S3a owned x86-64 assembly for a scalar subset
+  octo-dev differential <file>   Compare interpreter, LLVM, and owned x86-64 execution
+  octo-dev differential-fuzz <seed> <cases>  Run deterministic seeded three-way differential cases
   octo-dev -h, --help            Show this help
 
 Commands read the compiler library directly and write only inside this repository.
@@ -32,6 +42,12 @@ fn main() -> ExitCode {
         "refresh" => cmd_refresh(&args[1..]),
         "counts" => cmd_counts(&args[1..]),
         "outline" => cmd_outline(&args[1..]),
+        "legality" => cmd_legality(&args[1..]),
+        "legality-evidence" => cmd_legality_evidence(&args[1..]),
+        "plans" => cmd_plans(&args[1..]),
+        "x86-64" => cmd_x86_64(&args[1..]),
+        "differential" => cmd_differential(&args[1..]),
+        "differential-fuzz" => cmd_differential_fuzz(&args[1..]),
         "audit" => {
             if args.len() > 1 {
                 eprintln!("error: `audit` takes no arguments");
@@ -79,6 +95,161 @@ fn cmd_outline(args: &[String]) -> ExitCode {
         Ok(outline) => {
             print!("{outline}");
             ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn cmd_legality(args: &[String]) -> ExitCode {
+    if args.len() != 1 || args[0].starts_with('-') {
+        eprintln!("error: `legality` expects exactly one source file");
+        return ExitCode::from(2);
+    }
+    let root = match find_root() {
+        Ok(root) => root,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::from(1);
+        }
+    };
+    match legality_file(&root, &args[0]) {
+        Ok(report) => {
+            print!("{report}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn cmd_legality_evidence(args: &[String]) -> ExitCode {
+    if args.len() != 1 || args[0].starts_with('-') {
+        eprintln!("error: `legality-evidence` expects exactly one source file");
+        return ExitCode::from(2);
+    }
+    let root = match find_root() {
+        Ok(root) => root,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::from(1);
+        }
+    };
+    match legality_evidence_file(&root, &args[0]) {
+        Ok(report) => {
+            print!("{report}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn cmd_plans(args: &[String]) -> ExitCode {
+    if args.len() != 1 || args[0].starts_with('-') {
+        eprintln!("error: `plans` expects exactly one source file");
+        return ExitCode::from(2);
+    }
+    let root = match find_root() {
+        Ok(root) => root,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::from(1);
+        }
+    };
+    match plans_file(&root, &args[0]) {
+        Ok(report) => {
+            print!("{report}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn cmd_x86_64(args: &[String]) -> ExitCode {
+    if args.len() != 1 || args[0].starts_with('-') {
+        eprintln!("error: `x86-64` expects exactly one source file");
+        return ExitCode::from(2);
+    }
+    let root = match find_root() {
+        Ok(root) => root,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::from(1);
+        }
+    };
+    match x86_64_file(&root, &args[0]) {
+        Ok(report) => {
+            print!("{report}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn cmd_differential(args: &[String]) -> ExitCode {
+    if args.len() != 1 || args[0].starts_with('-') {
+        eprintln!("error: `differential` expects exactly one source file");
+        return ExitCode::from(2);
+    }
+    let root = match find_root() {
+        Ok(root) => root,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::from(1);
+        }
+    };
+    match differential_file(&root, &args[0]) {
+        Ok(report) => {
+            print!("{report}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn cmd_differential_fuzz(args: &[String]) -> ExitCode {
+    if args.len() != 2 || args[0].starts_with('-') || args[1].starts_with('-') {
+        eprintln!("error: `differential-fuzz` expects a seed and a case count");
+        return ExitCode::from(2);
+    }
+    let seed = match args[0].parse::<u64>() {
+        Ok(seed) => seed,
+        Err(_) => {
+            eprintln!("error: invalid seed `{}`", args[0]);
+            return ExitCode::from(2);
+        }
+    };
+    let cases = match args[1].parse::<u32>() {
+        Ok(cases) if cases > 0 => cases,
+        _ => {
+            eprintln!("error: invalid case count `{}`", args[1]);
+            return ExitCode::from(2);
+        }
+    };
+    match differential_fuzz(seed, cases) {
+        Ok(result) => {
+            print!("{}", result.report);
+            if result.failures == 0 {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(1)
+            }
         }
         Err(error) => {
             eprintln!("error: {error}");

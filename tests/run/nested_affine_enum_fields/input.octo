@@ -1,0 +1,106 @@
+enum Box:
+    Full(Str)
+    Empty
+
+def show(v: Option[Option[Str]]) -> Int:
+    match v:
+        case Some(inner):
+            match inner:
+                case Some(s):
+                    return len(s)
+                case None:
+                    return 0
+        case None:
+            return -1
+
+def make(kind: Int) -> Option[Option[Str]]:
+    if kind == 0:
+        return Some(Some("a" + "b"))
+    if kind == 1:
+        return Some(None)
+    return None
+
+def make5(a: Int, b: Int, c: Int, d: Int, e: Int) -> Option[Option[Str]]:
+    if a + b + c + d + e == 15:
+        return Some(Some("sum" + "!"))
+    return None
+
+def mkbox(kind: Int) -> Option[Box]:
+    if kind == 0:
+        return Some(Box.Full("xy" + "z"))
+    if kind == 1:
+        return Some(Box.Empty)
+    return None
+
+def sumbox(v: Option[Box]) -> Int:
+    match v:
+        case Some(b):
+            match b:
+                case Box.Full(s):
+                    return len(s)
+                case Box.Empty:
+                    return 0
+        case None:
+            return -1
+
+def main():
+    a: Option[Option[Str]] = Some(Some("a" + "b"))
+    b: Option[Option[Str]] = Some(None)
+    c: Option[Option[Str]] = None
+    print(show(a.clone()))
+    print(show(b.clone()))
+    print(show(c.clone()))
+    ca = a.clone()
+    print(show(ca))
+    print(show(a))
+    for i in 0..2:
+        v: Option[Option[Str]] = Some(Some("x" + "yz"))
+        print(show(v))
+    xs: List[Option[Option[Str]]] = [Some(Some("hello" + "!")), None]
+    ys = xs.clone()
+    print(len(ys))
+    print(show(ys[0].clone()))
+    print(show(xs[1].clone()))
+    o: Option[Box] = Some(Box.Full("ab" + "c"))
+    print(sumbox(o.clone()))
+    oc = o.clone()
+    print(sumbox(oc))
+    print(sumbox(o))
+    r: Result[Option[Str], Option[Str]] = Ok(Some("q" + "rs"))
+    match r.clone():
+        case Ok(x):
+            match x:
+                case Some(s):
+                    print(len(s))
+                case None:
+                    print(0)
+        case Err(y):
+            match y:
+                case Some(s):
+                    print(len(s))
+                case None:
+                    print(0)
+    rs: List[Option[Box]] = [Some(Box.Full("hi" + "!")), Some(Box.Empty), None]
+    rc = rs.clone()
+    for i in 0..len(rc):
+        print(sumbox(rc[i].clone()))
+    print(len(rs))
+    e: Result[Option[Str], Option[Str]] = Err(Some("zzz" + "!"))
+    match e:
+        case Ok(x):
+            print(0)
+        case Err(y):
+            match y:
+                case Some(s):
+                    print(len(s))
+                case None:
+                    print(-1)
+    print(show(make(0)))
+    print(show(make(2)))
+    print(show(make5(1, 2, 3, 4, 5)))
+    print(show(make5(1, 2, 3, 4, 6)))
+    print(sumbox(mkbox(0)))
+    print(sumbox(mkbox(1)))
+    for i in 0..3:
+        v = make(i)
+        print(show(v))

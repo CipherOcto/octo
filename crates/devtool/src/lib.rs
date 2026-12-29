@@ -6,6 +6,7 @@
 //! std + `octo-compiler`; no third-party dependencies are added.
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -294,6 +295,384 @@ pub fn outline_file(root: &Path, target: &str) -> Result<String, String> {
     let tokens = lexer::lex(&source).map_err(|diagnostic| diagnostic.render(target))?;
     let program = parser::parse(&tokens).map_err(|diagnostic| diagnostic.render(target))?;
     Ok(render_outline(target, &program))
+}
+
+fn compile_file_to_mir(root: &Path, target: &str) -> Result<octo_compiler::mir::Program, String> {
+    let candidate = Path::new(target);
+    let path = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else {
+        root.join(candidate)
+    };
+    let source = fs::read_to_string(&path).map_err(|e| format!("cannot read `{target}`: {e}"))?;
+    compile_to_mir(&source, target).map_err(|error| error.render())
+}
+
+/// Render deterministic V1 legality findings for `target` (D267). One finding
+/// per line in the same canonical order/format as the analysis API; no
+/// transformation or CLI diagnostic surface is added.
+pub fn legality_file(root: &Path, target: &str) -> Result<String, String> {
+    let program = compile_file_to_mir(root, target)?;
+    let findings = octo_compiler::legality::analyze(&program);
+    let mut out = String::new();
+    for finding in findings {
+        out.push_str(&finding.render());
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+/// Render deterministic V1 legality findings with attached proof-lite clause
+/// evidence for `target` (D270). Uses the same front end, borrow check, and
+/// lowering as `compile_to_mir`, then runs proof-lite on the typed HIR and
+/// prints each finding followed by indented evidence lines.
+pub fn legality_evidence_file(root: &Path, target: &str) -> Result<String, String> {
+    let candidate = Path::new(target);
+    let path = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else {
+        root.join(candidate)
+    };
+    let source = fs::read_to_string(&path).map_err(|e| format!("cannot read `{target}`: {e}"))?;
+    let hir = octo_compiler::compile_to_hir(&source, target).map_err(|error| error.render())?;
+    if let Err(diagnostics) = octo_compiler::borrow::check(&hir) {
+        let error = octo_compiler::CompileError {
+            sources: hir.sources.clone(),
+            diagnostics,
+        };
+        return Err(error.render());
+    }
+    let program = octo_compiler::lower::lower(&hir);
+    let report = octo_compiler::prove::prove(&hir);
+    let findings = octo_compiler::legality::analyze_with_proof(&program, &report);
+    let mut out = String::new();
+    for finding in findings {
+        out.push_str(&finding.render_with_evidence());
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+/// Render deterministic V2 plan recipes for `target` (D267) using the default
+/// native target profile. Plans never select an alternative; legal loop-only
+/// programs produce empty output.
+pub fn plans_file(root: &Path, target: &str) -> Result<String, String> {
+    let program = compile_file_to_mir(root, target)?;
+    let plans =
+        octo_compiler::plan::build_plans(&program, octo_compiler::target::TargetProfile::native());
+    let rendered = octo_compiler::plan::render(&plans);
+    if rendered.is_empty() {
+        Ok(rendered)
+    } else {
+        Ok(format!("{rendered}\n"))
+    }
+}
+
+/// Render deterministic S3a owned x86-64 textual assembly for `target`
+/// (D277) for the supported scalar MIR subset. Unsupported constructs return
+/// one rendered diagnostic per line; no assembly or fallback is produced.
+pub fn x86_64_file(root: &Path, target: &str) -> Result<String, String> {
+    let program = compile_file_to_mir(root, target)?;
+    match octo_compiler::x86_64::lower(&program) {
+        Ok(assembly) => Ok(assembly),
+        Err(errors) => Err(errors
+            .iter()
+            .map(|error| error.render())
+            .collect::<Vec<_>>()
+            .join("\n")),
+    }
+}
+
+/// Run the three-way differential comparison for `target` (D276/D277):
+/// interpreter (`interp::run`), the canonical LLVM path via the embedded
+/// runtime, and the owned S3a x86-64 assembly slice. Reports deterministic
+/// output/trap diagnostics; unsupported owned constructs are listed
+/// explicitly and never silently fall back to LLVM.
+pub fn differential_file(root: &Path, target: &str) -> Result<String, String> {
+    let program = compile_file_to_mir(root, target)?;
+    run_differential(&program, target).map(|(report, _)| report)
+}
+
+/// Deterministic seeded differential fuzzing over the supported owned subset
+/// (D308). Each generated program is compiled through the canonical front end
+/// and compared across interpreter, LLVM, and owned x86-64 execution.
+pub struct DifferentialFuzz {
+    pub report: String,
+    pub failures: usize,
+}
+
+pub fn differential_fuzz(seed: u64, cases: u32) -> Result<DifferentialFuzz, String> {
+    let mut rng = FuzzRng::new(seed);
+    let mut report = String::new();
+    let _ = writeln!(report, "fuzz seed={seed} cases={cases}");
+    let mut matched = 0u32;
+    let mut failures = 0usize;
+    for index in 0..cases {
+        let source = generate_fuzz_program(&mut rng);
+        let target = format!("fuzz_{seed}_{index}.octo");
+        let (case_report, ok) = compile_to_mir(&source, &target)
+            .map_err(|error| format!("fuzz case {index} compile error: {}", error.render()))
+            .and_then(|program| run_differential(&program, &target))?;
+        if ok {
+            matched += 1;
+            let _ = writeln!(report, "case {index}: ok");
+        } else {
+            failures += 1;
+            let _ = writeln!(report, "case {index}: mismatch");
+            for line in case_report.lines() {
+                let _ = writeln!(report, "  {line}");
+            }
+        }
+    }
+    let _ = writeln!(report, "summary: matched={matched} failed={failures}");
+    Ok(DifferentialFuzz { report, failures })
+}
+
+fn run_differential(
+    program: &octo_compiler::mir::Program,
+    target: &str,
+) -> Result<(String, bool), String> {
+    let interpreter = octo_compiler::interp::run(program);
+    let llvm_ir = octo_compiler::emit_ll(program);
+    let owned = octo_compiler::x86_64::lower(program);
+
+    let counter = TEMP_DIFF_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "octo-dev-differential-{}-{counter}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&dir).map_err(|e| format!("cannot create `{}`: {e}", dir.display()))?;
+    let result = (|| -> Result<(String, bool), String> {
+        let llvm_exe = dir.join("llvm-native");
+        octo_compiler::driver::compile_ll_to_exe(&llvm_ir, &llvm_exe)?;
+        let llvm_run = run_native(&llvm_exe)?;
+
+        let mut out = String::new();
+        let _ = writeln!(out, "source: {target}");
+        match &interpreter {
+            octo_compiler::interp::RunResult::Ok { stdout } => {
+                let _ = writeln!(
+                    out,
+                    "interpreter: ok stdout={}",
+                    quote_outline_string(stdout)
+                );
+            }
+            octo_compiler::interp::RunResult::Trap { stdout, trap } => {
+                let _ = writeln!(
+                    out,
+                    "interpreter: trap stdout={} message={}",
+                    quote_outline_string(stdout),
+                    quote_outline_string(&trap.message(target))
+                );
+            }
+        }
+        let llvm_ok = matches_native(&interpreter, &llvm_run, target);
+        write_native_line(&mut out, "llvm", &interpreter, &llvm_run, target);
+
+        let owned_ok = match &owned {
+            Ok(assembly) => {
+                let owned_exe = dir.join("owned-native");
+                octo_compiler::driver::compile_asm_to_exe(assembly, &owned_exe)?;
+                let owned_run = run_native(&owned_exe)?;
+                write_native_line(&mut out, "owned-x86-64", &interpreter, &owned_run, target);
+                matches_native(&interpreter, &owned_run, target)
+            }
+            Err(errors) => {
+                let _ = writeln!(out, "owned-x86-64: unsupported ({})", errors.len());
+                for error in errors {
+                    let _ = writeln!(out, "  {}", error.render());
+                }
+                false
+            }
+        };
+        let _ = writeln!(out, "match: llvm-interpreter={llvm_ok} owned={owned_ok}");
+        Ok((out, llvm_ok && owned_ok))
+    })();
+    let _ = fs::remove_dir_all(&dir);
+    result
+}
+
+struct FuzzRng {
+    state: u64,
+}
+
+impl FuzzRng {
+    fn new(seed: u64) -> Self {
+        Self {
+            state: seed ^ 0x9e37_79b9_7f4a_7c15,
+        }
+    }
+
+    fn next(&mut self) -> u64 {
+        self.state = self.state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    fn below(&mut self, bound: u64) -> u64 {
+        self.next() % bound
+    }
+}
+
+fn fuzz_int_expr(rng: &mut FuzzRng, vars: &[&str], depth: u32) -> String {
+    if depth == 0 {
+        if rng.below(2) == 0 || vars.is_empty() {
+            return (rng.below(9) + 1).to_string();
+        }
+        return vars[rng.below(vars.len() as u64) as usize].to_string();
+    }
+    match rng.below(8) {
+        0 => format!(
+            "({} + {})",
+            fuzz_int_expr(rng, vars, depth - 1),
+            fuzz_int_expr(rng, vars, depth - 1)
+        ),
+        1 => format!(
+            "({} - {})",
+            fuzz_int_expr(rng, vars, depth - 1),
+            fuzz_int_expr(rng, vars, depth - 1)
+        ),
+        2 => format!(
+            "({} * {})",
+            fuzz_int_expr(rng, vars, depth - 1),
+            fuzz_int_expr(rng, vars, depth - 1)
+        ),
+        3 => format!(
+            "({} / {})",
+            fuzz_int_expr(rng, vars, depth - 1),
+            rng.below(9) + 1
+        ),
+        4 => format!(
+            "({} % {})",
+            fuzz_int_expr(rng, vars, depth - 1),
+            rng.below(9) + 1
+        ),
+        5 => format!("-{}", fuzz_int_expr(rng, vars, depth - 1)),
+        _ => fuzz_int_expr(rng, vars, 0),
+    }
+}
+
+fn fuzz_bool_expr(rng: &mut FuzzRng, vars: &[&str], depth: u32) -> String {
+    if depth == 0 || rng.below(3) == 0 {
+        let op = ["==", "!=", "<", "<=", ">", ">="][rng.below(6) as usize];
+        return format!(
+            "({} {} {})",
+            fuzz_int_expr(rng, vars, 1),
+            op,
+            fuzz_int_expr(rng, vars, 1)
+        );
+    }
+    match rng.below(4) {
+        0 => format!("not {}", fuzz_bool_expr(rng, vars, depth - 1)),
+        1 => format!(
+            "({} and {})",
+            fuzz_bool_expr(rng, vars, depth - 1),
+            fuzz_bool_expr(rng, vars, depth - 1)
+        ),
+        2 => format!(
+            "({} or {})",
+            fuzz_bool_expr(rng, vars, depth - 1),
+            fuzz_bool_expr(rng, vars, depth - 1)
+        ),
+        _ => {
+            let op = ["==", "!=", "<", "<=", ">", ">="][rng.below(6) as usize];
+            format!(
+                "({} {} {})",
+                fuzz_int_expr(rng, vars, 1),
+                op,
+                fuzz_int_expr(rng, vars, 1)
+            )
+        }
+    }
+}
+
+fn generate_fuzz_program(rng: &mut FuzzRng) -> String {
+    let x = rng.below(9) + 1;
+    let y = rng.below(9) + 1;
+    let lane = rng.below(4);
+    let c0 = rng.below(9) + 1;
+    let c1 = rng.below(9) + 1;
+    let c2 = rng.below(9) + 1;
+    let c3 = rng.below(9) + 1;
+    let calc_expr = fuzz_int_expr(rng, &["a", "b"], 2);
+    let main_expr = fuzz_int_expr(rng, &["x", "y"], 3);
+    let branch_expr = fuzz_int_expr(rng, &["x", "y"], 2);
+    let cond = fuzz_bool_expr(rng, &["x", "y"], 2);
+    let field_bool = fuzz_bool_expr(rng, &["x", "y"], 1);
+    format!(
+        "def calc(a: Int, b: Int) -> Int:\n    return {calc_expr}\n\nstruct Pair:\n    left: Int\n    right: Bool\n\ndef main():\n    x: Int = {x}\n    y: Int = {y}\n    v: Vector[Int, 4] = [x, y, {c0}, {c1}]\n    w: Vector[Int, 4] = Vector.splat({c2})\n    s: Vector[Int, 4] = v + w\n    z: Vector[Int, 4] = s\n    z += [{c0}, {c1}, {c2}, {c3}]\n    if {cond}:\n        print({branch_expr})\n    else:\n        print(calc(x, y))\n    print(calc(x, y))\n    print({main_expr})\n    print(v.lane({lane}))\n    print(s.reduce_add())\n    print(z.reduce_add())\n    t: (Int, Bool) = (x + y, {field_bool})\n    print(t.0)\n    print(t.1)\n    p = Pair(calc(x, y), {field_bool})\n    print(p.left)\n    print(p.right)\n    xs: List[Int] = [x, y, {c3}]\n    print(xs[2])\n"
+    )
+}
+
+static TEMP_DIFF_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+struct NativeRun {
+    stdout: String,
+    stderr: String,
+    exit: i32,
+    success: bool,
+}
+
+fn run_native(path: &Path) -> Result<NativeRun, String> {
+    let output = std::process::Command::new(path)
+        .output()
+        .map_err(|e| format!("cannot run `{}`: {e}", path.display()))?;
+    Ok(NativeRun {
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        exit: output.status.code().unwrap_or(-1),
+        success: output.status.success(),
+    })
+}
+
+fn matches_native(
+    interpreter: &octo_compiler::interp::RunResult,
+    native: &NativeRun,
+    target: &str,
+) -> bool {
+    match interpreter {
+        octo_compiler::interp::RunResult::Ok { stdout } => {
+            native.success && native.stdout == *stdout
+        }
+        octo_compiler::interp::RunResult::Trap { stdout, trap } => {
+            !native.success
+                && native.stdout == *stdout
+                && native.stderr.trim_end() == trap.message(target)
+        }
+    }
+}
+
+fn write_native_line(
+    out: &mut String,
+    label: &str,
+    interpreter: &octo_compiler::interp::RunResult,
+    native: &NativeRun,
+    target: &str,
+) {
+    let matched = matches_native(interpreter, native, target);
+    match interpreter {
+        octo_compiler::interp::RunResult::Ok { .. } => {
+            let _ = writeln!(
+                out,
+                "{label}: {} exit={} stdout={}",
+                if native.success { "ok" } else { "mismatch" },
+                native.exit,
+                quote_outline_string(&native.stdout)
+            );
+        }
+        octo_compiler::interp::RunResult::Trap { .. } => {
+            let _ = writeln!(
+                out,
+                "{label}: {} exit={} stdout={} stderr={} matched={matched}",
+                if matched { "trap" } else { "mismatch" },
+                native.exit,
+                quote_outline_string(&native.stdout),
+                quote_outline_string(native.stderr.trim_end())
+            );
+        }
+    }
 }
 
 fn quote_outline_string(value: &str) -> String {

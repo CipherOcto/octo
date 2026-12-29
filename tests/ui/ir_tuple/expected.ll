@@ -225,140 +225,132 @@ drop_done13:
   call void @octo_print_int(i64 %t36)
   %t37 = load %T.T_2_Int__Str, ptr %l0
   %t38 = extractvalue %T.T_2_Int__Str %t37, 1
-  %t39 = load i1, ptr %d7
-  br i1 %t39, label %drop14, label %drop_done15
-drop14:
+  store %T.Str %t38, ptr %l7
   store i1 false, ptr %d7
-  %t40 = load %T.Str, ptr %l7
-  call void @octo_drop_Str(%T.Str %t40)
+  %t39 = load %T.Str, ptr %l7
+  %t40 = extractvalue %T.Str %t39, 0
+  %t41 = extractvalue %T.Str %t39, 1
+  call void @octo_print(ptr %t40, i64 %t41)
+  %t42 = getelementptr %T.T_2_Int__Str, ptr %l0, i32 0, i32 0
+  store i64 2, ptr %t42
+  %t43 = insertvalue %T.T_2_Int__Bool undef, i64 1, 0
+  %t44 = insertvalue %T.T_2_Int__Bool %t43, i1 true, 1
+  store %T.T_2_Int__Bool %t44, ptr %l8
+  %t45 = load %T.T_2_Int__Bool, ptr %l8
+  store %T.T_2_Int__Bool %t45, ptr %l1
+  %t46 = load %T.T_2_Int__Bool, ptr %l1
+  store %T.T_2_Int__Bool %t46, ptr %l2
+  %t47 = load %T.T_2_Int__Bool, ptr %l2
+  %t48 = extractvalue %T.T_2_Int__Bool %t47, 1
+  store i1 %t48, ptr %l9
+  %t49 = load i1, ptr %l9
+  %t50 = zext i1 %t49 to i8
+  call void @octo_print_bool(i8 %t50)
+  %t51 = insertvalue %T.T_2_Int__Bool undef, i64 3, 0
+  %t52 = insertvalue %T.T_2_Int__Bool %t51, i1 false, 1
+  store %T.T_2_Int__Bool %t52, ptr %l10
+  %t53 = load %T.Str, ptr @.str.val.2
+  %t54 = load %T.Str, ptr @.str.val.1
+  %t55 = extractvalue %T.Str %t53, 0
+  %t56 = extractvalue %T.Str %t53, 1
+  %t57 = extractvalue %T.Str %t54, 0
+  %t58 = extractvalue %T.Str %t54, 1
+  %t59 = add i64 %t56, %t58
+  %t60 = call ptr @octo_str_concat(ptr %t55, i64 %t56, ptr %t57, i64 %t58)
+  %t61 = insertvalue %T.Str undef, ptr %t60, 0
+  %t62 = insertvalue %T.Str %t61, i64 %t59, 1
+  %t63 = insertvalue %T.Str %t62, i1 true, 2
+  %t64 = load i1, ptr %d11
+  br i1 %t64, label %drop14, label %drop_done15
+drop14:
+  store i1 false, ptr %d11
+  %t65 = load %T.Str, ptr %l11
+  call void @octo_drop_Str(%T.Str %t65)
   br label %drop_done15
 drop_done15:
-  store %T.Str %t38, ptr %l7
-  store i1 true, ptr %d7
-  %t41 = load %T.Str, ptr %l7
-  %t42 = extractvalue %T.Str %t41, 0
-  %t43 = extractvalue %T.Str %t41, 1
-  call void @octo_print(ptr %t42, i64 %t43)
-  %t44 = getelementptr %T.T_2_Int__Str, ptr %l0, i32 0, i32 0
-  store i64 2, ptr %t44
-  %t45 = insertvalue %T.T_2_Int__Bool undef, i64 1, 0
-  %t46 = insertvalue %T.T_2_Int__Bool %t45, i1 true, 1
-  store %T.T_2_Int__Bool %t46, ptr %l8
-  %t47 = load %T.T_2_Int__Bool, ptr %l8
-  store %T.T_2_Int__Bool %t47, ptr %l1
-  %t48 = load %T.T_2_Int__Bool, ptr %l1
-  store %T.T_2_Int__Bool %t48, ptr %l2
-  %t49 = load %T.T_2_Int__Bool, ptr %l2
-  %t50 = extractvalue %T.T_2_Int__Bool %t49, 1
-  store i1 %t50, ptr %l9
-  %t51 = load i1, ptr %l9
-  %t52 = zext i1 %t51 to i8
-  call void @octo_print_bool(i8 %t52)
-  %t53 = insertvalue %T.T_2_Int__Bool undef, i64 3, 0
-  %t54 = insertvalue %T.T_2_Int__Bool %t53, i1 false, 1
-  store %T.T_2_Int__Bool %t54, ptr %l10
-  %t55 = load %T.Str, ptr @.str.val.2
-  %t56 = load %T.Str, ptr @.str.val.1
-  %t57 = extractvalue %T.Str %t55, 0
-  %t58 = extractvalue %T.Str %t55, 1
-  %t59 = extractvalue %T.Str %t56, 0
-  %t60 = extractvalue %T.Str %t56, 1
-  %t61 = add i64 %t58, %t60
-  %t62 = call ptr @octo_str_concat(ptr %t57, i64 %t58, ptr %t59, i64 %t60)
-  %t63 = insertvalue %T.Str undef, ptr %t62, 0
-  %t64 = insertvalue %T.Str %t63, i64 %t61, 1
-  %t65 = insertvalue %T.Str %t64, i1 true, 2
-  %t66 = load i1, ptr %d11
-  br i1 %t66, label %drop16, label %drop_done17
-drop16:
+  store %T.Str %t63, ptr %l11
+  store i1 true, ptr %d11
+  %t66 = load %T.T_2_Int__Bool, ptr %l10
+  %t67 = insertvalue %T.T_2_T_2_Int__Bool__Str undef, %T.T_2_Int__Bool %t66, 0
+  %t68 = load %T.Str, ptr %l11
   store i1 false, ptr %d11
-  %t67 = load %T.Str, ptr %l11
-  call void @octo_drop_Str(%T.Str %t67)
+  %t69 = insertvalue %T.T_2_T_2_Int__Bool__Str %t67, %T.Str %t68, 1
+  %t70 = load i1, ptr %d12
+  br i1 %t70, label %drop16, label %drop_done17
+drop16:
+  store i1 false, ptr %d12
+  %t71 = load %T.T_2_T_2_Int__Bool__Str, ptr %l12
+  call void @octo_drop_T_2_T_2_Int__Bool__Str(%T.T_2_T_2_Int__Bool__Str %t71)
   br label %drop_done17
 drop_done17:
-  store %T.Str %t65, ptr %l11
-  store i1 true, ptr %d11
-  %t68 = load %T.T_2_Int__Bool, ptr %l10
-  %t69 = insertvalue %T.T_2_T_2_Int__Bool__Str undef, %T.T_2_Int__Bool %t68, 0
-  %t70 = load %T.Str, ptr %l11
-  store i1 false, ptr %d11
-  %t71 = insertvalue %T.T_2_T_2_Int__Bool__Str %t69, %T.Str %t70, 1
-  %t72 = load i1, ptr %d12
-  br i1 %t72, label %drop18, label %drop_done19
-drop18:
+  store %T.T_2_T_2_Int__Bool__Str %t69, ptr %l12
+  store i1 true, ptr %d12
+  %t72 = load %T.T_2_T_2_Int__Bool__Str, ptr %l12
   store i1 false, ptr %d12
-  %t73 = load %T.T_2_T_2_Int__Bool__Str, ptr %l12
-  call void @octo_drop_T_2_T_2_Int__Bool__Str(%T.T_2_T_2_Int__Bool__Str %t73)
+  %t73 = load i1, ptr %d3
+  br i1 %t73, label %drop18, label %drop_done19
+drop18:
+  store i1 false, ptr %d3
+  %t74 = load %T.T_2_T_2_Int__Bool__Str, ptr %l3
+  call void @octo_drop_T_2_T_2_Int__Bool__Str(%T.T_2_T_2_Int__Bool__Str %t74)
   br label %drop_done19
 drop_done19:
-  store %T.T_2_T_2_Int__Bool__Str %t71, ptr %l12
-  store i1 true, ptr %d12
-  %t74 = load %T.T_2_T_2_Int__Bool__Str, ptr %l12
-  store i1 false, ptr %d12
-  %t75 = load i1, ptr %d3
-  br i1 %t75, label %drop20, label %drop_done21
+  store %T.T_2_T_2_Int__Bool__Str %t72, ptr %l3
+  store i1 true, ptr %d3
+  %t75 = load %T.T_2_T_2_Int__Bool__Str, ptr %l3
+  %t76 = extractvalue %T.T_2_T_2_Int__Bool__Str %t75, 0
+  %t77 = extractvalue %T.T_2_Int__Bool %t76, 0
+  store i64 %t77, ptr %l13
+  %t78 = load i64, ptr %l13
+  call void @octo_print_int(i64 %t78)
+  %t79 = load i1, ptr %d12
+  br i1 %t79, label %drop20, label %drop_done21
 drop20:
-  store i1 false, ptr %d3
-  %t76 = load %T.T_2_T_2_Int__Bool__Str, ptr %l3
-  call void @octo_drop_T_2_T_2_Int__Bool__Str(%T.T_2_T_2_Int__Bool__Str %t76)
+  store i1 false, ptr %d12
+  %t80 = load %T.T_2_T_2_Int__Bool__Str, ptr %l12
+  call void @octo_drop_T_2_T_2_Int__Bool__Str(%T.T_2_T_2_Int__Bool__Str %t80)
   br label %drop_done21
 drop_done21:
-  store %T.T_2_T_2_Int__Bool__Str %t74, ptr %l3
-  store i1 true, ptr %d3
-  %t77 = load %T.T_2_T_2_Int__Bool__Str, ptr %l3
-  %t78 = extractvalue %T.T_2_T_2_Int__Bool__Str %t77, 0
-  %t79 = extractvalue %T.T_2_Int__Bool %t78, 0
-  store i64 %t79, ptr %l13
-  %t80 = load i64, ptr %l13
-  call void @octo_print_int(i64 %t80)
-  %t81 = load i1, ptr %d12
+  %t81 = load i1, ptr %d11
   br i1 %t81, label %drop22, label %drop_done23
 drop22:
-  store i1 false, ptr %d12
-  %t82 = load %T.T_2_T_2_Int__Bool__Str, ptr %l12
-  call void @octo_drop_T_2_T_2_Int__Bool__Str(%T.T_2_T_2_Int__Bool__Str %t82)
+  store i1 false, ptr %d11
+  %t82 = load %T.Str, ptr %l11
+  call void @octo_drop_Str(%T.Str %t82)
   br label %drop_done23
 drop_done23:
-  %t83 = load i1, ptr %d11
+  %t83 = load i1, ptr %d5
   br i1 %t83, label %drop24, label %drop_done25
 drop24:
-  store i1 false, ptr %d11
-  %t84 = load %T.Str, ptr %l11
-  call void @octo_drop_Str(%T.Str %t84)
+  store i1 false, ptr %d5
+  %t84 = load %T.T_2_Int__Str, ptr %l5
+  call void @octo_drop_T_2_Int__Str(%T.T_2_Int__Str %t84)
   br label %drop_done25
 drop_done25:
-  %t85 = load i1, ptr %d5
+  %t85 = load i1, ptr %d4
   br i1 %t85, label %drop26, label %drop_done27
 drop26:
-  store i1 false, ptr %d5
-  %t86 = load %T.T_2_Int__Str, ptr %l5
-  call void @octo_drop_T_2_Int__Str(%T.T_2_Int__Str %t86)
+  store i1 false, ptr %d4
+  %t86 = load %T.Str, ptr %l4
+  call void @octo_drop_Str(%T.Str %t86)
   br label %drop_done27
 drop_done27:
-  %t87 = load i1, ptr %d4
+  %t87 = load i1, ptr %d3
   br i1 %t87, label %drop28, label %drop_done29
 drop28:
-  store i1 false, ptr %d4
-  %t88 = load %T.Str, ptr %l4
-  call void @octo_drop_Str(%T.Str %t88)
+  store i1 false, ptr %d3
+  %t88 = load %T.T_2_T_2_Int__Bool__Str, ptr %l3
+  call void @octo_drop_T_2_T_2_Int__Bool__Str(%T.T_2_T_2_Int__Bool__Str %t88)
   br label %drop_done29
 drop_done29:
-  %t89 = load i1, ptr %d3
+  %t89 = load i1, ptr %d0
   br i1 %t89, label %drop30, label %drop_done31
 drop30:
-  store i1 false, ptr %d3
-  %t90 = load %T.T_2_T_2_Int__Bool__Str, ptr %l3
-  call void @octo_drop_T_2_T_2_Int__Bool__Str(%T.T_2_T_2_Int__Bool__Str %t90)
+  store i1 false, ptr %d0
+  %t90 = load %T.T_2_Int__Str, ptr %l0
+  call void @octo_drop_T_2_Int__Str(%T.T_2_Int__Str %t90)
   br label %drop_done31
 drop_done31:
-  %t91 = load i1, ptr %d0
-  br i1 %t91, label %drop32, label %drop_done33
-drop32:
-  store i1 false, ptr %d0
-  %t92 = load %T.T_2_Int__Str, ptr %l0
-  call void @octo_drop_T_2_Int__Str(%T.T_2_Int__Str %t92)
-  br label %drop_done33
-drop_done33:
   ret void
 }
 

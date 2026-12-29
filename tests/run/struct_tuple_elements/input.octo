@@ -1,0 +1,88 @@
+struct Inner:
+    name: Str
+    xs: List[Int]
+
+enum Kind:
+    One(Str)
+    Two(Int)
+
+struct Outer:
+    label: Str
+    inner: Inner
+    k: Kind
+
+enum Wrap:
+    Empty
+    Pair((Inner, Int))
+    Other((Int, Str))
+
+def mk_inner(s: Str, n: Int) -> Inner:
+    return Inner(s, [n, n + 1, n + 2])
+
+def mk_wrap(k: Int) -> Wrap:
+    if k == 0:
+        return Wrap.Pair((mk_inner("a" + "b", 1), 9))
+    if k == 1:
+        return Wrap.Other((5, "x" + "y"))
+    return Wrap.Empty
+
+def take_pair(p: (Inner, Int)) -> Int:
+    return len(p.0.name) + len(p.0.xs.clone()) + p.1
+
+def make_pair(n: Int) -> (Inner, Int):
+    return (mk_inner("q" + "r", n), n + 4)
+
+def show_wrap(w: Wrap) -> Int:
+    match w:
+        case Wrap.Empty:
+            return 0
+        case Wrap.Pair(p):
+            return len(p.0.name) + p.1
+        case Wrap.Other((n, s)):
+            return n + len(s)
+
+def main():
+    pair = make_pair(10)
+    print(pair.0.name)
+    print(len(pair.0.xs))
+    print(pair.1)
+    print(take_pair(pair.clone()))
+    pair.0 = mk_inner("z" + "w" + "!", 3)
+    print(pair.0.name)
+    print(len(pair.0.xs))
+    (i, n) = pair.clone()
+    print(i.name)
+    print(n)
+    (only, _) = pair.clone()
+    print(only.name)
+    print(len(only.xs))
+    outer = Outer("o" + "k", pair.0.clone(), Kind.One("k" + "k"))
+    print(outer.inner.name)
+    print(len(outer.inner.xs))
+    match outer.k.clone():
+        case Kind.One(s):
+            print(len(s))
+        case Kind.Two(v):
+            print(v)
+    for k in 0..3:
+        w = mk_wrap(k)
+        wc = w.clone()
+        print(show_wrap(wc))
+    p: (Inner, Inner) = (mk_inner("m" + "n", 7), mk_inner("p" + "q", 8))
+    pc = p.clone()
+    print(len(pc.0.name) + len(pc.1.name))
+    print(len(pc.0.xs) + len(pc.1.xs))
+    p.1 = mk_inner("r" + "s", 9)
+    print(p.1.name)
+    (a, _) = p.clone()
+    print(a.name)
+    print(len(a.xs))
+    big = ((mk_inner("x" + "y", 4), "a" + "b"), 1)
+    bigc = big.clone()
+    print(bigc.0.0.name)
+    print(len(bigc.0.0.xs))
+    print(bigc.0.1)
+    matches: (Inner, Str) = (mk_inner("h" + "i", 2), "s" + "t")
+    (mi, ms) = matches.clone()
+    print(mi.name)
+    print(ms)

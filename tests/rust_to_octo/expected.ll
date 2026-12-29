@@ -1738,6 +1738,7 @@ drop_done158:
   store %T.O_Str %t402, ptr %l2
   store i1 true, ptr %d2
   %t405 = load %T.O_Str, ptr %l2
+  store i1 false, ptr %d2
   %t406 = extractvalue %T.O_Str %t405, 0
   %t407 = icmp eq i64 %t406, 0
   br i1 %t407, label %match_arm160, label %match_next161
@@ -1838,6 +1839,7 @@ drop_done172:
   store %T.O_Str %t425, ptr %l2
   store i1 true, ptr %d2
   %t428 = load %T.O_Str, ptr %l2
+  store i1 false, ptr %d2
   %t429 = extractvalue %T.O_Str %t428, 0
   %t430 = icmp eq i64 %t429, 0
   br i1 %t430, label %match_arm174, label %match_next175
@@ -2077,6 +2079,7 @@ drop_done210:
   store %T.O_L_Int %t502, ptr %l2
   store i1 true, ptr %d2
   %t505 = load %T.O_L_Int, ptr %l2
+  store i1 false, ptr %d2
   %t506 = extractvalue %T.O_L_Int %t505, 0
   %t507 = icmp eq i64 %t506, 0
   br i1 %t507, label %match_arm212, label %match_next213
@@ -2310,6 +2313,7 @@ drop_done242:
   store %T.O_L_Str %t559, ptr %l4
   store i1 true, ptr %d4
   %t562 = load %T.O_L_Str, ptr %l4
+  store i1 false, ptr %d4
   %t563 = extractvalue %T.O_L_Str %t562, 0
   %t564 = icmp eq i64 %t563, 0
   br i1 %t564, label %match_arm244, label %match_next245
@@ -2656,6 +2660,7 @@ drop_done287:
   store %T.R_Str_Str %t683, ptr %l3
   store i1 true, ptr %d3
   %t686 = load %T.R_Str_Str, ptr %l3
+  store i1 false, ptr %d3
   %t687 = extractvalue %T.R_Str_Str %t686, 0
   %t688 = icmp eq i64 %t687, 0
   br i1 %t688, label %match_arm289, label %match_next290

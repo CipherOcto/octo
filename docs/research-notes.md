@@ -801,17 +801,17 @@ anchors and names its own gate.
 
 ### Additive doc updates (applied in this session)
 
-Applied additively while the implementation session was active:
-`docs/forward-design.md` §3 gained the upstream-LLVM vectorization and GPU
-direction precedent rows; §6 gained the "GPU direction tracks (research
-only)" subsection (A/B/C); §10 gained the three GPU dependency rows and the
-"GPU directions A/B/C" traceability row; `docs/plan.md` Stage 4 now names
-Directions A/B/C as gated research tracks (not committed milestones). Still
-proposed and not applied: a short gated "vectorization legality and planning"
-subsection in §6 referencing V1–V3; §10 sequencing that puts V1 diagnostics
-before any plan IR; and a `docs/decisions.md` entry only when a concrete slice
-(for example a legality remark format or target-profile metadata) actually
-starts.
+Applied additively: `docs/forward-design.md` §3 gained the upstream-LLVM
+vectorization, GPU direction precedent, and backend-ownership rows; §6 gained
+the "GPU direction tracks (research only)" subsection (A/B/C); §10 gained the
+GPU and owned-backend dependency rows plus GPU/owned-backend/vectorization
+traceability rows; §11 adds the owned-native-backend epic (S0–S7) and §12 the
+vectorization legality/planning epic (V0–V3); `docs/plan.md` Stage 4 names
+Directions A/B/C and the new item 7 records the owned-backend ladder and
+vectorization planning as gated design-only directions. Decisions recorded:
+D259 (S1 backend contract and opt-in backend policy), D260 (V1–V3 legality/
+planning policy), D261 (GPU direction gate status). The persistent execution
+backlog is at the end of this file.
 
 ### Sources
 
@@ -1003,16 +1003,14 @@ recorded decision, and it does not weaken the current one-LLVM-backend rule
 
 ### Documentation updates for this direction
 
-Not yet applied (canonical-doc edits were kept to the GPU direction tracks
-this session): `docs/forward-design.md` §3 rows for Zig/GHC/Rust
-backend-ownership patterns; §5 or §6 a gated "owned backend" section
-referencing the S0–S7 ladder; §10 sequencing (S0/S1 parallel to V1–V3,
-S2–S4 after the language surface stabilizes for the covered subset, S5
-depends on V1–V2 measurements, S6/S7 milestone-level decisions);
-`docs/plan.md` long-horizon "own backend eventually replaces LLVM" direction
-with S0–S7 names (not committed exit criteria); `docs/decisions.md` entries
-only when S1 (backend contract and invariant amendment), S2 promotion from
-scratch, S3 first target slice, and S6 default flip start.
+Applied: `docs/forward-design.md` §3 gained the backend-ownership row; §11
+records the owned-native-backend epic with the backend contract, S0–S7
+staging, exit criteria, rejected alternatives, and open decision questions;
+§10 gained the owned-backend dependency and traceability rows; `docs/plan.md`
+item 7 records the long-horizon direction (not committed milestones). Decision recorded: D259 accepts the S1 backend contract/opt-in policy. Still
+decision-gated: S2 promotion from scratch, S3 first target slice, and S6
+default flip; `docs/handover.md`/`docs/design.md` update only with an
+implemented slice.
 
 ## Three GPU directions: targeting, executing, and residency (2026-12-28)
 
@@ -1252,3 +1250,1162 @@ compiler would eventually target beside the native one. Priorities stay:
 S0–S7 native backend ownership and V1–V3 planning first; A only after V2
 measurements and a runtime decision; B only as a measured one-pass spike; C
 only as a design/scratch research program.
+
+## Research program — execution backlog (2026-12-28)
+
+This is the persistent working plan for the research directions above. It is
+design/research input only: no item authorizes syntax, semantics, ABI, CLI,
+dependencies, or implementation without a recorded decision. Checked items
+have durable artifacts in the repository; "next" marks the active frontier.
+The canonical staging lives in `docs/forward-design.md` §11 (owned native
+backend) and §12 (vectorization legality and planning), with roadmap summary
+in `docs/plan.md`; this list is the execution order.
+
+### P0 — Canonicalize and contract the owned backend (first slice)
+
+- [x] **P0.1** Owned-native-backend epic in `docs/forward-design.md` §11:
+      goals, non-goals, backend contract, S0–S7 staging, exit criteria,
+      rejected alternatives, open decision questions.
+- [x] **P0.2** Vectorization legality/planning epic in `docs/forward-design.md`
+      §12: legality predicates, plan-recipe discipline, diagnostics, cost
+      model, V0–V3 staging.
+- [x] **P0.3** S1 backend-contract spec inside §11: typed-MIR boundary, ABI
+      and symbol rules, trap/drop/eval-order invariance, runtime call targets,
+      target/profile/cache-key rules, opt-in selection policy, differential
+      oracle convention, machine-IR and first-target outline.
+- [x] **P0.4** Differential harness specification inside §11 (interpreter vs
+      LLVM path vs owned backend over existing fixture classes; comparison
+      fields; coverage matrix convention; rejection diagnostics).
+- [x] **P0.5** `docs/plan.md` roadmap item for the owned-backend ladder and
+      vectorization planning (design-only, gated, not committed milestones).
+- [x] **P0.6** Cross-epic dependency/traceability rows in
+      `docs/forward-design.md` §10 and research-input row in §3.
+- [x] **P0.7** S1 backend contract recorded as D259 (accepted design
+      decision; `OCTO_BACKEND` opt-in policy, x86-64 first, machine-IR and
+      cache rules settled). Verification data in D259; implementation still
+      gated on S2/S3 slices.
+
+### P1 — Source-level LLVM extraction and Octo planning design
+
+- [x] **P1.1** First source-level extraction appended below (VPlan
+      recipe/cost interfaces, legality query class and requirements, VP
+      intrinsic declarative table, Sandbox IR tracker/callbacks and
+      accept/revert threshold). Remaining depth: `VPlanVerifier.cpp`
+      invariants, `VPlanTransforms`/construction, SLP split analysis APIs,
+      region pass manager details.
+- [x] **P1.2** Legality predicate catalogue draft appended below (candidates,
+      type/shape, ownership/CFG, traps/effects, dependence/alias, pattern/
+      custom-index, proof-lite evidence, deterministic output shape).
+- [x] **P1.3** Plan-recipe data-model draft appended below (candidate key,
+      alternative set, cost inputs with provenance, lowering ref, deterministic
+      plan dump, transactional discipline, validation protocol).
+- [x] **P1.4** Standalone V1 legality analyzer prototype promoted in
+      `crates/compiler/src/legality.rs` by D263 (vector/`parallel_map`
+      candidates, stable causes, deterministic render, 4 unit tests; unwired
+      from CLI/pipeline) and extended by D264 (structured loop candidates,
+      effect/control/trap/place-write/move-drop barriers, conservative
+      loop-carried dependence, 10 unit tests total; still unwired), plus D265
+      vector-typed unary/binary operator candidates (11 unit tests). D267 adds
+      deterministic `octo-dev legality` transport. D269 adds CFG-derived
+      natural loop regions (`loop_regions`/`LoopRegion`) with deterministic
+      header liveness/move-state summaries, and D270 attaches proof-lite
+      clause evidence with symbol/span/rule/unknown provenance plus the
+      `octo-dev legality-evidence` transport, and D271 adds constant-predicate
+      loop refinements (zero-trip skipping, single-iteration dependence
+      suppression, constant branch folding) plus loop-region trip-count
+      summaries (15 unit tests total).
+- [x] **P1.5** Standalone V2 plan-recipe prototype promoted in
+      `crates/compiler/src/plan.rs` by D265: deterministic in-memory
+      `Plan`/`Recipe`/`CostInput`/`LoweringRef` dumps for legal vector and
+      `parallel_map` findings over existing legal lowerings (`chosen` always
+      none; 4 unit tests), with deterministic `octo-dev plans` transport added
+      by D267. Structural cost inputs
+      have provenance and a dated 2026-12-28 measurement baseline in
+      `docs/benchmarks.md` (vector lane-count emit timing/IR-size direction;
+      parallel context/count within noise), and by D272 with richer static
+      cost inputs (`scalar_ops`/`result_kind`/`worker_arity`/
+      `effective_workers`/`debug_info`) plus per-alternative runtime/artifact
+      baselines; D273 records the design-only transactional apply/validate/
+      score/revert model and gates implementation behind a future decision;
+      D280 promotes a standalone transactional prototype (`optimizer.rs`) with
+      atomic revert, validation/CFG checks, provenance/threshold-gated scoring,
+      and `selection-disabled` kept; D281 adds Option/Result machine-IR types
+      and completes C-ABI option/result classification and ownership tests;
+      D282 adds Option/Result literal and exhaustive-match verification;
+      D283 wires explicit `OCTO_BACKEND=owned` into native `build`/`run` with
+      a backend-tagged owned executable cache and explicit no-fallback
+      rejection diagnostics; D284 adds owned x86-64 `Str` values,
+      `+`/`==`/`!=`/`len`/`print`/`clone`/`+=`/drop and value calls with the
+      canonical `{ptr,len,owned}` ownership model and `parameter-mode` guard;
+      D285 adds owned x86-64 Copy structs (1–3 `Int`/`Bool` fields) and
+      `ref`/`mut ref` scalar/struct parameters and field operations; D286 adds
+      scalar `.clone()` on locals/fields as Copy reads; D287 adds supported
+      affine structs with a single `Str` field (packed ≤3-qword payload,
+      owned transfer/drop, Str field reads), raising measured fixture
+      coverage to 12/59 (`operator_compound_fallback` included); D288 adds
+      owned fixed-width `Vector` values, lane places, vector operations,
+      `print`/`len`, and vector-return calls via hidden sret, D289 adds
+      unit-variant enum tags and `match`, and D290 adds Copy payload enums
+      with match bindings and affine `Str`-field compound assignment, and
+      D291 adds affine `Str`-field clone/assignment, and D292 adds structural
+      tuples, nested tuple field places, recursive `Str`-element clone/drop,
+      destructuring, and tuple matches, D293 adds affine `Str`-payload
+      enums with recursive enum clone/drop and `Str` match bindings, and D294
+      adds owned `List[Int]` locals/literals, `len`, `ForList`,
+      `parallel_map`/context calls, and owned drops, and D295 adds `List[Int]`
+      indexed reads and index place assignment with unsigned bounds checks
+      and traps, and D296 adds owned `List[Int]` value parameters/call-argument
+      ownership transfer and scalar `.clone()` on indexed elements, and D297
+      adds variable-size struct frame-tail storage, `List[Int]` fields, and
+      field-rooted list index reads, and D298 adds built-in `Option`/`Result`
+      enum lowering and scalar `List[Bool]`, and D299 adds `ref`/`mut ref
+      Str` parameters, and D300 adds `ref`/`mut ref List[Int]` parameters and
+      `Swap` places, and D301 adds nested struct fields with recursive layout,
+      composite literal fields, nested field assignment/compound assignment,
+      and recursive drops, and D302 adds `List[Str]` literals/reads/writes/
+      compound assignment/recursive drops and compound index place
+      assignment, raising measured fixture coverage to 52/59, and D303 adds
+      `List[Int]`/`List[Str]` returns via hidden sret and nested non-affine
+      enum payload fields, raising measured fixture coverage to 53/59, and
+      D304 adds frame-tail enum storage with tuple payload fields and tuple
+      enum-pattern destructuring, raising measured fixture coverage to 54/59,
+      and D305 adds non-affine struct list elements, hidden-sret wide struct
+      returns, and affine struct clones, raising measured fixture coverage to
+      55/59, and D306 adds wide struct scratch storage, by-reference
+      `Str`/aggregate call arguments, struct place assignment, and list/
+      nested struct clones, raising measured fixture coverage to 56/59, and
+      D307 adds vectors as non-affine struct/list aggregates with lane place
+      chains, vector indexing/field reads, lane swap/compound/clone, and
+      elementwise vector compound assignment, raising measured fixture
+      coverage to 59/59, and D308 adds deterministic seeded three-way
+      differential fuzzing (`octo-dev differential-fuzz`).
+
+### P2 — Machine IR and first-target design content
+
+- [x] **P2.1** Machine-IR draft spec appended below: module/function/block/
+      VReg model, typed checked ops and explicit trap/fallible edges,
+      call/ABI placeholders, constants/data, textual syntax, verifier rules,
+      S3/S4 coverage matrix, open S2 decision notes.
+- [x] **P2.2** x86-64 SysV lowering outline draft appended below (ABI/runtime
+      call boundary, instruction table, naive stack allocator, textual
+      assembly via existing external toolchain, rejected-with-diagnostic
+      states, open S3 questions).
+- [x] **P2.3** Standalone S2 machine-IR model/printer/verifier
+      promoted in `crates/compiler/src/machine_ir.rs` by D262 (unwired from
+      pipeline; 6 unit tests), extended by D266 with `Str` and fixed-width
+      vector types/ops, lane-bounds/checked-arithmetic trap rules, and the
+      trapping-instruction-must-end-fallible-block verifier rule, and by D268
+      with tuple/struct/enum/list types and ops, exhaustive `match`
+      terminators with block-entry arm bindings, and `place ref` call modes
+      (12 unit tests total; still unwired). D274 closes the S2 research
+      prototype scope and keeps concrete target lowering (S3) and full
+      export/ABI signature attributes (S4) as gated implementation slices in
+      `docs/forward-design.md` §11. D275 adds the C/Rust export-signature
+      attribute model to `machine_ir.rs`; D276 records the hybrid composition
+      policy and adds the `octo-dev differential` comparator; D277 implements
+      the standalone S3a owned x86-64 scalar subset (`x86_64.rs`) with
+      clang-19 assembly/link execution, stable rejection diagnostics,
+      differential parity evidence, and recorded measurements. D278 extends
+      the scalar slice with `ForRange`, local compound assignment, scalar
+      drops, runtime checks, and string-literal printing (5/59 `tests/run`
+      coverage). LLVM remains the default and canonical pipeline backend, and
+      full language coverage stays gated under S4.
+
+### P3 — GPU direction depth artifacts (A/B/C)
+
+- [x] **P3.A1** Direction A device-model draft appended below (int/bool subset,
+      `parallel_map` roots and monomorphized manifest, buffer/transfer model,
+      failure policy, target/cache identity, external runtime boundary,
+      planning reuse, open GA0 questions).
+- [x] **P3.A2** Direction A runtime/toolchain comparison notes appended
+      below (LLVM offload/OpenMP, SPIR-V/Vulkan/OpenCL, PTX/CUDA, Metal,
+      WebGPU; decision questions; no adoption).
+- [x] **P3.B1** Spike run and results appended below: scratch SoA CFG
+      liveness proxy, CPU reference vs OpenMP batch, exact checksum match;
+      dispatch overhead dominates small/medium batches, only large synthetic
+      batches scale (2.27x at 8192 functions/64 MiB); no Futhark/GPU toolchain
+      installed, GPU kernel remains gated. Follow-up real-corpus sizes also
+      recorded (402 files, 2,666 functions, 376,535 block-local cells total,
+      max 153 blocks/186 locals per function) — Direction B provisionally
+      closed as negative feasibility; revisit only on changed workload/profiling.
+- [x] **P3.C1** Direction C residency boundary spec draft appended below
+      (stage/host boundary, RPC surface, determinism/replay/trace, cache
+      keys, failure diagnostics, platform survey, economics template,
+      smallest honest GC1 demo scope).
+
+### P4 — Evidence and measurement foundation
+
+- [x] **P4.1** Corpus category map appended below (counts stay canonical in
+      `docs/handover.md`); MIR-construct coverage matrix deferred to P2.1
+      machine-IR spec.
+- [x] **P4.2** Baseline harness re-run and dated table appended to
+      `docs/benchmarks.md` (2026-12-28, fixture `examples/fib.octo`, 9
+      samples) before any cost/backend-speed claim.
+- [x] **P4.3** Remaining sibling source-reading appendix appended below
+      (Rust offload internals, Zig Air/codegen, GHC Llvm/NCG, Futhark
+      pipelines/backends, Pareas passes, nCPU docs, Blood, Ahsare).
+
+Status rule: update these checkboxes and add the artifact reference in the
+same change that lands the content; when a slice becomes implementation work,
+it leaves this backlog and enters `docs/plan.md` with a recorded decision in
+`docs/decisions.md`.
+
+### P4.1 corpus map (first pass, 2026-12-28)
+
+The canonical fixture counts live in `docs/handover.md`'s generated counts
+block; do not duplicate them here. Category purposes for the future
+three-way differential oracle and first-backend slice:
+
+| Directory | Purpose | First-backend relevance |
+| --- | --- | --- |
+| `tests/ui` | UI diagnostics and exact LLVM IR snapshots | Negative diagnostics reuse; IR snapshots are LLVM-path only until an owned textual artifact exists |
+| `tests/run` | Native compile/run goldens (stdout/stderr/exit) | Core behavioral parity corpus for S3/S4 |
+| `tests/oracle` | Interpreter vs native differential behavior | Direct template for the three-way oracle; must stay green on every backend |
+| `tests/trace` | Deterministic interpreter trace events | Trace parity contract; backend-independent |
+| `tests/prove` | Proof-lite verdicts and check/strip behavior | Optimizer/check-elimination expectations (S5); must stay unchanged by backend work |
+| `tests/interop`, `tests/rust_native`, `tests/rust_to_octo` | C/Rust ABI and linkage fixtures | ABI compatibility boundary from S3 onward |
+| `tests/wasm` | Freestanding wasm32 textual path | Unchanged until a separate decision (D029) |
+| `tests/strip`, `tests/test` | Check stripping and test-harness cases | Cover `--strip` behavior and `test` entry rules for the differential harness |
+
+MIR-construct coverage for S3/S4 should be filled from `mir.rs` (types:
+Int/Bool/Str/List/Option/Result/tuples/structs/enums/Vector; statements:
+Assign, AssignPlace, CompoundAssign, Swap, Destructure, Drop, Check, etc.)
+against fixture classes during the machine-IR spec work (P2.1); the
+`tests/ui` snapshot set is the closest existing index of emitted constructs.
+
+### P1.1 LLVM source-level extraction (first pass, 2026-12-28)
+
+Fetched read-only from `llvm/llvm-project` `main` via
+`raw.githubusercontent.com` (not kept in the workspace; no code copied).
+Concrete interfaces observed:
+
+- **VPlan recipes tie cost and execution in one class**
+  (`llvm/lib/Transforms/Vectorize/VPlan.h`): `VPBlockBase` declares pure
+  virtual `execute(VPTransformState *)` and
+  `cost(ElementCount VF, VPCostContext &Ctx)`. `VPRecipeBase` declares pure
+  virtual `execute(VPTransformState &)`, exposes `cost(ElementCount VF,
+  VPCostContext &Ctx)` which delegates to virtual
+  `computeCost(ElementCount VF, VPCostContext &Ctx)`. `VPlan` itself exposes
+  `execute(VPTransformState *)` and `cost(ElementCount VF, VPCostContext &Ctx)`.
+  Cost and lowering live on the same recipe object; `VPCostContext` carries
+  target/cost-model context rather than the recipe reaching global state.
+- **Legality is a separate query class with an explicit requirements object**
+  (`llvm/include/llvm/Transforms/Vectorize/LoopVectorizationLegality.h`):
+  `LoopVectorizationHints` encapsulates metadata hints (width, interleave,
+  is-vectorized with undefined/disabled/enabled force kinds) and writes them
+  back only when requested; `LoopVectorizationLegality` exposes
+  `canVectorize(bool)`, `canVectorizeFPMath(bool)`,
+  `canVectorizeLoopNestCFG`, `canVectorizeLoopCFG`, `canVectorizeInstrs`/
+  `canVectorizeInstr`, `canVectorizeMemory`, `canVectorizeIndirectUnsafeDependences`,
+  `canVectorizeWithIfConvert`, and `canVectorizeOuterLoop`. The comments note
+  it currently handles innermost loop vectorization; outer-loop work is a todo.
+  A `LoopVectorizationRequirements` companion records lazy bail-out reasons
+  for remarks.
+- **VP intrinsics are a central declarative table**
+  (`llvm/include/llvm/IR/VPIntrinsics.def`): macros
+  `BEGIN_REGISTER_VP_INTRINSIC(VPID, MASKPOS, EVLPOS)` and
+  `BEGIN_REGISTER_VP_SDNODE(VPSD, LEGALPOS, TDNAME, MASKPOS, EVLPOS)` register
+  each intrinsic with mask/EVL operand positions plus properties mapping to a
+  functional intrinsic or ISD opcode (for example `vp_sdiv`, `vp_srem`,
+  `vp_udiv`, `vp_urem` register mask position 2, EVL position 3). The header
+  comment says the table is the central enumeration of VP intrinsics and
+  should become the place for per-instruction comments.
+- **Sandbox IR transactions use change callbacks and a tracker**
+  (`llvm/include/llvm/SandboxIR/Context.h`): the context registers
+  erase/create/move/set-use callbacks (bounded at 16 callbacks) and exposes
+  `save()` / `revert(bool RevertAll)` delegating to an IR tracker.
+- **Sandbox region profitability is a cost-threshold decision**
+  (`llvm/lib/Transforms/Vectorize/SandboxVectorizer/Passes/TransactionAcceptOrRevert.cpp`):
+  after region passes run, the scoreboard's `CostAfter - CostBefore` compared
+  with `-Opts.sbvec_cost_threshold` decides accept (`Tracker.accept()`) versus
+  revert (`getTracker().revert()`), with a TODO to print costs/write remarks.
+  This confirms cost-before/after as the region-local accept criterion.
+
+Octo design implications recorded for P1.2/P1.3: a legality query object that
+returns requirements/causes without mutation (analogous to the legality
+classes); recipe objects owning both cost inputs and lowering for each
+alternative; a declarative op-property table if predication/masking is ever
+adopted (mask/EVL positions and lowering mapping in one place); a deterministic
+transaction/change log with region scoreboards and explicit threshold
+decisions; and cost context passed explicitly from target profiles rather
+than hidden globals. Upstream source URLs:
+`https://github.com/llvm/llvm-project/blob/main/llvm/lib/Transforms/Vectorize/VPlan.h`,
+`.../llvm/include/llvm/Transforms/Vectorize/LoopVectorizationLegality.h`,
+`.../llvm/include/llvm/IR/VPIntrinsics.def`,
+`.../llvm/include/llvm/SandboxIR/Context.h`,
+`.../llvm/lib/Transforms/Vectorize/SandboxVectorizer/Passes/TransactionAcceptOrRevert.cpp`.
+
+### P0.7 draft S1 decision text (recorded as D259 on 2026-12-28)
+
+Title suggestion: "Opt-in owned native backend and backend contract". Scope:
+allow an opt-in Octo-owned native backend alongside the textual LLVM backend,
+implementing the §11 contract over typed MIR; LLVM remains default. Non-goals:
+removing LLVM, changing language semantics, new CLI flags in `--help` before a
+working slice, any new dependency/toolchain, wasm path changes, optimizer
+claims, GPU. Invariants: one default backend, interpreter oracle, ABI
+(D016–D024, D026–D028), trap/drop/eval-order invariance, cache keys include
+backend identity, no copied sibling code. Stage effects to verify when
+implemented: `mir.rs` unchanged input boundary, `abi.rs`/`target.rs` owner
+rules, backend module naming, differential harness, determinism of textual
+dumps, snapshot policy. Tests before acceptance: key/cache isolation tests and
+the S0 boundary checks; S1 itself adds no semantics. Documentation updates on
+acceptance: `docs/decisions.md` entry, `docs/design.md` backend/pipeline note,
+`docs/handover.md` current state/pitfalls, `docs/plan.md` milestone outcome,
+`docs/forward-design.md` direction status. Measurements: none claimed at S1;
+record compile-loop baseline only when S2/S3 artifacts exist.
+
+### P1.2 Octo legality predicate catalogue (draft, design-only)
+
+Analysis-only, over typed MIR (`mir.rs`) and the derived CFG view (`cfg.rs`),
+returning legal/rejected plus stable cause identifiers and explanations; no
+mutation, no new language surface. Candidate classes and predicate groups,
+grounded in existing constructs:
+
+- **Candidates:** (a) explicit vector operations/lane places (`RValue::
+  VectorLit/Splat/LaneExtract/LaneInsert/VectorSelect/VectorAny/VectorAll/
+  VectorReduce*/VectorMin/Max/Reverse`, `Place::Lane` D114–D120); (b) a
+  structured `parallel_map` row (`RValue::ParallelMap` with worker/count/
+  context D115/D121); (c) loop-like CFG regions built from `Terminator::
+  ForRange`/`ForList` header shapes and back edges (D130, D209), treating
+  loop bodies as potential future widening targets even though no
+  auto-vectorization is authorized.
+- **Type/shape predicates:** element types (`Int`, `Bool`, later user
+  types), lane count constants, fixed-width target feature availability from
+  `target.rs` profiles, `Copy`/affine classification, aggregate layout and
+  ABI boundaries (`abi.rs` classes), dynamic lane indices vs constant lane
+  indices, vector results as values (not places; custom index results are
+  values D128).
+- **Ownership/borrow predicates:** use CFG liveness (D210) and move/drop
+  state (D214): no moves inside candidate region unless fully contained and
+  dropped in order; no drops of values live across the candidate boundary;
+  borrowed params immutable unless later region decisions allow; affine
+  locals must not be partially moved; check trap/drop ordering (D038, D039,
+  D042, D043, D137, D046/D053/D079 operator dispatch paths) is preserved
+  under any proposed width/chunk alternative.
+- **Traps/effects predicates:** candidate region traps lower to canonical
+  `trap::Trap` sites (`trap.rs`: overflow add/sub/mul/neg, div/rem zero and
+  overflow, index/lane bounds, `ParallelCount`, contract/assert checks).
+  Widening must not duplicate or skip a trap (e.g. lane bounds, array bounds,
+  coupled check spans); printing (`RValue::Print`), calls (`RValue::Call`),
+  `Check`, `Drop`, `ParallelMap`, and contract checks are side-effect
+  barriers unless their effect rules are explicitly modeled. `Synchronous`
+  evaluation of operand lists (`Init` vectors/list/tuple/struct/enum) and
+  place index evaluation order (RHS before target indices D038/D043) must be
+  preserved.
+- **Dependence/alias predicates:** place chains (`Local`/`Field`/`Index`/
+  `Lane`), list-element stores, and worker result slots. For `parallel_map`,
+  result slots are disjoint by construction and workers are top-level
+  functions over index/context args with no shared mutable state (D115/D121);
+  candidate legal only if worker calls stay pure/thread-safe as currently
+  modeled. For loop-like regions, require provable independence between
+  `AssignPlace`/`CompoundAssign`/`Swap` writes and reads; unknown aliases
+  reject with cause; remember D137 place refs evaluate once.
+- **Pattern/match/custom-index predicates:** `Stmt::Match` arms (D207/D213),
+  destructuring (D206/D249), custom-index desugaring (D128) are treated as
+  control/data barriers unless proven side-effect-free in later decisions;
+  guard expressions/clauses (`Check` / D217) are effects when they may trap.
+- **Proof-lite evidence (optional, honest):** consume facts with provenance
+  from `prove.rs` summaries/conditions (e.g. D250, D251, D252–D258 vector
+  facts) only where a decision defines the hand-off format; unknown facts
+  never make a candidate legal silently; budgets deterministic.
+- **Output shape:** deterministic, ordered list of `Candidate { kind, span,
+  status: Legal | Rejected, causes: [CauseId...] }`; cause identifiers are
+  stable strings (decision decides whether they become diagnostic codes);
+  snapshots compare the full ordered output. No transformer consumes V1
+  results except future plan/optimizer slices by decision.
+
+### P1.3 Plan-recipe data model (draft, design-only)
+
+For a legal candidate, an inspectable alternative plan where each recipe ties
+cost estimation to emission of an existing legal lowering.
+
+- **Candidate key:** `(function symbol, span, kind, shape)` where shape names
+  the current construct (e.g. `Vector` operation kind + elem type + lane
+  count; `ParallelMap` worker/count/context presence; loop header shape from
+  CFG with loop id). Deterministic key used for dump ordering and snapshot
+  tests.
+- **Alternative set (only existing lowerings):** `Scalar`/baseline form
+  (current lowering), fixed-width vector shape/width alternatives where the
+  target profile and MIR type support them, chunk/worker-count alternatives
+  for `parallel_map` (bounded, deterministic), and later device alternatives
+  from Direction A behind its own gate. No alternative may invent semantics
+  not already present in MIR/interpreter behavior.
+- **Recipe schema:** `Recipe { id, candidate_key, alternative, cost_inputs:
+  CostInputs, lower: LoweringRef }`. `CostInputs` are measured/derived
+  quantities with explicit provenance (lane count, trip/iteration count where
+  statically known, operations count by kind, memory/place access count,
+  predicted traps/checks, dispatch/transfer cost estimates for parallel
+  forms, target profile fields from `target.rs`). `LoweringRef` names the
+  exact existing lowering path/parameters so cost and emission cannot drift
+  (VPlan recipe discipline). Cost is a function of `CostInputs` plus profile
+  tables; any threshold or weight must have a recorded benchmark source
+  before use.
+- **Plan:** `Plan { candidate_key, alternatives: [Recipe], chosen: Option<
+  AlternativeId>, evidence: EvidenceRefs }`; deterministic ordering; plan
+  dump is inspectable text/snapshot only after a decision fixes format and
+  transport (`octo-dev`/analysis-only command surface not yet decided).
+- **Transactional discipline (future):** when an automatic transform is ever
+  authorized, apply passes mutate a change log with save/accept/revert and a
+  region scoreboard comparing before/after cost against a recorded threshold
+  (Sandbox `TransactionAcceptOrRevert` pattern); V2 only models/validates
+  costs and dumps plans, never mutates default output.
+- **Validation protocol:** for each recipe type, a benchmark fixture pair
+  (baseline lowering vs alternative) with measured compile time/run time/size
+  recorded under `docs/benchmarks.md` before any declared win; cost
+  correlation checked against those measurements; negative/unknown evidence
+  keeps a plan unselected. No runtime autotuner until static thresholds are
+  validated.
+
+These drafts feed V1/V2 decisions and the S5 optimizer in
+`docs/forward-design.md` §11–§12; they change no code and are not authorized
+semantics.
+
+### P2.1 Draft machine-IR specification (design-only, S2 input)
+
+Scope: an inspectable, per-function machine IR owned by Octo that the first
+native backend (S3 x86-64 Linux SysV) will lower from typed MIR. This is a
+design draft for the S2 decision; no implementation is authorized. It
+deliberately mirrors the existing typed-MIR/backend split (`llvm_ir/ir.rs`
+model + `llvm_ir.rs` lowering) and keeps trap/drop/ABI decisions visible.
+
+**Data model (per module):**
+
+- `Module { name, types, functions, data, globals?, externs }` mirroring
+  `mir::Program`: concrete structs/enums (`StructDef`/`EnumDef`), function
+  table with `module` and stable `symbol` (D109), extern declarations, and
+  string/data constants. No resolver/mono types: `Ty::Param`/`Ty::Generic`
+  never appear (monomorphized concrete MIR only).
+- `Function { symbol, params: [VReg], ret_ty, blocks: [Block], locals: [
+  Ty ], source? }`. Each MIR `LocalId` maps deterministically to a VReg (or
+  stack slot when address-taken); `ref`/`mut ref` params become pointer-like
+  reference VRegs with `LocalKind::ParamRef { mutable }` metadata retained
+  only for verification.
+- `Block { id, insts, terminator }`; `VReg` ids are numeric and printed
+  deterministically (`v0`, `v1`, ...). `BlockId` matches CFG block order
+  (`cfg.rs`) where practical so liveness/dominance/move-state views (D130,
+  D209, D210, D214) can be reused directly.
+- **Instructions** are typed, three-address, and side-effect-explicit:
+  `const`/`str.const`/`copy`/`move`/`clone`, `load`/`store` (local or place),
+  `drop`, `unary`/`binary` checked ops, `cmp`, `select`, `call`, `print`,
+  `len`, aggregate/vector ops, `place.compute`, and `check`. Every op that can
+  trap carries an explicit trap edge (see below) rather than an implicit
+  signal; operator-overloaded calls remain ordinary `call`s after MIR
+  desugaring (D037–D053/D079/D128/D137).
+- **Vector ops** mirror the MIR rvalues: `vlit`, `splat`, `lane.extract`
+  (bounds trap `LaneOutOfBounds` at the lane span), `lane.insert`,
+  `vselect`, `vany`, `vall`, `vreduce.add/min/max` (add overflow trap),
+  `vmin/vmax`, `vreverse`; fixed width is encoded in the type/op (D114–D120).
+- **Control flow:** block terminators `jump(block)`, `branch(cond, then,
+  else)`, `match(scrutinee, ty, arms)` (variant dispatch, D207/D213),
+  `fallible { next, trap }` for a single potentially trapping instruction
+  (mirroring `cfg::Terminator::Fallible`), `check { pass, fail }`,
+  `for_range`/`for_list` header shapes or explicit lowered loop blocks (S2
+  should keep a canonical form matching CFG loops for analysis), `return`,
+  `break`/`continue` targets, and `trap [kind@span ...]` (canonical
+  `trap::Trap` descriptions retained for diagnostics/tests).
+- **ABI placeholders:** `call` instructions name either an internal symbol,
+  an `extern` symbol, or a backend runtime symbol; argument forms retain
+  MIR `CallArg` distinction (`value`, `owned`, `ref { mutable }`,
+  `place_ref { place, mutable }`), with ABI classification performed only by
+  `abi.rs` (C ABI D016–D024, pinned Rust ABI D026–D028) during lowering, not
+  in the machine IR itself. Export wrappers and `main`/test entry symbols
+  follow D109/D110 naming.
+- **Runtime/data:** `str.const` and aggregate constants are module data
+  entries with deterministic ordering; runtime archive symbols
+  (`octo_parallel_map`, `octo_parallel_map_ctx`) are normal externs in the
+  `parallel_map` lowering; allocation/printing call targets are recorded as
+  explicit calls so the backend never invents hidden runtime behavior.
+- **Textual syntax:** line-oriented, deterministic, printable and
+  snapshot-testable (inspired by textual LLVM IR discipline D108 and Blood's
+  inspectable artifacts): `func @symbol(v0: i64, ...) -> T { bb0: ... }`,
+  `v3 = add.checked i64 v1, v2  ; trap OverflowAdd @src:line:col`, explicit
+  `trap ...` terminators and `fallible` edges, comments only for diagnostics
+  metadata. No unstable hash/pointer ordering.
+
+**Verifier rules (S2 must test all):**
+
+1. Every VReg is defined exactly once, in a dominating position (or is a
+   parameter/constant); every use is typed and defined.
+2. Types are concrete; `Str`/`List`/`Option`/`Result`/aggregate layout rules
+   agree with `abi.rs`/type definitions; vector lane counts are constants.
+3. Every terminator has valid targets; `fallible` trap blocks contain the
+   matching canonical trap site(s); `check` fail blocks match their check.
+4. Move/drop discipline is acyclic along MIR order: no use after move/drop
+   without a redefinition; every moved/owned local has a drop on every exit
+   path as MIR guarantees (D038–D043); copy vs affine types respected.
+5. Place chains are well-typed; `place_ref`/`lane`/`bounds` instructions
+   carry the original span used by trap diagnostics.
+6. Calls match declared signatures/ABI modes; `extern`/export attributes
+   match interface metadata; no hidden globals.
+7. `match` arms are ordered/deterministic and exhaustive per MIR lowering
+   (D207/D213), with explicit binding VRegs.
+8. Deterministic textual printing: same input -> byte-identical dump.
+
+**Per-stage MIR coverage matrix (first backend slices):**
+
+| Stage | MIR constructs covered | Must reject with diagnostic |
+| --- | --- | --- |
+| S3a | Int/Bool scalars, checked `+ - * / %`, unary neg/not, comparisons/logic, `Assign`, `If`, `Loop`, `ForRange` basics, `Return`, `Break`/`Continue`, source-located traps | `Str`, lists/aggregates, `Match`, calls to non-runtime, vectors, `Check`, `parallel_map`, `ForList` (until S4) |
+| S3b | `Callee::Function` internal calls (entry module), `main`/tests entry, `CallArg::Value`/simple `Ref`/`Owned` for scalars, `Drop` of copy types, `AssignPlace` on locals | cross-module symbols, C/Rust ABI externs, struct fields, owned/drop values |
+| S3c | structs/tuples layout + field places, `Swap`, `CompoundAssign`, `Destructure` (tuple patterns), `Check` (contract/assert), `ForList` on literal/indexed lists with bounds traps | enums/match, Option/Result, Str/list runtime, vectors, `PlaceRef`, `parallel_map` |
+| S4 | Str/List/Option/Result/enums/match/custom-index/operator dispatch after MIR, generics via monomorphization, modules/multi-module symbols, ABI interop fixtures, vectors (D114–D120), `parallel_map` runtime calls, trace parity | unsupported target/features or unmodeled constructs (never silent wrong code) |
+
+**Notes for S2 decision:** verify whether the machine IR keeps a structured
+loop/for form or lowers to explicit blocks; whether each trap site is a block
+terminator (`fallible`) or an attached trap edge; whether debug/source spans
+live in a side table rather than printed syntax; and how backend identity
+joins cache keys (D110/D134/D135). Nothing here is authorized until the S1/S2
+decisions; the existing textual LLVM backend and MIR/interpreter behavior are
+unchanged.
+
+### P2.2 Draft x86-64 Linux SysV lowering outline (design-only, S3 input)
+
+Target: Linux x86-64 System V ABI, matching the pinned host/CI target; no
+CPU extension assumptions beyond baseline x86-64 in the first slice. The
+machine IR stays target-neutral; this lowering table is target-specific and
+selectable from `target.rs` profiles. Output is textual assembly first,
+assembled/linked through the existing external toolchain driver before any
+object-emitter or linker ownership.
+
+**ABI boundary (must match existing C/Rust ABI behavior):**
+
+- Integer arguments `rdi, rsi, rdx, rcx, r8, r9`; return `rax`; stack
+  16-byte aligned at call boundaries; callee-saved `rbx, rbp, r12–r15`
+  preserved by prologue/epilogue. Bool values follow the C ABI
+  `zeroext i1` convention (`al`/`u8` with upper bits zero) as classified in
+  `abi.rs`; Int is 64-bit.
+- Aggregate/Str/List/Option/Result classification comes only from `abi.rs`
+  and must match LLVM's emitted ABI for interop fixtures (`tests/interop`,
+  `tests/rust_native`, `tests/rust_to_octo`); where LLVM uses an `sret`
+  hidden pointer or flattened fields, the owned backend mirrors it and the
+  differential harness checks C/Rust call compatibility. Rust ABI (D026–D028)
+  and C ABI (D016–D024) stay distinct classifications.
+- Runtime symbols are ordinary extern calls with the existing signatures:
+  `@octo_abort(ptr, len) -> !`, `@octo_print`, `@octo_print_int`,
+  `@octo_print_bool`, `@octo_print_vector`, `@octo_alloc`, `@octo_free`,
+  `@octo_str_*`, `@octo_parallel_map*` (worker function pointer + count +
+  optional context as emitted today), and `@octo_runtime_finish` at normal
+  program exit. Per-type `octo_drop_<key>`/`octo_clone_<key>` helper
+  generation must reproduce the LLVM path's semantics and internal linkage;
+  owned-backend lowering can start by calling runtime/helper sequences with
+  identical behavior rather than re-deriving drop order.
+
+**Instruction lowering table (first slice):**
+
+| Machine-IR op | x86-64 lowering |
+| --- | --- |
+| `const` (Int/Bool) | `movabs`/`mov` immediate to slot/reg |
+| `copy`/`move` scalar | register/slot move |
+| checked add/sub/mul | `add`/`sub`/`imul` + `jo` to `octo_abort` trap block (`OverflowAdd/Sub/Mul`) |
+| checked neg | `neg` + `jo` (`OverflowNeg`) |
+| div/rem | check divisor zero (`test`/`jz` -> `DivByZero`/`RemByZero`), check `INT64_MIN / -1` (`cmp`/`je` -> `OverflowDiv`/`OverflowRem`), then `cqo`/`idiv` |
+| comparisons/logic | `cmp` + `setcc`/`movzx`; short-circuit forms branch as MIR lowering orders them; bool `not` XOR/select |
+| branch/loop/for-range/for-list | labels + `cmp`/`jcc`/`jmp`, matching CFG block order and `loop_id` metadata; break/continue target blocks explicit |
+| locals/places | each address-taken local or place base gets stack slot; `lea` base + scaled index + field offset; list index bounds check before access (`IndexOutOfBounds` at bracket span); vector lane bounds (`LaneOutOfBounds` at lane span) |
+| calls | SysV register/stack argument marshaling, aligned stack, direct `call symbol`; internal, extern, export-wrapper, and runtime symbols all explicit; `CallArg::Ref` passes slot/place address; `PlaceRef` computed once before call as MIR specifies (D137) |
+| drops/clones | call generated `octo_drop_<key>`/`octo_clone_<key>` or inline copy for Copy types exactly matching MIR `Stmt::Drop`/`RValue::Clone` semantics |
+| lists/strings/aggregates/vectors | runtime helper calls (`octo_alloc`, `octo_str_*`, print helpers) and aggregate loads/stores mirroring existing layout rules in `llvm_ir.rs`; vectors use SIMD registers/stack slots or runtime helpers per D114–D120 semantics; exact layout to be frozen by S3 differential tests |
+| traps/checks | call `@octo_abort` with the canonical `Trap::message` bytes in module data (exact text/exit parity with interpreter/LLVM path); contract/assert fail branch mirrors `Check` lowering |
+| match/destructure | variant tag load + branch table/compare chain; arm binding slots; D206/D207/D213 binding order |
+
+**Allocator and code shape (S3 simplicity):**
+
+- Naive first strategy: every VReg gets one stack slot; fixed scratch
+  registers (`rax, rcx, rdx, r10, r11`), loads before use/stores after def;
+  prologue/epilogue saves callee-saved registers used by runtime calls.
+  Correctness and inspectability precede optimization; S5 later adds passes
+  under the §12 plan/recipe discipline with measurements.
+- Deterministic assembly printing (stable label numbering, stable data
+  ordering) for snapshots; function symbols follow D109 (`octo_fn_*`,
+  module mangling, entry `main`, export wrappers, test entries).
+- Rejected-with-diagnostic states at S3 boundaries: any machine-IR construct
+  not yet lowered produces an explicit compile-time error naming the
+  construct and span; no fallback to LLVM silently and no stub codegen.
+
+**Validation and open S3 questions:** assemble/link via the existing driver
+invocation so Clang/runtime archive identity and cache rules still apply;
+differential fixtures compare stdout/stderr/exit and trap text; disassembly
+inspection is a debugging aid, not a semantic oracle. Open: exact aggregate
+ABI mirroring tests to add first; whether trap messages use one module data
+blob per function or shared strings; whether S3 emits assembly via the driver
+to a temporary `.s` or adds an object path; how `octo_runtime_finish` is
+invoked on all exit paths for parity with LLVM emission.
+
+### P3.A1 Draft Direction A device-model note (design-only, GA0 input)
+
+Scope: what a GPU-targeting pipeline would mean for Octo without adopting a
+device runtime, syntax, or dependency. The device pipeline is a separate
+compilation pipeline beside the owned native backend, sharing the S1 backend
+contract and cache-key rules; no device syntax or semantics are authorized.
+
+- **Initial value subset:** `Int`/`Bool` scalars, `Vector[Int|Bool, N]`
+  operations, and the existing structured `parallel_map` worker shapes over
+  index/context arguments (D114–D121). Floats/tensors, strings/printing,
+  contracts/assert checks, dynamic allocation, closures, and arbitrary
+  recursion are explicitly out of the first model (rejected with diagnostics);
+  floats/tensors are their own decision (IEEE semantics, interpreter/report,
+  ABI, proof-lite treatment first).
+- **Kernel roots:** top-level `parallel_map` worker functions with
+  `(Int) -> Int` or `(Int, Int) -> Int` signatures are the only candidate
+  roots until a decision adds more. The host compilation emits a
+  **monomorphized root manifest** (symbol, parameter types, launch shape,
+  target profile) after mono/borrow; a separate device-compilation pass
+  consumes only that manifest as its input (Rust `std::offload` shape), never
+  the whole program, and produces a device image/module artifact keyed in the
+  cache.
+- **Execution/memory model:** linear global index derived from launch
+  dimensions; explicit read-only input buffers and output slots; explicit
+  host↔device transfer boundary with synchronous copy semantics initially
+  (no implicit migration, no zero-copy promise, no host pointers in device
+  code). Buffer length is passed with the buffer; out-of-range indices trap
+  or fail deterministically according to a recorded policy (no partial
+  silently-corrupted output). `Vector` lane operations map to lane-wise
+  scalar/SIMD-capable device ops without changing their existing semantics.
+- **Failure/trap policy:** device-side trap/error handling must be defined
+  before any surface lands (deterministic error propagation to host,
+  no detached asynchronous failure); printing and contract check messages do
+  not exist on device in the first model and are rejected at compile time.
+- **Target/profile/cache identity:** add a device target descriptor/version
+  plus runtime/toolchain identity to target/profile metadata and cache keys
+  (alongside backend identity and module interface fingerprints D110/D134/
+  D135); the same program compiled for CPU vs device never shares object or
+  executable cache entries. `llvm_version.rs`-style feature gating applies if
+  the device path ever uses textual LLVM/offload tooling.
+- **External runtime boundary:** embedding/launching a device image requires
+  an explicit external runtime/FFI or backend decision, pinned toolchain
+  versions, and a recorded dependency policy; no third-party GPU crate enters
+  the workspace beforehand. Candidate backends (SPIR-V/Vulkan/OpenCL,
+  PTX/CUDA, Metal, LLVM offload tooling) are evaluated read-only in a
+  comparison table; OctoFlow-style runtime SPIR-V JIT remains rejected
+  (one-backend/no-JIT rule D107/D108 unless a new decision overturns it).
+- **Planning reuse:** candidate alternatives (scalar/CPU SIMD/structured
+  parallel/device) follow the §12 legality → plan-recipe model; device
+  heuristics (block/wave/tile sizes, shared-memory limits, divergence
+  constraints) live in target-profile tables, and runtime variant selection
+  only after measured thresholds. GA1 starts with planning dumps over
+  existing `Vector`/`parallel_map` lowerings, not code generation.
+
+Open GA0 questions for a later decision: which device runtime/toolchain is
+first, whether the device artifact is integrated through an offload manifest
+only or a full separate target, exact buffer ownership/transfer API (if any
+surface exists), and how `tests/run`/`tests/oracle` semantics extend to
+device execution without an interpreter implementation.
+
+### P3.B1 Direction B spike prerequisites (checked 2026-12-28)
+
+Host toolchain check: no Futhark compiler (`futhark*`) is installed on this
+host (PATH and `/usr/bin` checked). The spike therefore starts with the
+CPU-reference/SoA measurement step (flatten one `cfg.rs` analysis, e.g.
+liveness/move-state over integer-indexed blocks/locals) and a pure-C or
+scratch harness prototype; adding a Futhark/CUDA/Metal/OpenCL toolchain
+requires its own decision before any dependency enters the workspace. Do not
+start with lexer/parser or register allocation; require scheduling-order
+independent output and cold/incremental/batch timings against the CPU path.
+
+### P3.C1 Draft Direction C residency boundary spec (design-only, GC0 input)
+
+Scope: define what "GPU-resident compiler toolchain" could mean for Octo
+without adopting a platform, runtime, or invariant change. Precedent facts
+checked read-only: nCPU's `docs/gpu/compilation_pipeline.md` describes a
+Metal-hosted ARM64 machine running a self-hosting C compiler with a
+content-addressed `CompileCache` (`~/.ncpu/compile_cache/`) and an NCCD
+binary format instead of ELF for GPU memory; its `docs/gpu/
+rust_metal_kernel.md` reports self-compile timing differences between
+GPU-hosted and other runs; Pareas demonstrates compiler stages expressed as
+parallel kernels with host orchestration; Direct GPU Compilation treats the
+GPU as the primary execution environment with host RPC for missing services.
+None of these is an adopted dependency or benchmark for Octo.
+
+**Stage boundary (proposed):** resident candidates are bulk, CPU-independent
+stages over already-flat data: lexing/token tables, declaration-level
+resolution batches, CFG/liveness/move-state dataflow over functions, and
+plan/optimizer batch evaluation. Host-resident by default: filesystem and
+process I/O, manifest/cache file management, toolchain spawning (assembler/
+linker/Clang), diagnostics formatting/transport to CLI, test harness,
+interpreter oracle runs, and anything requiring OS signals or sockets. A
+stage is moved only with explicit host↔device interface and deterministic
+output ordering; no resident stage changes observable language semantics.
+
+**Host services / RPC boundary:** define a minimal synchronous host IPC
+surface (read file/manifest and write artifact, fetch runtime/interface
+metadata, report diagnostics/progress, abort/cancel) with typed request/
+response records; no network assumptions, no host filesystem calls from
+device kernels, no dynamic loading. Failure of a host service is an explicit
+diagnostic, never a silent CPU fallback with different semantics.
+
+**Determinism, replay, and trace:** every resident compilation must be
+byte-identical across runs for the same inputs (canonical sorting of
+tables/output, deterministic reductions/order, fixed schedule-independent
+results); a replayable trace of stage inputs/outputs and cache digests must
+exist for debugging (nCPU debugger/trace precedent); nondeterministic
+scheduling may change timing but never output. Interpreter and LLVM outputs
+remain the oracle regardless of where a pass ran.
+
+**Cache keys and artifacts:** content-addressed results include input source
+digests, module interface fingerprints (D110/D134/D135), backend/resident
+implementation identity, target/profile, runtime/toolchain version, and
+scheduling-affecting parameters; cache directories/artifact paths follow the
+existing `OCTO_CACHE` controls; cache is functional/immutable so parallel
+writers cannot tear entries. Artifact format for resident stages must be
+versioned and readable by CPU tooling for inspection.
+
+**Failure diagnostics:** unsupported stages/ops/platform limits fail before
+execution with an explicit message naming the stage/construct; device-side
+errors propagate synchronously to the host CLI with source locations; no
+partial silent outputs; resource limits (buffer sizes, dispatch counts,
+compile budgets) are deterministic declared limits.
+
+**Platform survey (read-only candidates, no choice yet):** Metal (nCPU
+precedent, Apple-only), CUDA/PTX (NVIDIA, with LLVM offload tooling
+precedent), OpenCL/SPIR-V and Vulkan compute (OctoFlow/SPIR-V and Futhark
+OpenCL/HIP precedents), WebGPU/WGSL (Futhark `CWebGPU` backend exists as a
+research target), and CPU fallback. Each candidate requires its own
+platform/runtime/version/dependency decision and capability probe; no
+third-party crate enters the workspace beforehand.
+
+**Economics template:** measure per stage on cold builds, incremental builds,
+and large generated batches: CPU baseline, data marshaling/transfer cost,
+kernel/dispatch cost, total wall time, determinism check, and memory
+footprint. Require a concrete use case where residency beats the CPU-hosted
+pipeline and Direction B batch execution; otherwise keep the research demo
+and close the track. No budgets or speedup claims before measured baselines.
+
+**Smallest honest GC1 demo scope:** one deterministic stage (for example a
+batched CFG/liveness or declaration scan over flat tables) running on a
+host-compatible GPU path with synchronous host RPC for inputs/outputs/report,
+replayed byte-identically across runs, with a trace file and measured timing
+vs CPU. No compiler integration, no default path change, no new workspace
+dependency; any extension of scope requires GC3 platform/runtime/invariant
+decisions.
+
+### P3.A2 Direction A runtime/toolchain comparison notes (read-only)
+
+No runtime or dependency is chosen; this table only records what the sibling
+sources show and what a GA0/GA3 decision must settle. Verify exact
+licenses/versions before any reuse.
+
+| Candidate path | Precedent observed in siblings | Likely artifact/interface shape | Decision questions before adoption |
+| --- | --- | --- | --- |
+| LLVM offload + OpenMP runtime | Rust `std::offload` three-pass manifest → device → host embed using OpenMP offload runtime and LLVM tooling; works with amdgcn/nvptx targets | Host manifest of monomorphized roots; separate device compile; host embeds image; runtime call/AOT | Adds LLVM/offload toolchain dependency and version gate; `llvm_version.rs` extension; target list; runtime archive/linking |
+| SPIR-V + Vulkan/OpenCL compute | OctoFlow emits SPIR-V bytecode via an IR builder; Futhark has OpenCL/HIP/WebGPU codegen backends | Device module artifact + runtime command/pipeline setup + buffer upload/download | SPIR-V toolchain availability; driver/runtime dependency; validation; deterministic copy semantics; no runtime JIT |
+| PTX/CUDA | Futhark CUDA backend; Rust offload amdgcn/nvptx device compile precedent | Textual/LLVM-like device module + CUDA runtime | Vendor-only runtime; toolchain/version pinning; sync copy default; no host pointers |
+| Metal | nCPU hosts an ARM64 machine and self-hosting compiler in Metal shaders | Apple-only compute shader/command queue runtime | Platform lock-in; not Linux CI compatible for default; research-only unless a decision says otherwise |
+| WebGPU/WGSL | Futhark `CWebGPU.hs` research backend exists | Browser/WebGPU compute pipeline | Async/validation model; not first native choice; separate decision |
+
+GA3 decision must pin: first runtime/toolchain and version floor; artifact
+format and embedding path; buffer/transfer API (or absence); error/trap
+propagation; cache-key versioning; what remains unsupported/rejected; and
+measured comparison including transfer/dispatch overhead (not just kernel
+time). Direction A remains gated behind V2 planning measurements and its own
+runtime/backend decision; no syntax/dependency is implied here.
+
+### P4.3 Remaining sibling source-reading appendix (2026-12-28)
+
+Read-only review; no source copied; licenses to check before any reuse.
+
+- **Rust `std::offload`** (`rust/src/doc/rustc-dev-guide/src/offload/
+  {usage,internals,installation,contributing}.md`): internals describe a
+  "single-source, three-pass compilation" — host pass writes a manifest of
+  every `#[offload_kernel]` instance with concrete generic arguments; device
+  pass (`nvptx64`, `amdgcn-amd-amdhsa`, future intel) reads the manifest via
+  `-Zoffload=Device=<manifest>` and adds those instances as monomorphization
+  roots; host pass emits OpenMP offload runtime calls, uses type-system
+  ownership to decide move-to/from/both for kernel arguments, and loads
+  device artifacts. Device compilation recompiles kernels (does not yet use
+  the query system). `core::offload::Region` is a host handle to a contiguous
+  memory region partitioned across execution units; `offload!` calls
+  `check_launch`; only `Region` passed by value can be mapped like slices,
+  and nested regions are rejected during type checking.
+- **Zig** (`zig/src/Air.zig`, `zig/src/codegen/*`): `Air` is per-function
+  analyzed IR produced by Sema and consumed by codegen; data is a
+  `MultiArrayList(Inst)` with `tag`/`data` plus an `extra` `u32` index array
+  (SoA-friendly layout); exposes `Air/Legalize.zig`, `Air/Liveness.zig`,
+  `Air/Print.zig`, `Air/Verify.zig`; backends exist for x86_64, aarch64,
+  arm, riscv64, wasm, spirv, llvm, c. Confirms per-target codegen and
+  explicit verify/legalize/liveness as first-class passes.
+- **GHC** (`ghc/compiler/GHC/Llvm/Syntax.hs`, `Ppr.hs`, `Types.hs`,
+  `MetaData.hs`; `ghc/compiler/GHC/CmmToAsm/`): typed LLVM module model
+  (`LlvmModule`, `LlvmFunction`, `LlvmBlock`, `LlvmStatement`, `LlvmExpression`,
+  atomic ordering/op types) with a separate pretty-printer module; native
+  code generator directories (`CmmToAsm/AArch64`, `CFG`, `BlockLayout`,
+  `Dwarf`) alongside the optional LLVM backend. Confirms typed builder/printer
+  boundary and own-codegen-with-optional-LLVM pattern.
+- **Futhark** (`futhark/src/Futhark/Passes.hs`, `CodeGen/Backends/*`,
+  `CodeGen/OpenCL/Heuristics.hs`): typed pass pipelines `standardPipeline :
+  Pipeline SOACS SOACS`, `gpuPipeline :: Pipeline SOACS GPU`,
+  `gpumemPipeline :: Pipeline SOACS GPUMem`, `seqPipeline`,
+  `mcPipeline`; backends include CUDA, OpenCL, HIP, WebGPU, multicore
+  C/ISPC/WASM, Python, sequential C; OpenCL heuristics table module exists.
+  Confirms representation-changing per-target pipelines and heuristic tables.
+- **Pareas** (`pareas/src/compiler/frontend.fut` 159 lines, `backend.fut`,
+  `passes/{ids,reorder,symbol_resolution,tokenize,type_resolution,util,...}.fut`,
+  ~6.1k Futhark lines total): parallel compiler passes (tokenize,
+  symbol/type resolution, reorder, ids) in Futhark with C++ host
+  (`main.cpp`, `frontend.cpp`, `backend.cpp`). Confirms table-shaped parallel
+  passes + host orchestration, and the scale mismatch with Octo's full
+  compiler.
+- **nCPU** (`nCPU/docs/gpu/compilation_pipeline.md`, `docs/gpu/
+  rust_metal_kernel.md`, `docs/architecture/HERO_THESIS.md`): GPU-hosted ARM64
+  emulator (~1.9M IPS claim), self-hosting `cc.c` compiled by host GCC to
+  stage0 then run on Metal; `CompileCache` at `~/.ncpu/compile_cache/` skips
+  recompilation; NCCD binary format used because GPU filesystem lacks
+  `lseek` for ELF section patching; docs mention self-compile timing rows.
+  Treat neural/JEPA and performance claims as project assertions, not
+  verified measurements. Relevant pattern: deterministic GPU hosting +
+  content-addressed compile cache + replay/debug tooling.
+- **Blood** (`blood/compiler/{bir,check,codegen,comptime,derive,drive,emit,
+  llvm,cfg,prove,...}`): self-hosting pipeline with BIR/check/codegen and
+  separate `llvm` emitter; earlier research notes record its textual LLVM IR
+  + Clang strategy, query/store incremental checks, contracts, and
+  measurement-first engineering rules.
+- **Ahsare** (`ahsare/docs/DESIGN_V15.md`; earlier notes): `ahsare prove`
+  returns `proved` / `FAILED` / `open` per function with concrete
+  counterexamples and check stripping for proved lines; notes explicitly say
+  unproved lines stay run-time checks and recursion termination is outside
+  the claim. Confirms honest verdict vocabulary and proof-driven check
+  removal as the model for Octo's S5 optimizer.
+
+### Remaining backlog next actions after this pass
+
+All research/design backlog items are complete (D274 closes the S2
+research-prototype scope; P1/V1/V2 prototype and design tails are complete).
+Remaining work is gated future implementation: S3–S7 owned-backend slices in
+`docs/forward-design.md` §11, GPU Directions A/C under D261, and any P3.B1
+revisit only if workload scale or toolchain changes (V3 is closed as a
+deliberate deferral by D279 with explicit revisit triggers). Direction B is provisionally closed as a negative
+feasibility result based on real corpus sizes and proxy timings; Direction
+A/C remain design-only pending their decisions. D259–D274 record the
+S1/planning/GPU-gate decisions, the standalone S2/V1/V2 prototype slices, the
+devtool inspection transport, the CFG loop-region slice, the proof-lite
+evidence slice, the loop-predicate refinement slice, the V2 cost-input/
+measurement baseline, the transactional apply/revert design, the
+S2-scope/S3-S4 gating decision, the D275 export-signature model, the D276
+hybrid policy and differential tooling, the D277 first x86-64 scalar slice,
+the D278 scalar control-flow/check/string-literal extension; D279 closes the
+V3 predication/EVL research gate as a deliberate deferral with explicit
+revisit triggers; D280 promotes the standalone S5 transaction prototype;
+D281 extends the machine-IR/ABI Option/Result signature model, D282 adds
+Option/Result literal/match verification, D283 wires opt-in
+`OCTO_BACKEND=owned` into native `build`/`run` with backend-tagged caching and
+no-fallback errors, D284 extends the owned subset with `Str` ownership
+values, string operations, and internal value calls, and D285 adds Copy
+struct values plus `ref`/`mut ref` scalar/struct parameter and field support,
+D286 models scalar Copy `.clone()` on locals/fields, D287 adds affine
+single-`Str`-field structs with ownership, D288 adds owned fixed-width
+vector values and lane places, D289 adds unit-variant enums and `match`, and
+D290 adds Copy payload enums with match bindings and affine `Str`-field
+compound assignment, D291 adds affine `Str`-field clone/assignment, D292
+adds structural tuples, destructuring, and tuple pattern/guard matches,
+D293 adds affine `Str`-payload enums with recursive enum clone/drop and
+`Str` match bindings, D294 adds owned `List[Int]` locals/literals,
+`len`, `ForList`, `parallel_map`/context calls, and owned drops, and D295
+adds `List[Int]` indexed reads and index place assignment with unsigned
+bounds checks and traps, and D296 adds owned `List[Int]` value parameters,
+call-argument ownership transfer, and scalar `.clone()` on indexed
+elements, D297 adds variable-size struct frame-tail storage,
+`List[Int]` struct fields, and field-rooted list index reads, D298 adds
+built-in `Option`/`Result` enum lowering and scalar `List[Bool]`, and D299
+adds `ref`/`mut ref Str` parameters, D300 adds `ref`/`mut ref List[Int]`
+parameters and `Swap` places, D301 adds nested struct fields with
+recursive layout, composite literal fields, nested field assignment/compound
+assignment, and recursive drops, and D302 adds `List[Str]` literals/reads/
+writes/compound assignment/recursive drops and compound index place
+assignment, and D303 adds `List[Int]`/`List[Str]` returns via hidden sret
+and nested non-affine enum payload fields, and D304 adds frame-tail enum
+storage with tuple payload fields and tuple enum-pattern destructuring, and
+D305 adds non-affine struct list elements, hidden-sret wide struct returns,
+and affine struct clones, and D306 adds wide struct scratch storage,
+by-reference `Str`/aggregate call arguments, struct place assignment, and
+list/nested struct clones, and D307 adds vectors as non-affine struct/list
+aggregates with lane place chains, vector indexing/field reads, lane
+swap/compound/clone, and elementwise vector compound assignment, and D308
+adds deterministic seeded three-way differential fuzzing, D309 adds owned
+x86-64 native `--library` archives with scoped `export "C"` scalar/`Str`
+wrappers, explicit `export-abi`/`export-signature` rejection, and
+backend-tagged archive caching, and D310 adds owned native `--link` builds
+and scoped extern `C`/`Rust` scalar/borrowed-`Str` calls with runtime-ABI
+export scripts and rpaths, and D311 adds owned x86-64 C-ABI export wrappers
+for scalar `List[Int]`/`List[Bool]` and scalar-payload `Option`/`Result`
+with `List[Bool]` byte/qword conversion and ownership transfer, and D312
+adds owned x86-64 `extern "C"` calls for scalar `List[Int]`/`List[Bool]` and
+scalar-payload `Option`/`Result` with staged argument conversion and
+tag/payload normalization, and D313 adds owned x86-64 C-ABI `List[Str]`
+export wrappers and extern calls with CStr-array and owned-element ownership
+transfer, and D314 adds owned x86-64 C-ABI `Option[Str]`/`Result[Str, Str]`
+export wrappers and extern calls with SysV stack aggregates, hidden `sret`
+returns, normalized tags, and owned/borrowed string transfer or cloning, and
+D315 adds owned internal `Option[List[...]]` enum payloads and owned x86-64
+C-ABI `Option[List[Int]]`/`Option[List[Bool]]`/`Option[List[Str]]` export
+wrappers and extern calls with C/owned list payload conversion and deep enum
+list clones, and D316 adds owned internal nested scalar-list elements
+`List[List[...]]` with recursive deep clone/drop, chained indexing, nested
+literals, and list-valued place/field assignment, and D317 adds owned x86-64
+C-ABI nested-list export wrappers and `extern "C"` calls for scalar nested
+lists and `Option[List[List[...]]]` with recursive depth-aware conversions,
+and D318 adds owned x86-64 native Rust ABI `export "Rust"` wrappers and
+generated `--rust-crate` archives over the pinned `Int`/`Bool`/borrowed `Str`
+profile, and D319 adds owned internal list elements of Copy enum-shaped types
+(`Option`/`Result`/user enums with inline qword rows and enum-derived
+strides), and D320 adds owned internal affine enum list elements with
+per-element variant-aware deep clone/drop, indexed clone, and index place
+assignment, and D321 widens C-ABI lists on both LLVM and owned to
+scalar-payload `Option`/`Result` elements (`List[Option[Int]]`,
+`List[Option[Bool]]`, scalar `List[Result[...]]`, recursive
+`List[List[Option[...]]]`/`Option[List[Option[...]]]`) with normalized
+16-byte `%T.COption`/`%T.CResult` and internal enum rows, and D322 fixes
+affine loop ownership drops on both LLVM and owned (clearing match scrutinee
+drop/enum flags after arm-binding transfer and keeping non-owning
+`Field`/`Index` view temps unowned) with the `affine_match_loop_views` run
+fixture, and D323 adds C-ABI lists of affine enum elements
+(`List[Option[Str]]`/`List[Result[Str, Str]]`) on LLVM and owned with
+24-byte `%T.COptionStr`/`%T.CResultStr` rows, 32-byte owned internal enum
+rows, and ownership transfer/cloning, and D324 makes C-ABI
+`Option[List[...]]` compose with those affine enum list elements, and D325
+extends C-ABI nested list element chains to affine `Option[Str]`/
+`Result[Str, Str]` leaves, and D326 adds C-ABI `Option[List[...]]` list
+elements on both backends using 24-byte `%T.COptionList` rows with recursive
+nested payload conversion, and D327 adds direct C-ABI nested scalar options
+`Option[Option[Int]]`/`Option[Option[Bool]]` on LLVM, owned x86-64, and
+wasm32 with 24-byte `%T.COptionOption` values, and D328 adds direct nested
+scalar option C-ABI list rows and nested compositions on all three targets,
+and D363 extends direct nested scalar options and rows to depth three
+(`Option[Option[Option[Int]]]`/`Option[Option[Option[Bool]]]`) with 32-byte
+`%T.COptionOptionOption` values, and D364 extends direct nested scalar options
+and rows to depth four with 40-byte `%T.COptionOptionOptionOption` values,
+and D365 generalizes direct nested scalar options and rows to depths `2..=31`
+with dynamically named LLVM types, `depth+1` flattened wasm arguments, and
+dynamically sized owned wrapper frames/staging, and D366 adds standalone
+`Option[Result[Int|Bool, Str]]`/`Option[Result[Str, Int|Bool]]` values and
+list rows as 32-byte `%T.COptionMixedResult` aggregates with outer-tag
+normalization, zeroed `None` payloads, and tag-branching string
+transfer/cloning, and D367 adds standalone `Option[Result[Str, Str]]` values
+and list rows as 32-byte `%T.COptionStrResult` aggregates with outer-tag
+normalization, zeroed `None` payloads, and tag-branching string
+transfer/cloning, and D368 adds standalone `Option[Option[Str]]` values and
+list rows as 32-byte `%T.COptionOptionStr` aggregates with outer-tag
+normalization, zeroed `None` inner payloads, and tag-branching string
+transfer/cloning, and D369 adds standalone `Option[Option[Option[Str]]]`
+values and list rows as 40-byte `%T.COptionOptionOptionStr` aggregates with
+outer/mid-tag normalization, zeroed inner `None` payloads, and recursive
+string transfer/cloning, and D370 adds standalone
+`Option[Option[Option[Option[Str]]]]` values and list rows as 48-byte
+`%T.COptionOptionOptionOptionStr` aggregates with outer/mid/inner-tag
+normalization, zeroed deeper `None` payloads, and recursive string
+transfer/cloning, and D371 generalizes direct nested affine `Str` options and
+list rows to depths `2..=31` with dynamically emitted `%T.COption...Str`
+chains, `8*(depth+2)`-byte C values/rows, and depth-generic recursive
+conversion on all three targets, and D372 adds standalone
+`Result[Option[Str], Option[Str]]` values and list rows as 32-byte
+`%T.CResultOptionStr` aggregates with independent result/option tag
+normalization, zeroed option `None` payloads, and string transfer/cloning on
+all three targets, and D373 adds asymmetric `Result[Option[Str], Str]` and
+`Result[Str, Option[Str]]` values and list rows reusing that aggregate with
+plain-`Str` option-tag canonicalization and ownership, and D329 aligns owned
+x86-64 `Bool` payload normalization with LLVM
+non-zero-to-true semantics for scalar/nested `Option`/`Result` values and
+list rows, D330 adds owned x86-64 internal nested affine enum payload
+fields with recursive layout, clone, and drop, D331 adds owned hidden-sret
+returns for internal enum values wider than four qwords, and D332 adds owned
+struct fields holding scalar and affine enum-shaped values with inline qword
+layout, deep clone/drop, field assignment, and parameter/return support, and
+D333 adds owned struct fields holding tuple values with inline tuple layout,
+recursive clone/drop, and tuple field assignment, D334 adds owned tuple
+elements holding lists, enum-shaped values (including affine options/results),
+and vectors with recursive clone/drop, destructuring, and nested tuple-field
+assignment, D335 adds owned tuple elements holding affine struct values
+with recursive layout/clone/drop, destructuring, and nested tuple-field
+assignment, D336 adds owned lists of affine struct elements with deep
+clone/drop, index assignment, and struct/tuple/enum/option compositions, and
+D337 adds owned enum payload fields holding copy and affine struct values
+with inline layout, clone/drop, match bindings, and `Option`/`Result`
+compositions, and D338 adds owned nested lists over copy and affine struct
+leaves with recursive deep clone/drop, inner-list index assignment, and
+struct/enum/option/tuple compositions, and D339 adds owned nested lists over
+valid enum-shaped leaves including affine/copy user enums, nested affine
+options, and option/result list payloads, while still rejecting affine
+user-enum C-ABI elements, deeper or affine nested options beyond D330/D327,
+aggregate C ABI, and wasm under owned,
+D340 adds owned enum payload fields holding fixed-width vector values, and
+D341 adds owned lists of structural tuple elements including affine/nested
+tuples, D342 adds owned nested lists over fixed-width vector leaves with
+vector `.clone()` and deep clone/drop, D343 adds C-ABI lists of
+scalar-payload user-enum elements on LLVM and owned x86-64 with 16-byte
+`%T.CEnum` rows, nested and `Option[List[...]]` compositions, `Bool` payload
+normalization, and out-of-range tag normalization, D344 adds standalone
+C-ABI parameters and returns of scalar-payload user enums on both backends
+with the same 16-byte row and normalization, D345 extends the
+freestanding wasm32 C-export fixture and Node host to exercise scalar-payload
+user-enum list rows and standalone values through the shared LLVM path, and
+D346 adds C-ABI lists of affine-payload user-enum elements on LLVM and owned
+x86-64 with 24-byte `%T.CEnumAffine` rows, string ownership transfer or
+`octo_str_clone` cloning, `Bool` payload normalization, and out-of-range tag
+normalization, and D347 extends the same 24-byte row to standalone
+C-ABI parameters and returns of affine-payload user enums on LLVM and owned
+x86-64 with SysV `byval`/hidden-`sret` native passing, wasm aggregate
+lowering, string ownership transfer/cloning, and `Bool`/tag normalization,
+and D348 extends the freestanding wasm32 C-export fixture and Node host to
+exercise affine-payload user-enum standalone values and list rows (and fixes
+the wasm export wrapper affine-enum parameter declaration), and D349 adds
+standalone two-element scalar structural tuple `(Int|Bool, Int|Bool)` C-ABI
+values on LLVM, owned x86-64, and wasm32 with 16-byte `%T.CTuple2` rows,
+direct two-register SysV passing, flattened wasm aggregate calls, and `Bool`
+normalization, D350 adds those two-element scalar tuples as C-ABI list
+elements (`List[T]`, nested lists, and `Option[List[...]]` compositions) on
+LLVM, owned x86-64, and wasm32 with 16-byte normalized `%T.CTuple2` rows,
+D351 adds standalone `Option`/`Result` values of those tuples as 24-byte
+`%T.COptionTuple`/`%T.CResultTuple` aggregates with tag/`Bool` normalization
+and zeroed inactive payloads on all three targets, and D352 adds those
+tuple-backed `Option`/`Result` values as C-ABI list rows (`List[Option[...]]`,
+`List[Result[...]]`, nested lists, and `Option[List[...]]` compositions)
+with 24-byte normalized rows on all three targets, and D353 adds standalone
+one- or two-field scalar user structs as 16-byte `%T.CStruct_<Name>` C-ABI
+values with `Bool` normalization, zeroed absent fields, and backend/wasm
+fixtures on all three targets, D354 adds those scalar structs as C-ABI list
+rows (`List[S]`, nested lists, and `Option[List[S]]` compositions) with fixed
+16-byte C rows, stride-aware internal conversion, `Bool` normalization, and
+zeroed absent second words on all three targets, and D355 adds standalone
+`Option[S]`/`Result[S1, S2]` C-ABI values over those scalar structs as
+24-byte `%T.COptionStruct`/`%T.CResultStruct` aggregates with tag/word
+normalization and zeroed inactive payloads on all three targets, and D356
+adds those struct-payload `Option`/`Result` values as C-ABI list rows
+(`List[Option[S]]`/`List[Result[S1, S2]]`, nested lists, and
+`Option[List[...]]` compositions) with fixed 24-byte C rows, stride-aware
+internal enum rows, tag/word normalization, and zeroed inactive/absent words
+on all three targets, and D357 adds standalone `Option[E]`/`Result[E1, E2]`
+C-ABI values over scalar-payload user enums as 24-byte
+`%T.COptionEnum`/`%T.CResultEnum` aggregates with outer/inner tag and `Bool`
+normalization, zeroed inactive `None` payloads, SysV `byval`/hidden-`sret`
+passing, and wasm out-pointer-plus-three-`i64` calls on all three targets, and
+D358 adds those enum-payload `Option`/`Result` values as C-ABI list rows
+(`List[Option[E]]`/`List[Result[E1, E2]]`, nested lists, and
+`Option[List[...]]` compositions) with fixed 24-byte C rows, stride-aware
+internal enum rows, outer/inner tag and `Bool` normalization, and zeroed
+inactive `None` inner words on all three targets, and D359 adds standalone
+mixed scalar/`Str` `Result` C-ABI values
+(`Result[Int|Bool, Str]`/`Result[Str, Int|Bool]`) as 24-byte
+`%T.CResultMixed` aggregates with normalized tags, zeroed inactive scalar
+words, tag-branching string transfer/cloning, and SysV `byval`/hidden-`sret`
+or wasm sret-plus-three-flattened-`i64` calls on all three targets, and D360
+adds those mixed scalar/`Str` `Result` values as C-ABI list rows
+(`List[Result[Int|Bool, Str]]`/`List[Result[Str, Int|Bool]]`, nested lists,
+and `Option[List[...]]` compositions) with fixed 24-byte `%T.CResultMixed`
+rows, stride-aware internal enum rows, tag and `Bool` normalization, zeroed
+inactive scalar words, tag-branching string transfer/cloning, and SysV
+`byval`/hidden-`sret` or wasm sret-plus-three-flattened-`i64` calls on all
+three targets, and D361 generalizes standalone enum-shaped `Option`/`Result`
+C-ABI values to built-in scalar `Option`/`Result` payloads
+(`Option[Result[...]]`, `Result[Option[...], ...]`,
+`Result[Result[...], ...]`) as 24-byte `%T.COptionEnum`/`%T.CResultEnum`
+aggregates with inner tag/`Bool`/inactive-`None` normalization and SysV
+`byval`/hidden-`sret` or wasm sret-plus-three-flattened-`i64` calls, and D362
+adds those built-in enum-shaped `Option`/`Result` payloads as C-ABI list rows
+(`List[Option[Result[...]]]`, `List[Result[Option[...], ...]]`,
+combinations with user-enum payloads, nested lists, and `Option[List[...]]`
+compositions) with fixed 24-byte C rows, stride-aware internal enum rows,
+outer/inner tag and `Bool` normalization, zeroed inactive `None` inner words,
+and SysV `byval`/hidden-`sret` or wasm sret-plus-three-flattened-`i64` calls on
+all three targets, and D363 extends direct nested scalar options and list rows
+to depth three with 32-byte `%T.COptionOptionOption` values and SysV
+`byval`/hidden-`sret` or wasm sret-plus-four-flattened-`i64` calls on all three
+targets, and D364 extends direct nested scalar options and list rows to depth
+four with 40-byte `%T.COptionOptionOptionOption` values and SysV
+`byval`/hidden-`sret` or wasm sret-plus-five-flattened-`i64` calls on all three
+targets, and D365 generalizes direct nested scalar options and list rows to
+depths `2..=31` with dynamically named LLVM types, `depth+1` flattened wasm
+arguments, and dynamically sized owned wrapper frames/staging, and D366 adds
+standalone `Option[Result[Int|Bool, Str]]`/`Option[Result[Str, Int|Bool]]`
+values and list rows as 32-byte `%T.COptionMixedResult` aggregates with
+outer-tag normalization, zeroed `None` payloads, and tag-branching string
+transfer/cloning on all three targets, and D367 adds standalone
+`Option[Result[Str, Str]]` values and list rows as 32-byte
+`%T.COptionStrResult` aggregates with outer-tag normalization, zeroed `None`
+payloads, and tag-branching string transfer/cloning on all three targets, and
+D368 adds standalone `Option[Option[Str]]` values and list rows as 32-byte
+`%T.COptionOptionStr` aggregates with outer-tag normalization, zeroed `None`
+inner payloads, and tag-branching string transfer/cloning on all three
+targets, D369 adds standalone `Option[Option[Option[Str]]]` values and
+list rows as 40-byte `%T.COptionOptionOptionStr` aggregates with outer/mid-tag
+normalization, zeroed inner `None` payloads, and recursive string
+transfer/cloning on all three targets, and D370 adds standalone
+`Option[Option[Option[Option[Str]]]]` values and list rows as 48-byte
+`%T.COptionOptionOptionOptionStr` aggregates with outer/mid/inner-tag
+normalization, zeroed deeper `None` payloads, and recursive string
+transfer/cloning on all three targets, D371 generalizes direct nested affine
+`Str` options and list rows to depths `2..=31` with dynamically emitted
+`%T.COption...Str` chains, `8*(depth+2)`-byte C values/rows, and depth-generic
+recursive conversion on all three targets, D372 adds standalone
+`Result[Option[Str], Option[Str]]` values and list rows as 32-byte
+`%T.CResultOptionStr` aggregates with independent result/option tag
+normalization, zeroed option `None` payloads, and string transfer/cloning on
+all three targets, and D373 adds asymmetric `Result[Option[Str], Str]` and
+`Result[Str, Option[Str]]` values and list rows reusing that aggregate with
+plain-`Str` option-tag canonicalization and ownership, while still rejecting
+`Result` over
+mixed-result payloads, affine direct nested `Str` options deeper
+than depth thirty-one, multi-field user enums, depth-thirty-two nested scalar
+options, and general aggregate C ABI.
+No research/design backlog item is left partial,
+while further S3/S4 concrete-lowering coverage, remaining export/ABI and
+extern signature parity, optimizer pass activation, default-backend flip, and
+wasm under `owned` remain decision-gated.
+
+### P3.B1 spike result — SoA CFG liveness, CPU vs OpenMP batch (2026-12-28)
+
+Scratch-only proxy experiment (`scratch/direction-b-liveness-spike.c`,
+git-ignored; not part of the compiler or workspace). It implements a
+deterministic synthetic CFG generator (64 blocks, 256 locals per function,
+conditional/back edges) and a bitset liveness fixed point matching the
+`cfg.rs` block/liveness dataflow shape, using structure-of-arrays edge and
+bitmask tables. Compiled with `gcc -O2` and separately with
+`gcc -O2 -fopenmp`; parallel loop is `schedule(static)` over independent
+functions with an XOR checksum reduction (exact match verified every run).
+Reported numbers are best of 3–20 reps on the current Linux x86-64 host
+(i9-9900K, gcc 9.4.0); they are proxy observations, not Octo end-to-end
+timings and not GPU measurements.
+
+| workload | functions | seq best (ms) | OpenMP best (ms) | speedup | checksum match |
+| --- | ---: | ---: | ---: | ---: | --- |
+| incremental/single | 1 | 0.004 | 0.006 | 0.67x | yes |
+| batch small | 64 | 0.297 | 15.518 | 0.02x | yes |
+| batch medium | 512 | 2.535 | 2.255 | 1.12x | yes |
+| large batch | 8192 | 47.399 | 20.867 | 2.27x | yes |
+
+Observations matching the plan's risk model: dispatch/thread-pool overhead
+dominates tiny workloads (small batch regresses sharply), medium batches
+barely break even, and only large batches amortize overhead; synthetic graph
+size/memory (~64 MiB bitsets at 8192 functions) is already far larger than
+typical Octo compilation units, so a GPU kernel is not justified from this
+proxy alone. Next evidence before any kernel/dependency decision: measure
+real Octo CFG/analysis data sizes from the compiler corpus, then decide
+whether a batched analysis ever reaches the large-batch regime; otherwise
+close Direction B as a negative feasibility result. No Futhark/GPU toolchain
+is installed on this host; adding one remains decision-gated.
+
+### P3.B1 follow-up — real Octo corpus CFG/analysis sizes (2026-12-28)
+
+Scratch harness (`scratch/octo-cfg-stats`, git-ignored; depends on
+`octo-compiler` by path, no compiler changes) compiled every
+`tests/{run,oracle,trace,prove}/**/input.octo` to MIR, built program CFGs with
+`cfg::build_program_cfgs`, exercised `Cfg::liveness()` and
+`Cfg::move_states()`, and aggregated sizes:
+
+- 402 files scanned, 402 compiled, 0 compile errors; 2,666 functions, 22,366
+  blocks, 24,366 locals total across the four fixture categories.
+- Block-local cells (`blocks × locals` per function, the liveness/move-state
+  working-set shape): 376,535 cells total for the entire corpus; max figures
+  per program/function: 85 functions per program, 153 blocks and 186 locals
+  per function.
+- By category: oracle 73 programs/359 functions/2,080 blocks; prove 229/1,738/
+  17,439 (max 909 blocks in one program); run 59/368/1,940; trace 41/201/907.
+  Largest single compilation unit is far smaller than the spike's large-batch
+  regime (8,192 functions × 64 blocks × 256 locals, ~64 MiB bitsets).
+
+Interpretation for Direction B: real Octo compile units and even the whole
+test corpus are tiny relative to the workload size where the CPU/OpenMP proxy
+began to scale (and dispatch/transfer overhead still dominated small/medium
+batches). A GPU-executing compiler kernel is not justified by current corpus
+evidence; close Direction B as a negative feasibility result unless a future
+workload (very large generated modules/batches) changes the size regime, any
+GPU toolchain/runtime decision is made explicitly, and real per-pass profiling
+shows a hotspot. Recorded here so the negative result is not rediscovered as a
+promising shortcut.

@@ -197,6 +197,7 @@ drop_done7:
   store %T.O_Str %t29, ptr %l10
   store i1 true, ptr %d10
   %t32 = load %T.O_Str, ptr %l10
+  store i1 false, ptr %d10
   %t33 = extractvalue %T.O_Str %t32, 0
   %t34 = icmp eq i64 %t33, 0
   br i1 %t34, label %match_arm9, label %match_next10

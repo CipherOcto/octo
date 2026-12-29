@@ -12013,3 +12013,7642 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D259 — Owned native backend contract and opt-in backend authorization — 2026-12-28 — accepted
+
+- **Decision scope:** research-backed design decision accepting the S1
+  backend contract in `docs/forward-design.md` §11 and authorizing the
+  S0–S7 owned-native-backend direction as a gated program. It settles the
+  direction's selection/target/machine-IR/cache policy questions; it changes
+  no language semantics, compiler source, CLI surface, ABI, or runtime, and
+  LLVM remains the only and default native/wasm backend until the S6 gate.
+  No new dependency, MLIR adoption, JIT, Cranelift, LLVM C API binding,
+  runtime codegen, or copied sibling code is authorized.
+- **Backend contract:** the owned backend consumes typed `mir::Program`
+  directly without re-resolution; `abi.rs` remains the sole C/pinned-Rust
+  ABI classifier (D016–D024, D026–D028); `target.rs` owns target/profile
+  data; `llvm_version.rs` stays LLVM-path-only. Observable parity is mandatory
+  for trap sites/kinds/spans (`trap::Trap`), drop order, evaluation/place
+  writeback order (D038, D039, D042, D043, D137), short-circuit rules
+  (D084, D087, D138), symbols/module mangling (D109/D110), runtime call
+  targets (`octo_abort`, print helpers, `octo_alloc`/`octo_free`,
+  `octo_str_*`, `octo_parallel_map*`, `octo_runtime_finish`, generated
+  `octo_drop_<key>`/`octo_clone_<key>`), and interface/cache identity.
+- **Resolved open questions:** (a) selection is an opt-in environment
+  variable `OCTO_BACKEND` with `llvm` as the default and `owned` accepted
+  only once a working slice exists; no `--backend` flag or `--help` entry is
+  added in this decision, and invalid values must produce an explicit
+  diagnostic; (b) the first owned target is x86-64 Linux SysV, with the
+  wasm32 textual-LLVM/wasm-ld path (D029) unchanged; (c) the owned machine
+  IR is textual, per-function, basic-block based with virtual registers,
+  checked-first operations, explicit `fallible`/`check` trap edges, and
+  canonical trap metadata retained for diagnostics; explicit lowered blocks
+  carry loop/break/continue structure (no structured loop node required) so
+  the existing CFG/liveness/move-state views can be reused; (d) backend
+  identity joins object/executable/interface cache keys before a second
+  backend runs; (e) initial toolchain strategy reuses the external
+  assembler/linker through the existing driver path before any object-emitter
+  or linker ownership; (f) S2/S3/S6/S7 implementation slices remain gated on
+  their own decisions and measured differential evidence, with the
+  three-way interpreter/LLVM/owned-backend oracle convention fixed in §11.
+- **Rationale and evidence:** research synthesis and source-level LLVM
+  extraction are in `docs/research-notes.md`; the 2026-12-28 benchmark table
+  in `docs/benchmarks.md` anchors later measurements; the real-corpus CFG
+  survey (402 files, 2,666 functions, 376,535 block-local cells) and proxy
+  OpenMP spike support keeping the owned backend CPU-hosted and deferring
+  GPU-executing compilation.
+- **Implementation:** none in this decision (design/contract authorization
+  only). Future slices update `docs/design.md` for authorized pipeline/IR
+  behavior and add stage-appropriate tests before merging.
+- **Canonical docs:** `docs/forward-design.md` §11, `docs/plan.md` item 7,
+  `docs/research-notes.md` research program, `docs/benchmarks.md` baseline,
+  `docs/handover.md` current-state/next-slice notes.
+- **Verification (measured 2026-12-28):** `octo-dev audit` and
+  `octo-dev counts --check` pass after the documentation update; no compiler
+  or fixture behavior changed.
+
+## D260 — Vectorization legality diagnostics and plan-recipe policy — 2026-12-28 — accepted
+
+- **Decision scope:** research-backed design decision accepting the V1–V3
+  direction in `docs/forward-design.md` §12 and settling its transport/model/
+  cost/proof/predication questions. It changes no compiler source, IR,
+  language syntax, default output, or CLI; no automatic vectorization or
+  parallelization is authorized, and V1/V2 implementation slices still
+  require their own decisions naming module locations, tests, and snapshots.
+- **Resolved open questions:** (a) V1 legality results and V2 plan dumps are
+  analysis-only, deterministic, sorted snapshots surfaced through repository
+  `octo-dev` tooling or an in-memory analyzer API; no public `octo` CLI flag
+  or `--help` entry is added before a later decided implementation; cause
+  identifiers are stable strings in a single compiler-owned table, not yet
+  new `E####` diagnostic codes; (b) the plan model is a Rust in-memory
+  analysis type in the compiler crate (like `cfg.rs`) with a deterministic
+  textual printer, not HIR/MIR metadata and not persisted in interfaces;
+  (c) alternatives are limited to existing legal lowerings (scalar baseline,
+  `Vector[T,N]` shapes/widths from D114–D120, `parallel_map` chunk/worker
+  choices from D115/D121, later device alternatives under Direction A); each
+  recipe owns cost inputs and the exact lowering reference, with profile
+  facts from `target.rs`; no heuristic weight or threshold may be asserted
+  without a recorded `docs/benchmarks.md` measurement, and no runtime
+  autotuner is authorized; (d) proof-lite facts may be consumed read-only
+  with provenance, but `unknown` or budget-exhausted facts never make a
+  candidate legal or imply a win; (e) V3 predication/EVL remains a research
+  decision only — masks/explicit vector length are not added to MIR, LLVM IR
+  emission, or surface syntax in this direction, and any use of typed VP
+  intrinsics must pass the `llvm_version.rs` feature gate in a later decision.
+- **Rationale and evidence:** upstream LLVM VPlan/Sandbox/VP source-level
+  extraction, sibling planning/transaction patterns, and the baseline/corpus
+  evidence in `docs/research-notes.md` and `docs/benchmarks.md`.
+- **Implementation:** none in this decision (policy/contract only); analysis
+  prototypes, when authorized, must be pure queries with negative tests and
+  no default-snapshot changes.
+- **Canonical docs:** `docs/forward-design.md` §12, `docs/plan.md` item 7,
+  `docs/research-notes.md` P1.2/P1.3 drafts, `docs/benchmarks.md` baseline.
+- **Verification (measured 2026-12-28):** `octo-dev audit` and
+  `octo-dev counts --check` pass after the documentation update; no compiler
+  or fixture behavior changed.
+
+## D261 — GPU direction gates after feasibility evidence — 2026-12-28 — accepted
+
+- **Decision scope:** records the research gate status of the three distinct
+  GPU directions from `docs/forward-design.md` §6 and
+  `docs/research-notes.md`: Direction A (GPU-targeting compiler), Direction B
+  (GPU-executing compiler), Direction C (GPU-resident compiler toolchain). It
+  authorizes no dependency, runtime, syntax, device path, or invariant
+  change.
+- **Direction B closed as negative feasibility for now:** the scratch SoA
+  liveness proxy showed OpenMP batch speedup only at large synthetic sizes
+  (0.02x at 64 functions, 1.12x at 512, 2.27x at 8,192 functions/~64 MiB)
+  while the real corpus totals 2,666 functions and 376,535 block-local cells
+  with max 153 blocks/186 locals per function; dispatch/thread-pool overhead
+  dominates realistic units and no Futhark/GPU toolchain is installed.
+  Direction B is not pursued unless a later decision is prompted by a changed
+  workload regime (e.g. very large generated batches), a toolchain/dependency
+  decision, and measured per-pass profiling.
+- **Direction A remains gated design-only:** it may proceed to a GA0 device
+  model / GA1 planning prototype only under its own runtime/toolchain and
+  backend decisions after V2 planning measurements; no runtime candidate is
+  selected (LLVM offload/OpenMP, SPIR-V/Vulkan/OpenCL, PTX/CUDA, Metal,
+  WebGPU are comparison rows only), floats/tensors remain a separate
+  decision, and offload still follows the host-manifest → separate device
+  compile → host-embed shape with no implicit offload.
+- **Direction C remains gated far-horizon design-only:** the residency
+  boundary spec in `docs/research-notes.md` is a paper design; no platform,
+  runtime, host RPC, or scratch feasibility demo is authorized without
+  separate platform/invariant/use-case decisions and measured economics.
+- **Canonical docs:** `docs/forward-design.md` §6/§10, `docs/plan.md` Stage 4
+  and item 7, `docs/research-notes.md` three-GPU-directions sections and P3
+  results, `docs/benchmarks.md` baseline table.
+- **Verification (measured 2026-12-28):** scratch results and corpus survey
+  recorded in `docs/research-notes.md`; `octo-dev audit` and
+  `octo-dev counts --check` pass after the documentation update; no compiler,
+  dependency, or runtime change.
+
+## D262 — Owned machine IR scalar model, deterministic printer, and verifier prototype — 2026-12-28 — accepted
+
+- **Slice scope:** S2 prototype following D259. Adds a standalone
+  `crate::machine_ir` module with the scalar subset of the owned machine-IR
+  contract: concrete `Int`/`Bool`/`Unit` types, virtual registers, basic
+  blocks, checked scalar operations, explicit `fallible`/`trap` edges with
+  canonical `TrapKind`/`Span` metadata, typed internal/extern calls with
+  retained `ArgMode`s, deterministic textual printing, and a verifier
+  covering block/register uniqueness, fixpoint type inference for Copy chains
+  and calls, CFG reachability, dominance-based use checking, terminator
+  typing, and fallible/trap-site agreement. The module is not imported by
+  the pipeline, driver, CLI, interpreter, LLVM emission, proof-lite, caches,
+  or snapshots; LLVM remains the only backend and no language/ABI/IR/default
+  output changes. Aggregate/list/string/vector/match/ABI/register-allocation
+  and x86-64 lowering remain for later S2/S3 slices.
+- **Semantics and determinism:** module data follows the D259 contract:
+  checked arithmetic/negation operations report their `TrapKind`; `Div`/
+  `Mod` require a fallible edge; a fallible block must end in a trapping
+  instruction and target a non-empty `trap` block containing a matching
+  trap site; calls resolve against declared function/extern signatures and
+  check arity/type/result rules; `copy` resolves its type through a fixpoint
+  so cross-block/loop chains verify regardless of block order; uses must be
+  defined by a parameter or a dominating definition (same-block definition
+  precedes use). Printing is deterministic over function/extern/block order
+  and emits stable `vN`/`bbN` names, modes, and trap descriptions.
+- **Implementation:** `crates/compiler/src/machine_ir.rs` (model, `print`,
+  `verify`, helper passes) and `pub mod machine_ir;` in
+  `crates/compiler/src/lib.rs`; no other compiler/runtime files changed.
+- **Tests:** six compiler unit tests in `machine_ir::tests`: deterministic
+  print + valid verification; undefined use rejection; duplicate defs/blocks
+  rejection; fallible-without-trapping-op and mismatched trap-site rejection;
+  branch condition type rejection; typed unit-call verification and bad-call
+  rejection. Derived compiler unit-test count increases by six to 266;
+  `docs/handover.md` counts block refreshed with `octo-dev counts --write`
+  and `crates/devtool/tests/devtool.rs` updated.
+- **Canonical docs:** `docs/forward-design.md` §11 S2 references this
+  prototype (full S2 promotion still decision-gated);
+  `docs/research-notes.md` backlog P2.3 notes the partial prototype;
+  `docs/plan.md` item 7 and `docs/handover.md` current-state/next-slice notes
+  record the prototype status; `README.md` decision range updated.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  machine_ir` passes (6/6); `cargo test --workspace` passes after the slice;
+  `octo-dev audit` and `octo-dev counts --check` pass after the counts/range
+  updates; `cargo fmt --all -- --check` and `git diff --check` clean. The
+  Clang 19/20/23 CI matrix was not rerun (no pipeline/emission code changed)
+  and must be rerun by the next pipeline-affecting slice.
+
+## D263 — V1 legality analysis prototype for vector and parallel_map candidates — 2026-12-28 — accepted
+
+- **Slice scope:** V1 implementation slice following D260's accepted policy.
+  Adds a standalone analysis-only `crate::legality` module that scans typed
+  structured MIR in deterministic function/statement order for the existing
+  explicit `Vector[Int|Bool, N]` operations/lane places (D114–D120) and
+  `parallel_map` rows (D115/D121), returning deterministic
+  `Finding { function, kind, status, causes, span }` reports. It does not
+  wire into the CLI, `octo-dev`, resolver, lowering, LLVM emission, proof-lite,
+  caches, or snapshots; it performs no mutation and no transformation, and no
+  new `E####` diagnostic codes or warning surface are added.
+- **Semantics and causes:** vector candidates check positive lane count
+  (`vector-lanes-nonpositive`), supported element type `Int`/`Bool`
+  (`vector-elem-unsupported`), and literal element-count/lane agreement
+  (`vector-elems-lanes-mismatch`); lane places recursively inspect base places.
+  `parallel_map` candidates resolve the worker `FunctionId`
+  (`parallel-worker-missing`), require all-`Int` parameters with `Int` return
+  (`parallel-worker-signature`), and match worker arity to context presence
+  (`parallel-worker-arity` / `parallel-context-arity`). Cause identifiers are
+  stable strings in one module; reports render deterministically
+  (`function kind status causes=... @source:line:col`) for snapshots.
+  Legal reports only mean the candidate passes this prototype's explicit
+  checks; dependence/alias/effect-barrier, loop candidates, proof-lite
+  evidence, diagnostics transport, and plan recipes remain future slices.
+- **Implementation:** `crates/compiler/src/legality.rs` and
+  `pub mod legality;` in `crates/compiler/src/lib.rs`; no other compiler,
+  runtime, fixture, or CLI changes.
+- **Tests:** four compiler unit tests in `legality::tests`: deterministic
+  vector candidate analysis and snapshot prefix; parallel_map worker
+  analysis; vector rejection causes via mutated lane count/element type;
+  parallel worker signature/context arity and missing-worker causes. Derived
+  compiler unit-test count increases by four to 270; handover counts block
+  refreshed via `octo-dev counts --write` and devtool expectation updated.
+- **Canonical docs:** `docs/forward-design.md` §12 V1 notes the standalone
+  prototype (transport/wiring still gated); `docs/research-notes.md` P1.4
+  notes the partial prototype; `docs/plan.md` item 7 and
+  `docs/handover.md` current-state/next-slice notes record status;
+  `README.md` decision range updated.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  legality` passes (4/4); `cargo test --workspace` passes (exit 0) after the
+  slice; `cargo fmt --all -- --check`, `git diff --check`, `octo-dev audit`,
+  `octo-dev counts --check`, and `octo-dev refresh --check` clean after
+  updates. The Clang 19/20/23 CI matrix was not rerun (analysis-only module,
+  no pipeline/emission code changed).
+
+## D264 — V1 loop legality predicates and barriers — 2026-12-28 — accepted
+
+- **Slice scope:** extends D263's standalone analysis-only `crate::legality`
+  module with structured loop candidates (`Stmt::Loop`, `Stmt::ForRange`,
+  `Stmt::ForList`) in deterministic MIR preorder, so an outer loop finding
+  precedes findings discovered inside its body. The prototype remains
+  unwired from the CLI, `octo-dev`, resolver, lowering, LLVM emission,
+  proof-lite, caches, and snapshots; it performs no mutation and adds no
+  `E####` codes or warning surface. CFG back-edge loop-region
+  generalization, proof-lite fact hand-off with provenance, and diagnostic
+  transport remain future slices.
+- **Semantics and causes:** each loop candidate collects stable causes in a
+  fixed canonical order: `loop-effect-barrier` for calls, prints,
+  `parallel_map`, and runtime `Check` statements anywhere in the body;
+  `loop-control-barrier` for `match` and tuple destructuring;
+  `loop-nested-loop` for nested structured loops; `loop-early-exit` for
+  `return`/`break`/`continue`; `loop-place-write-barrier` for
+  `AssignPlace`/`CompoundAssign`/`Swap` place writes (conservative alias/
+  dependence rejection); `loop-move-drop-barrier` for `MoveLocal`, owned-local
+  aggregate elements, and explicit `Drop`; `loop-trap-barrier` for checked
+  `Neg`, checked `Add`/`Sub`/`Mul`/`Div`/`Mod`, index/lane places and reads,
+  and lane extract/insert; and `loop-carried-dependence` when a local is
+  written anywhere in the body and read before any definite body write.
+  Local dependence tracking is syntactic and conservative: `if`/`match` arm
+  writes join by intersection, nested loops restore definite-written state
+  after their bodies, and the loop variable is considered defined at loop
+  entry. Loop spans use the loop-variable local span for
+  `ForRange`/`ForList` and the first body statement span (or `Span::new(0, 0)`
+  when empty) for `Loop`. A legal loop finding only means the candidate
+  passed these prototype checks; it asserts no automatic vectorization,
+  transformation, or performance claim.
+- **Implementation:** `crates/compiler/src/legality.rs` only (plus the
+  existing module declaration in `crates/compiler/src/lib.rs`); no other
+  compiler, runtime, fixture, or CLI changes.
+- **Tests:** six new compiler unit tests in `legality::tests` cover legal
+  deterministic loop rendering and snapshot, effect/trap barriers
+  (call/print/checked arithmetic), loop-carried dependence with trap,
+  match and nested-loop control barriers, place-write and MIR-mutated
+  move/drop barriers, and early-exit/index-trap cases. Derived compiler
+  unit-test count increases by six to 276; `docs/handover.md` counts block
+  refreshed via `octo-dev counts --write` and the `crates/devtool` expectation
+  updated.
+- **Canonical docs:** `docs/forward-design.md` §12 V1 notes D264;
+  `docs/research-notes.md` P1.4 notes the extended prototype and remaining
+  proof-lite/transport slices; `docs/plan.md` item 7 records the prototype
+  status; `docs/handover.md` current-state/next-slice notes and decision
+  range updated; `README.md` decision range updated.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  legality` passes (10/10); `cargo test --workspace` passes (exit 0) after
+  the slice; `cargo fmt --all -- --check`, `git diff --check`, `octo-dev
+  audit`, `octo-dev counts --check`, and `octo-dev refresh --check` clean
+  after updates. The Clang 19/20/23 CI matrix was not rerun (analysis-only
+  module, no pipeline/emission code changed).
+
+## D265 — V2 plan-recipe prototype and vector operator legality coverage — 2026-12-28 — accepted
+
+- **Slice scope:** promotes a standalone analysis-only `crate::plan` module
+  implementing the V2 in-memory plan/recipe model over legal V1 findings for
+  explicit vector and `parallel_map` candidates. It names only existing legal
+  lowerings (LLVM typed vector lowering and interpreter lane-loop semantics;
+  native `octo_parallel_map[_ctx]` pthreads and sequential parallel loop, or
+  the wasm sequential loop for wasm32), carries structural cost inputs with
+  provenance, renders deterministic snapshot dumps, and never selects,
+  mutates, lowers, or wires into the CLI/pipeline/`octo-dev`. As a required
+  V1 completeness fix, `legality::rvalue` also recognizes vector-typed
+  `RValue::Binary` and `RValue::Unary` operator candidates (the unary
+  operand's local type supplies element/lane shape).
+- **Plan model and alternatives:** `CandidateKey { function, kind, span,
+  shape }` uses stable shapes such as `vector:lit:int:4`,
+  `vector:binary-+:int:4`, `vector:unary-neg:int:4`,
+  `vector:lane-place:int:4`, and `parallel-map:<worker-symbol>:ctx|noctx`.
+  Every legal vector plan lists `llvm-vector` and `interpreter-lanes`
+  recipes; native `parallel_map` plans list `native-pthreads` and
+  `sequential-parallel`, while wasm32 lists only `wasm-sequential`. Each
+  `Recipe` owns `id`, `candidate`, `alternative`, `cost_inputs`, and
+  `lower: LoweringRef`; `Plan.chosen` is always `None` and evidence names
+  legality/runtime/benchmark references. Cost inputs are structural/derived
+  values only: `operation`, `element`, `lanes`, literal `elements`, constant
+  or dynamic `lane_index` (provenance `mir`); `worker`, `context`, constant
+  or dynamic `count` (`mir`); `target`/`opt`/`cpu` from `TargetProfile`
+  (`target.rs`); `max_workers` native bound 8 / sequential 1 (`runtime-d115`);
+  and `execution`/`dispatch` lowering labels (`lowering`). No timing
+  prediction, threshold, autotuner, selection, or cost-model weight is
+  introduced.
+- **Measurements:** appended the dated 2026-12-28 V2 cost-input baseline to
+  `docs/benchmarks.md` (9-sample IR-emission timings for scratch vector
+  fixtures with `N=1,2,4,8,16` and parallel context/count fixtures). Vector
+  median emission rose 1.481→1.830 ms as lanes grew 1→16 and emitted IR grew
+  2249→10057 bytes, supporting `lanes`/`elements` as measured compile-side
+  cost inputs; parallel context/count differences stayed within noise,
+  consistent with `count` being a runtime operand and `max_workers` the
+  existing D115 runtime bound. No selection or budget is derived.
+- **Implementation:** new `crates/compiler/src/plan.rs`, `pub mod plan;` in
+  `crates/compiler/src/lib.rs`, and the two vector-operator match arms in
+  `crates/compiler/src/legality.rs`; no other compiler, runtime, fixture, or
+  CLI changes.
+- **Tests:** one new legality test (`analyzes_vector_operator_candidates`,
+  legality suite 11 tests) plus four plan tests
+  (`builds_deterministic_vector_plans`, `builds_parallel_plans_per_target`,
+  `skips_rejected_and_loop_candidates`, `render_snapshot_is_stable`). Derived
+  compiler unit-test count increases by five to 281; handover counts block
+  refreshed via `octo-dev counts --write` and the `crates/devtool` expectation
+  updated.
+- **Canonical docs:** `docs/forward-design.md` §12 V2 notes the prototype;
+  `docs/research-notes.md` P1.5 records the plan prototype and remaining
+  measurements; `docs/plan.md` item 7 records the prototype status;
+  `docs/handover.md` current-state/next-slice notes and decision range
+  updated; `README.md` decision range updated; `docs/benchmarks.md` carries
+  the measured cost-input baseline.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler plan`
+  passes (4/4); `cargo test -p octo-compiler legality` passes (11/11);
+  `cargo test --workspace` passes (exit 0) after the slice; `cargo fmt --all
+  -- --check`, `git diff --check`, `octo-dev audit`, `octo-dev counts
+  --check`, and `octo-dev refresh --check` clean after updates. The Clang
+  19/20/23 CI matrix was not rerun (analysis-only modules, no pipeline or
+  emission code changed).
+
+## D266 — S2 machine IR string and vector coverage — 2026-12-28 — accepted
+
+- **Slice scope:** extends the standalone D262 `crate::machine_ir` prototype
+  with `Str` and fixed-width `Vector` value types/verified ops, deterministic
+  printing, and trap-edge enforcement. It remains unwired from the canonical
+  pipeline, interpreter, LLVM emission, CLI, caches, and snapshots; no
+  language/ABI/IR surface changes. Aggregate/struct/tuple/enum layouts,
+  `match`, ABI signatures, register allocation, and lowering stay for later
+  S2/S3/S4 slices.
+- **Types and operations:** `Type` adds `Str` and
+  `Vector { elem: VectorElem, lanes }` with `VectorElem::{Int, Bool}` and
+  display forms `str` and `<N x i64>`/`<N x i1>`. `Op` adds `ConstStr`,
+  `StrConcat`, `StrLen`, `VectorLit`, `VectorSplat`, `LaneExtract`,
+  `LaneInsert`, `VectorBinary` (`add/sub/mul/div/mod` on Int vectors,
+  `and/or` on Bool vectors), and `VectorReduceAdd`. Checked vector arithmetic
+  maps to existing `TrapKind`s (`OverflowAdd/Sub/Mul`, `DivByZero`,
+  `RemByZero`), `VectorReduceAdd` to `OverflowAdd`, and lane extract/insert
+  to `LaneOutOfBounds`; string ops and Bool vector `and/or` do not trap.
+- **Verifier rules:** vector lane counts must be `1..=16`;
+  `VectorLit` element count equals lanes and every element matches the
+  element scalar type; splat/insert values and extract/insert indices are
+  type-checked; binary operands/result match the lane element/width and
+  arithmetic/boolean op families match `Int`/`Bool` lanes; `reduce_add`
+  requires an Int vector and yields Int; string concat requires `Str`
+  operands and yields `Str`, while `str.len` requires `Str` and yields Int;
+  every trapping instruction must end a `fallible` block (so implicit trap
+  edges cannot be skipped) and the trap block must carry a matching canonical
+  site. Printing remains deterministic with stable `vN`/`bbN` names.
+- **Implementation:** `crates/compiler/src/machine_ir.rs` only; no other
+  compiler, runtime, fixture, or CLI changes.
+- **Tests:** four new machine-IR unit tests (`machine_ir_verifies_string_ops`,
+  `machine_ir_verifies_vector_ops`,
+  `machine_ir_rejects_invalid_vector_types_and_lanes`,
+  `machine_ir_vector_lane_trap_site_matching`) plus the trapping-instruction
+  rule assertion in the fallible test; machine_ir suite is 10 tests and the
+  derived compiler unit-test count increases by four to 285; handover counts
+  block refreshed via `octo-dev counts --write` and the `crates/devtool`
+  expectation updated.
+- **Canonical docs:** `docs/forward-design.md` §11 S2 notes D266 coverage;
+  `docs/research-notes.md` P2.3 records the prototype extension and remaining
+  aggregate/match/ABI/lowering scope; `docs/plan.md` item 7 records status;
+  `docs/handover.md` current-state/next-slice notes and decision range
+  updated; `README.md` decision range updated.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  machine_ir` passes (10/10); `cargo test -p octo-compiler` passes (285/285);
+  `cargo test --workspace` passes (exit 0) after the slice; `cargo fmt --all
+  -- --check`, `git diff --check`, `octo-dev audit`, `octo-dev counts
+  --check`, and `octo-dev refresh --check` clean after updates. The Clang
+  19/20/23 CI matrix was not rerun (standalone analysis-only module, no
+  pipeline or emission code changed).
+
+## D267 — V1/V2 deterministic `octo-dev` inspection commands — 2026-12-28 — accepted
+
+- **Slice scope:** adds the internal repository-tool transport for the
+  analysis-only prototypes: `octo-dev legality <file>` prints V1
+  `legality::analyze` findings one per line via `Finding::render`, and
+  `octo-dev plans <file>` prints V2 `plan::build_plans`/`plan::render`
+  recipes for the default native target profile. Both compile the file to
+  MIR through `compile_to_mir`, return compiler diagnostics on stderr with
+  exit 1, and reject missing/extra/option arguments with exit 2. No `octo`
+  CLI command or `--help` entry is added, no compiler diagnostic codes or
+  language surface are added, no analysis mutates MIR, and no lowering or
+  selection is introduced.
+- **Transport semantics:** legality output is stable `function kind status
+  causes=... @source:line:col` lines in deterministic MIR order; plan output
+  is the deterministic D265 `plan ...`/`recipe ...` text terminated by a
+  newline when non-empty (legal loop-only programs and programs without
+  vector/`parallel_map` candidates print nothing). Plans always show
+  `chosen=none` and the default native `target`/`opt`/`cpu` profile from
+  `TargetProfile::native()`. The helper reads the target file relative to the
+  repository root (or absolute) and passes the requested path as
+  `source_name` so normal import resolution and diagnostics keep working.
+- **Implementation:** `crates/devtool/src/lib.rs` adds
+  `compile_file_to_mir`, `legality_file`, and `plans_file`;
+  `crates/devtool/src/main.rs` adds the two commands and help lines;
+  `crates/devtool/tests/devtool.rs` adds the deterministic/error integration
+  test. No compiler, runtime, or `octo` CLI files change.
+- **Tests:** new `devtool` integration test
+  `legality_and_plans_commands_print_deterministic_reports` (repeated runs
+  byte-identical, expected finding/recipe fields, missing-file and missing-
+  argument errors); devtool unit/integration tests remain green (6 unit, 7
+  integration). Derived compiler unit-test count is unchanged at 285.
+- **Canonical docs:** `README.md` repository map lists the new devtool
+  commands and decision range is updated; `docs/forward-design.md` §12 V1/V2
+  notes the transport; `docs/research-notes.md` P1.4 records transport
+  completion with CFG loop-region/proof-lite evidence remaining;
+  `docs/plan.md` item 7 records the transport status; `docs/handover.md`
+  current-state/next-slice notes and suite label updated.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-dev` passes
+  (6 unit tests + 7 integration tests); `cargo test --workspace` passes
+  (exit 0) after the slice; `cargo fmt --all -- --check`, `git diff --check`,
+  `octo-dev audit`, `octo-dev counts --check`, and `octo-dev refresh --check`
+  clean after updates. The Clang 19/20/23 CI matrix was not rerun (devtool
+  inspection-only surface, no compiler pipeline/emission change).
+
+## D268 — S2 machine IR aggregate, match, list, and ABI-placeholder coverage — 2026-12-28 — accepted
+
+- **Slice scope:** extends the standalone D262/D266 `crate::machine_ir`
+  prototype with structural tuple/struct/enum/list types, aggregate/enum/
+  list operations, `match` terminators with arm bindings, and the MIR
+  `CallArg::PlaceRef` call mode. It remains unwired from the canonical
+  pipeline, interpreter, LLVM emission, CLI, caches, and snapshots; no
+  language, ABI, IR, or lowering surface changes. Concrete target lowering
+  and full export/ABI signature attributes remain for S3/S4 decisions.
+- **Types and operations:** `Type` is now owned/`Clone` and adds
+  `Tuple(Vec<Type>)`, `Struct { name, fields }`,
+  `Enum { name, variants }`, and `List(Box<Type>)`, with deterministic display
+  forms. `Op` adds `AggregateLit` (tuple/struct), `EnumLit`,
+  `FieldGet`, `ListLit`, `ListIndex` (checked `IndexOutOfBounds`),
+  and `ListLen`; `Terminator` adds `Match { scrutinee, ty, arms }` with
+  `MatchArm { variant, bindings, target }`; `ArgMode` adds
+  `PlaceRef { mutable }` alongside `value`/`owned`/`ref`/`mut ref` modes.
+- **Verifier rules:** aggregate literals require matching field counts/types
+  for tuple/struct layouts (tuple at least two elements); enum literals
+  require an existing variant with matching fields; `field.get` requires a
+  valid tuple/struct field and base type; list literals/indices/lengths
+  require matching `List<T>` element types and `Int` indices; match
+  scrutinees must be an enum with every variant covered exactly once,
+  binding arity/types matching the variant fields, and bindings defined only
+  at their arm target block entry (dominating successors); duplicate
+  definitions/arms, unknown fields/variants, and missing variants are
+  rejected. Existing trapping-instruction/fallible/trap-site rules include
+  `ListIndex` (`list index out of bounds`). Printing stays deterministic over
+  the new types/ops/terminators and call modes.
+- **Implementation:** `crates/compiler/src/machine_ir.rs` only; no other
+  compiler, runtime, fixture, or CLI files change.
+- **Tests:** two new machine-IR unit tests
+  (`machine_ir_verifies_aggregates_enums_and_match`,
+  `machine_ir_verifies_lists_and_place_ref_calls`) cover valid aggregate/
+  field/enum/match/list/place-ref lowering plus missing-arm, out-of-range
+  field, unknown-variant, non-dominating match binding, Bool list index,
+  list element mismatch, and call argument type mismatch rejections;
+  machine_ir suite is 12 tests and the derived compiler unit-test count
+  increases by two to 287; handover counts block refreshed via `octo-dev
+  counts --write` and the `crates/devtool` expectation updated.
+- **Canonical docs:** `docs/forward-design.md` §11 S2 notes D268 coverage;
+  `docs/research-notes.md` P2.3 records the extension and remaining
+  concrete-lowering/S3 scope; `docs/plan.md` item 7 records status;
+  `docs/handover.md` current-state/next-slice notes and decision range
+  updated; `README.md` decision range updated.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  machine_ir` passes (12/12); `cargo test -p octo-compiler` passes (287/287);
+  `cargo test --workspace` passes (exit 0) after the slice; `cargo fmt --all
+  -- --check`, `git diff --check`, `octo-dev audit`, `octo-dev counts
+  --check`, and `octo-dev refresh --check` clean after updates. The Clang
+  19/20/23 CI matrix was not rerun (standalone analysis-only module, no
+  pipeline or emission code changed).
+
+
+## D269 — V1 CFG-derived natural loop regions — 2026-12-28 — accepted
+
+- **Slice scope:** extends the standalone D263/D264 `crate::legality` V1
+  prototype with CFG-derived natural loop regions (`loop_regions` and
+  `LoopRegion`). It remains analysis-only and unwired from the compiler
+  pipeline, interpreter, LLVM emission, CLI, caches, and snapshots; no
+  language, ABI, MIR, or lowering surface changes. Loop predicate
+  refinements and proof-lite evidence with provenance remain for later V1
+  slices.
+- **Loop-region derivation:** `loop_regions(program)` builds each function's
+  CFG view through `cfg::build_program_cfgs` and walks back edges in
+  deterministic function/back-edge order. For each back edge `tail -> header`
+  it computes the natural loop block set by walking `predecessors()` from
+  `tail` while stopping at `header`, inserts `header`, and sorts the block IDs
+  ascending. The region span comes from the header loop local's span for
+  `ForRange`/`ForList` headers, else from the first statement span in the
+  header block; the header live-in locals come from CFG liveness, and the
+  header move/drop availability comes from CFG move states. `LoopRegion`
+  exposes the function symbol, header/tail blocks, sorted blocks, span,
+  live-in header locals, and header availability; `LoopRegion::render`
+  prints a deterministic one-line snapshot with header/tail/blocks, span,
+  and live-in/state counts.
+- **Implementation:** `crates/compiler/src/legality.rs` only; no other
+  compiler, runtime, fixture, or CLI files change. The header comment records
+  the D269 extension alongside D263/D264.
+- **Tests:** the existing legality unit test
+  `derives_cfg_loop_regions_for_structured_loops` covers repeated-call
+  determinism, three regions for nested `for` loops plus a `while` loop,
+  sorted blocks containing the header and tail, distinct deterministic
+  rendered lines, loop spans, and non-empty liveness/move-state summaries.
+  The legality suite is 12 tests and the derived compiler unit-test count
+  increases by one to 288; the handover counts block and `crates/devtool`
+  expectation are refreshed.
+- **Canonical docs:** `docs/forward-design.md` §12 V1 notes the CFG
+  loop-region slice; `docs/research-notes.md` P1.4 records the slice and the
+  remaining proof-lite/loop-predicate tails; `docs/plan.md` item 7 records
+  status; `docs/handover.md` current-state/next-slice notes, suite label, and
+  counts update; `README.md` decision range updates.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  legality` passes (12/12); `cargo test -p octo-compiler` passes (288/288);
+  `cargo test --workspace` passes (exit 0) after the slice; `cargo fmt --all
+  -- --check`, `git diff --check`, `octo-dev audit`, `octo-dev counts
+  --check`, and `octo-dev refresh --check` clean after updates. The Clang
+  19/20/23 CI matrix was not rerun (standalone analysis-only module, no
+  pipeline or emission code changed).
+
+
+## D270 — V1 proof-lite evidence with provenance — 2026-12-28 — accepted
+
+- **Slice scope:** extends the standalone D263/D264/D269 `crate::legality`
+  V1 prototype with optional proof-lite evidence attached to findings, and
+  exposes it through a new deterministic `octo-dev legality-evidence <file>`
+  inspection command. It remains analysis-only and performs no transformation;
+  the default `octo-dev legality` output and the compiler pipeline, runtime,
+  interpreter, LLVM emission, CLI, caches, and snapshots are unchanged. Loop
+  predicate refinements remain for a later V1 slice.
+- **Proof-lite provenance fields:** `prove::ClauseReport` gains `symbol` (the
+  stable MIR/LLVM function symbol) and `span` (the clause keyword span) so
+  evidence can be matched to findings without relying on bare source names;
+  `Report::render` and verdicts are unchanged. `ProofRule` and `UnknownCause`
+  gain stable `as_str()` labels for deterministic evidence rendering.
+- **Legality evidence model:** `legality::Evidence` carries the function
+  symbol, clause span/kind/text, `Verdict`, and `ClauseProvenance` (rule and
+  unknown-cause lists). `Finding` gains an `evidence` list; `render()` keeps
+  the existing one-line format while `render_with_evidence()` appends
+  indented deterministic `evidence ... verdict=... span=... rules=...
+  unknown=...` lines. `analyze_with_proof(program, report)` runs the existing
+  analysis and attaches clauses to findings whose `function` symbol matches,
+  preserving report order; functions without clauses receive no evidence and
+  `analyze_with_proof` equals `analyze` when no clauses exist. Proved, failed,
+  and unknown verdicts keep their rule/unknown provenance rather than
+  collapsing to a boolean.
+- **Inspection transport:** `crates/devtool/src/lib.rs` adds
+  `legality_evidence_file` using `compile_to_hir`, `borrow::check`,
+  `lower::lower`, `prove::prove`, and `legality::analyze_with_proof`;
+  `crates/devtool/src/main.rs` adds the `legality-evidence <file>` command and
+  help line with the same missing-argument exit 2 and compile/read error exit
+  1 behavior as the other inspection commands. `README.md` records the
+  command and decision.
+- **Tests:** two new legality unit tests
+  (`attaches_proof_evidence_with_provenance_deterministically` and
+  `proof_evidence_is_absent_without_clauses_or_matches`) cover proved and
+  unknown opaque-string verdicts, symbol/span/rule/unknown rendering,
+  repeated-call determinism, and empty evidence without clauses; the legality
+  suite is 14 tests and the derived compiler unit-test count increases by two
+  to 290. One new devtool integration test
+  (`legality_evidence_command_prints_deterministic_provenance`) checks
+  deterministic output, evidence provenance, and usage errors; devtool tests
+  are 6 unit and 8 integration. Handover counts are refreshed via
+  `octo-dev counts --write`.
+- **Canonical docs:** `docs/forward-design.md` §12 V1 notes D270;
+  `docs/research-notes.md` P1.4 records proof-lite evidence completion and the
+  remaining loop-predicate tail; `docs/plan.md` item 7 records status;
+  `docs/handover.md` current-state/next-slice notes and suite label update;
+  `README.md` decision range updates.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  legality` passes (14/14); `cargo test -p octo-compiler` passes (290/290);
+  `cargo test -p octo-dev` passes (6 unit + 8 integration);
+  `cargo test --workspace` passes (exit 0) after the slice; `cargo fmt --all
+  -- --check`, `git diff --check`, `octo-dev audit`, `octo-dev counts
+  --check`, and `octo-dev refresh --check` clean after updates. The Clang
+  19/20/23 CI matrix was not rerun (standalone analysis-only module and
+  devtool inspection surface, no pipeline or emission code changed).
+
+
+## D271 — V1 loop predicate and trip-count refinements — 2026-12-28 — accepted
+
+- **Slice scope:** completes the standalone D263/D264/D269/D270 V1 legality
+  prototype by refining loop candidates and loop regions with conservative
+  constant predicates. It remains analysis-only and unwired from the compiler
+  pipeline, interpreter, LLVM emission, CLI, caches, and snapshots; no
+  language, ABI, MIR, lowering, or diagnostic-code surface changes.
+- **Constant environment:** `legality.rs` adds an internal `ConstValue`
+  (`Int`/`Bool`) environment populated from straight-line `Assign` copies of
+  literals or known constant locals, merged at non-constant `if` branches
+  (equal facts only), and cleared conservatively on place writes, calls,
+  destructuring, loops, and non-constant matches. `RValue::Call` may mutate
+  caller locals through `mut ref`, so it clears the environment; `ParallelMap`
+  and pure rvalues do not. The same constant environment resolves both loop
+  bounds and boolean branch conditions.
+- **Loop predicate refinements:** `ForRange` bounds are resolved through the
+  constant environment and a helper computes constant trip counts
+  (`end <= start` -> `0`, differences that overflow `i64` -> unknown). A
+  constant zero-trip `ForRange` skips body scanning because the body is
+  unreachable; a constant single-iteration `ForRange` suppresses only the
+  `loop-carried-dependence` cause because no next iteration exists. Constant
+  boolean `If` conditions fold to the taken branch during loop scanning (dead
+  branches contribute no barriers), while non-constant branches keep the
+  existing barrier/read/write merge behavior. Other barriers and traps are
+  unchanged.
+- **Loop-region predicates:** `LoopRegion` gains `trip_count: Option<i64>`
+  filled from MIR `ForRange` loop ids via the shared constant-environment
+  walk; `LoopRegion::render` includes deterministic `trip=const:<n>` or
+  `trip=unknown` between span and live-in counts. `loop_regions` remains
+  deterministic and CFG-derived.
+- **Implementation:** `crates/compiler/src/legality.rs` only; no other
+  compiler, runtime, fixture, or CLI files change.
+- **Tests:** the existing
+  `derives_cfg_loop_regions_for_structured_loops` test now also checks
+  constant and unknown trip-count summaries; a new
+  `refines_loop_predicates_and_trip_counts` test covers zero-trip body
+  skipping, single-iteration dependence suppression, two-iteration dependence
+  preservation, constant-false branch folding, constant-true branch effect
+  preservation, and deterministic trip-count/render labels. The legality
+  suite is 15 tests and the derived compiler unit-test count increases by one
+  to 291; handover counts and the `crates/devtool` expectation are refreshed.
+- **Canonical docs:** `docs/forward-design.md` §12 V1 records the completed
+  V1 prototype scope; `docs/research-notes.md` P1.4 is marked complete and the
+  remaining-backlog summary removes the P1.4 predicate tail;
+  `docs/plan.md` item 7 records D271; `docs/handover.md` current-state/
+  next-slice notes and suite label update; `README.md` decision range updates.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  legality` passes (15/15); `cargo test -p octo-compiler` passes (291/291);
+  `cargo test --workspace` passes (exit 0) after the slice; `cargo fmt --all
+  -- --check`, `git diff --check`, `octo-dev audit`, `octo-dev counts
+  --check`, and `octo-dev refresh --check` clean after updates. The Clang
+  19/20/23 CI matrix was not rerun (standalone analysis-only module, no
+  pipeline or emission code changed).
+
+
+## D272 — V2 richer cost inputs and per-alternative baseline measurements — 2026-12-28 — accepted
+
+- **Slice scope:** extends the standalone D265 `crate::plan` V2 prototype
+  with additional static cost inputs tied to existing lowering/ABI/profile
+  facts, and records a dated per-alternative runtime/code-size baseline. It
+  remains analysis-only and unwired from the compiler pipeline, interpreter,
+  LLVM emission, CLI, caches, and snapshots; `chosen` stays `None` and no
+  threshold or auto-transform is introduced.
+- **Richer cost inputs:** vector recipes add `scalar_ops` (lane count for
+  lane-wise/reduction/literal/splat/reverse/select ops; `1` for
+  lane-extract/lane-insert/lane-place) and `result_kind` (`scalar`, `bool`,
+  or `vector`), both with `mir` provenance. Parallel recipes add
+  `result_kind=list-int[mir]`, `worker_arity` from the worker's parameter
+  count (`mir`), and `effective_workers` (`const:min(count, 8)` for native
+  pthreads, `dynamic` when the count is non-constant, and `1` for sequential/
+  wasm alternatives, provenance `runtime-d115`). All recipes add
+  `debug_info` from `TargetProfile`/`OptLevel::includes_debug_info`
+  (`target.rs`). Plan evidence lists the new
+  `benchmarks.md:2026-12-28-v2-alternative-measurements` baseline alongside
+  the existing cost-input baseline.
+- **Measured baseline:** `docs/benchmarks.md` records 9-sample runtime rows
+  for `llvm-vector` vs `interpreter-lanes` (`vec_loop.octo`) and
+  `native-pthreads` vs `sequential-parallel` (`par_work.octo`), plus emitted
+  LLVM IR/executable/wasm byte sizes for those alternatives and the
+  `wasm-sequential` library artifact. Scratch fixtures live in git-ignored
+  `scratch/v2-alt-measure/`; no timing budget or selection threshold is
+  claimed.
+- **Implementation:** `crates/compiler/src/plan.rs` only; no compiler pipeline,
+  runtime, fixture, or CLI files change.
+- **Tests:** existing plan unit tests extend their deterministic snapshots
+  for `scalar_ops`, `result_kind`, `worker_arity`, `effective_workers`, and
+  native/wasm `debug_info`; the plan suite remains 4 tests and the derived
+  compiler unit-test count remains 291.
+- **Canonical docs:** `docs/forward-design.md` §12 V2 records the richer
+  inputs and measured baseline; `docs/research-notes.md` P1.5 records
+  completion of cost inputs/measurements with transactional design remaining;
+  `docs/plan.md` item 7 records D272; `docs/handover.md` current-state/
+  next-slice notes and suite label update; `README.md` decision range updates;
+  `docs/benchmarks.md` appends the dated table.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler plan`
+  passes (4/4); `cargo test -p octo-compiler` passes (291/291);
+  `cargo test --workspace` passes (exit 0) after the slice; `cargo fmt --all
+  -- --check`, `git diff --check`, `octo-dev audit`, `octo-dev counts
+  --check`, and `octo-dev refresh --check` clean after updates. The Clang
+  19/20/23 CI matrix was not rerun (standalone analysis-only module, no
+  pipeline or emission code changed).
+
+
+## D273 — V2 transactional apply/revert design — 2026-12-28 — accepted
+
+- **Design-only scope:** records the transactional save/apply/validate/score/
+  revert model required before any future auto-transform can be authorized.
+  This decision changes no compiler, interpreter, LLVM, runtime, CLI, fixture,
+  or cache behavior; V2 plans remain analysis-only with `chosen=None`, and a
+  future decision must authorize an actual transform, thresholds, and tests.
+- **Transaction unit and change log:** one transaction targets one
+  `CandidateKey` region (`function`, `kind`, `span`, `shape`). The transaction
+  owns a staged change log of deterministic entries naming the pass/lowering,
+  region key, before/after snapshot or reversible edit, and affected spans.
+  Entries apply in deterministic candidate/span/pass order; nested transactions
+  are not assumed. A transaction that does not pass every gate commits nothing.
+- **Validation gate:** before scoring, the staged region must pass the
+  applicable legality/evidence checks (`legality::analyze_with_proof`, CFG
+  validation, MIR/machine-IR verifier rules), preserve trap/check/drop/index
+  evaluation order and ownership semantics, and leave default snapshots and
+  unrelated regions byte-identical. Any validation failure reverts with the
+  stable cause `validation-failed`; a legality rejection yields
+  `legality-rejected`; missing/unknown provenance yields `cost-unknown`.
+- **Scoreboard gate:** the scoreboard compares before/after recipe cost inputs
+  with their existing provenance (`mir`, `target.rs`, `runtime-d115`,
+  `lowering`) and must reference a recorded measurement baseline in
+  `docs/benchmarks.md` plus target/profile facts from `target.rs`. Thresholds
+  or margins must come from a recorded decision/benchmark source; until such a
+  threshold exists, selection refuses with `threshold-missing`, and a
+  non-improving or incomparable scoreboard reverts with `scoreboard-miss`.
+  No unmeasured heuristic, runtime autotuner, or inline magic threshold is
+  allowed.
+- **Apply, accept, and revert:** apply mutates only the staged copy/change log;
+  accept commits the staged result atomically after validation and scoreboard
+  pass; any error, validation failure, budget/step limit, or scoreboard miss
+  restores the saved snapshot, discards the change log, and must not leave
+  partial MIR/drop/move state, cache artifacts, or side effects. Revert is
+  idempotent and reported deterministically. Explicit selection remains
+  disabled (`selection-disabled`) until a recorded selection decision.
+- **Canonical docs:** `docs/forward-design.md` §12 adds the transactional
+  model; `docs/research-notes.md` P1.5 is marked complete and the remaining
+  backlog removes the transactional-design tail; `docs/plan.md` item 7 records
+  D273; `docs/handover.md` current-state/next-slice notes and suite label
+  update; `README.md` decision range updates.
+- **Verification (measured 2026-12-28):** docs-only slice; `octo-dev audit`,
+  `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+  -- --check`, and `git diff --check` are clean; `cargo test --workspace`
+  remains green after the slice. The Clang 19/20/23 CI matrix was not rerun
+  (no code, pipeline, or emission change).
+
+
+## D274 — S2 prototype scope closure and S3/S4 implementation gating — 2026-12-28 — accepted
+
+- **Decision scope:** closes the research/design scope of P2.3 at the S2
+  machine-IR prototype boundary (D262/D266/D268) and confirms that concrete
+  target lowering (S3) and full export/ABI signature attributes (S4) are
+  gated implementation milestones under `docs/forward-design.md` §11, not
+  open S2 research-prototype tails. This decision authorizes no compiler,
+  interpreter, LLVM, runtime, CLI, cache, syntax, ABI, or pipeline change;
+  LLVM remains the only backend and `octo` behavior is unchanged.
+- **S2 scope complete:** the standalone `crate::machine_ir` module now covers
+  the scalar, `Str`, fixed-width vector, tuple/struct/enum/list, exhaustive
+  `match`, and `place ref` call modes in its typed model, deterministic
+  printer, and verifier with unit tests, while remaining unwired. No further
+  research-only S2 prototype expansion is required before an implementation
+  decision; additional coverage belongs to the S3/S4 implementation slices
+  with their own decisions, differential evidence, and measurements.
+- **S3 gate restated:** the first x86-64 Linux SysV slice requires a recorded
+  decision before implementation and still must deliver a covered MIR subset
+  lowered to textual assembly assembled/linked via the existing external
+  toolchain (`clang-19`), per-construct rejection diagnostics, opt-in
+  differential runs over the corpus, compile-time/runtime/size measurements,
+  behavioral equivalence on the covered subset, ABI-compatible objects, and
+  green unchanged default CI. No `OCTO_BACKEND` pipeline wiring or new
+  dependency is authorized by this decision.
+- **S4 gate restated:** full current-language coverage, runtime parity,
+  export/ABI signature attributes, aggregates/patterns/generics/modules,
+  traps/trace, cache keys with backend identity, and a fuzzed differential
+  harness remain gated implementation work following S3; partial S2 model
+  coverage is not claimed as S4 completion.
+- **Backlog state:** with this decision, the research/design execution
+  backlog has no open partial items; remaining directions are gated future
+  implementation milestones (S3–S7 in §11, V3 research/representation
+  decision per D260, GPU Direction A/C gates per D261, and Direction B only
+  revisitable under a changed workload/toolchain regime).
+- **Canonical docs:** `docs/forward-design.md` §11 S2 records D274 closing
+  the prototype scope and retaining S3/S4 gates; `docs/research-notes.md`
+  P2.3 is marked complete and the remaining-backlog summary states the gated
+  implementation-only state; `docs/plan.md` item 7 records D274;
+  `docs/handover.md` current-state/next-slice notes and suite label update;
+  `README.md` decision range updates.
+- **Verification (measured 2026-12-28):** docs-only slice; `octo-dev audit`,
+  `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+  -- --check`, and `git diff --check` are clean; `cargo test --workspace`
+  remains green after the slice. The Clang 19/20/23 CI matrix was not rerun
+  (no code, pipeline, or emission change).
+
+## D275 — S4 export/ABI signature attribute model in machine IR — 2026-12-28 — accepted
+
+- **Decision scope:** adds the S4 export/ABI signature attribute model to the
+  standalone S2 machine-IR prototype (`crate::machine_ir::AbiFlavor`,
+  `AbiClass`, `AbiOwnership`, `ExportParam`, `ExportSignature`, and
+  `Function::export_signature`) with deterministic rendering and tests. It
+  changes no canonical pipeline, `abi.rs` classifier, CLI, ABI, runtime, or
+  default LLVM emission; `machine_ir` remains standalone and unwired.
+- **ABI rules modeled:** the C dialect maps `Int`/`Bool` as copy values,
+  `Str` parameters as borrowed and `Str` returns as caller-owned, `List`
+  parameters as owned and `List` returns as caller-owned (recursively for
+  C-ABI list elements), and `Unit` returns as none; `Unit` parameters and
+  unrepresentable aggregates/vectors are rejected with deterministic
+  diagnostics. The Rust dialect allows `Int`/`Bool`/`Str` parameters (with
+  `Str` borrowed) and only `Unit`/`Int`/`Bool` returns; lists, `Str`
+  returns, and other types are rejected. Empty export names, `main`, and the
+  reserved `octo_` prefix are rejected. `Option`/`Result` ABI classes remain
+  reserved vocabulary until machine-IR `Type` carries those forms in a later
+  S4 slice; unsupported types never silently widen.
+- **Implementation and tests:** `crates/compiler/src/machine_ir.rs` adds the
+  model plus `classifies_export_abi_signatures` covering C and Rust mappings,
+  nested C-ABI lists, reserved names, and unsupported vectors. Compiler unit
+  count became 292 with this slice (then 300 after D276/D277).
+- **Canonical docs:** `docs/forward-design.md` §11 S3/S4 status,
+  `docs/research-notes.md` P2.3, `docs/plan.md` item 7,
+  `docs/handover.md` next-slice notes, and `README.md` decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  machine_ir` passed 13/13 tests; the full compiler unit suite passed 300
+  tests after the combined D275–D277 slices; `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`, and
+  `octo-dev refresh --check` are clean. The Clang 19/20/23 CI matrix was not
+  rerun (no pipeline or LLVM emission change).
+
+## D276 — Hybrid backend composition policy and three-way differential tooling — 2026-12-28 — accepted
+
+- **Decision scope:** records the hybrid-backend policy from D259 and adds a
+  pure policy model plus a repository differential comparison tool. LLVM
+  remains the only/default pipeline backend: no driver selection wiring, CLI
+  flag, `--help` entry, cache-key format change, or runtime change is made in
+  this decision.
+- **Hybrid shapes and authorization:** (a) `owned-analysis-then-llvm` is
+  `analysis-only` — read-only legality/plan/proof analysis may inspect MIR
+  while codegen remains LLVM until S5 authorizes codegen-affecting transforms;
+  (b) `side-by-side-differential` is authorized for repository tooling — it
+  compares interpreter, canonical LLVM execution, and the owned x86-64 path
+  and is never a shipped default; (c) `per-module-linking` is gated on
+  per-module object linking, ABI parity, and backend-tagged cache identity;
+  (d) `per-function-mixing` is gated on uniform calling convention/trap/
+  aggregate ABI and per-function selection. Mixed per-module assignments are
+  rejected explicitly while gated, never silently downgraded.
+- **Selection criteria model:** `crates/compiler/src/backend.rs` defines the
+  `OCTO_BACKEND` vocabulary (`llvm` default, explicit `owned` opt-in, clear
+  diagnostics for empty/invalid values), stable backend identity strings
+  (`backend=llvm`, `backend=owned-x86-64-sysv-v1`), and
+  `plan_modules(modules, criteria)` validation: empty criteria select the
+  LLVM default uniformly; partial criteria are rejected (no implicit
+  per-module fallback); unknown modules are rejected; uniform assignments
+  resolve uniformly; mixed assignments report the gated policy. The driver
+  is not wired to these selectors yet.
+- **Differential tooling:** `octo-dev differential <file>` runs the MIR
+  interpreter, builds/runs the canonical LLVM executable through the embedded
+  runtime, and (when covered) builds/runs the owned x86-64 assembly through
+  the external clang-19 assembler/linker, reporting stdout, exit status, trap
+  message matching, and an explicit `match: llvm-interpreter=... owned=...`
+  line. Unsupported owned constructs are listed with stable diagnostics and
+  `owned=false`; no silent fallback is implied. It is a repository inspection
+  command only (D267/D270 transport precedent).
+- **Implementation and tests:** `crates/compiler/src/backend.rs` (4 unit
+  tests: selection parse, hybrid shape statuses, module criteria validation,
+  owned unsupported report); `crates/devtool` differential function/command
+  and integration coverage for supported scalar output, trap parity, and
+  unsupported reporting. `crates/compiler/src/driver.rs` adds
+  `compile_asm_to_exe` reusing external clang-19 and the embedded runtime
+  (uncached, no default-path change).
+- **Canonical docs:** `docs/forward-design.md` §11 hybrid policy and S3/S4
+  status, `docs/research-notes.md` backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` next-slice notes, and `README.md` decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler`
+  passed 300 tests (including 4 backend tests); `cargo test -p octo-dev`
+  passed its unit suite plus 9 integration tests; `cargo test --workspace`
+  passed; `octo-dev differential` matched interpreter/LLVM/owned on the
+  scalar smoke and division-by-zero trap fixtures and reported unsupported
+  explicitly for string printing; audit/counts/refresh/fmt/diff checks are
+  clean. The Clang CI matrix was not rerun.
+
+## D277 — S3a first owned x86-64 textual-assembly slice — 2026-12-28 — accepted, measured
+
+- **Decision scope:** implements the standalone S3a owned x86-64 Linux SysV
+  lowering prototype (`crates/compiler/src/x86_64.rs`) for a narrow scalar
+  MIR subset, its deterministic `octo-dev x86-64` inspection command, and
+  the external assemble/link execution path through the existing clang-19 +
+  embedded runtime toolchain (`driver::compile_asm_to_exe`). It authorizes no
+  default pipeline switch, CLI flag, wasm change, cache-format change, or
+  new dependency; LLVM remains canonical and default.
+- **Covered MIR subset:** scalar `Int`/`Bool`/`Unit` locals, parameters
+  (at most six), and returns; `Assign`; `Expr` with `Print` of Int/Bool;
+  direct internal `Call` with value arguments; `If`, `Loop`, `Break`,
+  `Continue`, and `Return`; checked `Add`/`Sub`/`Mul`/`Div`/`Mod`/unary
+  `Neg` with overflow/div/rem traps via `octo_abort@PLT` and canonical
+  `.rodata` trap-message bytes from `trap::trap_message`; comparisons; bool
+  `And`/`Or`/`Not`; an executable `main` wrapper calling `octo_fn_main` then
+  `octo_runtime_finish@PLT`. Every function is validated before any assembly
+  is returned; unsupported constructs fail with stable labels (`local-type`,
+  `drop`, `rvalue-field`, `call-arg-mode`, `call-return-type`, `match`,
+  `rvalue-list`, `struct-definition`, `enum-definition`, `export-abi`,
+  `extern-declaration`, and others), never silent fallback.
+- **Implementation and tests:** `crates/compiler/src/x86_64.rs` with
+  deterministic System V Intel-syntax emission and 4 unit tests (control
+  flow/recursion/calls determinism, checked arithmetic traps, stable
+  rejection labels, export/extern rejection); `crates/devtool` `x86-64`
+  command and integration test using `compile_asm_to_exe`.
+- **Coverage and behavioral evidence:** `octo-dev differential` matched
+  interpreter, LLVM, and owned x86-64 stdout on the scalar smoke fixture
+  (recursion, while loop, division/remainder with negative values, booleans,
+  unary negation) and matched exit 1 plus exact trap message on a
+  division-by-zero fixture. A sweep of `tests/run` (59 cases) through
+  `octo-dev x86-64` covered 1/59 (`tests/run/m3_import/input.octo`) and
+  reported unsupported diagnostics for the remaining 58 without front-end
+  errors; the largest unsupported labels were `local-type` (2567 sites),
+  `drop` (544), `rvalue-field` (452), `call-arg-mode` (398), and
+  `call-return-type` (262). This is intentionally a first scalar slice; S4
+  remains gated.
+- **Measurements (2026-12-28):** recorded in `docs/benchmarks.md` under the
+  S3a entry: on a 2,000,000-iteration scalar loop, owned asm emission median
+  2.05 ms vs LLVM IR emission 1.89 ms; owned clang assemble/link median
+  67.86 ms vs LLVM cold build 95.06 ms; owned executable run median 33.16 ms
+  vs LLVM `-O0` 40.57 ms; owned artifacts 6,767 assembly bytes / 2,520
+  object bytes / 878,936 executable bytes vs LLVM 878,904 executable bytes;
+  outputs matched. These are development-loop observations only, not
+  selection thresholds or a backend-default claim.
+- **Canonical docs:** `docs/forward-design.md` §11 S3/S4 status,
+  `docs/research-notes.md` P2.3/backlog summary, `docs/plan.md` item 7,
+  `docs/benchmarks.md` S3a measurements, `docs/handover.md` next-slice
+  notes/counts, and `README.md` decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler`
+  passed 300 tests (including 4 x86_64 tests); `cargo test -p octo-dev`
+  passed; `cargo test --workspace` passed; `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`, and
+  `octo-dev refresh --check` are clean. The Clang 19/20/23 CI matrix was not
+  rerun.
+
+## D278 — S3b x86-64 scalar control-flow, compound assignment, checks, and string-literal printing — 2026-12-28 — accepted, measured
+
+- **Decision scope:** extends the standalone S3a owned x86-64 lowering
+  (`crates/compiler/src/x86_64.rs`) with additional scalar/control constructs
+  and updates rejection diagnostics. It changes no canonical pipeline, CLI,
+  ABI, runtime, cache, or default LLVM emission; LLVM remains default and
+  `x86_64.rs` remains unwired except through repository inspection commands.
+- **New covered constructs:** `ForRange` ranges evaluate both bounds once at
+  loop entry, compare the hidden counter signed (`index < end`), assign the
+  loop variable each iteration, increment the hidden counter with wrapping
+  arithmetic, and route `break`/`continue` to the range end/step labels
+  (matching LLVM/interpreter semantics even when the loop variable or bound
+  local is mutated inside the body); local `Int` compound assignment
+  (`+=`, `-=`, `*=`, `/=`, `%=`) evaluates the RHS first, then reads and
+  updates the local using the shared checked binary trap path; scalar `Drop`
+  statements are accepted as no-ops; `Check` statements test the boolean
+  condition and abort through `octo_abort@PLT` with canonical
+  `trap::check_message` bytes; `Print` of a string literal emits interned
+  `.rodata` bytes and calls `octo_print@PLT`.
+- **Rejection diagnostics:** added stable labels `compound-place`,
+  `compound-operator`, `compound-place-type`, `compound-rhs-type`,
+  `drop-type`, `for-range-variable`, `for-range-bound`, and
+  `check-condition`; unsupported place/aggregate/string-value constructs
+  still fail explicitly before any assembly is returned.
+- **Evidence:** `octo-dev differential` matched interpreter, LLVM, and owned
+  x86-64 on an extended fixture covering `for`, mutated bound/loop variable,
+  compound arithmetic, string printing, `assert` checks, `continue`/`break`,
+  and on an assertion-failure fixture with exact trap message/exit parity;
+  `examples/hello.octo` now matches all three paths. The `tests/run` sweep
+  covered 5/59 fixtures (`const_values`, `hello`, `helper`, `m3_contracts`,
+  `m3_import`) with no front-end errors; largest remaining unsupported
+  labels are `local-type` (2567 sites), `drop-type` (544), `rvalue-field`
+  (452), `call-arg-mode` (398), `call-return-type` (262).
+- **Implementation and tests:** added x86_64 unit test
+  `lowers_for_range_compound_checks_and_string_literals` (5 total in the
+  module), updated the string rejection fixture to a `Str` local, and updated
+  the devtool differential unsupported fixture from string literal printing
+  to a list program. Compiler unit tests became 301 total.
+- **Canonical docs:** `docs/forward-design.md` §11 S3 status,
+  `docs/research-notes.md` P2.3/backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` next-slice notes/counts, and `README.md` decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler`
+  passed 301 tests; `cargo test -p octo-dev` passed; `cargo test --workspace`
+  passed; `cargo fmt --all -- --check`, `git diff --check`, `octo-dev audit`,
+  `octo-dev counts --check`, and `octo-dev refresh --check` are clean. The
+  Clang 19/20/23 CI matrix was not rerun.
+
+## D279 — V3 predication/EVL research gate decision (deliberate deferral) — 2026-12-28 — accepted
+
+- **Decision scope:** settles the V3 predication/explicit-vector-length (EVL)
+  research gate from D260 as a deliberate deferral with explicit triggers.
+  It changes no syntax, semantics, MIR/LLVM IR, interpreter, proof-lite,
+  legality analysis, plan model, CLI, or target profile. Explicit fixed-width
+  `Vector[Int|Bool, N]` operations remain the only vector surface.
+- **Decision:** no implicit masks, masked operations, variable-length vector
+  types, or VP-intrinsic/EVL representation are introduced. Multi-stage
+  predication/EVL (mask + EVL spanning typed LLVM IR, legalization, lowering,
+  interpreter semantics, proof-lite, and diagnostics) is not justified by
+  current legality candidates or measured workloads; the existing explicit
+  `Vector` operations, lane places, `select`, `any`/`all`, reductions,
+  `min`/`max`, and `reverse` (D114–D120, D122) already cover legal explicit
+  shapes, and V1/V2 only plan over those existing lowerings.
+- **Revisit triggers:** adopt a representation only through a new recorded
+  decision when a concrete legal candidate or measured workload cannot be
+  expressed with explicit fixed-width vectors/`parallel_map`, and the
+  decision names the single IR-boundary representation, the
+  `llvm_version.rs` feature gate for any typed textual LLVM mask/EVL
+  requirement, interpreter semantics, proof-lite treatment, and failure
+  diagnostics. Any future proposal must keep masks out of surface syntax
+  unless separately decided and preserve current default IR snapshots.
+- **Non-goals reaffirmed:** no automatic vectorization/parallelization
+  behavior, no new loop/mask/schedule syntax, no runtime autotuner, no MLIR
+  dialect adoption, and no GPU device model (Direction A keeps its own gate).
+- **Canonical docs:** `docs/forward-design.md` §12 V3 deferral wording,
+  `docs/research-notes.md` remaining-backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` next-slice notes, and `README.md` decision range.
+- **Verification (measured 2026-12-28):** docs-only decision slice;
+  `octo-dev audit`, `octo-dev counts --check`, `octo-dev refresh --check`,
+  `cargo fmt --all -- --check`, and `git diff --check` are clean, and
+  `cargo test --workspace` remains green after the slice. The Clang 19/20/23
+  CI matrix was not rerun (no code or emission change).
+
+## D280 — S5 transactional apply/validate/score/revert prototype — 2026-12-28 — accepted
+
+- **Decision scope:** promotes the D273 transactional design into a standalone
+  compiler module (`crates/compiler/src/optimizer.rs`) with tests, without
+  authorizing or selecting any automatic transform. `chosen` remains `none`,
+  `select_automatic_transform()` returns `selection-disabled`, and the
+  canonical pipeline, interpreter, LLVM emission, CLI, cache, and runtime are
+  unchanged.
+- **Model implemented:** a `Transaction` owns a full original snapshot and a
+  staged clone of one `mir::Program` targeting one `plan::CandidateKey`
+  region. `apply` mutates only a staged clone, records deterministic
+  `ChangeEntry` before/after snapshots plus pass/spans, and enforces a
+  deterministic step budget; on any apply error or budget exhaustion it
+  restores the original snapshot and discards the change log. `validate`
+  checks the code-bearing module set, function identity/order, candidate
+  function matching, unrelated-function byte-identity (via MIR equality), and
+  builds each CFG plus its liveness/move-state views; failure reverts with
+  `validation-failed`. `score` requires an explicit recorded threshold source,
+  non-empty integer cost entries, known provenance (`mir`, `target.rs`,
+  `runtime-d115`, `lowering`), and recorded benchmark references; unknown or
+  missing inputs revert with `cost-unknown`/`threshold-missing`, regressions or
+  no strict improvement revert with `scoreboard-miss`. `commit` succeeds only
+  after validation plus a passing scoreboard; `revert` is idempotent and
+  restores the snapshot, keeping a committed transaction unchanged.
+- **Implementation and tests:** `crates/compiler/src/optimizer.rs` (4 unit
+  tests covering commit after validation/score, validation-failure atomic
+  revert, threshold/provenance/regression/no-improvement scoreboard gates,
+  and step-limit/apply-failure revert); `mir::Program` derives `Clone` to
+  support host-side staged snapshots. Compiler unit tests became 305 total.
+- **Non-goals kept:** no transform selection, no inline thresholds or magic
+  margins, no runtime autotuner, no new MIR opcode or pipeline stage, and no
+  change to default snapshots. Any concrete transform activation still needs a
+  new decision with measured benchmarks.
+- **Canonical docs:** `docs/forward-design.md` §11 S5 and §12 transactional
+  model, `docs/research-notes.md` P1.5/backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` next-slice notes/counts, and `README.md` decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  optimizer` passed 4/4; the full compiler suite passed 305 tests; `cargo test
+  -p octo-dev`, `cargo test --workspace`, `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`, and
+  `octo-dev refresh --check` are clean. The Clang 19/20/23 CI matrix was not
+  rerun (no pipeline/emission change).
+
+## D281 — S4 machine-IR Option/Result types and C-ABI ownership classification — 2026-12-28 — accepted
+
+- **Decision scope:** extends the standalone S2/S4 machine-IR type and
+  export-signature model (`crates/compiler/src/machine_ir.rs`) with explicit
+  `Type::Option(Box<Type>)` and `Type::Result(Box<Type>, Box<Type>)` forms
+  and completes the C-ABI classification/ownership vocabulary reserved by
+  D275. No canonical `abi.rs` classifier, pipeline, CLI, runtime, LLVM
+  emission, or machine-IR lowering is wired or changed; `machine_ir` remains
+  standalone.
+- **Type and ABI rules:** display prints `option<T>` and `result<Ok, Err>`.
+  C-ABI classification mirrors `abi.rs`: `Option[Int|Bool]` ->
+  `scalar-option` (copy), `Option[Str]` -> `str-option` (owned parameter /
+  caller-owned return), `Option[List[T]]` over supported list elements ->
+  `list-option` (owned parameter / caller-owned return), scalar
+  `Result[Int|Bool, Int|Bool]` -> `scalar-result` (copy), and
+  `Result[Str, Str]` -> `str-result` (owned parameter / caller-owned return).
+  Nested options, option payloads with unsupported list/vector elements,
+  mixed/non-scalar results, and all Option/Result uses under the Rust ABI are
+  rejected with deterministic diagnostics; lists still reject
+  Option/Result elements. Construction/match ops for Option/Result in
+  machine IR remain for a later slice; the type and signature vocabulary is
+  usable now for exports/calls/verifier type maps.
+- **Implementation and tests:** `crates/compiler/src/machine_ir.rs` adds the
+  two `Type` variants, display, C-ABI mapping/ownership, and unit test
+  `classifies_option_and_result_export_abi_signatures` covering copy vs
+  affine ownership, caller-owned affine return, Rust rejection, nested
+  option rejection, unsupported element rejection, and mixed-result
+  rejection. Compiler unit tests became 306 total.
+- **Canonical docs:** `docs/forward-design.md` §11 S2/S4 status,
+  `docs/research-notes.md` P2.3/backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` next-slice notes/counts, and `README.md` decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  machine_ir` passed 14/14; the full compiler suite passed 306 tests;
+  `cargo test -p octo-dev`, `cargo test --workspace`,
+  `cargo fmt --all -- --check`, `git diff --check`, `octo-dev audit`,
+  `octo-dev counts --check`, and `octo-dev refresh --check` are clean. The
+  Clang 19/20/23 CI matrix was not rerun (no pipeline/emission change).
+
+## D282 — S4 machine-IR Option/Result literal and match verification — 2026-12-28 — accepted
+
+- **Decision scope:** makes the D281 `Option`/`Result` machine-IR types usable
+  in literals and `match` terminators within the standalone verifier/printer
+  (`crates/compiler/src/machine_ir.rs`). It changes no canonical pipeline,
+  interpreter, LLVM emission, CLI, ABI, runtime, or lowering; LLVM remains
+  the default and canonical backend.
+- **Variant semantics:** `variant_layout` centralizes enum-like scrutinees:
+  user `Enum` variants as declared, `Option[T]` as variant `0 = Some(T)` /
+  variant `1 = None`, and `Result[Ok, Err]` as variant `0 = Ok(Ok)` /
+  variant `1 = Err(Err)`. Block-entry arm bindings, binding-type inference,
+  duplicate/unknown-variant checks, field-arity/field-type checks, and
+  exhaustiveness diagnostics apply uniformly to all three; diagnostics keep
+  existing enum names (e.g. `match on Shape is missing variant 1`) and use
+  the printed type for built-ins (`match on option<i64> is missing variant
+  1`). `Op::EnumLit` validation reuses the same layout and rejects wrong
+  variant numbers, arity/type mismatches, and non-enum-like types.
+- **Implementation and tests:** added `variant_layout` and applied it to
+  block-entry match-binding definitions, `Terminator::Match` verification,
+  and `Op::EnumLit` verification; added unit test
+  `verifies_option_and_result_literals_and_matches` covering valid
+  Option/Result matches and literals, printer output, Option exhaustiveness,
+  and out-of-range Result variant rejection. Compiler unit tests became 307
+  total.
+- **Canonical docs:** `docs/forward-design.md` §11 S2/S4 status,
+  `docs/research-notes.md` P2.3/backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` next-slice notes/counts, and `README.md` decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  machine_ir` passed 15/15; the full compiler suite passed 307 tests;
+  `cargo test -p octo-dev`, `cargo test --workspace`,
+  `cargo fmt --all -- --check`, `git diff --check`, `octo-dev audit`,
+  `octo-dev counts --check`, and `octo-dev refresh --check` are clean. The
+  Clang 19/20/23 CI matrix was not rerun (no pipeline/emission change).
+
+## D283 — Wire opt-in `OCTO_BACKEND=owned` into native `build`/`run` with backend-tagged caching — 2026-12-28 — accepted
+
+- **Decision scope:** activates the explicit `OCTO_BACKEND` selection
+  vocabulary from D259/D276 for the native executable `octo build` and
+  `octo run` paths: unset/`llvm` keeps the canonical LLVM pipeline, while
+  `owned` lowers the whole checked MIR program through the standalone S3
+  `x86_64::lower` slice, assembles/links via clang-19 with the runtime
+  archive, and reports per-construct failures instead of falling back.
+  `emit --emit=ll`, `check`, `trace`, `test`, `prove`, library/wasm/Rust-crate
+  generation, `--link`, non-default `--opt`/`--cpu` profiles, and per-module
+  or per-function backend mixing remain LLVM-only or gated (no silent
+  fallback). `OCTO_BACKEND` is documented in `--help` because it is now
+  implemented.
+- **Selection and error policy:** invalid, empty, or non-UTF-8
+  `OCTO_BACKEND` values fail with exit code 2; unsupported flag/profile
+  combinations under `owned` (`--library`, `--target wasm32-unknown-unknown`,
+  `--rust-crate`, `--link`, non-default `--opt`/`--cpu`) fail with exit code
+  2 and a message naming the unsupported feature; unsupported MIR constructs
+  fail with exit code 1 after deterministic validation, print every
+  `error: owned backend: ... unsupported: <label>` site, and write no output
+  artifact. Whole-program multi-module MIR is accepted on the uniform owned
+  path because function symbols are already globally unique and no per-module
+  mixing occurs. `--strip-checks` remains effective because the selected
+  checks are stripped before MIR reaches owned lowering.
+- **Caching:** `driver::cached_owned_exe_with_profile` caches owned
+  executables under `exe-<digest>` with a distinct `octo-owned-exe-cache-v1`
+  format tag and key material containing the owned backend identity
+  (`backend=owned-x86-64-sysv-v1`), assembly text, clang path/version,
+  runtime identity, and profile flags (D259 key isolation). `OCTO_CACHE=0`
+  disables caching; cache hits are executed directly by `run` and copied by
+  `build`. The D276 `compile_asm_to_exe` differential path remains uncached.
+- **Implementation and tests:** `crates/compiler/src/driver.rs` adds
+  `backend_from_env`, `cached_owned_exe_with_profile`,
+  `compile_owned_asm_to_exe_with_profile`, the backend-tagged cache key, and a
+  unit test covering key determinism, input sensitivity, and identity-tag
+  inclusion (compiler unit tests became 308 total);
+  `crates/cli/src/main.rs` wires selection, rejections, owned build/run, and
+  the help entry; `crates/cli/tests/backend.rs` adds three integration tests
+  for LLVM/owned output parity on single- and multi-module fixtures plus built
+  executable execution, explicit no-fallback rejection (unsupported construct
+  leaves no artifact; invalid env and unsupported flags), and owned cache
+  isolation/reuse.
+- **Non-goals kept:** no default flip, no LLVM removal, no new MIR/language
+  semantics, no owned lowering beyond the D278 subset, no per-module or
+  per-function mixing, and no change to `emit`/library/wasm/rust-crate paths.
+- **Canonical docs:** `docs/forward-design.md` §11 S3 status,
+  `docs/research-notes.md` P2.3/backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/next-slice notes/counts, and `README.md`
+  decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  driver` passed 1/1; `cargo test -p octo-cli --test backend` passed 3/3;
+  the full workspace suite passed with 308 compiler unit tests and all CLI
+  integration suites; `cargo fmt --all -- --check`, `git diff --check`,
+  `octo-dev audit`, `octo-dev counts --check`, and `octo-dev refresh --check`
+  are clean. The Clang 19/20/23 CI matrix was not rerun (no LLVM
+  pipeline/emission change).
+
+## D284 — S3/S4 owned x86-64 `Str` values, operations, and value calls — 2026-12-28 — accepted
+
+- **Decision scope:** extends the standalone owned x86-64 emitter
+  (`crates/compiler/src/x86_64.rs`) from scalar-only values to `Str`
+  locals/params/returns and their string operations, while keeping LLVM as
+  the canonical/default backend and changing no language, MIR, interpreter,
+  LLVM, runtime, or ABI semantics. The S3/S4 fixture coverage remains 5/59
+  `tests/run` (all string-using fixtures still need structs/enums/lists);
+  this slice makes the owned value model string-capable for subsequent
+  aggregate work.
+- **Internal representation and ABI:** every local occupies four qwords:
+  scalar value (`Str` pointer), `Str` length, `Str` owned flag, and a dataflow
+  drop flag. `Str` values follow the canonical `{ptr, len, owned}` ownership
+  model: string literals are non-owned static `.rodata` bytes, `Clone` calls
+  `octo_str_clone` and yields owned storage, `Add` calls `octo_str_concat`
+  and yields owned storage, `Drop` frees only when the local drop flag and
+  owned flag are set (clearing both), and `MoveLocal`/`Owned` call arguments
+  transfer ownership by clearing the source drop flag. Internal value
+  parameters pass a pointer to a caller scratch block holding
+  `ptr/len/owned` in ascending addresses; internal `Str` returns use
+  `rax = ptr`, `rdx = len`, `rcx = owned`. These conventions apply only to
+  generated internal functions; exports, externs, `ref`/`mut ref` parameter
+  functions, and mixed backends remain rejected (`export-abi`,
+  `extern-declaration`, `parameter-mode`, `call-arg-mode`).
+- **Supported constructs:** `Str` locals/params/returns, `StrLit`, `Copy`
+  (borrowed RHS reads), `MoveLocal`, local-place `Clone`, `Binary Add`
+  (`+`), `Binary Eq`/`Ne` (`octo_str_eq` with canonical polarity), `Len`,
+  `Print` (`octo_print`), local `CompoundAssign` `+=` (evaluate RHS, allocate
+  concatenation before dropping the old value, then store and drop), `Drop`,
+  and value calls with `Str` arguments (including mixed scalar/`Str` args and
+  `Str` returns). The new `parameter-mode` guard rejects `ref`/`mut ref`
+  parameter functions that previously could have been silently lowered as
+  values.
+- **Implementation and tests:** `crates/compiler/src/x86_64.rs` adds
+  per-local four-qword slots, ascending scratch string blocks, string helpers
+  (`octo_str_clone`/`octo_str_concat`/`octo_str_eq`/`octo_free`/`octo_print`),
+  `Str` validation/type matching, and the `parameter-mode` guard; added unit
+  test `lowers_string_values_operations_and_calls_deterministically` and
+  updated rejection tests (x86-64 tests 6/6; compiler unit tests became 309
+  total). `crates/cli/tests/backend.rs` adds
+  `owned_string_values_match_llvm_output` covering interpreter-equivalent
+  LLVM/owned execution and an owned-built executable (CLI backend tests 4/4).
+- **Differential evidence (measured 2026-12-28, scratch fixtures):**
+  string equality probe, parameter/return/clone/print probe, and a
+  loop/compound/ownership stress program all matched interpreter, LLVM, and
+  owned stdout/stderr/exit with `octo-dev differential` `owned=true` and
+  leak-check-clean `octo_runtime_finish`; the previously covered 5/59 fixtures
+  remained green under `OCTO_BACKEND=owned`.
+- **Canonical docs:** `docs/forward-design.md` §11 S3 status,
+  `docs/research-notes.md` P2.3/backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/next-slice notes/counts, and `README.md`
+  decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 6/6; `cargo test -p octo-cli --test backend` passed 4/4; the
+  full workspace suite passed with 309 compiler unit tests and all CLI
+  integration suites; `cargo fmt --all -- --check`, `git diff --check`,
+  `octo-dev audit`, `octo-dev counts --check`, and `octo-dev refresh --check`
+  are clean. The Clang 19/20/23 CI matrix was not rerun (no LLVM
+  pipeline/emission change).
+
+## D285 — S3/S4 owned x86-64 Copy structs and `ref`/`mut ref` parameters/fields — 2026-12-28 — accepted
+
+- **Decision scope:** extends the standalone owned x86-64 emitter
+  (`crates/compiler/src/x86_64.rs`) with user `Copy` structs (1–3 `Int`/`Bool`
+  fields) and `ref`/`mut ref` parameters/fields for `Int`, `Bool`, and those
+  structs, while keeping LLVM the canonical/default backend and changing no
+  language, MIR, interpreter, LLVM, runtime, or ABI semantics. This unlocks
+  the simplest struct-only `tests/run` fixtures and raises owned fixture
+  coverage from 5/59 to 8/59 (`module_reexport`, `modules_public`, and `operator_reverse`).
+- **Representation and internal ABI:** each local keeps four qwords. A
+  supported struct local stores its payload fields ascending at
+  `local_slot(local, 2 - field)` so a struct base pointer can address field
+  `f` at `[ptr + 8*f]`; scalars keep field 0; `Str` keeps its canonical
+  `{ptr, len, owned}` plus drop flag. A `ParamRef` local stores the incoming
+  pointer in slot 0 and every scalar load/store/compound operation
+  dereferences it; `ref` arguments compute the address of a normal scalar
+  slot or struct payload base, or forward the pointer of an existing ref
+  local. Value struct parameters/arguments use scratch blocks and are copied
+  into callee local payloads; value struct returns use `rax`/`rdx`/`rcx` for
+  fields 0..2. These conventions remain internal only; exports, externs,
+  mixed backends, and `PlaceRef` call arguments stay rejected.
+- **Supported constructs:** struct definitions with 1–3 `Int`/`Bool` fields;
+  `StructLit` copy initialization; `Field` reads through value or ref locals;
+  `Copy` struct assignment/returns/value calls; `AssignPlace` field writes on
+  value or ref roots; `CompoundAssign` on `Int` fields (evaluate RHS first,
+  then load/operate/store, preserving traps); scalar assignment/compound on
+  `mut ref Int`/`Bool` locals; and `ref`/`mut ref` struct/int/bool call
+  arguments. Unsupported struct definitions still report
+  `struct-definition`, unsupported ref pointees (for example `ref Str`,
+  `ref List[Int]`) report `parameter-mode`, struct-valued discarded
+  expressions report `expr-struct-value`, and unsupported field/place shapes
+  retain `assign-place`/`compound-place`/`rvalue-field` diagnostics.
+- **Implementation and tests:** `crates/compiler/src/x86_64.rs` generalizes
+  validation and emission for supported struct definitions/locals/params,
+  ref locals, `Field`/`StructLit`/`Copy` struct values, calls with ref and
+  struct value parameters, struct returns, `AssignPlace`, and field compound
+  assignment; adds the unit test
+  `lowers_copy_structs_refs_and_returns_deterministically`; and updates
+  rejection fixtures to use still-unsupported ref pointees and struct fields
+  (x86-64 tests 7/7; compiler unit tests became 310 total).
+  `crates/cli/tests/backend.rs` extends the LLVM/owned fixture parity list
+  with `module_reexport` and `modules_public` and adds
+  `owned_copy_structs_and_refs_match_llvm_output` with LLVM/owned execution
+  parity and an owned-built executable (CLI backend tests 5/5).
+- **Differential evidence (measured 2026-12-28):** `scratch/struct_d285.octo`
+  (struct construction/return, ref method reads, mut ref field compound and
+  field assignment, mut ref scalar increment) matched interpreter, LLVM, and
+  owned stdout/stderr/exit with `octo-dev differential` `owned=true`; both
+  newly covered fixtures matched their expected stdout under
+  `OCTO_BACKEND=owned`. The previously covered 5/59 fixtures remained green.
+- **Non-goals kept:** no string/affine/aggregate struct fields, no nested
+  struct fields or more than three fields, no `ref`/`mut ref` strings,
+  lists, tuples, or enums, no owned `PlaceRef` call args, no new language or
+  MIR semantics, and no default backend change.
+- **Canonical docs:** `docs/forward-design.md` §11 S3 status,
+  `docs/research-notes.md` P2.3/backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/next-slice notes/counts, and `README.md`
+  decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 7/7; `cargo test -p octo-cli --test backend` passed 5/5; the
+  full workspace suite passed with 310 compiler unit tests and all CLI
+  integration suites; `cargo fmt --all -- --check`, `git diff --check`,
+  `octo-dev audit`, `octo-dev counts --check`, and `octo-dev refresh --check`
+  are clean. The Clang 19/20/23 CI matrix was not rerun (no LLVM
+  pipeline/emission change).
+
+## D286 — S3/S4 owned x86-64 scalar `.clone()` on locals and struct fields — 2026-12-28 — accepted
+
+- **Decision scope:** extends owned x86-64 `RValue::Clone` beyond `Str`
+  locals to `Copy` scalar values (`Int`/`Bool`/`None`) sourced from locals
+  (including ref locals) or supported struct fields, lowering them as value
+  copies. No language/MIR/LLVM/interpreter/runtime semantics change.
+- **Rationale and coverage:** monomorphized generic operator methods retain
+  `Int` field clones in MIR (for example `self.value.clone()` in
+  `reverse_inplace`'s `Box[Int].op_irmul`). Treating those Copy clones as
+  reads is semantically exact and unlocks `tests/run/reverse_inplace`, raising
+  owned fixture coverage to 9/59. `Str` local clones keep the existing
+  ownership-calling path; unsupported clone places/types still report
+  `rvalue-clone`.
+- **Implementation and tests:** `crates/compiler/src/x86_64.rs` extends copy
+  clone validation (place/type agreement, ref-local reads) and scalar
+  emission (local/ref-local and field reads); the existing Copy-struct unit
+  test exercises `Pair.copy_a()` (`self.a.clone()`), and
+  `crates/cli/tests/backend.rs` adds `reverse_inplace` to the LLVM/owned
+  fixture parity list (x86-64 tests 7/7, CLI backend tests 5/5, compiler unit
+  tests remain 310).
+- **Differential evidence (measured 2026-12-28):**
+  `octo-dev differential tests/run/reverse_inplace/input.octo` matched
+  interpreter, LLVM, and owned stdout/stderr/exit (`owned=true`).
+- **Canonical docs:** `docs/forward-design.md` §11 S3 status,
+  `docs/research-notes.md` P2.3/backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/next-slice notes/counts, and `README.md`
+  decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 7/7; `cargo test -p octo-cli --test backend` passed 5/5;
+  `cargo fmt --all -- --check`, `git diff --check`, `octo-dev audit`,
+  `octo-dev counts --check`, and `octo-dev refresh --check` are clean. The
+  Clang 19/20/23 CI matrix was not rerun (no LLVM pipeline/emission change).
+
+## D287 — S3/S4 owned x86-64 affine single-`Str`-field structs — 2026-12-28 — accepted
+
+- **Decision scope:** generalizes the owned x86-64 struct model from fixed
+  1–3 scalar fields to packed payload layouts of at most three qwords where
+  each field is `Int`/`Bool` (one qword) or `Str` (three qwords: pointer,
+  length, owned flag). Because a `Str` field consumes all three payload
+  qwords, this supports affine structs with a single `Str` field alongside
+  existing Copy scalar structs; no language/MIR/LLVM/interpreter/runtime
+  semantics change.
+- **Representation and ownership ABI:** struct payload qwords live ascending
+  from the existing local payload base (`local_slot(local, 2)`) with the
+  struct drop flag at `base - 8` (the existing fourth local slot), including
+  through ref pointers so `ref` struct operations can address the drop flag
+  uniformly. Affine structs set their drop flag on construction/param/result
+  stores, clear it on move/owned call transfer, and drop the owned `Str`
+  field only when the flag is set; `StructLit` initializes `Str` fields only
+  from `Init::Owned` locals/literals, `MoveLocal` transfers affine struct
+  payloads, and affine struct value arguments/returns use owned transfer and
+  the `rax`/`rdx`/`rcx` qword return registers. Copy structs retain value
+  semantics; `Str` field reads copy field metadata into the destination
+  value, and unsupported affine `Copy` remains `rvalue-copy`.
+- **Supported constructs:** supported affine struct definitions/locals/params/
+  returns, `StructLit` owned `Str` fields, field reads (scalar or `Str`),
+  moves, drops, owned value calls, `ref`/`mut ref` struct parameters, and
+  existing D285/D286 field/place operations. Unsupported layouts (more than
+  three payload qwords, multiple `Str` fields, lists/nested structs) still
+  report `struct-definition`; `Str` field assignment/compound places remain
+  rejected (`assign-place`/`compound-place`).
+- **Coverage, implementation and tests:** unlocks
+  `tests/run/compound_reverse`,
+  `tests/run/reverse_boolean_ref_short_circuit`, and
+  `tests/run/operator_compound_fallback`, raising owned `tests/run`
+  fixture coverage to 12/59. `crates/compiler/src/x86_64.rs` adds
+  `StructLayout` layout/ownership helpers, generalized struct load/store/
+  return/drop emission, Str field reads, and owned struct call transfer; adds
+  the unit test `lowers_affine_string_structs_with_ownership_deterministically`
+  and updates the rejection fixture to a two-`Str`-field struct (x86-64 tests
+  8/8; compiler unit tests became 311 total). `crates/cli/tests/backend.rs`
+  adds all three fixtures to the LLVM/owned parity list (CLI backend tests
+  5/5).
+- **Differential evidence (measured 2026-12-28):** `octo-dev differential`
+  matched interpreter, LLVM, and owned stdout/stderr/exit (`owned=true`) for
+  `tests/run/compound_reverse/input.octo`,
+  `tests/run/reverse_boolean_ref_short_circuit/input.octo`, and
+  `tests/run/operator_compound_fallback/input.octo`, and the previous
+  scratch/struct/fixture checks stayed green.
+- **Canonical docs:** `docs/forward-design.md` §11 S3 status,
+  `docs/research-notes.md` P2.3/backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/next-slice notes/counts, and `README.md`
+  decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 8/8; `cargo test -p octo-cli --test backend` passed 5/5; the
+  full workspace suite passed with 311 compiler unit tests and all CLI
+  integration suites; `cargo fmt --all -- --check`, `git diff --check`,
+  `octo-dev audit`, `octo-dev counts --check`, and `octo-dev refresh --check`
+  are clean. The Clang 19/20/23 CI matrix was not rerun (no LLVM
+  pipeline/emission change).
+
+## D288 — S3/S4 owned x86-64 fixed-width vectors and lane places — 2026-12-28 — accepted
+
+- **Decision scope:** adds fixed-width `Vector[Int|Bool, N]` values and lane
+  places to the owned x86-64 emitter: vector locals and ref parameters,
+  literals/splat, lane reads/insert/`with_lane`, lane-wise unary and binary
+  operators, comparisons, boolean operators, `select`, `any`/`all`,
+  `reduce_add`/`reduce_min`/`reduce_max`, `min`/`max`, `reverse`, `len`,
+  `print`, lane assignment/compound assignment, and vector-parameter/return
+  calls. No language, MIR, LLVM, interpreter, or runtime semantics change.
+- **Representation and ABI:** vector locals and ref vector parameters store
+  a payload pointer in the local's first qword slot; non-ref payloads are
+  frame-allocated with lanes ascending (`lane k` at `+8*k`) alongside four
+  `max_lanes` scratch buffers per function. Vector returns use a hidden sret
+  payload pointer in `rdi`, shifting ordinary arguments to
+  `rsi`/`rdx`/`rcx`/`r8`/`r9` (at most five parameters when returning a
+  vector); vector value parameters pass a payload pointer that the callee
+  copies into its own payload. Vectors are Copy values with no drop
+  ownership. Lane reads/writes trap with `TrapKind::LaneOutOfBounds` at the
+  provided span and evaluate assignment RHS before lane index, matching
+  existing MIR/interpreter/LLVM order. Vector operations lower per lane
+  left-to-right through the existing checked arithmetic core so overflow,
+  division, and lane traps preserve exact order and diagnostics. Lane place
+  bases are restricted to `Place::Local` for this slice.
+- **Coverage, implementation and tests:** unlocks ten fixtures
+  (`vector_index_trap_bounds`, `vector_lane_assign_trap_bounds`,
+  `vector_len_reduce_run`, `vector_min_max_reverse_run`, `vector_print_run`,
+  `vector_trap_div`, `vector_trap_lane`, `vector_trap_overflow`,
+  `vector_trap_reduce_overflow`, and `vector_trap_with_lane`), raising owned
+  `tests/run` fixture coverage from the corrected 12/59 after D287 (which
+  also unlocked `operator_compound_fallback`) to 22/59.
+  `crates/compiler/src/x86_64.rs` adds vector validation/type helpers, frame
+  layout, prologue/epilogue vector handling, vector rvalue buffer lowering,
+  lane-place statement lowering, scalar reductions/printing, and the unit
+  test `lowers_fixed_width_vectors_and_lane_places_deterministically`
+  (x86-64 tests 9/9; compiler unit tests became 312 total).
+  `crates/cli/tests/backend.rs` extends the LLVM/owned parity list with
+  `operator_compound_fallback` and all ten vector fixtures (CLI backend
+  tests 5/5).
+- **Differential evidence (measured 2026-12-28):** `octo-dev differential`
+  matched interpreter, LLVM, and owned stdout/stderr/exit (`owned=true`) for
+  the vector fixtures (including lane-bounds trap order and spans in
+  `vector_lane_assign_trap_bounds` and the checked arithmetic/reduction
+  traps); a full `tests/run` survey matched stdout/stderr/exit for 22/59
+  fixtures under `OCTO_BACKEND=owned`, and all previously covered fixtures
+  stayed green.
+- **Non-goals kept:** no lists, struct fields of vector type, tuples, enums,
+  or generics (blocking `vector_index_run`, `vector_lane_assign_run`, and
+  `vector_run`), no lane places through fields/list elements, no whole-vector
+  local compound assignment, no SIMD instruction selection or vector
+  optimizer, and no default backend change.
+- **Canonical docs:** `docs/forward-design.md` §11 S3 status,
+  `docs/research-notes.md` P2.3/backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/next-slice notes/counts, and `README.md`
+  decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 9/9; `cargo test -p octo-cli --test backend` passed 5/5; the
+  full workspace suite passed with 312 compiler unit tests and all CLI
+  integration suites; `cargo fmt --all -- --check`, `git diff --check`,
+  `octo-dev audit`, `octo-dev counts --check`, and `octo-dev refresh --check`
+  are clean. The Clang 19/20/23 CI matrix was not rerun (no LLVM
+  pipeline/emission change).
+
+## D289 — S3/S4 owned x86-64 unit-variant enums and `match` — 2026-12-28 — accepted
+
+- **Decision scope:** extends the owned x86-64 emitter with user enum types
+  whose variants all have no fields, represented as a one-qword scalar
+  discriminant tag, plus `RValue::EnumLit` tag construction, `ref`/value
+  enum parameters and returns, Copy clone of enum locals, and exhaustive
+  unit-variant `Stmt::Match`. No language, MIR, LLVM, interpreter, or runtime
+  semantics change.
+- **Representation and lowering:** unit enums occupy the ordinary scalar
+  local/parameter/return slot, so value parameters and returns use the
+  existing scalar registers and ref parameters reuse the existing pointer
+  slot. `match` reloads the scrutinee tag before each non-final arm
+  comparison (`cmp rax, variant`/`jne next`), executes matching arm bodies
+  with the normal statement/loop/return machinery, and treats the final arm
+  as unconditional, mirroring LLVM's match lowering. Scrutinee copies of
+  `ref` enums lower through existing scalar ref-local loads. Program enum
+  definitions, `EnumLit`, and `Match` validate unit-only shapes and arm
+  invariants with stable `enum-definition`, `rvalue-enum`, and `match`
+  diagnostics for payload variants, non-empty arm bindings, and malformed
+  matches.
+- **Coverage, implementation and tests:** unlocks
+  `tests/run/forward_boolean_short_circuit`,
+  `tests/run/operator_boolean`, `tests/run/operator_overloading`,
+  `tests/run/operator_reverse_boolean`, and
+  `tests/run/reverse_boolean_short_circuit`, raising owned `tests/run`
+  fixture coverage from 22/59 to 27/59.
+  `crates/compiler/src/x86_64.rs` adds the unit-enum validation/layout
+  helpers, enum literal/emission, scalar clone extension, and match
+  emission, with the unit test
+  `lowers_unit_enums_and_match_deterministically` (x86-64 tests 10/10;
+  compiler unit tests became 313 total). `crates/cli/tests/backend.rs` adds
+  all five fixtures to the LLVM/owned parity list (CLI backend tests 5/5).
+- **Differential evidence (measured 2026-12-28):** `octo-dev differential`
+  matched interpreter, LLVM, and owned stdout/stderr/exit (`owned=true`) for
+  all five newly covered enum fixtures, and a full `tests/run` survey
+  matched 27/59 fixtures with all previously covered fixtures staying green.
+- **Non-goals kept:** no payload enum variants, no enum fields in structs,
+  no enum patterns with bindings/wildcards, no payload template acquisition
+  or generic enum payloads, no built-in enum equality beyond user operator
+  methods, no `Option`/`Result` payload coverage yet, and no default backend
+  change.
+- **Canonical docs:** `docs/forward-design.md` §11 S3 status,
+  `docs/research-notes.md` P2.3/backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/next-slice notes/counts, and `README.md`
+  decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 10/10; `cargo test -p octo-cli --test backend` passed 5/5;
+  the full workspace suite passed with 313 compiler unit tests and all CLI
+  integration suites; `cargo fmt --all -- --check`, `git diff --check`,
+  `octo-dev audit`, `octo-dev counts --check`, and `octo-dev refresh --check`
+  are clean. The Clang 19/20/23 CI matrix was not rerun (no LLVM
+  pipeline/emission change).
+
+## D290 — S3/S4 owned x86-64 Copy payload enums, match bindings, and affine `Str`-field compound assignment — 2026-12-28 — accepted
+
+- **Decision scope:** extends owned x86-64 enum support from unit-only tags
+  to Copy payload enums whose variants contain at most three scalar
+  `Int`/`Bool` fields, including payload construction, payload match bindings,
+  value transfers and returns, ref reassignment, and Copy `.clone()`.
+  Also implements compound assignment on affine struct `Str` fields (the
+  `self.s += other.s` form used by `Bag.op_iadd`) with proper concat and old
+  owned-buffer cleanup, replacing the previously accepted scalar lowering
+  path that could silently corrupt affine string fields. No language, MIR,
+  LLVM, interpreter, or runtime semantics change.
+- **Representation and ABI:** an enum local's qword-0/tag sits at the local
+  slot-0 address and payload field `i` follows at `+8*(i+1)`; the layout uses
+  `1 + max variant field count` qwords up to four. Ref locals/parameters
+  address the tag base through their slot-0 pointer, so mutable `self = ...`
+  reassignments write through the caller's enum storage. Value enum
+  parameters pass a pointer to the argument's tag base and the callee copies
+  all enum qwords into its own local; enum returns use `rax`/`rdx`/`rcx`/`r8`
+  for up to four qwords and the caller stores them directly into the
+  destination local. `match` binds payload fields by loading each field from
+  the scrutinee base into the arm binding scalar slot before the arm body,
+  while tag comparisons continue to use the final-arm-unconditional structure.
+  Affine `Str` field compound evaluates the RHS into a scratch string, calls
+  `octo_str_concat`, stores the new pointer/length/owned metadata, frees the
+  old field buffer when its owned flag is set, and writes the new three-qword
+  string into the struct field.
+- **Coverage, implementation and tests:** unlocks
+  `tests/run/associated_functions`,
+  `tests/run/module_alias_access`, and `tests/run/operator_compound`, raising
+  owned `tests/run` fixture coverage from 27/59 to 30/59.
+  `crates/compiler/src/x86_64.rs` adds `EnumInfo` validation/layout helpers
+  (rejecting field types outside `Int`/`Bool` and variants with more than
+  three fields as `enum-definition`), payload enum literal/match validation,
+  enum local base/copy/binding helpers, enum value-call ABI handling, enum
+  return regs, and the affine string-field compound path. It adds the unit
+  test
+  `lowers_copy_payload_enums_and_affine_string_field_compound_deterministically`
+  (x86-64 tests 11/11; compiler unit tests became 314 total).
+  `crates/cli/tests/backend.rs` adds all three fixtures to the LLVM/owned
+  parity list (CLI backend tests 5/5).
+- **Differential evidence (measured 2026-12-28):** `octo-dev differential`
+  matched interpreter, LLVM, and owned stdout/stderr/exit (`owned=true`) for
+  all three newly covered fixtures; a full `tests/run` survey matched 30/59
+  fixtures with all previously covered fixtures staying green.
+- **Non-goals kept:** no `Str`/heap/list/tuple fields inside enum payloads
+  (so `enum_methods` remains unsupported), no nested or recursive payload
+  types, no generic enum payloads beyond monomorphized concrete coverage, no
+  enum struct fields, no `Option`/`Result` payload lowering yet, and no
+  default backend change.
+- **Canonical docs:** `docs/forward-design.md` §11 S3 status,
+  `docs/research-notes.md` P2.3/backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/next-slice notes/counts, and `README.md`
+  decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 11/11; `cargo test -p octo-cli --test backend` passed 5/5;
+  the full workspace suite passed with 314 compiler unit tests and all CLI
+  integration suites; `cargo fmt --all -- --check`, `git diff --check`,
+  `octo-dev audit`, `octo-dev counts --check`, and `octo-dev refresh --check`
+  are clean. The Clang 19/20/23 CI matrix was not rerun (no LLVM
+  pipeline/emission change).
+
+## D291 — S3/S4 owned x86-64 affine `Str`-field clone and assignment — 2026-12-28 — accepted
+
+- **Decision scope:** supports `RValue::Clone` of an affine struct's `Str`
+  field and `Stmt::AssignPlace` into an affine struct's `Str` field in the
+  owned x86-64 backend. No language, MIR, LLVM, interpreter, or runtime
+  semantics change.
+- **Representation and lowering:** `Str` field clone copies the field's
+  pointer/length/owned metadata into a scratch string, calls
+  `octo_str_clone` on the pointer/length, writes the new pointer back, and
+  marks the result owned. `Str` field assignment evaluates the RHS through the
+  existing string-rvalue path into a scratch block (preserving move/drop
+  semantics), frees the old field buffer when its owned flag is set, writes
+  the new pointer/length/owned metadata into the field, and ensures the
+  affine struct drop flag is set. Both paths work through normal locals and
+  `ref`/`mut ref` struct parameters via the existing struct-base helper.
+- **Coverage, implementation and tests:** unlocks `tests/run/generic_operators`
+  (monomorphized `Box[Str]` operator methods), raising owned `tests/run`
+  fixture coverage from 30/59 to 31/59. `crates/compiler/src/x86_64.rs`
+  extends string-clone validation/emission to field places, extends
+  `AssignPlace` validation to allow `Str` fields, and adds the string-field
+  assignment emitter path, with the unit test
+  `lowers_affine_string_field_clone_and_assignment_deterministically` (x86-64
+  tests 12/12; compiler unit tests became 315 total).
+  `crates/cli/tests/backend.rs` adds `generic_operators` to the LLVM/owned
+  parity list (CLI backend tests 5/5).
+- **Differential evidence (measured 2026-12-28):** `octo-dev differential`
+  matched interpreter, LLVM, and owned stdout/stderr/exit (`owned=true`) for
+  `tests/run/generic_operators/input.octo`, and a full `tests/run` survey
+  matched 31/59 fixtures with all previously covered fixtures staying green.
+- **Non-goals kept:** no `Str` enum payloads/recursive types, no `List`
+  fields or tuple types, no multi-`Str` or larger affine struct layouts, no
+  `ref Str` parameters, and no default backend change.
+- **Canonical docs:** `docs/forward-design.md` §11 S3 status,
+  `docs/research-notes.md` P2.3/backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/next-slice notes/counts, and `README.md`
+  decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 12/12; `cargo test -p octo-cli --test backend` passed 5/5;
+  the full workspace suite passed with 315 compiler unit tests and all CLI
+  integration suites; `cargo fmt --all -- --check`, `git diff --check`,
+  `octo-dev audit`, `octo-dev counts --check`, and `octo-dev refresh --check`
+  are clean. The Clang 19/20/23 CI matrix was not rerun (no LLVM
+  pipeline/emission change).
+
+## D292 — S3/S4 owned x86-64 structural tuples, destructuring, and tuple matches — 2026-12-28 — accepted
+
+- **Decision scope:** supports structural `Ty::Tuple` values in the owned
+  x86-64 backend, including tuple literals, locals/parameters/returns, nested
+  tuple field places, tuple equality/ordering and pattern/guard matches via
+  the existing MIR lowering, recursive `Str`-element clone/drop, and
+  `Stmt::Destructure` flattened-leaf bindings. No language, MIR, LLVM,
+  interpreter, or runtime semantics change.
+- **Representation and lowering:** tuple layouts flatten elements to qwords
+  (up to the eight-qword scratch stride) with `Int`/`Bool`/`None`, `Str`,
+  nested tuples, Copy structs, and Copy enums as supported elements. Tuple
+  locals reserve frame-tail storage addressed through local slot 0 and use
+  slot 3 as an owned drop flag; `ref` and value tuple parameters pass a
+  payload pointer (the callee copies value parameters), while tuple returns
+  use a hidden `rdi` sret pointer that shifts argument registers and caps
+  parameters at five. Tuple literals copy Copy elements and transfer owned
+  `Str`/nested-tuple elements, moves clear the source drop flag, clone copies
+  Copy elements and calls `octo_str_clone` recursively for `Str` leaves, and
+  drops free owned `Str` leaves recursively. Nested field places resolve
+  through struct/tuple field offsets, assignment into tuple fields supports
+  scalar/`Str`/tuple destinations, and destructuring evaluates the RHS once,
+  binds flattened leaves left-to-right, and frees wildcard affine leaves.
+- **Coverage, implementation and tests:** unlocks `tests/run/tuples`,
+  `tests/run/tuple_equality`, `tests/run/tuple_ordering`,
+  `tests/run/tuple_destructure`, `tests/run/match_tuple`, and
+  `tests/run/match_tuple_guard`, raising owned `tests/run` fixture coverage
+  from 31/59 to 37/59. `crates/compiler/src/x86_64.rs` adds tuple layout/place
+  helpers, generalized field/place addressing, tuple rvalue/clone/drop and
+  destructuring emitters, tuple parameter/return ABI handling, and the unit
+  test
+  `lowers_structural_tuples_destructuring_and_matches_deterministically`
+  (x86-64 tests 13/13; compiler unit tests became 316 total).
+  `crates/cli/tests/backend.rs` adds all six fixtures to the LLVM/owned parity
+  list (CLI backend tests 5/5).
+- **Differential evidence (measured 2026-12-28):** `octo-dev differential`
+  matched interpreter, LLVM, and owned stdout/stderr/exit (`owned=true`) for
+  all six newly covered tuple fixtures; a full `tests/run` survey matched
+  37/59 fixtures with all previously covered fixtures staying green.
+- **Non-goals kept:** no tuple `print`/`len`/index syntax, no tuple elements
+  other than the supported scalar/`Str`/nested-tuple/Copy-struct/Copy-enum
+  set (no `List`/`Option`/`Result`/vector/affine-struct/affine-enum elements
+  or tuples above the eight-qword scratch stride), no tuple ref reassignment
+  coverage beyond existing place reads, no Option/generic ADT lowering (so
+  `match_enum_tuple_pattern` remains unsupported), and no default backend
+  change.
+- **Canonical docs:** `docs/forward-design.md` §11 S3 status,
+  `docs/research-notes.md` P1.5/P2.3/backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/next-slice notes/counts, and `README.md`
+  decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 13/13; `cargo test -p octo-cli --test backend` passed 5/5;
+  the full workspace suite passed with 316 compiler unit tests and all CLI
+  integration suites; `cargo fmt --all -- --check`, `git diff --check`,
+  `octo-dev audit`, `octo-dev counts --check`, and `octo-dev refresh --check`
+  are clean. The Clang 19/20/23 CI matrix was not rerun (no LLVM
+  pipeline/emission change).
+
+## D293 — S3/S4 owned x86-64 affine `Str`-payload enums and match bindings — 2026-12-28 — accepted
+
+- **Decision scope:** extends owned x86-64 enum payloads to affine `Str` fields
+  (up to four total qwords including the tag), removes the previous
+  out-of-slot enum payload base layout, and adds recursive enum clone/drop,
+  affine enum move/return/assignment, `Str` match bindings, and value/`ref`
+  enum parameter handling. No language, MIR, LLVM, interpreter, or runtime
+  semantics change.
+- **Representation and lowering:** enum locals now place the tag and payload
+  ascending from the local's lowest qword slot so up to four qwords remain
+  inside the four-qword local storage; affine enum locals allocate a separate
+  frame-tail drop flag initialized in the prologue. Value parameters copy the
+  tag/payload qwords into callee storage and set the ownership flag; `Owned`
+  enum call arguments clear the caller flag after passing the payload pointer;
+  enum returns continue through `rax`/`rdx`/`rcx`/`r8` (or scratch block 0 for
+  block results). Affine enum assignment evaluates the RHS into scratch block
+  0, drops the old owned variant (`octo_free` on owned `Str` payload fields),
+  copies the new qwords, and sets the drop flag; `MoveLocal` clears the source
+  flag. Enum clone branches on the tag, copies Copy payload fields, and calls
+  `octo_str_clone` for active-variant `Str` fields. `match` loads the tag from
+  the enum base and binding an affine `Str` field copies its three metadata
+  qwords into the binding local with the drop flag set.
+- **Coverage, implementation and tests:** unlocks `tests/run/enum_methods`,
+  raising owned `tests/run` fixture coverage from 37/59 to 38/59.
+  `crates/compiler/src/x86_64.rs` adds offset-based enum field layouts with
+  `Str` payload validation, affine enum flags, enum block rvalue/clone/drop
+  emitters, generalized match binding/ref-address handling, and the unit test
+  `lowers_affine_string_payload_enums_and_match_bindings_deterministically`
+  (x86-64 tests 14/14; compiler unit tests became 317 total).
+  `crates/cli/tests/backend.rs` adds `enum_methods` to the LLVM/owned parity
+  list (CLI backend tests 5/5).
+- **Differential evidence (measured 2026-12-28):** `octo-dev differential`
+  matched interpreter, LLVM, and owned stdout/stderr/exit (`owned=true`) for
+  `tests/run/enum_methods/input.octo`; a full `tests/run` survey matched 38/59
+  fixtures with all previously covered fixtures staying green, including the
+  enum-base layout correction.
+- **Non-goals kept:** no enum payloads containing tuples/lists/structs/enums
+  or more than four qwords, no affine enum `mut ref` reassignment/leak-safe
+  flag tracking, no Option/Result payload lowering, no generic ADT lowering
+  beyond monomorphized concrete coverage, and no default backend change.
+- **Canonical docs:** `docs/forward-design.md` §11 S3 status,
+  `docs/research-notes.md` P1.5/P2.3/backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/next-slice notes/counts, and `README.md`
+  decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 14/14; `cargo test -p octo-cli --test backend` passed 5/5;
+  the full workspace suite passed with 317 compiler unit tests and all CLI
+  integration suites; `cargo fmt --all -- --check`, `git diff --check`,
+  `octo-dev audit`, `octo-dev counts --check`, and `octo-dev refresh --check`
+  are clean. The Clang 19/20/23 CI matrix was not rerun (no LLVM
+  pipeline/emission change).
+
+## D294 — S3/S4 owned x86-64 `List[Int]`, `ForList`, and `parallel_map` — 2026-12-28 — accepted
+
+- **Decision scope:** supports owned x86-64 `List[Int]` locals, `ListLit`
+  literals, `len`, `ForList`, `RValue::ParallelMap` (with and without a
+  context), moves/assignment, and owned drops. No language, MIR, LLVM,
+  interpreter, or runtime semantics change.
+- **Representation and lowering:** `List[Int]` locals use local slot 0 for the
+  element pointer, slot 1 for the length, and slot 3 as the owned drop flag;
+  scratch blocks carry the same pointer/length pair in fields 0/1. List
+  literals allocate `len * 8` bytes through `octo_alloc`, store the length, and
+  evaluate/copy `Int` elements left-to-right; moves copy pointer/length and
+  clear the source drop flag; assignment evaluates through scratch block 0,
+  drops the old owned buffer (`octo_free` when flagged), stores the new
+  pointer/length, and sets the flag; `Drop` frees a flagged buffer; `len`
+  loads the length. `ForList` uses the per-loop-id counter/end frame slots,
+  caches the list length before iteration, loads the pointer from slot 0, and
+  stores `[ptr + index*8]` into the loop variable with the existing
+  break/continue loop targets. `ParallelMap` evaluates count and optional
+  context, checks the count with the unsigned `count < 2^60` test and emits a
+  source-located `TrapKind::ParallelCount` failure, saves count as the result
+  length, takes the worker function's address with `lea rdi, [rip + symbol]`,
+  and calls `octo_parallel_map@PLT` or `octo_parallel_map_ctx@PLT` with
+  `(worker, count[, context])`. Validation restricts list support to
+  `List[Int]` locals/literals/`len`/`ForList`/moves/`parallel_map`, rejects
+  list parameters/returns and list-typed call arguments/returns, requires
+  `ListLit` elements to be `Int`, and checks the `parallel_map` worker ABI
+  (one `Int` value parameter without context or two with context, returning
+  `Int`) plus `Int` count/context operands with stable labels
+  (`local-type`, `rvalue-list`, `rvalue-parallel-map`, `for-list`,
+  `parameter-mode`, `call-arg-mode`, `call-return-type`).
+- **Coverage, implementation and tests:** unlocks
+  `tests/run/parallel_map_run`, `tests/run/parallel_map_ctx_run`,
+  `tests/run/parallel_map_trap_large`,
+  `tests/run/parallel_map_trap_negative`, and
+  `tests/run/parallel_map_trap_worker`, raising owned `tests/run` fixture
+  coverage from 38/59 to 43/59. `crates/compiler/src/x86_64.rs` adds list
+  layout/rvalue/drop/`len`/`ForList`/`ParallelMap` validation and emitters and
+  the unit test
+  `lowers_list_literals_for_list_and_parallel_map_deterministically` (x86-64
+  tests 15/15; compiler unit tests became 318 total); the unsupported-label
+  test's list case now checks that non-`Int` lists remain rejected.
+  `crates/cli/tests/backend.rs` adds the five `parallel_map` fixtures to the
+  LLVM/owned parity list (CLI backend tests 5/5).
+- **Differential evidence (measured 2026-12-28):** all five `parallel_map`
+  fixtures matched LLVM and the interpreter on stdout/stderr/exit, including
+  out-of-range count traps (large and negative counts), worker-thread
+  arithmetic-overflow propagation, context ordering, and empty maps; a
+  standalone scratch list-literal/`ForList`/`len` probe also matched. A full
+  `tests/run` survey matched 43/59 fixtures with all previously covered
+  fixtures staying green.
+- **Non-goals kept:** no non-`Int` lists, generic lists, list fields/tuple
+  elements, list parameters/returns/call arguments, list indexing/place
+  updates/swaps/compound assignment, list `print`, no `parallel_map` worker
+  with non-`Int`/ref parameters, no library/wasm owned list paths, and no
+  default backend change.
+- **Canonical docs:** `docs/forward-design.md` §11 S3 status,
+  `docs/research-notes.md` P1.5/P2.3/backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/next-slice notes/counts, and `README.md`
+  decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 15/15; `cargo test -p octo-cli --test backend` passed 5/5;
+  the full workspace suite passed with 318 compiler unit tests and all CLI
+  integration suites; `cargo fmt --all -- --check`, `git diff --check`,
+  `octo-dev audit`, `octo-dev counts --check`, and `octo-dev refresh --check`
+  are clean. The Clang 19/20/23 CI matrix was not rerun (no LLVM
+  pipeline/emission change).
+
+## D295 — S3/S4 owned x86-64 `List[Int]` indexed reads and index place assignment — 2026-12-28 — accepted
+
+- **Decision scope:** supports `RValue::Index` reads and `Stmt::AssignPlace`
+  writes for `List[Int]` element places rooted at a local list, with unsigned
+  bounds checks and source-located `IndexOutOfBounds` traps. No language,
+  MIR, LLVM, interpreter, or runtime semantics change.
+- **Representation and lowering:** index reads evaluate the `Int` index into
+  `rcx`, compare it unsigned against the list local's length in slot 1,
+  branch to an out-of-line `octo_abort` trap at the index span on failure, and
+  load `[ptr + rcx*8]` from the pointer in slot 0. Index place assignment
+  follows D038's RHS-first order: the RHS is evaluated and spilled to the
+  frame temp slot, then the index operand is evaluated and bounds-checked, and
+  the spilled value is stored through `[ptr + rcx*8]`. Validation accepts only
+  local-rooted `List[Int]` bases with `Int` indices/elements and `Int` target
+  values; other index shapes remain rejected under `rvalue-index` or
+  `assign-place`.
+- **Coverage, implementation and tests:** unlocks `tests/run/parallel_assign`
+  (parallel-assignment temporaries, writes through `p.x`, `xs[i]`, `ys[j]`,
+  and reads of list elements), raising owned `tests/run` fixture coverage from
+  43/59 to 44/59. `crates/compiler/src/x86_64.rs` adds index validation,
+  `rvalue_type` for `RValue::Index`, the bounds helper, read/assignment
+  emitters, and the unit test
+  `lowers_list_index_reads_and_place_assignment_deterministically` (x86-64
+  tests 16/16; compiler unit tests became 319 total).
+  `crates/cli/tests/backend.rs` adds `parallel_assign` to the LLVM/owned parity
+  list (CLI backend tests 5/5).
+- **Differential evidence (measured 2026-12-28):** `octo-dev differential`
+  matched interpreter, LLVM, and owned stdout/stderr/exit (`owned=true`) for
+  `tests/run/parallel_assign/input.octo`; a standalone scratch out-of-bounds
+  index probe matched LLVM's exit status, stdout, and
+  `list index out of bounds` trap message/span; a full `tests/run` survey
+  matched 44/59 fixtures with all previously covered fixtures staying green.
+- **Non-goals kept:** no list-index compound assignment or swap, no list `ref`
+  parameters, no list fields inside structs/tuples/enums, no non-`Int` list
+  indexing, no nested place chains beyond a local list root, and no default
+  backend change.
+- **Canonical docs:** `docs/forward-design.md` §11 S3 status,
+  `docs/research-notes.md` P1.5/P2.3/backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/next-slice notes/counts, and `README.md`
+  decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 16/16; `cargo test -p octo-cli --test backend` passed 5/5;
+  the full workspace suite passed with 319 compiler unit tests and all CLI
+  integration suites; `cargo fmt --all -- --check`, `git diff --check`,
+  `octo-dev audit`, `octo-dev counts --check`, and `octo-dev refresh --check`
+  are clean. The Clang 19/20/23 CI matrix was not rerun (no LLVM
+  pipeline/emission change).
+
+## D296 — S3/S4 owned x86-64 `List[Int]` value parameters and indexed scalar clone — 2026-12-28 — accepted
+
+- **Decision scope:** adds `List[Int]` `LocalKind::ParamValue` parameters and
+  matching `CallArg::Owned(Local)` caller transfer, plus scalar `.clone()` on
+  `List[Int]` indexed places. No language, MIR, LLVM, interpreter, or runtime
+  semantics change.
+- **Representation and lowering:** a `List[Int]` value parameter uses the
+  existing pointer-to-block calling convention: the caller places the list
+  pointer and length into its per-argument scratch block (`fields 0/1`), clears
+  the source local's owned flag (D038 move transfer), and passes the block
+  address; the callee prologue copies pointer/length into local slots 0/1 and
+  sets the owned drop flag so the callee's `Drop` frees the buffer exactly
+  once. Function returns, `ref` list parameters, and list-typed call returns
+  remain rejected. `place_ty` now models `Place::Index` for `List[Int]` roots,
+  and `RValue::Clone` of an indexed scalar reuses the bounds-checked index load
+  path. Validation allows list value parameters and validates incoming owned
+  list arguments are non-ref locals of the parameter type under the existing
+  `call-arg-type`/`parameter-mode` labels.
+- **Coverage, implementation and tests:** unlocks `tests/run/generic_modules`
+  (monomorphized `first[T](List[T])` receiving an owned list literal and
+  cloning `xs[0]`), raising owned `tests/run` fixture coverage from 44/59 to
+  45/59. `crates/compiler/src/x86_64.rs` adds list-parameter/call-argument
+  validation and ABI lowering, the `place_ty` index arm, indexed scalar clone,
+  and the unit test
+  `lowers_list_value_parameters_and_indexed_clone_deterministically` (x86-64
+  tests 17/17; compiler unit tests became 320 total).
+  `crates/cli/tests/backend.rs` adds `generic_modules` to the LLVM/owned parity
+  list (CLI backend tests 5/5).
+- **Differential evidence (measured 2026-12-28):** `octo-dev differential`
+  matched interpreter, LLVM, and owned stdout/stderr/exit (`owned=true`) for
+  `tests/run/generic_modules/input.octo`; the `parallel_map` and
+  `parallel_assign` fixtures stayed green; a full `tests/run` survey matched
+  45/59 fixtures with all previously covered fixtures staying green.
+- **Non-goals kept:** no list returns or list `ref` parameters, no non-`Int`
+  lists, no list fields or nested list place chains, no list-index compound
+  assignment/swap, no generic ADT/Option lowering, and no default backend
+  change.
+- **Canonical docs:** `docs/forward-design.md` §11 S3 status,
+  `docs/research-notes.md` P1.5/P2.3/backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/next-slice notes/counts, and `README.md`
+  decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 17/17; `cargo test -p octo-cli --test backend` passed 5/5;
+  the full workspace suite passed with 320 compiler unit tests and all CLI
+  integration suites; `cargo fmt --all -- --check`, `git diff --check`,
+  `octo-dev audit`, `octo-dev counts --check`, and `octo-dev refresh --check`
+  are clean. The Clang 19/20/23 CI matrix was not rerun (no LLVM
+  pipeline/emission change).
+
+## D297 — S3/S4 owned x86-64 variable-size struct frame-tail storage, `List[Int]` fields, and field-rooted list index reads — 2026-12-28 — accepted
+
+- **Decision scope:** moves owned struct storage from 1–3 scalar qwords to
+  variable-size frame-tail payload storage (up to `SCRATCH_STRIDE = 8`
+  qwords), adds `List[Int]` struct fields with owned transfer/drop, and adds
+  field-rooted `List[Int]` index reads. No language, MIR, LLVM, interpreter,
+  or runtime semantics change.
+- **Representation and lowering:** `payload_qwords` now accepts `List[Int]`
+  as two qwords and `struct_layout` grows up to `SCRATCH_STRIDE` qwords,
+  marking a struct affine when any field is `Str` or `List[Int]`. Every
+  non-reference struct local reserves a frame-tail payload with the base
+  pointer stored in local slot 0 and the drop flag in slot 3; all struct
+  helpers load the payload through slot 0 so field reads/writes, copies,
+  substitutions, and drops share one base convention. `StructLit` moves a
+  `List[Int]` field from a non-`ref` matching local by copying its pointer and
+  length from slots 0/1 into the struct payload and clearing the source owned
+  flag; struct drops free `Str` fields via their owned flag and `List[Int]`
+  fields through `octo_free`, reloading the payload base per field after
+  caller-saved calls. `RValue::Field` of a list field copies its two qwords
+  into a temporary list local, and `emit_list_index_address` handles both
+  local and field place roots, so indexed reads and `AssignPlace::Index`
+  accept field-rooted list places. Struct returns remain register-returned
+  and are now explicitly restricted to at most 3 qwords under the existing
+  `return-type`/`call-return-type` labels instead of overrunning the
+  register-return sequence.
+- **Coverage, implementation and tests:** unlocks `tests/run/methods`
+  (`Bag` with `Str` and `List[Int]` fields, a `ref` method iterating and
+  indexing `self.nums[i]`, and `Str` field description), raising owned
+  `tests/run` fixture coverage from 45/59 to 46/59.
+  `crates/compiler/src/x86_64.rs` implements the storage/field/index changes
+  and adds the unit test
+  `lowers_struct_list_fields_and_field_index_reads_deterministically` (x86-64
+  tests 18/18; compiler unit tests became 321 total); the stale rejection
+  test now uses a `List[Str]` struct field.
+  `crates/cli/tests/backend.rs` adds `methods` to the LLVM/owned parity list
+  (CLI backend tests 5/5).
+- **Differential evidence (measured 2026-12-28):** `octo-dev differential`
+  matched interpreter, LLVM, and owned stdout/stderr/exit (`owned=true`) for
+  `tests/run/methods/input.octo`; a full `tests/run` survey matched 46/59
+  fixtures with all previously covered fixtures staying green.
+- **Non-goals kept:** no `List[Str]`/`List[Bool]`/nested-composite struct
+  fields, no struct returns above 3 qwords, no list `ref` parameters, no
+  list returns, no list-index compound assignment or swap, no custom
+  indexing, and no default backend change.
+- **Canonical docs:** `docs/forward-design.md` §11 S3 status,
+  `docs/research-notes.md` P1.5/P2.3/backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/next-slice notes/counts, and `README.md`
+  decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 18/18; `cargo test -p octo-cli --test backend` passed 5/5;
+  the full workspace suite passed with 321 compiler unit tests and all CLI
+  integration suites; `cargo fmt --all -- --check`, `git diff --check`,
+  `octo-dev audit`, `octo-dev counts --check`, and `octo-dev refresh --check`
+  are clean. The Clang 19/20/23 CI matrix was not rerun (no LLVM
+  pipeline/emission change).
+
+## D298 — S3/S4 owned x86-64 built-in `Option`/`Result` enum lowering and scalar `List[Bool]` — 2026-12-28 — accepted
+
+- **Decision scope:** lowers the built-in prelude `Option[T]` and
+  `Result[T, E]` types onto the existing owned enum representation and
+  generalizes scalar list support from `List[Int]` to copy-scalar
+  `List[Int]`/`List[Bool]`. No language, MIR, LLVM, interpreter, or runtime
+  semantics change.
+- **Representation and lowering:** `enum_info_ty` now synthesizes enum
+  metadata for `Option(inner)` (variant 0 `Some` with one field, variant 1
+  `None` empty) and `Result(ok, err)` (variant 0 `Ok` with `ok`, variant 1
+  `Err` with `err`), sharing the user-enum layout limits (tag plus at most
+  three payload qwords; `Int`/`Bool`/`Str` fields) and the existing
+  tag/qword/affine-flag convention. All owned enum paths (literal
+  validation/emission, locals, calls/returns, clone, drop, and match) now
+  dispatch on `enum_info_ty` instead of matching only `Ty::Enum`. For lists,
+  `list_elem_ty`/`list_scalar_ty` replace the `List[Int]`-only predicate so
+  literals, `len`, `ForList` iteration, indexed reads and place assignment,
+  indexed `.clone()`, struct fields, drops, and value parameters accept
+  one-qword `Int`/`Bool` elements; element type checks use the actual list
+  element type rather than hardcoding `Int`.
+- **Coverage, implementation and tests:** unlocks
+  `tests/run/generic_type_args_run` (`pair[Int, Bool]` taking `len([a])` and
+  `len([b])` and matching `Box.empty[Int]()`), raising owned `tests/run`
+  fixture coverage from 46/59 to 47/59. `crates/compiler/src/x86_64.rs` adds
+  scalar-list helpers, synthetic `Option`/`Result` enum metadata, and two
+  unit tests (`lowers_bool_lists_and_for_list_deterministically` and
+  `lowers_option_and_result_enums_deterministically`; x86-64 tests 20/20,
+  compiler unit tests became 323 total). `crates/cli/tests/backend.rs` adds
+  `generic_type_args_run` to the LLVM/owned parity list (CLI backend tests
+  5/5).
+- **Differential evidence (measured 2026-12-28):** a standalone scratch
+  probe covering `List[Bool]` literal/index/`len`/`ForList` plus
+  `Option[Int]`, affine `Option[Str]`, and `Result[Int, Str]` matched
+  LLVM/owned stdout/stderr/exit; `octo-dev differential` matched interpreter,
+  LLVM, and owned (`owned=true`) for `tests/run/generic_type_args_run`; a
+  full `tests/run` survey matched 47/59 fixtures with all previously covered
+  fixtures staying green.
+- **Non-goals kept:** no composite `Option`/`Result` payloads (nested
+  `Option`, tuples, structs, lists), no tuple/struct/list enum fields, no
+  `Option`/`Result` printing, extern/ABI, or export forms, no list returns or
+  `ref` list parameters, no non-scalar lists, and no default backend change.
+- **Canonical docs:** `docs/forward-design.md` §11 S3 status,
+  `docs/research-notes.md` P1.5/P2.3/backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/next-slice notes/counts, and `README.md`
+  decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 20/20; `cargo test -p octo-cli --test backend` passed 5/5;
+  the full workspace suite passed with 323 compiler unit tests and all CLI
+  integration suites; `cargo fmt --all -- --check`, `git diff --check`,
+  `octo-dev audit`, `octo-dev counts --check`, and `octo-dev refresh --check`
+  are clean. The Clang 19/20/23 CI matrix was not rerun (no LLVM
+  pipeline/emission change).
+
+## D299 — S3/S4 owned x86-64 `ref`/`mut ref` `Str` parameters — 2026-12-28 — accepted
+
+- **Decision scope:** adds `Str` to the supported reference-parameter types and
+  makes String local accesses pointer-relative for reference parameters. No
+  language, MIR, LLVM, interpreter, or runtime semantics change.
+- **Representation and lowering:** a `ref`/`mut ref Str` parameter stores the
+  incoming pointer in local slot 0; the pointer addresses the caller's
+  `Str` slot 0, so the referent fields are at `[ptr]`, `[ptr - 8]`,
+  `[ptr - 16]`, and the caller drop flag is at `[ptr - 24]`. New
+  `emit_load_str_field`/`emit_store_str_field` helpers dispatch on
+  `is_ref_local`, and string copying, string operands, clone, print, `len`,
+  equality, concatenation, and return/call value operands use them. Assigning
+  to a `mut ref Str` drops the referent's old owned string through the
+  pointer (checking its owned/drop flags), stores the new block through the
+  pointer, and sets the caller drop flag; statement `Drop` skips reference
+  `Str` parameters because the caller owns the value. Ref `Str` arguments
+  forward the pointer unchanged.
+- **Coverage, implementation and tests:** unlocks
+  `tests/run/generic_methods_run` (`Box.choose(s: ref Str)` returning
+  `x.clone()`, plus `Box.make`/`Box.empty` Option results), raising owned
+  `tests/run` fixture coverage from 47/59 to 48/59.
+  `crates/compiler/src/x86_64.rs` adds `Str` to `ref_value_ty`, the
+  pointer-relative string helpers, and the unit test
+  `lowers_ref_str_parameters_and_assignment_deterministically` (x86-64 tests
+  21/21; compiler unit tests became 324 total); the stale rejection test now
+  uses `ref List[Int]`. `crates/cli/tests/backend.rs` adds
+  `generic_methods_run` to the LLVM/owned parity list (CLI backend tests 5/5).
+- **Differential evidence (measured 2026-12-28):** a standalone scratch
+  probe covering `mut ref Str` reassignment, `ref Str` print/`len`/equality,
+  and clone matched LLVM/owned stdout/stderr/exit; `octo-dev differential`
+  matched interpreter, LLVM, and owned (`owned=true`) for
+  `tests/run/generic_methods_run`; a full `tests/run` survey matched 48/59
+  fixtures with all previously covered fixtures staying green.
+- **Non-goals kept:** no `ref List[Int]`/`ref List[Bool]`/`ref List[Str]`,
+  no compound assignment on `ref Str`, no string fields in new places, no
+  `List[Str]`, and no default backend change.
+- **Canonical docs:** `docs/forward-design.md` §11 S3 status,
+  `docs/research-notes.md` P1.5/P2.3/backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/next-slice notes/counts, and `README.md`
+  decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 21/21; `cargo test -p octo-cli --test backend` passed 5/5;
+  the full workspace suite passed with 324 compiler unit tests and all CLI
+  integration suites; `cargo fmt --all -- --check`, `git diff --check`,
+  `octo-dev audit`, `octo-dev counts --check`, and `octo-dev refresh --check`
+  are clean. The Clang 19/20/23 CI matrix was not rerun (no LLVM
+  pipeline/emission change).
+
+## D300 — S3/S4 owned x86-64 `ref`/`mut ref List[Int]` parameters and `Swap` places — 2026-12-28 — accepted
+
+- **Decision scope:** adds scalar-list reference parameters (`ref`/`mut ref`
+  `List[Int]`/`List[Bool]`) and lowers `Stmt::Swap` for scalar and `Str`
+  places (locals, struct/tuple fields, and scalar list elements). No
+  language, MIR, LLVM, interpreter, or runtime semantics change.
+- **Representation and lowering:** a `ref`/`mut ref` list parameter stores the
+  incoming pointer in local slot 0; the pointer addresses the caller's slot 0,
+  so list pointer/length/drop-flag fields live at `[ptr]`, `[ptr - 8]`, and
+  `[ptr - 24]`. `emit_load_list_field`/`emit_store_list_field` dispatch on
+  `is_ref_local` for indexed address computation, `len`, `ForList`, list
+  assignment/drop, and value transfer; assigning through a `mut ref` list
+  drops the referent buffer through the pointer and updates the caller drop
+  flag, while statement `Drop` skips reference lists. `Swap` validation
+  accepts `Int`/`Bool`/`Str` places with matching types: locals, struct/tuple
+  field chains, and scalar list-element places with `Int` index operands and
+  matching element types. Lowering evaluates left then right places once
+  (scalar addresses saved to scratch before exchange; `Str` places exchange
+  pointer/length/owned fields fieldwise without drops or move-state changes,
+  using precomputed addresses for field places and pointer-relative storage
+  for local/reference strings).
+- **Coverage, implementation and tests:** unlocks `tests/run/swap` (local
+  swaps, `Point.flip`/`Named.swap_names` field swaps, and
+  `swap_places(xs: mut ref List[Int], i, j)`), raising owned `tests/run`
+  fixture coverage from 48/59 to 49/59. `crates/compiler/src/x86_64.rs` adds
+  scalar-list reference parameters, ref-aware list helpers, `Swap`
+  validation/emission, and the unit test
+  `lowers_ref_lists_and_swap_places_deterministically` (x86-64 tests 22/22;
+  compiler unit tests became 325 total); the stale rejection test now uses
+  `ref List[Str]`. `crates/cli/tests/backend.rs` adds `swap` to the LLVM/owned
+  parity list (CLI backend tests 5/5).
+- **Differential evidence (measured 2026-12-28):** a standalone scratch
+  probe that swaps ref-list elements, reassigns a `mut ref List[Int]`, and
+  iterates a `ref List[Int]` matched LLVM/owned stdout/stderr/exit;
+  `octo-dev differential` matched interpreter, LLVM, and owned (`owned=true`)
+  for `tests/run/swap`; a full `tests/run` survey matched 49/59 fixtures with
+  all previously covered fixtures staying green.
+- **Non-goals kept:** no `ref List[Str]`, no `List[Str]`, no list returns,
+  no whole-list or aggregate-value swaps, no nested struct field storage, no
+  compound/index place extensions, and no default backend change.
+- **Canonical docs:** `docs/forward-design.md` §11 S3 status,
+  `docs/research-notes.md` P1.5/P2.3/backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/next-slice notes/counts, and `README.md`
+  decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 22/22; `cargo test -p octo-cli --test backend` passed 5/5;
+  the full workspace suite passed with 325 compiler unit tests and all CLI
+  integration suites; `cargo fmt --all -- --check`, `git diff --check`,
+  `octo-dev audit`, `octo-dev counts --check`, and `octo-dev refresh --check`
+  are clean. The Clang 19/20/23 CI matrix was not rerun (no LLVM
+  pipeline/emission change).
+
+## D301 — S3/S4 owned x86-64 nested struct fields and recursive drops — 2026-12-28 — accepted
+
+- **Decision scope:** adds nested `Struct` fields to the owned x86-64
+  backend: recursive struct layout/affinity, composite Copy/affine struct
+  literal fields, nested field assignment and compound assignment, and
+  recursive field drops. No language, MIR, LLVM, interpreter, runtime, or
+  default-backend change.
+- **Representation and lowering:** `payload_qwords`, `struct_layout`, and
+  `ty_is_affine` recurse through `Ty::Struct` fields (keeping the
+  `SCRATCH_STRIDE` 8-qword frame-tail cap), and scalar-list ownership is
+  recognized inside structs. Struct literals accept affine fields as
+  `Init::Owned` (`StrLit` only for `Str`, otherwise a non-ref matching
+  local) and Copy fields as matching `Init::Copy` operands, emitting the
+  generalized owned/copy transfer helpers. Nested field `AssignPlace` and
+  `CompoundAssign` places resolve the root local and leaf through
+  `emit_place_base_ptr`; leaf `Str` assignment/compound drops the old field
+  owned flag, reloads the root base, stores the three-qword string, and sets
+  the root local drop flag only for non-ref locals (fixing the D297-era
+  stale `[r11 - 8]` flag write), while leaf scalars load/store through the
+  nested base. `emit_drop_struct_fields_at` drops `Str`, scalar-list, and
+  nested affine `Struct` fields recursively, reloading the root base per
+  field.
+- **Coverage, implementation and tests:** no new `tests/run` fixture is
+  fully unlocked yet: `place_assign` and `compound_assign` still require
+  `List[Str]` and compound index place assignment, so owned coverage
+  stays 49/59. `crates/compiler/src/x86_64.rs` adds the unit test
+  `lowers_nested_struct_fields_and_recursive_drops_deterministically`
+  (x86-64 tests 23/23; compiler unit tests became 326 total) and updates two
+  existing assembly assertions for the generalized field-store and corrected
+  root drop-flag emission. `crates/cli/tests/backend.rs` keeps the
+  no-fallback rejection test on `compound_assign` with the remaining
+  `compound-place` label (CLI backend tests 5/5).
+- **Differential evidence (measured 2026-12-28):** a standalone scratch
+  probe with nested `Point`/`Inner`/`Outer` fields, nested `Int`/`Str`
+  field assignment and compound assignment through a `mut ref Outer`
+  parameter, and recursive nested drops matched LLVM/owned
+  stdout/stderr/exit (`7\n9\na!\n10`); no previously covered fixture
+  regressed.
+- **Non-goals kept:** no whole nested composite/aggregate field assignment,
+  no `List[Str]` or `List[Struct]` fields, no compound index places, no
+  struct-return ABI expansion, and no default backend change.
+- **Canonical docs:** `docs/forward-design.md` §11 S3 status,
+  `docs/research-notes.md` P1.5/P2.3/backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/counts, and `README.md` decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 23/23; `cargo test -p octo-cli --test backend` passed 5/5;
+  the full workspace suite passed with 326 compiler unit tests and all CLI
+  integration suites; `cargo fmt --all -- --check`, `git diff --check`,
+  `octo-dev audit`, `octo-dev counts --check`, and `octo-dev refresh --check`
+  are clean. The Clang 19/20/23 CI matrix was not rerun (no LLVM
+  pipeline/emission change).
+
+## D302 — S3/S4 owned x86-64 `List[Str]` and compound index places — 2026-12-28 — accepted
+
+- **Decision scope:** adds owned `List[Str]` values (literals, locals,
+  struct fields, ref/value parameters, index reads/writes, element clone,
+  recursive element/buffer drops) and compound assignment on index places
+  for `Int` and `Str`, plus `Swap` on string list elements. No language,
+  MIR, LLVM, interpreter, runtime, or default-backend change.
+- **Representation and lowering:** string list elements occupy three
+  qwords (`ptr`, `len`, owned flag) with a 24-byte stride; scalar elements
+  retain their 8-byte stride. `emit_list_index_address` computes the
+  element address (`lea r8, [r8 + rcx*8]` or `imul r9, rcx, 24; add r8, r9`)
+  after the unsigned bounds check so all index read/write/swap paths reuse
+  one address. String list literals allocate `len * 24`, store literal or
+  moved owned strings (clearing moved source drop flags), and borrowed
+  element reads clear the copied owned flag so only the list owns owned
+  element buffers. Element overwrite and string `+=` evaluate the RHS first,
+  compute the target index once, free any owned old element, then store the
+  three-qword string; string list drops iterate the runtime length freeing
+  each owned element before freeing the buffer (including ref-list caller
+  slots and `List[Str]` struct fields). Value/ref list parameters and call
+  argument transfer use the existing two-qword pointer/length convention.
+- **Coverage, implementation and tests:** unlocks
+  `tests/run/place_assign`, `tests/run/compound_assign`, and
+  `tests/run/custom_index` (the latter via `List[Str]` struct fields),
+  raising owned `tests/run` fixture coverage from 49/59 to 52/59.
+  `crates/compiler/src/x86_64.rs` adds the unit test
+  `lowers_string_lists_and_compound_index_places_deterministically` (x86-64
+  tests 24/24; compiler unit tests became 327 total), updates existing list
+  index assertions to the element-address form, and updates the stale
+  rejection test to `ref List[(Int, Int)]`, `List[Inner]` struct field, and
+  `List[(Int, Int)]` literal. `crates/cli/tests/backend.rs` adds the three
+  unlocked fixtures to the parity list and points the no-fallback rejection
+  test at `place_compound` (`struct-definition`; CLI backend tests 5/5).
+  Stale `List[Str]` unsupported-construct unit/fixture cases in
+  `crates/compiler/src/backend.rs` and `crates/devtool/tests/devtool.rs` now
+  use `List[(Int, Int)]`.
+- **Differential evidence (measured 2026-12-28):** `octo-dev differential`
+  matched interpreter, LLVM, and owned (`owned=true`) for `place_assign`,
+  `compound_assign`, and `custom_index`; standalone probes covering
+  `List[Str]` literals, clone, overwrite, `+=`, `List[Str]` struct fields,
+  compound `Int` index ordering, and `ref`/value `List[Str]` parameters
+  matched LLVM/owned; a full `tests/run` survey matched 52/59 fixtures with
+  all previously covered fixtures staying green.
+- **Non-goals kept:** no list returns, no whole-list `.clone()`/moves of
+  `List[Str]` fields, no `ForList` over `List[Str]`, no `List[List[T]]` or
+  `List[Struct]` elements, no whole nested aggregate field assignment, and
+  no default backend change.
+- **Canonical docs:** `docs/forward-design.md` §11 S3 status,
+  `docs/research-notes.md` P1.5/P2.3/backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/counts/fixture list, and `README.md`
+  decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 24/24; `cargo test -p octo-cli --test backend` passed 5/5;
+  the full workspace suite passed with 327 compiler unit tests and all CLI
+  integration suites; `cargo fmt --all -- --check`, `git diff --check`,
+  `octo-dev audit`, `octo-dev counts --check`, and `octo-dev refresh --check`
+  are clean. The Clang 19/20/23 CI matrix was not rerun (no LLVM
+  pipeline/emission change).
+
+## D303 — S3/S4 owned x86-64 list returns and nested enum payload fields — 2026-12-28 — accepted
+
+- **Decision scope:** adds owned `List[Int]`/`List[Str]` function returns
+  through the existing hidden sret convention and nested non-affine enum
+  payload fields such as `Option[Option[Int]]` (construction, match arm
+  bindings, transfer, and clone). No language, MIR, LLVM, interpreter,
+  runtime, or default-backend change.
+- **Representation and lowering:** functions returning a vector, tuple, or
+  list allocate a hidden sret scratch slot and receive the caller pointer in
+  `rdi` (`emit_call` allocates the scratch block and shifts parameter
+  registers; `emit_function` records `vector_sret_pos`; `Stmt::Return`
+  copies list pointer/length to `[sret + 0/8]`; `RValue::Call` list
+  lowering copies the returned scratch pair into the destination). Function
+  and call parameter ceilings reduce by one when the return type uses sret.
+  `enum_info_from_variants` now recursively derives nested payload shapes
+  through `enum_field_shape` (supporting `Option`/`Result`/user enums with
+  qword width and affine propagation), and nested enum arm bindings, enum
+  literals, local/block transfers, owned-field flag clearing, and clone paths
+  copy the nested qword fields.
+- **Coverage, implementation and tests:** unlocks
+  `tests/run/generic_functions` (generic `Option[Option[T]]` and
+  `List[T]` returns), raising owned `tests/run` fixture coverage from 52/59
+  to 53/59. `crates/compiler/src/x86_64.rs` adds the unit test
+  `lowers_list_returns_and_nested_option_payloads_deterministically`
+  (x86-64 tests 25/25; compiler unit tests became 328 total).
+  `crates/cli/tests/backend.rs` adds `generic_functions` to the parity list
+  (CLI backend tests 5/5).
+- **Differential evidence (measured 2026-12-28):** `octo-dev differential`
+  matched interpreter, LLVM, and owned (`owned=true`) for
+  `generic_functions`; a standalone probe with `List[Int]`/`List[Str]`
+  returns and nested `Option` match matched LLVM/owned stdout/stderr/exit
+  (`1\n7\nab\n4`); a full `tests/run` survey matched 53/59 fixtures with all
+  previously covered fixtures staying green.
+- **Non-goals kept:** no nested affine enum payload fields, no enum payloads
+  wider than four qwords (no stack-tail enum storage yet), no list-of-struct
+  or aggregate returns beyond vectors/tuples/lists, no whole nested
+  aggregate field assignment, and no default backend change.
+- **Canonical docs:** `docs/forward-design.md` §11 S3 status,
+  `docs/research-notes.md` P1.5/P2.3/backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/counts/fixture list, and `README.md`
+  decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 25/25; `cargo test -p octo-cli --test backend` passed 5/5;
+  the full workspace suite passed with 328 compiler unit tests and all CLI
+  integration suites; `cargo fmt --all -- --check`, `git diff --check`,
+  `octo-dev audit`, `octo-dev counts --check`, and `octo-dev refresh --check`
+  are clean. The Clang 19/20/23 CI matrix was not rerun (no LLVM
+  pipeline/emission change).
+
+## D304 — S3/S4 owned x86-64 tuple enum payloads and frame-tail enums — 2026-12-28 — accepted
+
+- **Decision scope:** adds owned enum payload fields with nested structural
+  tuples (including affine tuples containing `Str`), wider enum storage in
+  the frame tail, tuple payload construction/transfer/arm binding/drop/clone,
+  and tuple destructuring in enum patterns. Unlocks
+  `tests/run/match_enum_tuple_pattern`. No language, MIR, LLVM, interpreter,
+  runtime, or default-backend change.
+- **Representation and lowering:** every non-ref enum local now receives a
+  frame-tail block sized to its maximum variant qwords (up to
+  `SCRATCH_STRIDE`) with its base pointer in local slot 0, replacing the
+  fixed four-qword inline storage; `emit_enum_local_base` uniformly loads
+  that pointer for value and ref locals. `enum_field_shape` recursively
+  supports `Ty::Tuple` through `tuple_qwords`/`tuple_is_affine`, and
+  `enum_info_from_variants` accepts layouts up to the scratch stride while
+  `struct_return_ok` keeps enum returns limited to four register qwords.
+  Enum literals validate affine tuple fields as owned locals, transfer tuple
+  payload qwords through enum block/local paths (clearing moved affine tuple
+  drop flags), and enum arm bindings copy tuple payload qwords into tuple
+  locals with affine drop flags. Enum tuple fields also participate in
+  recursive clone and drop helpers.
+- **Coverage, implementation and tests:** unlocks
+  `tests/run/match_enum_tuple_pattern`, raising owned `tests/run` fixture
+  coverage from 53/59 to 54/59. `crates/compiler/src/x86_64.rs` adds the
+  unit test
+  `lowers_wide_tuple_payload_enums_and_pattern_matches_deterministically`
+  (x86-64 tests 26/26; compiler unit tests became 329 total).
+  `crates/cli/tests/backend.rs` adds `match_enum_tuple_pattern` to the parity
+  list (CLI backend tests 5/5).
+- **Differential evidence (measured 2026-12-28):** `octo-dev differential`
+  matched interpreter, LLVM, and owned (`owned=true`) for
+  `match_enum_tuple_pattern` (`hi\n7\n14\n6\n0\n3\n0\n`); a full `tests/run`
+  survey matched 54/59 fixtures with all previously covered fixtures staying
+  green.
+- **Non-goals kept:** no nested affine enum payload fields, no enum returns
+  wider than four qwords, no whole nested aggregate field assignment, and no
+  default backend change.
+- **Canonical docs:** `docs/forward-design.md` §11 S3 status,
+  `docs/research-notes.md` P1.5/P2.3/backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/counts/fixture list, and `README.md`
+  decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 26/26; `cargo test -p octo-cli --test backend` passed 5/5;
+  the full workspace suite passed with 329 compiler unit tests and all CLI
+  integration suites; `cargo fmt --all -- --check`, `git diff --check`,
+  `octo-dev audit`, `octo-dev counts --check`, and `octo-dev refresh --check`
+  are clean. The Clang 19/20/23 CI matrix was not rerun (no LLVM
+  pipeline/emission change).
+
+## D305 — S3/S4 owned x86-64 struct lists, wide struct returns, and affine struct clones — 2026-12-28 — accepted
+
+- **Decision scope:** adds owned lists of non-affine struct elements
+  (construction, indexed reads, buffer drops), hidden-sret returns for
+  structs wider than three qwords, affine struct cloning from local/field
+  places (including nested scalar/`Str`/struct fields), and scalar `.clone()`
+  from fields/indexes. Unlocks `tests/run/generic_adts`. No language, MIR,
+  LLVM, interpreter, runtime, or default-backend change.
+- **Representation and lowering:** `list_elem_ty` accepts non-affine
+  `Ty::Struct` elements (`list_ty_value_ok` gates local/ref/field/list-literal
+  support), with a struct-qword-multiple element stride; struct list literals
+  copy element qwords into the allocated buffer and list drops free the
+  buffer (elements are non-affine). `struct_return_ok` accepts any laid-out
+  struct; structs wider than three qwords use the existing hidden sret path
+  (caller scratch block 0 in `rdi`, one fewer argument register, callee
+  writes `[sret + qword*8]`, and return calls keep the narrow three-register
+  path for smaller structs). `RValue::Clone` accepts affine structs from
+  local/field places when every field is scalar/`Str`/recursively cloneable
+  struct, cloning through a recursive place helper; struct rvalue lowering
+  also copies struct list elements and struct place fields. Scalar clones
+  from fields/indexes reuse ordinary copy loads.
+- **Coverage, implementation and tests:** unlocks `tests/run/generic_adts`,
+  raising owned `tests/run` fixture coverage from 54/59 to 55/59.
+  `crates/compiler/src/x86_64.rs` adds the unit test
+  `lowers_struct_lists_wide_returns_and_affine_clones_deterministically`
+  (x86-64 tests 27/27; compiler unit tests became 330 total) and updates the
+  stale `List[Inner]` rejection source to `List[(Int, Int)]` now that
+  non-affine struct list fields are supported. `crates/cli/tests/backend.rs`
+  adds `generic_adts` to the parity list (CLI backend tests 5/5).
+- **Differential evidence (measured 2026-12-28):** `octo-dev differential`
+  matched interpreter, LLVM, and owned (`owned=true`) for `generic_adts`
+  (`4\n8\nhi\nhi\nbye\n1\ntrue\ntrue\n1\n5\nfallback\nx\n3\n9\na\n2\ngone\n3\n1\n`);
+  a full `tests/run` survey matched 55/59 fixtures with all previously
+  covered fixtures staying green.
+- **Non-goals kept:** no affine struct list elements, no struct cloning with
+  list fields, no struct returns wider than the eight-qword scratch cap, no
+  whole nested aggregate field assignment, and no default backend change.
+- **Canonical docs:** `docs/forward-design.md` §11 S3 status,
+  `docs/research-notes.md` P1.5/P2.3/backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/counts/fixture list, and `README.md`
+  decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 27/27; `cargo test -p octo-cli --test backend` passed 5/5;
+  the full workspace suite passed with 330 compiler unit tests and all CLI
+  integration suites; `cargo fmt --all -- --check`, `git diff --check`,
+  `octo-dev audit`, `octo-dev counts --check`, and `octo-dev refresh --check`
+  are clean. The Clang 19/20/23 CI matrix was not rerun (no LLVM
+  pipeline/emission change).
+
+## D306 — S3/S4 owned x86-64 wide structs, `PlaceRef` call args, struct place assignment, and list/struct clones — 2026-12-28 — accepted
+
+- **Scope:** Complete the remaining aggregate/ownership gaps needed by
+  `tests/run/place_compound` on the owned x86-64 backend while keeping LLVM
+  canonical and `OCTO_BACKEND=owned` an explicit opt-in with no fallback.
+  This slice adds wide struct scratch/frame-tail support, by-reference
+  `Str` and aggregate call arguments through `CallArg::PlaceRef`, struct-
+  valued field and list-element place assignment with affine field drops,
+  and list/nested-struct cloning.
+- **Representation and lowering (`crates/compiler/src/x86_64.rs`):**
+  - `SCRATCH_STRIDE` is raised from 8 to 32 qwords so wide structs such as
+    `Outer` (13 qwords) and nested `Deep` fit frame-tail storage and scratch
+    staging blocks; struct layout remains capped at 32 qwords.
+  - `CallArg::PlaceRef` validation now accepts `ref`/`mut ref` parameters
+    (including `Str`, scalar, and aggregate places), checks the place type
+    against the parameter type through `place_ty`, enforces receiver/field
+    mutability matching, and rejects more than one `PlaceRef` conversion to
+    `Str` per call (`call-arg-mode`) because the ref-`Str` materialization
+    uses one shared scratch slot. `emit_call` computes the ordinary place
+    address for other `PlaceRef` args; for `Str` places it materializes a
+    ref-compatible temporary in scratch block 6 (saved place address field 4,
+    pointer field 3, length field 2, owned field 1, drop flag field 0),
+    passes the address of field 3 (matching the descending ref-`Str`
+    layout), and writes pointer/length/owned back after the call using only
+    `r10`/`r11` so return registers survive. This fixes field-placed
+    `ref Str`/`mut ref Str` calls whose ascending struct field layout differs
+    from the ref-local convention.
+  - `emit_place_base_ptr` supports `Place::Index` as well as fields over
+    locals and indexes, so field loads/stores on list struct elements work.
+  - `AssignPlace` validates and emits struct values on field and index
+    places; field struct writes evaluate the RHS into scratch block 0, drop
+    the old affine field contents with a new
+    `emit_drop_struct_fields_in_place` helper (`Str` ownership fields, list
+    buffers via scratch block 6, and recursively nested affine structs),
+    then store the new qwords; index struct writes copy qwords into the
+    computed element address; non-ref roots update their drop flag.
+  - `struct_clone_supported` allows list fields whose elements are
+    `Int`/`Bool` or non-affine structs, and `emit_struct_clone_from_place`
+    clones list fields by allocating with `octo_alloc` and copying qwords in
+    a loop (`.Lclone_list_loop_`) while recursively cloning nested affine
+    structs (`Bag` inside `Outer`, `Outer` inside `Deep`).
+- **Coverage, implementation and tests:** unlocks
+  `tests/run/place_compound`, raising owned `tests/run` fixture coverage from
+  55/59 to 56/59. `crates/compiler/src/x86_64.rs` adds the unit test
+  `lowers_wide_structs_place_refs_and_list_struct_clones_deterministically`
+  (x86-64 tests 28/28; compiler unit tests became 331 total).
+  `crates/cli/tests/backend.rs` adds `place_compound` to the parity list
+  (CLI backend tests 5/5) and updates the rejection test to a temporary
+  source using `List[(Int, Int)]` so it no longer depends on fixture content.
+- **Differential evidence (measured 2026-12-28):** `octo-dev differential`
+  matched interpreter, LLVM, and owned (`owned=true`) for `place_compound`
+  (`4\n7\n6\n9\n11\nab\n4\n6\n3\n7\n7\n11\n15\n21\n26\n1\n10\n11\n31\n1\n15\n8\n5\nay\nab\n5\n35\n38\n3\ncab\n`);
+  a full `tests/run` survey matched 56/59 fixtures with all previously
+  covered fixtures staying green; the three remaining vector fixtures are
+  the next slice.
+- **Non-goals kept:** no vector lane places or vector struct fields in this
+  slice, no nested enum/tuple affine drops inside struct fields, no
+  `List[Str]` struct clone, no second `PlaceRef` `Str` materialization per
+  call, and no default backend change.
+- **Canonical docs:** `docs/forward-design.md` §11 S3 status,
+  `docs/research-notes.md` P1.5/P2.3/backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/counts/fixture list, and `README.md`
+  decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 28/28; `cargo test -p octo-compiler --lib` passed 331/331;
+  `cargo test -p octo-cli --test backend` passed 5/5; the full workspace
+  suite passed with 331 compiler unit tests and all CLI integration suites;
+  `cargo fmt --all -- --check`, `git diff --check`, `octo-dev audit`,
+  `octo-dev counts --check`, and `octo-dev refresh --check` are clean. The
+  Clang 19/20/23 CI matrix was not rerun (no LLVM pipeline/emission change).
+
+## D307 — S3/S4 owned x86-64 vector aggregates, lane place chains, and vector compounds — 2026-12-28 — accepted
+
+- **Scope:** Complete owned x86-64 coverage of the current native `tests/run`
+  fixture corpus by treating fixed-width vectors as first-class non-affine
+  aggregate values inside structs and lists, lowering vector index/field
+  reads, extending `Place::Lane` bases to struct fields and list elements,
+  supporting lane assignment/compound assignment/clone/swap, and adding
+  elementwise vector compound assignment. LLVM stays canonical and
+  `OCTO_BACKEND=owned` remains an explicit opt-in with no fallback.
+- **Representation and validation (`crates/compiler/src/x86_64.rs`):**
+  - `payload_qwords` lays out `Vector[elem, lanes]` fields as one qword per
+    lane up to `SCRATCH_STRIDE`, so vector fields participate in struct
+    layout/returns/arguments and struct literals copy lanes through
+    `emit_copy_value_to_block`. `list_elem_ty`, `list_ty_value_ok`, and
+    `list_elem_stride_bytes` accept non-affine vector list elements with a
+    `lanes * 8` stride; list literals copy vector lanes, list indexing
+    returns whole vectors, and list drops free only the buffer.
+  - `struct_clone_supported` and `emit_struct_clone_from_place` copy vector
+    field lanes; `place_ty` resolves `Place::Lane` against local, field, and
+    list-element vector bases. A shared `validate_vector_lane_place` helper
+    validates the full lane base chain (including list index operand types)
+    for `AssignPlace`, `CompoundAssign`, and `Swap`, while scalar lane
+    `.clone()` reuses the existing clone path with lane loads.
+  - Validation now accepts vector list literals, vector `RValue::Field`/
+    `RValue::Index` reads, vector-valued `AssignPlace` field/index targets,
+    lane bases over locals/fields/list elements, lane swaps, and arithmetic
+    `CompoundAssign` on vector values (`+ - * / %`).
+- **Lowering and semantics:** `emit_vector_rvalue_to_buffer` handles vector
+  field and list-index reads (copying into the destination vector buffer).
+  `emit_lane_place_address` computes the vector base address once, saves it
+  across lane-index evaluation, bounds-checks the lane, and yields the lane
+  address used by assignment, compound assignment, scalar clone, and swap.
+  `AssignPlace`/`CompoundAssign` on lanes evaluate the RHS first, then the
+  lane place, matching MIR evaluation order (`rhs`, `base`, `lane`). Whole
+  vector compound assignment evaluates the RHS vector once, then updates
+  each lane elementwise with the existing checked arithmetic/division trap
+  semantics. Existing scalar swap reuses `emit_place_value_address`, now
+  supporting lane places and whole aggregate local addresses. Two stack
+  temp slots are reserved for nested lane/compound temporaries.
+- **Coverage, implementation and tests:** unlocks `tests/run/vector_run`,
+  `tests/run/vector_index_run`, and
+  `tests/run/vector_lane_assign_run`, raising owned `tests/run` fixture
+  coverage from 56/59 to 59/59 (all current native fixtures).
+  `crates/compiler/src/x86_64.rs` adds the unit test
+  `lowers_vector_aggregates_lane_places_and_compounds_deterministically`
+  (x86-64 tests 29/29; compiler unit tests became 332 total).
+  `crates/cli/tests/backend.rs` adds the three fixtures to the parity list
+  (CLI backend tests 5/5).
+- **Differential evidence (measured 2026-12-28):** `octo-dev differential`
+  matched interpreter, LLVM, and owned (`owned=true`) for all three fixtures:
+  `vector_run`
+  (`3\n18\n9\n23\ntrue\ntrue\n10\nfalse\ntrue\n6\ntrue\n7\n10\n-18\n36\n8\n2\nfalse\n3\ntrue\n50\n`),
+  `vector_index_run`
+  (`1\n5\n6\n4\ntrue\n9\n6\n7\n5\nbase\nidx\n6\n`), and
+  `vector_lane_assign_run`
+  (`20\n8\n16\n1\n42\nfalse\nfalse\nfalse\ntrue\n99\n7\n2\n1\n20\n1\n100\n200\nrhs\nbase\nlane\n42\nrhs\ncidx\n58\n`).
+  A full `tests/run` survey matched 59/59 fixtures.
+- **Non-goals kept:** no vectors wider than `SCRATCH_STRIDE` in struct
+  fields, no vector tuple/enum payloads or const/ABI/export forms, no
+  custom-index lane bases, no unmeasured optimizer work, and no default
+  backend change.
+- **Canonical docs:** `docs/forward-design.md` §11 S3 status,
+  `docs/research-notes.md` P1.5/P2.3/backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/counts/fixture list, and `README.md`
+  decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 29/29; `cargo test -p octo-compiler --lib` passed 332/332;
+  `cargo test -p octo-cli --test backend` passed 5/5; the full workspace
+  suite passed with 332 compiler unit tests and all CLI integration suites;
+  `cargo fmt --all -- --check`, `git diff --check`, `octo-dev audit`,
+  `octo-dev counts --check`, and `octo-dev refresh --check` are clean. The
+  Clang 19/20/23 CI matrix was not rerun (no LLVM pipeline/emission change).
+
+## D308 — S4 deterministic seeded differential fuzz harness — 2026-12-28 — accepted
+
+- **Scope:** Extend the S4 three-way differential oracle beyond the fixed
+  `tests/run` corpus with a deterministic seeded generator that emits valid
+  Octo programs over the supported owned subset and compares interpreter,
+  LLVM, and owned x86-64 results. LLVM remains canonical and the harness is
+  development-side only (`octo-dev`), never a shipped `octo` CLI surface or
+  silent fallback.
+- **Implementation (`crates/devtool/src/lib.rs`,
+  `crates/devtool/src/main.rs`):** `differential_file` now shares
+  `run_differential` with a new `differential_fuzz(seed, cases)` entry point.
+  `FuzzRng` uses a deterministic SplitMix64 sequence (no new dependency);
+  `generate_fuzz_program` emits a typed program combining a seeded integer
+  function, bounded recursive `Int`/`Bool` expressions (constant nonzero
+  divisors only), `if`/`else`, fixed-width vectors (`Vector` literals,
+  `splat`, arithmetic, lane read, `reduce_add`, `+=`), tuples, structs, and
+  `List[Int]` indexing. Each case is compiled with
+  `compile_to_mir` under a deterministic `fuzz_<seed>_<index>.octo` label and
+  runs the same three-way comparison, reporting `case N: ok` or a `mismatch`
+  line followed by the full differential report plus
+  `summary: matched=... failed=...`. The new `octo-dev differential-fuzz
+  <seed> <cases>` command validates numeric arguments (more than zero cases),
+  exits 2 on usage errors, exits 1 on any mismatch, and prints deterministic
+  output for the same seed/count.
+- **Tests:** `crates/devtool/tests/devtool.rs` adds
+  `differential_fuzz_command_is_deterministic_and_matches_oracles` (repeat
+  runs byte-identical, both cases matched, usage errors rejected) and checks
+  the help line listing `differential-fuzz`; devtool integration tests pass
+  10/10. No compiler unit test count changes.
+- **Measured evidence (2026-12-28):** `octo-dev differential-fuzz 7 2`
+  reports `summary: matched=2 failed=0`; `octo-dev differential-fuzz 123 12`
+  reports `summary: matched=12 failed=0`; all 59 `tests/run` fixtures still
+  match three-way (59/59).
+- **Non-goals kept:** no new dependency/randomness source, no change to
+  language semantics or the canonical pipeline, no `octo` CLI flag/help
+  addition, no new backend fallback, and no optimizer/default-flip change.
+- **Canonical docs:** `docs/forward-design.md` S4 status,
+  `docs/research-notes.md` P1.5/backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/next-slice, and `README.md` decision
+  range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-dev --test
+  devtool` passed 10/10; the full workspace suite passed with 332 compiler
+  unit tests and all CLI integration suites; `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`, and
+  `octo-dev refresh --check` are clean. The Clang 19/20/23 CI matrix was not
+  rerun (no LLVM pipeline/emission change).
+
+## D309 — S4 owned x86-64 native `--library` archives and scoped C export wrappers — 2026-12-28 — accepted
+
+- **Scope:** Enable `octo build --library` under the opt-in owned x86-64
+  backend with global `export "C"` wrappers for value `Int`/`Bool`
+  parameters and `Int`/`Bool`/`Str` returns, borrowed `Str` parameters,
+  caller-owned/cloned `Str` returns, local octo internals, no `main` wrapper,
+  explicit rejection for unsupported export signatures and Rust-ABI exports,
+  and a backend-tagged content-addressed archive cache. LLVM remains
+  canonical/default and `OCTO_BACKEND=owned` remains an explicit opt-in with
+  no fallback.
+- **Library lowering (`crates/compiler/src/x86_64.rs`):** `lower_library`
+  shares validation/emission with executable `lower` through an internal
+  `Mode::{Executable, Library}`; library mode omits the `@main` wrapper
+  (while still emitting/retaining internal functions with default-local
+  symbols) and emits one global wrapper per `export "C"` function. Validation
+  accepts C exports whose parameters are `ParamValue` `Int`/`Bool` (`Str`
+  counts as two SysV GP eightbytes) within the six-register budget and whose
+  return type is `None`/`Int`/`Bool`/`Str`; all other C signatures fail with
+  `export-signature`, and non-`C` exports (including `export "Rust"`) fail
+  with `export-abi`. Externs still fail with `extern-declaration`.
+- **C ABI wrappers:** Wrappers spill all six SysV argument registers into a
+  16-byte-aligned private frame, build borrowed `{ptr,len,owned=0}` internal
+  `Str` staging blocks (`owned=0` prevents callee frees), normalize `Bool`
+  parameters (`and reg, 1`), call the internal octo symbol, and return
+  `Int` in `rax`, zero-extended `Bool` in `eax`, or `Str` in `rax:rdx`.
+  Non-owned `Str` results (literals/borrowed) are cloned through
+  `octo_str_clone@PLT` so C callers uniformly own and free results through
+  `octo_free`, matching the LLVM C wrapper contract; owned results transfer
+  directly. Internal octo symbols and data labels stay local so multiple
+  owned libraries link without symbol clashes.
+- **Driver and CLI (`crates/compiler/src/driver.rs`,
+  `crates/cli/src/main.rs`):** `compile_owned_asm_to_library_with_profile`
+  assembles owned assembly with `clang -fPIC -c`, archives a deterministic
+  `octo.o` member with `ar rcs`, and caches the archive as a backend-tagged
+  `lib-<digest>` keyed by assembly, Clang/`ar` identities, `-fPIC`, backend
+  identity, and profile flags (bypassing the cache when `OCTO_CACHE=0`).
+  `octo build --library` under `owned` calls `lower_library` and the new
+  driver archive path; Rust-crate, wasm32, `--link`, and non-default profiles
+  remain explicitly rejected.
+- **Tests and measured evidence (2026-12-28):**
+  - `crates/compiler/src/x86_64.rs` adds
+    `lowers_export_c_wrappers_and_library_mode_deterministically` and extends
+    `rejects_export_abi_and_externs` for Rust ABI, unsupported C
+    signatures/widths, and externs (x86-64 tests 30/30; compiler unit tests
+    became 334 total, including a new owned library cache-key test in
+    `driver.rs`).
+  - `crates/cli/tests/backend.rs` adds
+    `owned_library_exports_scalar_and_string_c_abi` (default `lib<stem>.a`
+    archive with `octo.o`, C-ABI Rust host linking `octo runtime --host`
+    and exercising `Int`, `Bool`, borrowed/returned `Str`, literal `Str`,
+    and void exports, comparing byte-identical host output with an
+    LLVM-built library host: `6\ntrue\nhi bob\nlit\nborrowed\n7\n`;
+    explicit `export-signature`/`export-abi` rejections with no artifact
+    written) and `owned_library_archive_cache_is_isolated_and_reused`
+    (warm build reuses `lib-` cache without re-running Clang compile);
+    CLI backend tests 7/7.
+  - Full `tests/run` parity remains 59/59 under owned, and the full
+    workspace suite passes with 334 compiler unit tests.
+- **Non-goals kept:** no owned C-ABI wrappers for `List`, `Option`, `Result`,
+  nested-list, struct/enum/vector exports, no `export "Rust"` wrappers, no
+  extern declarations, no wasm32 or Rust-crate support under `owned`, no
+  multi-module-owned library split (owned lowers the whole program to one
+  local-symbol object), no change to LLVM default/ABI semantics, and no new
+  backend dependency/JIT/LLVM C API/MLIR or copied sibling code.
+- **Canonical docs:** `docs/forward-design.md` §11 S3/S4 status,
+  `docs/research-notes.md` backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/next-slice/counts, and `README.md`
+  decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 30/30; `cargo test -p octo-compiler --lib` passed 334/334;
+  `cargo test -p octo-cli --test backend` passed 7/7; `cargo test -p
+  octo-dev --test devtool` passed 10/10; the full workspace suite passed;
+  `cargo fmt --all -- --check`, `git diff --check`, `octo-dev audit`,
+  `octo-dev counts --check`, and `octo-dev refresh --check` are clean. The
+  Clang 19/20/23 CI matrix was not rerun (no LLVM pipeline/emission change).
+
+## D310 — S4 owned x86-64 native `--link` builds and scoped extern `C`/`Rust` calls — 2026-12-28 — accepted
+
+- **Scope:** Allow native `build`/`run` with `--link` under the opt-in owned
+  x86-64 backend and lower `extern "C"`/`extern "Rust"` calls whose value
+  parameters are `Int`/`Bool`/borrowed `Str` (within six SysV GP eightbytes)
+  and whose returns are `None`/`Int`/`Bool` (plus owned `Str` returns for C).
+  LLVM remains canonical/default; `OCTO_BACKEND=owned` remains opt-in with
+  explicit `extern-abi`, `extern-signature`, and missing-library errors and
+  no fallback.
+- **Owned extern validation/emission (`crates/compiler/src/x86_64.rs`):**
+  External declarations no longer fail uniformly as `extern-declaration`;
+  declarations with ABI outside `C`/`Rust` fail with `extern-abi`, and
+  unsupported signatures (`List`/`Option`/`Result`/struct/vector, too many
+  GP eightbytes, or Rust ABI `Str` return) fail with `extern-signature`.
+  `RValue::Call` for `Callee::Extern` validates arity, value arguments, and
+  return types, then lowers directly to the SysV C ABI: `Int` in one GP
+  register, zero-extended `Bool` in one GP register, borrowed `Str` as
+  `(ptr, len)` in two GP registers (literal or local/ref-local), and
+  `call <symbol>@PLT`. C `Str` returns consume `rax:rdx` and are marked owned
+  in the internal staging block (bridges allocate via `octo_alloc`); `Bool`
+  returns are normalized with `and eax, 1`. `extern "Rust"` uses the same
+  register convention for its supported `Int`/`Bool`/borrowed-`Str` parameter
+  shapes with `None`/`Int`/`Bool` returns.
+- **Owned linked builds (`crates/compiler/src/driver.rs`,
+  `crates/cli/src/main.rs`):** `compile_asm_to_exe_with_links` canonicalizes
+  link paths, passes user archives/shared libraries before the runtime
+  archive, adds an rpath for each shared library directory, and for shared
+  links writes the same runtime-ABI-only version script with
+  `--export-dynamic` used by the LLVM path so callbacks can call `octo_*`
+  without exporting octo internals. Linked owned builds bypass the executable
+  cache; unlinked builds still use the backend-tagged cache. CLI owned
+  `build`/`run` no longer reject `--link`; Rust-crate, wasm32, `--library`
+  combined with `--link`, and non-default profiles remain explicitly
+  rejected.
+- **Tests and measured evidence (2026-12-28):**
+  - `crates/compiler/src/x86_64.rs` adds
+    `lowers_extern_c_and_rust_calls_deterministically` (deterministic C/Rust
+    lowering, `@PLT` calls, Bool masking, Str return staging) and extends the
+    rejection test with `extern-signature` cases for `List[Int]` and
+    wide-Str signatures (x86-64 tests 31/31; compiler unit tests became 335).
+  - `crates/cli/tests/backend.rs` adds
+    `owned_extern_calls_and_link_match_llvm`: builds
+    `examples/rust_bridge/src/lib.rs` as a Rust cdylib, runs an exempted
+    octo program over `rs_add`/`rs_is_even`/`rs_not`/`rs_greet`/`rs_len`
+    under both LLVM and owned `--link`, compares byte-identical output
+    (`42\ntrue\ntrue\nhello, octo!\n12\nstill owned: hello, octo!\n13\nhello, direct!\n12\n`),
+    builds an owned linked executable runnable from another directory,
+    asserts its dynamic exports are exactly the ten runtime C ABI symbols,
+    and verifies a missing link library reports `does not exist or is not a
+    file` with exit 1. CLI backend tests 8/8.
+  - Full `tests/run` parity remains 59/59 under owned; the full workspace
+    suite passes with 335 compiler unit tests.
+- **Non-goals kept:** no owned extern/list/option/result/struct/vector C-ABI
+  calls beyond `Int`/`Bool`/borrowed `Str`, no `Str` Rust-ABI returns, no
+  `--link` combined with `--library`, no owned wasm/Rust-crate/extern-Rust
+  crate generation, no change to LLVM default/ABI/link semantics, and no new
+  backend dependency/JIT/LLVM C API/MLIR or copied sibling code.
+- **Canonical docs:** `docs/forward-design.md` §11 S3/S4 status,
+  `docs/research-notes.md` backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/next-slice/counts, and `README.md`
+  decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 31/31; `cargo test -p octo-compiler --lib` passed 335/335;
+  `cargo test -p octo-cli --test backend` passed 8/8; `cargo test -p octo-dev
+  --test devtool` passed 10/10; the full workspace suite passed;
+  `cargo fmt --all -- --check`, `git diff --check`, `octo-dev audit`,
+  `octo-dev counts --check`, and `octo-dev refresh --check` are clean. The
+  Clang 19/20/23 CI matrix was not rerun (no LLVM pipeline/emission change).
+
+## D311 — S4 owned x86-64 expanded C-ABI export wrappers for scalar lists and options/results — 2026-12-28 — accepted
+
+- **Scope:** Expand owned x86-64 `export "C"` wrappers beyond
+  `Int`/`Bool`/`Str` to value `List[Int]`, `List[Bool]`, scalar-payload
+  `Option[Int]`/`Option[Bool]`, and scalar-payload `Result[ok, err]` where
+  both payloads are `Int`/`Bool`, in both parameter and return position.
+  LLVM remains canonical/default; `OCTO_BACKEND=owned` remains opt-in with
+  explicit `export-signature` rejection for every other export shape and no
+  fallback.
+- **ABI representation and ownership:** Each new C ABI value occupies two
+  SysV GP eightbytes (so export signatures allow at most six GP argument
+  eightbytes): `List` as `{ptr, len}`, and scalar `Option`/`Result` as
+  `{tag, payload}`, returned in `rax:rdx`. `List[Int]` shares the owned
+  qword-element layout with the C `int64_t` element buffer and transfers the
+  incoming/outgoing buffer directly. `List[Bool]` is the exception: the C ABI
+  contracts one byte (`0`/`1`) per element while the owned backend stores
+  qwords, so parameter wrappers allocate an internal qword buffer, copy and
+  mask bytes to `0`/`1`, and free the incoming C buffer; return wrappers
+  allocate a C byte buffer, copy normalized bytes, free the internal qword
+  buffer, and return the new `{ptr, len}`. Ownership transfers in both
+  directions (including empty lists, where null is accepted by `octo_free`).
+  Scalar `Option`/`Result` conversions normalize incoming non-zero tags to
+  `None`/`Err`, normalize `Bool` payloads by non-zero-to-true, zero inactive
+  payloads, and normalize return tags/payloads while preserving `Option` tag
+  `0=Some`/`1=None` and `Result` tag `0=Ok`/`1=Err`.
+- **Wrapper lowering (`crates/compiler/src/x86_64.rs`):**
+  `export_c_abi_signature_ok` now accepts value `List[Int]`/`List[Bool]` and
+  scalar `Option`/`Result` shapes with a six-eightbyte GP slot budget and
+  keeps unsupported shapes (`List[Str]`, nested lists, `Option[Str]`/
+  `Option[List[...]]`, non-scalar/affine results, `ref` parameters, `Rust`
+  exports) as `export-signature`/`export-abi` rejections. The wrapper spills
+  all six incoming GP argument registers, stages every block argument
+  (`Str` 3-qword ownership blocks, `List`/`Option`/`Result` 2-qword blocks)
+  after preparing conversions that may call `octo_alloc`/`octo_free`, then
+  loads internal argument registers one per parameter (shifting by one when
+  the internal list return uses the hidden `rdi` sret pointer). Scalar
+  `Int`/`Bool` arguments are masked; enum argument blocks hold normalized
+  `{tag, payload}` pairs; list-return wrappers read the hidden sret block
+  and convert before returning in `rax:rdx`.
+- **Tests and measured evidence (2026-12-28):**
+  - `crates/compiler/src/x86_64.rs` adds
+    `lowers_export_c_lists_and_scalar_options_results_deterministically`
+    (deterministic wrappers, `List[Bool]` byte/qword conversion loops,
+    `octo_alloc`/`octo_free` ownership transfer, Option/Result tag and Bool
+    payload normalization) and extends
+    `lowers_export_c_wrappers_and_library_mode_deterministically` and
+    `rejects_export_abi_and_externs` with accepted new shapes and
+    `export-signature` rejections for `List[Str]`, `Option[Str]`, and
+    `Result[Str, Str]`. x86-64 tests became 32/32; compiler unit tests became
+    336 total (`crates/devtool/tests/devtool.rs` count assertion updated).
+  - `crates/cli/tests/backend.rs` adds
+    `owned_library_exports_lists_and_scalar_options_results`, which builds
+    owned and LLVM libraries from the same source, links the same Rust host
+    against each (`List[Int]`, `List[Bool]`, `Option[Int]`, `Option[Bool]`,
+    `Result[Int, Int]`, `Result[Bool, Bool]`, `Result[Int, Bool]`,
+    canonical and non-canonical tags/Bool payloads, empty lists), and asserts
+    byte-identical output, exact expected lines, and clean
+    `octo_runtime_finish` leak accounting. The existing owned library test's
+    rejection fixture now uses `List[Str]`; CLI backend tests became 9/9.
+  - Full `tests/run` LLVM/owned parity remains 59/59; the full workspace
+    suite passes with 336 compiler unit tests.
+- **Non-goals kept:** no owned C ABI export wrappers for `List[Str]`, nested
+  `List[List[...]]`, affine/large `Option[Str]`/`Option[List[...]]`/
+  `Result[Str, Str]`, structs/enums/vectors/tuples, `export "Rust"`, or wasm;
+  no owned extern expansion beyond D310; no change to LLVM ABI semantics or
+  default backend; no new backend dependency/JIT/LLVM C API/MLIR or copied
+  sibling code.
+- **Canonical docs:** `docs/forward-design.md` §11 S3/S4 status,
+  `docs/research-notes.md` backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/next-slice/pitfalls/counts, and
+  `README.md` decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 32/32; `cargo test -p octo-compiler --lib` passed 336/336;
+  `cargo test -p octo-cli --test backend` passed 9/9; `cargo test -p octo-dev
+  --test devtool` passed 10/10; the full workspace suite passed;
+  `cargo fmt --all -- --check`, `git diff --check`, `octo-dev audit`,
+  `octo-dev counts --check`, and `octo-dev refresh --check` are clean. The
+  Clang 19/20/23 CI matrix was not rerun (no LLVM pipeline/emission change).
+
+## D312 — S4 owned x86-64 `extern "C"` scalar lists and scalar `Option`/`Result` calls — 2026-12-28 — accepted
+
+- **Scope:** Extend owned x86-64 `extern "C"` calls beyond
+  `Int`/`Bool`/borrowed `Str` to owned value `List[Int]`/`List[Bool]` and
+  scalar-payload `Option`/`Result` (payloads `Int`/`Bool`) parameters and
+  returns, mirroring D311's export coverage. `extern "Rust"` remains limited
+  to `Int`/`Bool`/borrowed `Str`, LLVM remains canonical/default, and
+  `OCTO_BACKEND=owned` stays opt-in with explicit errors and no fallback.
+- **Validation and ABI (`crates/compiler/src/x86_64.rs`):**
+  `extern_signature_ok` accepts `List[Int]`/`List[Bool]` and scalar
+  `Option`/`Result` only for ABI `C`, counts each as two SysV GP eightbytes
+  within the six-register budget, and keeps other signatures as
+  `extern-signature` rejections. Extern-call validation accepts
+  `CallArg::Owned` for list parameters only when the owned value is a
+  non-ref local of the exact parameter list type (`call-arg-mode`/
+  `call-arg-type` otherwise) and accepts `CallArg::Value(Operand::Local)`
+  of the exact type for scalar `Option`/`Result` parameters. Return types
+  keep `call-return-type` checking.
+- **Call lowering (`emit_extern_call` and return arms):** Every argument is
+  prepared and staged in its own scratch block before any argument register
+  is loaded, because `List[Bool]` conversions call `octo_alloc`/
+  `octo_free` and would otherwise clobber loaded argument registers.
+  `List[Int]` transfers `{ptr, len}` directly and clears the caller local's
+  owned/drop marker. `List[Bool]` allocates a C byte buffer, copies each
+  owned qword masked to `0`/`1`, frees the replaced internal buffer, and
+  transfers the byte buffer (empty lists transfer the internal pointer with
+  length zero so the callee frees it). Scalar `Option` arguments normalize
+  any non-zero tag to `None`, mask `Bool` payloads, and zero the inactive
+  payload; scalar `Result` arguments normalize any non-zero tag to `Err` and
+  mask active `Bool` payloads. Returns mirror this in the other direction:
+  `List[Int]` consumes `rax:rdx`; `List[Bool]` allocates an owned qword
+  buffer, masks C bytes to `0`/`1`, frees the C buffer, and stages
+  `{ptr, len}`; scalar `Option`/`Result` normalize tags to `0`/`1` and
+  `Bool` payloads to `0`/`1`, zeroing inactive payloads. Return paths reuse
+  the existing enumeration/list lowering entry points (`emit_enum_rvalue_*`
+  and `emit_list_rvalue_to_block`) for these extern-call shapes.
+- **Tests and measured evidence (2026-12-28):**
+  - `crates/compiler/src/x86_64.rs` adds
+    `lowers_extern_c_lists_and_scalar_options_results_deterministically`
+    (deterministic lowering of all new call shapes, `octo_alloc`/
+    `octo_free` conversions, `@PLT` calls, staging loops and Option/Result
+    normalization labels), adjusts the existing Bool-masking assertion to
+    the staged `and rax, 1` shape, and changes extern rejection fixtures to
+    `List[Str]`/`Option[Str]`. x86-64 tests became 33/33; compiler unit
+    tests became 337 total (`crates/devtool/tests/devtool.rs` assertion
+    updated).
+  - `crates/cli/tests/backend.rs` adds
+    `owned_extern_c_lists_and_scalar_options_results_match_llvm`, which
+    builds `examples/rust_bridge/src/lib.rs` as a Rust cdylib and runs an
+    octo program under LLVM and owned `--link` covering `rs_sum`,
+    `rs_double_all`, `rs_count_true`, `rs_invert_all`, `rs_opt_inc`,
+    `rs_opt_not`, `rs_result_inc`, `rs_result_not`, and `rs_result_swap`
+    with `Int`/`Bool` lists, `Option[Int]`/`Option[Bool]`,
+    `Result[Int, Int]`/`Result[Bool, Bool]`, empty lists, and both payload
+    arms; it asserts byte-identical stdout/stderr/exit, exact expected
+    output, and clean `octo_runtime_finish` leak accounting. CLI backend
+    tests became 10/10.
+  - Full `tests/run` LLVM/owned parity remains 59/59; the full workspace
+    suite passes with 337 compiler unit tests.
+- **Non-goals kept:** no owned C ABI extern `List[Str]`, nested lists,
+  affine/large `Option[Str]`/`Option[List[...]]`/`Result[Str, Str]`,
+  structs/enums/vectors/tuples; no `extern "Rust"` expansion or Rust `Str`
+  returns; no change to LLVM ABI/default backend; no new backend dependency/
+  JIT/LLVM C API/MLIR or copied sibling code.
+- **Canonical docs:** `docs/forward-design.md` §11 S3/S4 status,
+  `docs/research-notes.md` backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/next-slice/pitfalls/counts, and
+  `README.md` decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 33/33; `cargo test -p octo-compiler --lib` passed 337/337;
+  `cargo test -p octo-cli --test backend` passed 10/10; `cargo test -p
+  octo-dev --test devtool` passed 10/10; the full workspace suite passed;
+  `cargo fmt --all -- --check`, `git diff --check`, `octo-dev audit`,
+  `octo-dev counts --check`, and `octo-dev refresh --check` are clean. The
+  Clang 19/20/23 CI matrix was not rerun (no LLVM pipeline/emission change).
+
+## D313 — S4 owned x86-64 C-ABI `List[Str]` export wrappers and extern calls — 2026-12-28 — accepted
+
+- **Scope:** Add owned x86-64 C-ABI `List[Str]` support in both `export "C"`
+  wrapper and `extern "C"` call parameter/return positions. The C ABI maps
+  `List[Str]` to `{ptr, len}` with each element a two-qword `{ptr, len}`
+  borrowed/owned string pair; ownership of the element array and every string
+  buffer transfers across the boundary (D095). LLVM remains canonical/
+  default, `OCTO_BACKEND=owned` stays opt-in, and unsupported shapes remain
+  explicit rejections with no fallback.
+- **Predicates and validation (`crates/compiler/src/x86_64.rs`):**
+  `c_abi_list_ty` now covers `List[Int]`/`List[Bool]`/`List[Str]` (with
+  `c_abi_int_bool_list_ty` and `c_abi_str_list_ty` for storage-specific
+  branches); such lists occupy two SysV GP eightbytes in
+  `c_abi_param_slots`, are accepted by `c_abi_export_ret_ok`, by
+  `export_c_abi_signature_ok` (within six GP argument eightbytes), and for
+  `C` only by `extern_signature_ok`. Extern list arguments still require a
+  non-ref local of the exact list type (`call-arg-mode`/`call-arg-type`
+  otherwise). Nested lists and other unsupported shapes remain
+  `export-signature`/`extern-signature` rejections.
+- **Export wrapper conversions (`emit_export_wrapper_c`):** The wrapper
+  stack now reserves 80 bytes of headroom below the six-register argument
+  spill area before the per-block staging area so return conversions have
+  fixed slots. For a `List[Str]` parameter, the C `{ptr, len}` array is
+  converted to an internal 3-qword string-element array: empty lists transfer
+  the incoming C pointer with length zero to the internal list so its drop
+  frees it; non-empty lists allocate `len * 24` bytes through `octo_alloc`,
+  copy each `{ptr, len}` pair into an owned string element
+  (`owned = 1`), and free the replaced C element array. For a `List[Str]`
+  return, the internal hidden-sret `{ptr, len}` is converted to a C
+  `{ptr, len}` array: allocate `len * 16` bytes through `octo_alloc`, loop
+  over internal elements, transfer the buffer when the element is owned and
+  call `octo_str_clone` when it is borrowed (for example string literals),
+  write each C pair, free the replaced internal element array, and return the
+  C array pointer/length in `rax:rdx`. Empty returns still allocate a zero-
+  length C array and free the internal array, matching the C ABI ownership
+  contract and leak accounting.
+- **Extern call conversions (`emit_extern_call`):** All argument staging
+  still happens in scratch blocks before any argument register is loaded. For
+  a `List[Str]` argument, the owned 3-qword element array is converted to a
+  C pair array: allocate `len * 16`, transfer owned buffers and clone
+  borrowed elements through `octo_str_clone`, free the replaced internal
+  element array, and clear the caller local's drop flag; empty lists transfer
+  the old internal array pointer with length zero so the callee frees it.
+  For a `List[Str]` return, the C `rax:rdx` pair array is converted to an
+  internal 3-qword owned-element array: empty lists transfer the C pointer
+  with length zero; non-empty lists allocate `len * 24`, copy each C pair
+  into an owned element (`owned = 1`), and free the replaced C element array.
+  The result is staged in block-0 scratch slots for the existing list
+  lowering paths. Clone calls preserve loop indices and lengths in scratch
+  slots across `octo_str_clone` invocations.
+- **Tests and measured evidence (2026-12-28):**
+  - `crates/compiler/src/x86_64.rs` adds
+    `lowers_c_str_lists_for_exports_and_externs_deterministically`
+    (deterministic export/extern lowering, CStr/owned-element loops,
+    `octo_str_clone`/`octo_alloc`/`octo_free` ownership paths) and updates
+    unsupported export/extern fixtures to nested `List[List[Int]]`. x86-64
+    tests became 34/34; compiler unit tests became 338 total
+    (`crates/devtool/tests/devtool.rs` assertion updated).
+  - `crates/cli/tests/backend.rs` adds
+    `owned_extern_c_string_lists_match_llvm` (builds the Rust bridge,
+    exercises `rs_str_join`/`rs_str_reverse` with owned string lists,
+    literals, empty lists, returned lists, and element clones under LLVM and
+    owned `--link`, asserting byte-identical output and exact expected lines)
+    and `owned_library_exports_string_lists` (builds owned and LLVM
+    libraries exporting `List[Str]` join/wrap/make/copy functions, links the
+    same Rust host against each, exercises owned/borrowed elements, empty
+    lists, empty strings, and list-copy returns, and asserts byte-identical
+    output plus clean `octo_runtime_finish` leak accounting). CLI backend
+    tests became 12/12.
+  - Full `tests/run` LLVM/owned parity remains 59/59; the full workspace
+    suite passes with 338 compiler unit tests.
+- **Non-goals kept:** no owned C ABI nested lists, `Option[Str]`/
+  `Result[Str, Str]`/`Option[List[...]]`, structs/enums/vectors/tuples; no
+  `extern "Rust"` expansion or Rust `Str` returns; no change to LLVM ABI/
+  default backend; no new backend dependency/JIT/LLVM C API/MLIR or copied
+  sibling code.
+- **Canonical docs:** `docs/forward-design.md` §11 S3/S4 status,
+  `docs/research-notes.md` backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/next-slice/pitfalls/counts, and
+  `README.md` decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 34/34; `cargo test -p octo-compiler --lib` passed 338/338;
+  `cargo test -p octo-cli --test backend` passed 12/12; `cargo test -p
+  octo-dev --test devtool` passed 10/10; the full workspace suite passed;
+  `cargo fmt --all -- --check`, `git diff --check`, `octo-dev audit`,
+  `octo-dev counts --check`, and `octo-dev refresh --check` are clean. The
+  Clang 19/20/23 CI matrix was not rerun (no LLVM pipeline/emission change).
+
+## D314 — S4 owned x86-64 C-ABI affine `Option[Str]`/`Result[Str, Str]` export wrappers and extern calls — 2026-12-28 — accepted
+
+- **Scope:** Extend owned x86-64 C-ABI coverage to affine `Option[Str]` and
+  `Result[Str, Str]` in both `export "C"` wrappers and `extern "C"` calls,
+  parameter and return positions. The C ABI maps them to 24-byte
+  `{tag, CStr}` aggregates (`%T.COptionStr`/`%T.CResultStr`), passed by
+  memory on the caller stack and returned through a hidden `sret` pointer;
+  the hidden return pointer shifts GP arguments and limits wrappers/externs
+  with a large return to five GP eightbytes. LLVM remains canonical/default,
+  `OCTO_BACKEND=owned` stays opt-in, and unsupported shapes remain explicit
+  rejections with no fallback.
+- **Predicates and validation (`crates/compiler/src/x86_64.rs`):**
+  Added `c_abi_str_option_ty`, `c_abi_str_result_ty`, and `c_abi_large_ty`;
+  `c_abi_param_slots` returns zero GP slots for memory-class aggregates while
+  still counting them in signature limits, `c_abi_export_ret_ok` accepts
+  large returns, and `export_c_abi_signature_ok`/`extern_signature_ok`
+  accept the shapes for `C` only within five GP eightbytes when a large
+  return carries hidden `sret` (six otherwise). Extern validation accepts
+  non-ref `CallArg::Owned(OwnedVal::Local)` arguments of the exact type
+  (`call-arg-mode`/`call-arg-type` otherwise). `extern "Rust"` stays limited
+  to `Int`/`Bool`/borrowed `Str`; nested lists, `Option[List[...]]`, mixed
+  results, structs/enums/vectors/tuples, and other shapes remain
+  `export-signature`/`extern-signature` rejections.
+- **Export wrapper conversions (`emit_export_wrapper_c`):** Wrapper staging
+  blocks are four qwords so internal enums carry tag, pointer, length, and
+  the string ownership flag. A `C` large parameter is read from
+  `[rbp + 16 + 24*n]` as `{tag, ptr, len}` and converted to the internal
+  layout: `Option` normalizes `tag == 0` to `Some` with an owned string and
+  any other tag to `None` with a zeroed non-owned payload; `Result`
+  normalizes `tag == 0` to `Ok`, any other tag to `Err`, and marks the active
+  string owned. The wrapper spills an incoming hidden `sret` pointer before
+  staging and shifts raw GP argument spill slots; internal call arguments are
+  loaded after all staging calls. Large returns read internal `rax`/`rdx`/
+  `rcx`/`r8` (tag/ptr/len/owned), normalize the tag, transfer owned string
+  buffers or clone borrowed literals through `octo_str_clone`, zero inactive
+  `Option` payloads, write the 24-byte C aggregate through the saved `sret`
+  pointer, and return that pointer in `rax`. `List[Str]`/scalar wrapper
+  behavior is unchanged.
+- **Extern call conversions (`emit_extern_call`):** Large arguments are
+  staged in four-qword scratch blocks with normalized C tags, transferred
+  owned buffers or cloned borrowed literals, cleared local affine-enum drop
+  flags, and written to aligned `[rsp + 24*n]` stack slots; GP argument
+  registers follow the hidden-`sret` shift. A large return reserves block-0
+  scratch as the callee's `sret` buffer and converts the C aggregate back to
+  the internal enum layout (tag normalization, owned active string, zeroed
+  `Option` `None` payload). Stack space is released after the call and all
+  argument staging still completes before any argument register is loaded.
+- **Tests and measured evidence (2026-12-28):**
+  - `crates/compiler/src/x86_64.rs` adds
+    `lowers_c_str_options_and_results_for_exports_and_externs_deterministically`
+    (deterministic export/extern lowering, stack-passed aggregate conversion,
+    hidden-`sret` return conversion, tag normalization, clone/transfer paths,
+    and extern stack argument stores) and updates unsupported fixtures to
+    `Option[List[Int]]`/nested lists. x86-64 tests became 35/35; compiler unit
+    tests became 339 total (`crates/devtool/tests/devtool.rs` assertion
+    updated).
+  - `crates/cli/tests/backend.rs` adds
+    `owned_extern_c_string_options_results_match_llvm` (builds the Rust
+    bridge and compares owned/LLVM `--link` output over `rs_opt_str_len`,
+    `rs_opt_str_wrap`, `rs_resstr_len`, and `rs_resstr_wrap` with owned and
+    literal strings, empty strings, and `None`/`Err` cases) and
+    `owned_library_exports_string_options_results` (builds owned and LLVM
+    libraries exporting `Option[Str]`/`Result[Str, Str]` len/wrap/literal
+    functions, links the same Rust host against each, and asserts
+    byte-identical output plus clean `octo_runtime_finish` leak accounting).
+    CLI backend tests became 14/14.
+  - Full `tests/run` LLVM/owned parity remains 59/59; the full workspace
+    suite passes with 339 compiler unit tests.
+- **Non-goals kept:** no owned C ABI nested lists, `Option[List[...]]`,
+  `Option[List[Str]]`, mixed/other `Option`/`Result` payloads, or
+  structs/enums/vectors/tuples; no `extern "Rust"` expansion or Rust `Str`
+  returns; no change to LLVM ABI/default backend; no new backend dependency/
+  JIT/LLVM C API/MLIR or copied sibling code.
+- **Canonical docs:** `docs/forward-design.md` §11 S3/S4 status,
+  `docs/research-notes.md` backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/next-slice/pitfalls/counts, and
+  `README.md` decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 35/35; `cargo test -p octo-compiler --lib` passed 339/339;
+  `cargo test -p octo-cli --test backend` passed 14/14; `cargo test -p
+  octo-dev --test devtool` passed 10/10; the full workspace suite passed;
+  `cargo fmt --all -- --check`, `git diff --check`, `octo-dev audit`,
+  `octo-dev counts --check`, and `octo-dev refresh --check` are clean. The
+  Clang 19/20/23 CI matrix was not rerun (no LLVM pipeline/emission change).
+
+## D315 — S4 owned x86-64 internal `Option[List[...]]` enum payloads and C-ABI `Option[List[Int|Bool|Str]]` exports/externs — 2026-12-28 — accepted
+
+- **Scope:** Add owned x86-64 internal `Option[List[T]]` enum payload support
+  where `T` is an element type already supported by owned lists (`Int`,
+  `Bool`, `Str`, non-affine structs, fixed-width vectors), and extend owned
+  C-ABI `export "C"` wrappers and `extern "C"` calls to
+  `Option[List[Int]]`, `Option[List[Bool]]`, and `Option[List[Str]]` in
+  parameter and return positions. LLVM remains canonical/default,
+  `OCTO_BACKEND=owned` stays opt-in, and unsupported shapes remain explicit
+  rejections with no fallback.
+- **Internal enum payloads (`crates/compiler/src/x86_64.rs`):**
+  `enum_field_shape` accepts list types gated by `list_ty_value_ok` as
+  two-qword affine fields, so `Option[List[T]]` lowers to three qwords
+  (tag, pointer, length) with the usual affine enum drop flag. Enum literal
+  emission moves a list local's pointer and length into the payload and
+  clears the source list drop flag; `emit_enum_arm_bindings` copies the
+  two-qword payload into a match binding and marks the binding owned;
+  `emit_drop_enum_fields` frees list storage through the existing
+  `emit_drop_list_storage` path including owned `Str` element checks; and
+  `emit_enum_clone_fields`/`emit_enum_clone_list_fields` deep-clones list
+  payloads by allocating a fresh buffer, cloning each `Str` element into an
+  owned three-qword entry, and copying qwords for scalar/struct/vector
+  elements.
+- **C ABI classification and conversions:** Added `c_abi_list_option_ty` and
+  included it in `c_abi_large_ty`, reusing the 24-byte SysV memory-passed
+  `{tag, ptr, len}` aggregate, hidden-`sret` return, and five-GP large-return
+  limit established by D314. Export signature and extern signature validation
+  accept these shapes for `C` only; extern arguments require an owned
+  non-ref local (`call-arg-mode`/`call-arg-type` otherwise). New helpers
+  `emit_c_list_payload_to_internal` and `emit_internal_list_payload_to_c`
+  convert list payloads between C and owned representations: `Int` lists
+  transfer their buffer directly; `Bool` lists convert between C bytes and
+  owned qwords; `Str` lists convert between C `{ptr, len}` pairs and owned
+  three-qword strings, transferring owned buffers, cloning borrowed literals
+  through `octo_str_clone`, and freeing replaced buffers.
+- **Export wrappers (`emit_export_wrapper_c`):** Wrapper headroom grows to
+  160 bytes (staging blocks start at `160 + 32*(block+1)`) with eight
+  conversion temp slots. An `Option[List[...]]` parameter is read from the
+  SysV stack aggregate, its tag normalized to `0`/`1`, `Some` converted into
+  a three-qword internal staging block, and `None` zeroed. Large returns read
+  internal `rax`/`rdx`/`rcx` (tag/ptr/len), normalize the tag, convert the
+  list payload to C storage, zero inactive `None` payloads, write the 24-byte
+  aggregate through the saved `sret` pointer, and return that pointer.
+- **Extern calls (`emit_extern_call`):** An `Option[List[...]]` argument is
+  staged in a scratch block with normalized tag and C-converted payload, its
+  local enum drop flag cleared, and written to an aligned `[rsp + 24*n]`
+  stack slot with the hidden-`sret` GP shift. A large return reserves block-0
+  scratch as the callee's `sret` buffer, normalizes the C tag, converts the
+  payload back to internal storage, zeroes `None` payloads, and leaves the
+  three-qword internal enum in block 0. Argument staging still completes
+  before any argument register is loaded.
+- **Tests and measured evidence (2026-12-28):**
+  - `crates/compiler/src/x86_64.rs` adds
+    `lowers_c_list_options_for_exports_and_externs_deterministically`
+    (deterministic internal clone/drop, export and extern conversions for
+    `Int`/`Bool`/`Str` list options, stack aggregates, hidden-`sret`
+    returns, and conversion labels) and updates unsupported fixtures to
+    `Option[List[List[Int]]]`. x86-64 tests became 36/36; compiler unit tests
+    became 340 total (`crates/devtool/tests/devtool.rs` assertion updated).
+  - `crates/cli/tests/backend.rs` adds
+    `owned_extern_c_list_options_match_llvm` (builds the Rust bridge and
+    compares owned/LLVM `--link` output over `rs_opt_list_sum` and
+    `rs_opt_list_double` for owned, empty, and `None` option lists) and
+    `owned_library_exports_list_options` (builds owned and LLVM libraries
+    exporting `Option[List[Int]]`, `Option[List[Bool]]`, and
+    `Option[List[Str]]` len/echo/make/join functions, links the same Rust
+    host against each, and asserts byte-identical output plus clean
+    `octo_runtime_finish` leak accounting). CLI backend tests became 16/16.
+  - Full `tests/run` LLVM/owned parity remains 59/59; the full workspace
+    suite passes with 340 compiler unit tests.
+- **Non-goals kept:** no owned nested list elements (`List[List[...]]`,
+  `Option[List[List[...]]]`), no other `Option`/`Result` C ABI payloads,
+  no structs/enums/vectors/tuples C ABI, no `extern "Rust"` expansion, no
+  change to LLVM ABI/default backend, and no new backend dependency/JIT/LLVM
+  C API/MLIR or copied sibling code.
+- **Canonical docs:** `docs/forward-design.md` §11 S3/S4 status,
+  `docs/research-notes.md` backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/next-slice/pitfalls/counts, and
+  `README.md` decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 36/36; `cargo test -p octo-compiler --lib` passed 340/340;
+  `cargo test -p octo-cli --test backend` passed 16/16; `cargo test -p
+  octo-dev --test devtool` passed 10/10; the full workspace suite passed;
+  `cargo fmt --all -- --check`, `git diff --check`, `octo-dev audit`,
+  `octo-dev counts --check`, and `octo-dev refresh --check` are clean. The
+  Clang 19/20/23 CI matrix was not rerun (no LLVM pipeline/emission change).
+
+## D316 — S4 owned x86-64 internal nested scalar list elements — 2026-12-28 — accepted
+
+- **Scope:** Extend owned x86-64 internal list values from scalar/struct/
+  vector elements to nested scalar-list chains `List[List[...T]]` whose leaf
+  element chain terminates in `Int`, `Bool`, or `Str` at any depth. This
+  covers nested list literals, nested indexing reads, list-valued replace
+  assignment and swap/place access, struct/enum list fields, deep clone and
+  recursive drop, and internal `Option[List[List[...]]]` payloads. LLVM
+  remains canonical/default, `OCTO_BACKEND=owned` stays opt-in, and
+  unsupported shapes remain explicit rejections with no fallback.
+- **Element classification and layout (`crates/compiler/src/x86_64.rs`):**
+  Added `nested_scalar_list_ty` for element chains ending in `Int`, `Bool`,
+  or `Str`; `list_elem_ty` now accepts nested scalar-list elements;
+  `list_ty_value_ok` gates list values on `nested_scalar_list_ty` so
+  `List[Option[...]]`, `List[List[Struct|Vector|Tuple]]`, and other
+  non-scalar nested chains stay rejected; `list_elem_stride_bytes` returns
+  16 bytes for list elements, matching the two-qword inline `{ptr, len}`
+  value. `struct_clone_supported` accepts any list field gated by
+  `list_ty_value_ok` instead of a hand-written inner element match.
+- **Recursive clone/drop and frame temps:** Added `type_list_depth` and
+  `max_list_depth` (covering return types, locals, struct fields, enums,
+  options/results, and tuples) plus per-depth frame temp storage in
+  `Emitter.list_temp_base`/`list_temp_slot` (eight qwords per depth for
+  source ptr/len, output ptr/len, index, and three spares), with frame sizing
+  adding `8 * list_depth` qwords after the scratch area. Replaced the
+  element-only helpers with depth-aware `emit_clone_list_storage` and
+  `emit_drop_list_storage`: clone allocates a fresh buffer per level,
+  recurses into nested list elements, clones `Str` elements into owned
+  buffers, and copies other element qwords; drop frees owned `Str` elements,
+  recursively drops nested list elements, then frees the outer buffer.
+  Updated `emit_drop_list_local`, enum/struct/tuple drop paths, and
+  `emit_enum_clone_list_fields` to use these helpers.
+- **Owned rvalues, indexing, and place assignment:** `RValue::Clone` accepts
+  supported list types at local, field, and index places; `RValue::Index`
+  accepts list-valued elements over local/field/index bases;
+  `emit_list_index_address` handles chained `Place::Index` bases by
+  resolving the inner element address, loading its `{ptr, len}`, and then
+  evaluating the outer index with a 16-byte stride; nested list literals
+  move each list local's pointer/length while clearing the source drop flag;
+  `AssignPlace` accepts list-valued field and index targets and drops the
+  replaced old list storage before storing. Validation labels (`rvalue-list`,
+  `rvalue-clone`, `rvalue-index`, `assign-place`) and swap/place helpers are
+  widened accordingly.
+- **Tests and measured evidence (2026-12-28):**
+  - `crates/compiler/src/x86_64.rs` adds
+    `lowers_nested_lists_with_recursive_clones_and_drops_deterministically`
+    (nested `List[List[Int]]`/`List[List[Str]]` literals, clones, indexing,
+    element/field assignment, `Option[List[List[Int]]]` matching, recursive
+    helper labels, 16-byte stride addressing, and deterministic output) and
+    updates existing list-helper label assertions. x86-64 tests became 37/37;
+    compiler unit tests became 341 total (`crates/devtool/tests/devtool.rs`
+    assertion updated).
+  - `crates/cli/tests/backend.rs` adds
+    `owned_nested_lists_match_llvm_output` (runs the same fixture on LLVM and
+    owned comparing exit/status/stdout/stderr over `List[List[Int]]`,
+    `List[List[Str]]`, `List[List[Bool]]`, triple nesting, ref-list helper,
+    clone independence, index/field replacement, struct cloning, and
+    `Option[List[List[Int]]]`, plus index-out-of-bounds trap parity). CLI
+    backend tests became 17/17.
+  - Full `tests/run` LLVM/owned parity remains 59/59; the full workspace
+    suite passes with 341 compiler unit tests.
+- **Non-goals kept:** no owned C ABI nested list conversions
+  (`List[List[...]]` or `Option[List[List[...]]]` exports/externs),
+  `List[Option[...]]` elements, list elements of structs/enums/vectors/
+  tuples, structs/enums/vectors/tuples C ABI, `extern "Rust"` expansion, wasm
+  under `owned`, or change to the LLVM ABI/default backend; no new backend
+  dependency/JIT/LLVM C API/MLIR or copied sibling code.
+- **Canonical docs:** `docs/forward-design.md` §11 S3/S4 status,
+  `docs/research-notes.md` backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/next-slice/pitfalls/counts, and
+  `README.md` decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 37/37; `cargo test -p octo-compiler --lib` passed 341/341;
+  `cargo test -p octo-cli --test backend` passed 17/17; `cargo test -p
+  octo-dev --test devtool` passed 10/10; the full workspace suite passed;
+  `cargo fmt --all -- --check`, `git diff --check`, `octo-dev audit`,
+  `octo-dev counts --check`, and `octo-dev refresh --check` are clean. The
+  Clang 19/20/23 CI matrix was not rerun (no LLVM pipeline/emission change).
+
+## D317 — S4 owned x86-64 C-ABI nested list exports and externs — 2026-12-28 — accepted
+
+- **Scope:** Extend owned x86-64 `export "C"` wrappers and `extern "C"` calls
+  from scalar lists to recursively nested scalar lists `List[List[...T]]`
+  whose leaf chain terminates in `Int`, `Bool`, or `Str`, plus affine
+  `Option[List[List[...T]]]` parameters and returns. LLVM remains
+  canonical/default, `OCTO_BACKEND=owned` stays opt-in, and unsupported
+  shapes remain explicit rejections with no fallback.
+- **ABI classification and layout (`crates/compiler/src/x86_64.rs`):**
+  `c_abi_list_ty` now recurses through `Ty::List` chains ending in
+  `Int`/`Bool`/`Str`, and `c_abi_nested_list_ty` distinguishes these from
+  scalar lists. Existing `c_abi_param_slots`, `c_abi_large_ty`,
+  `c_abi_list_option_ty`, export signature, and extern signature rules
+  therefore accept nested lists as two-eightbyte `{ptr, len}` CList values
+  and nested options as 24-byte `{tag, ptr, len}` aggregates with the same
+  hidden-`sret` and stack-passed rules. The C ABI layout matches the LLVM
+  reference: outer element arrays hold 16-byte CList entries, inner `Int`
+  lists hold qwords, inner `Bool` lists hold bytes, and inner `Str` lists
+  hold 16-byte CStr pairs; ownership transfers recursively.
+- **Recursive conversion helpers:** Replaced the element-only payload
+  converters with depth-aware `emit_c_list_to_internal_at` and
+  `emit_internal_list_to_c_at`. Each depth uses an eight-qword scratch group
+  (source pointer/length, destination pointer/length, loop index, and three
+  temporaries). C-to-internal transfers `Int` buffers directly, expands
+  `Bool` bytes into owned qwords, moves `Str` CStr pairs into owned 3-qword
+  strings, and for nested lists allocates a 16-byte internal outer array,
+  recursively converts each element CList, and frees the incoming outer C
+  array. Internal-to-C mirrors this: `Int` transfers directly, `Bool` packs
+  qwords into bytes, `Str` transfers owned buffers or clones borrowed
+  literals into a CStr array, nested lists recursively convert each inner
+  list before freeing the replaced internal outer array, and all replaced
+  buffers are released with `octo_free`.
+- **Frame staging and call sites:** Normal function frames reserve
+  `8 * conv_depth` qwords after the internal list-temp area via
+  `max_conv_list_depth`/`conv_temp_base`, where the depth covers function
+  types and extern signatures. C export wrappers compute the same depth per
+  function and place their conversion scratch after the staging blocks
+  (frame grows by `64 * conv_depth` bytes). Nested list extern arguments
+  convert the owned local into a staged CList and clear the local drop flag;
+  extern returns convert `rax:rdx` into the internal block-0 layout. Export
+  parameters convert incoming CList values into staged internal lists and
+  returns convert internal `{ptr, len}` into C nested arrays. The
+  `Option[List[...]]` extern argument/return and export parameter/return
+  paths now use the same recursive helpers, so nested options work without
+  extra ABI paths.
+- **Tests and measured evidence (2026-12-28):**
+  - `crates/compiler/src/x86_64.rs` adds
+    `lowers_c_nested_lists_for_exports_and_externs_deterministically`
+    covering nested `List[List[Int]]`, `List[List[Bool]]`, `List[List[Str]]`,
+    and `Option[List[List[Int]]]` exports/externs, recursive helper labels,
+    Bool byte/qword loops, string clones, and allocation/free calls; updates
+    the rejection test so nested lists/options are accepted and an
+    over-budget nested return remains `export-signature`. x86-64 tests became
+    38/38; compiler unit tests became 342 total (`crates/devtool/tests/
+    devtool.rs` assertion updated).
+  - `crates/cli/tests/backend.rs` adds
+    `owned_extern_c_nested_lists_match_llvm` (builds the Rust bridge and
+    compares owned/LLVM `--link` output over `rs_nested_sum`,
+    `rs_nested_double`, `rs_nested_str_join`, and `rs_nested_str_wrap`
+    including empty lists) and `owned_library_exports_nested_lists` (builds
+    owned and LLVM libraries exporting nested `Int`/`Bool`/`Str` lists and
+    `Option[List[List[Int]]]`, links the same Rust host against each, and
+    asserts byte-identical output, expected output, and clean
+    `octo_runtime_finish` leak accounting). CLI backend tests became 19/19.
+  - Full `tests/run` LLVM/owned parity remains 59/59; the full workspace
+    suite passes with 342 compiler unit tests.
+- **Non-goals kept:** no owned C ABI `List[Option[...]]`, lists of
+  structs/enums/vectors/tuples, structs/enums/vectors/tuples C ABI, other
+  `Option`/`Result` payloads, `extern "Rust"` expansion, wasm under `owned`,
+  or change to the LLVM ABI/default backend; no new backend dependency/JIT/
+  LLVM C API/MLIR or copied sibling code.
+- **Canonical docs:** `docs/forward-design.md` §11 S3/S4 status,
+  `docs/research-notes.md` backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/next-slice/pitfalls/counts, and
+  `README.md` decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 38/38; `cargo test -p octo-compiler --lib` passed 342/342;
+  `cargo test -p octo-cli --test backend` passed 19/19; `cargo test -p
+  octo-dev --test devtool` passed 10/10; the full workspace suite passed;
+  `cargo fmt --all -- --check`, `git diff --check`, `octo-dev audit`,
+  `octo-dev counts --check`, and `octo-dev refresh --check` are clean. The
+  Clang 19/20/23 CI matrix was not rerun (no LLVM pipeline/emission change).
+
+## D318 — S4 owned x86-64 native Rust ABI exports and generated Rust crates — 2026-12-28 — accepted
+
+- **Scope:** Extend the optional `OCTO_BACKEND=owned` x86-64 backend to the
+  pinned native Rust ABI profile: `export "Rust"` functions over `Int`/
+  `Bool`/borrowed-`Str` parameters and `None`/`Int`/`Bool` returns, plus
+  `octo build --rust-crate <dir>` archive generation on the owned backend.
+  LLVM remains canonical/default, and unsupported shapes (`export "Rust"`
+  aggregate/list types, `extern "Rust"` list/aggregate shapes, wasm targets,
+  non-default profiles) remain explicit rejections with no fallback.
+- **Owned export validation and wrappers (`crates/compiler/src/x86_64.rs`):**
+  Added `export_rust_abi_signature_ok`, which accepts only value `ParamValue`
+  parameters of `Int`/`Bool`/`Str` and `None`/`Int`/`Bool` return types within
+  the wrapper's six SysV GP argument slots (`Str` consumes two), rejecting
+  wider signatures with `export-signature`; unknown export ABIs still report
+  `export-abi`. `validate` now dispatches `C`/`Rust` signature checks instead
+  of rejecting `Rust`. Wrapper emission reuses `emit_export_wrapper_c` for
+  `export "Rust"`: the pinned native Rust ABI passes `Int`/`Bool` in one GP
+  register and `&str` as `(ptr, len)` in two GP registers, matching the C
+  wrapper's scalar/borrowed-string register shape, with borrowed strings
+  staged as non-owned internal `Str` blocks and no `Str` returns crossing.
+  Exported Rust symbols are global (`function.name`) while internal
+  `octo_fn_*` thunks stay local. No LLVM IR or shared pipeline change.
+- **CLI `--rust-crate` under owned (`crates/cli/src/main.rs`):** Removed the
+  blanket owned rejection of Rust crate generation while retaining owned
+  rejections for wasm targets and non-default profiles; the crate path now
+  runs for the owned backend before generic owned executable/library output
+  selection. `build_rust_crate` takes the selected backend and, for owned,
+  generates the library assembly with `owned_library_assembly` and archives
+  it through `compile_owned_asm_to_library_with_profile` (reusing the
+  backend-tagged `lib-<digest>` library cache) while writing the same
+  generated `Cargo.toml`, `build.rs`, `src/lib.rs`, and host runtime archive
+  as the LLVM path.
+- **Tests and measured evidence (2026-12-28):**
+  - `crates/compiler/src/x86_64.rs` adds
+    `lowers_rust_abi_exports_deterministically` covering `Int`/`Bool`/
+    borrowed-`Str`/unit Rust exports, wrapper symbols, internal thunk calls,
+    non-owned string staging, and local internal symbols; updates the export
+    rejection test so valid Rust exports lower and a seven-argument Rust
+    export reports `export-signature`. x86-64 tests became 39/39; compiler
+    unit tests became 343 total (`crates/devtool/tests/devtool.rs` assertion
+    updated).
+  - `crates/cli/tests/rust_native.rs` adds
+    `owned_rust_crate_matches_llvm_output`, generating a crate with
+    `OCTO_BACKEND=owned` and one with LLVM from `tests/rust_native/
+    library.octo`, asserting identical generated crate files, `octo.o`
+    archives plus host runtime archives, and compiling/running the same
+    Cargo host against each with byte-identical `native-rust-ok` output and
+    clean stderr. `crates/cli/tests/backend.rs` updates the owned rejection
+    table (owned `--rust-crate` builds a valid archive whose global symbol is
+    `rust_add`, while `--rust-crate --opt 2` still rejects) and retains the
+    wasm/profile rejections. CLI `rust_native` tests became 4/4, backend
+    tests remained 19/19.
+  - Full `tests/run` LLVM/owned parity remains 59/59; the full workspace
+    suite passes with 343 compiler unit tests.
+- **Non-goals kept:** no owned `extern "Rust"` expansion beyond `Int`/`Bool`/
+  borrowed `Str`, no Rust ABI aggregate/list/owned-`Str` returns, no wasm
+  under owned, no `List[Option[...]]` or structs/enums/vectors/tuples C ABI
+  exports/externs, and no change to the LLVM ABI/default backend; no new
+  backend dependency/JIT/LLVM C API/MLIR or copied sibling code.
+- **Canonical docs:** `docs/forward-design.md` §11 S3/S4 status,
+  `docs/research-notes.md` backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/next-slice/pitfalls/counts, and
+  `README.md` decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 39/39; `cargo test -p octo-compiler --lib` passed 343/343;
+  `cargo test -p octo-cli --test backend` passed 19/19; `cargo test -p
+  octo-cli --test rust_native` passed 4/4; `cargo test -p octo-dev --test
+  devtool` passed 10/10; the full workspace suite passed; `cargo fmt --all --
+  --check`, `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  and `octo-dev refresh --check` are clean. The Clang 19/20/23 CI matrix was
+  not rerun (no LLVM pipeline/emission change).
+
+## D319 — S4 owned x86-64 internal Copy enum list elements — 2026-12-28 — accepted
+
+- **Scope:** Extend owned x86-64 internal list element support to Copy
+  enum-shaped types: `Option[T]`, `Result[T, E]`, and user enums whose
+  `enum_info_ty` exists and is non-affine (for example `Option[Int]`,
+  `Option[Bool]`, `Option[(Int, Int)]`, `Result[Int, Bool]`, and user Copy
+  enums). Elements are stored inline as `enum_info.qwords` qword rows with
+  an enum-derived stride, and support list literals, index reads,
+  `match`/destructuring on indexed elements, list clone, index place
+  assignment, element `.clone()` from locals/fields/indexes, and value/ref
+  list parameters, returns, and struct fields of such lists. Affine enum
+  list elements (`List[Option[Str]]`, `List[Option[List[...]]]`, lists of
+  affine user enums) remain explicit `local-type`/`rvalue-list` rejections.
+  LLVM remains canonical/default, and C ABI boundaries stay unchanged.
+- **Classification and layout (`crates/compiler/src/x86_64.rs`):**
+  `list_elem_ty` now recognizes `Ty::Option`, `Ty::Result`, and `Ty::Enum`
+  as potential list elements. `list_ty_value_ok` accepts them only when
+  `enum_info_ty` resolves to a non-affine enum layout, keeping affine enum
+  lists rejected. `list_elem_stride_bytes` uses `enum_info.qwords * 8` for
+  these elements, matching the inline tag/payload enum storage used by enum
+  locals; list clone/drop reuse the existing copy-element qword loop and
+  outer-buffer-only free because Copy enums carry no owned resources.
+- **Validation and lowering:** List literal validation and lowering accept
+  `Init::Copy(Operand::Local(local))` rows for supported enum-shaped elements
+  and copy the enum local's qwords into the element slot. `emit_enum_rvalue_to_local`
+  now handles `RValue::Index` (loads enum qwords from the indexed element)
+  and `RValue::Clone` from locals, fields, or list indexes via
+  `emit_enum_copy_qwords`; Clone validation separately allows non-affine
+  enum copies from those places while affine enum clones remain
+  local-only. `AssignPlace` index validation accepts non-affine enum values,
+  and lowering stages the RHS with `emit_enum_rvalue_to_block` before storing
+  its qwords at the indexed element address. No LLVM IR or shared pipeline
+  change was made.
+- **Tests and measured evidence (2026-12-28):**
+  - `crates/compiler/src/x86_64.rs` adds
+    `lowers_copy_enum_list_elements_deterministically` covering
+    `List[Option[Int]]`, `List[Option[Bool]]`, `List[Result[Int, Bool]]`,
+    a user Copy enum list, `List[Option[(Int, Int)]]` stride addressing
+    (`imul r9, rcx, 16` and `imul r9, rcx, 24`), deterministic lowering,
+    and affine `List[Option[Str]]` rejection with `local-type`/
+    `rvalue-list`. x86-64 tests became 40/40; compiler unit tests became 344
+    total (`crates/devtool/tests/devtool.rs` assertion updated).
+  - `crates/cli/tests/backend.rs` adds
+    `owned_copy_enum_lists_match_llvm_output`, running a fixture over
+    `List[Option[Int]]` value/ref parameters and returns, list clone
+    independence, index reads and writes, `Option[Bool]`, `Result[Int, Bool]`,
+    user unit/payload Copy enums, `List[Option[(Int, Int)]]`, and a struct
+    holding `List[Option[Int]]` on both LLVM and owned with identical
+    exit/stdout/stderr, plus an owned-only affine `List[Option[Str]]`
+    rejection check. CLI backend tests became 20/20.
+  - Full `tests/run` LLVM/owned parity remains 59/59; the full workspace
+    suite passes with 344 compiler unit tests.
+- **Non-goals kept:** no affine enum list elements
+  (`List[Option[Str]]`/`List[Option[List[...]]]`/affine user enums), no C
+  ABI `List[Option[...]]` or structs/enums/vectors/tuples exports/externs,
+  no change to LLVM ABI/default backend, and no optimizer/default-flip
+  activation; no new backend dependency/JIT/LLVM C API/MLIR or copied
+  sibling code.
+- **Canonical docs:** `docs/forward-design.md` §11 S3/S4 status,
+  `docs/research-notes.md` backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/next-slice/pitfalls/counts, and
+  `README.md` decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 40/40; `cargo test -p octo-compiler --lib` passed 344/344;
+  `cargo test -p octo-cli --test backend` passed 20/20; `cargo test -p
+  octo-dev --test devtool` passed 10/10; the full workspace suite passed;
+  `cargo fmt --all -- --check`, `git diff --check`, `octo-dev audit`,
+  `octo-dev counts --check`, and `octo-dev refresh --check` are clean. The
+  Clang 19/20/23 CI matrix was not rerun (no LLVM pipeline/emission change).
+
+## D320 — S4 owned x86-64 internal affine enum list elements — 2026-12-28 — accepted
+
+- **Scope:** Extend owned x86-64 internal list element support to affine
+  enum-shaped types: `Option[T]`, `Result[T, E]`, and user enums whose
+  `enum_info_ty` exists and is affine (for example `List[Option[Str]]`,
+  `List[Result[Str, Int]]`, `List[Option[List[Str]]]`,
+  `List[Option[(Str, Int)]]`, and lists of affine user enums). Elements are
+  stored inline as `enum_info.qwords` qword rows with enum-derived strides
+  and per-element variant-aware deep clone/drop; copy enum list support from
+  D319 is unchanged. C ABI boundaries remain unchanged, LLVM remains
+  canonical/default, and unsupported C-ABI shapes stay explicit rejections.
+- **Classification and layout (`crates/compiler/src/x86_64.rs`):**
+  `list_ty_value_ok` now accepts any enum-shaped element for which
+  `enum_info_ty` resolves, so affine enum lists become valid locals, value/
+  ref parameters, returns, struct fields (`List[Option[Str]]` payload), and
+  nested list values. `list_elem_stride_bytes` keeps the enum-derived stride
+  (`enum_info.qwords * 8`). Type-depth computation already accounts for
+  lists nested inside `Option`/`Result`/enum payloads.
+- **Validation and lowering:** List literal validation accepts
+  `Init::Owned(OwnedVal::Local(local))` for affine enum elements, and list
+  literal lowering copies the source enum's qwords into the element row and
+  clears the moved source enum's liveness flag. `emit_clone_list_storage`
+  adds an affine enum branch that deep-clones each element into a fresh
+  buffer via pointer-based variant dispatch (`emit_clone_enum_at` /
+  `emit_clone_enum_fields_at`), cloning `Str` payloads, recursively cloning
+  list payloads at the next list-depth group, and cloning tuple `Str` leaves.
+  `emit_drop_list_storage` adds the matching affine enum branch
+  (`emit_drop_enum_at` / `emit_drop_enum_fields_at`) that dispatches on the
+  tag and frees owned strings, recursively drops list payloads, and drops
+  tuple `Str` leaves before freeing the outer buffer. `RValue::Clone`
+  validation now allows affine enum clones from list index places, and
+  `emit_enum_rvalue_to_block` clones indexed affine enum elements into its
+  scratch block before assignment. Index place assignment (`Stmt::AssignPlace`
+  `Place::Index`) accepts affine enum values, stages the RHS in the scratch
+  block, drops the old element variant via `emit_drop_enum_at`, and stores
+  the staged qwords. No LLVM IR or shared pipeline change was made.
+- **Tests and measured evidence (2026-12-28):**
+  - `crates/compiler/src/x86_64.rs` adds
+    `lowers_affine_enum_lists_deterministically` covering `List[Option[Str]]`
+    moves, clone, index place replacement, affine user enum lists,
+    `List[Option[List[Str]]]`, deterministic lowering, and the emitted
+    string clone/free calls and 32-byte affine enum stride; the D319 unit test
+    keeps its Copy enum coverage without the old affine rejection assertion.
+    x86-64 tests became 41/41; compiler unit tests became 345 total
+    (`crates/devtool/tests/devtool.rs` assertion updated).
+  - `crates/cli/tests/backend.rs` adds
+    `owned_affine_enum_lists_match_llvm_output`, running a fixture over
+    `List[Option[Str]]` literals, value/ref parameters, returns, clone
+    independence, index place writes replacing affine elements, `Result`
+    with affine `Str` variants, a user affine enum list,
+    `List[Option[List[Str]]]`, `List[Option[(Str, Int)]]`,
+    `List[Option[List[Int]]]`, and a struct holding `List[Option[Str]]` on
+    both LLVM and owned with byte-identical exit/stdout/stderr; the D319
+    affine-rejection assertions were removed. CLI backend tests became 21/21.
+  - Full `tests/run` LLVM/owned parity remains 59/59; the full workspace
+    suite passes with 345 compiler unit tests.
+- **Non-goals kept:** no C ABI `List[Option[...]]` or
+  structs/enums/vectors/tuples exports/externs, no owned `extern "Rust"`
+  expansion beyond `Int`/`Bool`/borrowed `Str`, no wasm under owned, no
+  change to LLVM ABI/default backend, and no optimizer/default-flip
+  activation; no new backend dependency/JIT/LLVM C API/MLIR or copied sibling
+  code.
+- **Canonical docs:** `docs/forward-design.md` §11 S3/S4 status,
+  `docs/research-notes.md` backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/next-slice/pitfalls/counts, and
+  `README.md` decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 41/41; `cargo test -p octo-compiler --lib` passed 345/345;
+  `cargo test -p octo-cli --test backend` passed 21/21; `cargo test -p
+  octo-dev --test devtool` passed 10/10; the full workspace suite passed;
+  `cargo fmt --all -- --check`, `git diff --check`, `octo-dev audit`,
+  `octo-dev counts --check`, and `octo-dev refresh --check` are clean. The
+  Clang 19/20/23 CI matrix was not rerun (no LLVM pipeline/emission change).
+
+## D321 — C-ABI lists of scalar-payload `Option`/`Result` elements (LLVM and owned) — 2026-12-28 — accepted
+
+- **Scope:** Widen the C ABI list element set from `Int`/`Bool`/`Str`/nested
+  lists to also cover scalar-payload `Option`/`Result` elements:
+  `List[Option[Int]]`, `List[Option[Bool]]`, `List[Result[Int, Bool]]`,
+  `List[Result[Bool, Int]]`, and recursive combinations with list/option
+  nesting (`List[List[Option[Int]]]`, `Option[List[Option[Int]]]`). C rows
+  are the existing 16-byte `%T.COption {i64, i64}` / `%T.CResult {i64, i64}`
+  aggregates on LLVM; internal rows are the existing two-qword enum layouts
+  (`[tag, payload]`, tags `0` = `Some`/`Ok`, `1` = `None`/`Err`). Affine
+  elements inside C-ABI lists (`List[Option[Str]]`, `List[Option[List[...]]]`,
+  `List[Result[Str, Str]]`) and aggregate C ABI types stay explicit
+  rejections; `Option[Option[...]]` and `Option[Result[...]]` remain
+  unsupported. LLVM stays canonical/default; no backend dependency, JIT,
+  LLVM C API, MLIR, or copied sibling code was added.
+- **Centralized classification:** `crates/compiler/src/abi.rs`
+  `is_c_abi_list_element_type` accepts scalar `Option`/`Result` elements
+  recursively through `List`; `crates/compiler/src/machine_ir.rs`
+  `is_c_abi_list_elem` mirrors it so the machine-IR ABI contract agrees.
+  `crates/compiler/src/resolve.rs` tests now accept these signatures and keep
+  the remaining unsupported shapes rejected.
+- **LLVM emitter (`crates/compiler/src/llvm_ir.rs`):**
+  `c_abi_uses_scalar_option` / `c_abi_uses_scalar_result` recurse through
+  lists/options and gate the `%T.COption`/`%T.CResult` named type definitions;
+  `collect_c_abi_list_enum_elems` registers the inner `%T.O_*`/`%T.R_*` named
+  types and drop/clone helpers for extern signatures at any list depth.
+  `emit_cabi_list_from_octo` and `emit_octo_list_from_cabi` gain scalar
+  `Option`/`Result` element branches that convert each row with the existing
+  scalar option/result conversion helpers and allocate/free the matching
+  `%T.COption`/`%T.CResult` or internal element array; nested lists and
+  `Option[List[...]]` compose through the existing recursive conversions.
+- **Owned x86-64 backend (`crates/compiler/src/x86_64.rs`):**
+  `c_abi_list_ty` accepts scalar `Option`/`Result` elements; a new
+  `c_abi_scalar_enum_list_ty` routes their export-wrapper and extern-call
+  conversions through the depth-aware shared list conversion path. The new
+  `emit_scalar_enum_list_row` normalizes one 16-byte row in both directions
+  (set-ne tag, zero payload for `None` via `cmovne`, `Bool` payload mask for
+  the active variant). `nested_scalar_list_ty` now also terminates in scalar
+  `Option`/`Result` leaves, which enables internal `List[List[Option[Int]]]`
+  and `Option[List[Option[Int]]]` values/clone/drop through the existing
+  recursive nested-list machinery. No LLVM path fallback was added.
+- **Tests and measured evidence (2026-12-28):**
+  - `crates/compiler/src/resolve.rs` adds
+    `resolves_c_abi_scalar_enum_lists` covering extern/export signatures for
+    `List[Option[Int]]`, `List[Option[Bool]]`,
+    `List[Result[Int, Bool]]`, `List[Result[Bool, Int]]`,
+    `List[List[Option[Int]]]`, and `Option[List[Option[Int]]]`; existing
+    rejection tests keep affine element lists and nested unsupported shapes
+    rejected.
+  - `crates/compiler/src/llvm_ir.rs` adds
+    `emits_c_abi_lists_with_scalar_option_and_result_element_rows` asserting
+    `%T.COption`/`%T.CResult` definitions, `%T.O_*`/`%T.R_*` registration, and
+    the per-element `%T.COption`/`%T.CResult` and internal array allocations.
+  - `crates/compiler/src/x86_64.rs` adds
+    `lowers_c_scalar_enum_lists_for_exports_and_externs_deterministically`
+    covering deterministic lowering, wrappers/extern calls, row normalization
+    instructions/labels, and ownership allocations/frees.
+  - `crates/cli/tests/backend.rs` adds two differential tests:
+    `owned_library_exports_scalar_enum_lists` (owned vs LLVM static libraries
+    linked into one Rust host exercising `List[Option[Int]]`,
+    `List[Option[Bool]]`, `List[Result[Int, Bool]]`,
+    `List[List[Option[Int]]]`, and `Option[List[Option[Int]]]` through
+    literals, loops, clone, index writes, returns, and option-list payloads)
+    and `owned_extern_c_scalar_enum_lists_match_llvm` (inline Rust cdylib
+    bridge called from octo on both backends), both with byte-identical
+    exit/stdout/stderr.
+  - Measured counts: x86-64 tests 42/42; compiler unit tests 348/348; CLI
+    backend tests 23/23; devtool 10/10; full `tests/run` owned/LLVM parity
+    remains 59/59.
+- **Non-goals kept:** no affine element C-ABI lists, no aggregate C ABI
+  exports/externs, no owned `extern "Rust"` expansion, no wasm under owned,
+  no LLVM default change, and no optimizer/default-flip activation.
+- **Canonical docs:** `docs/forward-design.md` §11 S3/S4 status,
+  `docs/research-notes.md` backlog summary, `docs/plan.md` item 7,
+  `docs/handover.md` current-state/next-slice/pitfalls/counts, and
+  `README.md` decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 42/42; `cargo test -p octo-compiler --lib` passed 348/348;
+  `cargo test -p octo-cli --test backend` passed 23/23; `cargo test -p
+  octo-dev --test devtool` passed 10/10; the full workspace suite passed;
+  `cargo fmt --all -- --check`, `git diff --check`, `octo-dev audit`,
+  `octo-dev counts --check`, and `octo-dev refresh --check` are clean. The
+  Clang 19/20/23 matrix was rerun because D321 changes emitted LLVM IR:
+  `./scripts/ci.sh clang-19 clang-20 clang-23` passed the full workspace suite
+  on all three legs (matrix documentation updated). Owned/LLVM fixture parity
+  remains 59/59.
+
+## D322 — Affine match scrutinees and borrow-view loop drops (LLVM and owned) — 2026-12-28 — accepted
+
+- **Trigger:** An affine enum `.clone()` matched inside a loop
+  (`List[Option[Str]]` index clone, local `Option[Str]`, or `Option[(Str,
+  Int)]`) crashed on both backends with `free(): double free detected in
+  tcache 2`, while the interpreter (`octo trace`) succeeded. A second probe
+  showed the same double free for any affine read view in a loop
+  (`len(s.name)`, `len(p.0)`, `len(xs[i])` on `Str` fields/elements).
+- **Root causes:**
+  1. `lower_match` assigns the scrutinee into a hidden temporary
+     (`register=false`) and lowers each arm binding by copying/moving every
+     variant field into binding locals that own and drop their payloads. The
+     hidden scrutinee's drop flag was left `true`, so when a loop reused that
+     hidden temporary the next `Stmt::Assign` dropped the already-freed
+     payload. (The interpreter reads the scrutinee without dropping it.)
+  2. Non-owning affine `Field`/`Index` reads lower to unregistered hidden
+     view temporaries (`RValue::Field`/`RValue::Index`). Both backends'
+     non-Copy `Stmt::Assign` treated every assignment as ownership: it
+     dropped the old destination value when its drop flag was set and marked
+     the destination owning. In a loop, the previous iteration left the view
+     temp's flag `true`, so the next field/index view assignment dropped a
+     borrowed value still owned by its struct/tuple/list, double free.
+- **Semantics:** Matching an affine enum transfers every variant field
+  (including wildcard bindings, which are owning hidden locals) into the arm
+  bindings; after the match reads the scrutinee, the scrutinee no longer owns
+  those fields and must not drop them again on reuse. Non-owning affine
+  field/index reads never acquire ownership, so assigning a new view over a
+  reused temporary neither drops the old view nor marks the temporary owning.
+- **LLVM (`crates/compiler/src/llvm_ir.rs`):** `emit_match` stores `false`
+  to `%d<scrutinee>` after loading the scrutinee value and before tag
+  dispatch. `emit_assign` detects `RValue::Field { .. } | RValue::Index { .. }`
+  as a borrow view: it skips `emit_drop_slot` on the destination and stores
+  `false` to the destination `%d` flag instead of `true`.
+- **Owned x86-64 (`crates/compiler/src/x86_64.rs`):** `Stmt::Match` clears
+  an affine scrutinee's enum flag slot to `0` before arm dispatch; affine
+  enum-typed arm bindings in `emit_enum_arm_bindings` now set their binding
+  enum flag to `1` (matching LLVM's ownership transfer; nested enum fields
+  remain rejected by the owned `local-type` validator today).
+  `Stmt::Assign` computes `borrow_view` for `RValue::Field`/`RValue::Index`:
+  it skips dropping the destination and stores the destination ownership
+  flag `0` (Str/struct/tuple/list slot-3 drop flag or affine enum flag)
+  instead of `1`, leaving the temp unowned and undropped.
+- **Tests and measured evidence (2026-12-28):**
+  - `crates/compiler/src/llvm_ir.rs` adds
+    `emits_match_scrutinee_and_borrow_view_drop_flags_without_ownership`
+    asserting the match scrutinee `%d` clear before the tag extract and that
+    the field-read view temp stores `false` and is never drop-checked.
+  - `crates/compiler/src/x86_64.rs` adds
+    `lowers_match_scrutinee_and_borrow_view_drop_flags_without_ownership`
+    asserting deterministic lowering, the scrutinee enum-flag clear before
+    match dispatch with no later drop/set, and the view temp store's zero
+    ownership flag with no drop/set.
+  - `tests/run/affine_match_loop_views/` adds an end-to-end fixture covering
+    loops matching cloned and moved `Option[Str]`, `List[Option[Str]]` loop
+    lookup with `return`/`continue`, `List[Str]` index reads, struct/tuple
+    `Str` field reads, and an affine tuple-pattern enum arm, with recorded
+    `expected.stdout` (21 lines) and `expected.exit` (0).
+  - `crates/cli/tests/backend.rs` includes the fixture in the owned-vs-LLVM
+    parity run; measured run cases 60 and owned/LLVM fixture parity 60/60.
+  - `crates/devtool/tests/devtool.rs` updates the derived counts assertion
+    (`compiler unit tests: 350`, `run cases: 60`).
+  - Manual differential probes verified both backends exit 0 with matching
+    output for `Option[Str]`, `List[Option[Str]]`, `Option[(Str, Int)]`,
+    `List[Str]` index views, struct/tuple field views, nested views,
+    tuple-pattern enum arms, match flow control (`return`/`continue`/`break`),
+    and nested `Option[Option[Str]]` on LLVM (owned still explicitly rejects
+    nested enum local types).
+- **Non-goals kept:** no language syntax, HIR/MIR structure, interpreter,
+  proof-lite, ABI, cache, or backend-default changes; owned-unsupported
+  shapes remain explicit rejection diagnostics with no LLVM fallback.
+- **Canonical docs:** `docs/design.md` match/drop/IR shape wording,
+  `docs/handover.md` current state/pitfalls/next slice/parity/counts,
+  `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, and `README.md` decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 43/43; `cargo test -p octo-compiler --lib` passed 350/350;
+  `cargo test -p octo-cli --test backend` passed 23/23; `cargo test -p
+  octo-dev --test devtool` passed 10/10; the full Clang 19/20/23 workspace
+  matrix `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+  (recorded in `docs/ci-matrix.md`), and owned/LLVM fixture parity is 60/60.
+
+## D323 — C-ABI lists of affine enum elements `List[Option[Str]]`/`List[Result[Str, Str]]` (LLVM and owned) — 2026-12-28 — accepted
+
+- **Trigger:** D320/D322 made `List[Option[Str]]` and
+  `List[Result[Str, Str]]` first-class internal affine enum lists on both
+  backends, but `abi.rs`/`machine_ir.rs` still classified only scalar-payload
+  `Option`/`Result` list elements. `extern "C"`/`export "C"` signatures over
+  `List[Option[Str]]` and `List[Result[Str, Str]]` were rejected as
+  `unsupported C ABI type`.
+- **Semantics:** A C-ABI list may now have an immediate element type
+  `Option[Str]` or `Result[Str, Str]` in addition to the D036/D095/D097/D321
+  element set (`Int`, `Bool`, `Str`, scalar-payload `Option`/`Result`, and
+  recursively nested scalar-only lists). C-ABI rows use the existing 24-byte
+  layouts `%T.COptionStr { i64, %T.CStr }` and
+  `%T.CResultStr { i64, %T.CStr }` where qword 0 is the tag (`0` `Some`/`Ok`,
+  non-zero normalized to `1` `None`/`Err`), qword 1 is the string pointer,
+  and qword 2 is the length. Active strings transfer ownership into the
+  receiving side; `None` rows zero the payload and drop no string; non-owned
+  literals are cloned with `octo_str_clone`. Nested affine leaf lists
+  (`List[List[Option[Str]]]`, `List[List[Result[Str, Str]]]`, and
+  `Option[List[Option[Str]]]`) remain rejected because owned internal nested
+  lists only support scalar enum leaves; `List[Option[Str]]` and
+  `List[Result[Str, Str]]` themselves are supported.
+- **Classification (`crates/compiler/src/abi.rs`, `machine_ir.rs`):**
+  `is_c_abi_list_element_type`/`is_c_abi_list_elem` accept affine
+  `Option[Str]`/`Result[Str, Str]` at the immediate element position while a
+  separate nested-list predicate preserves scalar-only recursion, so
+  `List[Option[int|bool|Str]]`, scalar results, and nested scalar list chains
+  stay accepted and nested affine leaves stay rejected. `ListOption` payloads
+  use the nested scalar predicate, preserving `Option[List[Option[Int]]]`
+  while rejecting `Option[List[Option[Str]]]`.
+- **LLVM (`crates/compiler/src/llvm_ir.rs`):** `has_coption_str`/
+  `has_cresult_str` now detect affine enum elements recursively through lists
+  via new `c_abi_uses_str_option`/`c_abi_uses_str_result` predicates, emitting
+  `%T.COptionStr`/`%T.CResultStr` and the internal `%T.O_Str`/
+  `%T.R_Str_Str` types. `emit_cabi_list_from_octo` and
+  `emit_octo_list_from_cabi` select the 24-byte C row type for affine enum
+  elements and dispatch rows through the existing
+  `emit_cabi_option_from_octo`/`emit_octo_option_from_cabi` and result
+  helpers, allocating internal row storage by `llvm_ty` size.
+- **Owned x86-64 (`crates/compiler/src/x86_64.rs`):** C-ABI classification
+  mirrors LLVM (`c_abi_affine_enum_list_ty`, nested-list scalar predicate
+  shared with parsing of `c_abi_list_ty` and `c_abi_list_option_ty`). The
+  list conversion paths route affine enum lists through existing Depth scratch
+  (allocating `len * 32` internal bytes or `len * 24` C bytes) and new row
+  helpers: `emit_c_affine_enum_list_row` converts 24-byte C rows into
+  32-byte owned enum rows (`%T.O_Str`/`%T.R_Str_Str` layout: tag, ptr, len,
+  owned), zeroing `Option` `None` payloads and always transferring an owned
+  active result string; `emit_internal_affine_enum_list_row` converts back to
+  C rows, transferring owned string buffers or cloning borrowed literals into
+  caller-owned buffers while saving the destination row pointer and length
+  across `octo_str_clone`. All four extern/export argument/return conversion
+  sites share the same depth-aware branch; replaced C/internal arrays are
+  freed with `octo_free` and list drop flags clear after moving to the callee.
+- **Tests and measured evidence (2026-12-28):**
+  - `abi.rs` classification tests cover accepted affine enum lists and
+    rejected nested affine leaves; `resolve.rs` adds
+    `resolves_c_abi_affine_enum_lists` and updates rejected shapes for
+    `List[List[Option[Str]]]`, `List[List[Result[Str, Str]]]`, and
+    `Option[List[Option[Str]]]`.
+  - `llvm_ir.rs` adds `emits_c_abi_lists_with_affine_enum_element_rows`
+    asserting `%T.COptionStr`/`%T.CResultStr`, internal enum types, named-type
+    allocations, and extern declarations/calls.
+  - `x86_64.rs` adds `lowers_c_abi_affine_enum_lists_deterministically`
+    asserting deterministic lowering, 24/32-byte strides/allocation sizes,
+    clone/free calls, and affine conversion labels.
+  - `crates/cli/tests/backend.rs` adds
+    `owned_library_exports_affine_enum_lists` and
+    `owned_extern_c_affine_enum_lists_match_llvm`, exercising both directions
+    with 24-byte Rust `CEnumStr { tag, CStr }` rows, host/bridge ownership
+    transfer, borrowed literals, empty strings, non-zero None/Err tag
+    normalization, clones, drops, and owned-vs-LLVM output equality.
+  - `crates/devtool/tests/devtool.rs` updates the derived compiler unit-test
+    count (`compiler unit tests: 353`, `run cases: 60`).
+- **Non-goals kept:** no language/HIR/MIR/interpreter/proof-lite/cache/default
+  changes; no C-ABI lists of affine user enums, structs/vectors/tuples, nested
+  affine enum list leaves, or `Option[List[Option[Str]]]`; owned-unsupported
+  shapes remain explicit diagnostics with no LLVM fallback; native Rust ABI
+  remains `Int`/`Bool`/borrowed `Str`.
+- **Canonical docs:** `docs/design.md` C-ABI list/option/result semantics,
+  `docs/handover.md` current state/pitfalls/next slice/parity/counts,
+  `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 44/44; `cargo test -p octo-compiler --lib` passed 353/353;
+  `cargo test -p octo-cli --test backend` passed 25/25; `cargo test -p
+  octo-dev --test devtool` passed 10/10; `cargo test -p octo-cli --test m0
+  run_suite` passed; the full Clang 19/20/23 workspace matrix
+  `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+  (recorded in `docs/ci-matrix.md`); owned/LLVM fixture parity survey
+  measured 60/60 with no failures; `octo-dev audit`, `octo-dev counts
+  --check`, `octo-dev refresh --check`, `cargo fmt --all -- --check`, and
+  `git diff --check` are clean.
+
+## D324 — C-ABI `Option[List[...]]` over affine enum list elements (LLVM and owned) — 2026-12-28 — accepted
+
+- **Trigger:** D323 added C-ABI lists over immediate affine
+  `Option[Str]`/`Result[Str, Str]` elements but still rejected
+  `Option[List[Option[Str]]]` and `Option[List[Result[Str, Str]]]` because
+  the D323 `ListOption` guard used the nested scalar-only list predicate,
+  even though both backends already support these internal option payloads
+  (the LLVM and owned list clone/drop paths handle affine enum elements, and
+  the option-list C-ABI conversion calls the D323 list conversion recursively).
+- **Semantics:** `Option[List[T]]` now composes with D323 list elements:
+  `T` may be any C-ABI list element type accepted by `List[T]`, including
+  immediate `Option[Str]`/`Result[Str, Str]`, scalar-payload `Option`/`Result`,
+  and recursively nested scalar-only lists. The option remains a 24-byte
+  `%T.COptionList { i64, %T.CList }` aggregate (native SysV `sret`/`byval`,
+  wasm32 flattened `(tag, ptr, len)`); `Some` converts the inner list through
+  the existing list conversion (including 24-byte `%T.COptionStr`/
+  `%T.CResultStr` element rows and ownership transfer/cloning), while `None`
+  normalizes to `{null, 0}`. Nested affine leaf lists such as
+  `List[List[Option[Str]]]` and `Option[List[List[Option[Str]]]]` remain
+  rejected because owned internal nested lists still only support scalar enum
+  leaves.
+- **Classification (`crates/compiler/src/abi.rs`, `machine_ir.rs`,
+  `x86_64.rs`):** the `Option[List[elem]]` guard now uses the general
+  C-ABI list-element predicate (`is_c_abi_list_element_type` /
+  `is_c_abi_list_elem` / `c_abi_list_elem_ty`), which already accepts
+  immediate affine enum elements while rejecting nested affine leaf lists
+  through the nested scalar-only helper.
+- **Tests and measured evidence (2026-12-28):**
+  - `abi.rs` classification tests accept `Option[List[Option[Str]]]` and
+    `Option[List[Result[Str, Str]]]` while rejecting
+    `Option[List[List[Option[Str]]]]`; `resolve.rs` adds both accepted
+    option-list shapes to `resolves_c_abi_affine_enum_lists` and updates the
+    rejection set.
+  - `llvm_ir.rs` adds `emits_c_abi_option_lists_of_affine_enum_elements`
+    asserting `%T.COptionList`, `%T.COptionStr`, `%T.CResultStr`, internal
+    enum types, element-array allocations, and extern symbols.
+  - `x86_64.rs` adds
+    `lowers_c_abi_option_lists_of_affine_enum_elements_deterministically`
+    asserting deterministic lowering, option-list conversion labels, 24/32
+    byte affine row strides, clone calls, and extern calls.
+  - `crates/cli/tests/backend.rs` adds
+    `owned_library_exports_option_lists_of_affine_enums` and
+    `owned_extern_c_option_lists_of_affine_enums_match_llvm`, covering
+    `Some`/`None`, active/empty strings, tag normalization, ownership transfer
+    through `COptionList` and 24-byte element rows, and owned-vs-LLVM output
+    equality.
+  - `crates/devtool/tests/devtool.rs` updates the derived compiler unit-test
+    count (`compiler unit tests: 355`, `run cases: 60`).
+- **Non-goals kept:** no changes to language/HIR/MIR/interpreter/proof-lite/
+  cache/default; no nested affine leaf lists (`List[List[Option[Str]]]`,
+  `Option[List[List[Option[Str]]]]`), affine user-enum lists, aggregate C
+  ABI, or wasm under owned; unsupported shapes remain explicit diagnostics
+  with no LLVM fallback.
+- **Canonical docs:** `docs/design.md` option/list C-ABI semantics,
+  `docs/handover.md` current state/pitfalls/next slice/parity/counts,
+  `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 45/45; `cargo test -p octo-compiler --lib` passed 355/355;
+  `cargo test -p octo-cli --test backend` passed 27/27; `cargo test -p
+  octo-dev --test devtool` passed 10/10; `cargo test -p octo-cli --test m0
+  run_suite` passed; the full Clang 19/20/23 workspace matrix
+  `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+  (recorded in `docs/ci-matrix.md`); owned/LLVM fixture parity survey
+  measured 60/60 with no failures; `octo-dev audit`, `octo-dev counts
+  --check`, `octo-dev refresh --check`, `cargo fmt --all -- --check`, and
+  `git diff --check` are clean.
+
+## D325 — C-ABI nested lists with affine enum leaves (LLVM and owned) — 2026-12-28 — accepted
+
+- **Trigger:** D323/D324 added C-ABI lists and `Option[List[...]]` over
+  immediate affine `Option[Str]`/`Result[Str, Str]` elements, but nested
+  element chains such as `List[List[Option[Str]]]` and
+  `Option[List[List[Option[Str]]]]` remained rejected because the nested
+  list-element predicates only accepted scalar enum leaves in their final
+  position. Both backends already use recursive list conversion/clone/drop
+  paths whose leaf handling supports affine enum rows, so only the ABI
+  classification predicates needed widening.
+- **Semantics:** a C-ABI nested list element chain may terminate in an
+  immediate affine `Option[Str]` or `Result[Str, Str]` leaf at any depth:
+  `List[List[Option[Str]]]`, `List[List[Result[Str, Str]]]`,
+  `Option[List[List[Option[Str]]]]`, and
+  `Option[List[List[Result[Str, Str]]]]` are accepted in `"C"` mode on both
+  LLVM and owned x86-64. Affine enum leaves use the D323 24-byte
+  `%T.COptionStr`/`%T.CResultStr` C rows against 32-byte owned internal enum
+  rows, with the existing ownership transfer/cloning rules recursively at
+  every list level. `Option[List[...]]` as a list element
+  (`List[Option[List[Int]]]`) and nested options (`Option[List[Int]]` leaves,
+  `List[Option[List[Int]]]`, `Option[List[List[Option[List[Int]]]]]`) remain
+  rejected as before.
+- **Classification (`crates/compiler/src/abi.rs`, `machine_ir.rs`,
+  `x86_64.rs`):** `is_c_abi_nested_list_element_type`,
+  `is_c_abi_nested_list_elem`, `nested_scalar_list_ty`, and
+  `c_abi_nested_list_elem_ty` now accept `Option[Str]` and
+  `Result[Str, Str]` leaves in addition to scalar enum leaves; the general
+  list-element predicates inherit this at every nested depth. No new
+  lowering code is needed: the existing recursive LLVM and owned list
+  conversion, clone, and drop paths already handle affine enum leaf rows.
+- **Tests and measured evidence (2026-12-28):**
+  - `abi.rs` classification tests accept the nested affine enum list shapes
+    and keep rejecting nested option-list shapes; `resolve.rs` extends
+    `resolves_c_abi_affine_enum_lists` with the nested affine types and
+    updates rejected shapes to `List[List[Option[List[Int]]]]` and
+    `Option[List[List[Option[List[Int]]]]]`.
+  - `llvm_ir.rs` adds `emits_c_abi_nested_lists_with_affine_enum_elements`
+    asserting nested `%T.CList` conversions, `%T.COptionStr`/`%T.CResultStr`
+    rows, internal enum types, and extern symbols.
+  - `x86_64.rs` adds
+    `lowers_c_abi_nested_lists_with_affine_enum_elements_deterministically`
+    asserting deterministic lowering, recursive conversion labels, 24/32
+    byte affine row strides, clone calls, and extern calls.
+  - `crates/cli/tests/backend.rs` adds
+    `owned_library_exports_nested_lists_of_affine_enums` and
+    `owned_extern_c_nested_lists_of_affine_enums_match_llvm`, covering
+    `List[List[Option[Str]]]`, `List[List[Result[Str, Str]]]`, and
+    `Option[List[List[Option[Str]]]]` in both directions with ownership
+    transfer, borrowed literals, empty strings, tag normalization, clones,
+    drops, and owned-vs-LLVM output equality.
+  - `crates/devtool/tests/devtool.rs` updates the derived compiler unit-test
+    count (`compiler unit tests: 357`, `run cases: 60`).
+- **Non-goals kept:** no changes to language/HIR/MIR/interpreter/proof-lite/
+  cache/default; no `Option[List[...]]` list elements, nested options,
+  affine user-enum lists, aggregate C ABI, or wasm under owned; unsupported
+  shapes remain explicit diagnostics with no LLVM fallback.
+- **Canonical docs:** `docs/design.md` nested affine enum list C-ABI
+  semantics, `docs/handover.md` current state/pitfalls/next slice/parity/
+  counts, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 46/46; `cargo test -p octo-compiler --lib` passed 357/357;
+  `cargo test -p octo-cli --test backend` passed 29/29; `cargo test -p
+  octo-dev --test devtool` passed 10/10; `cargo test -p octo-cli --test m0
+  run_suite` passed; the full Clang 19/20/23 workspace matrix
+  `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+  (recorded in `docs/ci-matrix.md`); owned/LLVM fixture parity survey
+  measured 60/60 with no failures; `octo-dev audit`, `octo-dev counts
+  --check`, `octo-dev refresh --check`, `cargo fmt --all -- --check`, and
+  `git diff --check` are clean.
+
+## D326 — C-ABI `Option[List[...]]` list elements (LLVM and owned) — 2026-12-28 — accepted
+
+- **Trigger:** D324/D325 mapped direct `Option[List[...]]` signatures and
+  nested affine enum list leaves, but an `Option[List[...]]` value used as a
+  list element (`List[Option[List[Int]]]`) remained rejected because the
+  list-element predicates only accepted immediate scalar/affine options and
+  scalar or nested-list shapes. LLVM already had recursive
+  Option[List] conversion helpers, so the emitter needed row selection and
+  named-type detection; owned needed a 24-byte row converter for its inline
+  enum-row storage.
+- **Semantics:** a C-ABI list element may be `Option[List[T]]` where `T` is
+  itself a valid C-ABI list element type: `List[Option[List[Int]]]`,
+  `List[Option[List[Str]]]`, `List[Option[List[Option[Str]]]]`, nested
+  chains such as `List[List[Option[List[Int]]]]`, and direct
+  `Option[List[Option[List[Int]]]]` signatures are accepted in `"C"` mode on
+  both LLVM and owned x86-64. On C, an `Option[List[T]]` list element is a
+  24-byte `%T.COptionList { tag, ptr, len }` row with tag normalized to `0`
+  (`Some`) or `1` (`None`), `None` payloads zeroed, and `Some` payloads
+  converted recursively at the next list depth; on owned, the internal
+  `Option[List[T]]` row is also `{ tag, ptr, len }`, so both directions
+  recursively convert the nested list while preserving ownership transfer,
+  cloning, and drops. Nested options (`Option[Option[...]]`) and
+  `Option[List[...]]` as an immediate non-list element remain rejected.
+- **Implementation:** `abi.rs` (`is_c_abi_list_element_type`,
+  `is_c_abi_nested_list_element_type`), `machine_ir.rs`
+  (`is_c_abi_list_elem`, `is_c_abi_nested_list_elem`), and `x86_64.rs`
+  (`c_abi_list_elem_ty`, `c_abi_nested_list_elem_ty`,
+  `nested_scalar_list_ty`) accept `Option[List[T]]` recursively. LLVM
+  `llvm_ir.rs` selects `%T.COptionList` for `Option[List[...]]` list rows and
+  makes `%T.COptionList` named-type detection recurse through nested
+  signature/list/option shapes (`c_abi_uses_list_option`). Owned `x86_64.rs`
+  adds `c_abi_option_list_elems_ty`, 24-byte row sizing, and recursive
+  `emit_c_option_list_row` / `emit_internal_option_list_row` row converters
+  wired through all export/extern argument/return list conversion paths.
+- **Tests and measured evidence (2026-12-28):**
+  - `abi.rs` classification tests accept `List[Option[List[Int]]]`,
+    `List[Option[List[Option[Str]]]]`,
+    `List[List[Option[List[Int]]]]`, and
+    `Option[List[Option[List[Str]]]]`, and reject nested-option shapes such
+    as `List[Option[Option[Int]]]`.
+  - `resolve.rs` adds `resolves_c_abi_option_list_elements` and updates the
+    rejected extern shapes to nested options.
+  - `llvm_ir.rs` adds `emits_c_abi_lists_of_option_lists` asserting
+    `%T.COptionList`, `%T.O_L_Int`/`%T.O_L_Str` internal types, nested list
+    types, element allocations, and extern declarations/calls.
+  - `x86_64.rs` adds
+    `lowers_c_abi_option_list_elements_deterministically` asserting
+    deterministic lowering, 24-byte row strides, option-list row labels,
+    allocation/free calls, and extern calls.
+  - `crates/cli/tests/backend.rs` adds
+    `owned_library_exports_option_list_elements` and
+    `owned_extern_c_option_list_elements_match_llvm`, covering integer and
+    string nested payloads, tag normalization, empty rows/strings, ownership
+    transfer and cleanup, and owned-vs-LLVM output equality.
+  - `tests/wasm/library.octo`, `host.mjs`, and `expected.stdout` extend the
+    freestanding wasm32 C-export fixture to `List[Option[Str]]`,
+    `List[List[Option[Str]]]`, `Option[List[List[Option[Str]]]]`, and
+    `List[Option[List[Int]]]` echo/len/make checks in Node with zero imports
+    and runtime leak checking.
+  - `crates/cli/tests/wasm.rs` updates the wasm `@llvm.used` export array
+    assertion to 41 entries, and `crates/devtool/tests/devtool.rs` updates the
+    derived compiler unit-test count (`compiler unit tests: 360`,
+    `run cases: 60`) and wasm C export count (`wasm C exports: 41`).
+- **Non-goals kept:** no changes to language/HIR/MIR/interpreter/proof-lite/
+  cache/default; no nested options, affine user-enum lists, aggregate C ABI,
+  or wasm under owned; unsupported shapes remain explicit diagnostics with no
+  LLVM fallback.
+- **Canonical docs:** `docs/design.md` `Option[List[...]]` list-element
+  C-ABI semantics, `docs/handover.md` current state/pitfalls/next slice/
+  parity/counts, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 47/47; `cargo test -p octo-compiler --lib` passed 360/360;
+  `cargo test -p octo-cli --test backend` passed 31/31; `cargo test -p
+  octo-dev --test devtool` passed 10/10; `cargo test -p octo-cli --test m0
+  run_suite` passed; `cargo test -p octo-cli --test wasm
+  wasm_library_builds_and_runs_in_node` passed; the full Clang 19/20/23
+  workspace matrix `./scripts/ci.sh clang-19 clang-20 clang-23` passed all
+  three legs (recorded in `docs/ci-matrix.md`); owned/LLVM fixture parity
+  survey measured 60/60 with no failures; `octo-dev audit`, `octo-dev counts
+  --check`, `octo-dev refresh --check`, `cargo fmt --all -- --check`, and
+  `git diff --check` are clean.
+
+## D327 — Direct C-ABI nested scalar options (LLVM, owned x86-64, wasm32) — 2026-12-28 — accepted
+
+- **Trigger:** D100/D321 mapped direct scalar `Option[Int]`/`Option[Bool]`
+  and scalar-payload options as list rows, while nested scalar options such
+  as `Option[Option[Int]]` remained rejected because the C-ABI classifiers
+  only recognized single-level scalar option shapes. Direct nested scalar
+  options need a fixed aggregate layout so Rust/C bridges, the owned x86-64
+  backend, and wasm32 iterate the same normalization rules.
+- **Semantics:** direct `Option[Option[Int]]` and `Option[Option[Bool]]`
+  are accepted as C-ABI parameters and returns in `"C"` mode on LLVM, owned
+  x86-64, and freestanding wasm32. The value maps to a 24-byte
+  `%T.COptionOption = type { i64, %T.COption }` aggregate holding the outer
+  tag, inner tag, and payload in three qwords. Tag `0` is `Some` and tag `1`
+  is `None` at both levels; incoming non-zero tags normalize to `None`
+  (`1`). An outer `None` zeroes the inner `%T.COption` (both tag and
+  payload), an inner `None` zeroes the payload, and `Bool` payloads
+  normalize to `0`/`1`. Nested scalar options are copy values: both
+  directions convert by extracting/inserting tags and payloads with no
+  allocation or ownership transfer. Native SysV passes and returns the
+  24-byte aggregate through hidden `sret`/`byval` memory pointers (counted
+  against the five-GP argument limit with `sret`); wasm32 uses a 24-byte
+  sret out buffer plus three flattened `i64` arguments/return values (outer
+  tag, inner tag, payload). Nested options as list elements, depth-3
+  nesting (`Option[Option[Option[T]]]`), and affine inner options such as
+  `Option[Option[Str]]` or `Option[Option[Result[...]]]` remain rejected
+  with the existing `export-signature`/`extern-signature` diagnostics.
+- **Implementation:** `abi.rs` adds `CAbiClass::NestedScalarOption` and
+  `is_c_abi_nested_scalar_option_type`, classifies direct nested scalar
+  options, includes them in `is_c_abi_large_option_type`/`is_c_abi_option_type`,
+  and keeps list-element predicates rejecting nested options;
+  `machine_ir.rs` adds `AbiClass::NestedScalarOption` (`nested-scalar-option`,
+  `AbiOwnership::Copy`); `resolve.rs` adds nested scalar option ABI hints and
+  `resolves_c_abi_nested_scalar_options` while rejecting list-element,
+  depth-3, and affine nested option shapes; `llvm_ir.rs` emits
+  `%T.COptionOption` only when used (`c_abi_uses_nested_scalar_option`) and
+  adds recursive `emit_cabi_nested_scalar_option_from_octo`/
+  `emit_octo_nested_scalar_option_from_cabi` conversion helpers; `x86_64.rs`
+  adds `c_abi_nested_scalar_option_ty`, includes the 24-byte aggregate in the
+  owned large-value paths, and normalizes it in owned export/extern argument
+  and return conversions while accepting local arguments through the
+  large-aggregate branch exemption.
+- **Tests and measured evidence (2026-12-28):**
+  - `abi.rs` and `machine_ir.rs` classification tests accept direct
+    `Option[Option[Int]]`/`Option[Option[Bool]]`, and reject nested option
+    list elements, depth-3 nesting, and affine inner options.
+  - `llvm_ir.rs` adds `emits_c_abi_nested_scalar_options` asserting
+    `%T.COptionOption`, both internal nested option types, `sret`/`byval`,
+    extern declaration/call, and absence of `%T.COptionOption` from
+    scalar-only IR.
+  - `x86_64.rs` adds `lowers_c_abi_nested_scalar_options_deterministically`
+    covering owned export wrappers and extern calls with deterministic
+    lowering.
+  - `crates/cli/tests/backend.rs` adds
+    `owned_library_exports_nested_scalar_options` (Rust C-ABI host exercising
+    `Some(Some(...))`, `Some(None)`, outer `None`, tag normalization, and
+    `Bool` normalization) and `owned_extern_c_nested_scalar_options_match_llvm`
+    (Rust cdylib bridge with owned-vs-LLVM output equality).
+  - `tests/wasm/library.octo`, `tests/wasm/host.mjs`, `tests/wasm/expected.stdout`,
+    and `tests/wasm/expected.ll` extend the freestanding wasm32 C-export
+    fixture with `wasm_opt2_echo`, `wasm_opt2_flag`, and `wasm_opt2_make`
+    (24-byte rows, outer/inner normalization, and `Bool` payload masking) in
+    Node with zero imports and runtime leak checking.
+  - `crates/cli/tests/wasm.rs` updates the wasm `@llvm.used` export count to
+    44, and `crates/devtool/tests/devtool.rs` updates the derived compiler
+    unit-test count and wasm C export count.
+- **Non-goals kept:** no changes to language/HIR/MIR/interpreter/proof-lite/
+  cache/default; no nested options as list elements, deeper nesting, affine
+  nested options, affine user-enum lists, aggregate C ABI, or wasm under
+  owned; unsupported shapes remain explicit diagnostics with no LLVM
+  fallback.
+- **Canonical docs:** `docs/design.md` direct nested scalar option C-ABI
+  semantics, `docs/handover.md` current state/pitfalls/next slice/parity/
+  counts, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  x86_64` passed 48/48; `cargo test -p octo-compiler --lib` passed 363/363;
+  `cargo test -p octo-cli --test backend` passed 33/33; `cargo test -p
+  octo-dev --test devtool` passed 10/10; `cargo test -p octo-cli --test
+  wasm` passed 4/4; `cargo test -p octo-cli --test m0 run_suite` passed;
+  the full Clang 19/20/23 workspace matrix `./scripts/ci.sh clang-19
+  clang-20 clang-23` passed all three legs (recorded in
+  `docs/ci-matrix.md`); owned/LLVM fixture parity survey measured 60/60 with
+  no failures; `octo-dev audit`, `octo-dev counts --check`, `octo-dev
+  refresh --check`, `cargo fmt --all -- --check`, and `git diff --check` are
+  clean.
+
+## D328 — C-ABI lists of direct nested scalar options (LLVM, owned x86-64, wasm32) — 2026-12-28 — accepted
+
+- **Trigger:** D327 added direct `Option[Option[Int]]`/`Option[Option[Bool]]`
+  C-ABI signatures with 24-byte `%T.COptionOption` values and normalization,
+  but the list-element classifiers still rejected nested options, so
+  `List[Option[Option[Int]]]` and `List[Option[Option[Bool]]]` could not cross
+  the ABI even though the same 24-byte row layout matched the owned internal
+  layout and LLVM could convert nested options element by element.
+- **Semantics:** direct nested scalar options
+  `Option[Option[Int]]`/`Option[Option[Bool]]` are accepted as C-ABI list
+  elements in `"C"` mode on LLVM, owned x86-64, and freestanding wasm32:
+  `List[Option[Option[Int]]]`, `List[Option[Option[Bool]]]`, and recursively
+  nested combinations such as `List[List[Option[Option[Int]]]]` and
+  `Option[List[Option[Option[Int]]]]`. C rows are 24-byte
+  `%T.COptionOption = { i64, %T.COption }` values (outer tag, inner tag,
+  payload); owned internal rows are the same three-qword layout and LLVM
+  internal rows are the corresponding `%T.O_O_*` aggregates. Conversion
+  normalizes both tags (`0`=`Some`, `1`=`None`), zeroes the inner tag/payload
+  on outer `None`, zeroes the payload on inner `None`, and masks `Bool`
+  payloads to `0`/`1`. Rows are copy values with no allocation or ownership
+  transfer beyond the owning list buffer; list buffers keep the existing
+  transfer rules (octo->host moves, bridge->octo transfers, etc.). Nested
+  options beyond direct scalar options (depth-3 nesting, affine inner options
+  such as `Option[Option[Str]]`, and nested options of deeper/affine shapes)
+  remain rejected.
+- **Implementation:** `abi.rs` and `machine_ir.rs` extend the recursive list
+  element classifiers for direct nested scalar options while retaining the
+  direct-signature `NestedScalarOption` class; `llvm_ir.rs` selects
+  `%T.COptionOption` for nested scalar option list rows in both list
+  conversion directions, reusing the D327 per-element converters and named
+  type detection; `x86_64.rs` accepts nested scalar option list elements,
+  adds `c_abi_nested_scalar_option_list_ty`, routes the new lists through
+  24-byte allocation strides in both directions, and adds
+  `emit_nested_scalar_option_list_row` to normalize tags/payloads in place;
+  `resolve.rs` adds positive nested scalar option list extern/export cases
+  and keeps deeper/affine nested option lists rejected.
+- **Tests and measured evidence (2026-12-28):**
+  - `abi.rs` and `machine_ir.rs` tests accept direct nested scalar option
+    list elements (including nested list and option-list compositions) and
+    reject affine and depth-3 nested option list shapes.
+  - `llvm_ir.rs` adds `emits_c_abi_lists_of_nested_scalar_options` asserting
+    `%T.COptionOption`, `%T.O_O_Int`/`%T.O_O_Bool`, row stores/loads, and
+    extern list calls; `x86_64.rs` adds
+    `lowers_c_abi_nested_scalar_option_lists_deterministically` covering
+    export wrappers and extern calls with 24-byte strides and deterministic
+    normalization labels.
+  - `crates/cli/tests/backend.rs` adds
+    `owned_library_exports_nested_scalar_option_lists` (Rust C-ABI host
+    exercising `Int`/`Bool` rows, outer/inner `None` normalization, payload
+    masking, and `make` returns) and
+    `owned_extern_c_nested_scalar_option_lists_match_llvm` (Rust cdylib
+    bridge returning non-canonical rows with owned-vs-LLVM output equality).
+  - `tests/wasm/library.octo`, `host.mjs`, `expected.stdout`, and
+    `expected.ll` extend the freestanding wasm32 fixture with
+    `wasm_opt2_rows_echo`, `wasm_opt2_flags_echo`, and
+    `wasm_opt2_rows_make` verifying 24-byte rows through Node with zero
+    imports and leak checking.
+  - `crates/cli/tests/wasm.rs` updates the `@llvm.used` export array to 47
+    entries, and `crates/devtool/tests/devtool.rs` updates the derived
+    compiler unit-test count and wasm C export count.
+- **Non-goals kept:** no changes to language/HIR/MIR/interpreter/proof-lite/
+  cache/default; no deeper or affine nested options, nested options beyond
+  direct scalar options, affine user-enum lists, aggregate C ABI, or wasm
+  under owned; unsupported shapes remain explicit diagnostics with no LLVM
+  fallback.
+- **Canonical docs:** `docs/design.md` nested scalar option list-row C-ABI
+  semantics, `docs/handover.md` current state/pitfalls/next slice/parity/
+  counts, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+- **Verification (measured 2026-12-28):** `cargo test -p octo-compiler
+  --lib` passed 365/365; `cargo test -p octo-compiler x86_64` passed 49/49;
+  `cargo test -p octo-cli --test backend` passed 35/35; `cargo test -p
+  octo-cli --test wasm` passed 4/4; `cargo test -p octo-dev --test devtool`
+  passed 10/10; `cargo test -p octo-cli --test m0 run_suite` passed; the full
+  Clang 19/20/23 workspace matrix `./scripts/ci.sh clang-19 clang-20 clang-23`
+  passed all three legs (recorded in `docs/ci-matrix.md`); owned/LLVM fixture
+  parity survey measured 60/60 with no failures; `octo-dev audit`,
+  `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all --
+  --check`, and `git diff --check` are clean.
+
+## D329 — owned x86-64 C-ABI Bool payload non-zero-to-true normalization parity — 2026-12-28 — accepted
+
+- **Problem:** LLVM C-ABI converters normalize `Bool` payloads of scalar
+  `Option`/`Result` values, nested scalar options, and their list rows with
+  non-zero-to-true semantics (`icmp ne 0`), so any non-zero payload (including
+  even values such as `2` or `4`) becomes `true`/`1`. Several owned x86-64
+  C-to-octo conversion paths (scalar `Option`/`Result` list rows, nested scalar
+  option list rows, and nested scalar option extern-return/export-argument
+  conversions) instead masked the low bit (`and ..., 1`), turning even
+  non-zero payloads into `false`/`0` and diverging from LLVM for non-canonical
+  C inputs.
+- **Semantics:** owned x86-64 C-ABI `Bool` payload normalization for scalar
+  and nested scalar `Option`/`Result` values and their list rows is
+  non-zero-to-true in both directions, matching LLVM (`icmp ne 0`): owned emits
+  `test`/`setne`/`movzx` to produce canonical `0`/`1` qwords. Direct scalar
+  `Bool` ABI conversions and `List[Bool]` element byte/qword conversions keep
+  low-bit `i1`/byte semantics (`and ..., 1`), matching LLVM's `zeroext i1` and
+  `i1` byte storage. Internally canonical octo `Bool` values and the
+  octo-to-C emission paths keep their existing `and ..., 1` normalization; no
+  language, HIR, MIR, interpreter, proof-lite, cache, or ABI type
+  classification changes are introduced.
+- **Implementation:** `crates/compiler/src/x86_64.rs` updates
+  `emit_scalar_enum_list_row` (option/result `Bool` payload normalization for
+  options and both result active-variant branches),
+  `emit_nested_scalar_option_list_row` (inner `Bool` payload),
+  nested scalar option extern-return handling, and nested scalar option
+  export-argument handling to emit `test`/`setne`/`movzx` instead of
+  `and ..., 1`.
+- **Tests and measured evidence (2026-12-28):**
+  - `crates/compiler/src/x86_64.rs` updates deterministic lowering assertions
+    to expect `setne r10b`, `setne r11b`, and `setne cl` in the affected
+    scalar/nested option list-row and nested-option paths.
+  - `crates/cli/tests/backend.rs` extends the existing owned/LLVM differential
+    tests with even non-canonical `Bool` payloads (`2`, `4`): scalar
+    `Option`/`Result` list rows (`owned_library_exports_scalar_enum_lists`),
+    extern scalar enum list rows via `rs_bools_raw`
+    (`owned_extern_c_scalar_enum_lists_match_llvm`), nested scalar options
+    (`owned_library_exports_nested_scalar_options`), extern nested scalar
+    options via `rs_opt2_raw`
+    (`owned_extern_c_nested_scalar_options_match_llvm`), nested scalar option
+    list rows (`owned_library_exports_nested_scalar_option_lists`), and
+    extern nested scalar option list rows via `rs_opt2_flags_raw`
+    (`owned_extern_c_nested_scalar_option_lists_match_llvm`), asserting
+    owned-vs-LLVM output equality and the expected canonical `true` results.
+  - Targeted runs passed: `cargo test -p octo-compiler x86_64` (49/49) and
+    the six affected `cargo test -p octo-cli --test backend` differential
+    tests (2 + 2 + 2 passed).
+- **Non-goals kept:** no changes to language/HIR/MIR/interpreter/proof-lite/
+  cache/default; no new ABI shapes, deeper or affine nested options, affine
+  user-enum leaves, aggregate C ABI, or wasm under owned; unsupported shapes
+  remain explicit diagnostics with no LLVM fallback.
+- **Canonical docs:** `docs/design.md` C-ABI option/result normalization
+  semantics, `docs/handover.md` current state/pitfalls/next slice/parity,
+  `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+- **Verification (measured 2026-12-28):** targeted runs passed
+  `cargo test -p octo-compiler --lib` (365/365), `cargo test -p octo-compiler
+  x86_64` (49/49), `cargo test -p octo-cli --test backend` (35/35),
+  `cargo test -p octo-cli --test wasm` (4/4),
+  `cargo test -p octo-cli --test m0 run_suite`, and
+  `cargo test -p octo-dev --test devtool` (10/10); owned/LLVM fixture parity
+  measured 60/60; the full Clang 19/20/23 workspace matrix
+  `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+  (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+  `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all --
+  --check`, and `git diff --check` are clean.
+
+## D330 — owned internal nested affine enum payload fields — 2026-12-28 — accepted
+
+- **Problem:** the owned x86-64 backend rejected internal affine enum fields
+  nested inside another enum/`Option`/`Result` (`Option[Option[Str]]`,
+  `Option[Box]`, `Result[Option[Str], Option[Str]]`, lists of those) with
+  `local-type`/`rvalue-enum`/`match`/`drop-type`, while LLVM ran the same
+  programs. `enum_field_shape` rejected any nested enum with `info.affine`,
+  and enum clone/drop helpers only handled nested `Str`, list, and tuple
+  leaves.
+- **Semantics:** owned x86-64 accepts recursively nested affine enum-shaped
+  enum payload fields (nested `Option`/`Result` snapshots and user enums)
+  with recursive qword layout, move-based `EnumLit` field initialization that
+  clears the source enum flag, match bindings that copy qwords and set the
+  binding enum flag, deep clone of nested affine enum fields through the
+  existing variant-dispatch clone helper, and recursive drop through the
+  existing variant-dispatch drop helper. Lists of these enums inherit the
+  existing affine enum list element clone/drop paths. Function returns wider
+  than four qwords (for example `Option[Option[Str]]` has five) remain
+  explicit owned `return-type` rejections; C-ABI classifiers, LLVM, wasm, and
+  the language front end are unchanged.
+- **Implementation:** `crates/compiler/src/x86_64.rs` allows affine nested
+  enum info in `enum_field_shape`, treats `enum_is_affine` as affine in
+  `EnumLit` field validation, adds a dedicated per-depth `enum_temp_base` /
+  `enum_temp_slot` area sized from a new recursive `type_temp_depth` so
+  nested-enum clone/drop slots do not collide with list or conversion slots,
+  extends `emit_enum_clone_fields` (with a depth parameter) for nested affine
+  enum fields, and extends `emit_clone_enum_fields_at`,
+  `emit_drop_enum_fields`, and `emit_drop_enum_fields_at` with recursive
+  nested-enum clone/drop branches. Scratch block field pointers use
+  `scratch_lea(dest) + 8*offset` (fields live at increasing addresses).
+- **Tests and measured evidence (2026-12-28):**
+  - `crates/compiler/src/x86_64.rs` adds
+    `lowers_nested_affine_enum_fields_deterministically`, asserting
+    deterministic assembly and the nested `clone_enum_at`/`drop_enum_at`
+    labels and `octo_str_clone`/`octo_free` calls.
+  - `tests/run/nested_affine_enum_fields/` adds a run fixture covering
+    `Option[Option[Str]]` moves/clones/loops, lists of nested affine options,
+    `Option[Box]`, `Result[Option[Str], Option[Str]]`, list clones, and match
+    bindings with expected stdout/exit.
+  - Targeted runs passed: `cargo test -p octo-compiler --lib` (366/366),
+    `cargo test -p octo-compiler x86_64` (50/50),
+    `cargo test -p octo-cli --test backend` (35/35),
+    `cargo test -p octo-cli --test wasm` (4/4),
+    `cargo test -p octo-cli --test m0 run_suite`,
+    `cargo test -p octo-dev --test devtool` (10/10), and owned/LLVM parity
+    survey measured 61/61 with the new fixture and no failures.
+  - The full Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+    `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+    -- --check`, and `git diff --check` are clean.
+- **Non-goals kept:** no changes to language/HIR/MIR/interpreter/proof-lite/
+  cache/default; no new C-ABI shapes, owned function-return widening beyond
+  four qwords, aggregate C ABI, or wasm under owned; unsupported shapes remain
+  explicit diagnostics with no LLVM fallback.
+- **Canonical docs:** `docs/handover.md` current state/pitfalls/next
+  slice/parity, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+
+## D331 — owned hidden-sret returns for wide internal enums — 2026-12-28 — accepted
+
+- **Problem:** D330 enabled owned internal nested affine enum payload fields,
+  but returning an enum/`Option`/`Result` wider than four qwords from a
+  function (for example `Option[Option[Str]]` or `Option[Box]`, five qwords)
+  still failed with owned `return-type`/`call-return-type` because the owned
+  enum return path only handled the four GP registers `rax`/`rdx`/`rcx`/`r8`.
+- **Semantics:** owned x86-64 returns internal enum-shaped values wider than
+  four qwords through the same hidden `sret` convention as wide structs,
+  tuples, lists, and vectors: the caller passes a result pointer in `rdi`
+  (`scratch_lea(0)` for internal calls), the callee writes all qwords through
+  the saved `sret` pointer, and the hidden pointer shifts GP parameter
+  registers so functions/calls with a wide enum return accept at most five GP
+  parameters (`parameter-count` otherwise). Enum returns of four qwords or
+  fewer keep the `rax`/`rdx`/`rcx`/`r8` register path unchanged. C-ABI and
+  native Rust ABI wrappers are unaffected because wide internal enums are not
+  C/Rust ABI-mapped types.
+- **Implementation:** `crates/compiler/src/x86_64.rs` adds
+  `enum_uses_sret` (`enum_info_ty(..).qwords > 4`), lets `struct_return_ok`
+  accept any `enum_info_ty` value, counts wide enum returns in the
+  function/call five-parameter `sret` limit, reserves the `sret` frame slot in
+  `emit_function`, passes the hidden pointer in `emit_call`, writes wide enum
+  returns through the saved pointer in `Stmt::Return`, and copies from the
+  scratch result block when a wide enum call targets a local (`enum_dest`).
+- **Tests and measured evidence (2026-12-28):**
+  - `crates/compiler/src/x86_64.rs` adds
+    `lowers_wide_enum_sret_returns_deterministically`, covering a five-param
+    `Option[Option[Str]]` return function (deterministic assembly and qword-4
+    sret store `mov qword ptr [r9 + 32], r10`) and a six-param rejection
+    (`parameter-count`).
+  - `tests/run/nested_affine_enum_fields/` extends its run fixture with
+    `make`, `make5`, `mkbox`, direct call/show flows, and loop-return flows;
+    owned and LLVM outputs match.
+  - Targeted runs passed: `cargo test -p octo-compiler --lib` (367/367),
+    `cargo test -p octo-compiler x86_64` (51/51),
+    `cargo test -p octo-cli --test backend` (35/35),
+    `cargo test -p octo-cli --test wasm` (4/4),
+    `cargo test -p octo-cli --test m0 run_suite`,
+    `cargo test -p octo-dev --test devtool` (10/10), and owned/LLVM parity
+    survey measured 61/61 with the extended fixture cases and no failures.
+  - The full Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+    `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+    -- --check`, and `git diff --check` are clean.
+- **Non-goals kept:** no changes to language/HIR/MIR/interpreter/proof-lite/
+  cache/default; no C/Rust ABI widening, no aggregate C ABI, no wasm under
+  owned; unsupported shapes remain explicit diagnostics with no LLVM
+  fallback.
+- **Canonical docs:** `docs/handover.md` current state/pitfalls/next
+  slice/parity, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+
+## D332 — owned struct fields holding enum-shaped values — 2026-12-28 — accepted
+
+- **Problem:** the owned x86-64 backend rejected struct fields whose type is
+  an enum-shaped value (`Option`, `Result`, or a user enum), including scalar
+  fields and affine fields such as `Option[Str]`, `Result[Str, Str]`,
+  `Option[Option[Str]]`, and `List[Option[Str]]` (`struct-definition`,
+  `local-type`, `rvalue-field`, `assign-place`, or `rvalue-clone`), while
+  LLVM ran the same programs. `payload_qwords` had no enum branch, struct
+  affine detection ignored affine enum fields, struct clone/drop handled only
+  `Str`/list/struct/vector fields, and enum field places were rejected on
+  clone and field assignment.
+- **Semantics:** owned x86-64 accepts struct fields of every enum-shaped type
+  whose `enum_info_ty` is valid (scalar and affine `Option`/`Result` and user
+  enums, including D330 nested affine enum payloads and D323 list fields),
+  laying fields out as inline enum qwords (tag included) within the existing
+  `SCRATCH_STRIDE` limit. A struct is affine when any field is affine,
+  including an affine enum field, so struct values follow move, clone, and
+  drop ownership. Struct literals accept affine enum fields as owned locals
+  and copy enum fields as values. Struct clone deep-clones affine enum fields
+  via the existing variant-dispatch helper and copies scalar enum qwords.
+  Struct drop dispatches on affine enum field tags to free their owned
+  payloads, both for locals and in-place field/place replacement. Affine enum
+  field `.clone()` dispatches from the `Place::Field` base; field assignment
+  drops the replaced affine enum value before storing the new qwords. Field
+  reads, field chains, `ref`/`mut ref` parameters, and struct returns (via
+  existing register/sret conventions) carry enum fields unchanged. Lists of
+  affine structs remain rejected because `list_ty_value_ok` still requires a
+  non-affine struct element; C/Rust ABI classifiers, LLVM, wasm, and the
+  language front end are unchanged.
+- **Implementation:** `crates/compiler/src/x86_64.rs` adds an enum branch to
+  `payload_qwords`, includes `enum_is_affine` in `struct_layout` and struct
+  literal validation/emission, accepts enum-shaped fields in
+  `struct_clone_supported`, adds enum branches to `emit_owned_value_to_block`,
+  `emit_struct_clone_from_place`, `emit_drop_struct_fields_at`,
+  `emit_drop_struct_fields_in_place`, and the `AssignPlace` field path, allows
+  `Place::Field` in enum clone validation and both enum rvalue emitters, adds
+  `RValue::Field` handling to enum rvalue emitters, and supports enum types in
+  field `AssignPlace` validation.
+- **Tests and measured evidence (2026-12-28):**
+  - `crates/compiler/src/x86_64.rs` adds
+    `lowers_struct_affine_enum_fields_deterministically`, covering scalar and
+    affine enum fields, struct clone/drop, `ref`/`mut ref` parameters,
+    field assignment, nested affine enum fields, deterministic assembly, and
+    rejection of lists of affine structs (`rvalue-list`/`local-type`).
+  - `tests/run/struct_enum_fields/` adds a run fixture covering mixed scalar
+    enum fields, affine `Option[Str]`/`Result[Str, Str]`/user-enum/nested
+    option fields, a `List[Option[Str]]` struct field, field reassignment,
+    struct cloning, nested struct cloning, `ref`/`mut ref` parameters, and
+    struct returns with expected stdout/exit.
+  - Targeted runs passed: `cargo test -p octo-compiler --lib` (368/368),
+    `cargo test -p octo-compiler x86_64` (52/52),
+    `cargo test -p octo-cli --test backend` (35/35),
+    `cargo test -p octo-cli --test wasm` (4/4),
+    `cargo test -p octo-cli --test m0 run_suite`,
+    `cargo test -p octo-dev --test devtool` (10/10), and owned/LLVM parity
+    survey measured 62/62 with the new fixture and no failures.
+  - The full Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+    `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+    -- --check`, and `git diff --check` are clean.
+- **Non-goals kept:** no changes to language/HIR/MIR/interpreter/proof-lite/
+  cache/default; no lists of affine structs, no aggregate C ABI, no struct
+  fields of vectors/tuples beyond prior behavior, no C-ABI widening, and no
+  wasm under owned; unsupported shapes remain explicit diagnostics with no
+  LLVM fallback.
+- **Canonical docs:** `docs/handover.md` current state/pitfalls/next
+  slice/parity, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+
+## D333 — owned struct fields holding tuple values — 2026-12-28 — accepted
+
+- **Problem:** the owned x86-64 backend rejected struct fields whose type is a
+  structural tuple (`(Int, Str)`, nested `(Bool, (Int, Str))`, or copy tuples
+  such as `(Int, Int)`) with `struct-definition`, `local-type`,
+  `rvalue-field`, `rvalue-clone`, `assign-place`, and `drop-type`, while LLVM
+  ran the same programs. `payload_qwords` and `struct_clone_supported` had no
+  tuple branch, struct clone/drop handled no tuple fields, and struct field
+  assignment had no tuple case.
+- **Semantics:** owned x86-64 accepts struct fields of any `tuple_qwords`
+  layout tuple (at least two elements, inline element qwords within
+  `SCRATCH_STRIDE`, nested tuples, `Str`, non-affine struct/enum elements from
+  the existing tuple element set). Struct affine detection already treats
+  affine tuples (`tuple_is_affine`) as affine, so structs holding affine tuple
+  fields follow move, clone, and drop ownership. Struct clone deep-clones
+  affine tuple fields through the existing `emit_tuple_clone_from_place`
+  helper and copies scalar tuple qwords. Struct drop recursively frees affine
+  tuple fields through `emit_drop_tuple_at` for locals and in-place place
+  replacement. Tuple field assignment stores the tuple through the existing
+  tuple block path, drops the previous affine tuple before storing (including
+  nested tuple-field places such as `a.nested.1 = (8, "inner" + "!")`), and
+  marks the owning root. Tuple field reads, nested numeric field chains,
+  destructuring, tuple match, `ref`/`mut ref` parameters, struct returns, and
+  lists of non-affine structs with tuple fields work through existing tuple
+  and struct paths. Lists of affine structs remain rejected by
+  `list_ty_value_ok`; aggregate C ABI, LLVM, wasm, and the front end are
+  unchanged.
+- **Implementation:** `crates/compiler/src/x86_64.rs` adds tuple branches to
+  `payload_qwords` and `struct_clone_supported`; adds tuple-field clone/drop
+  branches to `emit_struct_clone_from_place`, `emit_drop_struct_fields_at`,
+  and `emit_drop_struct_fields_in_place`; adds affine-tuple drop and root
+  ownership updates to the tuple-field place assignment paths in `AssignPlace`
+  (`Place::Field` for struct fields and nested tuple fields).
+- **Tests and measured evidence (2026-12-28):**
+  - `crates/compiler/src/x86_64.rs` adds
+    `lowers_struct_tuple_fields_deterministically`, covering copy/affine/nested
+    tuple fields, struct clone/drop, field assignment, nested tuple-field
+    assignment, destructuring, deterministic assembly, and rejection of lists
+    of affine structs with tuple fields.
+  - `tests/run/struct_tuple_fields/` adds a run fixture covering copy tuples,
+    affine `(Int, Str)` and nested `(Bool, (Int, Str))` fields, struct
+    clone/field replacement, `ref`/`mut ref` parameters, tuple destructuring
+    and match of cloned tuple fields, nested tuple-field assignment, and lists
+    of copy structs with tuple fields with expected stdout/exit.
+  - Targeted runs passed: `cargo test -p octo-compiler --lib` (369/369),
+    `cargo test -p octo-compiler x86_64` (53/53),
+    `cargo test -p octo-cli --test backend` (35/35),
+    `cargo test -p octo-cli --test wasm` (4/4),
+    `cargo test -p octo-cli --test m0 run_suite`,
+    `cargo test -p octo-dev --test devtool` (10/10), and owned/LLVM parity
+    survey measured 63/63 with the new fixture and no failures.
+  - The full Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+    `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+    -- --check`, and `git diff --check` are clean.
+- **Non-goals kept:** no changes to language/HIR/MIR/interpreter/proof-lite/
+  cache/default; no lists of affine structs, no tuple fields beyond
+  `tuple_qwords` shapes, no aggregate C ABI, no C-ABI widening, and no wasm
+  under owned; unsupported shapes remain explicit diagnostics with no LLVM
+  fallback.
+- **Canonical docs:** `docs/handover.md` current state/pitfalls/next
+  slice/parity, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+
+## D334 — owned tuple elements holding lists, enum-shaped values, and vectors — 2026-12-28 — accepted
+
+- **Problem:** the owned x86-64 backend accepted tuple elements only for
+  `Int`/`Bool`/`None`/`Str`, nested tuples, non-affine structs, and non-affine
+  user enums; tuples holding lists (`(List[Int], Str)`), `Option`/`Result`
+  values including affine payloads (`(Option[Str], Result[Str, Str])`),
+  vectors, and nested combinations failed with `local-type`, `rvalue-tuple`,
+  `rvalue-clone`, `drop-type`, or destructure/missing-element paths, while
+  LLVM ran them. Tuple-field assignment through nested tuple places also
+  skipped list/enum/vector elements because the tuple-place branch handled only
+  `Str`, scalars, and tuples.
+- **Semantics:** owned x86-64 tuple layout (`tuple_elem_qwords`) accepts
+  list-valued elements (when the list type is owned-supported, two qwords),
+  every valid enum-shaped element (`Option`/`Result`/user enums including
+  affine payloads with their enum qwords), vectors (`vector_parts` lanes
+  within `SCRATCH_STRIDE`), nested tuples, and existing scalar/`Str`/
+  non-affine struct/enum elements within `SCRATCH_STRIDE`. Affine tuples
+  (`tuple_is_affine`) include affine enum elements, so tuples holding lists,
+  `Str`, affine enums, or affine nested tuples follow move/clone/drop
+  ownership. Tuple literals validate affine enum elements as owned and other
+  elements as copy values; non-affine structs/enums/vectors copy qwords.
+  Tuple clone deep-clones list elements through `emit_clone_list_storage`,
+  affine enum elements through `emit_clone_enum_at`, and nested tuples
+  recursively, copying other qwords. Tuple drop recursively frees list
+  elements, affine enum elements (via `emit_drop_enum_at`), and nested tuples
+  in local, place, and pointer forms, including tuples inside enum payloads
+  and struct fields. Tuple destructuring binds list, enum, vector, struct, and
+  nested tuple elements (dropping previous locals and marking ownership) and
+  drops wildcard affine leaves. Nested tuple-field assignment through tuple
+  bases now handles list, enum, and vector elements, drops replaced affine
+  values, and marks the owning root; struct tuple-field assignment from D333
+  continues to cover `Str`/tuple elements. Affine struct tuple elements remain
+  explicit rejections (non-affine struct elements stay supported); lists of
+  tuples, aggregate C ABI, LLVM, wasm, and the front end are unchanged.
+- **Implementation:** `crates/compiler/src/x86_64.rs` extends
+  `tuple_elem_qwords` and `tuple_is_affine`, includes `enum_is_affine` in
+  tuple literal validation/emission, adds list/enum branches to
+  `emit_tuple_clone_from_place`, adds list/affine-enum branches and depth
+  threading to `emit_clone_tuple_at`, `emit_enum_clone_tuple_fields`,
+  `emit_drop_enum_tuple_fields`, and `emit_drop_tuple_at`, adds list/enum
+  branches to `emit_drop_tuple_payload`, uses a dedicated per-statement slot
+  when a struct tuple-field drop passes a base pointer to `emit_drop_tuple_at`
+  (avoiding nested enum temp-slot collision), extends `emit_destructure` for
+  list/enum/vector/struct locals and wildcard affine drops, and extends the
+  nested tuple-place `AssignPlace` path for list, enum, and vector values.
+- **Tests and measured evidence (2026-12-28):**
+  - `crates/compiler/src/x86_64.rs` adds
+    `lowers_tuple_container_elements_deterministically`, covering tuple
+    list/affine-enum/vector elements, nested tuples, struct/enum tuple fields,
+    field assignment, destructuring, deterministic assembly, and rejection of
+    affine struct tuple elements.
+  - `tests/run/tuple_container_elements/` adds a run fixture covering enum
+    payload tuples with lists/options/results, tuple function parameters and
+    returns, tuple destructuring and wildcard drops, struct tuple fields with
+    nested tuple/list/enum/vector elements, nested tuple-field assignment,
+    cloned enums, and lists of enums with tuple-list payloads with expected
+    stdout/exit.
+  - Targeted runs passed: `cargo test -p octo-compiler --lib` (370/370),
+    `cargo test -p octo-compiler x86_64` (54/54),
+    `cargo test -p octo-cli --test backend` (35/35),
+    `cargo test -p octo-cli --test wasm` (4/4),
+    `cargo test -p octo-cli --test m0 run_suite`,
+    `cargo test -p octo-dev --test devtool` (10/10), and owned/LLVM parity
+    survey measured 64/64 with the new fixture and no failures.
+  - The full Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+    `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+    -- --check`, and `git diff --check` are clean.
+- **Non-goals kept:** no changes to language/HIR/MIR/interpreter/proof-lite/
+  cache/default; no affine struct tuple elements, no lists of tuples, no
+  aggregate C ABI, no C-ABI widening, and no wasm under owned; unsupported
+  shapes remain explicit diagnostics with no LLVM fallback.
+- **Canonical docs:** `docs/handover.md` current state/pitfalls/next
+  slice/parity, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+
+## D335 — owned tuple elements holding affine struct values — 2026-12-28 — accepted
+
+- **Problem:** the owned x86-64 backend accepted tuple elements for scalars,
+  `Str`, nested tuples, containers, and non-affine structs, but a tuple
+  element holding an affine struct (`Str`/list/enum/tuple fields, such as
+  `(Inner, Int)` where `Inner` owns a `Str` and `List[Int]`) failed with
+  `local-type`, `rvalue-tuple`, `rvalue-clone`, `rvalue-field`, `drop-type`,
+  `destructure`, or `return-type`, while LLVM ran it. The non-affine filter
+  in `tuple_elem_qwords` was the root rejection.
+- **Semantics:** owned x86-64 tuple layout accepts any struct with a valid
+  `struct_layout` including affine structs, so tuple types may hold affine
+  structs directly, nested in tuples, inside enum tuple payloads, and in
+  struct tuple fields. `tuple_is_affine` already includes `struct_is_affine`
+  through `ty_is_affine`, so tuples containing affine structs follow
+  move/clone/drop ownership: literals validate the struct element as owned,
+  clone deep-clones `Str`/list/affine-enum/affine-struct/affine-tuple struct
+  fields, drop frees those fields recursively, destructuring binds affine
+  struct locals (dropping any previous value and marking ownership) and drops
+  wildcard affine struct leaves, tuple-field assignment through tuple bases
+  drops the previous affine struct before storing and marks the owning root,
+  and tuple parameters/returns copy the inline qwords with the tuple affine
+  flag. Lists of affine structs remain explicit rejections.
+- **Implementation:** `crates/compiler/src/x86_64.rs` removes the non-affine
+  filter from `tuple_elem_qwords`, adds `emit_clone_struct_fields_at` and
+  `emit_drop_struct_at` address-based struct helpers, wires affine struct
+  branches into `emit_clone_tuple_at`, `emit_clone_enum_tuple_fields`,
+  `emit_tuple_clone_from_place`, `emit_drop_struct_at`/`emit_drop_tuple_at`,
+  `emit_drop_tuple_payload`, `emit_drop_enum_tuple_fields`, `emit_destructure`
+  local/wildcard paths, and the tuple-base `AssignPlace` struct branch, and
+  raises composite `type_list_depth`/`type_temp_depth` accounting so struct,
+  enum, and tuple nesting reserves enough list/enum temp-slot depth groups.
+- **Tests and measured evidence (2026-12-28):**
+  - `crates/compiler/src/x86_64.rs` adds
+    `lowers_struct_tuple_elements_deterministically`, covering affine struct
+    tuple elements, nested tuples, enum tuple payloads, field assignment,
+    cloning, destructuring, deterministic assembly, and rejection of lists of
+    affine structs.
+  - `tests/run/struct_tuple_elements/` adds a run fixture covering affine
+    structs in tuple literals/parameters/returns, nested tuple fields, enum
+    tuple payloads with affine struct fields, field assignment, wildcard
+    destructuring, and cloned values with expected stdout/exit.
+  - Targeted runs passed: `cargo test -p octo-compiler --lib` (371/371),
+    `cargo test -p octo-compiler x86_64` (55/55),
+    `cargo test -p octo-cli --test backend` (35/35),
+    `cargo test -p octo-cli --test wasm` (4/4),
+    `cargo test -p octo-cli --test m0 run_suite`,
+    `cargo test -p octo-dev --test devtool` (10/10), and owned/LLVM parity
+    survey measured 65/65 with the new fixture and no failures.
+  - The full Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+    `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+    -- --check`, and `git diff --check` are clean.
+- **Non-goals kept:** no changes to language/HIR/MIR/interpreter/proof-lite/
+  cache/default; no lists of affine structs, no lists of tuples, no affine
+  struct swap, no aggregate C ABI, no C-ABI widening, and no wasm under
+  owned; unsupported shapes remain explicit diagnostics with no LLVM fallback.
+- **Canonical docs:** `docs/handover.md` current state/pitfalls/next
+  slice/parity, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+
+## D336 — owned lists of affine struct elements — 2026-12-28 — accepted
+
+- **Problem:** the owned x86-64 backend accepted `List[Struct]` only for Copy
+  structs (`list_ty_value_ok` rejected affine layouts), so lists of structs
+  owning `Str`/list/enum/tuple fields failed with `rvalue-list`, `local-type`,
+  `rvalue-clone`, or index-assignment paths while LLVM ran them.
+- **Semantics:** owned x86-64 lists accept affine struct elements when
+  `struct_clone_supported` holds. List literals validate affine struct elements
+  as owned local moves (copy structs keep the Copy path), list clone deep-clones
+  each affine struct element through the D335 address-based struct helpers, list
+  drop recursively drops each affine struct element before freeing the buffer,
+  list index assignment drops the replaced affine struct value before storing,
+  and `.clone()` of an affine struct list element works through the struct
+  clone path (including `Place::Index`). Lists of affine structs compose with
+  struct fields, tuples, enum list fields, `Option[List[Struct]]`, function
+  parameters/returns, and `ref` reads. Nested lists whose leaf is a struct stay
+  rejected by `list_ty_value_ok`.
+- **Implementation:** `crates/compiler/src/x86_64.rs` extends
+  `list_ty_value_ok`, allows `RValue::Clone` struct places at `Place::Index`,
+  adds the owned affine-struct branch to `RValue::ListLit` validation and
+  emission, adds an `emit_clone_struct_at` qword-copy-plus-deep-clone helper,
+  adds affine-struct loop branches to `emit_clone_list_storage` and
+  `emit_drop_list_storage`, and drops replaced affine struct values in the
+  `Place::Index` struct `AssignPlace` path.
+- **Tests and measured evidence (2026-12-28):**
+  - `crates/compiler/src/x86_64.rs` adds
+    `lowers_affine_struct_lists_deterministically`, covering list literals,
+    clone, drop, index assignment, nested field assignment, struct fields,
+    enum list fields, `Option[List[Item]]`, deterministic assembly, and
+    rejection of nested lists over affine struct leaves; stale list rejection
+    probes in D332/D333/D335 tests now use nested struct lists.
+  - `tests/run/affine_struct_lists/` adds a run fixture covering affine
+    struct lists, clone/drop, index and nested field assignment, function
+    parameters/returns, `ref` parameters, struct/tuple/enum/option
+    compositions, and empty lists with expected stdout/exit.
+  - Targeted runs passed: `cargo test -p octo-compiler --lib` (372/372),
+    `cargo test -p octo-compiler x86_64` (56/56),
+    `cargo test -p octo-cli --test backend` (35/35),
+    `cargo test -p octo-cli --test wasm` (4/4),
+    `cargo test -p octo-cli --test m0 run_suite`,
+    `cargo test -p octo-dev --test devtool` (10/10), and owned/LLVM parity
+    survey measured 66/66 with the new fixture and no failures.
+  - The full Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+    `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+    -- --check`, and `git diff --check` are clean.
+- **Non-goals kept:** no changes to language/HIR/MIR/interpreter/proof-lite/
+  cache/default; no nested lists of affine structs, no direct struct enum
+  fields, no aggregate C ABI, no C-ABI widening, and no wasm under owned;
+  unsupported shapes remain explicit diagnostics with no LLVM fallback.
+- **Canonical docs:** `docs/handover.md` current state/pitfalls/next
+  slice/parity, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+
+## D337 — owned enum payload fields holding struct values — 2026-12-28 — accepted
+
+- **Problem:** the owned x86-64 backend rejected enum variant fields whose type
+  was a user struct (`enum Shape: Circle(Pt)`, `Box(Inner)`, and therefore
+  `Option[Struct]`/`Result[Struct, Struct]` payloads) with
+  `enum-definition` because `enum_field_shape` had no struct branch, while
+  LLVM ran them.
+- **Semantics:** owned x86-64 enum fields accept struct layouts (Copy or
+  affine) within `SCRATCH_STRIDE`; a variant field gets the struct's inline
+  qwords and marks the enum affine when the struct layout is affine. Enum
+  literals move affine struct fields and clear the source drop flag (copy
+  struct fields copy qwords), enum match bindings copy struct qwords into the
+  binding local and set its ownership flag for affine structs, enum clone
+  deep-clones affine struct fields through the D335 address-based struct
+  helpers (including pointer-based `emit_clone_enum_at` paths), and enum drop
+  recursively drops affine struct fields. Wide enum returns with struct
+  payloads continue through the existing hidden-sret path (D331); lists of
+  enums/options/results with struct payloads compose through the existing
+  affine enum list helpers.
+- **Implementation:** `crates/compiler/src/x86_64.rs` adds the `Ty::Struct`
+  branch to `enum_field_shape` and wires struct fields into
+  `emit_enum_arm_bindings`, `emit_enum_rvalue_to_local`,
+  `emit_enum_rvalue_to_block`, `emit_enum_clone_fields`,
+  `emit_clone_enum_fields_at`, `emit_drop_enum_fields`, and
+  `emit_drop_enum_fields_at`.
+- **Tests and measured evidence (2026-12-28):**
+  - `crates/compiler/src/x86_64.rs` adds
+    `lowers_enum_struct_fields_deterministically`, covering copy/affine struct
+    payloads, multiple/widened struct payloads, `Option[Inner]` nesting,
+    `Option[Big]`/`Result[Big, Big]`, enum lists, `Option[Pt]` lists, clones,
+    drops, and deterministic assembly.
+  - `tests/run/enum_struct_fields/` adds a run fixture covering enum variants
+    with struct payloads, match bindings, clones, wide struct payload returns,
+    nested option payloads, lists of options/results/enums, and field access
+    with expected stdout/exit.
+  - Targeted runs passed: `cargo test -p octo-compiler --lib` (373/373),
+    `cargo test -p octo-compiler x86_64` (57/57),
+    `cargo test -p octo-cli --test backend` (35/35),
+    `cargo test -p octo-cli --test wasm` (4/4),
+    `cargo test -p octo-cli --test m0 run_suite`,
+    `cargo test -p octo-dev --test devtool` (10/10), and owned/LLVM parity
+    survey measured 67/67 with the new fixture and no failures.
+  - The full Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+    `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+    -- --check`, and `git diff --check` are clean.
+- **Non-goals kept:** no changes to language/HIR/MIR/interpreter/proof-lite/
+  cache/default; no vector enum fields, no nested lists over affine struct
+  leaves, no aggregate C ABI, no C-ABI widening, and no wasm under owned;
+  unsupported shapes remain explicit diagnostics with no LLVM fallback.
+- **Canonical docs:** `docs/handover.md` current state/pitfalls/next
+  slice/parity, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+
+## D338 — owned nested lists over affine struct leaves — 2026-12-28 — accepted
+
+- **Problem:** the owned x86-64 backend accepted nested lists only when their
+  element chain terminated in scalar/enum leaves (`nested_scalar_list_ty`), so
+  `List[List[Struct]]`, deeper struct-leaf nesting, and nested
+  `Option[Struct]`/`Result[Struct, Struct]` leaves failed with `rvalue-list`
+  or `local-type` while LLVM ran them.
+- **Semantics:** owned x86-64 nested lists accept element chains ending in
+  copy or affine struct leaves when the struct layout exists and
+  `struct_clone_supported` holds for affine structs; nested `Option[Struct]`
+  and `Result[Struct, Struct]` leaves use the D337 enum field path. Each
+  nesting level stores two-qword `{ptr, len}` rows; literals move owned inner
+  lists and clear source flags, clone/drop recurse through
+  `emit_clone_list_storage`/`emit_drop_list_storage` and the D335/D336/D337
+  struct/enum helpers, and index assignment drops the replaced inner list.
+  Nested lists compose with struct fields, `ref`/`mut ref` parameters,
+  function returns, enums, `Option[List[...]]`, tuples, and copy struct leaves.
+  Non-struct nested enum leaves, nested `Option[Option[Str]]` leaves, affine
+  user-enum C-ABI elements, and aggregate C ABI stay rejected.
+- **Implementation:** `crates/compiler/src/x86_64.rs` replaces
+  `nested_scalar_list_ty` with structural `nested_list_shape` (used by
+  `list_elem_ty`) plus program-aware `nested_list_ty_value_ok` and
+  `struct_list_leaf_ok` (used by `list_ty_value_ok`), accepting struct leaves
+  and `Option[Struct]`/`Result[Struct, Struct]` leaves while gating affine
+  struct clone support.
+- **Tests and measured evidence (2026-12-28):**
+  - `crates/compiler/src/x86_64.rs` adds
+    `lowers_nested_struct_lists_deterministically`, covering nested list
+    literals, clones, drops, index assignment, triple nesting, struct/tuple/
+    option/result compositions, deterministic assembly, and rejection of
+    nested `Option[Option[Str]]` leaves; stale D335/D336/D337 rejection
+    probes now use that still-unsupported shape.
+  - `tests/run/nested_struct_lists/` adds a run fixture covering nested affine
+    struct lists, inner-list clone independence, nested element assignment,
+    triple nesting, struct/enum/option/tuple compositions, nested
+    `Option[Struct]`/`Result[Struct, Struct]` leaves, copy struct leaves,
+    `ref` parameters, and empty lists with expected stdout/exit.
+  - Targeted runs passed: `cargo test -p octo-compiler --lib` (374/374),
+    `cargo test -p octo-compiler x86_64` (58/58),
+    `cargo test -p octo-cli --test backend` (35/35),
+    `cargo test -p octo-cli --test wasm` (4/4),
+    `cargo test -p octo-cli --test m0 run_suite`,
+    `cargo test -p octo-dev --test devtool` (10/10), and owned/LLVM parity
+    survey measured 68/68 with the new fixture and no failures.
+  - The full Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+    `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+    -- --check`, and `git diff --check` are clean.
+- **Non-goals kept:** no changes to language/HIR/MIR/interpreter/proof-lite/
+  cache/default; no nested lists over non-struct enum leaves, no C-ABI
+  widening for struct lists, no affine user-enum C-ABI elements, no aggregate
+  C ABI, and no wasm under owned; unsupported shapes remain explicit
+  diagnostics with no LLVM fallback.
+- **Canonical docs:** `docs/handover.md` current state/pitfalls/next
+  slice/parity, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+
+## D339 — owned nested lists over enum-shaped leaves — 2026-12-28 — accepted
+
+- **Problem:** the owned x86-64 backend accepted nested lists only for
+  scalar, struct, and a fixed subset of option/result leaves; nested lists
+  over affine/copy user enums (`List[List[Shape]]`), nested affine options
+  (`List[List[Option[Option[Str]]]]`), and option/result list payloads
+  (`List[List[Option[List[Str]]]]`, `List[List[Result[Option[Str],
+  Option[Str]]]]`) failed with `rvalue-list`/`local-type` while LLVM ran them.
+- **Semantics:** owned x86-64 nested lists accept any valid enum-shaped leaf
+  (`Option`/`Result`/user enum) when `enum_info_ty` succeeds, including nested
+  affine options and list-bearing option/result payloads, reusing the existing
+  nested-list two-qword rows and the D320/D330/D337 enum clone/drop paths.
+  Nested lists still reject tuple/vector leaves (for example
+  `List[List[(Int, Str)]]`), and C-ABI, language, HIR, MIR, interpreter,
+  proof-lite, cache, and defaults are unchanged.
+- **Implementation:** `crates/compiler/src/x86_64.rs` simplifies
+  `nested_list_shape` to accept enum-shaped leaves structurally and routes
+  `nested_list_ty_value_ok` enum-shaped leaves through `enum_info_ty`.
+- **Tests and measured evidence (2026-12-28):**
+  - `crates/compiler/src/x86_64.rs` adds
+    `lowers_nested_enum_list_leaves_deterministically`, covering affine/copy
+    user enum leaves, nested affine options, option list payloads, nested
+    index assignment, clones/drops, deterministic assembly, and rejection of
+    nested tuple leaves; stale D335–D338 rejection probes now use the nested
+    tuple leaf shape.
+  - `tests/run/nested_enum_list_leaves/` adds a run fixture covering nested
+    lists of affine/copy user enums, `Option[Option[Str]]` leaves,
+    `Option[List[Str]]` leaves, `Result[Option[Str], Option[Str]]` leaves,
+    struct leaves, inner-list replacement, and clones with expected
+    stdout/exit.
+  - Targeted runs passed: `cargo test -p octo-compiler --lib` (375/375),
+    `cargo test -p octo-compiler x86_64` (59/59),
+    `cargo test -p octo-cli --test backend` (35/35),
+    `cargo test -p octo-cli --test wasm` (4/4),
+    `cargo test -p octo-cli --test m0 run_suite`,
+    `cargo test -p octo-dev --test devtool` (10/10), and owned/LLVM parity
+    survey measured 69/69 with the new fixture and no failures.
+  - The full Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+    `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+    -- --check`, and `git diff --check` are clean.
+- **Non-goals kept:** no changes to language/HIR/MIR/interpreter/proof-lite/
+  cache/default; no nested lists over tuple/vector leaves, no C-ABI widening
+  for struct or enum list leaves, no affine user-enum C-ABI elements, no
+  aggregate C ABI, and no wasm under owned; unsupported shapes remain explicit
+  diagnostics with no LLVM fallback.
+- **Canonical docs:** `docs/handover.md` current state/pitfalls/next
+  slice/parity, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+
+## D340 — owned enum payload fields holding vector values — 2026-12-28 — accepted
+
+- **Problem:** the owned x86-64 backend rejected enum variant fields whose
+  type was a fixed-width `Vector` (`Vector[Int, 4]`, `Vector[Bool, 2]`, and
+  mixed `Str`/vector variants) with `enum-definition` because
+  `enum_field_shape` had no vector branch, while LLVM ran them.
+- **Semantics:** owned x86-64 enum fields accept fixed-width integer/bool
+  vectors within `SCRATCH_STRIDE`; vector fields occupy inline qwords and are
+  non-affine (vectors are copy values). Enum literals copy vector lanes into
+  inline enum storage, match bindings copy lanes into the binding local's
+  vector buffer, clone copies all lanes, and drop ignores copy vector fields.
+  Vector enum fields compose with affine `Str` sibling fields, lists of enums,
+  struct fields, tuples, `Option[Enum]`, and the existing wide-enum hidden-sret
+  return path.
+- **Implementation:** `crates/compiler/src/x86_64.rs` adds the vector branch
+  to `enum_field_shape` and lane-copy branches to `emit_enum_arm_bindings`,
+  `emit_enum_rvalue_to_local`, `emit_enum_rvalue_to_block`, and
+  `emit_enum_clone_fields`.
+- **Tests and measured evidence (2026-12-28):**
+  - `crates/compiler/src/x86_64.rs` adds
+    `lowers_vector_enum_fields_deterministically`, covering vector-literal
+    enum fields, affine mixed variants, list/struct/tuple compositions,
+    clones/drops, and deterministic assembly.
+  - `tests/run/vector_enum_fields/` adds a run fixture covering vector enum
+    variants, affine `Str`+vector variants, match bindings, clones/drops,
+    lists, struct/tuple/option compositions, loops, and equality with
+    expected stdout/exit.
+  - Targeted runs passed: `cargo test -p octo-compiler --lib` (376/376),
+    `cargo test -p octo-compiler x86_64` (60/60),
+    `cargo test -p octo-cli --test backend` (35/35),
+    `cargo test -p octo-cli --test wasm` (4/4),
+    `cargo test -p octo-cli --test m0 run_suite`,
+    `cargo test -p octo-dev --test devtool` (10/10), and owned/LLVM parity
+    survey measured 70/70 with the new fixture and no failures.
+  - The full Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+    `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+    -- --check`, and `git diff --check` are clean.
+- **Non-goals kept:** no changes to language/HIR/MIR/interpreter/proof-lite/
+  cache/default; no nested tuple/vector list leaves, no C-ABI widening for
+  struct/enum/vector leaves, no aggregate C ABI, and no wasm under owned;
+  unsupported shapes remain explicit diagnostics with no LLVM fallback.
+- **Canonical docs:** `docs/handover.md` current state/pitfalls/next
+  slice/parity, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+
+## D341 — owned lists of structural tuple elements — 2026-12-28 — accepted
+
+- **Problem:** the owned x86-64 backend rejected direct and nested lists of
+  structural tuples (`List[(Int, Str)]`, `List[List[(Int, Str)]]`) with
+  `local-type`/`rvalue-list`, while LLVM ran them, because `list_elem_ty` had
+  no tuple branch and list clone/drop/assignment had no tuple element path.
+- **Semantics:** owned x86-64 lists accept structural tuple elements with
+  `tuple_layout` strides (tuple qwords times eight bytes), including affine
+  tuples with `Str`/list/enum/struct fields and recursively nested tuples.
+  Tuple list literals move affine tuple locals and clear source drop flags
+  (copy tuples copy qwords); clone deep-clones affine tuple elements including
+  nested tuple/list/struct/enum fields; drop recursively drops affine tuple
+  elements before freeing the buffer; index assignment drops the replaced
+  affine tuple element before storing; tuple element reads and `.clone()`
+  work through list indexing; and nested lists ending in tuple leaves compose
+  with struct/enum/field/tuple storage. Nested lists ending in vector leaves
+  remain rejected, as do C-ABI tuple lists and aggregate C ABI.
+- **Implementation:** `crates/compiler/src/x86_64.rs` adds tuple branches to
+  `nested_list_shape`, `nested_list_ty_value_ok`, `list_elem_ty`,
+  `list_ty_value_ok`, and `list_elem_stride_bytes`; adds tuple list-literal
+  validation and emission arms; adds affine tuple branches to
+  `emit_clone_list_storage` and `emit_drop_list_storage`; adds
+  `RValue::Index` tuple loading to `emit_tuple_rvalue_to_block`; and adds the
+  tuple branch to `Place::Index` `AssignPlace` with drop-before-store.
+- **Tests and measured evidence (2026-12-28):**
+  - `crates/compiler/src/x86_64.rs` adds
+    `lowers_tuple_lists_deterministically`, covering tuple lists, affine
+    tuple literals/clones/drops, index and field assignment, nested tuple
+    lists, struct/enum storage, deterministic assembly, and rejection of
+    nested vector-leaf lists; stale D335–D340 rejection probes now use the
+    nested vector-leaf shape.
+  - `tests/run/tuple_lists/` adds a run fixture covering tuple lists,
+    clones/drops, index and nested field assignment, list element `.clone()`,
+    nested tuple lists, nested tuple fields, struct/enum storage, empty lists,
+    and tuple equality with expected stdout/exit.
+  - Targeted runs passed: `cargo test -p octo-compiler --lib` (377/377),
+    `cargo test -p octo-compiler x86_64` (61/61),
+    `cargo test -p octo-cli --test backend` (35/35),
+    `cargo test -p octo-cli --test wasm` (4/4),
+    `cargo test -p octo-cli --test m0 run_suite`,
+    `cargo test -p octo-dev --test devtool` (10/10), and owned/LLVM parity
+    survey measured 71/71 with the new fixture and no failures.
+  - The full Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+    `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+    -- --check`, and `git diff --check` are clean.
+- **Non-goals kept:** no changes to language/HIR/MIR/interpreter/proof-lite/
+  cache/default; no nested vector list leaves, no C-ABI widening for tuple
+  lists, no bare tuple/pattern parameter patterns, no aggregate C ABI, and no
+  wasm under owned; unsupported shapes remain explicit diagnostics with no
+  LLVM fallback.
+- **Canonical docs:** `docs/handover.md` current state/pitfalls/next
+  slice/parity, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+
+## D342 — owned nested lists over fixed-width vector leaves — 2026-12-28 — accepted
+
+- **Problem:** the owned x86-64 backend rejected nested lists ending in
+  fixed-width vector leaves (`List[List[Vector[Int, 2]]]`) with
+  `local-type`/`rvalue-list`, and rejected vector `.clone()` with
+  `rvalue-clone`, while LLVM ran them.
+- **Semantics:** owned x86-64 lists accept nested list chains ending in
+  fixed-width integer/bool vectors within `SCRATCH_STRIDE`; vector list
+  elements occupy inline lanes with `lanes * 8` byte strides and are copy
+  values, so list clone deep-copies nested list storage while vector lanes
+  copy by qword and drop ignores vector leaves. `RValue::Clone` accepts
+  vector places rooted in locals, struct/container fields, and list indexes,
+  copying lanes into the destination buffer; nested vector lists compose with
+  `ref` reads, struct fields, enum payloads, `Option`, and tuple storage.
+  Over-width tuple list shapes remain explicit rejections, and C-ABI list
+  widening for vector leaves is unchanged.
+- **Implementation:** `crates/compiler/src/x86_64.rs` adds vector branches to
+  `nested_list_shape` and `nested_list_ty_value_ok`, adds `vector_clone`
+  validation to `RValue::Clone`, and adds a `RValue::Clone` arm to
+  `emit_vector_rvalue_to_buffer` delegating to
+  `emit_vector_place_to_buffer`; stale D335–D341 rejection probes use the
+  over-width tuple list shape.
+- **Tests and measured evidence (2026-12-28):**
+  - `crates/compiler/src/x86_64.rs` adds
+    `lowers_nested_vector_lists_deterministically`, covering nested vector
+    lists, vector `.clone()`, nested list clone/drop, struct/enum storage,
+    deterministic assembly, and rejection of the over-width tuple list.
+  - `tests/run/nested_vector_lists/` adds a run fixture covering
+    `List[List[Vector[Int, 2]]]`, `List[List[Vector[Bool, 2]]]`, triple
+    nesting, `ref` reads, vector `.clone()`, nested row clone, struct/enum/
+    option/tuple compositions, empty lists, and equality with expected
+    stdout/exit.
+  - Targeted runs passed: `cargo test -p octo-compiler --lib` (378/378),
+    `cargo test -p octo-compiler x86_64` (62/62),
+    `cargo test -p octo-cli --test backend` (35/35),
+    `cargo test -p octo-cli --test wasm` (4/4),
+    `cargo test -p octo-cli --test m0 run_suite`,
+    `cargo test -p octo-dev --test devtool` (10/10), and owned/LLVM parity
+    survey measured 72/72 with the new fixture and no failures.
+  - The full Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+    `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+    -- --check`, and `git diff --check` are clean.
+- **Non-goals kept:** no changes to language/HIR/MIR/interpreter/proof-lite/
+  cache/default; no C-ABI widening for vector or tuple lists, no aggregate
+  C ABI, and no wasm under owned; unsupported shapes remain explicit
+  diagnostics with no LLVM fallback.
+- **Canonical docs:** `docs/handover.md` current state/pitfalls/next
+  slice/parity, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+
+## D343 — C-ABI lists of scalar-payload user enums on LLVM and owned x86-64 — 2026-12-28 — accepted
+
+- **Problem:** C-ABI lists rejected user-enum elements even when every variant
+  had zero or one scalar `Int`/`Bool` payload, while both backends already
+  supported scalar enum-shaped `Option`/`Result` list rows; owned and LLVM
+  export/extern signatures and `machine_ir` classification diverged from that
+  shape.
+- **Semantics:** C-ABI lists accept scalar-payload user enums as immediate or
+  nested list elements (`List[E]`, `List[List[E]]`, `Option[List[E]]`, and
+  compositions with existing list element types). The enum definition must
+  exist, have at least one variant, and every variant must have zero or one
+  field of type `Int` or `Bool`; affine payloads (`Str` or multi-field),
+  nested aggregate payloads, and empty enums remain rejected. Each element
+  maps to a 16-byte `%T.CEnum = type { i64, i64 }` row with tag equal to the
+  variant index and payload encoding the active variant's `Int` or
+  zero-extended `Bool` (unit variants write a zero payload). Incoming
+  out-of-range tags normalize to the last variant and non-zero `Bool` payloads
+  normalize to true (`icmp ne 0` on LLVM, `test`/`setne` on owned) in both
+  directions. Scalar user-enum rows are copy values: conversion allocates no
+  payload storage and ownership transfers only with the outer list buffer.
+  `%T.CEnum` is emitted only when a C-ABI signature or declaration uses it.
+  Standalone user-enum parameters/returns and affine user-enum elements stay
+  rejected (`E0009`, owned `export-signature`/`extern-signature`). The
+  wasm32 shared LLVM path does not yet add user-enum rows to its fixture.
+- **Implementation:** `crates/compiler/src/abi.rs` adds
+  `is_c_abi_scalar_user_enum_type(ty, defs)` and admits syntactic `Ty::Enum`
+  in `is_c_abi_list_element_type`/`is_c_abi_nested_list_element_type`;
+  `crates/compiler/src/resolve.rs` adds `c_abi_user_enums_ok` for definition-
+  aware export/extern C-ABI gates and updates the four hint strings.
+  `crates/compiler/src/machine_ir.rs` mirrors the classification
+  (`is_c_abi_scalar_user_enum`, list/nested element checks).
+  `crates/compiler/src/llvm_ir.rs` emits `%T.CEnum` only when used, adds
+  `emit_cabi_scalar_user_enum_from_octo`/`emit_octo_scalar_user_enum_from_cabi`,
+  and dispatches list conversions for scalar user enums.
+  `crates/compiler/src/x86_64.rs` adds `c_abi_scalar_user_enum_ty`,
+  `c_abi_type_enums_ok`, and `c_abi_user_enum_list_ty`, updates owned export/
+  extern signature validation, and adds `emit_scalar_user_enum_payload`,
+  `emit_c_user_enum_list_row`, and `emit_internal_user_enum_list_row` plus
+  four-site conversion dispatch and `info.qwords * 8` allocation stride.
+  Updated the four UI C-ABI hint expectations
+  (`export_types`, `extern_types`, `generic_adt_abi`, `vector_abi`).
+- **Tests and measured evidence (2026-12-28):**
+  - `abi` unit tests add `classifies_scalar_payload_user_enums`; `resolve`
+    adds `resolves_c_abi_scalar_user_enum_lists` covering accepted
+    `List[Shape]`, `List[List[Shape]]`, `Option[List[Shape]]`, `List[Unit]`
+    and rejected affine/multi-field/nested-option/standalone shapes; `llvm_ir`
+    adds `emits_c_abi_lists_of_scalar_user_enums`; `machine_ir` extends
+    `classifies_export_abi_signatures`; `x86_64` adds
+    `lowers_c_abi_scalar_user_enum_lists_deterministically`.
+  - `crates/cli/tests/backend.rs` adds
+    `owned_library_exports_scalar_user_enum_lists` and
+    `owned_extern_c_scalar_user_enum_lists_match_llvm`, building owned and
+    LLVM archives/hosts and comparing host output/exit/stderr plus cdylib
+    extern out-of-range-tag and `Bool` normalization.
+  - Targeted runs passed: `cargo test -p octo-compiler --lib` (382/382),
+    `cargo test -p octo-compiler abi` (35), `resolve` (74), `llvm_ir` (20),
+    `x86_64` (63), `cargo test -p octo-cli --test backend` (37/37),
+    `cargo test -p octo-cli --test wasm` (4/4),
+    `cargo test -p octo-cli --test m0` (7/7).
+  - Owned/LLVM parity survey measured 72/72 with no failures; the full
+    Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+    `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+    -- --check`, and `git diff --check` are clean.
+- **Non-goals kept:** no changes to language/HIR/MIR/interpreter/proof-lite/
+  cache/default; no standalone user-enum C ABI, affine user-enum list
+  elements, aggregate C ABI, wasm user-enum fixture, or wasm under owned;
+  unsupported shapes remain explicit diagnostics with no LLVM fallback.
+- **Canonical docs:** `docs/design.md` C-ABI mapping/deferred list,
+  `docs/handover.md` current state/pitfalls/next slice/decision summary,
+  `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+
+## D344 — standalone scalar-payload user-enum C-ABI parameters and returns — 2026-12-28 — accepted
+
+- **Problem:** D343 mapped scalar-payload user enums only as C-ABI list
+  elements, so standalone `export "C"`/`extern "C"` parameters and returns of
+  an eligible user enum were still rejected by the resolver and owned
+  backend even though the 16-byte `%T.CEnum { tag, payload }` row already
+  existed for list elements.
+- **Semantics:** an eligible scalar-payload user enum (at least one variant;
+  every variant has zero or one field of type `Int` or `Bool`) is accepted as
+  a standalone C-ABI parameter and return in `"C"` mode, using the same
+  16-byte `%T.CEnum = type { i64, i64 }` row as D343 list elements. Tag is
+  the variant index, payload encodes the active variant's zero-extended
+  `Int`/`Bool` (unit variants write zero), incoming out-of-range tags
+  normalize to the last variant, and non-zero `Bool` payloads normalize to
+  true (`icmp ne 0` on LLVM, `test`/`setne` on owned) in both directions.
+  These values are copy values: conversion allocates nothing, calls no
+  runtime allocation/clone helper, and has no ownership transfer. Affine
+  user enums (`Str` or multi-field payloads), empty enums, structs, and
+  aggregate C ABI remain rejected. `%T.CEnum` is emitted only when a C-ABI
+  signature or declaration uses it.
+- **Implementation:** `crates/compiler/src/resolve.rs` adds
+  `c_abi_signature_type_ok` chaining `is_c_abi_type` with the definition-aware
+  `is_c_abi_scalar_user_enum_type` and updates all four C-ABI gate sites and
+  hint strings. `crates/compiler/src/llvm_ir.rs` adds `Ty::Enum(_)` arms to
+  `extern_ret_type`, `extern_params`, the C export wrapper parameter/argument
+  and return lowering, and extern-call arguments/returns using the existing
+  `emit_cabi_scalar_user_enum_from_octo`/
+  `emit_octo_scalar_user_enum_from_cabi` converters. `crates/compiler/src/x86_64.rs`
+  adds `c_abi_scalar_user_enum_value_ty`, threads `program` into
+  `c_abi_param_slots`/`c_abi_export_ret_ok` to check the scalar profile,
+  admits two GP slots in export/extern validation, and adds the shared
+  `emit_user_enum_normalize` helper used by export-wrapper arguments/returns
+  and extern-call arguments/returns. `crates/compiler/src/machine_ir.rs` adds
+  `AbiClass::ScalarUserEnum` (`scalar-user-enum`, `Copy`) for S2/S4 parity.
+  Updated the four UI C-ABI hint expectations.
+- **Tests and measured evidence (2026-12-28):**
+  - `resolve` extends the scalar user-enum test with accepted standalone
+    `Shape` parameter/return and rejected affine/empty standalone enums;
+    `machine_ir` extends the option/result classification test with a
+    standalone `Shape` signature (`ScalarUserEnum`/`Copy`) and rejected `Msg`;
+    `llvm_ir` adds `emits_c_abi_scalar_user_enum_values`; `x86_64` adds
+    `lowers_c_abi_scalar_user_enum_values_deterministically`.
+  - `crates/cli/tests/backend.rs` adds
+    `owned_library_exports_scalar_user_enums` and
+    `owned_extern_c_scalar_user_enums_match_llvm`, building owned and LLVM
+    archives/hosts and comparing output/exit/stderr plus cdylib extern
+    out-of-range-tag and `Bool` normalization.
+  - Targeted runs passed: `cargo test -p octo-compiler --lib` (384/384),
+    `resolve` (74), `machine_ir` (15), `llvm_ir` (21), `x86_64` (64),
+    `cargo test -p octo-cli --test backend` (39/39),
+    `cargo test -p octo-cli --test m0` (7/7),
+    `cargo test -p octo-cli --test wasm` (4/4).
+  - Owned/LLVM parity survey measured 72/72 with no failures; the full
+    Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+    `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+    -- --check`, and `git diff --check` are clean.
+- **Non-goals kept:** no changes to language/HIR/MIR/interpreter/proof-lite/
+  cache/default; no affine user-enum C ABI, aggregate C ABI, standalone
+  user-enum Rust ABI, wasm user-enum fixture, or wasm under owned;
+  unsupported shapes remain explicit diagnostics with no LLVM fallback.
+- **Canonical docs:** `docs/design.md` C-ABI mapping/deferred list,
+  `docs/handover.md` current state/pitfalls/next slice/decision summary,
+  `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+
+## D345 — freestanding wasm32 fixture coverage for scalar user-enum C-ABI values and list rows — 2026-12-28 — accepted
+
+- **Problem:** D343 and D344 added scalar-payload user-enum C-ABI list rows
+  and standalone values through the shared LLVM path, but the freestanding
+  wasm32 fixture (`tests/wasm/library.octo`, `host.mjs`, `expected.ll`,
+  `expected.stdout`) did not exercise them, leaving the wasm32 C-ABI shape
+  unmeasured.
+- **Semantics:** the existing shared LLVM lowering already maps scalar-payload
+  user-enum list rows as 16-byte `%T.CEnum { tag, payload }` arrays and
+  standalone values as 16-byte `%T.CEnum` parameters/returns with the same
+  tag/payload normalization. No compiler or runtime semantics change: this
+  slice only extends the fixture, Node host, and frozen wasm IR/stdout
+  snapshots. On wasm32 the 16-byte `%T.CEnum` parameter/return follows the
+  same clang lowering as `%T.COption`: a 16-byte out buffer passed as the
+  first argument on return plus two flattened `i64` arguments for a value
+  parameter; lists still use flattened `(i32 ptr, i64 len)` and a 16-byte
+  `%T.CList` out buffer. Node host checks allocate the out buffers with
+  `octo_alloc` and free returned list buffers with `octo_free`, and confirm
+  out-of-range tag and `Bool`-payload normalization on both directions.
+- **Implementation:** `tests/wasm/library.octo` adds `Shape` (`Dot`,
+  `Circle(Int)`, `Flag(Bool)`) and `Unit` (`A`, `B`) exports
+  `wasm_shape_next`, `wasm_shape_describe`, `wasm_unit_echo`,
+  `wasm_shape_rows_sum`, `wasm_shape_rows_echo`, `wasm_shape_rows_make`, and
+  `wasm_unit_rows_make` (47 → 54 wasm C exports). `tests/wasm/host.mjs` adds
+  `allocEnumRows`/`readEnumRows`/`showEnumRows`/`readCEnumValue` helpers and
+  call checks; `tests/wasm/expected.ll` and `tests/wasm/expected.stdout` are
+  refreshed (`@llvm.used` grows to 54 entries).
+  `crates/cli/tests/wasm.rs` updates the `@llvm.used` count assertion, and
+  `crates/devtool/tests/devtool.rs` updates the derived `wasm C exports`
+  count literal.
+- **Tests and measured evidence (2026-12-28):**
+  - `cargo test -p octo-cli --test wasm` (4/4) exercises the Node host and
+    frozen wasm IR snapshot with the new exports, including out-of-range tag
+    normalization, `Bool` payload normalization, list row echo/make/sum, and
+    standalone value conversion.
+  - `cargo test -p octo-dev --test devtool` (10/10); targeted compiler test
+    suites (`cargo test -p octo-compiler --lib` 384/384) unchanged and green.
+  - Owned/LLVM parity survey measured 72/72 with no failures; the full
+    Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+    `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+    -- --check`, and `git diff --check` are clean.
+- **Non-goals kept:** no compiler/HIR/MIR/runtime/default changes; no owned
+  wasm target, no affine user-enum wasm coverage, and no new C-ABI shapes.
+- **Canonical docs:** `docs/design.md` C-ABI wasm paragraph,
+  `docs/handover.md` pitfalls/next slice/decision summary, `docs/plan.md`
+  item 7, `docs/forward-design.md` S3/S4, `docs/research-notes.md`,
+  `docs/ci-matrix.md` matrix, and `README.md` decision range.
+
+## D346 — C-ABI lists of affine-payload user enums on LLVM and owned x86-64 — 2026-12-28 — accepted
+
+- **Problem:** D343/D344 mapped scalar-payload user enums as 16-byte C rows,
+  but a user enum with a `Str` payload variant was still rejected as a C-ABI
+  list element even though affine `Option[Str]`/`Result[Str, Str]` list rows
+  already handled string ownership transfer and cloning on both backends.
+- **Semantics:** C-ABI lists accept affine-payload user enums as immediate or
+  nested list elements (`List[E]`, `List[List[E]]`, `Option[List[E]]`, and
+  compositions with existing list element types). The enum definition must
+  exist, have at least one variant, every variant must have zero or one field
+  of type `Int`, `Bool`, or `Str`, and at least one variant must carry a `Str`
+  field; multi-field, nested-payload, empty, and missing enums remain
+  rejected. Each element maps to a 24-byte
+  `%T.CEnumAffine = type { i64, i64, i64 }` row (`tag`, `payload`/`ptr`,
+  `len`) with tag equal to the variant index: unit variants store zero payload
+  words, `Int` copies into the first payload word with the second zeroed,
+  `Bool` normalizes non-zero to `0`/`1` in the first payload word with the
+  second zeroed, and an active `Str` variant stores `{ptr, len}` and transfers
+  an owned buffer or clones a borrowed literal with `octo_str_clone` when
+  converting internal-to-C. Incoming out-of-range tags normalize to the last
+  variant, applying that variant's payload rule and ignoring inactive payload
+  words; non-zero `Bool` payloads normalize to true in both directions; an
+  active incoming `Str` variant takes ownership of its buffer into an owning
+  internal string (32-byte owned internal enum rows `{tag, ptr/payload, len,
+  owned}`, matching affine `Option[Str]`; LLVM keeps its existing
+  `%T.E_<Name>` enum payload structs and uses `ptrtoint`/`inttoptr` around the
+  C row). `%T.CEnumAffine` is emitted only when a C-ABI signature or
+  declaration uses an affine user-enum list element. Standalone affine
+  user-enum parameters and returns remain rejected, as do aggregate C ABI and
+  wasm fixture coverage.
+- **Implementation:** `crates/compiler/src/abi.rs` adds
+  `is_c_abi_affine_user_enum_type(ty, defs)` and updates the list element
+  classification comments; `crates/compiler/src/resolve.rs` adds positional
+  `c_abi_list_elem_enums_ok` traversal and updates the four C-ABI hints.
+  `crates/compiler/src/machine_ir.rs` mirrors the profile in
+  `is_c_abi_affine_user_enum` and list/nested element checks.
+  `crates/compiler/src/llvm_ir.rs` adds `c_abi_uses_affine_user_enum`,
+  `%T.CEnumAffine` emission, `emit_cabi_affine_user_enum_variant`/
+  `emit_cabi_affine_user_enum_from_octo`/`emit_octo_affine_user_enum_from_cabi`,
+  and list conversion dispatch; `crates/compiler/src/llvm_ir/ir.rs` adds the
+  `inttoptr` instruction builder/printer. `crates/compiler/src/x86_64.rs`
+  adds `c_abi_affine_user_enum_ty`, `c_abi_affine_user_enum_list_ty`,
+  positional `c_abi_type_enums_ok`/`c_abi_list_elem_enums_ok`, definition-aware
+  `c_abi_scalar_user_enum_*` standalone gating, 24-byte internal-to-C
+  allocation stride dispatch, and `emit_c_affine_user_enum_list_row`/
+  `emit_affine_user_enum_c_case`/`emit_internal_affine_user_enum_list_row`/
+  `emit_affine_user_enum_c_row_case`. Updated the four UI C-ABI hint
+  expectations and `crates/devtool/tests/devtool.rs` derived compiler unit
+  count.
+- **Tests and measured evidence (2026-12-28):**
+  - `abi` unit test `classifies_affine_payload_user_enums`; `resolve` adds
+    `resolves_c_abi_affine_user_enum_lists` (accepted `List[Msg]`,
+    `List[List[Msg]]`, `Option[List[Msg]]`; rejected standalone `Msg`,
+    multi-field, `List[Option[Msg]]`, and standalone affine exports);
+    `machine_ir` extends list classification; `llvm_ir` adds
+    `emits_c_abi_lists_of_affine_user_enums`; `x86_64` adds
+    `lowers_c_abi_affine_user_enum_lists_deterministically` (two `Str`
+    variants and nested/option-list compositions).
+  - `crates/cli/tests/backend.rs` adds
+    `owned_library_exports_affine_user_enum_lists` (owned and LLVM archives
+    plus Rust host comparing output/exit/stderr, out-of-range tag and `Bool`
+    normalization, `Str` transfer/clone, `List[List[Msg]]` and
+    `Option[List[Msg]]`; second `Item` enum with non-last `Str` variant and
+    scalar last variant) and
+    `owned_extern_c_affine_user_enum_lists_match_llvm` (cdylib bridge
+    round-trips including string ownership and borrowed literals).
+  - Targeted runs passed: `cargo test -q -p octo-compiler --lib` (388/388),
+    `cargo test -q -p octo-cli --test backend` (41/41),
+    `cargo test -q -p octo-cli --test m0` (7/7),
+    `cargo test -q -p octo-cli --test wasm` (4/4),
+    `cargo test -q -p octo-dev --test devtool` (10/10).
+  - Owned/LLVM parity survey measured 72/72 with no failures; the full
+    Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+    `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+    -- --check`, and `git diff --check` are clean.
+- **Non-goals kept:** no language/HIR/MIR/interpreter/proof-lite/cache/
+  default changes; no standalone affine user-enum parameters/returns, no
+  aggregate struct/vector/tuple C ABI, no wasm fixture coverage for affine
+  user enums, and no wasm under owned; unsupported shapes remain explicit
+  diagnostics with no LLVM fallback.
+- **Canonical docs:** `docs/design.md` C-ABI mapping/deferred list,
+  `docs/handover.md` current state/pitfalls/next slice/decision summary,
+  `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+
+## D347 — Standalone affine-payload user-enum C-ABI parameters and returns on LLVM and owned x86-64 — 2026-12-28 — accepted
+
+- **Problem:** D346 added 24-byte `%T.CEnumAffine` rows for affine-payload
+  user enums as C-ABI list elements, but standalone parameters and returns of
+  those enums were still rejected even though affine `Option[Str]`/
+  `Result[Str, Str]` already crossed the C ABI as standalone 24-byte
+  aggregates with `Str` ownership transfer and cloning on both backends.
+- **Semantics:** Standalone C-ABI parameters and returns accept affine-payload
+  user enums with the same eligibility as D346: the definition exists, has at
+  least one variant, every variant has zero or one field of type `Int`, `Bool`,
+  or `Str`, and at least one variant has a `Str` field; multi-field, empty,
+  nested-payload, and missing enums remain rejected. Each standalone value
+  uses the 24-byte `%T.CEnumAffine = type { i64, i64, i64 }` row (`tag`,
+  `payload`/`ptr`, `len`) with tag equal to the variant index; unit variants
+  zero the payload words, `Int` copies into the first payload word with the
+  second zeroed, `Bool` normalizes non-zero to `0`/`1` in the first payload
+  word with the second zeroed, and an active `Str` variant stores `{ptr, len}`,
+  transferring an owned buffer or cloning a borrowed literal with
+  `octo_str_clone`. Incoming out-of-range tags normalize to the last variant
+  and non-zero `Bool` payloads normalize to true in both directions; an active
+  incoming `Str` variant takes ownership into the internal owned enum row
+  (`{tag, payload/ptr, len, owned}`). Native SysV passes the 24-byte value
+  through `ptr byval(%T.CEnumAffine)` parameters (counted as a stack memory
+  parameter) and returns it through a hidden `ptr sret(%T.CEnumAffine)`
+  pointer; wasm32 keeps the `%T.CEnumAffine` aggregate value lowering used by
+  standalone `Option[Str]`/`Result[Str, Str]`. Extern C calls transfer
+  ownership of affine user-enum arguments and take ownership of returned
+  active strings. `%T.CEnumAffine` is emitted only when a C-ABI signature or
+  declaration uses an affine user enum. Multi-field, nested-payload, and
+  aggregate struct/vector/tuple C ABI shapes remain unsupported, and the wasm
+  fixture does not yet exercise affine user-enum values or lists.
+- **Implementation:** `crates/compiler/src/resolve.rs` admits scalar or affine
+  user enums in `c_abi_user_enums_ok`/`c_abi_signature_type_ok` and updates the
+  four C-ABI hint strings (plus matching UI expected stderr snapshots).
+  `crates/compiler/src/machine_ir.rs` adds `AbiClass::AffineUserEnum`
+  (`affine-user-enum`, `Owned` parameters, `CallerOwned` returns) and
+  standalone affine signature tests; `crates/compiler/src/lower.rs` lowers
+  extern C arguments with `!self.is_copy(param_ty)` (after the borrowed-`Str`
+  special case) to `CallArg::Owned`, covering standalone affine enums.
+  `crates/compiler/src/llvm_ir.rs` makes `cabi_large_value_llvm`,
+  `extern_ret_type`, `extern_ret_llvm`, `extern_params`, and
+  `extern_declarations` definition-aware for `%T.CEnumAffine`, emits native
+  `byval`/`sret` signatures and wasm aggregates, and converts standalone
+  export parameters/returns and extern call arguments/returns through the
+  existing affine user-enum conversion helpers. `crates/compiler/src/x86_64.rs`
+  makes `c_abi_large_ty` program-aware and admits affine user enums in
+  `c_abi_type_enums_ok`; adds `emit_c_affine_user_enum_dispatch` and
+  `emit_affine_user_enum_internal_dispatch`, reuses
+  `emit_affine_user_enum_c_case`/`emit_affine_user_enum_c_row_case`, stages
+  standalone export values in four-qword blocks, converts returns into temp
+  slots before hidden-`sret` stores, and converts extern arguments/returns
+  through scratch blocks while clearing dropped local flags and normalizing
+  tags/`Bool` payloads. `crates/devtool/tests/devtool.rs` updates the derived
+  compiler unit count.
+- **Tests and measured evidence (2026-12-28):**
+  - Resolver test `resolves_c_abi_affine_user_enum_lists` now also accepts
+    standalone affine enums and uses a multi-field `Pair` for rejection;
+    `machine_ir` standalone affine test; `llvm_ir` adds
+    `emits_c_abi_affine_user_enum_values` (asserts `%T.CEnumAffine`, no
+    `%T.CEnum`, native `sret`/`byval`, `declare void @host_msg`, wrapper
+    definitions, and executable emission); `x86_64` adds
+    `lowers_c_abi_affine_user_enum_values_deterministically` (wrapper and
+    dispatch labels, `octo_str_clone`, and call lowering).
+  - `crates/cli/tests/backend.rs` adds
+    `owned_library_exports_affine_user_enums` (owned and LLVM static archives
+    plus Rust host comparing output/exit/stderr; two enums with `Str` first and
+    non-last; echo, next, describe, make, literal, out-of-range tag, `Bool`
+    normalization, and host-side `octo_free`) and
+    `owned_extern_c_affine_user_enums_match_llvm` (Rust cdylib bridge
+    round-trips with input ownership transfer, `Bool`/tag normalization, and
+    string cloning/transfer).
+  - Targeted runs passed: `cargo test -q -p octo-compiler --lib` (390/390;
+    +2 tests), `cargo test -q -p octo-cli --test backend` (43/43),
+    `cargo test -q -p octo-cli --test m0` (7/7),
+    `cargo test -q -p octo-cli --test wasm` (4/4),
+    `cargo test -q -p octo-dev --test devtool` (10/10).
+  - Owned/LLVM parity survey measured 72/72 with no failures; the full
+    Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+    `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+    -- --check`, and `git diff --check` are clean.
+- **Non-goals kept:** no language/HIR/MIR/interpreter/proof-lite/cache/
+  default changes; no aggregate struct/vector/tuple C ABI, no multi-field or
+  nested-payload user enums, no wasm fixture coverage for affine user enums,
+  and no wasm under owned; unsupported shapes remain explicit diagnostics
+  with no LLVM fallback.
+- **Canonical docs:** `docs/design.md` C-ABI mapping/deferred list,
+  `docs/handover.md` current state/pitfalls/next slice/decision summary,
+  `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+
+## D348 — Freestanding wasm32 fixture coverage for affine-payload user-enum values and list rows — 2026-12-28 — accepted
+
+- **Problem:** D346/D347 implemented 24-byte `%T.CEnumAffine` C-ABI values
+  and list rows in the shared LLVM path, but the freestanding wasm32 fixture
+  and Node host exercised only scalar-payload user enums (D343–D345), leaving
+  the wasm standalone/list affine conversion and JS calling convention
+  unverified. Adding the fixture exposed two real defects: (1) the wasm
+  export wrapper declared affine user-enum parameters as `%T.CEnum` instead
+  of `%T.CEnumAffine` (only the native `byval` branch checked the affine
+  profile), so standalone wasm calls used the wrong aggregate type; (2) at
+  `--opt 2 --cpu wasm-simd128`, Clang lowered zero-initialized `CList`/
+  `CEnumAffine` row stores to a `memset` libcall, which the freestanding
+  runtime did not define, so the optimized wasm build failed at link time
+  with `undefined symbol: memset`.
+- **Semantics:** No language/ABI changes. The fix keeps the existing wasm
+  `%T.CEnumAffine` aggregate value ABI (flattened by Clang to three `i64`
+  parameters and an out-pointer-plus-three-`i64` return for JS), while the
+  export wrapper parameter declaration now uses `%T.CEnumAffine` for affine
+  user enums on every target (native still adds `byval`). The wasm fixture
+  exercises standalone affine user-enum parameters/returns and affine
+  user-enum list rows with tag/`Bool` normalization, out-of-range tag
+  normalization to the last variant, `Str` ownership transfer/cloning, and
+  host freeing through `octo_alloc`/`octo_free`. The freestanding wasm
+  runtime now also defines volatile-loop `memset`, `memcpy`, `memmove`, and
+  `memcmp` symbols for LLVM-generated memory libcalls without adding them to
+  the JS runtime export list.
+- **Implementation:** `crates/compiler/src/llvm_ir.rs` adds the non-native
+  affine user-enum parameter arm (`Ty::Enum(_) if
+  is_c_abi_affine_user_enum_type(...) => %T.CEnumAffine`) in
+  `emit_export_wrapper_c` and extends the `emits_c_abi_affine_user_enum_values`
+  unit test with wasm library assertions
+  (`declare %T.CEnumAffine @host_msg(%T.CEnumAffine)`,
+  `define %T.CEnumAffine @echo_msg(%T.CEnumAffine %arg0)`,
+  `define %T.CEnumAffine @make_msg()`, and absence of the former
+  `@echo_msg(%T.CEnum %arg0)`).
+  `tests/wasm/library.octo` adds `Payload` (`Empty`, `Number(Int)`,
+  `Enabled(Bool)`, `Text(Str)`, `Label(Str)`) and seven exports
+  (`wasm_payload_next`, `wasm_payload_describe`, `wasm_payload_make`,
+  `wasm_payload_lit`, `wasm_payload_rows_sum`, `wasm_payload_rows_echo`,
+  `wasm_payload_rows_make`; 54 → 61 wasm C exports). `tests/wasm/host.mjs`
+  adds `readCEnumAffine`, `allocAffineEnumRows`, `readAffineEnumRows`,
+  `affineRowText`, `showAffineRow`, and `freeAffineRow`, plus standalone and
+  list-row checks covering all variants, out-of-range tags, `Bool`
+  normalization, literal cloning, ownership transfer, and leak detection.
+  `tests/wasm/expected.ll` and `tests/wasm/expected.stdout` are refreshed;
+  `crates/cli/tests/wasm.rs` updates `@llvm.used` to `[61 x ptr]` and
+  `crates/devtool/tests/devtool.rs` updates `wasm C exports: 61`.
+  `crates/runtime/src/wasm.rs` adds freestanding `memset`, `memcpy`,
+  `memmove`, and `memcmp` implementations via volatile byte loops so
+  optimized wasm objects link without libc.
+- **Tests and measured evidence (2026-12-28):**
+  - `cargo test -q -p octo-compiler --lib` (390/390), including the extended
+    wasm affine user-enum unit test.
+  - `cargo test -q -p octo-cli --test wasm` (4/4) runs the Node host and
+    frozen wasm IR snapshot with the new exports, including standalone values,
+    list echo/make/sum, normalized tags/`Bool` payloads, and clean
+    `octo_runtime_finish` leak checks.
+  - `cargo test -q -p octo-cli --test accel wasm_simd_profile_builds`
+    passed, covering `--opt 2 --cpu wasm-simd128` build, link, and Node host
+    output against the frozen snapshot with the memory libcalls.
+  - `cargo test -q -p octo-cli --test m0` (7/7),
+    `cargo test -q -p octo-cli --test backend` (43/43), and
+    `cargo test -q -p octo-dev --test devtool` (10/10) passed.
+  - Owned/LLVM parity survey measured 72/72 with no failures; the full
+    Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+    `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+    -- --check`, and `git diff --check` are clean.
+- **Non-goals kept:** no compiler lowering/HIR/MIR/owned-backend changes
+  beyond the wasm wrapper parameter fix; no aggregate C ABI, no wasm under
+  owned, no host-import/WASI changes, and no new runtime exports; native IR
+  snapshots outside wasm remain unchanged.
+- **Canonical docs:** `docs/design.md` wasm C-ABI paragraph,
+  `docs/handover.md` current state/C-ABI and WASM pitfalls/next slice/decision
+  summary, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+
+## D349 — Standalone two-element scalar structural tuple C ABI — 2026-12-28 — accepted
+
+- **Problem:** D204 added structural tuples `(T1, T2, ...)` with copy
+  semantics for scalar elements and D341/D342 integrated tuples with the
+  owned backend, but every C-ABI signature containing a tuple stayed rejected
+  (`E0009`). Standalone two-element tuples of `Int`/`Bool` have a stable
+  16-byte two-word layout and can cross the C ABI without introducing
+  general aggregate ABI rules.
+- **Semantics:** A C-ABI extern declaration or C export may use a standalone
+  exactly-two-element structural tuple whose elements are each `Bool` or
+  `Int` (in either order) as a parameter or return type. Each value maps to
+  `%T.CTuple2 = type { i64, i64 }`, emitted only when used. `Int` fields copy
+  directly into an `i64` word; `Bool` fields are normalized to `0`/`1` in
+  both directions (`zext i1` outward, `icmp ne 0` / non-zero-to-true
+  inward). Native SysV passes and returns the two words directly in
+  general-purpose registers (no `byval` and no hidden `sret`); wasm32 uses the
+  same aggregate value, lowered by Clang to an out-pointer plus two flattened
+  `i64` fields. Internal tuple layout, ordering, equality, ownership, and
+  copy semantics are unchanged (D204). Tuples inside lists, `Option`, or
+  `Result`, other arities, nested tuples, and non-scalar fields remain
+  rejected identities with the shared C-ABI hint updated to list standalone
+  scalar or affine-payload user enums and standalone two-element scalar
+  tuples. The native Rust ABI is unchanged.
+- **Implementation:** `crates/compiler/src/abi.rs` adds
+  `CAbiClass::ScalarTuple` and `is_c_abi_scalar_tuple_type`, maps eligible
+  tuples in `c_abi_class` so `is_c_abi_type` accepts them, and extends ABI
+  tests for accepted and rejected tuple shapes.
+  `crates/compiler/src/machine_ir.rs` adds `AbiClass::ScalarTuple`
+  (`"scalar-tuple"`), `is_c_abi_scalar_tuple`, copy ownership, and
+  `export_signature` coverage. `crates/compiler/src/resolve.rs` documents
+  the standalone tuple exception in `c_abi_signature_type_ok`, updates all
+  four C-ABI hint strings (and the four matching
+  `tests/ui/{export_types,extern_types,generic_adt_abi,vector_abi}/expected.stderr`
+  snapshots), and adds `resolves_c_abi_scalar_tuple_values` covering extern
+  and export signatures plus rejected `List[(Int, Bool)]`,
+  `Option[(Int, Bool)]`, `(Int, Str)`, and 3-element tuples.
+  `crates/compiler/src/llvm_ir.rs` emits `%T.CTuple2` on demand, maps tuple
+  extern/export parameters and returns to it, adds
+  `emit_cabi_scalar_tuple_from_octo`/`emit_octo_scalar_tuple_from_cabi`
+  conversions in extern calls and C export wrappers (including the wasm
+  wrapper), and adds `emits_c_abi_scalar_tuple_values` asserting the named
+  type, internal tuple type, extern declaration/call, export definition, no
+  `byval`/`sret`, `Bool` normalization, and executable/wasm shapes.
+  `crates/compiler/src/x86_64.rs` adds `c_abi_scalar_tuple_ty`, two
+  general-purpose parameter/return slots, extern/export signature and call
+  validation, scratch-block normalization for extern arguments/returns and
+  export arguments, an internal hidden return slot for exported tuples, and
+  `lowers_c_abi_scalar_tuple_values_deterministically`.
+  `crates/cli/tests/backend.rs` adds
+  `owned_library_exports_scalar_tuple_values` and
+  `owned_extern_c_scalar_tuple_values_match_llvm` differential fixtures.
+  `tests/wasm/library.octo` adds `wasm_tuple2_next`, `wasm_tuple2_make`, and
+  `wasm_tuple2_norm` (61 → 64 wasm C exports), `tests/wasm/host.mjs` checks
+  register/out-buffer fields and non-canonical `Bool` input normalization,
+  `tests/wasm/expected.ll`/`expected.stdout` are refreshed,
+  `crates/cli/tests/wasm.rs` updates `@llvm.used` to `[64 x ptr]`, and
+  `crates/devtool/tests/devtool.rs` updates `wasm C exports: 64`.
+- **Tests and measured evidence (2026-12-28):**
+  - `cargo test -q -p octo-compiler --lib` (393/393), including the new
+    resolver, LLVM IR, and owned x86-64 unit tests.
+  - `cargo test -q -p octo-cli --test backend` (45/45), including both new
+    parity fixtures on LLVM and owned x86-64.
+  - `cargo test -q -p octo-cli --test wasm` (4/4) runs the Node host and
+    frozen wasm IR snapshot with the three scalar-tuple exports, including
+    non-zero `Bool` input normalization and leak checks.
+  - `cargo test -q -p octo-cli --test accel wasm_simd_profile_builds` passed.
+  - `cargo test -q -p octo-cli --test m0` (7/7) and
+    `cargo test -q -p octo-dev --test devtool` (10/10) passed.
+  - Owned/LLVM parity survey measured 72/72 with no failures; the full
+    Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+    `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+    -- --check`, and `git diff --check` are clean.
+- **Non-goals kept:** no general aggregate C ABI (structs, vectors, other
+  tuple shapes), no tuple list/`Option`/`Result` C-ABI rows, no Rust ABI
+  tuple support, no wasm-under-owned support, and no internal tuple
+  representation or lowering changes.
+- **Canonical docs:** `docs/design.md` C-ABI value mapping and unsupported
+  list, `docs/handover.md` current state/C-ABI tuple pitfalls/next
+  slice/progression, `docs/plan.md` item 7, `docs/forward-design.md`
+  S3/S4, `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and
+  `README.md` decision range.
+
+## D350 — C-ABI lists of two-element scalar structural tuples — 2026-12-28 — accepted
+
+- **Problem:** D349 added standalone C-ABI parameters and returns for
+  two-element scalar structural tuples `(Int|Bool, Int|Bool)`, and D341/D342
+  added internal owned tuple lists, but tuples inside C-ABI lists stayed
+  rejected (`E0009`). A list element row reuses the same 16-byte
+  `%T.CTuple2` layout and needs no new aggregate ABI rule.
+- **Semantics:** A C-ABI extern or export may use `List[T]` where `T` is an
+  exactly-two-element structural tuple whose elements are each `Int` or
+  `Bool`, including recursively nested lists of that element and
+  `Option[List[...]]` compositions, matching the existing list element
+  composition rules (D036/D095/D097/D321/D326). Each C row is the 16-byte
+  `%T.CTuple2 = { i64, i64 }` with `Bool` fields normalized to `0`/`1` in
+  both directions (non-zero-to-true inward, zero-extend/mask outward);
+  internal tuple elements keep their existing copy layout (`%T.T_...` on
+  LLVM, inline qwords on owned). List ownership transfers as usual, with the
+  C row array freed and reallocated during conversion. `%T.CTuple2` is
+  emitted only when a C-ABI signature uses a scalar tuple directly or inside
+  a list. Tuples inside `Option`/`Result` payloads, other arities, nested
+  tuples, and non-scalar fields remain rejected, and the shared C-ABI hint
+  now says `two-element scalar tuples (Int|Bool, Int|Bool) (standalone or
+  list elements)`.
+- **Implementation:** `crates/compiler/src/abi.rs` accepts scalar tuples in
+  `is_c_abi_nested_list_element_type`/`is_c_abi_list_element_type` and updates
+  classification tests. `crates/compiler/src/machine_ir.rs` mirrors the list
+  element acceptance and adds a tuple-list export-signature test.
+  `crates/compiler/src/resolve.rs` updates all four C-ABI hint strings and
+  the matching four UI `expected.stderr` snapshots, and extends
+  `resolves_c_abi_scalar_tuple_values` with accepted `List[(Int, Bool)]`,
+  nested `List[List[(Bool, Bool)]]`, and `Option[List[(Int, Int)]]`
+  signatures plus rejected non-scalar/arity tuple lists and
+  `Option[(Int, Bool)]`.
+  `crates/compiler/src/llvm_ir.rs` makes `%T.CTuple2` usage detection
+  recursive, registers scalar tuple list element internal tuple types for
+  extern/export conversions, routes list C rows through
+  `emit_cabi_scalar_tuple_from_octo`/`emit_octo_scalar_tuple_from_cabi` in
+  both list converters, and adds `emits_c_abi_lists_of_scalar_tuples`.
+  `crates/compiler/src/x86_64.rs` accepts scalar tuples in list element
+  predicates, adds `c_abi_scalar_tuple_list_ty`, inserts the missing
+  tuple-list guard in every extern/export list conversion dispatch chain
+  (including the extern argument chain, whose fallthrough is `List[Str]`),
+  adds `emit_c_scalar_tuple_list_row`/`emit_internal_scalar_tuple_list_row`
+  with `Bool` normalization, and adds
+  `lowers_c_abi_scalar_tuple_lists_deterministically`.
+  `crates/cli/tests/backend.rs` adds
+  `owned_library_exports_scalar_tuple_lists` and
+  `owned_extern_c_scalar_tuple_lists_match_llvm` differential fixtures
+  covering mixed `Int`/`Bool` rows, `Bool` normalization, nested lists, and
+  owned/LLVM parity. `tests/wasm/library.octo` adds
+  `wasm_tuple2_rows_echo`/`wasm_tuple2_rows_make` (64 → 66 wasm C exports),
+  `tests/wasm/host.mjs` checks row conversion and normalization,
+  `tests/wasm/expected.ll`/`expected.stdout` are refreshed,
+  `crates/cli/tests/wasm.rs` updates `@llvm.used` to `[66 x ptr]`, and
+  `crates/devtool/tests/devtool.rs` updates `wasm C exports: 66` and
+  `compiler unit tests: 395`.
+- **Tests and measured evidence (2026-12-28):**
+  - `cargo test -q -p octo-compiler --lib` (395/395), including the new ABI,
+    resolver, LLVM IR, and owned x86-64 tuple-list tests.
+  - `cargo test -q -p octo-cli --test backend` (47/47), including both new
+    owned/LLVM list parity fixtures.
+  - `cargo test -q -p octo-cli --test wasm` (4/4) runs the Node host and
+    frozen wasm IR snapshot with the two list exports and leak checks.
+  - `cargo test -q -p octo-cli --test accel wasm_simd_profile_builds` passed.
+  - `cargo test -q -p octo-cli --test m0` (7/7) and
+    `cargo test -q -p octo-dev --test devtool` (10/10) passed.
+  - Owned/LLVM parity survey measured 72/72 with no failures; the full
+    Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+    `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+    -- --check`, and `git diff --check` are clean.
+- **Non-goals kept:** no general aggregate C ABI (structs, vectors, other
+  tuple shapes), no tuple `Option`/`Result` C-ABI payloads, no Rust ABI
+  tuple support, no wasm-under-owned support, and no internal tuple/list
+  representation changes.
+- **Canonical docs:** `docs/design.md` C-ABI value mapping and unsupported
+  list, `docs/handover.md` current state/C-ABI tuple pitfalls/next
+  slice/progression, `docs/plan.md` item 7, `docs/forward-design.md`
+  S3/S4, `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and
+  `README.md` decision range.
+## D351 — Standalone C-ABI Option/Result of two-element scalar tuples — 2026-12-28 — accepted
+
+- **Problem:** D349 added standalone two-element scalar structural tuples
+  `(Int|Bool, Int|Bool)` and D350 added them as C-ABI list elements, but
+  tuples inside `Option`/`Result` payloads stayed rejected (`E0009`). A
+  standalone `Option[tuple]` or `Result[tuple, tuple]` reuses the same
+  16-byte `%T.CTuple2` payload and only needs a 24-byte aggregate wrapper.
+- **Semantics:** A C-ABI extern or export may use
+  `Option[(Int|Bool, Int|Bool)]` and
+  `Result[(Int|Bool, Int|Bool), (Int|Bool, Int|Bool)]` as standalone
+  parameters and returns. Both map to 24-byte aggregates
+  `%T.COptionTuple = type { i64, %T.CTuple2 }` and
+  `%T.CResultTuple = type { i64, %T.CTuple2 }`, emitted only when used,
+  with tag `0` meaning `Some`/`Ok` and tag `1` meaning `None`/`Err`.
+  Incoming non-zero tags normalize to `1` and outgoing tags normalize to
+  `0`/`1`; each tuple field copies `Int` directly and normalizes `Bool` to
+  `0`/`1` in both directions; an inactive `Option` `None` payload is zeroed
+  in both directions, and `Result` converts the active variant's tuple
+  shape on reading (`Ok` and `Err` tuple types may differ, for example
+  `(Int, Bool)` versus `(Bool, Int)`). Tuple option/result values are copy
+  values: conversion allocates or transfers no strings or lists and leaves
+  ownership unchanged. Native SysV passes the 24-byte aggregates on the
+  stack as `byval` copies and returns them through a hidden `sret` pointer
+  (counted against the five-GP limit with `sret`); wasm32 uses a 24-byte
+  `sret` out buffer plus three flattened `i64` arguments (tag and the two
+  tuple fields). List rows of these `Option`/`Result` shapes remain
+  rejected (`List[Option[(Int, Bool)]]`,
+  `List[Result[(Int, Bool), (Bool, Int)]]`), as do tuples in other
+  `Option`/`Result` positions, other arities, nested tuples, and non-scalar
+  tuple fields. The shared C-ABI hint now says
+  `two-element scalar tuples (Int|Bool, Int|Bool) (standalone, list elements, or Option/Result payloads)`.
+- **Implementation:** `crates/compiler/src/abi.rs` adds
+  `CAbiClass::TupleOption`/`TupleResult`, `is_c_abi_tuple_option_type`/
+  `is_c_abi_tuple_result_type`, and classification tests; large/option/result
+  predicates include the new classes. `crates/compiler/src/machine_ir.rs`
+  adds `AbiClass::TupleOption`/`TupleResult` with `Copy` ownership and
+  export-signature tests, keeping tuple option/result list elements
+  rejected. `crates/compiler/src/resolve.rs` aligns all four C-ABI hint
+  strings and four UI `expected.stderr` snapshots with the updated wording
+  and extends `resolves_c_abi_scalar_tuple_values` with accepted tuple
+  option/result signatures and rejected tuple-option list elements and
+  unsupported payload/result shapes. `crates/compiler/src/llvm_ir.rs` emits
+  `%T.COptionTuple`/`%T.CResultTuple`, adds
+  `emit_cabi_scalar_tuple_fields` and
+  `emit_cabi_tuple_option_from_octo`/`emit_octo_tuple_option_from_cabi`/
+  `emit_cabi_tuple_result_from_octo`/`emit_octo_tuple_result_from_cabi`,
+  routes them through the shared C-ABI option/result conversion entry
+  points and native `byval`/hidden-`sret` signature paths, and adds
+  `emits_c_abi_tuple_option_and_result_values`.
+  `crates/compiler/src/x86_64.rs` adds `c_abi_tuple_option_ty`/
+  `c_abi_tuple_result_ty`, classifies both as 24-byte large aggregates, adds
+  extern-argument, extern-return, export-argument, and export-return
+  conversions with `Bool`/tag normalization and inactive `Option` payload
+  zeroing (including extern calls passing copy `CallArg::Value` operands
+  through `emit_enum_operand_base`), adds
+  `emit_x86_copy_qword_norm`, and adds
+  `lowers_c_abi_tuple_option_and_result_values_deterministically`.
+  `crates/cli/tests/backend.rs` adds
+  `owned_library_exports_scalar_tuple_options_and_results` and
+  `owned_extern_c_scalar_tuple_options_and_results_match_llvm`
+  differential fixtures covering `Some`/`None`, `Ok`/`Err`, differing
+  `Ok`/`Err` tuple shapes, `Bool` normalization, non-canonical tags, and
+  owned/LLVM parity. `tests/wasm/library.octo` adds
+  `wasm_tuple2_opt_next`, `wasm_tuple2_opt_make`, `wasm_tuple2_opt_none`,
+  `wasm_tuple2_res_next`, and `wasm_tuple2_res_make` (66 → 71 wasm C
+  exports); `tests/wasm/host.mjs` checks 24-byte out-buffer tag/field
+  normalization and zeroed inactive payloads;
+  `tests/wasm/expected.ll`/`expected.stdout` are refreshed,
+  `crates/cli/tests/wasm.rs` updates `@llvm.used` to `[71 x ptr]`, and
+  `crates/devtool/tests/devtool.rs` updates `wasm C exports: 71` and
+  `compiler unit tests: 397`.
+- **Tests and measured evidence (2026-12-28):**
+  - `cargo test -q -p octo-compiler --lib` (397/397), including the new
+    ABI, resolver, LLVM IR, and owned x86-64 tuple option/result tests.
+  - `cargo test -q -p octo-cli --test backend` (49/49), including both new
+    owned/LLVM tuple option/result parity fixtures.
+  - `cargo test -q -p octo-cli --test wasm` (4/4) runs the Node host and
+    frozen wasm IR snapshot with the five new exports and leak checks.
+  - `cargo test -q -p octo-cli --test accel wasm_simd_profile_builds` passed.
+  - `cargo test -q -p octo-cli --test m0` (7/7) and
+    `cargo test -q -p octo-dev --test devtool` (10/10) passed.
+  - Owned/LLVM parity survey measured 72/72 with no failures; the full
+    Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+    `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+    -- --check`, and `git diff --check` are clean.
+- **Non-goals kept:** no list rows of tuple `Option`/`Result` elements, no
+  general aggregate C ABI (structs, vectors, other tuple shapes), no tuples
+  in non-standalone `Option`/`Result` positions, no Rust ABI tuple support,
+  no wasm-under-owned support, and no internal tuple/enum layout changes.
+- **Canonical docs:** `docs/design.md` C-ABI value mapping and unsupported
+  list, `docs/handover.md` current state/C-ABI tuple pitfalls/next
+  slice/progression, `docs/plan.md` item 7, `docs/forward-design.md`
+  S3/S4, `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and
+  `README.md` decision range.
+
+## D352 — C-ABI list rows of tuple-backed Option and Result elements — 2026-12-28 — accepted
+
+- **Problem:** D351 added standalone C-ABI `Option[(Int|Bool, Int|Bool)]`
+  and `Result[(Int|Bool, Int|Bool), (Int|Bool, Int|Bool)]` values as 24-byte
+  `%T.COptionTuple`/`%T.CResultTuple` aggregates but still rejected those
+  shapes as C-ABI list elements. Wrapping the same 24-byte rows in `%T.CList`
+  lets `List[Option[tuple]]`, `List[Result[tuple, tuple]]`, recursively
+  nested lists, and `Option[List[...]]` compositions cross the C ABI on all
+  three targets without a new internal representation.
+- **Semantics:** A C-ABI extern or export may use
+  `List[Option[(Int|Bool, Int|Bool)]]`,
+  `List[Result[(Int|Bool, Int|Bool), (Int|Bool, Int|Bool)]]`, recursively
+  nested lists of those, and `Option[List[...]]` compositions over them.
+  Each list element is a 24-byte `{tag, field0, field1}` row matching the
+  standalone `%T.COptionTuple`/`%T.CResultTuple` layout: tag `0` means
+  `Some`/`Ok` and `1` means `None`/`Err`; incoming non-zero tags normalize to
+  `1` in both directions; an inactive `Option` `None` row zeroes both
+  tuple fields; active `Bool` tuple fields normalize to `0`/`1` using the
+  variant's own tuple shape; `Result` `Ok` and `Err` rows convert against
+  their declared tuple types, which may differ (for example
+  `(Int, Bool)` versus `(Bool, Int)`). Rows are copy values with no string
+  or list ownership. Native LLVM and owned x86-64 allocate the C `%T.CList`
+  row arrays with 24-byte elements and convert through the existing list
+  conversion paths; wasm32 uses the same 24-byte rows behind the flattened
+  `(ptr, len)`/16-byte sret `%T.CList` convention. Other tuple positions,
+  other arities, nested tuples, and non-scalar tuple fields remain rejected,
+  and general aggregate C ABI (structs, vectors, other tuple shapes) stays
+  unsupported. The shared C-ABI hint now says
+  `two-element scalar tuples (Int|Bool, Int|Bool) (standalone, list elements, Option/Result payloads, and List[Option[...]]/List[Result[...]] rows over those payloads)`.
+- **Implementation:** `crates/compiler/src/abi.rs` extends
+  `is_c_abi_nested_list_element_type` and `is_c_abi_list_element_type` to
+  accept scalar-tuple `Option`/`Result` leaves and updates its doc comments.
+  `crates/compiler/src/machine_ir.rs` mirrors the list-element acceptance,
+  updates the export-signature tests to assert `AbiClass::List` for tuple
+  option/result lists, and keeps invalid tuple option/result list shapes
+  rejected. `crates/compiler/src/llvm_ir.rs` adds `%T.COptionTuple`/
+  `%T.CResultTuple` to the `c_elem_ll` selection in
+  `emit_cabi_list_from_octo` and `emit_octo_list_from_cabi`; the existing
+  recursive option/result conversion branches then handle both directions
+  and named-type emission already recurses through lists.
+  `crates/compiler/src/x86_64.rs` extends `c_abi_nested_list_elem_ty`/
+  `c_abi_list_elem_ty`, adds `c_abi_tuple_option_list_ty`/
+  `c_abi_tuple_result_list_ty`, adds 24-byte stride branches to
+  `emit_c_list_to_internal_at` and `emit_internal_list_to_c_at`, adds
+  `emit_tuple_enum_list_row` (tag normalization, `Bool` masking, zeroed
+  inactive `Option` payloads, per-variant `Result` shapes) to both dispatch
+  chains, and inserts the new guards into all four extern/export list
+  conversion chains so rows never fall through to the `List[Str]` path.
+  `crates/compiler/src/resolve.rs` updates all four C-ABI hint strings and
+  the four UI `expected.stderr` snapshots, extends
+  `resolves_c_abi_scalar_tuple_values` with accepted list option/result
+  tuple signatures (including nested and `Option[List[...]]` forms), and
+  keeps invalid tuple option/result list shapes rejected.
+  `crates/cli/tests/backend.rs` adds
+  `owned_library_exports_scalar_tuple_enum_lists` and
+  `owned_extern_c_scalar_tuple_enum_lists_match_llvm` differential fixtures
+  covering option/result rows, `Bool` and tag normalization, zeroed `None`
+  payloads, mismatched `Ok`/`Err` shapes, nested lists,
+  `Option[List[...]]` composition, and owned/LLVM parity.
+  `tests/wasm/library.octo` adds `wasm_tuple2_opt_rows_echo`,
+  `wasm_tuple2_opt_rows_make`, `wasm_tuple2_res_rows_echo`, and
+  `wasm_tuple2_res_rows_make` (71 → 75 wasm C exports);
+  `tests/wasm/host.mjs` checks 24-byte row normalization and zeroed `None`
+  payloads; `tests/wasm/expected.ll`/`expected.stdout` are refreshed,
+  `crates/cli/tests/wasm.rs` updates `@llvm.used` to `[75 x ptr]`, and
+  `crates/devtool/tests/devtool.rs` updates `wasm C exports: 75`.
+- **Tests and measured evidence (2026-12-28):**
+  - `cargo test -q -p octo-compiler --lib` (397/397).
+  - `cargo test -q -p octo-cli --test backend` (51/51), including both new
+    owned/LLVM tuple option/result list parity fixtures.
+  - `cargo test -q -p octo-cli --test wasm` (4/4) runs the Node host and
+    frozen wasm IR snapshot with the four new exports and leak checks.
+  - `cargo test -q -p octo-cli --test accel wasm_simd_profile_builds` passed.
+  - `cargo test -q -p octo-cli --test m0` (7/7) and
+    `cargo test -q -p octo-dev --test devtool` (10/10) passed.
+  - Owned/LLVM parity survey measured 72/72 with no failures; the full
+    Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+    `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+    -- --check`, and `git diff --check` are clean.
+- **Non-goals kept:** no tuple `Option`/`Result` payloads in other positions,
+  no other tuple arities or nested tuples, no general aggregate C ABI
+  (structs, vectors), no Rust ABI tuple support, no wasm-under-owned support,
+  and no internal tuple/enum layout changes.
+- **Canonical docs:** `docs/design.md` C-ABI value mapping and unsupported
+  list, `docs/handover.md` current state/C-ABI tuple pitfalls/next
+  slice/progression, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+
+## D353 — Standalone scalar-field user-struct C ABI — 2026-12-28 — accepted
+
+- **Problem:** D343–D352 extended the C ABI to scalar- and affine-payload
+  user enums and two-element scalar tuples, but user structs remained
+  rejected everywhere (`E0009`). Structs with one or two `Int`/`Bool` fields
+  have a stable 16-byte two-word layout and copy semantics, so they can cross
+  the C ABI without introducing general aggregate rules.
+- **Semantics:** A C-ABI extern declaration or C export may use a standalone
+  user struct whose definition exists and has one or two fields, each field
+  type `Int` or `Bool` (in either order), as a parameter or return type. Each
+  struct name maps to `%T.CStruct_<Name> = type { i64, i64 }`, emitted only
+  when a C-ABI extern or export signature uses it. Field 0 occupies word 0
+  and field 1 (when present) occupies word 1; an absent second field is zero
+  in both directions. `Int` fields copy directly and `Bool` fields normalize
+  to `0`/`1` in both directions (`zext i1` outward, non-zero-to-true inward).
+  Scalar-field structs are copy values: conversion allocates or transfers no
+  strings or lists, and internal struct layout, field access, and ownership
+  are unchanged. Native SysV passes and returns the two words directly in
+  general-purpose registers (no `byval` and no hidden `sret`); wasm32 uses the
+  same aggregate value, lowered by Clang to an out-pointer plus two flattened
+  `i64` fields. Zero-field structs, structs with three or more fields,
+  non-scalar fields (`Str`, lists, enums, tuples, vectors, nested structs),
+  and structs inside lists/`Option`/`Result` remain rejected, as do
+  general aggregate C ABI shapes. The native Rust ABI is unchanged, and the
+  shared C-ABI hint now lists standalone one- or two-field scalar user
+  structs.
+- **Implementation:** `crates/compiler/src/abi.rs` adds
+  `is_c_abi_scalar_struct_type` plus `classifies_scalar_user_structs`
+  coverage for one-/two-field acceptance and zero-/three-field/non-scalar
+  rejection. `crates/compiler/src/resolve.rs` admits scalar structs in
+  `c_abi_signature_type_ok`, updates all four C-ABI hint strings (and the
+  four matching `tests/ui/{export_types,extern_types,generic_adt_abi,vector_abi}/expected.stderr`
+  snapshots), and adds `resolves_c_abi_scalar_struct_values` covering extern
+  and export signatures plus rejected multi-field, string-field, and
+  list/`Option`/`Result` struct positions. `crates/compiler/src/machine_ir.rs`
+  adds `AbiClass::ScalarStruct` (`"scalar-struct"`, `Copy` ownership) and
+  export-signature tests for accepted structs and rejected three-field
+  structs. `crates/compiler/src/llvm_ir.rs` adds
+  `cabi_scalar_struct_llvm`/`collect_c_abi_scalar_structs`, emits one
+  `%T.CStruct_<Name>` named type per used scalar struct (sorted for
+  determinism), adds `emit_cabi_scalar_struct_from_octo`/
+  `emit_octo_scalar_struct_from_cabi`, routes extern/export signature types
+  and call conversions through them, and adds
+  `emits_c_abi_scalar_struct_values`. `crates/compiler/src/x86_64.rs` adds
+  `c_abi_scalar_struct_ty`/`c_abi_scalar_struct_bools`/
+  `c_abi_scalar_struct_qwords`, classifies scalar structs as two GP slots,
+  admits them in `c_abi_export_ret_ok`, `extern_signature_ok`, and extern
+  value-argument validation, converts extern arguments/returns and export
+  parameters/returns with `Bool` normalization and zeroed absent words, adds
+  the extern-call arm to `emit_struct_rvalue_to_block`, and adds
+  `lowers_c_abi_scalar_struct_values_deterministically`.
+  `crates/cli/tests/backend.rs` adds
+  `owned_library_exports_scalar_struct_values` and
+  `owned_extern_c_scalar_struct_values_match_llvm` differential fixtures
+  covering two-field and one-field structs, `Bool` normalization, zeroed
+  padding words, and owned/LLVM parity. `tests/wasm/library.octo` adds
+  `wasm_struct2_next`, `wasm_struct2_make`, and `wasm_struct1_norm` (75 → 78
+  wasm C exports); `tests/wasm/host.mjs` checks 16-byte out-buffer fields,
+  non-canonical `Bool` input normalization, and zeroed absent words;
+  `tests/wasm/expected.ll`/`expected.stdout` are refreshed,
+  `crates/cli/tests/wasm.rs` updates `@llvm.used` to `[78 x ptr]`, and
+  `crates/devtool/tests/devtool.rs` updates `wasm C exports: 78` and
+  `compiler unit tests: 401`.
+- **Tests and measured evidence (2026-12-28):**
+  - `cargo test -q -p octo-compiler --lib` (401/401), including the new
+    ABI, resolver, LLVM IR, and owned x86-64 scalar-struct tests.
+  - `cargo test -q -p octo-cli --test backend` (53/53), including both new
+    owned/LLVM scalar-struct parity fixtures.
+  - `cargo test -q -p octo-cli --test wasm` (4/4) runs the Node host and
+    frozen wasm IR snapshot with the three new exports and leak checks.
+  - `cargo test -q -p octo-cli --test accel wasm_simd_profile_builds` passed.
+  - `cargo test -q -p octo-cli --test m0` (7/7) and
+    `cargo test -q -p octo-dev --test devtool` (10/10) passed.
+  - Owned/LLVM parity survey measured 72/72 with no failures; the full
+    Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+    `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+    -- --check`, and `git diff --check` are clean.
+- **Non-goals kept:** no struct C-ABI list rows or `Option`/`Result`
+  payloads, no zero-field or three-plus-field structs, no non-scalar struct
+  fields, no general aggregate C ABI (multi-field/nested structs, vectors, other tuples),
+  no Rust ABI struct support, no wasm-under-owned support, and no internal
+  struct layout changes.
+- **Canonical docs:** `docs/design.md` C-ABI value mapping and unsupported
+  list, `docs/handover.md` current state/C-ABI scalar struct pitfalls/next
+  slice/progression, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+
+## D354 — Scalar-field user-struct C-ABI list rows — 2026-12-28 — accepted
+
+- **Problem:** D353 admitted one- or two-field scalar-field user structs as
+  standalone C-ABI values, but `List[Struct]`, nested list rows, and
+  `Option[List[Struct]]` compositions remained rejected (`E0009`). Those
+  shapes have a fixed 16-byte C row (`{ i64, i64 }`) and copy semantics
+  matching D350/D353, so they can reuse the existing list-row machinery
+  without adding general aggregate rules.
+- **Semantics:** A C-ABI extern declaration or C export may use a list whose
+  element chain reaches a validated one- or two-field scalar-field user
+  struct (D353 profile: one or two fields, each `Int` or `Bool`), including
+  `List[Point]`, nested `List[List[Point]]`, and compositions such as
+  `Option[List[Point]]` and other existing list element forms. The C row for
+  each struct element is always the 16-byte `%T.CStruct_<Name> = { i64, i64 }`
+  value from D353, emitted once per used struct name and collected through
+  list/`Option` signatures. Field 0 occupies word 0, field 1 (when present)
+  occupies word 1, an absent second field is zero in both directions, and
+  `Bool` fields normalize to `0`/`1` in both directions. Internal owned rows
+  keep the existing struct layout stride (8 bytes for a one-field struct,
+  16 bytes for a two-field struct in owned x86-64; the internal aggregate
+  type in LLVM), so conversions are stride-aware: C rows are 16-byte strided
+  while internal rows use the struct's layout stride. List ownership transfer
+  is unchanged (the host allocates non-empty buffers with `octo_alloc` and
+  ownership moves across calls), and struct elements allocate or transfer no
+  strings or nested buffers. Structs in standalone `Option[Point]`,
+  `Result[Point, ...]`, `List[Option[Point]]`, or `List[Result[Point, ...]]`
+  positions remain rejected because standalone struct `Option`/`Result`
+  payloads are not mapped. The native Rust ABI is unchanged and the shared
+  C-ABI hint now lists scalar user structs as standalone values, list
+  elements, and `Option[List[...]]` compositions.
+- **Implementation:** `crates/compiler/src/abi.rs` accepts scalar-field
+  structs syntactically in `is_c_abi_list_element_type`/
+  `is_c_abi_nested_list_element_type` and extends
+  `classifies_scalar_user_structs` for list/nested/`Option[List]`
+  classification. `crates/compiler/src/resolve.rs` validates `Ty::Struct`
+  list elements in `c_abi_user_enums_ok`/`c_abi_list_elem_enums_ok` via
+  `is_c_abi_scalar_struct_type`, updates all four C-ABI hint strings (and
+  the four matching `tests/ui/{export_types,extern_types,generic_adt_abi,vector_abi}/expected.stderr`
+  snapshots), and extends `resolves_c_abi_scalar_struct_values` with accepted
+  `List[Point]`/`List[List[Point]]`/`Option[List[Point]]` signatures and
+  rejected `List[Triple]`, `List[Label]`, `List[Option[Point]]`, and
+  `List[Result[Point, Point]]` cases (and updates older struct rejection
+  tests to use three-field structs). `crates/compiler/src/machine_ir.rs`
+  accepts scalar structs in the list element predicates and adds
+  `struct_list_value` / rejected three-field list export tests.
+  `crates/compiler/src/llvm_ir.rs` adds the scalar-struct branch to both
+  list conversions (`%T.CStruct_<Name>` C element selection and per-element
+  reuse of `emit_cabi_scalar_struct_from_octo`/
+  `emit_octo_scalar_struct_from_cabi`) and adds
+  `emits_c_abi_lists_of_scalar_structs`. `crates/compiler/src/x86_64.rs`
+  threads the program through `c_abi_list_ty`/`c_abi_list_elem_ty`/
+  `c_abi_nested_list_elem_ty`/`c_abi_nested_list_ty`/`c_abi_list_option_ty`/
+  `c_abi_option_list_elems_ty`, adds `c_abi_scalar_struct_list_ty`, adds the
+  new class to all four extern/export list guard chains, implements
+  stride-aware `emit_c_scalar_struct_list_row`/`emit_internal_scalar_struct_list_row`
+  with 8/16-byte internal strides and `Bool` normalization/zeroed absent
+  words, wires the internal allocation stride, and adds
+  `lowers_c_abi_scalar_struct_lists_deterministically`.
+  `crates/cli/tests/backend.rs` adds
+  `owned_library_exports_scalar_struct_lists` and
+  `owned_extern_c_scalar_struct_lists_match_llvm` differential fixtures
+  covering two-field and one-field struct rows, `Bool` normalization,
+  ignored/zeroed absent words, nested lists, and `Option[List[Point]]`
+  exported/returned values with owned/LLVM parity. `tests/wasm/library.octo`
+  adds `wasm_struct_rows_echo`, `wasm_struct_rows_make`, and
+  `wasm_flag_rows_echo` (78 → 81 wasm C exports); `tests/wasm/host.mjs`
+  checks 16-byte struct rows, `Bool` normalization in both directions, and
+  zeroed absent second words; `tests/wasm/expected.ll`/`expected.stdout` are
+  refreshed, `crates/cli/tests/wasm.rs` updates `@llvm.used` to `[81 x ptr]`,
+  and `crates/devtool/tests/devtool.rs` updates `wasm C exports: 81` and
+  `compiler unit tests: 403`.
+- **Tests and measured evidence (2026-12-28):**
+  - `cargo test -q -p octo-compiler --lib` (403/403), including the new
+    ABI, resolver, LLVM IR, and owned x86-64 scalar-struct-list tests.
+  - `cargo test -q -p octo-cli --test backend` (55/55), including both new
+    owned/LLVM scalar-struct-list parity fixtures.
+  - `cargo test -q -p octo-cli --test wasm` (4/4) runs the Node host and
+    frozen wasm IR snapshot with the three new exports and leak checks.
+  - `cargo test -q -p octo-cli --test accel wasm_simd_profile_builds` passed.
+  - `cargo test -q -p octo-cli --test m0` (7/7) and
+    `cargo test -q -p octo-dev --test devtool` (10/10) passed.
+  - Owned/LLVM parity survey measured 72/72 with no failures; the full
+    Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+    `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+    -- --check`, and `git diff --check` are clean.
+- **Non-goals kept:** no struct `Option`/`Result` payloads or
+  `List[Option[Struct]]`/`List[Result[Struct, ...]]` rows, no zero-field or
+  three-plus-field structs, no non-scalar struct fields, no general aggregate
+  C ABI (multi-field/nested structs, vectors, other tuples), no Rust ABI
+  struct support, no wasm-under-owned support, and no internal struct layout
+  changes.
+- **Canonical docs:** `docs/design.md` C-ABI value mapping and unsupported
+  list, `docs/handover.md` current state/C-ABI struct-list pitfalls/next
+  slice/progression, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+
+## D355 — Standalone struct-payload `Option`/`Result` C ABI values — 2026-12-28 — accepted
+
+- **Problem:** D353/D354 admitted one- or two-field scalar-field user structs
+  as standalone C-ABI values and list elements, but standalone
+  `Option[Struct]` and `Result[Struct, Struct]` signatures remained rejected
+  (`E0009`). Those shapes have a fixed 24-byte copy aggregate (`{i64, i64,
+  i64}`) matching D349/D351, so they can reuse the existing standalone
+  `Option`/`Result` conversion machinery without adding general aggregate
+  rules.
+- **Semantics:** A C-ABI extern declaration or C export may use
+  `Option[S]` and `Result[S1, S2]` where each `S` is a validated one- or
+  two-field scalar-field user struct (D353 profile: one or two fields, each
+  `Int` or `Bool`). Each value maps to the 24-byte
+  `%T.COptionStruct`/`%T.CResultStruct = type { i64, i64, i64 }` aggregate
+  emitted only when a C-ABI signature uses the class: tag `0` is
+  `Some`/`Ok`, non-zero tags normalize to `1` for `None`/`Err` (and accept
+  any non-zero tag as that variant). The active payload struct occupies
+  words 0 and 1 using the D353 scalar-struct rules: field 0 in word 0, field
+  1 (when present) in word 1, an absent second word zeroed in both
+  directions, and `Bool` fields normalized to `0`/`1` in both directions.
+  Inactive `Option` payload words and inactive `Result` variant payload words
+  are zeroed in both directions. Struct payloads allocate or transfer no
+  strings or buffers, and copy semantics are unchanged. Native SysV passes
+  and returns `%T.COptionStruct`/`%T.CResultStruct` by `byval`/hidden `sret`
+  memory; wasm32 lowers to an out-pointer plus three flattened `i64` JS
+  arguments (tag and two payload words), matching D351. `List[Option[S]]`/
+  `List[Result[S, ...]]` rows and nested list compositions remain rejected,
+  as do zero-field, three-plus-field, and non-scalar struct profiles. The
+  native Rust ABI is unchanged and the shared C-ABI hint now lists scalar
+  user structs as standalone values, `Option`/`Result` payloads, list
+  elements, and `Option[List[...]]` compositions.
+- **Implementation:** `crates/compiler/src/abi.rs` adds
+  `CAbiClass::StructOption`/`StructResult`, syntactic `Ty::Struct(_)`
+  classification for `Option`/`Result` payloads, the
+  `is_c_abi_struct_option_type`/`is_c_abi_struct_result_type` predicates,
+  and extends the large/option/result aggregate predicates.
+  `crates/compiler/src/machine_ir.rs` adds `AbiClass::StructOption`/
+  `StructResult` with `"struct-option"`/`"struct-result"` names, copy
+  ownership, and scalar-struct profile guards for the Option/Result arms.
+  `crates/compiler/src/resolve.rs` updates all four C-ABI hint strings (and
+  the four matching `tests/ui/{export_types,extern_types,generic_adt_abi,vector_abi}/expected.stderr`
+  snapshots) and extends `resolves_c_abi_scalar_struct_values` with accepted
+  `Option[Point]`/`Result[Point, Flag]`/`Result[Point, Point]` signatures
+  plus rejected `Option[Triple]`/`Result[Label, Label]` and list-row cases.
+  `crates/compiler/src/llvm_ir.rs` emits `%T.COptionStruct`/
+  `%T.CResultStruct` named types when used (via
+  `c_abi_uses_struct_option`/`c_abi_uses_struct_result`), returns them from
+  `cabi_option_llvm`/`cabi_result_llvm`, adds
+  `emit_struct_c_words`/`emit_struct_from_c_words` and
+  `emit_cabi_struct_option_from_octo`/`emit_octo_struct_option_from_cabi`/
+  `emit_cabi_struct_result_from_octo`/`emit_octo_struct_result_from_cabi`,
+  and dispatches them from the existing option/result conversion entry
+  points; it adds `emits_c_abi_struct_option_and_result_values`.
+  `crates/compiler/src/x86_64.rs` adds
+  `c_abi_struct_option_ty`/`c_abi_struct_result_ty`, excludes them from the
+  generic large-aggregate arm while including them in the scalar/aggregate
+  value arm, wires 24-byte SysV `byval`/hidden-`sret` extern and export
+  paths with struct word normalization and inactive/absent word zeroing, and
+  adds `lowers_c_abi_struct_option_and_result_values_deterministically`.
+  `crates/cli/tests/backend.rs` adds
+  `owned_library_exports_scalar_struct_options_and_results` and
+  `owned_extern_c_scalar_struct_options_and_results_match_llvm` differential
+  fixtures covering two-field and one-field struct payloads, tag
+  normalization, `Bool` normalization, zeroed absent/inactive words, and
+  owned/LLVM parity. `tests/wasm/library.octo` adds
+  `wasm_struct2_opt_next`, `wasm_struct2_opt_make`,
+  `wasm_struct2_opt_none`, `wasm_struct2_res_next`, and
+  `wasm_struct2_res_make` (81 → 86 wasm C exports); `tests/wasm/host.mjs`
+  checks 24-byte normalized tags/words and zeroed inactive payloads;
+  `tests/wasm/expected.ll`/`expected.stdout` are refreshed,
+  `crates/cli/tests/wasm.rs` updates `@llvm.used` to `[86 x ptr]`, and
+  `crates/devtool/tests/devtool.rs` updates `wasm C exports: 86` and
+  `compiler unit tests: 405`.
+- **Tests and measured evidence (2026-12-28):**
+  - `cargo test -q -p octo-compiler --lib` (405/405), including the new
+    ABI, machine-IR, resolver, LLVM IR, and owned x86-64 struct
+    option/result tests.
+  - `cargo test -q -p octo-cli --test backend` (57/57), including both new
+    owned/LLVM struct option/result parity fixtures.
+  - `cargo test -q -p octo-cli --test wasm` (4/4) runs the Node host and
+    frozen wasm IR snapshot with the five new exports and leak checks.
+  - `cargo test -q -p octo-cli --test accel wasm_simd_profile_builds` passed.
+  - `cargo test -q -p octo-cli --test m0` (7/7) and
+    `cargo test -q -p octo-dev --test devtool` (10/10) passed.
+  - Owned/LLVM parity survey measured 72/72 with no failures; the full
+    Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+    `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+    -- --check`, and `git diff --check` are clean.
+- **Non-goals kept:** no `List[Option[Struct]]`/`List[Result[Struct, ...]]`
+  list rows or nested list compositions, no zero-field or three-plus-field
+  structs, no non-scalar struct fields, no general aggregate C ABI
+  (multi-field/nested structs, vectors, other tuples), no Rust ABI struct
+  support, no wasm-under-owned support, and no internal struct/enum layout
+  changes.
+- **Canonical docs:** `docs/design.md` C-ABI value mapping and unsupported
+  list, `docs/handover.md` current state/C-ABI struct pitfalls/next
+  slice/progression, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+
+## D356 — Struct-payload `Option`/`Result` C ABI list rows — 2026-12-28 — accepted
+
+- **Problem:** D355 admitted standalone `Option[S]`/`Result[S1, S2]` C ABI
+  values over one- or two-field scalar user structs, but the same row shapes
+  as C-ABI list elements (`List[Option[S]]`, `List[Result[S1, S2]]`, nested
+  lists, and `Option[List[...]]` compositions) remained rejected (`E0009`).
+  These rows reuse the fixed 24-byte `%T.COptionStruct`/`%T.CResultStruct`
+  payloads from D355 and the list-row machinery from D352/D354.
+- **Semantics:** A C-ABI extern declaration or C export may use a list whose
+  element chain reaches `Option[S]` or `Result[S1, S2]` where each `S` is a
+  validated one- or two-field scalar user struct (D353 profile), including
+  `List[Option[S]]`, `List[Result[S1, S2]]`, recursively nested lists, and
+  `Option[List[...]]` compositions. C rows are always the fixed 24-byte
+  `%T.COptionStruct`/`%T.CResultStruct = type { i64, i64, i64 }` values
+  (tag `0` = `Some`/`Ok`, non-zero normalized to `1` = `None`/`Err`); the
+  active payload struct occupies words 0/1 with the D353 field/word and
+  `Bool` normalization rules and an absent second word zeroed, while inactive
+  `Option`/`Result` payload words are zeroed in both directions. Internal
+  owned rows use the enum layout stride, which is 16 bytes when the widest
+  variant payload is a one-field struct and 24 bytes for a two-field payload,
+  so conversions are stride-aware: C rows are 24-byte strided while internal
+  rows use the enum layout stride. List ownership transfer follows the
+  existing rules (hosts allocate non-empty buffers with `octo_alloc`,
+  ownership moves across calls, and the internal array is freed after
+  conversion); struct payloads carry no strings or nested buffers. The
+  native Rust ABI is unchanged and the shared C-ABI hint now lists
+  `List[Option[...]]`/`List[Result[...]]` rows over scalar user struct
+  payloads.
+- **Implementation:** `crates/compiler/src/abi.rs` admits `Option[Struct]` and
+  `Result[Struct, Struct]` leaves in
+  `is_c_abi_list_element_type`/`is_c_abi_nested_list_element_type` (resolver
+  validates the scalar profile). `crates/compiler/src/machine_ir.rs` adds
+  the matching scalar-struct-guarded cases to both list element predicates.
+  `crates/compiler/src/resolve.rs` updates all four C-ABI hint strings (and
+  the matching UI stderr snapshots) and extends
+  `resolves_c_abi_scalar_struct_values` with accepted list/nested/
+  `Option[List[...]]` struct option/result signatures plus rejected
+  `List[Option[Triple]]`/`List[Result[Point, Label]]` cases.
+  `crates/compiler/src/llvm_ir.rs` selects `%T.COptionStruct`/
+  `%T.CResultStruct` as the C element type in both list conversions (both
+  already dispatch option/result rows through the D355 conversions) and adds
+  `emits_c_abi_lists_of_struct_options_and_results`.
+  `crates/compiler/src/x86_64.rs` adds `c_abi_struct_option_list_ty`/
+  `c_abi_struct_result_list_ty` and the scalar-struct list predicate cases,
+  adds both predicates to all four extern/export list guard chains, uses the
+  fixed 24-byte C stride on internal-to-C allocation and the internal enum
+  stride on C-to-internal allocation, adds stride-aware
+  `emit_c_struct_enum_list_row`/`emit_internal_struct_enum_list_row` with
+  tag/`Bool` normalization and zeroed inactive/absent words, and adds
+  `lowers_c_abi_struct_enum_lists_deterministically`.
+  `crates/cli/tests/backend.rs` adds
+  `owned_library_exports_scalar_struct_option_lists` and
+  `owned_extern_c_scalar_struct_option_lists_match_llvm` differential
+  fixtures covering one- and two-field payloads, tag/word normalization,
+  nested lists, `Option[List[...]]`, and owned/LLVM parity.
+  `tests/wasm/library.octo` adds `wasm_struct2_opt_rows_echo`,
+  `wasm_struct2_opt_rows_make`, `wasm_struct2_res_rows_echo`, and
+  `wasm_struct2_res_rows_make` (86 → 90 wasm C exports);
+  `tests/wasm/host.mjs` checks 24-byte normalized rows and zeroed
+  inactive/absent words; `tests/wasm/expected.ll`/`expected.stdout` are
+  refreshed, `crates/cli/tests/wasm.rs` updates `@llvm.used` to
+  `[90 x ptr]`, and `crates/devtool/tests/devtool.rs` updates
+  `wasm C exports: 90` and `compiler unit tests: 407`.
+- **Tests and measured evidence (2026-12-28):**
+  - `cargo test -q -p octo-compiler --lib` (407/407), including the new
+    ABI, machine-IR, resolver, LLVM IR, and owned x86-64 struct option/result
+    list tests.
+  - `cargo test -q -p octo-cli --test backend` (59/59), including both new
+    owned/LLVM struct option/result list parity fixtures.
+  - `cargo test -q -p octo-cli --test wasm` (4/4) runs the Node host and
+    frozen wasm IR snapshot with the four new exports and leak checks.
+  - `cargo test -q -p octo-cli --test accel wasm_simd_profile_builds` passed.
+  - `cargo test -q -p octo-cli --test m0` (7/7) and
+    `cargo test -q -p octo-dev --test devtool` (10/10) passed.
+  - Owned/LLVM parity survey measured 72/72 with no failures; the full
+    Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+    `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+    -- --check`, and `git diff --check` are clean.
+- **Non-goals kept:** no struct-payload `Option`/`Result` rows composed with
+  other aggregate elements beyond existing recursive list/`Option[List[...]]`
+  shapes, no zero-field or three-plus-field structs, no non-scalar struct
+  fields, no general aggregate C ABI (multi-field/nested structs, vectors,
+  other tuples), no Rust ABI struct support, no wasm-under-owned support, and
+  no internal struct/enum layout changes.
+- **Canonical docs:** `docs/design.md` C-ABI value mapping and unsupported
+  list, `docs/handover.md` current state/C-ABI struct pitfalls/next
+  slice/progression, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+
+## D357 — Standalone `Option`/`Result` C ABI values over scalar-payload user enums — 2026-12-28 — accepted
+- **Problem:** D343/D344 admitted scalar-payload user enums as C-ABI list rows
+  and standalone values, but standalone `Option[E]`/`Result[E1, E2]` C-ABI
+  parameters and returns with scalar-payload user-enum payloads remained
+  rejected (`E0009`). The existing option/result C-ABI conversions only
+  dispatched scalar, tuple, and struct payload profiles.
+- **Semantics:** A C-ABI extern declaration or C export may use standalone
+  `Option[E]`, `Result[E1, E2]` parameters and returns where each payload
+  enum satisfies the D343 scalar-payload profile (at least one variant, each
+  variant zero or one `Int`/`Bool` field). Each value maps to a 24-byte
+  `%T.COptionEnum`/`%T.CResultEnum = type { i64, i64, i64 }` aggregate emitted
+  only when used: field 0 is the normalized outer tag (`0` `Some`/`Ok`,
+  non-zero normalized to `1` for `None`/`Err`), field 1 is the active inner
+  enum variant tag normalized to the last variant when out of range, and
+  field 2 is the active inner `Int` payload or non-zero-to-true `Bool`
+  payload; an inactive `Option` `None` zeroes fields 1 and 2 in both
+  directions. Native SysV passes and returns these 24-byte values through
+  `byval`/hidden-`sret` memory, while wasm32 uses an out-pointer plus three
+  flattened `i64` JS arguments. `Result[E, Int]` mixed/non-enum payloads,
+  affine/multi-field payload enums, and list rows
+  `List[Option[E]]`/`List[Result[E1, E2]]` remain rejected; the native Rust
+  ABI and internal enum layout are unchanged.
+- **Implementation:** `crates/compiler/src/abi.rs` adds
+  `CAbiClass::EnumOption`/`EnumResult` and
+  `is_c_abi_enum_option_type`/`is_c_abi_enum_result_type`, maps
+  `Ty::Option(Enum)`/`Ty::Result(Enum, Enum)`, and includes both in the
+  large/option/result predicates. `crates/compiler/src/resolve.rs` requires
+  the scalar enum profile for enum option/result payloads, updates all four
+  C-ABI hint strings (and matching UI stderr snapshots), and adds
+  `resolves_c_abi_scalar_enum_option_and_result_values`.
+  `crates/compiler/src/machine_ir.rs` adds `AbiClass::EnumOption`/`EnumResult`
+  (`"enum-option"`/`"enum-result"`), classifies enum option/result types as
+  `AbiOwnership::Copy`, and extends `classifies_export_abi_signatures`.
+  `crates/compiler/src/llvm_ir.rs` emits the named types only when used,
+  selects them in `cabi_option_llvm`/`cabi_result_llvm`, adds the four
+  `emit_{cabi,octo}_enum_{option,result}_{from_octo,from_cabi}` conversions
+  reusing the scalar user-enum helpers, and adds
+  `emits_c_abi_enum_option_and_result_values`.
+  `crates/compiler/src/x86_64.rs` adds
+  `c_abi_enum_option_ty`/`c_abi_enum_result_ty`, admits them as 24-byte large
+  aggregates with extern/export argument and return conversion arms sharing
+  `emit_user_enum_normalize`, excludes them from the generic large-aggregate
+  arm while keeping them in the scalar-`Value` extern-call argument
+  validation branch, and adds
+  `lowers_c_abi_enum_option_and_result_values_deterministically`.
+  `crates/cli/tests/backend.rs` adds
+  `owned_library_exports_scalar_enum_options_and_results` and
+  `owned_extern_c_scalar_enum_options_and_results_match_llvm` differential
+  fixtures covering out-of-range outer/inner tags, `Bool` normalization,
+  zeroed `None` inner words, and owned/LLVM parity.
+  `tests/wasm/library.octo` adds `wasm_enum_opt_next`, `wasm_enum_opt_make`,
+  `wasm_enum_opt_none`, `wasm_enum_res_next`, and `wasm_enum_res_make`
+  (90 → 95 wasm C exports); `tests/wasm/host.mjs` checks normalized
+  24-byte values; `tests/wasm/expected.ll`/`expected.stdout` are refreshed;
+  `crates/cli/tests/wasm.rs` updates `@llvm.used` to `[95 x ptr]`; and
+  `crates/devtool/tests/devtool.rs` updates `wasm C exports: 95` and
+  `compiler unit tests: 410`.
+- **Tests and measured evidence (2026-12-28):**
+  - `cargo test -q -p octo-compiler --lib` (410/410), including the new ABI,
+    machine-IR, resolver, LLVM IR, and owned x86-64 enum option/result value
+    tests.
+  - `cargo test -q -p octo-cli --test backend` (61/61), including both new
+    owned/LLVM enum option/result parity fixtures.
+  - `cargo test -q -p octo-cli --test wasm` (4/4) runs the Node host and
+    frozen wasm IR snapshot with the five new exports and leak checks.
+  - `cargo test -q -p octo-cli --test accel wasm_simd_profile_builds` passed.
+  - `cargo test -q -p octo-cli --test m0` (7/7) and
+    `cargo test -q -p octo-dev --test devtool` (10/10) passed.
+  - Owned/LLVM parity survey measured 72/72 with no failures; the full
+    Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+    `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+    -- --check`, and `git diff --check` are clean.
+- **Non-goals kept:** no enum-payload `Option`/`Result` list rows or nested
+  list compositions, no affine/multi-field/nested-payload payload enums, no
+  mixed scalar enum/non-enum `Result` payloads, no general aggregate C ABI,
+  no Rust ABI enum support, no wasm-under-owned support, and no internal
+  enum layout changes.
+- **Canonical docs:** `docs/design.md` C-ABI value mapping and unsupported
+  list, `docs/handover.md` current state/C-ABI enum pitfalls/next
+  slice/progression, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+
+## D358 — Scalar-user-enum-payload `Option`/`Result` C ABI list rows — 2026-12-28 — accepted
+- **Problem:** D357 admitted standalone `Option[E]`/`Result[E1, E2]` C-ABI
+  values over scalar-payload user enums, but the same row shapes as C-ABI
+  list elements (`List[Option[E]]`, `List[Result[E1, E2]]`, recursively nested
+  lists, and `Option[List[...]]` compositions) remained rejected (`E0009`).
+  These rows reuse the fixed 24-byte `%T.COptionEnum`/`%T.CResultEnum` values
+  from D357 and the stride-aware list-row machinery from D352/D356.
+- **Semantics:** A C-ABI extern declaration or C export may use a list whose
+  element chain reaches `Option[E]` or `Result[E1, E2]` where each `E`
+  satisfies the D343 scalar-payload user-enum profile (at least one variant,
+  each variant zero or one `Int`/`Bool` field), including nested lists and
+  `Option[List[...]]` compositions. C rows are always the fixed 24-byte
+  `%T.COptionEnum`/`%T.CResultEnum = type { i64, i64, i64 }` values (outer tag
+  `0` = `Some`/`Ok`, non-zero normalized to `1` = `None`/`Err`; field 1 the
+  normalized active inner variant tag; field 2 the normalized inner `Int` or
+  non-zero-to-true `Bool` payload). Internal owned rows use the enum layout
+  stride (16 bytes when both payload enums are unit-only, 24 bytes otherwise),
+  so conversions are stride-aware; inactive `Option` `None` inner tag/payload
+  words are zeroed in both directions. List ownership transfer follows the
+  existing rules; enum payloads carry no strings or nested buffers. Affine
+  enum payloads inside list `Option`/`Result` shapes, mixed non-enum
+  `Result` payloads, and general aggregate C ABI remain rejected; the native
+  Rust ABI and internal enum layout are unchanged.
+- **Implementation:** `crates/compiler/src/abi.rs` admits `Option[Enum]` and
+  `Result[Enum, Enum]` leaves in
+  `is_c_abi_list_element_type`/`is_c_abi_nested_list_element_type`.
+  `crates/compiler/src/machine_ir.rs` adds the matching scalar-user-enum
+  cases to both list element predicates and extends the D357
+  `classifies_export_abi_signatures` block with list signature assertions.
+  `crates/compiler/src/resolve.rs` requires the scalar enum profile for
+  `Option[E]`/`Result[E1, E2]` payloads inside list positions (affine payloads
+  stay rejected), updates all four C-ABI hint strings (and matching UI stderr
+  snapshots), and extends
+  `resolves_c_abi_scalar_enum_option_and_result_values` with accepted list/
+  nested/`Option[List[...]]` signatures plus a rejected affine
+  `List[Option[Msg]]` case.
+  `crates/compiler/src/llvm_ir.rs` selects `%T.COptionEnum`/`%T.CResultEnum`
+  in both `c_elem_ll` list conversions (the option/result conversions and
+  named-type walkers already dispatch enum payloads after D357) and adds
+  `emits_c_abi_lists_of_enum_options_and_results`.
+  `crates/compiler/src/x86_64.rs` extends `c_abi_list_elem_ty`/
+  `c_abi_nested_list_elem_ty`, adds
+  `c_abi_enum_option_list_ty`/`c_abi_enum_result_list_ty` to all four
+  extern/export list guard chains and allocation stride branches, adds
+  stride-aware `emit_c_enum_enum_list_row`/`emit_internal_enum_enum_list_row`
+  reusing `emit_user_enum_normalize` for outer/inner tag and `Bool`
+  normalization with zeroed inactive `None` inner words, and adds
+  `lowers_c_abi_enum_enum_lists_deterministically`.
+  `crates/cli/tests/backend.rs` adds
+  `owned_library_exports_scalar_enum_option_lists` and
+  `owned_extern_c_scalar_enum_option_lists_match_llvm` differential fixtures
+  covering outer/inner tag and `Bool` payload normalization, zeroed `None`
+  inner words, nested lists, `Option[List[...]]`, and owned/LLVM parity.
+  `tests/wasm/library.octo` adds `wasm_enum_opt_rows_echo`,
+  `wasm_enum_opt_rows_make`, `wasm_enum_res_rows_echo`, and
+  `wasm_enum_res_rows_make` (95 → 99 wasm C exports);
+  `tests/wasm/host.mjs` checks 24-byte normalized rows and zeroed inactive
+  inner words; `tests/wasm/expected.ll`/`expected.stdout` are refreshed,
+  `crates/cli/tests/wasm.rs` updates `@llvm.used` to `[99 x ptr]`, and
+  `crates/devtool/tests/devtool.rs` updates `wasm C exports: 99` and
+  `compiler unit tests: 412`.
+- **Tests and measured evidence (2026-12-28):**
+  - `cargo test -q -p octo-compiler --lib` (412/412), including the new
+    machine-IR, resolver, LLVM IR, and owned x86-64 enum option/result list
+    tests.
+  - `cargo test -q -p octo-cli --test backend` (63/63), including both new
+    owned/LLVM enum option/result list parity fixtures.
+  - `cargo test -q -p octo-cli --test wasm` (4/4) runs the Node host and
+    frozen wasm IR snapshot with the four new exports and leak checks.
+  - `cargo test -q -p octo-cli --test accel wasm_simd_profile_builds` passed.
+  - `cargo test -q -p octo-cli --test m0` (7/7) and
+    `cargo test -q -p octo-dev --test devtool` (10/10) passed.
+  - Owned/LLVM parity survey measured 72/72 with no failures; the full
+    Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+    `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+    -- --check`, and `git diff --check` are clean.
+- **Non-goals kept:** no affine-enum payloads inside list `Option`/`Result`
+  shapes, no enum-payload rows composed with other aggregate elements beyond
+  existing recursive list/`Option[List[...]]` shapes, no mixed non-enum
+  `Result` payloads, no general aggregate C ABI, no Rust ABI enum support, no
+  wasm-under-owned support, and no internal enum layout changes.
+- **Canonical docs:** `docs/design.md` C-ABI value mapping and unsupported
+  list, `docs/handover.md` current state/C-ABI enum pitfalls/next
+  slice/progression, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+
+## D359 — Standalone mixed scalar/`Str` `Result[T, E]` C ABI values — 2026-12-28 — accepted
+- **Problem:** D103/D104 admitted scalar-only
+  `Result[Int|Bool, Int|Bool]` and affine `Result[Str, Str]` C-ABI values,
+  but mixed scalar/`Str` results such as `Result[Int, Str]`,
+  `Result[Bool, Str]`, `Result[Str, Bool]`, and `Result[Str, Int]` remained
+  rejected (`E0009`) even though they work internally. These shapes fit the
+  fixed 24-byte aggregate pattern without general aggregate C ABI.
+- **Semantics:** A C-ABI extern declaration or C export may use a standalone
+  `Result[T, E]` where one payload is `Int`/`Bool` and the other is `Str`
+  (either order). The value maps to `%T.CResultMixed = type { i64, i64, i64 }`,
+  emitted only when used: field 0 is the normalized tag (`0` `Ok`, non-zero
+  normalized to `1` `Err`); the active scalar side stores the `Int` or
+  non-zero-to-true `Bool` in field 1 and zeroes field 2; the active `Str` side
+  stores `(ptr, len)` in fields 1 and 2, transferring an owned buffer or
+  cloning a borrowed literal with `octo_str_clone` in octo->C returns and
+  taking ownership of the incoming buffer in C->octo parameters, where the
+  inactive side becomes a deterministic zero scalar or empty non-owned
+  string. Conversions are tag-branching so an inactive `Str` side is never
+  transferred or cloned. Native SysV passes/returns the 24-byte aggregate
+  through `byval`/hidden `sret`; wasm32 uses flattened `(tag, word0, word1)`
+  JS arguments and a 24-byte sret return. Mixed `Result` values inside lists
+  (`List[Result[Int, Str]]`), `Option`, or other mixed payloads (`Str`/list,
+  `Str`/struct) remain rejected; the native Rust ABI, internal `Result`
+  layout, and other general aggregate C ABI stay unchanged.
+- **Implementation:** `crates/compiler/src/abi.rs` adds
+  `CAbiClass::MixedStrResult`, maps `Result[Int|Bool, Str]` and
+  `Result[Str, Int|Bool]` through `c_abi_class`, adds
+  `is_c_abi_mixed_str_result_type`, includes it in the large-result and
+  result predicates, and updates classification tests (`list(result(Int,
+  Str))` stays rejected). `crates/compiler/src/resolve.rs` updates all four
+  C-ABI hint strings, adds `resolves_c_abi_mixed_string_results`, and adjusts
+  negative cases to other unsupported shapes. `crates/compiler/src/machine_ir.rs`
+  adds `AbiClass::MixedStrResult` (`"mixed-str-result"`) with owned/
+  caller-owned transfer classification, signature assertions, and
+  `bad_mixed_result` rejection. `crates/compiler/src/llvm_ir.rs` declares
+  `%T.CResultMixed` only when used, selects it in `cabi_result_llvm`, adds
+  `emit_mixed_result_c_fields`, `emit_cabi_mixed_str_result_from_octo`,
+  `emit_mixed_result_payload_from_c`, `emit_mixed_result_zero_payload`, and
+  `emit_octo_mixed_str_result_from_cabi`, and adds
+  `emits_c_abi_mixed_str_results` covering library, executable, and wasm
+  output. `crates/compiler/src/x86_64.rs` adds `c_abi_mixed_str_result_ty`,
+  includes it in `c_abi_large_ty` for 24-byte stack/sret passing and signature
+  acceptance, adds export-wrapper and extern-call argument/return conversion
+  branches with owned-buffer clone/transfer and zeroed inactive words, and
+  adds `lowers_c_abi_mixed_str_results_deterministically`.
+  `crates/cli/tests/backend.rs` adds
+  `owned_library_exports_mixed_scalar_string_results` and
+  `owned_extern_c_mixed_scalar_string_results_match_llvm` differential
+  fixtures covering all four mixed shapes, tag and `Bool` normalization,
+  zeroed inactive scalar words, string transfer/cloning, and owned/LLVM
+  parity. `tests/wasm/library.octo` adds `wasm_resmix_is_echo`,
+  `wasm_resmix_is_make`, `wasm_resmix_bs_flip`, `wasm_resmix_sb_make`, and
+  `wasm_resmix_si_wrap` (99 → 104 wasm C exports); `tests/wasm/host.mjs`
+  checks normalized rows and strings; `tests/wasm/expected.ll`/
+  `expected.stdout` are refreshed; `crates/cli/tests/wasm.rs` updates
+  `@llvm.used` to `[104 x ptr]`; and `crates/devtool/tests/devtool.rs`
+  updates `wasm C exports: 104` and `compiler unit tests: 415`.
+- **Tests and measured evidence (2026-12-28):**
+  - `cargo test -q -p octo-compiler --lib` (415/415), including the new
+    ABI classification, resolver, machine-IR, LLVM IR, and owned x86-64
+    mixed-result tests.
+  - `cargo test -q -p octo-cli --test backend` (65/65), including both new
+    owned/LLVM mixed-result library and extern-bridge parity fixtures.
+  - `cargo test -q -p octo-cli --test wasm` (4/4) runs the Node host and
+    frozen wasm IR snapshot with the five new exports and leak checks.
+  - `cargo test -q -p octo-cli --test accel wasm_simd_profile_builds` passed.
+  - `cargo test -q -p octo-cli --test m0` (7/7) and
+    `cargo test -q -p octo-dev --test devtool` (10/10) passed.
+  - Owned/LLVM parity survey measured 72/72 with no failures; the full
+    Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+    `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+    -- --check`, and `git diff --check` are clean.
+- **Non-goals kept:** no mixed scalar/`Str` results inside lists or options,
+  no mixed list/struct/string or other non-scalar `Result` payloads, no
+  general aggregate C ABI, no Rust ABI enum/aggregate support, no wasm under
+  owned, and no internal `Result` layout changes.
+- **Canonical docs:** `docs/design.md` C-ABI value mapping and unsupported
+  list, `docs/handover.md` current state/C-ABI pitfalls/next slice/
+  progression, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+
+## D360 — Mixed scalar/`Str` `Result` C ABI list rows — 2026-12-28 — accepted
+- **Problem:** D359 admitted standalone mixed scalar/`Str` `Result[T, E]`
+  C-ABI values (`Result[Int|Bool, Str]`/`Result[Str, Int|Bool]`) but rejected
+  them as list elements. These rows fit the existing fixed 24-byte
+  `%T.CResultMixed` aggregate and recursive list/`Option[List[...]]`
+  conversion pattern without introducing general aggregate C ABI.
+- **Semantics:** A C-ABI extern declaration or C export may use
+  `List[Result[Int|Bool, Str]]` and `List[Result[Str, Int|Bool]]`, recursively
+  nested lists of those rows, and `Option[List[...]]` compositions over them.
+  Each element maps to the fixed 24-byte `%T.CResultMixed = type { i64, i64,
+  i64 }` row in C-facing lists: field 0 is the normalized tag (`0` `Ok`,
+  non-zero normalized to `1` `Err`); an active scalar side stores the `Int` or
+  non-zero-to-true `Bool` in field 1 and zeroes field 2; an active `Str` side
+  stores `(ptr, len)` in fields 1 and 2, transferring an owned buffer or
+  cloning a borrowed literal with `octo_str_clone` in octo->C conversions and
+  taking ownership of the incoming buffer in C->octo conversions, where the
+  inactive side becomes a deterministic zero scalar or empty non-owned string.
+  Internal owned rows use the 32-byte enum layout (`{tag, ptr, len, owned}`
+  on the `Str` side), so list conversions are stride-aware (24-byte C rows,
+  32-byte internal rows) and tag-branching, never transferring or cloning an
+  inactive string side. Standalone `Option[Result[...]]`,
+  `List[Option[Result[...]]]`, `List[Result[Str, List[Int]]]`,
+  `List[Result[Int, Option[Str]]]`, and other mixed payloads stay rejected;
+  the native Rust ABI and internal `Result` layout are unchanged.
+- **Implementation:** `crates/compiler/src/abi.rs` adds mixed scalar/`Str`
+  arms to both list element predicates
+  (`is_c_abi_nested_list_element_type`/`is_c_abi_list_element_type`) and
+  updates classification tests to accept `List[Result[Int|Bool, Str]]`-shaped
+  rows and nested/`Option[List[...]]` compositions while rejecting other mixed
+  shapes. `crates/compiler/src/machine_ir.rs` adds matching list element arms
+  and a `mixed_list` signature assertion (`List` owner, `Owned`/
+  `CallerOwned` transfer). `crates/compiler/src/resolve.rs` updates all four
+  C-ABI hint strings to mention mixed scalar/`Str` payloads "(standalone and
+  `List[Result[...]]` rows)" and extends
+  `resolves_c_abi_mixed_string_results` with accepted list/nested-list/
+  `Option[List[...]]` shapes plus rejections for
+  `List[Result[Str, List[Int]]]`, `List[Option[Result[Int, Str]]]`,
+  `List[Result[Int, Option[Str]]]`, and `Option[Result[Int, Str]]`.
+  `crates/compiler/src/llvm_ir.rs` selects `%T.CResultMixed` in both
+  `c_elem_ll` list conversion sites and adds
+  `emits_c_abi_lists_of_mixed_str_results`. `crates/compiler/src/x86_64.rs`
+  adds mixed scalar/`Str` arms to `c_abi_list_elem_ty`/
+  `c_abi_nested_list_elem_ty`, adds `c_abi_mixed_str_result_list_ty` to all
+  eight list guard sites, allocation/loop stride branches (24-byte C rows
+  versus 32-byte internal enum rows), dispatch branches, and new emitters
+  `emit_c_mixed_str_result_list_row`, `emit_c_mixed_result_side_payload`,
+  `emit_internal_mixed_str_result_list_row`, and
+  `emit_internal_mixed_result_side` with tag/`Bool` normalization, owned/
+  buffer transfer or `octo_str_clone`, and zeroed inactive words, plus
+  `lowers_c_abi_mixed_str_result_lists_deterministically`.
+  `crates/cli/tests/backend.rs` adds
+  `owned_library_exports_mixed_scalar_string_result_lists` and
+  `owned_extern_c_mixed_scalar_string_result_lists_match_llvm` differential
+  fixtures covering all four mixed shapes, tag and `Bool` normalization,
+  zeroed inactive scalar words, string transfer/cloning, nested/
+  `Option[List[...]]` signatures, and owned/LLVM parity.
+  `tests/wasm/library.octo` adds `wasm_resmix_rows_is_echo`,
+  `wasm_resmix_rows_is_make`, `wasm_resmix_rows_sb_flip`, and
+  `wasm_resmix_rows_si_make` (104 → 108 wasm C exports); `tests/wasm/host.mjs`
+  checks 24-byte normalized rows, zeroed inactive inner words, and strings;
+  `tests/wasm/expected.ll`/`expected.stdout` are refreshed;
+  `crates/cli/tests/wasm.rs` updates `@llvm.used` to `[108 x ptr]`; and
+  `crates/devtool/tests/devtool.rs` updates `wasm C exports: 108` and
+  `compiler unit tests: 417`.
+- **Tests and measured evidence (2026-12-28):**
+  - `cargo test -q -p octo-compiler --lib` (417/417), including the new ABI
+    classification, resolver, machine-IR, LLVM IR, and owned x86-64
+    mixed-result list tests.
+  - `cargo test -q -p octo-cli --test backend` (67/67), including both new
+    owned/LLVM mixed-result list library and extern-bridge parity fixtures.
+  - `cargo test -q -p octo-cli --test wasm` (4/4) runs the Node host and
+    frozen wasm IR snapshot with the four new exports and leak checks.
+  - `cargo test -q -p octo-cli --test accel wasm_simd_profile_builds` passed.
+  - `cargo test -q -p octo-cli --test m0` (7/7) and
+    `cargo test -q -p octo-dev --test devtool` (10/10) passed.
+  - Owned/LLVM parity survey measured 72/72 with no failures; the full
+    Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+    `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+    -- --check`, and `git diff --check` are clean.
+- **Non-goals kept:** no standalone `Option[Result[...]]` mixed results, no
+  `List[Option[Result[...]]]` or mixed-result payloads nested in other
+  `Option`/`Result` positions, no other mixed payloads (`Str`/list,
+  `Str`/struct), no general aggregate C ABI, no Rust ABI enum/aggregate
+  support, no wasm under owned, and no internal `Result` layout changes.
+- **Canonical docs:** `docs/design.md` C-ABI value mapping and unsupported
+  list, `docs/handover.md` current state/C-ABI pitfalls/next slice/
+  progression, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+
+## D361 — Standalone enum-shaped C-ABI Option/Result over built-in scalar Option/Result payloads — 2026-12-28 — accepted
+- **Problem:** D357 admitted standalone C-ABI `Option[E]`/`Result[E1, E2]`
+  values over scalar-payload user enums, but an enum-shaped payload that is
+  itself a built-in scalar `Option[Int|Bool]` (`%T.COption`) or scalar
+  `Result[Int|Bool, Int|Bool]` (`%T.CResult`) was still rejected. These
+  payloads are already two-qword `{i64 tag, i64 payload}` rows with the same
+  normalized tag/`Bool` rules, so they can reuse the D357 24-byte
+  `%T.COptionEnum`/`%T.CResultEnum` aggregates without introducing general
+  aggregate C ABI.
+- **Semantics:** A C-ABI extern declaration or C export may use standalone
+  `Option[P]` where `P` is a scalar-payload user enum, a scalar
+  `Option[Int|Bool]`, or a scalar `Result[Int|Bool, Int|Bool]`, and standalone
+  `Result[P, Q]` where each side is one of those scalar enum-shaped payloads.
+  This admits `Option[Result[Int|Bool, Int|Bool]]`,
+  `Result[Option[Int|Bool], Option[Int|Bool]]`,
+  `Result[Option[Int|Bool], Result[Int|Bool, Int|Bool]]`,
+  `Result[Result[Int|Bool, Int|Bool], Option[Int|Bool]]`, and combinations
+  with scalar-payload user enums. Each value maps to the existing 24-byte
+  `%T.COptionEnum`/`%T.CResultEnum = type { i64, i64, i64 }`: field 0 is the
+  normalized outer tag (`0` `Some`/`Ok`, non-zero normalized to `1`), field 1
+  is the active inner payload's normalized tag (`0` `Some`/`Ok`, non-zero
+  normalized to `1` for built-in inner `Option`/`Result`, variant index for a
+  user enum with out-of-range tags normalized to the last variant), and field
+  2 is its normalized `Int` or non-zero-to-true `Bool` payload; inactive
+  `Option` `None` zeroes fields 1 and 2 in both directions.
+  `Option[Option[Int]]` and `Option[Option[Bool]]` keep their D327
+  `%T.COptionOption` mapping, and `Result` sides must both be enum-shaped so
+  mixing with a plain `Int`/`Bool` stays rejected. List rows over built-in
+  scalar `Option`/`Result` payloads (`List[Option[Result[...]]]`,
+  `List[Result[Option[...], ...]]`) stay rejected; D358 list rows remain
+  restricted to user-enum payloads. The native Rust ABI and internal layouts
+  are unchanged.
+- **Implementation:** `crates/compiler/src/abi.rs` adds
+  `is_c_abi_scalar_enum_payload_type` (user enum, scalar
+  `Option[Int|Bool]`, scalar `Result[Int|Bool, Int|Bool]`) used by the
+  `EnumOption`/`EnumResult` classification arms and updates classification
+  tests (including rejecting built-in-payload list rows and mixed plain
+  `Int` `Result` sides). `crates/compiler/src/machine_ir.rs` adds the matching
+  `is_c_abi_scalar_enum_payload` over variant-carrying `Type::Enum` (validating
+  the D343 scalar profile via `is_c_abi_scalar_user_enum`) and extends the
+  signature tests. `crates/compiler/src/resolve.rs` updates all four C-ABI
+  hint strings to mention standalone `Option`/`Result` over built-in scalar
+  `Option`/`Result` payloads, updates the old
+  `Option[Result[Int, Int]]` rejection to still-rejected
+  `Option[Result[Int, Str]]`, adds accepted built-in-payload extern/export
+  signatures and rejection cases for built-in-payload list rows and mixed
+  `Int` `Result` sides in
+  `resolves_c_abi_scalar_enum_option_and_result_values`.
+  `crates/compiler/src/llvm_ir.rs` adds `cabi_enum_payload_llvm` and inner
+  conversion dispatchers `emit_cabi_enum_shape_from_octo`/
+  `emit_octo_enum_shape_from_cabi` (delegating to existing user-enum and
+  scalar `Option`/`Result` helpers), updates
+  `emit_cabi_enum_option/result_from_octo` and
+  `emit_octo_enum_option/result_from_cabi` to extract/insert the
+  per-payload `%T.CEnum`/`%T.COption`/`%T.CResult` tag/payload words, recurses
+  `c_abi_uses_scalar_option` through `Result` so `%T.COption` is declared when
+  nested inside a result payload, and adds
+  `emits_c_abi_enum_options_and_results_with_builtin_payloads`.
+  `crates/compiler/src/x86_64.rs` adds `c_abi_scalar_enum_payload_ty` used by
+  `c_abi_enum_option_ty`/`c_abi_enum_result_ty` (excluding
+  `Option[Option[Int|Bool]]` explicitly for the owned predicate), restricts
+  `c_abi_enum_option_list_ty`/`c_abi_enum_result_list_ty` to user-enum
+  payloads, reuses `emit_user_enum_normalize` (since `enum_info_ty` already
+  models scalar `Option`/`Result` as two-qword enums) for standalone
+  conversions, and adds
+  `lowers_c_abi_enum_option_and_result_builtin_payloads_deterministically`.
+  `crates/cli/tests/backend.rs` adds
+  `owned_library_exports_enum_shape_builtin_payloads` and
+  `owned_extern_c_enum_shape_builtin_payloads_match_llvm` differential
+  fixtures covering outer/inner tag and `Bool` normalization, zeroed inactive
+  inner words, nested built-in payload shapes, and owned/LLVM parity.
+  `tests/wasm/library.octo` adds `wasm_bopt_echo`, `wasm_bopt_make`,
+  `wasm_bres_echo`, and `wasm_bres_make` (108 → 112 wasm C exports);
+  `tests/wasm/host.mjs` checks 24-byte normalized rows;
+  `tests/wasm/expected.ll`/`expected.stdout` are refreshed;
+  `crates/cli/tests/wasm.rs` updates `@llvm.used` to `[112 x ptr]`; and
+  `crates/devtool/tests/devtool.rs` updates `wasm C exports: 112` and
+  `compiler unit tests: 419`.
+- **Tests and measured evidence (2026-12-28):**
+  - `cargo test -q -p octo-compiler --lib` (419/419), including the new ABI
+    classification, resolver, machine-IR, LLVM IR, and owned x86-64
+    built-in-payload enum option/result tests.
+  - `cargo test -q -p octo-cli --test backend` (69/69), including both new
+    owned/LLVM enum-shaped built-in-payload library and extern-bridge parity
+    fixtures.
+  - `cargo test -q -p octo-cli --test wasm` (4/4) runs the Node host and
+    frozen wasm IR snapshot with the four new exports and leak checks.
+  - `cargo test -q -p octo-cli --test accel wasm_simd_profile_builds` passed.
+  - `cargo test -q -p octo-cli --test m0` (7/7) and
+    `cargo test -q -p octo-dev --test devtool` (10/10) passed.
+  - Owned/LLVM parity survey measured 72/72 with no failures; the full
+    Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+    `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+    -- --check`, and `git diff --check` are clean.
+- **Non-goals kept:** no C-ABI list rows over built-in scalar
+  `Option`/`Result` payloads, no mixing enum-shaped and plain `Int`/`Bool`
+  `Result` sides, no nested `Option[Option[...]]` beyond D327
+  `Option[Option[Int|Bool]]`, no standalone `Option[Result[...]]` mixed
+  scalar/`Str` payloads, no general aggregate C ABI, no Rust ABI
+  enum/aggregate support, no wasm under owned, no new wasm exports beyond the
+  four listed, and no internal layout changes.
+- **Canonical docs:** `docs/design.md` C-ABI value mapping and unsupported
+  list, `docs/handover.md` current state/C-ABI pitfalls/next slice/
+  progression, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+
+## D362 — C-ABI list rows over built-in enum-shaped Option/Result payloads — 2026-12-28 — accepted
+- **Problem:** D361 admitted standalone enum-shaped C-ABI `Option`/`Result`
+  values over built-in scalar `Option`/`Result` payloads, and D358 admitted
+  list rows over user-enum payloads, but `List[Option[Result[...]]]` and
+  `List[Result[Option[...], ...]]` were still rejected. These rows already
+  have fixed 24-byte C layouts (`%T.COptionEnum`/`%T.CResultEnum`) and
+  stride-aware internal enum rows, so they can reuse the D358 list conversion
+  machinery without a new row conversion path.
+- **Semantics:** C-ABI list-element classification admits `List[Option[P]]`
+  and `List[Result[P, Q]]` where each payload is a scalar-payload user enum,
+  a scalar `Option[Int|Bool]`, or a scalar `Result[Int|Bool, Int|Bool]`,
+  including combinations with user-enum payloads and recursively nested lists
+  and `Option[List[...]]` compositions. C rows remain fixed 24-byte
+  `%T.COptionEnum`/`%T.CResultEnum` values; internal owned rows use the enum
+  layout stride derived from the two-qword payload (24 bytes for a scalar
+  enum payload, 16 bytes when both user-enum sides are unit-only). Conversions
+  normalize outer/inner tags and `Bool` payloads and zero inactive `None`
+  inner words in both directions. Mixed scalar/`Str` `Result` payload rows
+  remain rejected, `Result` sides must still both be enum-shaped, and
+  `Option[Option[Int|Bool]]` list rows keep their D328 path. The native Rust
+  ABI and internal layouts are unchanged.
+- **Implementation:** `crates/compiler/src/abi.rs` generalizes
+  `is_c_abi_nested_list_element_type` and `is_c_abi_list_element_type` to the
+  D361 scalar enum-shaped payload predicate and updates classification tests
+  to accept built-in-payload list rows, nested lists, and `Option[List[...]]`
+  compositions while keeping mixed scalar/`Str` payload rows rejected.
+  `crates/compiler/src/machine_ir.rs` generalizes
+  `is_c_abi_nested_list_elem` and `is_c_abi_list_elem` with
+  `is_c_abi_scalar_enum_payload` and adds list-row signature assertions.
+  `crates/compiler/src/resolve.rs` updates all four C-ABI hint strings to
+  include built-in-payload list rows and extends
+  `resolves_c_abi_scalar_enum_option_and_result_values` with accepted rows,
+  nested/composed shapes, and mixed scalar/`Str` rejection cases.
+  `crates/compiler/src/llvm_ir.rs` reuses D358/D361 list conversion paths
+  (`%T.COptionEnum`/`%T.CResultEnum` rows and scalar `Option`/`Result` inner
+  conversions) and adds
+  `emits_c_abi_lists_of_builtin_enum_option_and_result_rows`.
+  `crates/compiler/src/x86_64.rs` generalizes
+  `c_abi_nested_list_elem_ty`/`c_abi_list_elem_ty` and the
+  `c_abi_enum_option_list_ty`/`c_abi_enum_result_list_ty` predicates to
+  `c_abi_scalar_enum_payload_ty`, reuses `emit_user_enum_normalize` and
+  `enum_info_ty` strides, and adds
+  `lowers_c_abi_enum_option_and_result_builtin_payload_lists_deterministically`.
+  `crates/cli/tests/backend.rs` adds
+  `owned_library_exports_scalar_enum_builtin_payload_lists` and
+  `owned_extern_c_scalar_enum_builtin_payload_lists_match_llvm` differential
+  fixtures covering row normalization, nested and `Option[List[...]]` shapes,
+  and owned/LLVM parity. `tests/wasm/library.octo` adds
+  `wasm_bopt_rows_echo`, `wasm_bopt_rows_make`, `wasm_bres_rows_echo`, and
+  `wasm_bres_rows_make` (112 → 116 wasm C exports); `tests/wasm/host.mjs`
+  checks normalized 24-byte rows; `tests/wasm/expected.ll`/`expected.stdout`
+  are refreshed; `crates/cli/tests/wasm.rs` updates `@llvm.used` to
+  `[116 x ptr]`; and `crates/devtool/tests/devtool.rs` updates
+  `wasm C exports: 116` and `compiler unit tests: 421`.
+- **Tests and measured evidence (2026-12-28):**
+  - `cargo test -q -p octo-compiler --lib` (421/421), including the new ABI
+    classification, resolver, machine-IR, LLVM IR, and owned x86-64
+    built-in-payload list-row tests.
+  - `cargo test -q -p octo-cli --test backend` (71/71), including both new
+    owned/LLVM built-in-payload list-row differential fixtures.
+  - `cargo test -q -p octo-cli --test wasm` (4/4) runs the Node host and
+    frozen wasm IR snapshot with the four new exports and leak checks.
+  - `cargo test -q -p octo-cli --test accel wasm_simd_profile_builds` passed.
+  - `cargo test -q -p octo-cli --test m0` (7/7) and
+    `cargo test -q -p octo-dev --test devtool` (10/10) passed.
+  - Owned/LLVM parity survey measured 72/72 with no failures; the full
+    Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+    `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+    -- --check`, and `git diff --check` are clean.
+- **Non-goals kept:** no C-ABI list rows over mixed scalar/`Str` `Result`
+  payloads, no mixing enum-shaped and plain `Int`/`Bool` `Result` sides, no
+  nested `Option[Option[...]]` list rows beyond D328
+  `Option[Option[Int|Bool]]`, no general aggregate C ABI, no Rust ABI
+  enum/aggregate support, no wasm under owned, no new wasm exports beyond the
+  four listed, and no internal layout changes.
+- **Canonical docs:** `docs/design.md` C-ABI value mapping and unsupported
+  list, `docs/handover.md` current state/C-ABI pitfalls/next slice/
+  progression, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+
+## D363 — Depth-three direct C-ABI nested scalar options and list rows (LLVM, owned x86-64, wasm32) — 2026-12-28 — accepted
+- **Problem:** D327/D328 supported only depth-two scalar nested options
+  `Option[Option[Int]]`/`Option[Option[Bool]]` (24-byte `%T.COptionOption`);
+  `Option[Option[Option[Int]]]` and `Option[Option[Option[Bool]]]` were
+  rejected as nested children even though internal scalar options fit within
+  the four-qword return convention and both backends already had recursive
+  depth-2 normalization. These values and their list rows could reuse the
+  same recursive shape without a new conversion path.
+- **Semantics:** direct C-ABI nested scalar option chains of depth two and
+  depth three over `Int`/`Bool` leaves are accepted as standalone parameter/
+  return values and as C-ABI list rows, including nested list compositions.
+  Depth three maps to 32-byte
+  `%T.COptionOptionOption = type { i64, %T.COptionOption }` values (outer,
+  middle, and inner tags plus payload). C/internals normalize tags
+  `0`=`Some`/non-zero=`None`, zero all later tags and the payload after a
+  `None`, and normalize `Bool` payloads non-zero-to-true in both directions
+  (0/1 outward). Native SysV passes/returns the 32-byte aggregate through
+  hidden `sret`/`byval` memory pointers; wasm32 uses a 32-byte sret out buffer
+  plus four flattened `i64` arguments (outer tag, middle tag, inner tag,
+  payload). List rows are 32-byte `%T.COptionOptionOption` values converted
+  in place with no allocation or ownership transfer; owned x86-64 uses
+  32-byte stack staging for extern calls and 32-byte list-row strides. Depth
+  four or deeper remains rejected because internal scalar option returns use
+  four qwords, as do affine inner options such as `Option[Option[Option[Str]]]`
+  and depth-three options under `Result` payloads.
+- **Implementation:** `crates/compiler/src/abi.rs` adds
+  `c_abi_nested_scalar_option_depth` (2–3 over `Int`/`Bool`) and
+  `is_c_abi_scalar_option_bool_leaf`, generalizes nested list-element/
+  classification predicates and the `c_abi_class` Option arm to
+  `NestedScalarOption`, and updates tests to accept depth-three standalone
+  values and rows while rejecting depth four, affine leaves, and
+  `Result` over nested scalar options. `crates/compiler/src/machine_ir.rs`
+  mirrors the generalized depth-2/3 predicate and classification tests.
+  `crates/compiler/src/resolve.rs` updates all four C-ABI hint strings to list
+  `Option[Option[Option[Int]]]`/`Option[Option[Option[Bool]]]` and extends
+  nested scalar option resolution tests. `crates/compiler/src/llvm_ir.rs`
+  emits `%T.COptionOptionOption` only when depth three is used
+  (`c_abi_nested_scalar_option_max_depth`), generalizes
+  `cabi_nested_scalar_option_llvm`/`cabi_option_llvm`, list element loads/
+  stores, and nested scalar option conversion helpers to flat depth-2/3
+  fields, and adds `emits_c_abi_triple_nested_scalar_options`.
+  `crates/compiler/src/x86_64.rs` adds depth/qword/width/stride helpers,
+  generalizes list element predicates and extern-call stack staging (32 bytes
+  for depth three), adds internal-to-C and C-to-internal recursive helpers,
+  updates export/extern argument and return paths and the list row helper for
+  24/32-byte rows, and adds
+  `lowers_c_abi_triple_nested_scalar_options_deterministically`.
+  `crates/cli/tests/backend.rs` adds
+  `owned_library_exports_triple_nested_scalar_options` and
+  `owned_extern_c_triple_nested_scalar_options_match_llvm` differential
+  fixtures. `tests/wasm/library.octo` adds `wasm_opt3_echo`,
+  `wasm_opt3_flag`, `wasm_opt3_make`, `wasm_opt3_rows_echo`,
+  `wasm_opt3_flags_echo`, and `wasm_opt3_rows_make` (116 → 122 wasm C
+  exports); `tests/wasm/host.mjs` checks normalized 32-byte values and rows;
+  `tests/wasm/expected.ll`/`expected.stdout` are refreshed;
+  `crates/cli/tests/wasm.rs` updates `@llvm.used` to `[122 x ptr]`; and
+  `crates/devtool/tests/devtool.rs` updates `wasm C exports: 122` and
+  `compiler unit tests: 423`.
+- **Tests and measured evidence (2026-12-28):**
+  - `cargo test -q -p octo-compiler --lib` (423/423), including the new ABI,
+    resolver, machine-IR, LLVM IR, and owned x86-64 triple nested scalar
+    option tests.
+  - `cargo test -q -p octo-cli --test backend` (73/73), including both new
+    owned/LLVM triple nested scalar option differential fixtures.
+  - `cargo test -q -p octo-cli --test wasm` (4/4) runs the Node host and
+    frozen wasm IR snapshot with the six new exports and leak checks.
+  - `cargo test -q -p octo-cli --test accel wasm_simd_profile_builds` passed.
+  - `cargo test -q -p octo-cli --test m0` (7/7) and
+    `cargo test -q -p octo-dev --test devtool` (10/10) passed.
+  - Owned/LLVM parity survey measured 72/72 with no failures; the full
+    Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+    `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+    -- --check`, and `git diff --check` are clean.
+- **Non-goals kept:** no depth-four or deeper nested scalar options, no
+  affine inner options at depth three, no `Result` payloads over nested
+  scalar options, no general aggregate C ABI, no Rust ABI enum/aggregate
+  support, no wasm under owned, no new wasm exports beyond the six listed,
+  and no internal layout changes.
+- **Canonical docs:** `docs/design.md` C-ABI value mapping and unsupported
+  list, `docs/handover.md` current state/C-ABI pitfalls/progression,
+  `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+
+## D364 — Depth-four direct C-ABI nested scalar options and list rows (LLVM, owned x86-64, wasm32) — 2026-12-28 — accepted
+- **Problem:** D363 supported direct nested scalar options through depth
+  three (`%T.COptionOptionOption`, 32 bytes), but
+  `Option[Option[Option[Option[Int]]]]` and
+  `Option[Option[Option[Option[Bool]]]]` were still rejected even though
+  internal lowering already represented and returned depth-four scalar
+  options (using a hidden sret for the five-qword wide enum). Their C ABI
+  values and list rows can extend the recursive depth-2/3 conversion without
+  a new conversion architecture.
+- **Semantics:** direct C-ABI nested scalar option chains of depth two
+  through four over `Int`/`Bool` leaves are accepted as standalone parameter/
+  return values and C-ABI list rows, including nested list compositions.
+  Depth four maps to 40-byte
+  `%T.COptionOptionOptionOption = type { i64, %T.COptionOptionOption }`
+  values (four tags plus payload). C/internals normalize tags `0`=`Some`/
+  non-zero=`None`, zero all later tags and the payload after a `None`, and
+  normalize `Bool` payloads non-zero-to-true in both directions (0/1
+  outward). Native SysV passes/returns the 40-byte aggregate through hidden
+  `sret`/`byval` memory pointers; wasm32 uses a 40-byte sret out buffer plus
+  five flattened `i64` arguments (four tags and payload). List rows are
+  40-byte `%T.COptionOptionOptionOption` values converted in place with no
+  allocation or ownership transfer; owned x86-64 uses 40-byte wrapper staging
+  blocks and list-row strides and a five-qword hidden-sret buffer for wide
+  internal enum returns. Depth five or deeper remains rejected by the fixed
+  named-type mapping, as do affine inner options and depth-four options under
+  `Result` payloads.
+- **Implementation:** `crates/compiler/src/abi.rs` widens
+  `c_abi_nested_scalar_option_depth` to `2..=4` and updates classification
+  tests to accept depth-four standalone values/rows while rejecting depth
+  five and affine leaves. `crates/compiler/src/machine_ir.rs` widens
+  `is_c_abi_nested_scalar_option` and its signature test to depth four with a
+  depth-five rejection. `crates/compiler/src/resolve.rs` adds the depth-four
+  Option hints to all four C-ABI diagnostic strings and extends the nested
+  scalar option tests with depth-four extern/export/list cases and depth-five
+  rejections. `crates/compiler/src/llvm_ir.rs` emits
+  `%T.COptionOptionOptionOption` only when depth four is used, generalizes
+  `cabi_nested_scalar_option_llvm` and conversion helper expectations to
+  depth `2..=4`, and adds
+  `emits_c_abi_depth_four_nested_scalar_options`.
+  `crates/compiler/src/x86_64.rs` widens the nested scalar option predicates,
+  adds depth-four qword/stride/staging widths (40 bytes), grows wrapper
+  staging blocks to five qwords, routes wide internal enum returns through a
+  hidden sret buffer (`[rbp - 160]`) and 5-qword normalization slots, and adds
+  `lowers_c_abi_depth_four_nested_scalar_options_deterministically`.
+  `crates/cli/tests/backend.rs` adds
+  `owned_library_exports_depth_four_nested_scalar_options` and
+  `owned_extern_c_depth_four_nested_scalar_options_match_llvm` differential
+  fixtures. `tests/wasm/library.octo` adds `wasm_opt4_echo`,
+  `wasm_opt4_flag`, `wasm_opt4_make`, `wasm_opt4_rows_echo`,
+  `wasm_opt4_flags_echo`, and `wasm_opt4_rows_make` (122 → 128 wasm C
+  exports); `tests/wasm/host.mjs` checks normalized 40-byte values and rows;
+  `tests/wasm/expected.ll`/`expected.stdout` are refreshed;
+  `crates/cli/tests/wasm.rs` updates `@llvm.used` to `[128 x ptr]`; and
+  `crates/devtool/tests/devtool.rs` updates `wasm C exports: 128` and
+  `compiler unit tests: 425`.
+- **Tests and measured evidence (2026-12-28):**
+  - `cargo test -q -p octo-compiler --lib` (425/425), including the new ABI,
+    resolver, machine-IR, LLVM IR, and owned x86-64 depth-four nested scalar
+    option tests.
+  - `cargo test -q -p octo-cli --test backend` (75/75), including both new
+    owned/LLVM depth-four nested scalar option differential fixtures.
+  - `cargo test -q -p octo-cli --test wasm` (4/4) runs the Node host and
+    frozen wasm IR snapshot with the six new exports and leak checks.
+  - `cargo test -q -p octo-cli --test accel wasm_simd_profile_builds` passed.
+  - `cargo test -q -p octo-cli --test m0` (7/7) and
+    `cargo test -q -p octo-dev --test devtool` (10/10) passed.
+  - Owned/LLVM parity survey measured 72/72 with no failures; the full
+    Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`); `octo-dev audit`,
+    `octo-dev counts --check`, `octo-dev refresh --check`, `cargo fmt --all
+    -- --check`, and `git diff --check` are clean.
+- **Non-goals kept:** no depth-five or deeper nested scalar options, no
+  affine inner options at depth four, no `Result` payloads over nested scalar
+  options, no general aggregate C ABI, no Rust ABI enum/aggregate support,
+  no wasm under owned, no new wasm exports beyond the six listed, and no
+  internal layout changes.
+- **Canonical docs:** `docs/design.md` C-ABI value mapping and unsupported
+  list, `docs/handover.md` current state/C-ABI pitfalls/next slice/
+  progression, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+
+## D365 — Generalized direct C-ABI nested scalar option depths (LLVM, owned x86-64, wasm32) — 2026-12-29 — accepted
+- **Problem:** D363/D364 mapped direct C-ABI nested scalar options only
+  through the fixed depth-four `%T.COptionOptionOptionOption` type. Depth five
+  and deeper still rejected even though the recursive tag/payload conversion
+  and owned wrapper machinery could be sized dynamically; the fixed named-type
+  mapping and fixed 40-byte owned staging/layout were the only remaining caps.
+- **Semantics:** direct C-ABI nested scalar option chains of depth `2..=31`
+  over `Int`/`Bool` leaves are accepted as standalone parameter/return values
+  and C-ABI list rows, including nested list compositions. LLVM named types
+  are emitted recursively as `%T.COptionOption... = { i64, <previous> }` for
+  every depth in use, giving 24-byte depth-two, 32-byte depth-three, 40-byte
+  depth-four, 48-byte depth-five, and `8*(depth+1)`-byte depth-`d` values.
+  Tags normalize `0`=`Some`/non-zero=`None`, later tags and the payload are
+  zeroed after a `None`, and `Bool` payloads normalize non-zero-to-true in
+  both directions (0/1 outward). Native SysV passes/returns aggregates through
+  hidden `sret`/`byval` pointers; wasm32 uses an `8*(depth+1)`-byte sret out
+  buffer plus `depth+1` flattened `i64` arguments (depth tags and payload).
+  List rows convert in place with no allocation or ownership transfer; owned
+  x86-64 dynamically sizes wrapper frames
+  (`top_base = max(160, 64 + 8*(depth+1))`), staging blocks
+  (`max(4, depth+1)` qwords), hidden-sret buffers, normalization slots, and
+  list-row strides, bounded by the 32-qword scratch-block ceiling. Depth
+  thirty-two or deeper remains rejected, as do affine inner options,
+  `Result` payloads over nested scalar options, and general aggregate C ABI.
+- **Implementation:** `crates/compiler/src/abi.rs` widens
+  `c_abi_nested_scalar_option_depth` to `2..=31` and adds depth-31
+  acceptance/depth-32 rejection boundary assertions. `crates/compiler/src/machine_ir.rs`
+  widens `is_c_abi_nested_scalar_option` and its signature test to depth five
+  with an affine `Option[Option[Str]]` rejection.
+  `crates/compiler/src/resolve.rs` adds depth-five extern/export/list
+  acceptance cases while keeping affine nested options rejected.
+  `crates/compiler/src/llvm_ir.rs` emits `%T.COptionOption...` recursively for
+  all used depths via `cabi_nested_scalar_option_llvm_name`, generalizes
+  `cabi_nested_scalar_option_llvm`/`cabi_option_llvm`/`cabi_large_value_llvm`,
+  and adds `emits_c_abi_depth_five_nested_scalar_options`.
+  `crates/compiler/src/x86_64.rs` widens the nested scalar option predicates
+  to `2..=31`, dynamically computes wrapper frame, staging-block stride,
+  hidden-sret, normalization-slot, and field offsets, and adds
+  `lowers_c_abi_depth_five_nested_scalar_options_deterministically`.
+  `crates/cli/tests/backend.rs` adds
+  `owned_library_exports_depth_five_nested_scalar_options` and
+  `owned_extern_c_depth_five_nested_scalar_options_match_llvm` differential
+  fixtures. `tests/wasm/library.octo` adds `wasm_opt5_echo`,
+  `wasm_opt5_flag`, `wasm_opt5_rows_echo`, and `wasm_opt5_rows_make`
+  (128 → 132 wasm C exports); `tests/wasm/host.mjs` checks normalized 48-byte
+  values and rows; `tests/wasm/expected.ll`/`expected.stdout` are refreshed;
+  `crates/cli/tests/wasm.rs` updates `@llvm.used` to `[132 x ptr]`; and
+  `crates/devtool/tests/devtool.rs` updates `wasm C exports: 132` and
+  `compiler unit tests: 427`.
+- **Tests and measured evidence (2026-12-29):**
+  - `cargo test -q -p octo-compiler --lib` (427/427), including the new ABI,
+    resolver, machine-IR, LLVM IR, and owned x86-64 depth-five nested scalar
+    option tests plus depth-31/depth-32 boundary assertions.
+  - `cargo test -q -p octo-cli --test backend` (77/77), including both new
+    owned/LLVM depth-five nested scalar option differential fixtures.
+  - `cargo test -q -p octo-cli --test wasm` (4/4) runs the Node host and
+    frozen wasm IR snapshot with the four new exports and leak checks.
+  - `cargo test -q -p octo-cli --test accel wasm_simd_profile_builds` passed.
+  - `cargo test -q -p octo-cli --test m0` (7/7) and
+    `cargo test -q -p octo-dev --test devtool` (10/10) passed.
+  - Owned/LLVM parity survey measured 72/72 with no failures; the full
+    Clang 19/20/23 workspace matrix
+    `./scripts/ci.sh clang-19 clang-20 clang-23` passed all three legs
+    (`==> matrix: ok`, recorded in `docs/ci-matrix.md`).
+- **Non-goals kept:** no depth-thirty-two or deeper nested scalar options, no
+  affine inner options, no `Result` payloads over nested scalar options, no
+  general aggregate C ABI, no Rust ABI enum/aggregate support, no wasm under
+  owned, no new wasm exports beyond the four listed, and no internal layout
+  changes.
+- **Canonical docs:** `docs/design.md` C-ABI value mapping and unsupported
+  list, `docs/handover.md` current state/C-ABI pitfalls/next slice/
+  progression, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+
+## D366 — Direct C-ABI `Option[Result[scalar, Str]]` values and list rows (LLVM, owned x86-64, wasm32) — 2026-12-29 — accepted
+- **Problem:** D359/D360 mapped mixed scalar/`Str` `Result[T, E]` values
+  (`Result[Int|Bool, Str]` and the symmetric `Result[Str, Int|Bool]`) as
+  standalone C-ABI values and list rows, and D361/D362 mapped enum-shaped
+  `Option`/`Result` values over scalar payloads, but `Option` over a mixed
+  scalar/`Str` `Result` was still rejected as an unsupported C-ABI payload
+  even though both component conversions already existed.
+- **Semantics:** `Option[Result[Int|Bool, Str]]` and
+  `Option[Result[Str, Int|Bool]]` are accepted as standalone `export "C"`/
+  `extern "C"` parameters and returns and as C-ABI list rows
+  (`List[Option[Result[Int|Bool, Str]]]`/`List[Option[Result[Str, Int|Bool]]]`,
+  including recursively nested lists and `Option[List[...]]` compositions).
+  The C aggregate is 32-byte `%T.COptionMixedResult = type { i64,
+  %T.CResultMixed }` emitted only when used: the outer tag normalizes
+  `0`=`Some`/non-zero=`None`, a `None` zeroes the entire inner mixed result
+  without transferring or cloning any string, and `Some` delegates to the
+  D359 mixed-result conversion (normalized inner tag, scalar/`Bool` word
+  normalization with zeroed inactive word, or active `Str` `(ptr, len)` with
+  tag-branching transfer/clone and empty non-owned inactive string). Internal
+  owned `Option[Result[...]]` layout is five qwords / 40 bytes (`outer tag,
+  inner tag, word0, word1, owned flag`); list C rows are fixed 32 bytes while
+  internal rows use 40-byte stride-aware conversion. Native SysV passes and
+  returns 32-byte aggregates through `byval`/hidden `sret`; wasm32 uses a
+  32-byte sret out buffer plus four flattened `i64` arguments (outer tag,
+  inner tag, word0, word1). Owned x86-64 sizes wrapper/list-row conversions
+  for the 32-byte C and 40-byte internal layouts, and nested conversion exit
+  blocks feed PHI merges with their actual predecessors. Outer `Option` over
+  `Result` with two `Str` sides, `Result` over mixed-result payloads
+  (`Result[Option[Result[...]], ...]`), affine options, depth-thirty-two
+  nested scalar options, and general aggregate C ABI remain rejected.
+- **Implementation:** `crates/compiler/src/abi.rs` adds
+  `CAbiClass::MixedResultOption`, classifies `Option` over
+  `is_c_abi_mixed_str_result_type` as it, admits it as a nested list element,
+  includes it in large/option predicates, and adds acceptance/rejection
+  assertions. `crates/compiler/src/machine_ir.rs` adds
+  `AbiClass::MixedResultOption` (`mixed-result-option`), an owned/caller-owned
+  class and signature test coverage for standalone values and list rows.
+  `crates/compiler/src/resolve.rs` adds extern/export acceptance assertions
+  for both mixed-result directions and list rows while keeping unsupported
+  `Result[Option[...], ...]` and `Option[Result[Str, Str]]` cases rejected.
+  `crates/compiler/src/llvm_ir.rs` emits `%T.COptionMixedResult` when used,
+  maps option/list type selectors, adds
+  `emit_cabi_mixed_result_option_from_octo`/
+  `emit_octo_mixed_result_option_from_cabi` with nested-exit-block PHI wiring
+  and `emits_c_abi_mixed_result_option_values_and_rows`.
+  `crates/compiler/src/x86_64.rs` adds `c_abi_mixed_result_option_ty`/
+  `c_abi_mixed_result_option_list_ty`, 32-byte C row allocation and
+  40-byte internal row helpers for both conversion directions, export wrapper
+  value conversion, extern call argument/return conversion, list-element
+  signature admission, and `lowers_c_abi_mixed_str_result_options_deterministically`.
+  `crates/cli/tests/backend.rs` adds
+  `owned_library_exports_mixed_result_option_values_and_lists` and
+  `owned_extern_c_mixed_result_options_match_llvm` differential fixtures.
+  `tests/wasm/library.octo` adds `wasm_optresmix_is_echo`,
+  `wasm_optresmix_bs_echo`, `wasm_optresmix_sb_make`,
+  `wasm_optresmix_rows_is_echo`, `wasm_optresmix_rows_is_make`, and
+  `wasm_optresmix_rows_si_make` (132 → 138 wasm C exports);
+  `tests/wasm/host.mjs` checks normalized 32-byte values/rows and string
+  ownership; `tests/wasm/expected.ll`/`expected.stdout` are refreshed;
+  `crates/cli/tests/wasm.rs` updates `@llvm.used` to `[138 x ptr]`; and
+  `crates/devtool/tests/devtool.rs` updates `wasm C exports: 138` and
+  `compiler unit tests: 429`.
+- **Tests and measured evidence (2026-12-29):**
+  - `cargo test -q -p octo-compiler --lib` (429/429), including ABI,
+    resolver, machine-IR, LLVM IR, and owned x86-64 D366 tests.
+  - `cargo test -q -p octo-cli --test backend` (79/79), including both new
+    owned/LLVM mixed-result option differential fixtures.
+  - `cargo test -q -p octo-cli --test wasm` (4/4) runs the Node host and
+    frozen wasm IR snapshot with the six new exports and leak checks.
+  - `cargo test -q -p octo-cli --test accel wasm_simd_profile_builds` passed.
+  - `cargo test -q -p octo-cli --test m0` (7/7) and
+    `cargo test -q -p octo-dev --test devtool` (10/10) passed.
+  - Owned/LLVM parity survey measured 72/72 with no failures; the full
+    Clang 19/20/23 workspace matrix `./scripts/ci.sh clang-19 clang-20
+    clang-23` passed all three legs (`==> matrix: ok`, recorded in
+    `docs/ci-matrix.md`).
+- **Non-goals kept:** no `Result` over mixed-result payloads, no
+  `Option[Result[Str, Str]]` or other mixed payloads, no affine nested
+  options, no depth-thirty-two nested scalar options, no general aggregate
+  C ABI, no Rust ABI changes, no wasm under owned, no new wasm exports beyond
+  the six listed, and no internal layout changes.
+- **Canonical docs:** `docs/design.md` C-ABI value mapping and unsupported
+  list, `docs/handover.md` current state/C-ABI pitfalls/next slice/
+  progression, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+
+## D367 — Direct C-ABI `Option[Result[Str, Str]]` values and list rows (LLVM, owned x86-64, wasm32) — 2026-12-29 — accepted
+- **Problem:** D104 mapped standalone `Result[Str, Str]` values and list rows,
+  and D366 mapped `Option` over mixed scalar/`Str` results, but `Option` over
+  the two-`Str` `Result` was still rejected as an unsupported C-ABI payload
+  even though both the `Option` and `Result[Str, Str]` conversions already
+  existed.
+- **Semantics:** `Option[Result[Str, Str]]` is accepted as a standalone
+  `export "C"`/`extern "C"` parameter and return and as C-ABI list rows
+  (`List[Option[Result[Str, Str]]]`, including recursively nested lists and
+  `Option[List[...]]` compositions). The C aggregate is 32-byte
+  `%T.COptionStrResult = type { i64, %T.CResultStr }` emitted only when used:
+  the outer tag normalizes `0`=`Some`/non-zero=`None`, a `None` zeroes the
+  entire inner `Result[Str, Str]` without transferring or cloning a string,
+  and `Some` delegates to the D104 str-result conversion (normalized inner
+  tag, active string `(ptr, len)` with transfer/clone and zeroed inactive
+  payload). Internal owned `Option[Result[Str, Str]]` layout is five qwords /
+  40 bytes (`outer tag, inner tag, ptr, len, owned flag`); list C rows are
+  fixed 32 bytes while internal rows use 40-byte stride-aware conversion.
+  Native SysV passes and returns 32-byte aggregates through `byval`/hidden
+  `sret`; wasm32 uses a 32-byte sret out buffer plus flattened fields (outer
+  tag, inner tag, 32-bit pointer with layout padding, length) because
+  wasm32 pointers are 32-bit. Owned x86-64 sizes wrapper/list-row conversions
+  for the 32-byte C and 40-byte internal layouts. `Result` over mixed-result
+  payloads (`Result[Option[Result[...]], ...]`), other mixed payloads
+  (`Str`/list, `Str`/struct), `Option[Option[Str]]`, affine nested options,
+  depth-thirty-two nested scalar options, and general aggregate C ABI remain
+  rejected.
+- **Implementation:** `crates/compiler/src/abi.rs` adds
+  `CAbiClass::StrResultOption`, classifies `Option` over
+  `is_c_abi_str_result_type` as it, admits it as a nested list element,
+  includes it in large/option predicates, removes `Option[Result[Str, Str]]`
+  from the rejected shapes, and adds acceptance/rejection assertions.
+  `crates/compiler/src/machine_ir.rs` adds `AbiClass::StrResultOption`
+  (`str-result-option`), an owned/caller-owned class, and signature coverage
+  for standalone values and list rows. `crates/compiler/src/resolve.rs`
+  updates the unsupported-payload diagnostic and adds positive extern/export
+  assertions for `Option[Result[Str, Str]]` and
+  `List[Option[Result[Str, Str]]]` while replacing the negative
+  `Option[Result[Str, Str]]` case with `Option[Option[Str]]`.
+  `crates/compiler/src/llvm_ir.rs` emits `%T.COptionStrResult` when used,
+  maps option/list type selectors, adds
+  `emit_cabi_str_result_option_from_octo`/
+  `emit_octo_str_result_option_from_cabi` with explicit merged exit blocks,
+  and `emits_c_abi_str_result_option_values_and_rows`.
+  `crates/compiler/src/x86_64.rs` adds `c_abi_str_result_option_ty`/
+  `c_abi_str_result_option_list_ty`, 32-byte C row allocation and 40-byte
+  internal row helpers for both directions, export wrapper value conversion,
+  extern call argument/return conversion, list-element signature admission,
+  and `lowers_c_abi_str_result_options_deterministically`.
+  `crates/cli/tests/backend.rs` adds
+  `owned_library_exports_str_result_option_values_and_lists` and
+  `owned_extern_c_str_result_options_match_llvm` differential fixtures.
+  `tests/wasm/library.octo` adds `wasm_optresstr_echo`,
+  `wasm_optresstr_make`, `wasm_optresstr_wrap`,
+  `wasm_optresstr_rows_echo`, and `wasm_optresstr_rows_make`
+  (138 → 143 wasm C exports); `tests/wasm/host.mjs` checks normalized 32-byte
+  values/rows with wasm32 `{i64, i64, i32 + pad, i64}` layout and string
+  ownership; `tests/wasm/expected.ll`/`expected.stdout` are refreshed;
+  `crates/cli/tests/wasm.rs` updates `@llvm.used` to `[143 x ptr]`; and
+  `crates/devtool/tests/devtool.rs` updates `wasm C exports: 143` and
+  `compiler unit tests: 431`.
+- **Tests and measured evidence (2026-12-29):**
+  - `cargo test -q -p octo-compiler --lib` (431/431), including ABI,
+    resolver, machine-IR, LLVM IR, and owned x86-64 D367 tests.
+  - `cargo test -q -p octo-cli --test backend` (81/81), including both new
+    owned/LLVM str-result option differential fixtures.
+  - `cargo test -q -p octo-cli --test wasm` (4/4) runs the Node host and
+    frozen wasm IR snapshot with the five new exports and leak checks.
+  - `cargo test -q -p octo-cli --test accel wasm_simd_profile_builds` passed.
+  - `cargo test -q -p octo-cli --test m0` (7/7),
+    `cargo test -q -p octo-cli --test parity` (72/72), and
+    `cargo test -q -p octo-dev --test devtool` (10/10) passed.
+  - Owned/LLVM parity survey measured 72/72 with no failures; the full
+    Clang 19/20/23 workspace matrix `./scripts/ci.sh clang-19 clang-20
+    clang-23` passed all three legs (`==> matrix: ok`, recorded in
+    `docs/ci-matrix.md`).
+- **Non-goals kept:** no `Result` over mixed-result payloads, no
+  `Option[Option[Str]]` or other mixed payloads, no affine nested options, no
+  depth-thirty-two nested scalar options, no general aggregate C ABI, no Rust
+  ABI changes, no wasm under owned, no new wasm exports beyond the five
+  listed, and no internal layout changes.
+- **Canonical docs:** `docs/design.md` C-ABI value mapping and unsupported
+  list, `docs/handover.md` current state/C-ABI pitfalls/wasm pitfalls/next
+  slice/progression, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+
+## D368 — Direct C-ABI `Option[Option[Str]]` values and list rows (LLVM, owned x86-64, wasm32) — 2026-12-29 — accepted
+- **Problem:** D101 mapped standalone `Option[Str]` values, and D323/D367
+  mapped affine enum list rows, but `Option` over that affine option was
+  still rejected as an unsupported C-ABI payload even though both the option
+  and `Option[Str]` conversions already existed.
+- **Semantics:** `Option[Option[Str]]` is accepted as a standalone
+  `export "C"`/`extern "C"` parameter and return and as C-ABI list rows
+  (`List[Option[Option[Str]]]`, including recursively nested lists and
+  `Option[List[...]]` compositions). The C aggregate is 32-byte
+  `%T.COptionOptionStr = type { i64, %T.COptionStr }` emitted only when used:
+  the outer tag normalizes `0`=`Some`/non-zero=`None`, an outer `None` zeroes
+  the inner `Option[Str]` aggregate without transferring or cloning a string,
+  and outer `Some` delegates to the D101 `Option[Str]` conversion (normalized
+  inner tag `0`=`Some`/non-zero=`None`, active string `(ptr, len)` with
+  transfer/clone and zeroed inactive payload). Internal owned
+  `Option[Option[Str]]` layout is five qwords / 40 bytes (`outer tag, inner
+  tag, ptr, len, owned flag`); list C rows are fixed 32 bytes while internal
+  rows use 40-byte stride-aware conversion. Native SysV passes and returns
+  32-byte aggregates through `byval`/hidden `sret`; wasm32 uses a 32-byte
+  sret out buffer plus flattened fields (outer tag, inner tag, 32-bit pointer
+  with layout padding, length) because wasm32 pointers are 32-bit. Owned
+  x86-64 sizes wrapper/list-row conversions for the 32-byte C and 40-byte
+  internal layouts. Depth-three affine options
+  (`Option[Option[Option[Str]]]` standalone, in rows, or nested),
+  `Result` over affine nested options, other mixed payloads (`Str`/list,
+  `Str`/struct), depth-thirty-two nested scalar options, and general
+  aggregate C ABI remain rejected.
+- **Implementation:** `crates/compiler/src/abi.rs` adds
+  `CAbiClass::NestedStrOption`, classifies `Option` over
+  `is_c_abi_nested_str_option_type`, admits it as a nested list element and
+  list element, includes it in large/option predicates, removes
+  `Option[Option[Str]]` from the rejected shapes, and adds
+  acceptance/rejection assertions (replacing depth-two negatives with
+  depth-three). `crates/compiler/src/machine_ir.rs` adds
+  `AbiClass::NestedStrOption` (`nested-str-option`), an owned/caller-owned
+  class, and signature coverage for standalone values and list rows.
+  `crates/compiler/src/resolve.rs` updates the unsupported-payload diagnostic
+  and adds positive extern/export assertions for `Option[Option[Str]]`
+  values and list rows while replacing negative depth-two cases with
+  depth-three. `crates/compiler/src/llvm_ir.rs` emits
+  `%T.COptionOptionStr` when used, maps option/list type selectors, adds
+  `emit_cabi_nested_str_option_from_octo`/
+  `emit_octo_nested_str_option_from_cabi` with explicit merged exit blocks,
+  and `emits_c_abi_nested_str_option_values_and_rows`.
+  `crates/compiler/src/x86_64.rs` adds `c_abi_nested_str_option_ty`/
+  `c_abi_nested_str_option_list_ty`, 32-byte C row allocation and 40-byte
+  internal row helpers for both directions, export wrapper value conversion,
+  extern call argument/return conversion, list-element signature admission,
+  and `lowers_c_abi_nested_str_options_deterministically`.
+  `crates/cli/tests/backend.rs` adds
+  `owned_library_exports_nested_str_option_values_and_lists` and
+  `owned_extern_c_nested_str_options_match_llvm` differential fixtures.
+  `tests/wasm/library.octo` adds `wasm_optoptstr_echo`,
+  `wasm_optoptstr_make`, `wasm_optoptstr_wrap`,
+  `wasm_optoptstr_rows_echo`, and `wasm_optoptstr_rows_make`
+  (143 → 148 wasm C exports); `tests/wasm/host.mjs` checks normalized
+  32-byte values/rows with wasm32 `{i64, i64, i32 + pad, i64}` layout and
+  string ownership; `tests/wasm/expected.ll`/`expected.stdout` are refreshed;
+  `crates/cli/tests/wasm.rs` updates `@llvm.used` to `[148 x ptr]`; and
+  `crates/devtool/tests/devtool.rs` updates `wasm C exports: 148` and
+  `compiler unit tests: 433`.
+- **Tests and measured evidence (2026-12-29):**
+  - `cargo test -q -p octo-compiler --lib` (433/433), including ABI,
+    resolver, machine-IR, LLVM IR, and owned x86-64 D368 tests.
+  - `cargo test -q -p octo-cli --test backend` (83/83), including both new
+    owned/LLVM nested-str option differential fixtures.
+  - `cargo test -q -p octo-cli --test wasm` (4/4) runs the Node host and
+    frozen wasm IR snapshot with the five new exports and leak checks.
+  - `cargo test -q -p octo-cli --test accel wasm_simd_profile_builds` passed.
+  - `cargo test -q -p octo-cli --test m0` (7/7), and
+    `cargo test -q -p octo-dev --test devtool` (10/10) passed.
+  - Owned/LLVM parity survey measured 72/72 with no failures; the full
+    Clang 19/20/23 workspace matrix `./scripts/ci.sh clang-19 clang-20
+    clang-23` passed all three legs (`==> matrix: ok`, recorded in
+    `docs/ci-matrix.md`).
+- **Non-goals kept:** no depth-three affine options, no `Result` over affine
+  nested options, no other mixed payloads, no general aggregate C ABI, no
+  Rust ABI changes, no wasm under owned, no new wasm exports beyond the five
+  listed, and no internal layout changes.
+- **Canonical docs:** `docs/design.md` C-ABI value mapping and unsupported
+  list, `docs/handover.md` current state/C-ABI pitfalls/wasm pitfalls/next
+  slice/progression, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+## D369 — Direct C-ABI `Option[Option[Option[Str]]]` values and list rows (LLVM, owned x86-64, wasm32) — 2026-12-29 — accepted
+
+- **Context:** D368 admitted direct depth-two affine nested options
+  `Option[Option[Str]]` on LLVM, owned x86-64, and freestanding wasm32 and
+  rejected depth-three affine nested options. The next step extends the same
+  fixed aggregate profile one level deeper without changing internal option
+  semantics or adding a second ABI path.
+- **Decision:** admit `Option[Option[Option[Str]]]` (depth three) as a direct
+  C-ABI value and as an immediate/nested list element on LLVM, owned x86-64,
+  and wasm32, rejecting depth four and deeper. The C aggregate is 40 bytes,
+  `%T.COptionOptionOptionStr = { i64, %T.COptionOptionStr }`, with layout
+  `[outer tag, mid tag, inner tag, pointer, length]`; the internal owned option
+  enum is six qwords / 48 bytes (`outer tag, mid tag, inner tag, ptr, len,
+  owned flag`). Every tag normalizes `0`=`Some`/non-zero=`None`; an outer
+  `None` or mid `None` zeroes the inner C aggregates without transferring or
+  cloning, while active strings transfer owned buffers or clone borrowed
+  literals through `octo_str_clone`. Conversion composes recursively with the
+  D368 depth-two conversion: outer `Some` delegates to depth two, and outer
+  `None` yields canonical internal `None` tags (`outer=1, mid=1, inner=1`).
+  List C rows are fixed 40 bytes with internal 48-byte stride-aware
+  conversion in both directions; native SysV passes/returns 40-byte values via
+  `byval`/hidden `sret`; wasm32 uses a 40-byte sret out buffer plus flattened
+  fields (`outer tag`, `mid tag`, `inner tag`, 32-bit pointer with layout
+  padding, length) in the JS host order.
+- **Implementation:** `crates/compiler/src/abi.rs` generalizes
+  `c_abi_nested_str_option_depth` to depths 2–3 and keeps depth-four
+  rejection and list/nested admission. `crates/compiler/src/machine_ir.rs`
+  generalizes `is_c_abi_nested_str_option` to depths 2–3 with depth-three
+  signatures and depth-four negatives. `crates/compiler/src/resolve.rs`
+  updates unsupported-payload hints and positive/negative extern/export
+  fixtures. `crates/compiler/src/llvm_ir.rs` adds
+  `%T.COptionOptionOptionStr`, depth-aware option/list type selectors,
+  `emit_cabi_depth3_str_option_from_octo`,
+  `emit_octo_depth3_str_option_from_cabi`, and
+  `emits_c_abi_depth3_str_option_values_and_rows`.
+  `crates/compiler/src/x86_64.rs` adds depth-three extern argument/return and
+  export parameter/return conversion arms, depth-aware 40-byte C / 48-byte
+  internal row helpers and allocation stride, and
+  `lowers_c_abi_depth3_str_options_deterministically`.
+  `crates/cli/tests/backend.rs` adds
+  `owned_library_exports_depth3_str_option_values_and_lists` and
+  `owned_extern_c_depth3_str_options_match_llvm` differential fixtures.
+  `tests/wasm/library.octo` adds `wasm_optoptoptstr_echo`,
+  `wasm_optoptoptstr_make`, `wasm_optoptoptstr_wrap`,
+  `wasm_optoptoptstr_rows_echo`, and `wasm_optoptoptstr_rows_make`
+  (148 → 153 wasm C exports); `tests/wasm/host.mjs` checks the 40-byte
+  wasm32 layout (`{i64, i64, i64, i32 + pad, i64}`) and ownership;
+  `tests/wasm/expected.ll`/`expected.stdout` are refreshed;
+  `crates/cli/tests/wasm.rs` updates `@llvm.used` to `[153 x ptr]`; and
+  `crates/devtool/tests/devtool.rs` updates `wasm C exports: 153` and
+  `compiler unit tests: 435`.
+- **Tests and measured evidence (2026-12-29):**
+  - `cargo test -q -p octo-compiler --lib` (435/435), including ABI,
+    resolver, machine-IR, LLVM IR, and owned x86-64 D369 tests.
+  - `cargo test -q -p octo-cli --test backend` (85/85), including both new
+    depth-three owned/LLVM differential fixtures.
+  - `cargo test -q -p octo-cli --test wasm` (4/4) runs the Node host and
+    frozen wasm IR snapshot with the five new exports and leak checks.
+  - `cargo test -q -p octo-cli --test accel wasm_simd_profile_builds` passed.
+  - `cargo test -q -p octo-cli --test m0` (7/7), and
+    `cargo test -q -p octo-dev --test devtool` (10/10) passed.
+  - Owned/LLVM parity survey measured 72/72 with no failures; the full
+    Clang 19/20/23 workspace matrix `./scripts/ci.sh clang-19 clang-20
+    clang-23` passed all three legs (`==> matrix: ok`, recorded in
+    `docs/ci-matrix.md`).
+- **Non-goals kept:** no depth-four affine options, no `Result` over affine
+  nested options, no other mixed payloads, no general aggregate C ABI, no
+  Rust ABI changes, no wasm under owned, no new wasm exports beyond the five
+  listed, and no internal option-layout changes.
+- **Canonical docs:** `docs/design.md` C-ABI value mapping and unsupported
+  list, `docs/handover.md` current state/C-ABI pitfalls/wasm pitfalls/next
+  slice/progression, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+## D370 — Direct C-ABI `Option[Option[Option[Option[Str]]]]` values and list rows (LLVM, owned x86-64, wasm32) — 2026-12-29 — accepted
+
+- **Context:** D369 admitted direct depth-three affine nested options
+  `Option[Option[Option[Str]]]` on LLVM, owned x86-64, and freestanding wasm32
+  and rejected depth-four affine nested options. The next step extends the
+  same fixed aggregate profile one level deeper without changing internal
+  option semantics or adding a second ABI path.
+- **Decision:** admit `Option[Option[Option[Option[Str]]]]` (depth four) as a
+  direct C-ABI value and as an immediate/nested list element on LLVM, owned
+  x86-64, and wasm32, rejecting depth five and deeper. The C aggregate is
+  48 bytes, `%T.COptionOptionOptionOptionStr = { i64,
+  %T.COptionOptionOptionStr }`, with layout `[outer tag, second tag, third
+  tag, inner tag, pointer, length]`; the internal owned option enum is seven
+  qwords / 56 bytes (`outer tag, second tag, third tag, inner tag, ptr, len,
+  owned flag`). Every tag normalizes `0`=`Some`/non-zero=`None`; any inactive
+  outer/mid/inner tag zeroes all deeper C aggregates without transferring or
+  cloning, while an all-`Some` value transfers owned buffers or clones
+  borrowed literals through `octo_str_clone`. Conversion composes recursively
+  with the D369 depth-three conversion: outer `Some` delegates to depth three,
+  and outer `None` yields canonical internal `None` tags. List C rows are
+  fixed 48 bytes with internal 56-byte stride-aware conversion in both
+  directions; native SysV passes/returns 48-byte values via `byval`/hidden
+  `sret`; wasm32 uses a 48-byte sret out buffer plus flattened fields (four
+  tags, 32-bit pointer with layout padding, length) in the JS host order.
+- **Implementation:** `crates/compiler/src/abi.rs` generalizes
+  `c_abi_nested_str_option_depth` to depths 2–4 and keeps depth-five
+  rejection and list/nested admission. `crates/compiler/src/machine_ir.rs`
+  generalizes `is_c_abi_nested_str_option` to depths 2–4 with depth-four
+  signatures and depth-five negatives. `crates/compiler/src/resolve.rs`
+  updates unsupported-payload hints to depth-two/depth-three/depth-four and
+  positive/negative extern/export fixtures. `crates/compiler/src/llvm_ir.rs`
+  emits `%T.COptionOptionOptionOptionStr` when used, adds
+  `c_abi_uses_nested_str_option_depth4`,
+  `emit_cabi_depth4_str_option_from_octo`,
+  `emit_octo_depth4_str_option_from_cabi`, and
+  `emits_c_abi_depth4_str_option_values_and_rows`.
+  `crates/compiler/src/x86_64.rs` generalizes nested-str option depth
+  predicates to `2..=4`, adds depth-generic extern argument/return and export
+  parameter/return helpers with preserved label vocabulary (`optoptstr`,
+  `optoptoptstr`, `optoptoptoptstr`; `none`, `mid_none`, `mid2_none`,
+  `inner_none`), generalizes C/internal row strides to `(depth+2)*8` and
+  dynamically sized internal option layouts, and adds
+  `lowers_c_abi_depth4_str_options_deterministically`.
+  `crates/cli/tests/backend.rs` adds
+  `owned_library_exports_depth4_str_option_values_and_lists` and
+  `owned_extern_c_depth4_str_options_match_llvm` differential fixtures.
+  `tests/wasm/library.octo` adds `wasm_optoptoptoptstr_echo`,
+  `wasm_optoptoptoptstr_make`, `wasm_optoptoptoptstr_wrap`,
+  `wasm_optoptoptoptstr_rows_echo`, and
+  `wasm_optoptoptoptstr_rows_make` (153 → 158 wasm C exports);
+  `tests/wasm/host.mjs` checks the 48-byte wasm32 layout (`{i64, i64, i64,
+  i64, i32 + pad, i64}`) and ownership; `tests/wasm/expected.ll`/
+  `expected.stdout` are refreshed; `crates/cli/tests/wasm.rs` updates
+  `@llvm.used` to `[158 x ptr]`; and `crates/devtool/tests/devtool.rs`
+  updates `wasm C exports: 158` and `compiler unit tests: 437`.
+- **Tests and measured evidence (2026-12-29):**
+  - `cargo test -q -p octo-compiler --lib` (437/437), including ABI,
+    resolver, machine-IR, LLVM IR, and owned x86-64 D370 tests.
+  - `cargo test -q -p octo-cli --test backend` (87/87), including both new
+    depth-four owned/LLVM differential fixtures.
+  - `cargo test -q -p octo-cli --test wasm` (4/4) runs the Node host and
+    frozen wasm IR snapshot with the five new exports and leak checks.
+  - `cargo test -q -p octo-cli --test accel wasm_simd_profile_builds` passed.
+  - `cargo test -q -p octo-cli --test m0` (7/7), and
+    `cargo test -q -p octo-dev --test devtool` (10/10) passed.
+  - Owned/LLVM parity survey measured 72/72 with no failures; the full
+    Clang 19/20/23 workspace matrix `./scripts/ci.sh clang-19 clang-20
+    clang-23` passed all three legs (`==> matrix: ok`, recorded in
+    `docs/ci-matrix.md`).
+- **Non-goals kept:** no depth-five affine options, no `Result` over affine
+  nested options, no other mixed payloads, no general aggregate C ABI, no
+  Rust ABI changes, no wasm under owned, no new wasm exports beyond the five
+  listed, and no internal option-layout changes.
+- **Canonical docs:** `docs/design.md` C-ABI value mapping and unsupported
+  list, `docs/handover.md` current state/C-ABI pitfalls/wasm pitfalls/next
+  slice/progression, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+## D371 — Generalized direct C-ABI affine nested `Str` options for depths `2..=31` (LLVM, owned x86-64, wasm32) — 2026-12-29 — accepted
+
+- **Context:** D365 generalized direct nested scalar options over
+  `Int`/`Bool` to depths `2..=31`, while D368–D370 admitted affine
+  `Option^d(Str)` only for fixed depths two, three, and four and rejected
+  depth five. The next step extends the affine nested string option profile
+  to the same `2..=31` range without adding a second ABI path or changing
+  internal option semantics.
+- **Decision:** admit direct C-ABI affine nested `Str` option chains
+  `Option^d(Str)` for depths `2..=31` as standalone values and as list rows
+  (including recursively nested lists and `Option[List[...]]` compositions)
+  on LLVM, owned x86-64, and freestanding wasm32, rejecting depth thirty-two
+  and deeper. The C aggregate chain
+  `%T.COption...Str = { i64, prev }` has `8*(depth+2)` bytes and is emitted
+  dynamically up to the deepest depth in use; internal owned option rows use
+  the `8*(depth+3)`-byte layout (depth tags, ptr, len, owned flag). Every tag
+  normalizes `0`=`Some`/non-zero=`None`; any inactive tag zeroes all deeper
+  aggregates without transferring or cloning, while an all-`Some` value
+  transfers owned buffers or clones borrowed literals through
+  `octo_str_clone`. Conversion recurses per depth and delegates at the
+  innermost level to the existing D101 `Option[Str]` conversion. Native SysV
+  passes and returns wider aggregates through `byval`/hidden `sret`; wasm32
+  uses an `8*(depth+2)`-byte sret out buffer plus flattened fields (`depth`
+  tags, 32-bit pointer with layout padding, and length) in JS host order.
+  Depth one remains the existing `Option[Str]` class and depth thirty-two
+  remains the rejection boundary.
+- **Implementation:** `crates/compiler/src/abi.rs` widens
+  `c_abi_nested_str_option_depth` to `2..=31`, moving positive depth-five
+  fixtures to depth five/thirty-one and rejection fixtures to depth
+  thirty-two. `crates/compiler/src/machine_ir.rs` widens
+  `is_c_abi_nested_str_option` to `2..=31` with depth-five value/list
+  signature assertions and depth-thirty-two negatives.
+  `crates/compiler/src/resolve.rs` updates unsupported-payload hints to
+  depth-two-through-thirty-one `Option[Option[Str]]` values and
+  `List[Option[...]]` rows, adds positive depth-five and depth-thirty-one
+  extern/export fixtures, and moves negatives to depth thirty-two.
+  `crates/compiler/src/llvm_ir.rs` dynamically emits the
+  `%T.COption...Str` named-type chain up to the deepest depth in C-ABI
+  signatures (including nested lists/results), replaces fixed depth-three/
+  depth-four conversion functions with recursive depth-generic
+  `emit_zero_c_nested_str_option`, `emit_cabi_nested_str_option_from_octo`,
+  and `emit_octo_nested_str_option_from_cabi` that dispatch at depth two to
+  the D101 conversion, and adds
+  `emits_c_abi_deep_str_option_values_and_rows` for depths five and
+  thirty-one. `crates/compiler/src/x86_64.rs` widens the nested-str depth
+  predicate to `2..=31`, raises `SCRATCH_STRIDE` from 32 to 34 qwords,
+  sizes wrapper frames for `depth+3` qwords, and adds
+  `lowers_c_abi_deep_str_options_deterministically` for depths five and
+  thirty-one. `crates/cli/tests/backend.rs` adds
+  `owned_library_exports_depth5_str_option_values_and_lists` and
+  `owned_extern_c_depth5_str_options_match_llvm` differential fixtures.
+  `tests/wasm/library.octo` adds `wasm_optoptoptoptoptstr_echo`,
+  `wasm_optoptoptoptoptstr_make`, `wasm_optoptoptoptoptstr_rows_echo`, and
+  `wasm_optoptoptoptoptstr_rows_make` (158 → 162 wasm C exports);
+  `tests/wasm/host.mjs` checks the 56-byte depth-five wasm32 layout (`{i64
+  tag0, i64 tag1, i64 tag2, i64 tag3, i64 tag4, i32 ptr + pad, i64 len}`) and
+  ownership; `tests/wasm/expected.ll`/`expected.stdout` are refreshed;
+  `crates/cli/tests/wasm.rs` updates `@llvm.used` to `[162 x ptr]`; and
+  `crates/devtool/tests/devtool.rs` updates `wasm C exports: 162` and
+  `compiler unit tests: 439`.
+- **Tests and measured evidence (2026-12-29):**
+  - `cargo test -q -p octo-compiler --lib` (439/439), including ABI,
+    resolver, machine-IR, LLVM IR, and owned x86-64 D371 tests.
+  - `cargo test -q -p octo-cli --test backend` (89/89), including both new
+    depth-five owned/LLVM differential fixtures.
+  - `cargo test -q -p octo-cli --test wasm` (4/4) runs the Node host and
+    frozen wasm IR snapshot with the four new exports and leak checks.
+  - `cargo test -q -p octo-cli --test accel wasm_simd_profile_builds` passed.
+  - `cargo test -q -p octo-cli --test m0` (7/7), and
+    `cargo test -q -p octo-dev --test devtool` (10/10) passed.
+  - Owned/LLVM parity survey measured 72/72 with no failures; the full
+    Clang 19/20/23 workspace matrix `./scripts/ci.sh clang-19 clang-20
+    clang-23` passed all three legs (`==> matrix: ok`, recorded in
+    `docs/ci-matrix.md`).
+- **Non-goals kept:** no depth-thirty-two affine options, no `Result` over
+  affine nested options, no other mixed payloads, no general aggregate C
+  ABI, no Rust ABI changes, no wasm under owned, no new wasm exports beyond
+  the four listed, and no internal option-layout changes.
+- **Canonical docs:** `docs/design.md` C-ABI value mapping and unsupported
+  list, `docs/handover.md` current state/C-ABI pitfalls/wasm pitfalls/next
+  slice/progression, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+## D372 — Direct C-ABI `Result[Option[Str], Option[Str]]` values and list rows (LLVM, owned x86-64, wasm32) — 2026-12-29 — accepted
+
+- **Context:** D367 admitted direct C-ABI `Option[Result[Str, Str]]`
+  values and list rows, whose C aggregate is 32 bytes
+  `{outer tag, inner tag, ptr, len}`. The symmetric affine shape
+  `Result[Option[Str], Option[Str]]` was still rejected even though both
+  payloads are affine string options with the same ownership rules. The
+  next step admits that mirror shape without adding a second ABI path or
+  changing internal result/option semantics.
+- **Decision:** admit direct C-ABI `Result[Option[Str], Option[Str]]`
+  standalone values and list rows (including recursively nested lists and
+  `Option[List[...]]` compositions) on LLVM, owned x86-64, and
+  freestanding wasm32. The C aggregate is the 32-byte
+  `%T.CResultOptionStr = { i64, %T.COptionStr }` with layout
+  `{result tag, option tag, ptr, len}`; internal owned result enums use
+  the 40-byte 5-qword layout `{result tag, option tag, ptr, len, owned}`.
+  The result tag normalizes `0`=`Ok`/non-zero=`Err` to `0`/`1` and the
+  active option tag independently normalizes `0`=`Some`/non-zero=`None`
+  to `0`/`1`; an active `Some` moves an owned buffer or clones a borrowed
+  literal through `octo_str_clone`, while an option `None` zeroes
+  `ptr`/`len` and the owned flag without taking ownership. Mixed shapes
+  `Result[Option[Str], Str]`, `Result[Str, Option[Str]]`,
+  `Result[Option[Str], Option[List[...]]]`, and deeper option nesting
+  remain rejected. Native SysV passes and returns the 32-byte value via
+  `byval`/hidden `sret`; wasm32 uses a 32-byte sret out buffer plus
+  flattened result tag, option tag, 32-bit pointer with layout padding,
+  and length.
+- **Implementation:** `crates/compiler/src/abi.rs` adds
+  `CAbiClass::OptionStrResult` with `is_c_abi_option_str_result_type`,
+  admits the shape in nested-list and list-element checks, and asserts
+  standalone/list/nested-list/`Option[List[...]]` admission plus
+  `Result[Option[Str], Str]` and `Result[Str, Option[Str]]` negatives.
+  `crates/compiler/src/machine_ir.rs` adds
+  `AbiClass::OptionStrResult` (`"option-str-result"`), the list-element
+  checks, and caller-owned/owned ownership rules.
+  `crates/compiler/src/resolve.rs` updates unsupported-payload hints and
+  adds `resolves_c_abi_option_str_results`. `crates/compiler/src/llvm_ir.rs`
+  emits `%T.CResultOptionStr` when used, adds
+  `emit_zero_coption_str_none`,
+  `emit_cabi_option_str_result_from_octo`, and
+  `emit_octo_option_str_result_from_cabi` (delegating active string
+  payloads to the D101 option conversion), and adds
+  `emits_c_abi_option_str_result_values_and_rows`.
+  `crates/compiler/src/x86_64.rs` adds standalone extern/export argument
+  and return conversions (including raw tag normalization and the owned
+  flag) and `emit_c_option_str_result_list_row` /
+  `emit_internal_option_str_result_list_row` with 32-byte C and 40-byte
+  internal row strides, plus
+  `lowers_c_abi_option_str_result_values_and_rows_deterministically`.
+  `crates/cli/tests/backend.rs` adds
+  `owned_library_exports_option_str_result_values_and_lists` and
+  `owned_extern_c_option_str_result_options_match_llvm` differential
+  fixtures covering standalone values, list rows, nested lists, and
+  `Option[List[...]]` compositions with raw-tag inputs.
+  `tests/wasm/library.octo` adds `wasm_optstrres_echo`,
+  `wasm_optstrres_make`, `wasm_optstrres_wrap`,
+  `wasm_optstrres_rows_echo`, and `wasm_optstrres_rows_make` (162 → 167
+  wasm C exports); `tests/wasm/host.mjs` checks the 32-byte wasm32 layout
+  (`{i64 result tag, i64 option tag, i32 ptr + pad, i64 len}`), tag
+  normalization, and ownership; `tests/wasm/expected.ll`/
+  `expected.stdout` are refreshed; `crates/cli/tests/wasm.rs` updates
+  `@llvm.used` to `[167 x ptr]`; and
+  `crates/devtool/tests/devtool.rs` updates `wasm C exports: 167` and
+  `compiler unit tests: 442`.
+- **Tests and measured evidence (2026-12-29):**
+  - `cargo test -q -p octo-compiler --lib` (442/442), including ABI,
+    resolver, LLVM IR, and owned x86-64 D372 tests.
+  - `cargo test -q -p octo-cli --test backend` (91/91), including both new
+    owned/LLVM differential fixtures.
+  - `cargo test -q -p octo-cli --test wasm` (4/4) runs the Node host and
+    frozen wasm IR snapshot with the five new exports and leak checks.
+  - `cargo test -q -p octo-cli --test accel wasm_simd_profile_builds` passed.
+  - `cargo test -q -p octo-cli --test m0` (7/7), and
+    `cargo test -q -p octo-dev --test devtool` (10/10) passed.
+  - Owned/LLVM parity survey measured 72/72 with no failures; the full
+    Clang 19/20/23 workspace matrix `./scripts/ci.sh clang-19 clang-20
+    clang-23` passed all three legs (`==> matrix: ok`, recorded in
+    `docs/ci-matrix.md`).
+- **Non-goals kept:** no mixed `Result[Option[Str], Str]` or
+  `Result[Str, Option[Str]]`, no `Option[List[...]]` affine payload inside
+  the result, no deeper option nesting, no general aggregate C ABI, no
+  Rust ABI changes, no wasm under owned, no new wasm exports beyond the
+  five listed, and no internal result/option layout changes.
+- **Canonical docs:** `docs/design.md` C-ABI value mapping and unsupported
+  list, `docs/handover.md` current state/C-ABI pitfalls/wasm pitfalls/next
+  slice/progression, `docs/plan.md` item 7, `docs/forward-design.md` S3/S4,
+  `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and `README.md`
+  decision range.
+
+## D373 — Direct C-ABI asymmetric `Result[Option[Str], Str]`/`Result[Str, Option[Str]]` values and list rows (LLVM, owned x86-64, wasm32) — 2026-12-29 — accepted
+
+- **Context:** D372 admitted the symmetric affine result
+  `Result[Option[Str], Option[Str]]` with a 32-byte
+  `%T.CResultOptionStr = { i64, %T.COptionStr }` aggregate and 40-byte
+  internal owned rows, while still rejecting the asymmetric
+  `Result[Option[Str], Str]` and `Result[Str, Option[Str]]` shapes even
+  though they use the same aggregate and differ only in whether each side
+  is an affine option or a plain affine string. The next step admits them
+  without a second C ABI aggregate or internal result layout.
+- **Decision:** admit direct C-ABI `Result[Option[Str], Str]` and
+  `Result[Str, Option[Str]]` standalone values and list rows (including
+  recursively nested lists and `Option[List[...]]` compositions) on LLVM,
+  owned x86-64, and freestanding wasm32. Both reuse the 32-byte
+  `%T.CResultOptionStr = { i64, %T.COptionStr }` C aggregate with layout
+  `{result tag, option tag, ptr, len}` and the 40-byte internal owned
+  result row layout; the result tag normalizes
+  `0`=`Ok`/non-zero=`Err` to `0`/`1`. An `Option[Str]` side normalizes
+  its option tag independently, transfers or clones an active string
+  through `octo_str_clone`, and zeroes `ptr`/`len` plus the owned flag for
+  `None`; a plain `Str` side ignores any incoming option tag, emits
+  canonical option tag `0`, takes ownership of the active buffer on the
+  C-to-octo side, and places the string at the shared payload start in
+  internal result values (`ptr`, `len`, `owned`). Inactive sides become a
+  canonical `None` for `Option[Str]` or a zeroed non-owned `%T.Str` for
+  plain `Str`. Native SysV passes and returns the 32-byte aggregate via
+  `byval`/hidden `sret`; wasm32 uses the 32-byte out buffer with flattened
+  result tag, option tag, 32-bit pointer with padding, and length.
+  `Result[Option[Str], Option[List[...]]]`, deeper option nesting inside
+  `Result`, and other mixed payloads remain rejected.
+- **Implementation:** `crates/compiler/src/abi.rs` adds
+  `is_option_str_result_side` and generalizes
+  `is_option_str_result_shape` to require both sides in
+  `{Str, Option[Str]}` with at least one `Option[Str]`.
+  `crates/compiler/src/machine_ir.rs` mirrors the side predicate in
+  `is_c_abi_option_str_result`. `crates/compiler/src/resolve.rs` updates
+  the four C ABI unsupported-type hints and extends
+  `resolves_c_abi_option_str_results` with both asymmetric values, list
+  rows, nested-list/`Option[List[...]]` compositions, exports, and
+  remaining negatives. `crates/compiler/src/llvm_ir.rs` adds
+  `emit_zero_octo_str`, `emit_cabi_coption_str_from_plain`, and
+  `emit_octo_plain_str_from_coption_cabi`, generalizes
+  `emit_cabi_option_str_result_from_octo` and
+  `emit_octo_option_str_result_from_cabi` to dispatch each side to the
+  D101 option conversion or the plain-`Str` helpers, and adds
+  `emits_c_abi_asymmetric_option_str_result_values_and_rows`.
+  `crates/compiler/src/x86_64.rs` adds
+  `c_abi_option_str_result_side`/`c_abi_option_str_result_ok_is_option`/
+  `c_abi_option_str_result_err_is_option`, `emit_cabi_active_str_from_regs`,
+  `emit_export_option_str_result_ret_side`,
+  `emit_internal_option_str_result_list_side`, and
+  `emit_c_option_str_result_list_side`, rewrites standalone extern/export
+  argument and return arms plus both list-row converters to branch on
+  Ok/Err and side kind, and adds
+  `lowers_c_abi_asymmetric_option_str_result_values_and_rows_deterministically`.
+  `crates/cli/tests/backend.rs` adds
+  `owned_library_exports_asymmetric_option_str_results_and_lists` and
+  `owned_extern_c_asymmetric_option_str_results_match_llvm` differential
+  fixtures covering both shapes as values, list rows, nested lists,
+  `Option[List[...]]` compositions, raw/noncanonical tags, and ownership.
+  `tests/wasm/library.octo` adds `wasm_okpstrres_echo`,
+  `wasm_okpstrres_make`, `wasm_okpstrres_wrap`,
+  `wasm_okpstrres_rows_echo`, `wasm_okpstrres_rows_make`,
+  `wasm_peoptstrres_echo`, `wasm_peoptstrres_make`,
+  `wasm_peoptstrres_wrap`, `wasm_peoptstrres_rows_echo`, and
+  `wasm_peoptstrres_rows_make` (167 → 177 wasm C exports);
+  `tests/wasm/host.mjs` checks both 32-byte wasm32 layouts, tag
+  normalization, plain-side canonical option tag `0`, and ownership;
+  `tests/wasm/expected.ll`/`expected.stdout` are refreshed;
+  `crates/cli/tests/wasm.rs` updates `@llvm.used` to `[177 x ptr]`; and
+  `crates/devtool/tests/devtool.rs` updates `wasm C exports: 177` and
+  `compiler unit tests: 444`.
+- **Tests and measured evidence (2026-12-29):**
+  - `cargo test -q -p octo-compiler --lib` (444/444), including ABI,
+    resolver, LLVM IR, and owned x86-64 D373 tests.
+  - `cargo test -q -p octo-cli --test backend` (93/93), including both new
+    owned/LLVM differential fixtures.
+  - `cargo test -q -p octo-cli --test wasm` (4/4) runs the Node host and
+    frozen wasm IR snapshot with the ten new exports and leak checks.
+  - `cargo test -q -p octo-cli --test accel wasm_simd_profile_builds`
+    passed, and `cargo test -q -p octo-cli --test m0` (7/7) and
+    `cargo test -q -p octo-dev --test devtool` (10/10) passed after
+    snapshot/count refresh.
+  - Owned/LLVM parity survey measured 72/72 with no failures; the full
+    Clang 19/20/23 workspace matrix `./scripts/ci.sh clang-19 clang-20
+    clang-23` passed all three legs (`==> matrix: ok`, recorded in
+    `docs/ci-matrix.md`).
+- **Non-goals kept:** no `Result[Option[Str], Option[List[...]]]`, no
+  deeper option nesting inside `Result`, no mixed `Str`/list or
+  `Str`/struct result payloads, no general aggregate C ABI, no Rust ABI
+  changes, no wasm under owned, no new wasm exports beyond the ten
+  listed, and no new C aggregate or internal result/option layout.
+- **Canonical docs:** `docs/design.md` C-ABI value mapping and unsupported
+  list, `docs/handover.md` current state/C-ABI pitfalls/wasm pitfalls/next
+  slice/progression, `docs/plan.md` item 7, `docs/forward-design.md`
+  S3/S4, `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and
+  `README.md` decision range.

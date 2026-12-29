@@ -1,0 +1,98 @@
+struct Inner:
+    tag: Str
+    xs: List[Int]
+
+struct Item:
+    name: Str
+    inner: Inner
+
+struct Bag:
+    id: Int
+    items: List[Item]
+
+enum Holder:
+    None
+    One(List[Item])
+
+def mk_item(s: Str, n: Int) -> Item:
+    return Item(s + "!", Inner(s + "?", [n, n + 1]))
+
+def total(items: List[Item]) -> Int:
+    t = 0
+    for i in 0..len(items):
+        t += len(items[i].name) + len(items[i].inner.xs.clone())
+    return t
+
+def echo(items: List[Item]) -> List[Item]:
+    return items.clone()
+
+def ref_len(b: ref Bag) -> Int:
+    return len(b.items)
+
+def show(h: Holder) -> Int:
+    match h:
+        case Holder.None:
+            return 0
+        case Holder.One(items):
+            return len(items)
+
+def main():
+    a = mk_item("a", 1)
+    b = mk_item("b", 2)
+    xs: List[Item] = [a, b]
+    print(len(xs))
+    print(xs[1].name)
+    print(xs[0].inner.tag)
+    print(len(xs[0].inner.xs))
+    ys = xs.clone()
+    print(total(ys.clone()))
+    xs[1] = mk_item("c", 5)
+    print(xs[1].name)
+    print(ys[1].name)
+    zs = echo(ys.clone())
+    print(zs[0].name)
+    print(len(zs[1].inner.xs))
+    zs[0].inner.xs = [9]
+    print(len(zs[0].inner.xs))
+    print(len(ys[0].inner.xs))
+    print(total(xs))
+    first = zs[0].clone()
+    print(first.name)
+    print(first.inner.tag)
+    empty: List[Item] = []
+    print(len(empty))
+    print(total(empty))
+    bag = Bag(7, [mk_item("p", 1), mk_item("q", 2)])
+    print(bag.id)
+    print(ref_len(bag))
+    print(bag.items[1].name)
+    bagc = bag.clone()
+    bagc.items[0].name = "z" + "!" + "z"
+    print(bag.items[0].name)
+    print(bagc.items[0].name)
+    bagc.items[1] = mk_item("r", 9)
+    print(bagc.items[1].name)
+    print(len(bagc.items[1].inner.xs))
+    bag.items[0].inner.xs = [5, 5, 5]
+    print(len(bag.items[0].inner.xs))
+    print(len(bagc.items[0].inner.xs))
+    t: (List[Item], Int) = ([mk_item("t", 2), mk_item("u", 4)], 5)
+    tc = t.clone()
+    print(len(tc.0))
+    print(tc.1)
+    print(tc.0[0].name)
+    h = Holder.One([mk_item("h", 6)])
+    hc = h.clone()
+    print(show(hc))
+    o: Option[List[Item]] = Some([mk_item("o", 2)])
+    oc = o.clone()
+    match oc:
+        case Some(items):
+            print(len(items))
+            print(items[0].name)
+        case None:
+            print(-1)
+    c: List[Item] = [mk_item("w", 1), mk_item("v", 2)]
+    c[0] = c[1].clone()
+    print(c[0].name)
+    print(c[1].name)

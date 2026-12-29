@@ -19,9 +19,17 @@ mod ir;
 use std::collections::HashSet;
 
 use crate::abi::{
-    is_c_abi_large_option_type, is_c_abi_large_result_type, is_c_abi_list_option_type,
-    is_c_abi_option_type, is_c_abi_result_type, is_c_abi_scalar_option_type,
-    is_c_abi_scalar_result_type, is_c_abi_str_option_type, is_c_abi_str_result_type,
+    c_abi_nested_scalar_option_depth, c_abi_nested_str_option_depth,
+    is_c_abi_affine_user_enum_type, is_c_abi_enum_option_type, is_c_abi_enum_result_type,
+    is_c_abi_large_option_type, is_c_abi_large_result_type, is_c_abi_list_element_type,
+    is_c_abi_list_option_type, is_c_abi_mixed_result_option_type, is_c_abi_mixed_str_result_type,
+    is_c_abi_nested_scalar_option_type, is_c_abi_nested_str_option_type,
+    is_c_abi_option_str_result_type, is_c_abi_option_type, is_c_abi_result_type,
+    is_c_abi_scalar_option_bool_leaf, is_c_abi_scalar_option_type, is_c_abi_scalar_result_type,
+    is_c_abi_scalar_struct_type, is_c_abi_scalar_tuple_type, is_c_abi_scalar_user_enum_type,
+    is_c_abi_str_option_type, is_c_abi_str_result_option_type, is_c_abi_str_result_type,
+    is_c_abi_struct_option_type, is_c_abi_struct_result_type, is_c_abi_tuple_option_type,
+    is_c_abi_tuple_result_type,
 };
 use crate::diag::Span;
 use crate::hir::{self, BinOp, Callee, FunctionId, LocalId, LocalKind, Ty, TypeDefs, UnaryOp};
@@ -289,15 +297,15 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target, scope: Option<&
     }
     let has_coption_list = program.externs.iter().any(|function| {
         function.abi == "C"
-            && (function.params.iter().any(is_c_abi_list_option_type)
-                || is_c_abi_list_option_type(&function.ret_ty))
+            && (function.params.iter().any(c_abi_uses_list_option)
+                || c_abi_uses_list_option(&function.ret_ty))
     }) || program.functions.iter().any(|function| {
         function.export_abi.as_deref() == Some("C")
             && (function
                 .params
                 .iter()
-                .any(|id| is_c_abi_list_option_type(&function.locals[*id as usize].ty))
-                || is_c_abi_list_option_type(&function.ret_ty))
+                .any(|id| c_abi_uses_list_option(&function.locals[*id as usize].ty))
+                || c_abi_uses_list_option(&function.ret_ty))
     });
     let has_clist = has_coption_list
         || program.externs.iter().any(|function| {
@@ -319,40 +327,113 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target, scope: Option<&
             Type::Struct(vec![Type::Ptr, Type::I64]),
         ));
     }
-    let has_coption = program.externs.iter().any(|function| {
-        function.abi == "C"
-            && (function.params.iter().any(is_c_abi_scalar_option_type)
-                || is_c_abi_scalar_option_type(&function.ret_ty))
-    }) || program.functions.iter().any(|function| {
-        function.export_abi.as_deref() == Some("C")
-            && (function
-                .params
-                .iter()
-                .any(|id| is_c_abi_scalar_option_type(&function.locals[*id as usize].ty))
-                || is_c_abi_scalar_option_type(&function.ret_ty))
-    });
+    let mut max_nested_scalar_option_depth = 0usize;
+    for function in &program.externs {
+        if function.abi == "C" {
+            for ty in &function.params {
+                max_nested_scalar_option_depth =
+                    max_nested_scalar_option_depth.max(c_abi_nested_scalar_option_max_depth(ty));
+            }
+            max_nested_scalar_option_depth = max_nested_scalar_option_depth
+                .max(c_abi_nested_scalar_option_max_depth(&function.ret_ty));
+        }
+    }
+    for function in &program.functions {
+        if function.export_abi.as_deref() == Some("C") {
+            for id in &function.params {
+                max_nested_scalar_option_depth = max_nested_scalar_option_depth.max(
+                    c_abi_nested_scalar_option_max_depth(&function.locals[*id as usize].ty),
+                );
+            }
+            max_nested_scalar_option_depth = max_nested_scalar_option_depth
+                .max(c_abi_nested_scalar_option_max_depth(&function.ret_ty));
+        }
+    }
+    let has_coption = max_nested_scalar_option_depth >= 2
+        || program.externs.iter().any(|function| {
+            function.abi == "C"
+                && (function
+                    .params
+                    .iter()
+                    .any(|ty| c_abi_uses_scalar_option(ty))
+                    || c_abi_uses_scalar_option(&function.ret_ty))
+        })
+        || program.functions.iter().any(|function| {
+            function.export_abi.as_deref() == Some("C")
+                && (function
+                    .params
+                    .iter()
+                    .any(|id| c_abi_uses_scalar_option(&function.locals[*id as usize].ty))
+                    || c_abi_uses_scalar_option(&function.ret_ty))
+        });
     if has_coption {
         module.types.push(NamedType::new(
             "%T.COption",
             Type::Struct(vec![Type::I64, Type::I64]),
         ));
     }
+    if max_nested_scalar_option_depth >= 2 {
+        let mut prev = "%T.COption".to_string();
+        for depth in 2..=max_nested_scalar_option_depth {
+            let name = cabi_nested_scalar_option_llvm_name(depth);
+            module.types.push(NamedType::new(
+                name.clone(),
+                Type::Struct(vec![Type::I64, Type::named(prev)]),
+            ));
+            prev = name;
+        }
+    }
     let has_coption_str = program.externs.iter().any(|function| {
         function.abi == "C"
-            && (function.params.iter().any(is_c_abi_str_option_type)
-                || is_c_abi_str_option_type(&function.ret_ty))
+            && (function.params.iter().any(c_abi_uses_str_option)
+                || c_abi_uses_str_option(&function.ret_ty))
     }) || program.functions.iter().any(|function| {
         function.export_abi.as_deref() == Some("C")
             && (function
                 .params
                 .iter()
-                .any(|id| is_c_abi_str_option_type(&function.locals[*id as usize].ty))
-                || is_c_abi_str_option_type(&function.ret_ty))
+                .any(|id| c_abi_uses_str_option(&function.locals[*id as usize].ty))
+                || c_abi_uses_str_option(&function.ret_ty))
     });
     if has_coption_str {
         module.types.push(NamedType::new(
             "%T.COptionStr",
             Type::Struct(vec![Type::I64, Type::named("%T.CStr")]),
+        ));
+    }
+    let mut nested_str_option_max_depth = 0usize;
+    for function in &program.externs {
+        if function.abi == "C" {
+            for ty in function
+                .params
+                .iter()
+                .chain(std::iter::once(&function.ret_ty))
+            {
+                nested_str_option_max_depth =
+                    nested_str_option_max_depth.max(c_abi_nested_str_option_max_depth(ty));
+            }
+        }
+    }
+    for function in &program.functions {
+        if function.export_abi.as_deref() == Some("C") {
+            for id in &function.params {
+                nested_str_option_max_depth = nested_str_option_max_depth.max(
+                    c_abi_nested_str_option_max_depth(&function.locals[*id as usize].ty),
+                );
+            }
+            nested_str_option_max_depth = nested_str_option_max_depth
+                .max(c_abi_nested_str_option_max_depth(&function.ret_ty));
+        }
+    }
+    for depth in 2..=nested_str_option_max_depth {
+        let prev = if depth == 2 {
+            "%T.COptionStr".to_string()
+        } else {
+            c_abi_nested_str_option_llvm_name(depth - 1)
+        };
+        module.types.push(NamedType::new(
+            c_abi_nested_str_option_llvm_name(depth),
+            Type::Struct(vec![Type::I64, Type::named(prev)]),
         ));
     }
     if has_coption_list {
@@ -363,15 +444,18 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target, scope: Option<&
     }
     let has_cresult = program.externs.iter().any(|function| {
         function.abi == "C"
-            && (function.params.iter().any(is_c_abi_scalar_result_type)
-                || is_c_abi_scalar_result_type(&function.ret_ty))
+            && (function
+                .params
+                .iter()
+                .any(|ty| c_abi_uses_scalar_result(ty))
+                || c_abi_uses_scalar_result(&function.ret_ty))
     }) || program.functions.iter().any(|function| {
         function.export_abi.as_deref() == Some("C")
             && (function
                 .params
                 .iter()
-                .any(|id| is_c_abi_scalar_result_type(&function.locals[*id as usize].ty))
-                || is_c_abi_scalar_result_type(&function.ret_ty))
+                .any(|id| c_abi_uses_scalar_result(&function.locals[*id as usize].ty))
+                || c_abi_uses_scalar_result(&function.ret_ty))
     });
     if has_cresult {
         module.types.push(NamedType::new(
@@ -381,20 +465,289 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target, scope: Option<&
     }
     let has_cresult_str = program.externs.iter().any(|function| {
         function.abi == "C"
-            && (function.params.iter().any(is_c_abi_str_result_type)
-                || is_c_abi_str_result_type(&function.ret_ty))
+            && (function.params.iter().any(c_abi_uses_str_result)
+                || c_abi_uses_str_result(&function.ret_ty))
     }) || program.functions.iter().any(|function| {
         function.export_abi.as_deref() == Some("C")
             && (function
                 .params
                 .iter()
-                .any(|id| is_c_abi_str_result_type(&function.locals[*id as usize].ty))
-                || is_c_abi_str_result_type(&function.ret_ty))
+                .any(|id| c_abi_uses_str_result(&function.locals[*id as usize].ty))
+                || c_abi_uses_str_result(&function.ret_ty))
     });
     if has_cresult_str {
         module.types.push(NamedType::new(
             "%T.CResultStr",
             Type::Struct(vec![Type::I64, Type::named("%T.CStr")]),
+        ));
+    }
+    let has_cenum = program.externs.iter().any(|function| {
+        function.abi == "C"
+            && (function
+                .params
+                .iter()
+                .any(|ty| c_abi_uses_scalar_user_enum(ty, defs))
+                || c_abi_uses_scalar_user_enum(&function.ret_ty, defs))
+    }) || program.functions.iter().any(|function| {
+        function.export_abi.as_deref() == Some("C")
+            && (function
+                .params
+                .iter()
+                .any(|id| c_abi_uses_scalar_user_enum(&function.locals[*id as usize].ty, defs))
+                || c_abi_uses_scalar_user_enum(&function.ret_ty, defs))
+    });
+    if has_cenum {
+        module.types.push(NamedType::new(
+            "%T.CEnum",
+            Type::Struct(vec![Type::I64, Type::I64]),
+        ));
+    }
+    let has_cenum_affine = program.externs.iter().any(|function| {
+        function.abi == "C"
+            && (function
+                .params
+                .iter()
+                .any(|ty| c_abi_uses_affine_user_enum(ty, defs))
+                || c_abi_uses_affine_user_enum(&function.ret_ty, defs))
+    }) || program.functions.iter().any(|function| {
+        function.export_abi.as_deref() == Some("C")
+            && (function
+                .params
+                .iter()
+                .any(|id| c_abi_uses_affine_user_enum(&function.locals[*id as usize].ty, defs))
+                || c_abi_uses_affine_user_enum(&function.ret_ty, defs))
+    });
+    if has_cenum_affine {
+        module.types.push(NamedType::new(
+            "%T.CEnumAffine",
+            Type::Struct(vec![Type::I64, Type::I64, Type::I64]),
+        ));
+    }
+    let has_coption_tuple = program.externs.iter().any(|function| {
+        function.abi == "C"
+            && (function.params.iter().any(c_abi_uses_tuple_option)
+                || c_abi_uses_tuple_option(&function.ret_ty))
+    }) || program.functions.iter().any(|function| {
+        function.export_abi.as_deref() == Some("C")
+            && (function
+                .params
+                .iter()
+                .any(|id| c_abi_uses_tuple_option(&function.locals[*id as usize].ty))
+                || c_abi_uses_tuple_option(&function.ret_ty))
+    });
+    let has_cresult_tuple = program.externs.iter().any(|function| {
+        function.abi == "C"
+            && (function.params.iter().any(c_abi_uses_tuple_result)
+                || c_abi_uses_tuple_result(&function.ret_ty))
+    }) || program.functions.iter().any(|function| {
+        function.export_abi.as_deref() == Some("C")
+            && (function
+                .params
+                .iter()
+                .any(|id| c_abi_uses_tuple_result(&function.locals[*id as usize].ty))
+                || c_abi_uses_tuple_result(&function.ret_ty))
+    });
+    let has_ctuple = program.externs.iter().any(|function| {
+        function.abi == "C"
+            && (function.params.iter().any(c_abi_uses_scalar_tuple)
+                || c_abi_uses_scalar_tuple(&function.ret_ty))
+    }) || program.functions.iter().any(|function| {
+        function.export_abi.as_deref() == Some("C")
+            && (function
+                .params
+                .iter()
+                .any(|id| c_abi_uses_scalar_tuple(&function.locals[*id as usize].ty))
+                || c_abi_uses_scalar_tuple(&function.ret_ty))
+    });
+    if has_ctuple {
+        module.types.push(NamedType::new(
+            "%T.CTuple2",
+            Type::Struct(vec![Type::I64, Type::I64]),
+        ));
+    }
+    if has_coption_tuple {
+        module.types.push(NamedType::new(
+            "%T.COptionTuple",
+            Type::Struct(vec![Type::I64, Type::named("%T.CTuple2")]),
+        ));
+    }
+    if has_cresult_tuple {
+        module.types.push(NamedType::new(
+            "%T.CResultTuple",
+            Type::Struct(vec![Type::I64, Type::named("%T.CTuple2")]),
+        ));
+    }
+    let has_coption_struct = program.externs.iter().any(|function| {
+        function.abi == "C"
+            && (function.params.iter().any(c_abi_uses_struct_option)
+                || c_abi_uses_struct_option(&function.ret_ty))
+    }) || program.functions.iter().any(|function| {
+        function.export_abi.as_deref() == Some("C")
+            && (function
+                .params
+                .iter()
+                .any(|id| c_abi_uses_struct_option(&function.locals[*id as usize].ty))
+                || c_abi_uses_struct_option(&function.ret_ty))
+    });
+    let has_cresult_struct = program.externs.iter().any(|function| {
+        function.abi == "C"
+            && (function.params.iter().any(c_abi_uses_struct_result)
+                || c_abi_uses_struct_result(&function.ret_ty))
+    }) || program.functions.iter().any(|function| {
+        function.export_abi.as_deref() == Some("C")
+            && (function
+                .params
+                .iter()
+                .any(|id| c_abi_uses_struct_result(&function.locals[*id as usize].ty))
+                || c_abi_uses_struct_result(&function.ret_ty))
+    });
+    if has_coption_struct {
+        module.types.push(NamedType::new(
+            "%T.COptionStruct",
+            Type::Struct(vec![Type::I64, Type::I64, Type::I64]),
+        ));
+    }
+    if has_cresult_struct {
+        module.types.push(NamedType::new(
+            "%T.CResultStruct",
+            Type::Struct(vec![Type::I64, Type::I64, Type::I64]),
+        ));
+    }
+    let has_coption_enum = program.externs.iter().any(|function| {
+        function.abi == "C"
+            && (function.params.iter().any(c_abi_uses_enum_option)
+                || c_abi_uses_enum_option(&function.ret_ty))
+    }) || program.functions.iter().any(|function| {
+        function.export_abi.as_deref() == Some("C")
+            && (function
+                .params
+                .iter()
+                .any(|id| c_abi_uses_enum_option(&function.locals[*id as usize].ty))
+                || c_abi_uses_enum_option(&function.ret_ty))
+    });
+    let has_cresult_enum = program.externs.iter().any(|function| {
+        function.abi == "C"
+            && (function.params.iter().any(c_abi_uses_enum_result)
+                || c_abi_uses_enum_result(&function.ret_ty))
+    }) || program.functions.iter().any(|function| {
+        function.export_abi.as_deref() == Some("C")
+            && (function
+                .params
+                .iter()
+                .any(|id| c_abi_uses_enum_result(&function.locals[*id as usize].ty))
+                || c_abi_uses_enum_result(&function.ret_ty))
+    });
+    if has_coption_enum {
+        module.types.push(NamedType::new(
+            "%T.COptionEnum",
+            Type::Struct(vec![Type::I64, Type::I64, Type::I64]),
+        ));
+    }
+    if has_cresult_enum {
+        module.types.push(NamedType::new(
+            "%T.CResultEnum",
+            Type::Struct(vec![Type::I64, Type::I64, Type::I64]),
+        ));
+    }
+    let has_cresult_mixed = program.externs.iter().any(|function| {
+        function.abi == "C"
+            && (function.params.iter().any(c_abi_uses_mixed_str_result)
+                || c_abi_uses_mixed_str_result(&function.ret_ty))
+    }) || program.functions.iter().any(|function| {
+        function.export_abi.as_deref() == Some("C")
+            && (function
+                .params
+                .iter()
+                .any(|id| c_abi_uses_mixed_str_result(&function.locals[*id as usize].ty))
+                || c_abi_uses_mixed_str_result(&function.ret_ty))
+    });
+    if has_cresult_mixed {
+        module.types.push(NamedType::new(
+            "%T.CResultMixed",
+            Type::Struct(vec![Type::I64, Type::I64, Type::I64]),
+        ));
+    }
+    let has_coption_mixed_result = program.externs.iter().any(|function| {
+        function.abi == "C"
+            && (function.params.iter().any(c_abi_uses_mixed_result_option)
+                || c_abi_uses_mixed_result_option(&function.ret_ty))
+    }) || program.functions.iter().any(|function| {
+        function.export_abi.as_deref() == Some("C")
+            && (function
+                .params
+                .iter()
+                .any(|id| c_abi_uses_mixed_result_option(&function.locals[*id as usize].ty))
+                || c_abi_uses_mixed_result_option(&function.ret_ty))
+    });
+    if has_coption_mixed_result {
+        module.types.push(NamedType::new(
+            "%T.COptionMixedResult",
+            Type::Struct(vec![Type::I64, Type::named("%T.CResultMixed")]),
+        ));
+    }
+    let has_coption_str_result = program.externs.iter().any(|function| {
+        function.abi == "C"
+            && (function.params.iter().any(c_abi_uses_str_result_option)
+                || c_abi_uses_str_result_option(&function.ret_ty))
+    }) || program.functions.iter().any(|function| {
+        function.export_abi.as_deref() == Some("C")
+            && (function
+                .params
+                .iter()
+                .any(|id| c_abi_uses_str_result_option(&function.locals[*id as usize].ty))
+                || c_abi_uses_str_result_option(&function.ret_ty))
+    });
+    if has_coption_str_result {
+        module.types.push(NamedType::new(
+            "%T.COptionStrResult",
+            Type::Struct(vec![Type::I64, Type::named("%T.CResultStr")]),
+        ));
+    }
+    let has_cresult_option_str = program.externs.iter().any(|function| {
+        function.abi == "C"
+            && (function.params.iter().any(c_abi_uses_option_str_result)
+                || c_abi_uses_option_str_result(&function.ret_ty))
+    }) || program.functions.iter().any(|function| {
+        function.export_abi.as_deref() == Some("C")
+            && (function
+                .params
+                .iter()
+                .any(|id| c_abi_uses_option_str_result(&function.locals[*id as usize].ty))
+                || c_abi_uses_option_str_result(&function.ret_ty))
+    });
+    if has_cresult_option_str {
+        module.types.push(NamedType::new(
+            "%T.CResultOptionStr",
+            Type::Struct(vec![Type::I64, Type::named("%T.COptionStr")]),
+        ));
+    }
+    let mut c_scalar_structs = HashSet::new();
+    for function in &program.externs {
+        if function.abi == "C" {
+            collect_c_abi_scalar_structs(&function.ret_ty, defs, &mut c_scalar_structs);
+            for ty in &function.params {
+                collect_c_abi_scalar_structs(ty, defs, &mut c_scalar_structs);
+            }
+        }
+    }
+    for function in &program.functions {
+        if function.export_abi.as_deref() == Some("C") {
+            collect_c_abi_scalar_structs(&function.ret_ty, defs, &mut c_scalar_structs);
+            for &id in &function.params {
+                collect_c_abi_scalar_structs(
+                    &function.locals[id as usize].ty,
+                    defs,
+                    &mut c_scalar_structs,
+                );
+            }
+        }
+    }
+    let mut c_scalar_struct_names: Vec<String> = c_scalar_structs.into_iter().collect();
+    c_scalar_struct_names.sort();
+    for name in c_scalar_struct_names {
+        module.types.push(NamedType::new(
+            format!("%T.CStruct_{name}"),
+            Type::Struct(vec![Type::I64, Type::I64]),
         ));
     }
     emit_type_defs(&registry, defs, &mut module.types);
@@ -433,7 +786,7 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target, scope: Option<&
             .runtime_declarations
             .push(vector_ovf_declaration(intrinsic, *lanes));
     }
-    module.extern_declarations = extern_declarations(&program.externs, target);
+    module.extern_declarations = extern_declarations(&program.externs, target, defs);
     if let Some(module_name) = scope {
         module.octo_declarations = program
             .functions
@@ -648,35 +1001,104 @@ fn vector_ovf_declaration(intrinsic: &str, lanes: u32) -> ir::Declaration {
     )
 }
 
-fn cabi_option_llvm(ty: &Ty) -> &'static str {
-    if is_c_abi_str_option_type(ty) {
-        "%T.COptionStr"
+fn cabi_nested_scalar_option_llvm_name(depth: usize) -> String {
+    assert!(depth >= 2, "nested scalar option depth must be at least 2");
+    format!("%T.COption{}", "Option".repeat(depth - 1))
+}
+
+fn cabi_nested_scalar_option_llvm(ty: &Ty) -> String {
+    let depth = c_abi_nested_scalar_option_depth(ty)
+        .expect("nested scalar option conversion requires depth at least 2");
+    cabi_nested_scalar_option_llvm_name(depth)
+}
+
+fn c_abi_nested_str_option_llvm_name(depth: usize) -> String {
+    assert!(
+        (2..=31).contains(&depth),
+        "nested str option depth must be between 2 and 31"
+    );
+    format!("%T.COption{}Str", "Option".repeat(depth - 1))
+}
+
+fn cabi_option_llvm(ty: &Ty) -> String {
+    if is_c_abi_nested_scalar_option_type(ty) {
+        cabi_nested_scalar_option_llvm(ty)
+    } else if is_c_abi_tuple_option_type(ty) {
+        "%T.COptionTuple".to_string()
+    } else if is_c_abi_struct_option_type(ty) {
+        "%T.COptionStruct".to_string()
+    } else if is_c_abi_mixed_result_option_type(ty) {
+        "%T.COptionMixedResult".to_string()
+    } else if is_c_abi_str_result_option_type(ty) {
+        "%T.COptionStrResult".to_string()
+    } else if is_c_abi_enum_option_type(ty) {
+        "%T.COptionEnum".to_string()
+    } else if is_c_abi_nested_str_option_type(ty) {
+        c_abi_nested_str_option_llvm_name(
+            c_abi_nested_str_option_depth(ty).expect("nested str option depth"),
+        )
+    } else if is_c_abi_str_option_type(ty) {
+        "%T.COptionStr".to_string()
     } else if is_c_abi_list_option_type(ty) {
-        "%T.COptionList"
+        "%T.COptionList".to_string()
     } else {
-        "%T.COption"
+        "%T.COption".to_string()
     }
 }
 
 fn cabi_result_llvm(ty: &Ty) -> &'static str {
     if is_c_abi_str_result_type(ty) {
         "%T.CResultStr"
+    } else if is_c_abi_mixed_str_result_type(ty) {
+        "%T.CResultMixed"
+    } else if is_c_abi_tuple_result_type(ty) {
+        "%T.CResultTuple"
+    } else if is_c_abi_struct_result_type(ty) {
+        "%T.CResultStruct"
+    } else if is_c_abi_enum_result_type(ty) {
+        "%T.CResultEnum"
+    } else if is_c_abi_option_str_result_type(ty) {
+        "%T.CResultOptionStr"
     } else {
         "%T.CResult"
     }
 }
 
-fn cabi_large_value_llvm(ty: &Ty) -> Option<&'static str> {
+/// Named 2-word C-ABI aggregate type for a scalar enum-shaped payload
+/// (D361): user enum `%T.CEnum`, scalar `Option[Int|Bool]` `%T.COption`, or
+/// scalar `Result[Int|Bool, Int|Bool]` `%T.CResult`.
+fn cabi_enum_payload_llvm(ty: &Ty) -> &'static str {
+    match ty {
+        Ty::Enum(_) => "%T.CEnum",
+        Ty::Option(_) => "%T.COption",
+        Ty::Result(_, _) => "%T.CResult",
+        _ => unreachable!(
+            "C ABI enum-shaped payload requires a user enum, scalar Option, or scalar Result"
+        ),
+    }
+}
+
+/// Named C-ABI type for a scalar-field user struct (D353).
+fn cabi_scalar_struct_llvm(ty: &Ty) -> String {
+    match ty {
+        Ty::Struct(name) => format!("%T.CStruct_{name}"),
+        _ => unreachable!("C ABI scalar struct conversion requires a struct type"),
+    }
+}
+
+fn cabi_large_value_llvm(ty: &Ty, defs: TypeDefs<'_>) -> Option<String> {
     if is_c_abi_large_option_type(ty) {
         Some(cabi_option_llvm(ty))
     } else if is_c_abi_large_result_type(ty) {
-        Some(cabi_result_llvm(ty))
+        Some(cabi_result_llvm(ty).to_string())
+    } else if is_c_abi_affine_user_enum_type(ty, defs) {
+        Some("%T.CEnumAffine".to_string())
     } else {
         None
     }
 }
 
-fn extern_ret_type(ty: &Ty) -> RetType {
+fn extern_ret_type(ty: &Ty, defs: TypeDefs<'_>) -> RetType {
     match ty {
         Ty::Int => RetType::plain(Type::I64),
         Ty::Bool => RetType::zeroext_i1(),
@@ -684,16 +1106,23 @@ fn extern_ret_type(ty: &Ty) -> RetType {
         Ty::List(_) => RetType::plain(Type::named("%T.CList")),
         Ty::Option(_) => RetType::plain(Type::from(cabi_option_llvm(ty))),
         Ty::Result(_, _) => RetType::plain(Type::from(cabi_result_llvm(ty))),
+        Ty::Enum(_) => RetType::plain(Type::named(if is_c_abi_affine_user_enum_type(ty, defs) {
+            "%T.CEnumAffine"
+        } else {
+            "%T.CEnum"
+        })),
+        Ty::Tuple(_) => RetType::plain(Type::named("%T.CTuple2")),
+        Ty::Struct(_) => RetType::plain(Type::named(cabi_scalar_struct_llvm(ty))),
         Ty::None => RetType::plain(Type::Void),
         _ => unreachable!("resolver restricts extern return types"),
     }
 }
 
-fn extern_ret_llvm(ty: &Ty) -> String {
-    extern_ret_type(ty).to_string()
+fn extern_ret_llvm(ty: &Ty, defs: TypeDefs<'_>) -> String {
+    extern_ret_type(ty, defs).to_string()
 }
 
-fn extern_params(abi: &str, ty: &Ty) -> Vec<Param> {
+fn extern_params(abi: &str, ty: &Ty, defs: TypeDefs<'_>) -> Vec<Param> {
     match abi {
         "C" => match ty {
             Ty::Int => vec![Param::unnamed(Type::I64)],
@@ -702,6 +1131,15 @@ fn extern_params(abi: &str, ty: &Ty) -> Vec<Param> {
             Ty::List(_) => vec![Param::unnamed(Type::named("%T.CList"))],
             Ty::Option(_) => vec![Param::unnamed(Type::from(cabi_option_llvm(ty)))],
             Ty::Result(_, _) => vec![Param::unnamed(Type::from(cabi_result_llvm(ty)))],
+            Ty::Enum(_) => vec![Param::unnamed(Type::named(
+                if is_c_abi_affine_user_enum_type(ty, defs) {
+                    "%T.CEnumAffine"
+                } else {
+                    "%T.CEnum"
+                },
+            ))],
+            Ty::Tuple(_) => vec![Param::unnamed(Type::named("%T.CTuple2"))],
+            Ty::Struct(_) => vec![Param::unnamed(Type::named(cabi_scalar_struct_llvm(ty)))],
             _ => unreachable!("resolver restricts extern parameter types"),
         },
         "Rust" => match ty {
@@ -714,36 +1152,40 @@ fn extern_params(abi: &str, ty: &Ty) -> Vec<Param> {
     }
 }
 
-fn extern_declarations(externs: &[mir::ExternFunction], target: Target) -> Vec<ir::Declaration> {
+fn extern_declarations(
+    externs: &[mir::ExternFunction],
+    target: Target,
+    defs: TypeDefs<'_>,
+) -> Vec<ir::Declaration> {
     let mut declarations = Vec::new();
     for function in externs {
         let abi = function.abi.as_str();
-        // On the native SysV ABI a 24-byte affine option aggregate
-        // (`Option[Str]` D101, `Option[List[...]]` D102) crosses by memory:
-        // the return uses a hidden `sret` pointer and parameters use `byval`
-        // copies. The wasm32 target keeps the default aggregate lowering
-        // already used for `Str`/list/option views.
+        // On the native SysV ABI a 24-byte affine aggregate (`Option[Str]`
+        // D101, `Option[List[...]]` D102, affine-payload user enums D347)
+        // crosses by memory: the return uses a hidden `sret` pointer and
+        // parameters use `byval` copies. The wasm32 target keeps the default
+        // aggregate lowering already used for `Str`/list/option views.
         let native_large_ret = target == Target::Native
             && abi == "C"
-            && cabi_large_value_llvm(&function.ret_ty).is_some();
+            && cabi_large_value_llvm(&function.ret_ty, defs).is_some();
         let ret = if native_large_ret {
             RetType::plain(Type::Void)
         } else {
-            extern_ret_type(&function.ret_ty)
+            extern_ret_type(&function.ret_ty, defs)
         };
         let mut params = Vec::new();
         if native_large_ret {
-            let ty = Type::from(cabi_large_value_llvm(&function.ret_ty).unwrap());
+            let ty = Type::from(cabi_large_value_llvm(&function.ret_ty, defs).unwrap());
             params.push(Param::sret(ty));
         }
         for ty in &function.params {
             if target == Target::Native && abi == "C" {
-                if let Some(cabi_ty) = cabi_large_value_llvm(ty) {
+                if let Some(cabi_ty) = cabi_large_value_llvm(ty, defs) {
                     params.push(Param::byval(Type::from(cabi_ty)));
                     continue;
                 }
             }
-            params.extend(extern_params(abi, ty));
+            params.extend(extern_params(abi, ty, defs));
         }
         declarations.push(ir::Declaration::new(
             format!("@{}", function.name),
@@ -757,6 +1199,313 @@ fn extern_declarations(externs: &[mir::ExternFunction], target: Target) -> Vec<i
 struct Registry {
     types: HashSet<Ty>,
     ordered: Vec<Ty>,
+}
+
+/// True when a C-ABI signature (or nested list/option shape) uses scalar
+/// `Option` (`Int`/`Bool` payload), requiring the `%T.COption` named type
+/// (D321 covers option elements inside C-ABI lists).
+fn c_abi_uses_scalar_option(ty: &Ty) -> bool {
+    match ty {
+        Ty::Option(inner) => {
+            matches!(inner.as_ref(), Ty::Int | Ty::Bool) || c_abi_uses_scalar_option(inner)
+        }
+        Ty::List(inner) => c_abi_uses_scalar_option(inner),
+        Ty::Result(ok, err) => c_abi_uses_scalar_option(ok) || c_abi_uses_scalar_option(err),
+        _ => false,
+    }
+}
+
+/// Maximum nested scalar option depth (`Option^d(Int|Bool)` for `d` in
+/// `2..=4`) appearing in a C-ABI signature, requiring `%T.COptionOption`,
+/// `%T.COptionOptionOption`, and at depth 4
+/// `%T.COptionOptionOptionOption` (D327, D328, D363, D364).
+fn c_abi_nested_scalar_option_max_depth(ty: &Ty) -> usize {
+    match ty {
+        Ty::Option(inner) => c_abi_nested_scalar_option_depth(ty)
+            .unwrap_or(0)
+            .max(c_abi_nested_scalar_option_max_depth(inner)),
+        Ty::List(inner) => c_abi_nested_scalar_option_max_depth(inner),
+        Ty::Result(ok, err) => {
+            c_abi_nested_scalar_option_max_depth(ok).max(c_abi_nested_scalar_option_max_depth(err))
+        }
+        _ => 0,
+    }
+}
+
+/// True when a C-ABI signature (or nested list/option shape) uses scalar
+/// `Result` (`Int`/`Bool` payloads), requiring the `%T.CResult` named type
+/// (D321 covers result elements inside C-ABI lists).
+fn c_abi_uses_scalar_result(ty: &Ty) -> bool {
+    match ty {
+        Ty::Result(ok, err) => {
+            (matches!(ok.as_ref(), Ty::Int | Ty::Bool)
+                && matches!(err.as_ref(), Ty::Int | Ty::Bool))
+                || c_abi_uses_scalar_result(ok)
+                || c_abi_uses_scalar_result(err)
+        }
+        Ty::List(inner) | Ty::Option(inner) => c_abi_uses_scalar_result(inner),
+        _ => false,
+    }
+}
+
+/// True when a C-ABI signature or nested list/option shape contains
+/// `Option[List[...]]` (D102, D326), requiring the `%T.COptionList` named
+/// type.
+fn c_abi_uses_list_option(ty: &Ty) -> bool {
+    match ty {
+        Ty::Option(inner) => is_c_abi_list_option_type(ty) || c_abi_uses_list_option(inner),
+        Ty::List(inner) => c_abi_uses_list_option(inner),
+        Ty::Result(ok, err) => c_abi_uses_list_option(ok) || c_abi_uses_list_option(err),
+        _ => false,
+    }
+}
+
+/// True when a C-ABI signature or list element shape uses affine
+/// `Option[Str]` (D101, D323), requiring the `%T.COptionStr` named type.
+fn c_abi_uses_str_option(ty: &Ty) -> bool {
+    match ty {
+        Ty::Option(inner) => inner.as_ref() == &Ty::Str || c_abi_uses_str_option(inner),
+        Ty::List(inner) => c_abi_uses_str_option(inner),
+        Ty::Result(ok, err) => c_abi_uses_str_option(ok) || c_abi_uses_str_option(err),
+        _ => false,
+    }
+}
+
+/// Maximum nested affine option depth (`Option^d(Str)` for `d` in
+/// `2..=31`) appearing in a C-ABI signature or nested list/result shape,
+/// requiring dynamically emitted `%T.COption...Str` named types
+/// (D368–D371).
+fn c_abi_nested_str_option_max_depth(ty: &Ty) -> usize {
+    match ty {
+        Ty::Option(inner) => c_abi_nested_str_option_depth(ty)
+            .unwrap_or(0)
+            .max(c_abi_nested_str_option_max_depth(inner)),
+        Ty::List(inner) => c_abi_nested_str_option_max_depth(inner),
+        Ty::Result(ok, err) => {
+            c_abi_nested_str_option_max_depth(ok).max(c_abi_nested_str_option_max_depth(err))
+        }
+        _ => 0,
+    }
+}
+
+/// True when a C-ABI signature or list element shape uses affine
+/// `Result[Str, Str]` (D104, D323), requiring the `%T.CResultStr` named type.
+fn c_abi_uses_str_result(ty: &Ty) -> bool {
+    match ty {
+        Ty::Result(ok, err) => {
+            (**ok == Ty::Str && **err == Ty::Str)
+                || c_abi_uses_str_result(ok)
+                || c_abi_uses_str_result(err)
+        }
+        Ty::List(inner) | Ty::Option(inner) => c_abi_uses_str_result(inner),
+        _ => false,
+    }
+}
+
+/// True when a C-ABI signature uses a mixed scalar/`Str` `Result` (D359),
+/// requiring the `%T.CResultMixed` named type.
+fn c_abi_uses_mixed_str_result(ty: &Ty) -> bool {
+    if is_c_abi_mixed_str_result_type(ty) {
+        return true;
+    }
+    match ty {
+        Ty::List(inner) | Ty::Option(inner) => c_abi_uses_mixed_str_result(inner),
+        Ty::Result(ok, err) => c_abi_uses_mixed_str_result(ok) || c_abi_uses_mixed_str_result(err),
+        _ => false,
+    }
+}
+
+/// True when a C-ABI signature uses `Option[Result[Int|Bool, Str]]` or
+/// `Option[Result[Str, Int|Bool]]` (D366), requiring the
+/// `%T.COptionMixedResult` named type.
+fn c_abi_uses_mixed_result_option(ty: &Ty) -> bool {
+    if is_c_abi_mixed_result_option_type(ty) {
+        return true;
+    }
+    match ty {
+        Ty::List(inner) | Ty::Option(inner) => c_abi_uses_mixed_result_option(inner),
+        Ty::Result(ok, err) => {
+            c_abi_uses_mixed_result_option(ok) || c_abi_uses_mixed_result_option(err)
+        }
+        _ => false,
+    }
+}
+
+/// True when a C-ABI signature uses `Option[Result[Str, Str]]` (D367),
+/// requiring the `%T.COptionStrResult` named type.
+fn c_abi_uses_str_result_option(ty: &Ty) -> bool {
+    if is_c_abi_str_result_option_type(ty) {
+        return true;
+    }
+    match ty {
+        Ty::List(inner) | Ty::Option(inner) => c_abi_uses_str_result_option(inner),
+        Ty::Result(ok, err) => {
+            c_abi_uses_str_result_option(ok) || c_abi_uses_str_result_option(err)
+        }
+        _ => false,
+    }
+}
+
+/// True when a C-ABI signature uses `Result[Option[Str], Option[Str]]`
+/// (D372), requiring the `%T.CResultOptionStr` named type.
+fn c_abi_uses_option_str_result(ty: &Ty) -> bool {
+    if is_c_abi_option_str_result_type(ty) {
+        return true;
+    }
+    match ty {
+        Ty::List(inner) | Ty::Option(inner) => c_abi_uses_option_str_result(inner),
+        Ty::Result(ok, err) => {
+            c_abi_uses_option_str_result(ok) || c_abi_uses_option_str_result(err)
+        }
+        _ => false,
+    }
+}
+
+/// True when a C-ABI signature or nested list/option shape contains a
+/// scalar-payload user enum list element (D343), requiring the `%T.CEnum`
+/// named type.
+fn c_abi_uses_scalar_user_enum(ty: &Ty, defs: TypeDefs<'_>) -> bool {
+    match ty {
+        Ty::Enum(_) => is_c_abi_scalar_user_enum_type(ty, defs),
+        Ty::List(inner) | Ty::Option(inner) => c_abi_uses_scalar_user_enum(inner, defs),
+        Ty::Result(ok, err) => {
+            c_abi_uses_scalar_user_enum(ok, defs) || c_abi_uses_scalar_user_enum(err, defs)
+        }
+        _ => false,
+    }
+}
+
+/// True when a C-ABI signature or nested list/option shape contains an
+/// affine-payload user enum list element (D346), requiring the
+/// `%T.CEnumAffine` named type.
+fn c_abi_uses_affine_user_enum(ty: &Ty, defs: TypeDefs<'_>) -> bool {
+    match ty {
+        Ty::Enum(_) => is_c_abi_affine_user_enum_type(ty, defs),
+        Ty::List(inner) | Ty::Option(inner) => c_abi_uses_affine_user_enum(inner, defs),
+        Ty::Result(ok, err) => {
+            c_abi_uses_affine_user_enum(ok, defs) || c_abi_uses_affine_user_enum(err, defs)
+        }
+        _ => false,
+    }
+}
+
+/// True when a C-ABI signature or nested list/option shape contains a
+/// two-element scalar structural tuple (D349/D350), requiring the
+/// `%T.CTuple2` named type.
+fn c_abi_uses_scalar_tuple(ty: &Ty) -> bool {
+    match ty {
+        Ty::Tuple(_) => is_c_abi_scalar_tuple_type(ty),
+        Ty::List(inner) | Ty::Option(inner) => c_abi_uses_scalar_tuple(inner),
+        Ty::Result(ok, err) => c_abi_uses_scalar_tuple(ok) || c_abi_uses_scalar_tuple(err),
+        _ => false,
+    }
+}
+
+/// True when a C-ABI signature uses `Option[(Int|Bool, Bool)]` (D351),
+/// requiring the `%T.COptionTuple` named type.
+fn c_abi_uses_tuple_option(ty: &Ty) -> bool {
+    if is_c_abi_tuple_option_type(ty) {
+        return true;
+    }
+    match ty {
+        Ty::List(inner) | Ty::Option(inner) => c_abi_uses_tuple_option(inner),
+        Ty::Result(ok, err) => c_abi_uses_tuple_option(ok) || c_abi_uses_tuple_option(err),
+        _ => false,
+    }
+}
+
+/// True when a C-ABI signature uses a scalar-tuple `Result` (D351),
+/// requiring the `%T.CResultTuple` named type.
+fn c_abi_uses_tuple_result(ty: &Ty) -> bool {
+    if is_c_abi_tuple_result_type(ty) {
+        return true;
+    }
+    match ty {
+        Ty::List(inner) | Ty::Option(inner) => c_abi_uses_tuple_result(inner),
+        Ty::Result(ok, err) => c_abi_uses_tuple_result(ok) || c_abi_uses_tuple_result(err),
+        _ => false,
+    }
+}
+
+/// True when a C-ABI signature uses `Option[Struct]` (D355), requiring the
+/// `%T.COptionStruct` named type.
+fn c_abi_uses_struct_option(ty: &Ty) -> bool {
+    if is_c_abi_struct_option_type(ty) {
+        return true;
+    }
+    match ty {
+        Ty::List(inner) | Ty::Option(inner) => c_abi_uses_struct_option(inner),
+        Ty::Result(ok, err) => c_abi_uses_struct_option(ok) || c_abi_uses_struct_option(err),
+        _ => false,
+    }
+}
+
+/// True when a C-ABI signature uses a struct-payload `Result` (D355),
+/// requiring the `%T.CResultStruct` named type.
+fn c_abi_uses_struct_result(ty: &Ty) -> bool {
+    if is_c_abi_struct_result_type(ty) {
+        return true;
+    }
+    match ty {
+        Ty::List(inner) | Ty::Option(inner) => c_abi_uses_struct_result(inner),
+        Ty::Result(ok, err) => c_abi_uses_struct_result(ok) || c_abi_uses_struct_result(err),
+        _ => false,
+    }
+}
+
+/// True when a C-ABI signature uses an enum-payload `Option` (D357),
+/// requiring the `%T.COptionEnum` named type.
+fn c_abi_uses_enum_option(ty: &Ty) -> bool {
+    if is_c_abi_enum_option_type(ty) {
+        return true;
+    }
+    match ty {
+        Ty::List(inner) | Ty::Option(inner) => c_abi_uses_enum_option(inner),
+        Ty::Result(ok, err) => c_abi_uses_enum_option(ok) || c_abi_uses_enum_option(err),
+        _ => false,
+    }
+}
+
+/// True when a C-ABI signature uses an enum-payload `Result` (D357),
+/// requiring the `%T.CResultEnum` named type.
+fn c_abi_uses_enum_result(ty: &Ty) -> bool {
+    if is_c_abi_enum_result_type(ty) {
+        return true;
+    }
+    match ty {
+        Ty::List(inner) | Ty::Option(inner) => c_abi_uses_enum_result(inner),
+        Ty::Result(ok, err) => c_abi_uses_enum_result(ok) || c_abi_uses_enum_result(err),
+        _ => false,
+    }
+}
+
+/// Collect every scalar-field user struct name used by a C-ABI type.
+fn collect_c_abi_scalar_structs(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<String>) {
+    match ty {
+        Ty::Struct(name) if is_c_abi_scalar_struct_type(ty, defs) => {
+            set.insert(name.clone());
+        }
+        Ty::List(inner) | Ty::Option(inner) => collect_c_abi_scalar_structs(inner, defs, set),
+        Ty::Result(ok, err) => {
+            collect_c_abi_scalar_structs(ok, defs, set);
+            collect_c_abi_scalar_structs(err, defs, set);
+        }
+        _ => {}
+    }
+}
+
+fn collect_c_abi_list_enum_elems(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<Ty>) {
+    let Ty::List(inner) = ty else {
+        return;
+    };
+    match inner.as_ref() {
+        Ty::Option(_) | Ty::Result(_, _) if is_c_abi_list_element_type(inner) => {
+            collect_ty(inner, defs, set)
+        }
+        Ty::Tuple(_) if is_c_abi_scalar_tuple_type(inner) => collect_ty(inner, defs, set),
+        Ty::List(_) => collect_c_abi_list_enum_elems(inner, defs, set),
+        _ => {}
+    }
 }
 
 fn collect_registry(program: &mir::Program, defs: TypeDefs<'_>) -> Registry {
@@ -779,10 +1528,14 @@ fn collect_registry(program: &mir::Program, defs: TypeDefs<'_>) -> Registry {
         if function.abi == "C" {
             if is_c_abi_option_type(&function.ret_ty) || is_c_abi_result_type(&function.ret_ty) {
                 collect_ty(&function.ret_ty, defs, &mut types);
+            } else {
+                collect_c_abi_list_enum_elems(&function.ret_ty, defs, &mut types);
             }
             for ty in &function.params {
                 if is_c_abi_option_type(ty) || is_c_abi_result_type(ty) {
                     collect_ty(ty, defs, &mut types);
+                } else {
+                    collect_c_abi_list_enum_elems(ty, defs, &mut types);
                 }
             }
         }
@@ -1814,7 +2567,7 @@ impl Codegen<'_> {
         self.cabi_slot_next += 1;
         format!("%cabi{index}")
     }
-    fn rvalue_cabi_slots(&self, rv: &RValue, slots: &mut Vec<&'static str>) {
+    fn rvalue_cabi_slots(&self, rv: &RValue, slots: &mut Vec<String>) {
         let RValue::Call {
             callee: Callee::Extern(id),
             ret_ty,
@@ -1827,16 +2580,16 @@ impl Codegen<'_> {
         if function.abi != "C" || self.target != Target::Native {
             return;
         }
-        if let Some(cabi_ty) = cabi_large_value_llvm(ret_ty) {
+        if let Some(cabi_ty) = cabi_large_value_llvm(ret_ty, self.defs) {
             slots.push(cabi_ty);
         }
         for ty in &function.params {
-            if let Some(cabi_ty) = cabi_large_value_llvm(ty) {
+            if let Some(cabi_ty) = cabi_large_value_llvm(ty, self.defs) {
                 slots.push(cabi_ty);
             }
         }
     }
-    fn stmt_cabi_slots(&self, stmts: &[Stmt], slots: &mut Vec<&'static str>) {
+    fn stmt_cabi_slots(&self, stmts: &[Stmt], slots: &mut Vec<String>) {
         for stmt in stmts {
             match stmt {
                 Stmt::Assign { value, .. }
@@ -2127,7 +2880,7 @@ impl Codegen<'_> {
         for (index, slot_ty) in cabi_slots.iter().enumerate() {
             self.ins(Instruction::alloca_aligned(
                 format!("%cabi{index}"),
-                Type::from(*slot_ty),
+                Type::from(slot_ty.clone()),
                 8,
             ));
         }
@@ -2167,6 +2920,888 @@ impl Codegen<'_> {
         }
         self.finish_function(header);
     }
+    /// Convert an internal two-element scalar structural tuple (D349) to the
+    /// C-ABI `%T.CTuple2 { i64, i64 }` row, zero-extending `Bool` fields.
+    fn emit_cabi_scalar_tuple_from_octo(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Tuple(elems) = ty else {
+            unreachable!("C ABI scalar tuple conversion requires a tuple type");
+        };
+        let ll = llvm_ty(ty);
+        let mut fields = Vec::with_capacity(2);
+        for (index, elem) in elems.iter().enumerate() {
+            let extracted = self.new_temp();
+            self.ins(Instruction::extract_value(
+                extracted.clone(),
+                Type::from(ll.clone()),
+                Value::from(value),
+                index as u32,
+            ));
+            if *elem == Ty::Bool {
+                let extended = self.new_temp();
+                self.ins(Instruction::zext(
+                    extended.clone(),
+                    Type::I1,
+                    Value::from(extracted),
+                    Type::I64,
+                ));
+                fields.push(extended);
+            } else {
+                fields.push(extracted);
+            }
+        }
+        let c0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c0.clone(),
+            Type::named("%T.CTuple2"),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(fields[0].clone()),
+            0,
+        ));
+        let c1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c1.clone(),
+            Type::named("%T.CTuple2"),
+            Value::from(c0),
+            Type::I64,
+            Value::from(fields[1].clone()),
+            1,
+        ));
+        c1
+    }
+
+    /// Convert a C-ABI `%T.CTuple2 { i64, i64 }` row to an internal two-element
+    /// scalar structural tuple (D349), normalizing non-zero `Bool` fields to
+    /// `true`.
+    fn emit_octo_scalar_tuple_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Tuple(elems) = ty else {
+            unreachable!("C ABI scalar tuple conversion requires a tuple type");
+        };
+        let ll = llvm_ty(ty);
+        let mut fields = Vec::with_capacity(2);
+        for (index, elem) in elems.iter().enumerate() {
+            let raw = self.new_temp();
+            self.ins(Instruction::extract_value(
+                raw.clone(),
+                Type::named("%T.CTuple2"),
+                Value::from(value),
+                index as u32,
+            ));
+            let field_ty = if *elem == Ty::Bool {
+                let flag = self.new_temp();
+                self.ins(Instruction::icmp(
+                    flag.clone(),
+                    CmpPred::Ne,
+                    Type::I64,
+                    Value::from(raw),
+                    Value::from("0"),
+                ));
+                (Type::I1, flag)
+            } else {
+                (Type::I64, raw)
+            };
+            fields.push(field_ty);
+        }
+        let e0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            e0.clone(),
+            Type::from(ll.clone()),
+            Value::from("undef"),
+            fields[0].0.clone(),
+            Value::from(fields[0].1.clone()),
+            0,
+        ));
+        let e1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            e1.clone(),
+            Type::from(ll.clone()),
+            Value::from(e0),
+            fields[1].0.clone(),
+            Value::from(fields[1].1.clone()),
+            1,
+        ));
+        e1
+    }
+
+    /// Convert an internal scalar-field user struct (D353) to the 16-byte
+    /// C-ABI `%T.CStruct_<Name> { i64, i64 }` row, zero-extending `Bool`
+    /// fields and zeroing an absent second field.
+    fn emit_cabi_scalar_struct_from_octo(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Struct(name) = ty else {
+            unreachable!("C ABI scalar struct conversion requires a struct type");
+        };
+        let def = self
+            .defs
+            .struct_def(name)
+            .expect("validated scalar struct definition");
+        let ll = llvm_ty(ty);
+        let mut words = Vec::with_capacity(2);
+        for (index, field) in def.fields.iter().enumerate() {
+            let extracted = self.new_temp();
+            self.ins(Instruction::extract_value(
+                extracted.clone(),
+                Type::from(ll.clone()),
+                Value::from(value),
+                index as u32,
+            ));
+            if field.ty == Ty::Bool {
+                let extended = self.new_temp();
+                self.ins(Instruction::zext(
+                    extended.clone(),
+                    Type::I1,
+                    Value::from(extracted),
+                    Type::I64,
+                ));
+                words.push(extended);
+            } else {
+                words.push(extracted);
+            }
+        }
+        while words.len() < 2 {
+            words.push("0".to_string());
+        }
+        let cabi = cabi_scalar_struct_llvm(ty);
+        let c0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c0.clone(),
+            Type::named(cabi.clone()),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(words[0].clone()),
+            0,
+        ));
+        let c1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c1.clone(),
+            Type::named(cabi),
+            Value::from(c0),
+            Type::I64,
+            Value::from(words[1].clone()),
+            1,
+        ));
+        c1
+    }
+
+    /// Convert a C-ABI `%T.CStruct_<Name> { i64, i64 }` row to an internal
+    /// scalar-field user struct (D353), normalizing non-zero `Bool` fields to
+    /// `true` and ignoring an absent second word.
+    fn emit_octo_scalar_struct_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Struct(name) = ty else {
+            unreachable!("C ABI scalar struct conversion requires a struct type");
+        };
+        let def = self
+            .defs
+            .struct_def(name)
+            .expect("validated scalar struct definition");
+        let ll = llvm_ty(ty);
+        let cabi = cabi_scalar_struct_llvm(ty);
+        let mut current: Option<String> = None;
+        for (index, field) in def.fields.iter().enumerate() {
+            let raw = self.new_temp();
+            self.ins(Instruction::extract_value(
+                raw.clone(),
+                Type::named(cabi.clone()),
+                Value::from(value),
+                index as u32,
+            ));
+            let (field_ty, field_value) = if field.ty == Ty::Bool {
+                let flag = self.new_temp();
+                self.ins(Instruction::icmp(
+                    flag.clone(),
+                    CmpPred::Ne,
+                    Type::I64,
+                    Value::from(raw),
+                    Value::from("0"),
+                ));
+                (Type::I1, flag)
+            } else {
+                (Type::I64, raw)
+            };
+            let next = self.new_temp();
+            let base = current.clone().unwrap_or_else(|| "undef".to_string());
+            self.ins(Instruction::insert_value(
+                next.clone(),
+                Type::from(ll.clone()),
+                Value::from(base),
+                field_ty,
+                Value::from(field_value),
+                index as u32,
+            ));
+            current = Some(next);
+        }
+        current.unwrap_or_else(|| "undef".to_string())
+    }
+
+    /// Convert an internal scalar-payload user enum (`Ty::Enum`, D343) to the
+    /// C-ABI `%T.CEnum { i64 tag, i64 payload }` row. The tag is the variant
+    /// index; payload extraction selects the active variant's zero or one
+    /// `Int`/`Bool` field, zeroing unit variants and zero-extending `Bool`.
+    fn emit_cabi_scalar_user_enum_from_octo(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Enum(name) = ty else {
+            unreachable!("C ABI scalar user enum conversion requires an enum type");
+        };
+        let variants = self
+            .defs
+            .enum_def(name)
+            .expect("validated enum")
+            .variants
+            .clone();
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            tag.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            0,
+        ));
+        let mut payloads = Vec::with_capacity(variants.len());
+        for (variant_index, variant) in variants.iter().enumerate() {
+            let payload = match variant.fields.as_slice() {
+                [] => "0".to_string(),
+                [Ty::Int] => {
+                    let payload_struct = self.new_temp();
+                    self.ins(Instruction::extract_value(
+                        payload_struct.clone(),
+                        Type::from(ll.clone()),
+                        Value::from(value),
+                        (variant_index + 1) as u32,
+                    ));
+                    let field = self.new_temp();
+                    self.ins(Instruction::extract_value(
+                        field.clone(),
+                        Type::from(format!("%T.P_{key}_{variant_index}")),
+                        Value::from(payload_struct),
+                        0,
+                    ));
+                    field
+                }
+                [Ty::Bool] => {
+                    let payload_struct = self.new_temp();
+                    self.ins(Instruction::extract_value(
+                        payload_struct.clone(),
+                        Type::from(ll.clone()),
+                        Value::from(value),
+                        (variant_index + 1) as u32,
+                    ));
+                    let field = self.new_temp();
+                    self.ins(Instruction::extract_value(
+                        field.clone(),
+                        Type::from(format!("%T.P_{key}_{variant_index}")),
+                        Value::from(payload_struct),
+                        0,
+                    ));
+                    let extended = self.new_temp();
+                    self.ins(Instruction::zext(
+                        extended.clone(),
+                        Type::I1,
+                        Value::from(field),
+                        Type::I64,
+                    ));
+                    extended
+                }
+                _ => unreachable!("resolver restricts C ABI user enum payloads"),
+            };
+            payloads.push(payload);
+        }
+        let last = payloads.len() - 1;
+        let mut payload = payloads[last].clone();
+        for variant_index in (0..last).rev() {
+            let cond = self.new_temp();
+            self.ins(Instruction::icmp(
+                cond.clone(),
+                CmpPred::Eq,
+                Type::I64,
+                Value::from(tag.clone()),
+                Value::from(variant_index.to_string()),
+            ));
+            let selected = self.new_temp();
+            self.ins(Instruction::select(
+                selected.clone(),
+                Value::from(cond),
+                Type::I64,
+                Value::from(payloads[variant_index].clone()),
+                Value::from(payload),
+            ));
+            payload = selected;
+        }
+        let c0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c0.clone(),
+            Type::named("%T.CEnum"),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(tag),
+            0,
+        ));
+        let c1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c1.clone(),
+            Type::named("%T.CEnum"),
+            Value::from(c0),
+            Type::I64,
+            Value::from(payload),
+            1,
+        ));
+        c1
+    }
+
+    /// Convert a C-ABI `%T.CEnum { i64 tag, i64 payload }` row to an internal
+    /// scalar-payload user enum (D343). Tags `0..variant_count-1` select their
+    /// variant; other tags normalize to the last variant. `Bool` payloads
+    /// normalize non-zero values to `true`.
+    fn emit_octo_scalar_user_enum_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Enum(name) = ty else {
+            unreachable!("C ABI scalar user enum conversion requires an enum type");
+        };
+        let variants = self
+            .defs
+            .enum_def(name)
+            .expect("validated enum")
+            .variants
+            .clone();
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let raw_tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw_tag.clone(),
+            Type::named("%T.CEnum"),
+            Value::from(value),
+            0,
+        ));
+        let raw_payload = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw_payload.clone(),
+            Type::named("%T.CEnum"),
+            Value::from(value),
+            1,
+        ));
+        let mut candidates = Vec::with_capacity(variants.len());
+        for (variant_index, variant) in variants.iter().enumerate() {
+            let e0 = self.new_temp();
+            self.ins(Instruction::insert_value(
+                e0.clone(),
+                Type::from(ll.clone()),
+                Value::from("undef"),
+                Type::I64,
+                Value::from(variant_index.to_string()),
+                0,
+            ));
+            let candidate = match variant.fields.as_slice() {
+                [] => e0,
+                [Ty::Int] => {
+                    let payload_ll = format!("%T.P_{key}_{variant_index}");
+                    let payload0 = self.new_temp();
+                    self.ins(Instruction::insert_value(
+                        payload0.clone(),
+                        Type::from(payload_ll.clone()),
+                        Value::from("undef"),
+                        Type::I64,
+                        Value::from(raw_payload.clone()),
+                        0,
+                    ));
+                    let e1 = self.new_temp();
+                    self.ins(Instruction::insert_value(
+                        e1.clone(),
+                        Type::from(ll.clone()),
+                        Value::from(e0),
+                        Type::from(payload_ll),
+                        Value::from(payload0),
+                        (variant_index + 1) as u32,
+                    ));
+                    e1
+                }
+                [Ty::Bool] => {
+                    let flag = self.new_temp();
+                    self.ins(Instruction::icmp(
+                        flag.clone(),
+                        CmpPred::Ne,
+                        Type::I64,
+                        Value::from(raw_payload.clone()),
+                        Value::from("0"),
+                    ));
+                    let payload_ll = format!("%T.P_{key}_{variant_index}");
+                    let payload0 = self.new_temp();
+                    self.ins(Instruction::insert_value(
+                        payload0.clone(),
+                        Type::from(payload_ll.clone()),
+                        Value::from("undef"),
+                        Type::I1,
+                        Value::from(flag),
+                        0,
+                    ));
+                    let e1 = self.new_temp();
+                    self.ins(Instruction::insert_value(
+                        e1.clone(),
+                        Type::from(ll.clone()),
+                        Value::from(e0),
+                        Type::from(payload_ll),
+                        Value::from(payload0),
+                        (variant_index + 1) as u32,
+                    ));
+                    e1
+                }
+                _ => unreachable!("resolver restricts C ABI user enum payloads"),
+            };
+            candidates.push(candidate);
+        }
+        let last = candidates.len() - 1;
+        let mut current = candidates[last].clone();
+        for variant_index in (0..last).rev() {
+            let cond = self.new_temp();
+            self.ins(Instruction::icmp(
+                cond.clone(),
+                CmpPred::Eq,
+                Type::I64,
+                Value::from(raw_tag.clone()),
+                Value::from(variant_index.to_string()),
+            ));
+            let selected = self.new_temp();
+            self.ins(Instruction::select(
+                selected.clone(),
+                Value::from(cond),
+                Type::from(ll.clone()),
+                Value::from(candidates[variant_index].clone()),
+                Value::from(current),
+            ));
+            current = selected;
+        }
+        current
+    }
+
+    /// Emit one affine-payload user-enum variant's C `%T.CEnumAffine` row
+    /// payload from the internal enum value (D346). Returns the incoming
+    /// `(tag, field1, field2, predecessor)` entries for the merge phis: unit
+    /// variants write zeros, `Int` copies, `Bool` zero-extends, and an active
+    /// `Str` variant transfers an owned buffer or clones a borrowed literal.
+    fn emit_cabi_affine_user_enum_variant(
+        &mut self,
+        ty_ll: &str,
+        key: &str,
+        value: &str,
+        variant_index: usize,
+        fields: &[Ty],
+        merge_label: &str,
+    ) -> Vec<(String, String, String, String)> {
+        let tag_value = variant_index.to_string();
+        match fields {
+            [] => {
+                self.ins(Instruction::br(merge_label.to_string()));
+                vec![(
+                    tag_value,
+                    "0".to_string(),
+                    "0".to_string(),
+                    self.current_block.clone(),
+                )]
+            }
+            [Ty::Int | Ty::Bool] => {
+                let payload_struct = self.new_temp();
+                self.ins(Instruction::extract_value(
+                    payload_struct.clone(),
+                    Type::from(ty_ll.to_string()),
+                    Value::from(value),
+                    (variant_index + 1) as u32,
+                ));
+                let field = self.new_temp();
+                self.ins(Instruction::extract_value(
+                    field.clone(),
+                    Type::from(format!("%T.P_{key}_{variant_index}")),
+                    Value::from(payload_struct),
+                    0,
+                ));
+                let out = if matches!(fields, [Ty::Bool]) {
+                    let extended = self.new_temp();
+                    self.ins(Instruction::zext(
+                        extended.clone(),
+                        Type::I1,
+                        Value::from(field),
+                        Type::I64,
+                    ));
+                    extended
+                } else {
+                    field
+                };
+                self.ins(Instruction::br(merge_label.to_string()));
+                vec![(tag_value, out, "0".to_string(), self.current_block.clone())]
+            }
+            [Ty::Str] => {
+                let payload_struct = self.new_temp();
+                self.ins(Instruction::extract_value(
+                    payload_struct.clone(),
+                    Type::from(ty_ll.to_string()),
+                    Value::from(value),
+                    (variant_index + 1) as u32,
+                ));
+                let str_value = self.new_temp();
+                self.ins(Instruction::extract_value(
+                    str_value.clone(),
+                    Type::from(format!("%T.P_{key}_{variant_index}")),
+                    Value::from(payload_struct),
+                    0,
+                ));
+                let ptr = self.new_temp();
+                self.ins(Instruction::extract_value(
+                    ptr.clone(),
+                    Type::named("%T.Str"),
+                    Value::from(str_value.clone()),
+                    0,
+                ));
+                let len = self.new_temp();
+                self.ins(Instruction::extract_value(
+                    len.clone(),
+                    Type::named("%T.Str"),
+                    Value::from(str_value.clone()),
+                    1,
+                ));
+                let owned = self.new_temp();
+                self.ins(Instruction::extract_value(
+                    owned.clone(),
+                    Type::named("%T.Str"),
+                    Value::from(str_value),
+                    2,
+                ));
+                let owned_label = self.new_label("cabi_affenum_owned");
+                let clone_label = self.new_label("cabi_affenum_clone");
+                self.ins(Instruction::cond_br(
+                    Value::from(owned),
+                    owned_label.clone(),
+                    clone_label.clone(),
+                ));
+                self.begin_block(&owned_label);
+                let ptr_int = self.new_temp();
+                self.ins(Instruction::ptrtoint(
+                    ptr_int.clone(),
+                    Value::from(ptr.clone()),
+                    Type::I64,
+                ));
+                let owned_predecessor = self.current_block.clone();
+                self.ins(Instruction::br(merge_label.to_string()));
+                self.begin_block(&clone_label);
+                let cloned = self.new_temp();
+                self.ins(Instruction::call(
+                    Some(cloned.clone()),
+                    RetType::plain(Type::Ptr),
+                    Value::global("@octo_str_clone"),
+                    vec![
+                        ir::CallArg::new(Type::Ptr, Value::from(ptr)),
+                        ir::CallArg::new(Type::I64, Value::from(len.clone())),
+                    ],
+                ));
+                let cloned_int = self.new_temp();
+                self.ins(Instruction::ptrtoint(
+                    cloned_int.clone(),
+                    Value::from(cloned),
+                    Type::I64,
+                ));
+                let clone_predecessor = self.current_block.clone();
+                self.ins(Instruction::br(merge_label.to_string()));
+                vec![
+                    (tag_value.clone(), ptr_int, len.clone(), owned_predecessor),
+                    (tag_value, cloned_int, len, clone_predecessor),
+                ]
+            }
+            _ => unreachable!("resolver restricts C ABI affine user enum payloads"),
+        }
+    }
+
+    /// Convert an internal affine-payload user enum (`Ty::Enum`, D346) to the
+    /// 24-byte C-ABI `%T.CEnumAffine { i64 tag, i64 payload, i64 len }` row.
+    /// Tags outside `0..variant_count-1` normalize to the last variant; unit
+    /// variants zero both payload words, `Int` copies, `Bool` zero-extends,
+    /// and an active `Str` variant transfers an owned buffer or clones a
+    /// borrowed literal through `octo_str_clone`.
+    fn emit_cabi_affine_user_enum_from_octo(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Enum(name) = ty else {
+            unreachable!("C ABI affine user enum conversion requires an enum type");
+        };
+        let variants = self
+            .defs
+            .enum_def(name)
+            .expect("validated enum")
+            .variants
+            .clone();
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            tag.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            0,
+        ));
+        let last = variants.len() - 1;
+        let variant_labels: Vec<String> = (0..variants.len())
+            .map(|index| self.new_label(&format!("cabi_affenum_v{index}")))
+            .collect();
+        for index in 0..last {
+            let next = if index + 1 == last {
+                variant_labels[last].clone()
+            } else {
+                self.new_label(&format!("cabi_affenum_check_{index}"))
+            };
+            let cond = self.new_temp();
+            self.ins(Instruction::icmp(
+                cond.clone(),
+                CmpPred::Eq,
+                Type::I64,
+                Value::from(tag.clone()),
+                Value::from(index.to_string()),
+            ));
+            self.ins(Instruction::cond_br(
+                Value::from(cond),
+                variant_labels[index].clone(),
+                next.clone(),
+            ));
+            self.begin_block(&next);
+        }
+        let merge_label = self.new_label("cabi_affenum_merge");
+        let mut incoming = self.emit_cabi_affine_user_enum_variant(
+            &ll,
+            &key,
+            value,
+            last,
+            &variants[last].fields,
+            &merge_label,
+        );
+        for index in 0..last {
+            self.begin_block(&variant_labels[index]);
+            incoming.extend(self.emit_cabi_affine_user_enum_variant(
+                &ll,
+                &key,
+                value,
+                index,
+                &variants[index].fields,
+                &merge_label,
+            ));
+        }
+        self.begin_block(&merge_label);
+        let tag_phi = self.new_temp();
+        self.ins(Instruction::phi(
+            tag_phi.clone(),
+            Type::I64,
+            incoming
+                .iter()
+                .map(|(tag, _, _, from)| (Value::from(tag.clone()), from.clone()))
+                .collect(),
+        ));
+        let first_phi = self.new_temp();
+        self.ins(Instruction::phi(
+            first_phi.clone(),
+            Type::I64,
+            incoming
+                .iter()
+                .map(|(_, first, _, from)| (Value::from(first.clone()), from.clone()))
+                .collect(),
+        ));
+        let second_phi = self.new_temp();
+        self.ins(Instruction::phi(
+            second_phi.clone(),
+            Type::I64,
+            incoming
+                .iter()
+                .map(|(_, _, second, from)| (Value::from(second.clone()), from.clone()))
+                .collect(),
+        ));
+        let c0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c0.clone(),
+            Type::named("%T.CEnumAffine"),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(tag_phi),
+            0,
+        ));
+        let c1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c1.clone(),
+            Type::named("%T.CEnumAffine"),
+            Value::from(c0),
+            Type::I64,
+            Value::from(first_phi),
+            1,
+        ));
+        let c2 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c2.clone(),
+            Type::named("%T.CEnumAffine"),
+            Value::from(c1),
+            Type::I64,
+            Value::from(second_phi),
+            2,
+        ));
+        c2
+    }
+
+    /// Convert a 24-byte C-ABI `%T.CEnumAffine { i64 tag, i64 payload,
+    /// i64 len }` row to an internal affine-payload user enum (D346). Tags
+    /// `0..variant_count-1` select their variant; other tags normalize to the
+    /// last variant. `Bool` payloads normalize non-zero to `true`; an active
+    /// `Str` variant transfers its buffer into an owning `%T.Str`.
+    fn emit_octo_affine_user_enum_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Enum(name) = ty else {
+            unreachable!("C ABI affine user enum conversion requires an enum type");
+        };
+        let variants = self
+            .defs
+            .enum_def(name)
+            .expect("validated enum")
+            .variants
+            .clone();
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let raw_tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw_tag.clone(),
+            Type::named("%T.CEnumAffine"),
+            Value::from(value),
+            0,
+        ));
+        let raw_payload = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw_payload.clone(),
+            Type::named("%T.CEnumAffine"),
+            Value::from(value),
+            1,
+        ));
+        let raw_len = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw_len.clone(),
+            Type::named("%T.CEnumAffine"),
+            Value::from(value),
+            2,
+        ));
+        let mut candidates = Vec::with_capacity(variants.len());
+        for (variant_index, variant) in variants.iter().enumerate() {
+            let e0 = self.new_temp();
+            self.ins(Instruction::insert_value(
+                e0.clone(),
+                Type::from(ll.clone()),
+                Value::from("undef"),
+                Type::I64,
+                Value::from(variant_index.to_string()),
+                0,
+            ));
+            let candidate = match variant.fields.as_slice() {
+                [] => e0,
+                [Ty::Int | Ty::Bool] => {
+                    let is_bool = matches!(variant.fields.as_slice(), [Ty::Bool]);
+                    let payload_ll = format!("%T.P_{key}_{variant_index}");
+                    let (field_ty, field_value) = if is_bool {
+                        let flag = self.new_temp();
+                        self.ins(Instruction::icmp(
+                            flag.clone(),
+                            CmpPred::Ne,
+                            Type::I64,
+                            Value::from(raw_payload.clone()),
+                            Value::from("0"),
+                        ));
+                        (Type::I1, flag)
+                    } else {
+                        (Type::I64, raw_payload.clone())
+                    };
+                    let payload0 = self.new_temp();
+                    self.ins(Instruction::insert_value(
+                        payload0.clone(),
+                        Type::from(payload_ll.clone()),
+                        Value::from("undef"),
+                        field_ty,
+                        Value::from(field_value),
+                        0,
+                    ));
+                    let e1 = self.new_temp();
+                    self.ins(Instruction::insert_value(
+                        e1.clone(),
+                        Type::from(ll.clone()),
+                        Value::from(e0),
+                        Type::from(payload_ll),
+                        Value::from(payload0),
+                        (variant_index + 1) as u32,
+                    ));
+                    e1
+                }
+                [Ty::Str] => {
+                    let ptr = self.new_temp();
+                    self.ins(Instruction::inttoptr(
+                        ptr.clone(),
+                        Value::from(raw_payload.clone()),
+                        Type::Ptr,
+                    ));
+                    let s0 = self.new_temp();
+                    self.ins(Instruction::insert_value(
+                        s0.clone(),
+                        Type::named("%T.Str"),
+                        Value::from("undef"),
+                        Type::Ptr,
+                        Value::from(ptr),
+                        0,
+                    ));
+                    let s1 = self.new_temp();
+                    self.ins(Instruction::insert_value(
+                        s1.clone(),
+                        Type::named("%T.Str"),
+                        Value::from(s0),
+                        Type::I64,
+                        Value::from(raw_len.clone()),
+                        1,
+                    ));
+                    let s2 = self.new_temp();
+                    self.ins(Instruction::insert_value(
+                        s2.clone(),
+                        Type::named("%T.Str"),
+                        Value::from(s1),
+                        Type::I1,
+                        Value::from("true"),
+                        2,
+                    ));
+                    let payload_ll = format!("%T.P_{key}_{variant_index}");
+                    let payload0 = self.new_temp();
+                    self.ins(Instruction::insert_value(
+                        payload0.clone(),
+                        Type::from(payload_ll.clone()),
+                        Value::from("undef"),
+                        Type::named("%T.Str"),
+                        Value::from(s2),
+                        0,
+                    ));
+                    let e1 = self.new_temp();
+                    self.ins(Instruction::insert_value(
+                        e1.clone(),
+                        Type::from(ll.clone()),
+                        Value::from(e0),
+                        Type::from(payload_ll),
+                        Value::from(payload0),
+                        (variant_index + 1) as u32,
+                    ));
+                    e1
+                }
+                _ => unreachable!("resolver restricts C ABI affine user enum payloads"),
+            };
+            candidates.push(candidate);
+        }
+        let last = candidates.len() - 1;
+        let mut current = candidates[last].clone();
+        for variant_index in (0..last).rev() {
+            let cond = self.new_temp();
+            self.ins(Instruction::icmp(
+                cond.clone(),
+                CmpPred::Eq,
+                Type::I64,
+                Value::from(raw_tag.clone()),
+                Value::from(variant_index.to_string()),
+            ));
+            let selected = self.new_temp();
+            self.ins(Instruction::select(
+                selected.clone(),
+                Value::from(cond),
+                Type::from(ll.clone()),
+                Value::from(candidates[variant_index].clone()),
+                Value::from(current),
+            ));
+            current = selected;
+        }
+        current
+    }
+
     /// Convert an internal octo list to the C-ABI `%T.CList` view (D036,
     /// D095, D097). Scalar lists transfer their existing buffer; `List[Str]`
     /// allocates a `%T.CStr` element array, transfers owned string buffers,
@@ -2215,12 +3850,74 @@ impl Codegen<'_> {
             return v1;
         }
         let is_str = matches!(inner_ty, Ty::Str);
-        let c_elem_ll = if is_str { "%T.CStr" } else { "%T.CList" };
+        let is_option = is_c_abi_option_type(inner_ty);
+        let is_result = is_c_abi_result_type(inner_ty);
+        let is_scalar_user_enum = is_c_abi_scalar_user_enum_type(inner_ty, self.defs);
+        let is_affine_user_enum = is_c_abi_affine_user_enum_type(inner_ty, self.defs);
+        let is_scalar_tuple = is_c_abi_scalar_tuple_type(inner_ty);
+        let is_scalar_struct = is_c_abi_scalar_struct_type(inner_ty, self.defs);
+        let scalar_struct_ll = if is_scalar_struct {
+            Some(cabi_scalar_struct_llvm(inner_ty))
+        } else {
+            None
+        };
+        let c_elem_ll: String = if is_str {
+            "%T.CStr".to_string()
+        } else if is_c_abi_nested_str_option_type(inner_ty) {
+            c_abi_nested_str_option_llvm_name(
+                c_abi_nested_str_option_depth(inner_ty).expect("nested str option depth"),
+            )
+        } else if is_c_abi_str_option_type(inner_ty) {
+            "%T.COptionStr".to_string()
+        } else if is_c_abi_nested_scalar_option_type(inner_ty) {
+            cabi_nested_scalar_option_llvm(inner_ty)
+        } else if is_c_abi_scalar_option_type(inner_ty) {
+            "%T.COption".to_string()
+        } else if is_c_abi_list_option_type(inner_ty) {
+            "%T.COptionList".to_string()
+        } else if is_c_abi_tuple_option_type(inner_ty) {
+            "%T.COptionTuple".to_string()
+        } else if is_c_abi_struct_option_type(inner_ty) {
+            "%T.COptionStruct".to_string()
+        } else if is_c_abi_mixed_result_option_type(inner_ty) {
+            "%T.COptionMixedResult".to_string()
+        } else if is_c_abi_str_result_option_type(inner_ty) {
+            "%T.COptionStrResult".to_string()
+        } else if is_c_abi_enum_option_type(inner_ty) {
+            "%T.COptionEnum".to_string()
+        } else if is_c_abi_str_result_type(inner_ty) {
+            "%T.CResultStr".to_string()
+        } else if is_c_abi_mixed_str_result_type(inner_ty) {
+            "%T.CResultMixed".to_string()
+        } else if is_c_abi_scalar_result_type(inner_ty) {
+            "%T.CResult".to_string()
+        } else if is_c_abi_tuple_result_type(inner_ty) {
+            "%T.CResultTuple".to_string()
+        } else if is_c_abi_struct_result_type(inner_ty) {
+            "%T.CResultStruct".to_string()
+        } else if is_c_abi_enum_result_type(inner_ty) {
+            "%T.CResultEnum".to_string()
+        } else if is_c_abi_option_str_result_type(inner_ty) {
+            "%T.CResultOptionStr".to_string()
+        } else if is_scalar_user_enum {
+            "%T.CEnum".to_string()
+        } else if is_affine_user_enum {
+            "%T.CEnumAffine".to_string()
+        } else if is_scalar_tuple {
+            "%T.CTuple2".to_string()
+        } else if is_scalar_struct {
+            scalar_struct_ll
+                .as_deref()
+                .unwrap_or("%T.CList")
+                .to_string()
+        } else {
+            "%T.CList".to_string()
+        };
         let internal_elem_ll = llvm_ty(inner_ty);
         let sz_ptr = self.new_temp();
         self.ins(Instruction::gep(
             sz_ptr.clone(),
-            Type::from(c_elem_ll),
+            Type::from(c_elem_ll.clone()),
             Value::from("null"),
             vec![(Type::I64, Value::from(len.clone()))],
         ));
@@ -2355,6 +4052,36 @@ impl Codegen<'_> {
                 1,
             ));
             c1
+        } else if is_option {
+            let converted = self.emit_cabi_option_from_octo(inner_ty, &elem);
+            self.ins(Instruction::br(merge_label.clone()));
+            self.begin_block(&merge_label);
+            converted
+        } else if is_result {
+            let converted = self.emit_cabi_result_from_octo(inner_ty, &elem);
+            self.ins(Instruction::br(merge_label.clone()));
+            self.begin_block(&merge_label);
+            converted
+        } else if is_scalar_user_enum {
+            let converted = self.emit_cabi_scalar_user_enum_from_octo(inner_ty, &elem);
+            self.ins(Instruction::br(merge_label.clone()));
+            self.begin_block(&merge_label);
+            converted
+        } else if is_affine_user_enum {
+            let converted = self.emit_cabi_affine_user_enum_from_octo(inner_ty, &elem);
+            self.ins(Instruction::br(merge_label.clone()));
+            self.begin_block(&merge_label);
+            converted
+        } else if is_scalar_tuple {
+            let converted = self.emit_cabi_scalar_tuple_from_octo(inner_ty, &elem);
+            self.ins(Instruction::br(merge_label.clone()));
+            self.begin_block(&merge_label);
+            converted
+        } else if is_scalar_struct {
+            let converted = self.emit_cabi_scalar_struct_from_octo(inner_ty, &elem);
+            self.ins(Instruction::br(merge_label.clone()));
+            self.begin_block(&merge_label);
+            converted
         } else {
             let converted = self.emit_cabi_list_from_octo(inner_ty, &elem);
             self.ins(Instruction::br(merge_label.clone()));
@@ -2364,12 +4091,12 @@ impl Codegen<'_> {
         let dst = self.new_temp();
         self.ins(Instruction::gep(
             dst.clone(),
-            Type::from(c_elem_ll),
+            Type::from(c_elem_ll.clone()),
             Value::from(cbase.clone()),
             vec![(Type::I64, Value::from(i.clone()))],
         ));
         self.ins(Instruction::store(
-            Type::from(c_elem_ll),
+            Type::from(c_elem_ll.clone()),
             Value::from(stored_value.clone()),
             Value::from(dst.clone()),
         ));
@@ -2457,7 +4184,69 @@ impl Codegen<'_> {
             return v1;
         }
         let is_str = matches!(inner_ty, Ty::Str);
-        let c_elem_ll = if is_str { "%T.CStr" } else { "%T.CList" };
+        let is_option = is_c_abi_option_type(inner_ty);
+        let is_result = is_c_abi_result_type(inner_ty);
+        let is_scalar_user_enum = is_c_abi_scalar_user_enum_type(inner_ty, self.defs);
+        let is_affine_user_enum = is_c_abi_affine_user_enum_type(inner_ty, self.defs);
+        let is_scalar_tuple = is_c_abi_scalar_tuple_type(inner_ty);
+        let is_scalar_struct = is_c_abi_scalar_struct_type(inner_ty, self.defs);
+        let scalar_struct_ll = if is_scalar_struct {
+            Some(cabi_scalar_struct_llvm(inner_ty))
+        } else {
+            None
+        };
+        let c_elem_ll: String = if is_str {
+            "%T.CStr".to_string()
+        } else if is_c_abi_nested_str_option_type(inner_ty) {
+            c_abi_nested_str_option_llvm_name(
+                c_abi_nested_str_option_depth(inner_ty).expect("nested str option depth"),
+            )
+        } else if is_c_abi_str_option_type(inner_ty) {
+            "%T.COptionStr".to_string()
+        } else if is_c_abi_nested_scalar_option_type(inner_ty) {
+            cabi_nested_scalar_option_llvm(inner_ty)
+        } else if is_c_abi_scalar_option_type(inner_ty) {
+            "%T.COption".to_string()
+        } else if is_c_abi_list_option_type(inner_ty) {
+            "%T.COptionList".to_string()
+        } else if is_c_abi_tuple_option_type(inner_ty) {
+            "%T.COptionTuple".to_string()
+        } else if is_c_abi_struct_option_type(inner_ty) {
+            "%T.COptionStruct".to_string()
+        } else if is_c_abi_mixed_result_option_type(inner_ty) {
+            "%T.COptionMixedResult".to_string()
+        } else if is_c_abi_str_result_option_type(inner_ty) {
+            "%T.COptionStrResult".to_string()
+        } else if is_c_abi_enum_option_type(inner_ty) {
+            "%T.COptionEnum".to_string()
+        } else if is_c_abi_str_result_type(inner_ty) {
+            "%T.CResultStr".to_string()
+        } else if is_c_abi_mixed_str_result_type(inner_ty) {
+            "%T.CResultMixed".to_string()
+        } else if is_c_abi_scalar_result_type(inner_ty) {
+            "%T.CResult".to_string()
+        } else if is_c_abi_tuple_result_type(inner_ty) {
+            "%T.CResultTuple".to_string()
+        } else if is_c_abi_struct_result_type(inner_ty) {
+            "%T.CResultStruct".to_string()
+        } else if is_c_abi_enum_result_type(inner_ty) {
+            "%T.CResultEnum".to_string()
+        } else if is_c_abi_option_str_result_type(inner_ty) {
+            "%T.CResultOptionStr".to_string()
+        } else if is_scalar_user_enum {
+            "%T.CEnum".to_string()
+        } else if is_affine_user_enum {
+            "%T.CEnumAffine".to_string()
+        } else if is_scalar_tuple {
+            "%T.CTuple2".to_string()
+        } else if is_scalar_struct {
+            scalar_struct_ll
+                .as_deref()
+                .unwrap_or("%T.CList")
+                .to_string()
+        } else {
+            "%T.CList".to_string()
+        };
         let internal_elem_ll = llvm_ty(inner_ty);
         let sz_ptr = self.new_temp();
         self.ins(Instruction::gep(
@@ -2515,14 +4304,14 @@ impl Codegen<'_> {
         let src = self.new_temp();
         self.ins(Instruction::gep(
             src.clone(),
-            Type::from(c_elem_ll),
+            Type::from(c_elem_ll.clone()),
             Value::from(cbase.clone()),
             vec![(Type::I64, Value::from(i.clone()))],
         ));
         let elem = self.new_temp();
         self.ins(Instruction::load(
             elem.clone(),
-            Type::from(c_elem_ll),
+            Type::from(c_elem_ll.clone()),
             Value::from(src.clone()),
         ));
         let internal_value = if is_str {
@@ -2568,6 +4357,18 @@ impl Codegen<'_> {
                 2,
             ));
             s2
+        } else if is_option {
+            self.emit_octo_option_from_cabi(inner_ty, &elem)
+        } else if is_result {
+            self.emit_octo_result_from_cabi(inner_ty, &elem)
+        } else if is_scalar_user_enum {
+            self.emit_octo_scalar_user_enum_from_cabi(inner_ty, &elem)
+        } else if is_affine_user_enum {
+            self.emit_octo_affine_user_enum_from_cabi(inner_ty, &elem)
+        } else if is_scalar_tuple {
+            self.emit_octo_scalar_tuple_from_cabi(inner_ty, &elem)
+        } else if is_scalar_struct {
+            self.emit_octo_scalar_struct_from_cabi(inner_ty, &elem)
         } else {
             self.emit_octo_list_from_cabi(inner_ty, &elem)
         };
@@ -3115,6 +4916,2957 @@ impl Codegen<'_> {
         r1
     }
 
+    /// Extract the flat qword/tag sequence `[tag0, ..., tag_{d-1}, payload]`
+    /// from a C-ABI nested scalar option aggregate (D327, D363).
+    fn emit_cabi_nested_scalar_option_fields(&mut self, ty: &Ty, value: &str) -> Vec<String> {
+        let Ty::Option(inner) = ty else {
+            unreachable!("C ABI nested option conversion requires an option type");
+        };
+        let ll = cabi_option_llvm(ty);
+        let tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            tag.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            0,
+        ));
+        if matches!(inner.as_ref(), Ty::Int | Ty::Bool) {
+            let payload = self.new_temp();
+            self.ins(Instruction::extract_value(
+                payload.clone(),
+                Type::from(ll.clone()),
+                Value::from(value),
+                1,
+            ));
+            vec![tag, payload]
+        } else {
+            let inner_value = self.new_temp();
+            self.ins(Instruction::extract_value(
+                inner_value.clone(),
+                Type::from(ll.clone()),
+                Value::from(value),
+                1,
+            ));
+            let mut fields = vec![tag];
+            fields.extend(self.emit_cabi_nested_scalar_option_fields(inner, &inner_value));
+            fields
+        }
+    }
+
+    /// Build a C-ABI nested scalar option aggregate from flat fields
+    /// `[tag0, ..., tag_{d-1}, payload]` (D327, D363).
+    fn emit_build_cabi_nested_scalar_option(&mut self, ty: &Ty, fields: &[String]) -> String {
+        let Ty::Option(inner) = ty else {
+            unreachable!("C ABI nested option conversion requires an option type");
+        };
+        let ll = cabi_option_llvm(ty);
+        if matches!(inner.as_ref(), Ty::Int | Ty::Bool) {
+            let s0 = self.new_temp();
+            self.ins(Instruction::insert_value(
+                s0.clone(),
+                Type::from(ll.clone()),
+                Value::from("undef"),
+                Type::I64,
+                Value::from(fields[0].clone()),
+                0,
+            ));
+            let s1 = self.new_temp();
+            self.ins(Instruction::insert_value(
+                s1.clone(),
+                Type::from(ll.clone()),
+                Value::from(s0),
+                Type::I64,
+                Value::from(fields[1].clone()),
+                1,
+            ));
+            s1
+        } else {
+            let inner_value = self.emit_build_cabi_nested_scalar_option(inner, &fields[1..]);
+            let inner_ll = cabi_option_llvm(inner);
+            let s0 = self.new_temp();
+            self.ins(Instruction::insert_value(
+                s0.clone(),
+                Type::from(ll.clone()),
+                Value::from("undef"),
+                Type::I64,
+                Value::from(fields[0].clone()),
+                0,
+            ));
+            let s1 = self.new_temp();
+            self.ins(Instruction::insert_value(
+                s1.clone(),
+                Type::from(ll.clone()),
+                Value::from(s0),
+                Type::from(inner_ll.clone()),
+                Value::from(inner_value),
+                1,
+            ));
+            s1
+        }
+    }
+
+    /// Extract the flat [tag0, ..., tag_{d-1}, payload] sequence from an
+    /// internal nested scalar option value (D327, D363).
+    fn emit_internal_nested_scalar_option_fields(&mut self, ty: &Ty, value: &str) -> Vec<String> {
+        let Ty::Option(inner) = ty else {
+            unreachable!("nested scalar option conversion requires an option type");
+        };
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let payload_ty = format!("%T.P_{}_0", key);
+        let tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            tag.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            0,
+        ));
+        let payload_struct = self.new_temp();
+        self.ins(Instruction::extract_value(
+            payload_struct.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            1,
+        ));
+        let inner_value = self.new_temp();
+        self.ins(Instruction::extract_value(
+            inner_value.clone(),
+            Type::from(payload_ty),
+            Value::from(payload_struct),
+            0,
+        ));
+        if matches!(inner.as_ref(), Ty::Int | Ty::Bool) {
+            vec![tag, inner_value]
+        } else {
+            let mut fields = vec![tag];
+            fields.extend(self.emit_internal_nested_scalar_option_fields(inner, &inner_value));
+            fields
+        }
+    }
+
+    /// Build an internal nested scalar option value from flat fields
+    /// [tag0, ..., tag_{d-1}, payload] (D327, D363).
+    fn emit_build_internal_nested_scalar_option(&mut self, ty: &Ty, fields: &[String]) -> String {
+        let Ty::Option(inner) = ty else {
+            unreachable!("nested scalar option conversion requires an option type");
+        };
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let payload_ty = format!("%T.P_{}_0", key);
+        let inner_ll = llvm_ty(inner);
+        let inner_value = if matches!(inner.as_ref(), Ty::Int | Ty::Bool) {
+            fields[1].clone()
+        } else {
+            self.emit_build_internal_nested_scalar_option(inner, &fields[1..])
+        };
+        let p0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            p0.clone(),
+            Type::from(payload_ty.clone()),
+            Value::from("undef"),
+            Type::from(inner_ll.clone()),
+            Value::from(inner_value),
+            0,
+        ));
+        let s0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            s0.clone(),
+            Type::from(ll.clone()),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(fields[0].clone()),
+            0,
+        ));
+        let s1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            s1.clone(),
+            Type::from(ll.clone()),
+            Value::from(s0),
+            Type::from(payload_ty),
+            Value::from(p0),
+            1,
+        ));
+        s1
+    }
+
+    /// Convert an internal nested scalar option `Option^d(T)` (`d >= 2`,
+    /// `T` `Int`/`Bool`) to the C-ABI aggregate (D327, D363–D365). Tags
+    /// normalize to `0` Some/`1` None; once a level is `None`, deeper tags
+    /// and the payload zero out, and `Bool` payloads are zero-extended.
+    fn emit_cabi_nested_scalar_option_from_octo(&mut self, ty: &Ty, value: &str) -> String {
+        let depth = c_abi_nested_scalar_option_depth(ty)
+            .expect("C ABI nested scalar option conversion requires depth at least 2");
+        let internal_fields = self.emit_internal_nested_scalar_option_fields(ty, value);
+        let bool_leaf = is_c_abi_scalar_option_bool_leaf(ty);
+        let mut c_fields = Vec::with_capacity(depth + 1);
+        let mut active: Option<String> = None;
+        for raw_tag in internal_fields.iter().take(depth) {
+            let level_some = self.new_temp();
+            self.ins(Instruction::icmp(
+                level_some.clone(),
+                CmpPred::Eq,
+                Type::I64,
+                Value::from(raw_tag.clone()),
+                Value::from("0"),
+            ));
+            let c_tag_base = self.new_temp();
+            self.ins(Instruction::select(
+                c_tag_base.clone(),
+                Value::from(level_some.clone()),
+                Type::I64,
+                Value::from("0"),
+                Value::from("1"),
+            ));
+            let (c_tag, new_active) = match &active {
+                None => (c_tag_base, level_some),
+                Some(prev) => {
+                    let selected_tag = self.new_temp();
+                    self.ins(Instruction::select(
+                        selected_tag.clone(),
+                        Value::from(prev.clone()),
+                        Type::I64,
+                        Value::from(c_tag_base),
+                        Value::from("0"),
+                    ));
+                    let selected_active = self.new_temp();
+                    self.ins(Instruction::select(
+                        selected_active.clone(),
+                        Value::from(prev.clone()),
+                        Type::I1,
+                        Value::from(level_some),
+                        Value::from("false"),
+                    ));
+                    (selected_tag, selected_active)
+                }
+            };
+            c_fields.push(c_tag);
+            active = Some(new_active);
+        }
+        let active = active.expect("nested scalar option depth >= 2");
+        let mut payload = internal_fields[depth].clone();
+        if bool_leaf {
+            let extended = self.new_temp();
+            self.ins(Instruction::zext(
+                extended.clone(),
+                Type::I1,
+                Value::from(payload),
+                Type::I64,
+            ));
+            payload = extended;
+        }
+        let selected_payload = self.new_temp();
+        self.ins(Instruction::select(
+            selected_payload.clone(),
+            Value::from(active),
+            Type::I64,
+            Value::from(payload),
+            Value::from("0"),
+        ));
+        c_fields.push(selected_payload);
+        self.emit_build_cabi_nested_scalar_option(ty, &c_fields)
+    }
+
+    /// Convert a C-ABI nested scalar option aggregate to its internal
+    /// `Option^d(T)` value (D327, D363–D365). Non-zero tags become `None`; once a
+    /// level is `None`, deeper internal tags become `None` and the payload
+    /// zeroes, and `Bool` payloads normalize through `icmp ne 0`.
+    fn emit_octo_nested_scalar_option_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
+        let depth = c_abi_nested_scalar_option_depth(ty)
+            .expect("C ABI nested scalar option conversion requires depth at least 2");
+        let c_fields = self.emit_cabi_nested_scalar_option_fields(ty, value);
+        let bool_leaf = is_c_abi_scalar_option_bool_leaf(ty);
+        let mut internal_fields = Vec::with_capacity(depth + 1);
+        let mut active: Option<String> = None;
+        for raw_tag in c_fields.iter().take(depth) {
+            let level_some = self.new_temp();
+            self.ins(Instruction::icmp(
+                level_some.clone(),
+                CmpPred::Eq,
+                Type::I64,
+                Value::from(raw_tag.clone()),
+                Value::from("0"),
+            ));
+            let new_active = match &active {
+                None => level_some,
+                Some(prev) => {
+                    let selected_active = self.new_temp();
+                    self.ins(Instruction::select(
+                        selected_active.clone(),
+                        Value::from(prev.clone()),
+                        Type::I1,
+                        Value::from(level_some),
+                        Value::from("false"),
+                    ));
+                    selected_active
+                }
+            };
+            let norm_tag = self.new_temp();
+            self.ins(Instruction::select(
+                norm_tag.clone(),
+                Value::from(new_active.clone()),
+                Type::I64,
+                Value::from("0"),
+                Value::from("1"),
+            ));
+            internal_fields.push(norm_tag);
+            active = Some(new_active);
+        }
+        let active = active.expect("nested scalar option depth >= 2");
+        let selected = self.new_temp();
+        self.ins(Instruction::select(
+            selected.clone(),
+            Value::from(active),
+            Type::I64,
+            Value::from(c_fields[depth].clone()),
+            Value::from("0"),
+        ));
+        let payload = if bool_leaf {
+            let flag = self.new_temp();
+            self.ins(Instruction::icmp(
+                flag.clone(),
+                CmpPred::Ne,
+                Type::I64,
+                Value::from(selected),
+                Value::from("0"),
+            ));
+            flag
+        } else {
+            selected
+        };
+        internal_fields.push(payload);
+        self.emit_build_internal_nested_scalar_option(ty, &internal_fields)
+    }
+
+    /// Extract the two normalized `i64` fields of an internal two-element
+    /// scalar structural tuple (D351): `Int` fields pass through and `Bool`
+    /// fields are zero-extended from `i1`.
+    fn emit_cabi_scalar_tuple_fields(&mut self, ty: &Ty, value: &str) -> (String, String) {
+        let Ty::Tuple(elems) = ty else {
+            unreachable!("C ABI scalar tuple conversion requires a tuple type");
+        };
+        let ll = llvm_ty(ty);
+        let mut fields = Vec::with_capacity(2);
+        for (index, elem) in elems.iter().enumerate() {
+            let raw = self.new_temp();
+            self.ins(Instruction::extract_value(
+                raw.clone(),
+                Type::from(ll.clone()),
+                Value::from(value),
+                index as u32,
+            ));
+            if *elem == Ty::Bool {
+                let extended = self.new_temp();
+                self.ins(Instruction::zext(
+                    extended.clone(),
+                    Type::I1,
+                    Value::from(raw),
+                    Type::I64,
+                ));
+                fields.push(extended);
+            } else {
+                fields.push(raw);
+            }
+        }
+        let second = fields.pop().expect("two tuple fields");
+        let first = fields.pop().expect("two tuple fields");
+        (first, second)
+    }
+
+    /// Convert an internal `Option[(Int|Bool, Int|Bool)]` to the 24-byte
+    /// C-ABI `%T.COptionTuple { i64, %T.CTuple2 }` value (D351). Tag 0 is
+    /// `Some` and tag 1 is `None`; an inactive `None` payload is zeroed.
+    fn emit_cabi_tuple_option_from_octo(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Option(inner) = ty else {
+            unreachable!("C ABI tuple option conversion requires an option type");
+        };
+        let inner_ty = inner.as_ref();
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            tag.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            0,
+        ));
+        let payload = self.new_temp();
+        self.ins(Instruction::extract_value(
+            payload.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            1,
+        ));
+        let tuple = self.new_temp();
+        self.ins(Instruction::extract_value(
+            tuple.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(payload),
+            0,
+        ));
+        let (field0, field1) = self.emit_cabi_scalar_tuple_fields(inner_ty, &tuple);
+        let is_some = self.new_temp();
+        self.ins(Instruction::icmp(
+            is_some.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(tag),
+            Value::from("0"),
+        ));
+        let norm_tag = self.new_temp();
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_some.clone()),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
+        let selected0 = self.new_temp();
+        self.ins(Instruction::select(
+            selected0.clone(),
+            Value::from(is_some.clone()),
+            Type::I64,
+            Value::from(field0),
+            Value::from("0"),
+        ));
+        let selected1 = self.new_temp();
+        self.ins(Instruction::select(
+            selected1.clone(),
+            Value::from(is_some),
+            Type::I64,
+            Value::from(field1),
+            Value::from("0"),
+        ));
+        let t0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            t0.clone(),
+            Type::named("%T.CTuple2"),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(selected0),
+            0,
+        ));
+        let t1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            t1.clone(),
+            Type::named("%T.CTuple2"),
+            Value::from(t0),
+            Type::I64,
+            Value::from(selected1),
+            1,
+        ));
+        let c0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c0.clone(),
+            Type::named("%T.COptionTuple"),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag),
+            0,
+        ));
+        let c1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c1.clone(),
+            Type::named("%T.COptionTuple"),
+            Value::from(c0),
+            Type::named("%T.CTuple2"),
+            Value::from(t1),
+            1,
+        ));
+        c1
+    }
+
+    /// Convert a C-ABI `%T.COptionTuple` value to an internal
+    /// `Option[(Int|Bool, Int|Bool)]` (D351). Non-zero tags become `None`.
+    fn emit_octo_tuple_option_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Option(inner) = ty else {
+            unreachable!("C ABI tuple option conversion requires an option type");
+        };
+        let inner_ty = inner.as_ref();
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let raw_tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw_tag.clone(),
+            Type::named("%T.COptionTuple"),
+            Value::from(value),
+            0,
+        ));
+        let raw_tuple = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw_tuple.clone(),
+            Type::named("%T.COptionTuple"),
+            Value::from(value),
+            1,
+        ));
+        let is_some = self.new_temp();
+        self.ins(Instruction::icmp(
+            is_some.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(raw_tag),
+            Value::from("0"),
+        ));
+        let norm_tag = self.new_temp();
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_some),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
+        let inner_tuple = self.emit_octo_scalar_tuple_from_cabi(inner_ty, &raw_tuple);
+        let payload0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            payload0.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from("undef"),
+            Type::from(llvm_ty(inner_ty)),
+            Value::from(inner_tuple),
+            0,
+        ));
+        let r0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r0.clone(),
+            Type::from(ll.clone()),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag),
+            0,
+        ));
+        let r1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r1.clone(),
+            Type::from(ll.clone()),
+            Value::from(r0),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(payload0),
+            1,
+        ));
+        r1
+    }
+
+    /// Convert an internal `Result[(Int|Bool, Int|Bool), (Int|Bool, Int|Bool)]`
+    /// to the 24-byte C-ABI `%T.CResultTuple { i64, %T.CTuple2 }` value
+    /// (D351). Tag 0 is `Ok` and tag 1 is `Err`.
+    fn emit_cabi_tuple_result_from_octo(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Result(ok, err) = ty else {
+            unreachable!("C ABI tuple result conversion requires a result type");
+        };
+        let ok_ty = ok.as_ref();
+        let err_ty = err.as_ref();
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            tag.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            0,
+        ));
+        let ok_payload = self.new_temp();
+        self.ins(Instruction::extract_value(
+            ok_payload.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            1,
+        ));
+        let err_payload = self.new_temp();
+        self.ins(Instruction::extract_value(
+            err_payload.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            2,
+        ));
+        let ok_tuple = self.new_temp();
+        self.ins(Instruction::extract_value(
+            ok_tuple.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(ok_payload),
+            0,
+        ));
+        let err_tuple = self.new_temp();
+        self.ins(Instruction::extract_value(
+            err_tuple.clone(),
+            Type::from(format!("%T.P_{}_1", key)),
+            Value::from(err_payload),
+            0,
+        ));
+        let (ok0, ok1) = self.emit_cabi_scalar_tuple_fields(ok_ty, &ok_tuple);
+        let (err0, err1) = self.emit_cabi_scalar_tuple_fields(err_ty, &err_tuple);
+        let is_ok = self.new_temp();
+        self.ins(Instruction::icmp(
+            is_ok.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(tag),
+            Value::from("0"),
+        ));
+        let norm_tag = self.new_temp();
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_ok.clone()),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
+        let selected0 = self.new_temp();
+        self.ins(Instruction::select(
+            selected0.clone(),
+            Value::from(is_ok.clone()),
+            Type::I64,
+            Value::from(ok0),
+            Value::from(err0),
+        ));
+        let selected1 = self.new_temp();
+        self.ins(Instruction::select(
+            selected1.clone(),
+            Value::from(is_ok),
+            Type::I64,
+            Value::from(ok1),
+            Value::from(err1),
+        ));
+        let t0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            t0.clone(),
+            Type::named("%T.CTuple2"),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(selected0),
+            0,
+        ));
+        let t1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            t1.clone(),
+            Type::named("%T.CTuple2"),
+            Value::from(t0),
+            Type::I64,
+            Value::from(selected1),
+            1,
+        ));
+        let c0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c0.clone(),
+            Type::named("%T.CResultTuple"),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag),
+            0,
+        ));
+        let c1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c1.clone(),
+            Type::named("%T.CResultTuple"),
+            Value::from(c0),
+            Type::named("%T.CTuple2"),
+            Value::from(t1),
+            1,
+        ));
+        c1
+    }
+
+    /// Convert a C-ABI `%T.CResultTuple` value to an internal
+    /// `Result[(Int|Bool, Int|Bool), (Int|Bool, Int|Bool)]` (D351). Tag 0 is
+    /// `Ok` and any non-zero tag is `Err`.
+    fn emit_octo_tuple_result_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Result(ok, err) = ty else {
+            unreachable!("C ABI tuple result conversion requires a result type");
+        };
+        let ok_ty = ok.as_ref();
+        let err_ty = err.as_ref();
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let raw_tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw_tag.clone(),
+            Type::named("%T.CResultTuple"),
+            Value::from(value),
+            0,
+        ));
+        let raw_tuple = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw_tuple.clone(),
+            Type::named("%T.CResultTuple"),
+            Value::from(value),
+            1,
+        ));
+        let is_ok = self.new_temp();
+        self.ins(Instruction::icmp(
+            is_ok.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(raw_tag),
+            Value::from("0"),
+        ));
+        let norm_tag = self.new_temp();
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_ok),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
+        let ok_tuple = self.emit_octo_scalar_tuple_from_cabi(ok_ty, &raw_tuple);
+        let err_tuple = self.emit_octo_scalar_tuple_from_cabi(err_ty, &raw_tuple);
+        let ok_payload0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            ok_payload0.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from("undef"),
+            Type::from(llvm_ty(ok_ty)),
+            Value::from(ok_tuple),
+            0,
+        ));
+        let err_payload0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            err_payload0.clone(),
+            Type::from(format!("%T.P_{}_1", key)),
+            Value::from("undef"),
+            Type::from(llvm_ty(err_ty)),
+            Value::from(err_tuple),
+            0,
+        ));
+        let r0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r0.clone(),
+            Type::from(ll.clone()),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag),
+            0,
+        ));
+        let r1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r1.clone(),
+            Type::from(ll.clone()),
+            Value::from(r0),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(ok_payload0),
+            1,
+        ));
+        let r2 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r2.clone(),
+            Type::from(ll.clone()),
+            Value::from(r1),
+            Type::from(format!("%T.P_{}_1", key)),
+            Value::from(err_payload0),
+            2,
+        ));
+        r2
+    }
+
+    /// Extract the two C words of a scalar-field user struct value (D355),
+    /// converting the internal struct to the 16-byte `%T.CStruct_<Name>` row
+    /// and reading word 0/word 1.
+    fn emit_struct_c_words(&mut self, ty: &Ty, value: &str) -> (String, String) {
+        let cstruct = self.emit_cabi_scalar_struct_from_octo(ty, value);
+        let cabi = cabi_scalar_struct_llvm(ty);
+        let word0 = self.new_temp();
+        self.ins(Instruction::extract_value(
+            word0.clone(),
+            Type::named(cabi.clone()),
+            Value::from(cstruct.clone()),
+            0,
+        ));
+        let word1 = self.new_temp();
+        self.ins(Instruction::extract_value(
+            word1.clone(),
+            Type::named(cabi),
+            Value::from(cstruct),
+            1,
+        ));
+        (word0, word1)
+    }
+
+    /// Convert two C words to an internal scalar-field user struct value
+    /// (D355), building a `%T.CStruct_<Name>` row and delegating to the
+    /// scalar-struct conversion.
+    fn emit_struct_from_c_words(&mut self, ty: &Ty, word0: &str, word1: &str) -> String {
+        let cabi = cabi_scalar_struct_llvm(ty);
+        let c0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c0.clone(),
+            Type::named(cabi.clone()),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(word0),
+            0,
+        ));
+        let c1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c1.clone(),
+            Type::named(cabi),
+            Value::from(c0),
+            Type::I64,
+            Value::from(word1),
+            1,
+        ));
+        self.emit_octo_scalar_struct_from_cabi(ty, &c1)
+    }
+
+    /// Convert an internal `Option[S]` for a one-/two-field scalar user
+    /// struct to the 24-byte C-ABI `%T.COptionStruct { i64, i64, i64 }` value
+    /// (D355). Tag 0 is `Some` and tag 1 is `None`; an inactive `None`
+    /// payload is zeroed in both words.
+    fn emit_cabi_struct_option_from_octo(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Option(inner) = ty else {
+            unreachable!("C ABI struct option conversion requires an option type");
+        };
+        let inner_ty = inner.as_ref();
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            tag.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            0,
+        ));
+        let payload = self.new_temp();
+        self.ins(Instruction::extract_value(
+            payload.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            1,
+        ));
+        let inner_struct = self.new_temp();
+        self.ins(Instruction::extract_value(
+            inner_struct.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(payload),
+            0,
+        ));
+        let (word0, word1) = self.emit_struct_c_words(inner_ty, &inner_struct);
+        let is_some = self.new_temp();
+        self.ins(Instruction::icmp(
+            is_some.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(tag),
+            Value::from("0"),
+        ));
+        let norm_tag = self.new_temp();
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_some.clone()),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
+        let selected0 = self.new_temp();
+        self.ins(Instruction::select(
+            selected0.clone(),
+            Value::from(is_some.clone()),
+            Type::I64,
+            Value::from(word0),
+            Value::from("0"),
+        ));
+        let selected1 = self.new_temp();
+        self.ins(Instruction::select(
+            selected1.clone(),
+            Value::from(is_some),
+            Type::I64,
+            Value::from(word1),
+            Value::from("0"),
+        ));
+        let c0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c0.clone(),
+            Type::named("%T.COptionStruct"),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag),
+            0,
+        ));
+        let c1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c1.clone(),
+            Type::named("%T.COptionStruct"),
+            Value::from(c0),
+            Type::I64,
+            Value::from(selected0),
+            1,
+        ));
+        let c2 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c2.clone(),
+            Type::named("%T.COptionStruct"),
+            Value::from(c1),
+            Type::I64,
+            Value::from(selected1),
+            2,
+        ));
+        c2
+    }
+
+    /// Convert a C-ABI `%T.COptionStruct` value to an internal `Option[S]`
+    /// (D355). Non-zero tags become `None`; the active struct words normalize
+    /// `Bool` fields and ignore an absent second word.
+    fn emit_octo_struct_option_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Option(inner) = ty else {
+            unreachable!("C ABI struct option conversion requires an option type");
+        };
+        let inner_ty = inner.as_ref();
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let raw_tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw_tag.clone(),
+            Type::named("%T.COptionStruct"),
+            Value::from(value),
+            0,
+        ));
+        let raw0 = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw0.clone(),
+            Type::named("%T.COptionStruct"),
+            Value::from(value),
+            1,
+        ));
+        let raw1 = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw1.clone(),
+            Type::named("%T.COptionStruct"),
+            Value::from(value),
+            2,
+        ));
+        let is_some = self.new_temp();
+        self.ins(Instruction::icmp(
+            is_some.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(raw_tag),
+            Value::from("0"),
+        ));
+        let norm_tag = self.new_temp();
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_some),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
+        let inner_struct = self.emit_struct_from_c_words(inner_ty, &raw0, &raw1);
+        let payload0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            payload0.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from("undef"),
+            Type::from(llvm_ty(inner_ty)),
+            Value::from(inner_struct),
+            0,
+        ));
+        let r0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r0.clone(),
+            Type::from(ll.clone()),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag),
+            0,
+        ));
+        let r1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r1.clone(),
+            Type::from(ll.clone()),
+            Value::from(r0),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(payload0),
+            1,
+        ));
+        r1
+    }
+
+    /// Convert an internal scalar enum-shaped payload (D361) to its 2-word
+    /// C-ABI aggregate: user enum `%T.CEnum`, scalar `Option` `%T.COption`,
+    /// or scalar `Result` `%T.CResult`.
+    fn emit_cabi_enum_shape_from_octo(&mut self, ty: &Ty, value: &str) -> String {
+        match ty {
+            Ty::Enum(_) => self.emit_cabi_scalar_user_enum_from_octo(ty, value),
+            Ty::Option(_) => self.emit_cabi_option_from_octo(ty, value),
+            Ty::Result(_, _) => self.emit_cabi_result_from_octo(ty, value),
+            _ => unreachable!("C ABI enum-shaped payload conversion"),
+        }
+    }
+
+    /// Convert a 2-word C-ABI enum-shaped aggregate back to its internal
+    /// value (D361): `%T.CEnum` user enum, `%T.COption` scalar Option, or
+    /// `%T.CResult` scalar Result.
+    fn emit_octo_enum_shape_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
+        match ty {
+            Ty::Enum(_) => self.emit_octo_scalar_user_enum_from_cabi(ty, value),
+            Ty::Option(_) => self.emit_octo_option_from_cabi(ty, value),
+            Ty::Result(_, _) => self.emit_octo_result_from_cabi(ty, value),
+            _ => unreachable!("C ABI enum-shaped payload conversion"),
+        }
+    }
+
+    /// Convert an internal `Option[E]` for a scalar enum-shaped payload
+    /// (D357 user enum; D361 built-in scalar `Option`/`Result`) to the
+    /// 24-byte C-ABI `%T.COptionEnum { i64, i64, i64 }` value. Field 0 is
+    /// the normalized outer tag (`0` Some, `1` None), field 1 the normalized
+    /// inner tag, and field 2 the normalized payload; an inactive `None`
+    /// payload zeroes both inner words.
+    fn emit_cabi_enum_option_from_octo(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Option(inner) = ty else {
+            unreachable!("C ABI enum option conversion requires an option type");
+        };
+        let inner_ty = inner.as_ref();
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            tag.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            0,
+        ));
+        let payload = self.new_temp();
+        self.ins(Instruction::extract_value(
+            payload.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            1,
+        ));
+        let inner_enum = self.new_temp();
+        self.ins(Instruction::extract_value(
+            inner_enum.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(payload),
+            0,
+        ));
+        let converted = self.emit_cabi_enum_shape_from_octo(inner_ty, &inner_enum);
+        let inner_c_ll = cabi_enum_payload_llvm(inner_ty);
+        let inner_tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            inner_tag.clone(),
+            Type::named(inner_c_ll),
+            Value::from(converted.clone()),
+            0,
+        ));
+        let inner_payload = self.new_temp();
+        self.ins(Instruction::extract_value(
+            inner_payload.clone(),
+            Type::named(inner_c_ll),
+            Value::from(converted),
+            1,
+        ));
+        let is_some = self.new_temp();
+        self.ins(Instruction::icmp(
+            is_some.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(tag),
+            Value::from("0"),
+        ));
+        let norm_tag = self.new_temp();
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_some.clone()),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
+        let selected_tag = self.new_temp();
+        self.ins(Instruction::select(
+            selected_tag.clone(),
+            Value::from(is_some.clone()),
+            Type::I64,
+            Value::from(inner_tag),
+            Value::from("0"),
+        ));
+        let selected_payload = self.new_temp();
+        self.ins(Instruction::select(
+            selected_payload.clone(),
+            Value::from(is_some),
+            Type::I64,
+            Value::from(inner_payload),
+            Value::from("0"),
+        ));
+        let c0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c0.clone(),
+            Type::named("%T.COptionEnum"),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag),
+            0,
+        ));
+        let c1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c1.clone(),
+            Type::named("%T.COptionEnum"),
+            Value::from(c0),
+            Type::I64,
+            Value::from(selected_tag),
+            1,
+        ));
+        let c2 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c2.clone(),
+            Type::named("%T.COptionEnum"),
+            Value::from(c1),
+            Type::I64,
+            Value::from(selected_payload),
+            2,
+        ));
+        c2
+    }
+
+    /// Convert a C-ABI `%T.COptionEnum` value to an internal `Option[E]`
+    /// (D357). Non-zero outer tags become `None`; the active inner enum
+    /// normalizes its tag and `Bool` payload.
+    fn emit_octo_enum_option_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Option(inner) = ty else {
+            unreachable!("C ABI enum option conversion requires an option type");
+        };
+        let inner_ty = inner.as_ref();
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let raw_tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw_tag.clone(),
+            Type::named("%T.COptionEnum"),
+            Value::from(value),
+            0,
+        ));
+        let raw_inner_tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw_inner_tag.clone(),
+            Type::named("%T.COptionEnum"),
+            Value::from(value),
+            1,
+        ));
+        let raw_payload = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw_payload.clone(),
+            Type::named("%T.COptionEnum"),
+            Value::from(value),
+            2,
+        ));
+        let is_some = self.new_temp();
+        self.ins(Instruction::icmp(
+            is_some.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(raw_tag),
+            Value::from("0"),
+        ));
+        let norm_tag = self.new_temp();
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_some),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
+        let inner_c_ll = cabi_enum_payload_llvm(inner_ty);
+        let e0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            e0.clone(),
+            Type::named(inner_c_ll),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(raw_inner_tag),
+            0,
+        ));
+        let e1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            e1.clone(),
+            Type::named(inner_c_ll),
+            Value::from(e0),
+            Type::I64,
+            Value::from(raw_payload),
+            1,
+        ));
+        let inner_enum = self.emit_octo_enum_shape_from_cabi(inner_ty, &e1);
+        let payload0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            payload0.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from("undef"),
+            Type::from(llvm_ty(inner_ty)),
+            Value::from(inner_enum),
+            0,
+        ));
+        let r0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r0.clone(),
+            Type::from(ll.clone()),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag),
+            0,
+        ));
+        let r1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r1.clone(),
+            Type::from(ll.clone()),
+            Value::from(r0),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(payload0),
+            1,
+        ));
+        r1
+    }
+
+    /// Convert an internal `Option[Result[Int|Bool, Str]]` (or symmetric
+    /// `Option[Result[Str, Int|Bool]]`) to the 32-byte C-ABI
+    /// `%T.COptionMixedResult { i64, %T.CResultMixed }` value (D366). A `None`
+    /// outer option zeroes the whole inner mixed-result payload without
+    /// transferring or cloning strings; a `Some` outer option delegates to the
+    /// D359 mixed-result conversion (which handles string ownership).
+    fn emit_cabi_mixed_result_option_from_octo(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Option(inner) = ty else {
+            unreachable!("C ABI mixed result option conversion requires an option type");
+        };
+        let inner_ty = inner.as_ref();
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            tag.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            0,
+        ));
+        let payload = self.new_temp();
+        self.ins(Instruction::extract_value(
+            payload.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            1,
+        ));
+        let inner_result = self.new_temp();
+        self.ins(Instruction::extract_value(
+            inner_result.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(payload),
+            0,
+        ));
+        let is_some = self.new_temp();
+        self.ins(Instruction::icmp(
+            is_some.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(tag),
+            Value::from("0"),
+        ));
+        let norm_tag = self.new_temp();
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_some.clone()),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
+        let some_label = self.new_label("cabi_optresmixed_some");
+        let none_label = self.new_label("cabi_optresmixed_none");
+        let merge_label = self.new_label("cabi_optresmixed_merge");
+        self.ins(Instruction::cond_br(
+            Value::from(is_some),
+            some_label.clone(),
+            none_label.clone(),
+        ));
+        self.begin_block(&some_label);
+        let inner_c = self.emit_cabi_mixed_str_result_from_octo(inner_ty, &inner_result);
+        let some_exit = self.current_block.clone();
+        self.ins(Instruction::br(merge_label.clone()));
+        self.begin_block(&none_label);
+        let z0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            z0.clone(),
+            Type::named("%T.CResultMixed"),
+            Value::from("undef"),
+            Type::I64,
+            Value::from("0"),
+            0,
+        ));
+        let z1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            z1.clone(),
+            Type::named("%T.CResultMixed"),
+            Value::from(z0),
+            Type::I64,
+            Value::from("0"),
+            1,
+        ));
+        let z2 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            z2.clone(),
+            Type::named("%T.CResultMixed"),
+            Value::from(z1),
+            Type::I64,
+            Value::from("0"),
+            2,
+        ));
+        let none_exit = self.current_block.clone();
+        self.ins(Instruction::br(merge_label.clone()));
+        self.begin_block(&merge_label);
+        let payload_c = self.new_temp();
+        self.ins(Instruction::phi(
+            payload_c.clone(),
+            Type::named("%T.CResultMixed"),
+            vec![
+                (Value::from(inner_c), some_exit),
+                (Value::from(z2), none_exit),
+            ],
+        ));
+        let c0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c0.clone(),
+            Type::named("%T.COptionMixedResult"),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag),
+            0,
+        ));
+        let c1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c1.clone(),
+            Type::named("%T.COptionMixedResult"),
+            Value::from(c0),
+            Type::named("%T.CResultMixed"),
+            Value::from(payload_c),
+            1,
+        ));
+        c1
+    }
+
+    /// Convert a C-ABI `%T.COptionMixedResult` value to an internal
+    /// `Option[Result[Int|Bool, Str]]` (D366). Non-zero outer tags normalize
+    /// to `None` and their payload is ignored (no string ownership transfer);
+    /// `Some` delegates to the D359 mixed-result incoming conversion.
+    fn emit_octo_mixed_result_option_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Option(inner) = ty else {
+            unreachable!("C ABI mixed result option conversion requires an option type");
+        };
+        let inner_ty = inner.as_ref();
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let raw_tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw_tag.clone(),
+            Type::named("%T.COptionMixedResult"),
+            Value::from(value),
+            0,
+        ));
+        let raw_inner = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw_inner.clone(),
+            Type::named("%T.COptionMixedResult"),
+            Value::from(value),
+            1,
+        ));
+        let is_some = self.new_temp();
+        self.ins(Instruction::icmp(
+            is_some.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(raw_tag),
+            Value::from("0"),
+        ));
+        let norm_tag = self.new_temp();
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_some.clone()),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
+        let some_label = self.new_label("octo_optresmixed_some");
+        let none_label = self.new_label("octo_optresmixed_none");
+        let merge_label = self.new_label("octo_optresmixed_merge");
+        self.ins(Instruction::cond_br(
+            Value::from(is_some),
+            some_label.clone(),
+            none_label.clone(),
+        ));
+        self.begin_block(&some_label);
+        let inner_some = self.emit_octo_mixed_str_result_from_cabi(inner_ty, &raw_inner);
+        let some_exit = self.current_block.clone();
+        self.ins(Instruction::br(merge_label.clone()));
+        self.begin_block(&none_label);
+        let z0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            z0.clone(),
+            Type::named("%T.CResultMixed"),
+            Value::from("undef"),
+            Type::I64,
+            Value::from("0"),
+            0,
+        ));
+        let z1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            z1.clone(),
+            Type::named("%T.CResultMixed"),
+            Value::from(z0),
+            Type::I64,
+            Value::from("0"),
+            1,
+        ));
+        let z2 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            z2.clone(),
+            Type::named("%T.CResultMixed"),
+            Value::from(z1),
+            Type::I64,
+            Value::from("0"),
+            2,
+        ));
+        let inner_none = self.emit_octo_mixed_str_result_from_cabi(inner_ty, &z2);
+        let none_exit = self.current_block.clone();
+        self.ins(Instruction::br(merge_label.clone()));
+        self.begin_block(&merge_label);
+        let payload_value = self.new_temp();
+        self.ins(Instruction::phi(
+            payload_value.clone(),
+            Type::from(llvm_ty(inner_ty)),
+            vec![
+                (Value::from(inner_some), some_exit),
+                (Value::from(inner_none), none_exit),
+            ],
+        ));
+        let payload0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            payload0.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from("undef"),
+            Type::from(llvm_ty(inner_ty)),
+            Value::from(payload_value),
+            0,
+        ));
+        let r0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r0.clone(),
+            Type::from(ll.clone()),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag),
+            0,
+        ));
+        let r1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r1.clone(),
+            Type::from(ll),
+            Value::from(r0),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(payload0),
+            1,
+        ));
+        r1
+    }
+
+    fn nested_str_option_llvm_tag(depth: usize) -> String {
+        format!("{}str", "opt".repeat(depth))
+    }
+
+    /// Build a canonical zeroed C aggregate for `Option^depth(Str)` (`depth >=
+    /// 1`) with `top_tag` in the outermost tag slot and `0` in every deeper
+    /// tag slot; an inactive `Option[Str]` leaf carries a zero `CStr`.
+    fn emit_zero_c_nested_str_option(&mut self, depth: usize, top_tag: &str) -> String {
+        if depth == 1 {
+            let zero_cstr = self.emit_zero_cstr();
+            let z0 = self.new_temp();
+            self.ins(Instruction::insert_value(
+                z0.clone(),
+                Type::named("%T.COptionStr"),
+                Value::from("undef"),
+                Type::I64,
+                Value::from(top_tag),
+                0,
+            ));
+            let z1 = self.new_temp();
+            self.ins(Instruction::insert_value(
+                z1.clone(),
+                Type::named("%T.COptionStr"),
+                Value::from(z0),
+                Type::named("%T.CStr"),
+                Value::from(zero_cstr),
+                1,
+            ));
+            z1
+        } else {
+            let inner = self.emit_zero_c_nested_str_option(depth - 1, "0");
+            let name = c_abi_nested_str_option_llvm_name(depth);
+            let prev_name = if depth == 2 {
+                "%T.COptionStr".to_string()
+            } else {
+                c_abi_nested_str_option_llvm_name(depth - 1)
+            };
+            let c0 = self.new_temp();
+            self.ins(Instruction::insert_value(
+                c0.clone(),
+                Type::named(name.clone()),
+                Value::from("undef"),
+                Type::I64,
+                Value::from(top_tag),
+                0,
+            ));
+            let c1 = self.new_temp();
+            self.ins(Instruction::insert_value(
+                c1.clone(),
+                Type::named(name),
+                Value::from(c0),
+                Type::named(prev_name),
+                Value::from(inner),
+                1,
+            ));
+            c1
+        }
+    }
+
+    /// Convert an internal nested affine string option `Option^depth(Str)`
+    /// (depth `2..=31`) to its `8*(depth+2)`-byte C-ABI aggregate. An outer
+    /// `None` zeroes every deeper C aggregate without transferring or cloning
+    /// strings; outer `Some` delegates recursively (down to the D101
+    /// `Option[Str]` conversion), which transfers or clones an active string,
+    /// zeroes inactive payloads, and normalizes every tag.
+    fn emit_cabi_nested_str_option_from_octo(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Option(inner) = ty else {
+            unreachable!("C ABI nested str option conversion requires an option type");
+        };
+        let inner_ty = inner.as_ref();
+        let depth = c_abi_nested_str_option_depth(ty).expect("nested str option depth");
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let c_name = c_abi_nested_str_option_llvm_name(depth);
+        let inner_c_name = if depth == 2 {
+            "%T.COptionStr".to_string()
+        } else {
+            c_abi_nested_str_option_llvm_name(depth - 1)
+        };
+        let tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            tag.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            0,
+        ));
+        let payload = self.new_temp();
+        self.ins(Instruction::extract_value(
+            payload.clone(),
+            Type::from(ll),
+            Value::from(value),
+            1,
+        ));
+        let inner_option = self.new_temp();
+        self.ins(Instruction::extract_value(
+            inner_option.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(payload),
+            0,
+        ));
+        let is_some = self.new_temp();
+        self.ins(Instruction::icmp(
+            is_some.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(tag),
+            Value::from("0"),
+        ));
+        let norm_tag = self.new_temp();
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_some.clone()),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
+        let label_tag = Self::nested_str_option_llvm_tag(depth);
+        let some_label = self.new_label(&format!("cabi_{label_tag}_some"));
+        let none_label = self.new_label(&format!("cabi_{label_tag}_none"));
+        let merge_label = self.new_label(&format!("cabi_{label_tag}_merge"));
+        self.ins(Instruction::cond_br(
+            Value::from(is_some),
+            some_label.clone(),
+            none_label.clone(),
+        ));
+        self.begin_block(&some_label);
+        let inner_c = if depth == 2 {
+            self.emit_cabi_str_option_from_octo(inner_ty, &inner_option)
+        } else {
+            self.emit_cabi_nested_str_option_from_octo(inner_ty, &inner_option)
+        };
+        let some_exit = self.current_block.clone();
+        self.ins(Instruction::br(merge_label.clone()));
+        self.begin_block(&none_label);
+        let zero_c = self.emit_zero_c_nested_str_option(depth - 1, "0");
+        let none_exit = self.current_block.clone();
+        self.ins(Instruction::br(merge_label.clone()));
+        self.begin_block(&merge_label);
+        let payload_c = self.new_temp();
+        self.ins(Instruction::phi(
+            payload_c.clone(),
+            Type::named(inner_c_name.clone()),
+            vec![
+                (Value::from(inner_c), some_exit),
+                (Value::from(zero_c), none_exit),
+            ],
+        ));
+        let c0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c0.clone(),
+            Type::named(c_name.clone()),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag),
+            0,
+        ));
+        let c1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c1.clone(),
+            Type::named(c_name),
+            Value::from(c0),
+            Type::named(inner_c_name),
+            Value::from(payload_c),
+            1,
+        ));
+        c1
+    }
+
+    /// Convert a C-ABI nested affine string option aggregate
+    /// `Option^depth(Str)` (depth `2..=31`) to the internal owned option.
+    /// Non-zero outer tags normalize to internal `None`; outer `Some`
+    /// delegates recursively, while an outer `None` builds a `None` inner
+    /// aggregate (outer tag `1`, deeper zero tags) and converts it without
+    /// taking ownership of any string bytes.
+    fn emit_octo_nested_str_option_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Option(inner) = ty else {
+            unreachable!("C ABI nested str option conversion requires an option type");
+        };
+        let inner_ty = inner.as_ref();
+        let depth = c_abi_nested_str_option_depth(ty).expect("nested str option depth");
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let c_name = c_abi_nested_str_option_llvm_name(depth);
+        let raw_tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw_tag.clone(),
+            Type::named(c_name.clone()),
+            Value::from(value),
+            0,
+        ));
+        let raw_inner = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw_inner.clone(),
+            Type::named(c_name),
+            Value::from(value),
+            1,
+        ));
+        let is_some = self.new_temp();
+        self.ins(Instruction::icmp(
+            is_some.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(raw_tag),
+            Value::from("0"),
+        ));
+        let norm_tag = self.new_temp();
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_some.clone()),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
+        let label_tag = Self::nested_str_option_llvm_tag(depth);
+        let some_label = self.new_label(&format!("octo_{label_tag}_some"));
+        let none_label = self.new_label(&format!("octo_{label_tag}_none"));
+        let merge_label = self.new_label(&format!("octo_{label_tag}_merge"));
+        self.ins(Instruction::cond_br(
+            Value::from(is_some),
+            some_label.clone(),
+            none_label.clone(),
+        ));
+        self.begin_block(&some_label);
+        let inner_some = if depth == 2 {
+            self.emit_octo_str_option_from_cabi(inner_ty, &raw_inner)
+        } else {
+            self.emit_octo_nested_str_option_from_cabi(inner_ty, &raw_inner)
+        };
+        let some_exit = self.current_block.clone();
+        self.ins(Instruction::br(merge_label.clone()));
+        self.begin_block(&none_label);
+        let none_c = self.emit_zero_c_nested_str_option(depth - 1, "1");
+        let inner_none = if depth == 2 {
+            self.emit_octo_str_option_from_cabi(inner_ty, &none_c)
+        } else {
+            self.emit_octo_nested_str_option_from_cabi(inner_ty, &none_c)
+        };
+        let none_exit = self.current_block.clone();
+        self.ins(Instruction::br(merge_label.clone()));
+        self.begin_block(&merge_label);
+        let payload_value = self.new_temp();
+        self.ins(Instruction::phi(
+            payload_value.clone(),
+            Type::from(llvm_ty(inner_ty)),
+            vec![
+                (Value::from(inner_some), some_exit),
+                (Value::from(inner_none), none_exit),
+            ],
+        ));
+        let payload0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            payload0.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from("undef"),
+            Type::from(llvm_ty(inner_ty)),
+            Value::from(payload_value),
+            0,
+        ));
+        let r0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r0.clone(),
+            Type::from(ll.clone()),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag),
+            0,
+        ));
+        let r1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r1.clone(),
+            Type::from(ll),
+            Value::from(r0),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(payload0),
+            1,
+        ));
+        r1
+    }
+
+    /// Convert an internal `Option[Result[Str, Str]]` to the 32-byte C-ABI
+    /// `%T.COptionStrResult { i64, %T.CResultStr }` value (D367). A `None`
+    /// outer option zeroes the inner affine string result without transferring
+    /// or cloning strings; a `Some` outer option delegates to the D104
+    /// `Result[Str, Str]` conversion, which transfers or clones the active
+    /// buffer.
+    fn emit_cabi_str_result_option_from_octo(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Option(inner) = ty else {
+            unreachable!("C ABI string result option conversion requires an option type");
+        };
+        let inner_ty = inner.as_ref();
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            tag.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            0,
+        ));
+        let payload = self.new_temp();
+        self.ins(Instruction::extract_value(
+            payload.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            1,
+        ));
+        let inner_result = self.new_temp();
+        self.ins(Instruction::extract_value(
+            inner_result.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(payload),
+            0,
+        ));
+        let is_some = self.new_temp();
+        self.ins(Instruction::icmp(
+            is_some.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(tag),
+            Value::from("0"),
+        ));
+        let norm_tag = self.new_temp();
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_some.clone()),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
+        let some_label = self.new_label("cabi_optresstr_some");
+        let none_label = self.new_label("cabi_optresstr_none");
+        let merge_label = self.new_label("cabi_optresstr_merge");
+        self.ins(Instruction::cond_br(
+            Value::from(is_some),
+            some_label.clone(),
+            none_label.clone(),
+        ));
+        self.begin_block(&some_label);
+        let inner_c = self.emit_cabi_str_result_from_octo(inner_ty, &inner_result);
+        let some_exit = self.current_block.clone();
+        self.ins(Instruction::br(merge_label.clone()));
+        self.begin_block(&none_label);
+        let zero_cstr = self.emit_zero_cstr();
+        let z0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            z0.clone(),
+            Type::named("%T.CResultStr"),
+            Value::from("undef"),
+            Type::I64,
+            Value::from("0"),
+            0,
+        ));
+        let z1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            z1.clone(),
+            Type::named("%T.CResultStr"),
+            Value::from(z0),
+            Type::named("%T.CStr"),
+            Value::from(zero_cstr),
+            1,
+        ));
+        let none_exit = self.current_block.clone();
+        self.ins(Instruction::br(merge_label.clone()));
+        self.begin_block(&merge_label);
+        let payload_c = self.new_temp();
+        self.ins(Instruction::phi(
+            payload_c.clone(),
+            Type::named("%T.CResultStr"),
+            vec![
+                (Value::from(inner_c), some_exit),
+                (Value::from(z1), none_exit),
+            ],
+        ));
+        let c0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c0.clone(),
+            Type::named("%T.COptionStrResult"),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag),
+            0,
+        ));
+        let c1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c1.clone(),
+            Type::named("%T.COptionStrResult"),
+            Value::from(c0),
+            Type::named("%T.CResultStr"),
+            Value::from(payload_c),
+            1,
+        ));
+        c1
+    }
+
+    /// Build a zero `%T.CStr { ptr null, i64 0 }` value (D367).
+    fn emit_zero_cstr(&mut self) -> String {
+        let s0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            s0.clone(),
+            Type::named("%T.CStr"),
+            Value::from("undef"),
+            Type::Ptr,
+            Value::from("null"),
+            0,
+        ));
+        let s1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            s1.clone(),
+            Type::named("%T.CStr"),
+            Value::from(s0),
+            Type::I64,
+            Value::from("0"),
+            1,
+        ));
+        s1
+    }
+
+    /// Build a zeroed internal `%T.Str { null, 0, false }` value (D373).
+    fn emit_zero_octo_str(&mut self) -> String {
+        let s0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            s0.clone(),
+            Type::named("%T.Str"),
+            Value::from("undef"),
+            Type::Ptr,
+            Value::from("null"),
+            0,
+        ));
+        let s1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            s1.clone(),
+            Type::named("%T.Str"),
+            Value::from(s0),
+            Type::I64,
+            Value::from("0"),
+            1,
+        ));
+        let s2 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            s2.clone(),
+            Type::named("%T.Str"),
+            Value::from(s1),
+            Type::I1,
+            Value::from("false"),
+            2,
+        ));
+        s2
+    }
+
+    /// Convert an internal `%T.Str` value to a canonical `%T.COptionStr`
+    /// with tag 0 (active string) for the plain-`Str` side of an asymmetric
+    /// option-string result (D373), transferring an owned buffer or cloning a
+    /// borrowed literal through `octo_str_clone`.
+    fn emit_cabi_coption_str_from_plain(&mut self, str_value: &str) -> String {
+        let ptr = self.new_temp();
+        self.ins(Instruction::extract_value(
+            ptr.clone(),
+            Type::named("%T.Str"),
+            Value::from(str_value),
+            0,
+        ));
+        let len = self.new_temp();
+        self.ins(Instruction::extract_value(
+            len.clone(),
+            Type::named("%T.Str"),
+            Value::from(str_value),
+            1,
+        ));
+        let owned = self.new_temp();
+        self.ins(Instruction::extract_value(
+            owned.clone(),
+            Type::named("%T.Str"),
+            Value::from(str_value),
+            2,
+        ));
+        let owned_label = self.new_label("cabi_optstrres_plain_owned");
+        let clone_label = self.new_label("cabi_optstrres_plain_clone");
+        let merge_label = self.new_label("cabi_optstrres_plain_merge");
+        self.ins(Instruction::cond_br(
+            Value::from(owned),
+            owned_label.clone(),
+            clone_label.clone(),
+        ));
+        self.begin_block(&owned_label);
+        self.ins(Instruction::br(merge_label.clone()));
+        self.begin_block(&clone_label);
+        let cloned = self.new_temp();
+        self.ins(Instruction::call(
+            Some(cloned.clone()),
+            RetType::plain(Type::Ptr),
+            Value::global("@octo_str_clone"),
+            vec![
+                ir::CallArg::new(Type::Ptr, Value::from(ptr.clone())),
+                ir::CallArg::new(Type::I64, Value::from(len.clone())),
+            ],
+        ));
+        self.ins(Instruction::br(merge_label.clone()));
+        self.begin_block(&merge_label);
+        let out_ptr = self.new_temp();
+        self.ins(Instruction::phi(
+            out_ptr.clone(),
+            Type::Ptr,
+            vec![
+                (Value::from(ptr.clone()), owned_label.clone()),
+                (Value::from(cloned.clone()), clone_label.clone()),
+            ],
+        ));
+        let cstr0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            cstr0.clone(),
+            Type::named("%T.CStr"),
+            Value::from("undef"),
+            Type::Ptr,
+            Value::from(out_ptr),
+            0,
+        ));
+        let cstr1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            cstr1.clone(),
+            Type::named("%T.CStr"),
+            Value::from(cstr0),
+            Type::I64,
+            Value::from(len),
+            1,
+        ));
+        let c0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c0.clone(),
+            Type::named("%T.COptionStr"),
+            Value::from("undef"),
+            Type::I64,
+            Value::from("0"),
+            0,
+        ));
+        let c1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c1.clone(),
+            Type::named("%T.COptionStr"),
+            Value::from(c0),
+            Type::named("%T.CStr"),
+            Value::from(cstr1),
+            1,
+        ));
+        c1
+    }
+
+    /// Convert a C-ABI `%T.COptionStr` payload to an internal owned `%T.Str`
+    /// for the plain-`Str` side of an asymmetric option-string result (D373):
+    /// the option tag is ignored and the payload buffer is taken as owned.
+    fn emit_octo_plain_str_from_coption_cabi(&mut self, value: &str) -> String {
+        let raw_cstr = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw_cstr.clone(),
+            Type::named("%T.COptionStr"),
+            Value::from(value),
+            1,
+        ));
+        let ptr = self.new_temp();
+        self.ins(Instruction::extract_value(
+            ptr.clone(),
+            Type::named("%T.CStr"),
+            Value::from(raw_cstr.clone()),
+            0,
+        ));
+        let len = self.new_temp();
+        self.ins(Instruction::extract_value(
+            len.clone(),
+            Type::named("%T.CStr"),
+            Value::from(raw_cstr),
+            1,
+        ));
+        let s0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            s0.clone(),
+            Type::named("%T.Str"),
+            Value::from("undef"),
+            Type::Ptr,
+            Value::from(ptr),
+            0,
+        ));
+        let s1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            s1.clone(),
+            Type::named("%T.Str"),
+            Value::from(s0),
+            Type::I64,
+            Value::from(len),
+            1,
+        ));
+        let s2 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            s2.clone(),
+            Type::named("%T.Str"),
+            Value::from(s1),
+            Type::I1,
+            Value::from("true"),
+            2,
+        ));
+        s2
+    }
+
+    /// Build a canonical C-ABI `None` affine string option
+    /// `%T.COptionStr { i64 1, %T.CStr { null, 0 } }` (D372).
+    fn emit_zero_coption_str_none(&mut self) -> String {
+        let zero_cstr = self.emit_zero_cstr();
+        let c0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c0.clone(),
+            Type::named("%T.COptionStr"),
+            Value::from("undef"),
+            Type::I64,
+            Value::from("1"),
+            0,
+        ));
+        let c1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c1.clone(),
+            Type::named("%T.COptionStr"),
+            Value::from(c0),
+            Type::named("%T.CStr"),
+            Value::from(zero_cstr),
+            1,
+        ));
+        c1
+    }
+
+    /// Convert a C-ABI `%T.COptionStrResult { i64, %T.CResultStr }` value to
+    /// an internal `Option[Result[Str, Str]]` (D367). Non-zero outer tags
+    /// normalize to `None` and the inner mixed result is zeroed without taking
+    /// ownership; `Some` delegates to the D104 `Result[Str, Str]` conversion.
+    fn emit_octo_str_result_option_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Option(inner) = ty else {
+            unreachable!("C ABI string result option conversion requires an option type");
+        };
+        let inner_ty = inner.as_ref();
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let raw_tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw_tag.clone(),
+            Type::named("%T.COptionStrResult"),
+            Value::from(value),
+            0,
+        ));
+        let raw_inner = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw_inner.clone(),
+            Type::named("%T.COptionStrResult"),
+            Value::from(value),
+            1,
+        ));
+        let is_some = self.new_temp();
+        self.ins(Instruction::icmp(
+            is_some.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(raw_tag),
+            Value::from("0"),
+        ));
+        let norm_tag = self.new_temp();
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_some.clone()),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
+        let some_label = self.new_label("octo_optresstr_some");
+        let none_label = self.new_label("octo_optresstr_none");
+        let merge_label = self.new_label("octo_optresstr_merge");
+        self.ins(Instruction::cond_br(
+            Value::from(is_some),
+            some_label.clone(),
+            none_label.clone(),
+        ));
+        self.begin_block(&some_label);
+        let inner_some = self.emit_octo_str_result_from_cabi(inner_ty, &raw_inner);
+        let some_exit = self.current_block.clone();
+        self.ins(Instruction::br(merge_label.clone()));
+        self.begin_block(&none_label);
+        let zero_cstr = self.emit_zero_cstr();
+        let z0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            z0.clone(),
+            Type::named("%T.CResultStr"),
+            Value::from("undef"),
+            Type::I64,
+            Value::from("0"),
+            0,
+        ));
+        let z1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            z1.clone(),
+            Type::named("%T.CResultStr"),
+            Value::from(z0),
+            Type::named("%T.CStr"),
+            Value::from(zero_cstr),
+            1,
+        ));
+        let inner_none = self.emit_octo_str_result_from_cabi(inner_ty, &z1);
+        let none_exit = self.current_block.clone();
+        self.ins(Instruction::br(merge_label.clone()));
+        self.begin_block(&merge_label);
+        let payload_value = self.new_temp();
+        self.ins(Instruction::phi(
+            payload_value.clone(),
+            Type::from(llvm_ty(inner_ty)),
+            vec![
+                (Value::from(inner_some), some_exit),
+                (Value::from(inner_none), none_exit),
+            ],
+        ));
+        let payload0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            payload0.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from("undef"),
+            Type::from(llvm_ty(inner_ty)),
+            Value::from(payload_value),
+            0,
+        ));
+        let r0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r0.clone(),
+            Type::from(ll.clone()),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag),
+            0,
+        ));
+        let r1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r1.clone(),
+            Type::from(ll),
+            Value::from(r0),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(payload0),
+            1,
+        ));
+        r1
+    }
+
+    /// Convert an internal `Result[Option[Str], Option[Str]]` (or the
+    /// asymmetric D373 `Result[Option[Str], Str]`/`Result[Str, Option[Str]]`)
+    /// to the 32-byte C-ABI `%T.CResultOptionStr { i64, %T.COptionStr }` value.
+    /// Tag 0 is `Ok` and tag 1 is `Err`; an `Option[Str]` side delegates to
+    /// the D101 `Option[Str]` conversion while a plain `Str` side emits tag 0
+    /// with the active string, transferring or cloning the buffer.
+    fn emit_cabi_option_str_result_from_octo(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Result(ok, err) = ty else {
+            unreachable!("C ABI option-str result conversion requires a result type");
+        };
+        let ok_ty = ok.as_ref();
+        let err_ty = err.as_ref();
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            tag.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            0,
+        ));
+        let ok_payload = self.new_temp();
+        self.ins(Instruction::extract_value(
+            ok_payload.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            1,
+        ));
+        let err_payload = self.new_temp();
+        self.ins(Instruction::extract_value(
+            err_payload.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            2,
+        ));
+        let ok_inner = self.new_temp();
+        self.ins(Instruction::extract_value(
+            ok_inner.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(ok_payload),
+            0,
+        ));
+        let err_inner = self.new_temp();
+        self.ins(Instruction::extract_value(
+            err_inner.clone(),
+            Type::from(format!("%T.P_{}_1", key)),
+            Value::from(err_payload),
+            0,
+        ));
+        let is_ok = self.new_temp();
+        self.ins(Instruction::icmp(
+            is_ok.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(tag),
+            Value::from("0"),
+        ));
+        let norm_tag = self.new_temp();
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_ok.clone()),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
+        let ok_label = self.new_label("cabi_optstrres_ok");
+        let err_label = self.new_label("cabi_optstrres_err");
+        let merge_label = self.new_label("cabi_optstrres_merge");
+        self.ins(Instruction::cond_br(
+            Value::from(is_ok),
+            ok_label.clone(),
+            err_label.clone(),
+        ));
+        self.begin_block(&ok_label);
+        let ok_c = if matches!(ok_ty, Ty::Option(_)) {
+            self.emit_cabi_str_option_from_octo(ok_ty, &ok_inner)
+        } else {
+            self.emit_cabi_coption_str_from_plain(&ok_inner)
+        };
+        let ok_exit = self.current_block.clone();
+        self.ins(Instruction::br(merge_label.clone()));
+        self.begin_block(&err_label);
+        let err_c = if matches!(err_ty, Ty::Option(_)) {
+            self.emit_cabi_str_option_from_octo(err_ty, &err_inner)
+        } else {
+            self.emit_cabi_coption_str_from_plain(&err_inner)
+        };
+        let err_exit = self.current_block.clone();
+        self.ins(Instruction::br(merge_label.clone()));
+        self.begin_block(&merge_label);
+        let payload_c = self.new_temp();
+        self.ins(Instruction::phi(
+            payload_c.clone(),
+            Type::named("%T.COptionStr"),
+            vec![(Value::from(ok_c), ok_exit), (Value::from(err_c), err_exit)],
+        ));
+        let c0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c0.clone(),
+            Type::named("%T.CResultOptionStr"),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag),
+            0,
+        ));
+        let c1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c1.clone(),
+            Type::named("%T.CResultOptionStr"),
+            Value::from(c0),
+            Type::named("%T.COptionStr"),
+            Value::from(payload_c),
+            1,
+        ));
+        c1
+    }
+
+    /// Convert a C-ABI `%T.CResultOptionStr { i64, %T.COptionStr }` value to
+    /// an internal `Result[Option[Str], Option[Str]]` (or the asymmetric D373
+    /// `Result[Option[Str], Str]`/`Result[Str, Option[Str]]`). Tag 0 is `Ok`
+    /// and any non-zero tag is `Err`; the active side takes ownership of the
+    /// active string buffer while the inactive payload becomes canonical
+    /// `None` for an `Option[Str]` side or a zeroed string for a plain `Str`
+    /// side.
+    fn emit_octo_option_str_result_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Result(ok, err) = ty else {
+            unreachable!("C ABI option-str result conversion requires a result type");
+        };
+        let ok_ty = ok.as_ref();
+        let err_ty = err.as_ref();
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let raw_tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw_tag.clone(),
+            Type::named("%T.CResultOptionStr"),
+            Value::from(value),
+            0,
+        ));
+        let raw_opt = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw_opt.clone(),
+            Type::named("%T.CResultOptionStr"),
+            Value::from(value),
+            1,
+        ));
+        let is_ok = self.new_temp();
+        self.ins(Instruction::icmp(
+            is_ok.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(raw_tag),
+            Value::from("0"),
+        ));
+        let norm_tag = self.new_temp();
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_ok.clone()),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
+        let zero_none = self.emit_zero_coption_str_none();
+        let ok_label = self.new_label("octo_optstrres_ok");
+        let err_label = self.new_label("octo_optstrres_err");
+        let merge_label = self.new_label("octo_optstrres_merge");
+        self.ins(Instruction::cond_br(
+            Value::from(is_ok),
+            ok_label.clone(),
+            err_label.clone(),
+        ));
+        self.begin_block(&ok_label);
+        let ok_value = if matches!(ok_ty, Ty::Option(_)) {
+            self.emit_octo_str_option_from_cabi(ok_ty, &raw_opt)
+        } else {
+            self.emit_octo_plain_str_from_coption_cabi(&raw_opt)
+        };
+        let err_none = if matches!(err_ty, Ty::Option(_)) {
+            self.emit_octo_str_option_from_cabi(err_ty, &zero_none)
+        } else {
+            self.emit_zero_octo_str()
+        };
+        let ok_p0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            ok_p0.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from("undef"),
+            Type::from(llvm_ty(ok_ty)),
+            Value::from(ok_value),
+            0,
+        ));
+        let ok_p1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            ok_p1.clone(),
+            Type::from(format!("%T.P_{}_1", key)),
+            Value::from("undef"),
+            Type::from(llvm_ty(err_ty)),
+            Value::from(err_none),
+            0,
+        ));
+        let ok_exit = self.current_block.clone();
+        self.ins(Instruction::br(merge_label.clone()));
+        self.begin_block(&err_label);
+        let ok_none = if matches!(ok_ty, Ty::Option(_)) {
+            self.emit_octo_str_option_from_cabi(ok_ty, &zero_none)
+        } else {
+            self.emit_zero_octo_str()
+        };
+        let err_value = if matches!(err_ty, Ty::Option(_)) {
+            self.emit_octo_str_option_from_cabi(err_ty, &raw_opt)
+        } else {
+            self.emit_octo_plain_str_from_coption_cabi(&raw_opt)
+        };
+        let err_p0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            err_p0.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from("undef"),
+            Type::from(llvm_ty(ok_ty)),
+            Value::from(ok_none),
+            0,
+        ));
+        let err_p1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            err_p1.clone(),
+            Type::from(format!("%T.P_{}_1", key)),
+            Value::from("undef"),
+            Type::from(llvm_ty(err_ty)),
+            Value::from(err_value),
+            0,
+        ));
+        let err_exit = self.current_block.clone();
+        self.ins(Instruction::br(merge_label.clone()));
+        self.begin_block(&merge_label);
+        let payload0 = self.new_temp();
+        self.ins(Instruction::phi(
+            payload0.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            vec![
+                (Value::from(ok_p0), ok_exit.clone()),
+                (Value::from(err_p0), err_exit.clone()),
+            ],
+        ));
+        let payload1 = self.new_temp();
+        self.ins(Instruction::phi(
+            payload1.clone(),
+            Type::from(format!("%T.P_{}_1", key)),
+            vec![
+                (Value::from(ok_p1), ok_exit),
+                (Value::from(err_p1), err_exit),
+            ],
+        ));
+        let r0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r0.clone(),
+            Type::from(ll.clone()),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag),
+            0,
+        ));
+        let r1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r1.clone(),
+            Type::from(ll.clone()),
+            Value::from(r0),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(payload0),
+            1,
+        ));
+        let r2 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r2.clone(),
+            Type::from(ll),
+            Value::from(r1),
+            Type::from(format!("%T.P_{}_1", key)),
+            Value::from(payload1),
+            2,
+        ));
+        r2
+    }
+
+    /// Convert an internal `Result[E1, E2]` for scalar enum-shaped payloads
+    /// (D357 user enums; D361 built-in scalar `Option`/`Result`) to the
+    /// 24-byte C-ABI `%T.CResultEnum { i64, i64, i64 }` value. Field 0 is
+    /// the normalized outer tag (`0` Ok, `1` Err), field 1 the active inner
+    /// tag, and field 2 its normalized payload.
+    fn emit_cabi_enum_result_from_octo(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Result(ok, err) = ty else {
+            unreachable!("C ABI enum result conversion requires a result type");
+        };
+        let ok_ty = ok.as_ref();
+        let err_ty = err.as_ref();
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            tag.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            0,
+        ));
+        let ok_payload = self.new_temp();
+        self.ins(Instruction::extract_value(
+            ok_payload.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            1,
+        ));
+        let err_payload = self.new_temp();
+        self.ins(Instruction::extract_value(
+            err_payload.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            2,
+        ));
+        let ok_enum = self.new_temp();
+        self.ins(Instruction::extract_value(
+            ok_enum.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(ok_payload),
+            0,
+        ));
+        let err_enum = self.new_temp();
+        self.ins(Instruction::extract_value(
+            err_enum.clone(),
+            Type::from(format!("%T.P_{}_1", key)),
+            Value::from(err_payload),
+            0,
+        ));
+        let ok_c = self.emit_cabi_enum_shape_from_octo(ok_ty, &ok_enum);
+        let err_c = self.emit_cabi_enum_shape_from_octo(err_ty, &err_enum);
+        let ok_c_ll = cabi_enum_payload_llvm(ok_ty);
+        let err_c_ll = cabi_enum_payload_llvm(err_ty);
+        let ok_tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            ok_tag.clone(),
+            Type::named(ok_c_ll),
+            Value::from(ok_c.clone()),
+            0,
+        ));
+        let ok_word = self.new_temp();
+        self.ins(Instruction::extract_value(
+            ok_word.clone(),
+            Type::named(ok_c_ll),
+            Value::from(ok_c),
+            1,
+        ));
+        let err_tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            err_tag.clone(),
+            Type::named(err_c_ll),
+            Value::from(err_c.clone()),
+            0,
+        ));
+        let err_word = self.new_temp();
+        self.ins(Instruction::extract_value(
+            err_word.clone(),
+            Type::named(err_c_ll),
+            Value::from(err_c),
+            1,
+        ));
+        let is_ok = self.new_temp();
+        self.ins(Instruction::icmp(
+            is_ok.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(tag),
+            Value::from("0"),
+        ));
+        let norm_tag = self.new_temp();
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_ok.clone()),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
+        let selected_tag = self.new_temp();
+        self.ins(Instruction::select(
+            selected_tag.clone(),
+            Value::from(is_ok.clone()),
+            Type::I64,
+            Value::from(ok_tag),
+            Value::from(err_tag),
+        ));
+        let selected_word = self.new_temp();
+        self.ins(Instruction::select(
+            selected_word.clone(),
+            Value::from(is_ok),
+            Type::I64,
+            Value::from(ok_word),
+            Value::from(err_word),
+        ));
+        let c0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c0.clone(),
+            Type::named("%T.CResultEnum"),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag),
+            0,
+        ));
+        let c1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c1.clone(),
+            Type::named("%T.CResultEnum"),
+            Value::from(c0),
+            Type::I64,
+            Value::from(selected_tag),
+            1,
+        ));
+        let c2 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c2.clone(),
+            Type::named("%T.CResultEnum"),
+            Value::from(c1),
+            Type::I64,
+            Value::from(selected_word),
+            2,
+        ));
+        c2
+    }
+
+    /// Convert a C-ABI `%T.CResultEnum` value to an internal `Result[E1, E2]`
+    /// (D357; D361 built-in scalar payloads). Tag `0` is `Ok` and any
+    /// non-zero tag is `Err`; each side normalizes its own inner profile.
+    fn emit_octo_enum_result_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Result(ok, err) = ty else {
+            unreachable!("C ABI enum result conversion requires a result type");
+        };
+        let ok_ty = ok.as_ref();
+        let err_ty = err.as_ref();
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let raw_tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw_tag.clone(),
+            Type::named("%T.CResultEnum"),
+            Value::from(value),
+            0,
+        ));
+        let raw_inner_tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw_inner_tag.clone(),
+            Type::named("%T.CResultEnum"),
+            Value::from(value),
+            1,
+        ));
+        let raw_payload = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw_payload.clone(),
+            Type::named("%T.CResultEnum"),
+            Value::from(value),
+            2,
+        ));
+        let is_ok = self.new_temp();
+        self.ins(Instruction::icmp(
+            is_ok.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(raw_tag),
+            Value::from("0"),
+        ));
+        let norm_tag = self.new_temp();
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_ok),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
+        let ok_c_ll = cabi_enum_payload_llvm(ok_ty);
+        let err_c_ll = cabi_enum_payload_llvm(err_ty);
+        let ok_e0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            ok_e0.clone(),
+            Type::named(ok_c_ll),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(raw_inner_tag.clone()),
+            0,
+        ));
+        let ok_e1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            ok_e1.clone(),
+            Type::named(ok_c_ll),
+            Value::from(ok_e0),
+            Type::I64,
+            Value::from(raw_payload.clone()),
+            1,
+        ));
+        let err_e0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            err_e0.clone(),
+            Type::named(err_c_ll),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(raw_inner_tag),
+            0,
+        ));
+        let err_e1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            err_e1.clone(),
+            Type::named(err_c_ll),
+            Value::from(err_e0),
+            Type::I64,
+            Value::from(raw_payload),
+            1,
+        ));
+        let ok_enum = self.emit_octo_enum_shape_from_cabi(ok_ty, &ok_e1);
+        let err_enum = self.emit_octo_enum_shape_from_cabi(err_ty, &err_e1);
+        let ok_payload0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            ok_payload0.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from("undef"),
+            Type::from(llvm_ty(ok_ty)),
+            Value::from(ok_enum),
+            0,
+        ));
+        let err_payload0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            err_payload0.clone(),
+            Type::from(format!("%T.P_{}_1", key)),
+            Value::from("undef"),
+            Type::from(llvm_ty(err_ty)),
+            Value::from(err_enum),
+            0,
+        ));
+        let r0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r0.clone(),
+            Type::from(ll.clone()),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag),
+            0,
+        ));
+        let r1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r1.clone(),
+            Type::from(ll.clone()),
+            Value::from(r0),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(ok_payload0),
+            1,
+        ));
+        let r2 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r2.clone(),
+            Type::from(ll.clone()),
+            Value::from(r1),
+            Type::from(format!("%T.P_{}_1", key)),
+            Value::from(err_payload0),
+            2,
+        ));
+        r2
+    }
+
+    /// Convert an internal `Result[S1, S2]` for scalar-field user structs to
+    /// the 24-byte C-ABI `%T.CResultStruct { i64, i64, i64 }` value (D355).
+    /// Tag 0 is `Ok` and tag 1 is `Err`; the active side's normalized two
+    /// words fill fields 1/2.
+    fn emit_cabi_struct_result_from_octo(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Result(ok, err) = ty else {
+            unreachable!("C ABI struct result conversion requires a result type");
+        };
+        let ok_ty = ok.as_ref();
+        let err_ty = err.as_ref();
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            tag.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            0,
+        ));
+        let ok_payload = self.new_temp();
+        self.ins(Instruction::extract_value(
+            ok_payload.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            1,
+        ));
+        let err_payload = self.new_temp();
+        self.ins(Instruction::extract_value(
+            err_payload.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            2,
+        ));
+        let ok_struct = self.new_temp();
+        self.ins(Instruction::extract_value(
+            ok_struct.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(ok_payload),
+            0,
+        ));
+        let err_struct = self.new_temp();
+        self.ins(Instruction::extract_value(
+            err_struct.clone(),
+            Type::from(format!("%T.P_{}_1", key)),
+            Value::from(err_payload),
+            0,
+        ));
+        let (ok0, ok1) = self.emit_struct_c_words(ok_ty, &ok_struct);
+        let (err0, err1) = self.emit_struct_c_words(err_ty, &err_struct);
+        let is_ok = self.new_temp();
+        self.ins(Instruction::icmp(
+            is_ok.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(tag),
+            Value::from("0"),
+        ));
+        let norm_tag = self.new_temp();
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_ok.clone()),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
+        let selected0 = self.new_temp();
+        self.ins(Instruction::select(
+            selected0.clone(),
+            Value::from(is_ok.clone()),
+            Type::I64,
+            Value::from(ok0),
+            Value::from(err0),
+        ));
+        let selected1 = self.new_temp();
+        self.ins(Instruction::select(
+            selected1.clone(),
+            Value::from(is_ok),
+            Type::I64,
+            Value::from(ok1),
+            Value::from(err1),
+        ));
+        let c0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c0.clone(),
+            Type::named("%T.CResultStruct"),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag),
+            0,
+        ));
+        let c1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c1.clone(),
+            Type::named("%T.CResultStruct"),
+            Value::from(c0),
+            Type::I64,
+            Value::from(selected0),
+            1,
+        ));
+        let c2 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c2.clone(),
+            Type::named("%T.CResultStruct"),
+            Value::from(c1),
+            Type::I64,
+            Value::from(selected1),
+            2,
+        ));
+        c2
+    }
+
+    /// Convert a C-ABI `%T.CResultStruct` value to an internal
+    /// `Result[S1, S2]` (D355). Tag 0 is `Ok` and any non-zero tag is `Err`.
+    fn emit_octo_struct_result_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Result(ok, err) = ty else {
+            unreachable!("C ABI struct result conversion requires a result type");
+        };
+        let ok_ty = ok.as_ref();
+        let err_ty = err.as_ref();
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let raw_tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw_tag.clone(),
+            Type::named("%T.CResultStruct"),
+            Value::from(value),
+            0,
+        ));
+        let raw0 = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw0.clone(),
+            Type::named("%T.CResultStruct"),
+            Value::from(value),
+            1,
+        ));
+        let raw1 = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw1.clone(),
+            Type::named("%T.CResultStruct"),
+            Value::from(value),
+            2,
+        ));
+        let is_ok = self.new_temp();
+        self.ins(Instruction::icmp(
+            is_ok.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(raw_tag),
+            Value::from("0"),
+        ));
+        let norm_tag = self.new_temp();
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_ok),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
+        let ok_struct = self.emit_struct_from_c_words(ok_ty, &raw0, &raw1);
+        let err_struct = self.emit_struct_from_c_words(err_ty, &raw0, &raw1);
+        let ok_payload0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            ok_payload0.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from("undef"),
+            Type::from(llvm_ty(ok_ty)),
+            Value::from(ok_struct),
+            0,
+        ));
+        let err_payload0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            err_payload0.clone(),
+            Type::from(format!("%T.P_{}_1", key)),
+            Value::from("undef"),
+            Type::from(llvm_ty(err_ty)),
+            Value::from(err_struct),
+            0,
+        ));
+        let r0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r0.clone(),
+            Type::from(ll.clone()),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag),
+            0,
+        ));
+        let r1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r1.clone(),
+            Type::from(ll.clone()),
+            Value::from(r0),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(ok_payload0),
+            1,
+        ));
+        let r2 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r2.clone(),
+            Type::from(ll.clone()),
+            Value::from(r1),
+            Type::from(format!("%T.P_{}_1", key)),
+            Value::from(err_payload0),
+            2,
+        ));
+        r2
+    }
+
     /// Convert an internal scalar octo `Option[T]` to the C-ABI
     /// `%T.COption { i64, i64 }` value (D100). Tag 0 is `Some` and tag 1 is
     /// `None`; the payload slot is zero for `None` and the payload (`i64` or
@@ -3124,6 +7876,27 @@ impl Codegen<'_> {
             unreachable!("C ABI option conversion requires an option type");
         };
         let inner_ty = inner.as_ref();
+        if is_c_abi_tuple_option_type(ty) {
+            return self.emit_cabi_tuple_option_from_octo(ty, value);
+        }
+        if is_c_abi_struct_option_type(ty) {
+            return self.emit_cabi_struct_option_from_octo(ty, value);
+        }
+        if is_c_abi_mixed_result_option_type(ty) {
+            return self.emit_cabi_mixed_result_option_from_octo(ty, value);
+        }
+        if is_c_abi_str_result_option_type(ty) {
+            return self.emit_cabi_str_result_option_from_octo(ty, value);
+        }
+        if is_c_abi_nested_str_option_type(ty) {
+            return self.emit_cabi_nested_str_option_from_octo(ty, value);
+        }
+        if is_c_abi_enum_option_type(ty) {
+            return self.emit_cabi_enum_option_from_octo(ty, value);
+        }
+        if is_c_abi_nested_scalar_option_type(ty) {
+            return self.emit_cabi_nested_scalar_option_from_octo(ty, value);
+        }
         if *inner_ty == Ty::Str {
             return self.emit_cabi_str_option_from_octo(ty, value);
         }
@@ -3220,6 +7993,27 @@ impl Codegen<'_> {
             unreachable!("C ABI option conversion requires an option type");
         };
         let inner_ty = inner.as_ref();
+        if is_c_abi_tuple_option_type(ty) {
+            return self.emit_octo_tuple_option_from_cabi(ty, value);
+        }
+        if is_c_abi_struct_option_type(ty) {
+            return self.emit_octo_struct_option_from_cabi(ty, value);
+        }
+        if is_c_abi_mixed_result_option_type(ty) {
+            return self.emit_octo_mixed_result_option_from_cabi(ty, value);
+        }
+        if is_c_abi_str_result_option_type(ty) {
+            return self.emit_octo_str_result_option_from_cabi(ty, value);
+        }
+        if is_c_abi_nested_str_option_type(ty) {
+            return self.emit_octo_nested_str_option_from_cabi(ty, value);
+        }
+        if is_c_abi_enum_option_type(ty) {
+            return self.emit_octo_enum_option_from_cabi(ty, value);
+        }
+        if is_c_abi_nested_scalar_option_type(ty) {
+            return self.emit_octo_nested_scalar_option_from_cabi(ty, value);
+        }
         if *inner_ty == Ty::Str {
             return self.emit_octo_str_option_from_cabi(ty, value);
         }
@@ -3317,8 +8111,23 @@ impl Codegen<'_> {
     /// `Err`; the payload slot holds the active variant's `Int` or normalized
     /// `Bool` payload (`0`/`1`).
     fn emit_cabi_result_from_octo(&mut self, ty: &Ty, value: &str) -> String {
+        if is_c_abi_tuple_result_type(ty) {
+            return self.emit_cabi_tuple_result_from_octo(ty, value);
+        }
+        if is_c_abi_struct_result_type(ty) {
+            return self.emit_cabi_struct_result_from_octo(ty, value);
+        }
+        if is_c_abi_enum_result_type(ty) {
+            return self.emit_cabi_enum_result_from_octo(ty, value);
+        }
+        if is_c_abi_mixed_str_result_type(ty) {
+            return self.emit_cabi_mixed_str_result_from_octo(ty, value);
+        }
         if is_c_abi_str_result_type(ty) {
             return self.emit_cabi_str_result_from_octo(ty, value);
+        }
+        if is_c_abi_option_str_result_type(ty) {
+            return self.emit_cabi_option_str_result_from_octo(ty, value);
         }
         let Ty::Result(ok, err) = ty else {
             unreachable!("C ABI result conversion requires a result type");
@@ -3433,8 +8242,23 @@ impl Codegen<'_> {
     /// octo `Result[ok, err]` (D103). Tag `0` is `Ok` and any non-zero tag is
     /// `Err`; `Bool` payloads normalize to `i1`.
     fn emit_octo_result_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
+        if is_c_abi_tuple_result_type(ty) {
+            return self.emit_octo_tuple_result_from_cabi(ty, value);
+        }
+        if is_c_abi_struct_result_type(ty) {
+            return self.emit_octo_struct_result_from_cabi(ty, value);
+        }
+        if is_c_abi_enum_result_type(ty) {
+            return self.emit_octo_enum_result_from_cabi(ty, value);
+        }
+        if is_c_abi_mixed_str_result_type(ty) {
+            return self.emit_octo_mixed_str_result_from_cabi(ty, value);
+        }
         if is_c_abi_str_result_type(ty) {
             return self.emit_octo_str_result_from_cabi(ty, value);
+        }
+        if is_c_abi_option_str_result_type(ty) {
+            return self.emit_octo_option_str_result_from_cabi(ty, value);
         }
         let Ty::Result(ok, err) = ty else {
             unreachable!("C ABI result conversion requires a result type");
@@ -3542,6 +8366,506 @@ impl Codegen<'_> {
             Value::from(r1.clone()),
             Type::from(format!("%T.P_{}_1", key)),
             Value::from(err_payload0.clone()),
+            2,
+        ));
+        r2
+    }
+
+    /// Convert one internal mixed scalar/`Str` result payload to the two
+    /// `%T.CResultMixed` payload words (D359). A scalar side normalizes its
+    /// `Bool` payload and zeroes the length word; a `Str` side transfers an
+    /// owned buffer or clones a borrowed literal and returns the pointer and
+    /// length words with the corresponding predecessor label.
+    fn emit_mixed_result_c_fields(
+        &mut self,
+        side: &Ty,
+        payload_ll: &str,
+        payload_value: &str,
+        merge_label: &str,
+    ) -> Vec<(String, String, String)> {
+        match side {
+            Ty::Int | Ty::Bool => {
+                let field = self.new_temp();
+                self.ins(Instruction::extract_value(
+                    field.clone(),
+                    Type::from(payload_ll.to_string()),
+                    Value::from(payload_value),
+                    0,
+                ));
+                let word0 = if *side == Ty::Bool {
+                    let extended = self.new_temp();
+                    self.ins(Instruction::zext(
+                        extended.clone(),
+                        Type::I1,
+                        Value::from(field),
+                        Type::I64,
+                    ));
+                    extended
+                } else {
+                    field
+                };
+                self.ins(Instruction::br(merge_label.to_string()));
+                vec![(word0, "0".to_string(), self.current_block.clone())]
+            }
+            Ty::Str => {
+                let str_value = self.new_temp();
+                self.ins(Instruction::extract_value(
+                    str_value.clone(),
+                    Type::from(payload_ll.to_string()),
+                    Value::from(payload_value),
+                    0,
+                ));
+                let ptr = self.new_temp();
+                self.ins(Instruction::extract_value(
+                    ptr.clone(),
+                    Type::named("%T.Str"),
+                    Value::from(str_value.clone()),
+                    0,
+                ));
+                let len = self.new_temp();
+                self.ins(Instruction::extract_value(
+                    len.clone(),
+                    Type::named("%T.Str"),
+                    Value::from(str_value.clone()),
+                    1,
+                ));
+                let owned = self.new_temp();
+                self.ins(Instruction::extract_value(
+                    owned.clone(),
+                    Type::named("%T.Str"),
+                    Value::from(str_value),
+                    2,
+                ));
+                let owned_label = self.new_label("cabi_resmixed_owned");
+                let clone_label = self.new_label("cabi_resmixed_clone");
+                self.ins(Instruction::cond_br(
+                    Value::from(owned),
+                    owned_label.clone(),
+                    clone_label.clone(),
+                ));
+                self.begin_block(&owned_label);
+                let ptr_int = self.new_temp();
+                self.ins(Instruction::ptrtoint(
+                    ptr_int.clone(),
+                    Value::from(ptr.clone()),
+                    Type::I64,
+                ));
+                let owned_pred = self.current_block.clone();
+                self.ins(Instruction::br(merge_label.to_string()));
+                self.begin_block(&clone_label);
+                let cloned = self.new_temp();
+                self.ins(Instruction::call(
+                    Some(cloned.clone()),
+                    RetType::plain(Type::Ptr),
+                    Value::global("@octo_str_clone"),
+                    vec![
+                        ir::CallArg::new(Type::Ptr, Value::from(ptr)),
+                        ir::CallArg::new(Type::I64, Value::from(len.clone())),
+                    ],
+                ));
+                let cloned_int = self.new_temp();
+                self.ins(Instruction::ptrtoint(
+                    cloned_int.clone(),
+                    Value::from(cloned),
+                    Type::I64,
+                ));
+                let clone_pred = self.current_block.clone();
+                self.ins(Instruction::br(merge_label.to_string()));
+                vec![
+                    (ptr_int, len.clone(), owned_pred),
+                    (cloned_int, len, clone_pred),
+                ]
+            }
+            _ => unreachable!("resolver restricts mixed C ABI result payloads"),
+        }
+    }
+
+    /// Convert an internal mixed scalar/`Str` `Result[T, E]` to the 24-byte
+    /// C-ABI `%T.CResultMixed { i64, i64, i64 }` value (D359). Field 0 is the
+    /// normalized tag (`0` Ok, `1` Err); only the active payload side is
+    /// converted, so an inactive `Str` field is never transferred or cloned.
+    fn emit_cabi_mixed_str_result_from_octo(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Result(ok, err) = ty else {
+            unreachable!("C ABI mixed result conversion requires a result type");
+        };
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            tag.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            0,
+        ));
+        let ok_payload = self.new_temp();
+        self.ins(Instruction::extract_value(
+            ok_payload.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            1,
+        ));
+        let err_payload = self.new_temp();
+        self.ins(Instruction::extract_value(
+            err_payload.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            2,
+        ));
+        let is_ok = self.new_temp();
+        self.ins(Instruction::icmp(
+            is_ok.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(tag),
+            Value::from("0"),
+        ));
+        let norm_tag = self.new_temp();
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_ok.clone()),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
+        let ok_label = self.new_label("cabi_resmixed_ok");
+        let err_label = self.new_label("cabi_resmixed_err");
+        let merge_label = self.new_label("cabi_resmixed_merge");
+        self.ins(Instruction::cond_br(
+            Value::from(is_ok),
+            ok_label.clone(),
+            err_label.clone(),
+        ));
+        self.begin_block(&ok_label);
+        let mut incoming = self.emit_mixed_result_c_fields(
+            ok,
+            &format!("%T.P_{key}_0"),
+            &ok_payload,
+            &merge_label,
+        );
+        self.begin_block(&err_label);
+        incoming.extend(self.emit_mixed_result_c_fields(
+            err,
+            &format!("%T.P_{key}_1"),
+            &err_payload,
+            &merge_label,
+        ));
+        self.begin_block(&merge_label);
+        let word0 = self.new_temp();
+        self.ins(Instruction::phi(
+            word0.clone(),
+            Type::I64,
+            incoming
+                .iter()
+                .map(|(first, _, from)| (Value::from(first.clone()), from.clone()))
+                .collect(),
+        ));
+        let word1 = self.new_temp();
+        self.ins(Instruction::phi(
+            word1.clone(),
+            Type::I64,
+            incoming
+                .iter()
+                .map(|(_, second, from)| (Value::from(second.clone()), from.clone()))
+                .collect(),
+        ));
+        let c0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c0.clone(),
+            Type::named("%T.CResultMixed"),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag),
+            0,
+        ));
+        let c1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c1.clone(),
+            Type::named("%T.CResultMixed"),
+            Value::from(c0),
+            Type::I64,
+            Value::from(word0),
+            1,
+        ));
+        let c2 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c2.clone(),
+            Type::named("%T.CResultMixed"),
+            Value::from(c1),
+            Type::I64,
+            Value::from(word1),
+            2,
+        ));
+        c2
+    }
+
+    /// Build one internal payload struct for a mixed result side from the two
+    /// `%T.CResultMixed` payload words (D359). A scalar side normalizes
+    /// `Bool` non-zero values and a `Str` side takes ownership of the buffer.
+    fn emit_mixed_result_payload_from_c(
+        &mut self,
+        side: &Ty,
+        payload_ll: &str,
+        word0: &str,
+        word1: &str,
+    ) -> String {
+        match side {
+            Ty::Int => {
+                let payload = self.new_temp();
+                self.ins(Instruction::insert_value(
+                    payload.clone(),
+                    Type::from(payload_ll.to_string()),
+                    Value::from("undef"),
+                    Type::I64,
+                    Value::from(word0),
+                    0,
+                ));
+                payload
+            }
+            Ty::Bool => {
+                let flag = self.new_temp();
+                self.ins(Instruction::icmp(
+                    flag.clone(),
+                    CmpPred::Ne,
+                    Type::I64,
+                    Value::from(word0),
+                    Value::from("0"),
+                ));
+                let payload = self.new_temp();
+                self.ins(Instruction::insert_value(
+                    payload.clone(),
+                    Type::from(payload_ll.to_string()),
+                    Value::from("undef"),
+                    Type::I1,
+                    Value::from(flag),
+                    0,
+                ));
+                payload
+            }
+            Ty::Str => {
+                let ptr = self.new_temp();
+                self.ins(Instruction::inttoptr(
+                    ptr.clone(),
+                    Value::from(word0),
+                    Type::Ptr,
+                ));
+                let s0 = self.new_temp();
+                self.ins(Instruction::insert_value(
+                    s0.clone(),
+                    Type::named("%T.Str"),
+                    Value::from("undef"),
+                    Type::Ptr,
+                    Value::from(ptr),
+                    0,
+                ));
+                let s1 = self.new_temp();
+                self.ins(Instruction::insert_value(
+                    s1.clone(),
+                    Type::named("%T.Str"),
+                    Value::from(s0),
+                    Type::I64,
+                    Value::from(word1),
+                    1,
+                ));
+                let s2 = self.new_temp();
+                self.ins(Instruction::insert_value(
+                    s2.clone(),
+                    Type::named("%T.Str"),
+                    Value::from(s1),
+                    Type::I1,
+                    Value::from("true"),
+                    2,
+                ));
+                let payload = self.new_temp();
+                self.ins(Instruction::insert_value(
+                    payload.clone(),
+                    Type::from(payload_ll.to_string()),
+                    Value::from("undef"),
+                    Type::named("%T.Str"),
+                    Value::from(s2),
+                    0,
+                ));
+                payload
+            }
+            _ => unreachable!("resolver restricts mixed C ABI result payloads"),
+        }
+    }
+
+    /// Build a deterministic zero payload struct for the inactive mixed
+    /// result side (D359): `0`/`false` for scalar sides and an empty
+    /// non-owned string for a `Str` side.
+    fn emit_mixed_result_zero_payload(&mut self, side: &Ty, payload_ll: &str) -> String {
+        match side {
+            Ty::Int | Ty::Bool => {
+                let (ty, value) = if *side == Ty::Bool {
+                    (Type::I1, "false")
+                } else {
+                    (Type::I64, "0")
+                };
+                let payload = self.new_temp();
+                self.ins(Instruction::insert_value(
+                    payload.clone(),
+                    Type::from(payload_ll.to_string()),
+                    Value::from("undef"),
+                    ty,
+                    Value::from(value),
+                    0,
+                ));
+                payload
+            }
+            Ty::Str => {
+                let s0 = self.new_temp();
+                self.ins(Instruction::insert_value(
+                    s0.clone(),
+                    Type::named("%T.Str"),
+                    Value::from("undef"),
+                    Type::Ptr,
+                    Value::from("null"),
+                    0,
+                ));
+                let s1 = self.new_temp();
+                self.ins(Instruction::insert_value(
+                    s1.clone(),
+                    Type::named("%T.Str"),
+                    Value::from(s0),
+                    Type::I64,
+                    Value::from("0"),
+                    1,
+                ));
+                let s2 = self.new_temp();
+                self.ins(Instruction::insert_value(
+                    s2.clone(),
+                    Type::named("%T.Str"),
+                    Value::from(s1),
+                    Type::I1,
+                    Value::from("false"),
+                    2,
+                ));
+                let payload = self.new_temp();
+                self.ins(Instruction::insert_value(
+                    payload.clone(),
+                    Type::from(payload_ll.to_string()),
+                    Value::from("undef"),
+                    Type::named("%T.Str"),
+                    Value::from(s2),
+                    0,
+                ));
+                payload
+            }
+            _ => unreachable!("resolver restricts mixed C ABI result payloads"),
+        }
+    }
+
+    /// Convert a C-ABI `%T.CResultMixed { i64, i64, i64 }` value to an
+    /// internal mixed scalar/`Str` `Result[T, E]` (D359). Tag `0` is `Ok` and
+    /// any non-zero tag is `Err`; only the active side consumes the payload
+    /// words and the inactive side is a deterministic zero payload.
+    fn emit_octo_mixed_str_result_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Result(ok, err) = ty else {
+            unreachable!("C ABI mixed result conversion requires a result type");
+        };
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let raw_tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw_tag.clone(),
+            Type::named("%T.CResultMixed"),
+            Value::from(value),
+            0,
+        ));
+        let raw_word0 = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw_word0.clone(),
+            Type::named("%T.CResultMixed"),
+            Value::from(value),
+            1,
+        ));
+        let raw_word1 = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw_word1.clone(),
+            Type::named("%T.CResultMixed"),
+            Value::from(value),
+            2,
+        ));
+        let is_ok = self.new_temp();
+        self.ins(Instruction::icmp(
+            is_ok.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(raw_tag),
+            Value::from("0"),
+        ));
+        let norm_tag = self.new_temp();
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_ok.clone()),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
+        let ok_label = self.new_label("octo_resmixed_ok");
+        let err_label = self.new_label("octo_resmixed_err");
+        let merge_label = self.new_label("octo_resmixed_merge");
+        let ok_payload_ll = format!("%T.P_{key}_0");
+        let err_payload_ll = format!("%T.P_{key}_1");
+        self.ins(Instruction::cond_br(
+            Value::from(is_ok),
+            ok_label.clone(),
+            err_label.clone(),
+        ));
+        self.begin_block(&ok_label);
+        let ok_real =
+            self.emit_mixed_result_payload_from_c(ok, &ok_payload_ll, &raw_word0, &raw_word1);
+        let err_zero = self.emit_mixed_result_zero_payload(err, &err_payload_ll);
+        self.ins(Instruction::br(merge_label.clone()));
+        self.begin_block(&err_label);
+        let ok_zero = self.emit_mixed_result_zero_payload(ok, &ok_payload_ll);
+        let err_real =
+            self.emit_mixed_result_payload_from_c(err, &err_payload_ll, &raw_word0, &raw_word1);
+        self.ins(Instruction::br(merge_label.clone()));
+        self.begin_block(&merge_label);
+        let ok_payload = self.new_temp();
+        self.ins(Instruction::phi(
+            ok_payload.clone(),
+            Type::from(ok_payload_ll.clone()),
+            vec![
+                (Value::from(ok_real), ok_label.clone()),
+                (Value::from(ok_zero), err_label.clone()),
+            ],
+        ));
+        let err_payload = self.new_temp();
+        self.ins(Instruction::phi(
+            err_payload.clone(),
+            Type::from(err_payload_ll.clone()),
+            vec![
+                (Value::from(err_zero), ok_label),
+                (Value::from(err_real), err_label),
+            ],
+        ));
+        let r0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r0.clone(),
+            Type::from(ll.clone()),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag),
+            0,
+        ));
+        let r1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r1.clone(),
+            Type::from(ll.clone()),
+            Value::from(r0),
+            Type::from(ok_payload_ll),
+            Value::from(ok_payload),
+            1,
+        ));
+        let r2 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r2.clone(),
+            Type::from(ll.clone()),
+            Value::from(r1),
+            Type::from(err_payload_ll),
+            Value::from(err_payload),
             2,
         ));
         r2
@@ -3944,11 +9268,11 @@ impl Codegen<'_> {
     }
 
     fn emit_export_wrapper_c(&mut self, function: &mir::Function) {
-        let native_large_ret =
-            self.target == Target::Native && cabi_large_value_llvm(&function.ret_ty).is_some();
+        let native_large_ret = self.target == Target::Native
+            && cabi_large_value_llvm(&function.ret_ty, self.defs).is_some();
         let mut params: Vec<Param> = Vec::new();
         if native_large_ret {
-            let ret_cabi = Type::from(cabi_large_value_llvm(&function.ret_ty).unwrap());
+            let ret_cabi = Type::from(cabi_large_value_llvm(&function.ret_ty, self.defs).unwrap());
             params.push(Param::sret(ret_cabi).with_name("%sret"));
         }
         for (index, &local_id) in function.params.iter().enumerate() {
@@ -3974,6 +9298,21 @@ impl Codegen<'_> {
                 Ty::Result(_, _) => {
                     Param::named(Type::from(cabi_result_llvm(ty)), format!("%arg{index}"))
                 }
+                Ty::Enum(_)
+                    if self.target == Target::Native
+                        && is_c_abi_affine_user_enum_type(ty, self.defs) =>
+                {
+                    Param::byval(Type::named("%T.CEnumAffine")).with_name(format!("%arg{index}"))
+                }
+                Ty::Enum(_) if is_c_abi_affine_user_enum_type(ty, self.defs) => {
+                    Param::named(Type::named("%T.CEnumAffine"), format!("%arg{index}"))
+                }
+                Ty::Enum(_) => Param::named(Type::named("%T.CEnum"), format!("%arg{index}")),
+                Ty::Tuple(_) => Param::named(Type::named("%T.CTuple2"), format!("%arg{index}")),
+                Ty::Struct(_) => Param::named(
+                    Type::named(cabi_scalar_struct_llvm(ty)),
+                    format!("%arg{index}"),
+                ),
                 _ => unreachable!("resolver restricts export parameter types"),
             };
             params.push(param);
@@ -3989,6 +9328,14 @@ impl Codegen<'_> {
                 Ty::List(_) => RetType::plain(Type::named("%T.CList")),
                 Ty::Option(_) => RetType::plain(Type::from(cabi_option_llvm(&function.ret_ty))),
                 Ty::Result(_, _) => RetType::plain(Type::from(cabi_result_llvm(&function.ret_ty))),
+                Ty::Enum(_) if is_c_abi_affine_user_enum_type(&function.ret_ty, self.defs) => {
+                    RetType::plain(Type::named("%T.CEnumAffine"))
+                }
+                Ty::Enum(_) => RetType::plain(Type::named("%T.CEnum")),
+                Ty::Tuple(_) => RetType::plain(Type::named("%T.CTuple2")),
+                Ty::Struct(_) => {
+                    RetType::plain(Type::named(cabi_scalar_struct_llvm(&function.ret_ty)))
+                }
                 _ => unreachable!("resolver restricts export return types"),
             }
         };
@@ -4095,6 +9442,38 @@ impl Codegen<'_> {
                     };
                     let value = self.emit_octo_result_from_cabi(ty, &raw);
                     call_args.push(ir::CallArg::new(Type::from(result_ll), value));
+                }
+                Ty::Enum(_) if is_c_abi_affine_user_enum_type(ty, self.defs) => {
+                    let enum_ll = llvm_ty(ty);
+                    let raw = if self.target == Target::Native {
+                        let loaded = self.new_temp();
+                        self.ins(Instruction::load(
+                            loaded.clone(),
+                            Type::named("%T.CEnumAffine"),
+                            Value::from(format!("%arg{}", index)),
+                        ));
+                        loaded
+                    } else {
+                        format!("%arg{index}")
+                    };
+                    let value = self.emit_octo_affine_user_enum_from_cabi(ty, &raw);
+                    call_args.push(ir::CallArg::new(Type::from(enum_ll), value));
+                }
+                Ty::Enum(_) => {
+                    let enum_ll = llvm_ty(ty);
+                    let value =
+                        self.emit_octo_scalar_user_enum_from_cabi(ty, &format!("%arg{index}"));
+                    call_args.push(ir::CallArg::new(Type::from(enum_ll), value));
+                }
+                Ty::Tuple(_) => {
+                    let tuple_ll = llvm_ty(ty);
+                    let value = self.emit_octo_scalar_tuple_from_cabi(ty, &format!("%arg{index}"));
+                    call_args.push(ir::CallArg::new(Type::from(tuple_ll), value));
+                }
+                Ty::Struct(_) => {
+                    let struct_ll = llvm_ty(ty);
+                    let value = self.emit_octo_scalar_struct_from_cabi(ty, &format!("%arg{index}"));
+                    call_args.push(ir::CallArg::new(Type::from(struct_ll), value));
                 }
                 _ => unreachable!("resolver restricts export parameter types"),
             }
@@ -4291,6 +9670,71 @@ impl Codegen<'_> {
                         Some(Value::from(converted.clone())),
                     ));
                 }
+            }
+            Ty::Enum(_) => {
+                let enum_ll = llvm_ty(&function.ret_ty);
+                let result = self.new_temp();
+                self.ins(Instruction::call(
+                    Some(result.clone()),
+                    RetType::plain(Type::from(enum_ll)),
+                    Value::global(format!("@{}", function.symbol)),
+                    call_args,
+                ));
+                if is_c_abi_affine_user_enum_type(&function.ret_ty, self.defs) {
+                    let converted =
+                        self.emit_cabi_affine_user_enum_from_octo(&function.ret_ty, &result);
+                    if native_large_ret {
+                        self.ins(Instruction::store(
+                            Type::named("%T.CEnumAffine"),
+                            Value::from(converted.clone()),
+                            Value::from("%sret"),
+                        ));
+                        self.ins(Instruction::ret(Type::Void, None));
+                    } else {
+                        self.ins(Instruction::ret(
+                            Type::named("%T.CEnumAffine"),
+                            Some(Value::from(converted.clone())),
+                        ));
+                    }
+                } else {
+                    let converted =
+                        self.emit_cabi_scalar_user_enum_from_octo(&function.ret_ty, &result);
+                    self.ins(Instruction::ret(
+                        Type::named("%T.CEnum"),
+                        Some(Value::from(converted.clone())),
+                    ));
+                }
+            }
+            Ty::Tuple(_) => {
+                let tuple_ll = llvm_ty(&function.ret_ty);
+                let result = self.new_temp();
+                self.ins(Instruction::call(
+                    Some(result.clone()),
+                    RetType::plain(Type::from(tuple_ll)),
+                    Value::global(format!("@{}", function.symbol)),
+                    call_args,
+                ));
+                let converted = self.emit_cabi_scalar_tuple_from_octo(&function.ret_ty, &result);
+                self.ins(Instruction::ret(
+                    Type::named("%T.CTuple2"),
+                    Some(Value::from(converted.clone())),
+                ));
+            }
+            Ty::Struct(_) => {
+                let struct_ll = llvm_ty(&function.ret_ty);
+                let result = self.new_temp();
+                self.ins(Instruction::call(
+                    Some(result.clone()),
+                    RetType::plain(Type::from(struct_ll)),
+                    Value::global(format!("@{}", function.symbol)),
+                    call_args,
+                ));
+                let converted = self.emit_cabi_scalar_struct_from_octo(&function.ret_ty, &result);
+                let cabi = cabi_scalar_struct_llvm(&function.ret_ty);
+                self.ins(Instruction::ret(
+                    Type::named(cabi),
+                    Some(Value::from(converted.clone())),
+                ));
             }
             _ => unreachable!("resolver restricts export return types"),
         }
@@ -4931,7 +10375,7 @@ impl Codegen<'_> {
                 let next = self.new_temp();
                 self.ins(Instruction::extract_value(
                     next.clone(),
-                    Type::from(ll),
+                    Type::from(ll.clone()),
                     Value::from(current_val),
                     index as u32,
                 ));
@@ -4943,7 +10387,7 @@ impl Codegen<'_> {
                     let local = function.locals[local_id as usize].clone();
                     let ll = llvm_ty(&local.ty);
                     self.ins(Instruction::store(
-                        Type::from(ll),
+                        Type::from(ll.clone()),
                         Value::from(current_val),
                         Value::from(format!("%l{local_id}")),
                     ));
@@ -4965,6 +10409,7 @@ impl Codegen<'_> {
         let value = self
             .emit_rvalue(rv, function)
             .expect("assignment RHS produces a value");
+        let borrow_view = matches!(rv, RValue::Field { .. } | RValue::Index { .. });
         let ll = llvm_ty(&local.ty);
         if local.kind.is_ref() {
             let ptr = self.new_temp();
@@ -4994,7 +10439,9 @@ impl Codegen<'_> {
                 Value::from(format!("%l{}", local_id)),
             ));
         } else {
-            self.emit_drop_slot(local_id, function);
+            if !borrow_view {
+                self.emit_drop_slot(local_id, function);
+            }
             self.ins(Instruction::store(
                 Type::from(ll.clone()),
                 Value::from(value.value.clone()),
@@ -5002,7 +10449,7 @@ impl Codegen<'_> {
             ));
             self.ins(Instruction::store(
                 Type::I1,
-                Value::from("true"),
+                Value::from(if borrow_view { "false" } else { "true" }),
                 Value::from(format!("%d{}", local_id)),
             ));
         }
@@ -6879,7 +12326,7 @@ impl Codegen<'_> {
                 let ptr = self.emit_place_ptr(place, function);
                 let ll = llvm_ty(&value.ty);
                 self.ins(Instruction::store(
-                    Type::from(ll),
+                    Type::from(ll.clone()),
                     Value::from(value.value.clone()),
                     Value::from(ptr),
                 ));
@@ -7156,10 +12603,10 @@ impl Codegen<'_> {
                 let abi = extern_fn.abi.clone();
                 let param_tys = extern_fn.params.clone();
                 let ret_ty = extern_fn.ret_ty.clone();
-                let ret_ll = extern_ret_llvm(&ret_ty);
+                let ret_ll = extern_ret_llvm(&ret_ty, self.defs);
                 let native_large_ret = self.target == Target::Native
                     && abi == "C"
-                    && cabi_large_value_llvm(&ret_ty).is_some();
+                    && cabi_large_value_llvm(&ret_ty, self.defs).is_some();
                 let sret_slot = if native_large_ret {
                     Some(self.next_cabi_slot())
                 } else {
@@ -7253,15 +12700,20 @@ impl Codegen<'_> {
                                 let slot = self.next_cabi_slot();
                                 let cabi_param = cabi_option_llvm(param_ty);
                                 self.ins(Instruction::store(
-                                    Type::from(cabi_param),
+                                    Type::from(cabi_param.clone()),
                                     Value::from(converted.clone()),
                                     Value::from(slot.clone()),
                                 ));
-                                call_args
-                                    .push(ir::CallArg::byval(Type::from(cabi_param), slot.clone()));
+                                call_args.push(ir::CallArg::byval(
+                                    Type::from(cabi_param.clone()),
+                                    slot.clone(),
+                                ));
                             } else {
                                 let cabi_param = cabi_option_llvm(param_ty);
-                                call_args.push(ir::CallArg::new(Type::from(cabi_param), converted));
+                                call_args.push(ir::CallArg::new(
+                                    Type::from(cabi_param.clone()),
+                                    converted,
+                                ));
                             }
                         }
                         Ty::Result(_, _) => {
@@ -7282,6 +12734,43 @@ impl Codegen<'_> {
                                 call_args.push(ir::CallArg::new(Type::from(cabi_param), converted));
                             }
                         }
+                        Ty::Enum(_) if is_c_abi_affine_user_enum_type(param_ty, self.defs) => {
+                            let converted =
+                                self.emit_cabi_affine_user_enum_from_octo(param_ty, &value.value);
+                            if self.target == Target::Native {
+                                let slot = self.next_cabi_slot();
+                                self.ins(Instruction::store(
+                                    Type::named("%T.CEnumAffine"),
+                                    Value::from(converted.clone()),
+                                    Value::from(slot.clone()),
+                                ));
+                                call_args.push(ir::CallArg::byval(
+                                    Type::named("%T.CEnumAffine"),
+                                    slot.clone(),
+                                ));
+                            } else {
+                                call_args.push(ir::CallArg::new(
+                                    Type::named("%T.CEnumAffine"),
+                                    converted,
+                                ));
+                            }
+                        }
+                        Ty::Enum(_) => {
+                            let converted =
+                                self.emit_cabi_scalar_user_enum_from_octo(param_ty, &value.value);
+                            call_args.push(ir::CallArg::new(Type::named("%T.CEnum"), converted));
+                        }
+                        Ty::Tuple(_) => {
+                            let converted =
+                                self.emit_cabi_scalar_tuple_from_octo(param_ty, &value.value);
+                            call_args.push(ir::CallArg::new(Type::named("%T.CTuple2"), converted));
+                        }
+                        Ty::Struct(_) => {
+                            let converted =
+                                self.emit_cabi_scalar_struct_from_octo(param_ty, &value.value);
+                            let cabi = cabi_scalar_struct_llvm(param_ty);
+                            call_args.push(ir::CallArg::new(Type::named(cabi), converted));
+                        }
                         _ => unreachable!("resolver restricts extern parameter types"),
                     }
                 }
@@ -7300,7 +12789,7 @@ impl Codegen<'_> {
                         let temp = self.new_temp();
                         self.ins(Instruction::call(
                             Some(temp.clone()),
-                            extern_ret_type(&ret_ty),
+                            extern_ret_type(&ret_ty, self.defs),
                             callee_value,
                             call_args,
                         ));
@@ -7402,7 +12891,7 @@ impl Codegen<'_> {
                             let raw = self.new_temp();
                             self.ins(Instruction::call(
                                 Some(raw.clone()),
-                                extern_ret_type(&ret_ty),
+                                extern_ret_type(&ret_ty, self.defs),
                                 callee_value.clone(),
                                 call_args.clone(),
                             ));
@@ -7430,13 +12919,75 @@ impl Codegen<'_> {
                             let raw = self.new_temp();
                             self.ins(Instruction::call(
                                 Some(raw.clone()),
-                                extern_ret_type(&ret_ty),
+                                extern_ret_type(&ret_ty, self.defs),
                                 callee_value.clone(),
                                 call_args.clone(),
                             ));
                             raw
                         };
                         let value = self.emit_octo_result_from_cabi(&ret_ty, &raw);
+                        Some(Val { ty: ret_ty, value })
+                    }
+                    Ty::Enum(_) if is_c_abi_affine_user_enum_type(&ret_ty, self.defs) => {
+                        let raw = if let Some(slot) = &sret_slot {
+                            self.ins(Instruction::call(
+                                None,
+                                RetType::plain(Type::Void),
+                                callee_value.clone(),
+                                call_args.clone(),
+                            ));
+                            let loaded = self.new_temp();
+                            self.ins(Instruction::load(
+                                loaded.clone(),
+                                Type::named("%T.CEnumAffine"),
+                                slot.clone(),
+                            ));
+                            loaded
+                        } else {
+                            let raw = self.new_temp();
+                            self.ins(Instruction::call(
+                                Some(raw.clone()),
+                                RetType::plain(Type::named("%T.CEnumAffine")),
+                                callee_value.clone(),
+                                call_args.clone(),
+                            ));
+                            raw
+                        };
+                        let value = self.emit_octo_affine_user_enum_from_cabi(&ret_ty, &raw);
+                        Some(Val { ty: ret_ty, value })
+                    }
+                    Ty::Enum(_) => {
+                        let raw = self.new_temp();
+                        self.ins(Instruction::call(
+                            Some(raw.clone()),
+                            extern_ret_type(&ret_ty, self.defs),
+                            callee_value.clone(),
+                            call_args.clone(),
+                        ));
+                        let value = self.emit_octo_scalar_user_enum_from_cabi(&ret_ty, &raw);
+                        Some(Val { ty: ret_ty, value })
+                    }
+                    Ty::Tuple(_) => {
+                        let raw = self.new_temp();
+                        self.ins(Instruction::call(
+                            Some(raw.clone()),
+                            RetType::plain(Type::named("%T.CTuple2")),
+                            callee_value.clone(),
+                            call_args.clone(),
+                        ));
+                        let value = self.emit_octo_scalar_tuple_from_cabi(&ret_ty, &raw);
+                        Some(Val { ty: ret_ty, value })
+                    }
+                    Ty::Struct(_) => {
+                        let cabi = cabi_scalar_struct_llvm(&ret_ty);
+                        let raw = self.new_temp();
+                        self.ins(Instruction::call(
+                            Some(raw.clone()),
+                            RetType::plain(Type::named(cabi)),
+                            callee_value.clone(),
+                            call_args.clone(),
+                        ));
+                        let value = self.emit_octo_scalar_struct_from_cabi(&ret_ty, &raw);
                         Some(Val { ty: ret_ty, value })
                     }
                     _ => unreachable!("resolver restricts extern return types"),
@@ -7453,6 +13004,15 @@ impl Codegen<'_> {
         function: &mir::Function,
     ) -> bool {
         let scrutinee_val = self.emit_load_local(scrutinee, function);
+        if !self.defs.is_copy(ty) {
+            // Arm bindings take ownership of every variant field, so the
+            // scrutinee local must not be dropped again on reuse (D322).
+            self.ins(Instruction::store(
+                Type::I1,
+                Value::from("false"),
+                Value::from(format!("%d{}", scrutinee)),
+            ));
+        }
         let ll = llvm_ty(ty);
         let tag = self.new_temp();
         self.ins(Instruction::extract_value(
@@ -7713,5 +13273,1128 @@ mod tests {
         assert!(!prelude.contains("define internal i64 @octo_fn_m7_prelude_max("));
         assert!(app.contains("define internal "));
         assert!(prelude.contains("define internal "));
+    }
+
+    #[test]
+    fn emits_c_abi_lists_with_scalar_option_and_result_element_rows() {
+        let program = crate::compile_to_mir(
+            "export \"C\" def take_opts(xs: List[Option[Int]]) -> List[Option[Bool]]:\n    return [Some(True)]\n\nextern \"C\":\n    def host_res(xs: List[Result[Int, Bool]]) -> List[Result[Bool, Int]]\n\ndef main():\n    r: List[Result[Int, Bool]] = [Ok(1)]\n    out: List[Result[Bool, Int]] = host_res(r)\n    print(len(out))\n",
+            "test.octo",
+        )
+        .expect("compile scalar-enum list C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.COption = type { i64, i64 }"));
+        assert!(library.contains("%T.O_Bool = type"));
+        assert!(library.contains("%T.L_O_Bool = type"));
+        assert!(
+            library
+                .lines()
+                .any(|line| line.contains("getelementptr %T.COption, ptr null")),
+            "option element array allocation missing"
+        );
+        assert!(
+            library
+                .lines()
+                .any(|line| line.contains("getelementptr %T.O_Bool, ptr null")),
+            "internal option element array allocation missing"
+        );
+        let executable = emit(&program);
+        assert!(executable.contains("%T.CResult = type { i64, i64 }"));
+        assert!(executable.contains("%T.R_Int_Bool = type"));
+        assert!(executable.contains("%T.R_Bool_Int = type"));
+        assert!(
+            executable
+                .lines()
+                .any(|line| line.contains("getelementptr %T.CResult, ptr null")),
+            "result element array allocation missing"
+        );
+        assert!(
+            executable
+                .lines()
+                .any(|line| line.contains("getelementptr %T.R_Int_Bool, ptr null")),
+            "internal result element array allocation missing"
+        );
+    }
+
+    #[test]
+    fn emits_c_abi_lists_of_scalar_user_enums() {
+        let program = crate::compile_to_mir(
+            "enum Shape:\n    Dot\n    Circle(Int)\n    Flag(Bool)\n\nenum Unit:\n    A\n    B\n\nextern \"C\":\n    def host_shapes(xs: List[Shape]) -> List[Shape]\n    def host_nested(xs: List[List[Shape]]) -> List[List[Shape]]\n    def host_opt(x: Option[List[Shape]]) -> Option[List[Shape]]\n    def host_units(xs: List[Unit]) -> List[Unit]\n\nexport \"C\" def echo_shapes(xs: List[Shape]) -> List[Shape]:\n    return xs\n\nexport \"C\" def echo_units(xs: List[Unit]) -> List[Unit]:\n    return xs\n\ndef main():\n    xs: List[Shape] = [Shape.Dot, Shape.Circle(3), Shape.Flag(True)]\n    ys: List[Shape] = host_shapes(xs)\n    print(len(ys))\n    us: List[Unit] = [Unit.A, Unit.B]\n    us2: List[Unit] = host_units(us)\n    print(len(us2))\n",
+            "test.octo",
+        )
+        .expect("compile scalar user enum list C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.CEnum = type { i64, i64 }"));
+        assert!(library.contains("%T.E_Shape = type"));
+        assert!(library.contains("%T.E_Unit = type"));
+        for elem in ["%T.CEnum", "%T.E_Shape", "%T.E_Unit"] {
+            assert!(
+                library
+                    .lines()
+                    .any(|line| line.contains(&format!("getelementptr {elem}, ptr null"))),
+                "missing list element array allocation for {elem}"
+            );
+        }
+        for symbol in ["host_shapes", "host_nested", "host_units"] {
+            assert!(
+                library.contains(&format!("declare %T.CList @{symbol}(%T.CList)")),
+                "missing extern declaration for {symbol}"
+            );
+        }
+        assert!(library.contains("host_opt"), "missing host_opt extern");
+        assert!(library.contains("call %T.CList @host_shapes(%T.CList"));
+        assert!(library.contains("call %T.CList @host_units(%T.CList"));
+    }
+
+    #[test]
+    fn emits_c_abi_lists_of_affine_user_enums() {
+        let program = crate::compile_to_mir(
+            "enum Msg:\n    Blank\n    Count(Int)\n    Flag(Bool)\n    Text(Str)\n\nextern \"C\":\n    def host_msgs(xs: List[Msg]) -> List[Msg]\n    def host_nested(xs: List[List[Msg]]) -> List[List[Msg]]\n    def host_opt(x: Option[List[Msg]]) -> Option[List[Msg]]\n\nexport \"C\" def echo_msgs(xs: List[Msg]) -> List[Msg]:\n    return xs\n\nexport \"C\" def make_msgs() -> List[Msg]:\n    return [Msg.Text(\"ab\" + \"c\"), Msg.Count(4), Msg.Flag(True), Msg.Blank]\n\ndef main():\n    xs: List[Msg] = [Msg.Text(\"x\" + \"y\"), Msg.Blank]\n    ys: List[Msg] = host_msgs(xs)\n    print(len(ys))\n",
+            "test.octo",
+        )
+        .expect("compile affine user enum list C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.CEnumAffine = type { i64, i64, i64 }"));
+        assert!(!library.contains("%T.CEnum = type"));
+        assert!(library.contains("%T.E_Msg = type"));
+        for elem in ["%T.CEnumAffine", "%T.E_Msg"] {
+            assert!(
+                library
+                    .lines()
+                    .any(|line| line.contains(&format!("getelementptr {elem}, ptr null"))),
+                "missing list element array allocation for {elem}"
+            );
+        }
+        assert!(library.contains("inttoptr i64"));
+        assert!(library.contains("ptrtoint ptr"));
+        assert!(library.contains("call ptr @octo_str_clone"));
+        for symbol in ["host_msgs", "host_nested", "echo_msgs", "make_msgs"] {
+            assert!(library.contains(symbol), "missing symbol {symbol}");
+        }
+        assert!(library.contains("declare %T.CList @host_msgs(%T.CList)"));
+        assert!(library.contains("call %T.CList @host_msgs(%T.CList"));
+        assert!(library.contains("define %T.CList @echo_msgs(%T.CList %arg0)"));
+    }
+
+    #[test]
+    fn emits_c_abi_scalar_user_enum_values() {
+        let program = crate::compile_to_mir(
+            "enum Shape:\n    Dot\n    Circle(Int)\n    Flag(Bool)\n\nextern \"C\":\n    def host_shape(x: Shape) -> Shape\n\nexport \"C\" def echo_shape(x: Shape) -> Shape:\n    return x\n\ndef main():\n    y: Shape = host_shape(Shape.Circle(1))\n    match y:\n        case Shape.Dot:\n            print(0)\n        case Shape.Circle(v):\n            print(v)\n        case Shape.Flag(b):\n            if b:\n                print(1)\n            else:\n                print(2)\n",
+            "test.octo",
+        )
+        .expect("compile scalar user enum value C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.CEnum = type { i64, i64 }"));
+        assert!(library.contains("%T.E_Shape = type"));
+        assert!(library.contains("declare %T.CEnum @host_shape(%T.CEnum)"));
+        assert!(library.contains("define %T.CEnum @echo_shape(%T.CEnum %arg0)"));
+        assert!(library.contains("call %T.CEnum @host_shape(%T.CEnum"));
+    }
+
+    #[test]
+    fn emits_c_abi_scalar_tuple_values() {
+        let program = crate::compile_to_mir(
+            "extern \"C\":\n    def host_pair(x: (Int, Bool)) -> (Bool, Int)\n\nexport \"C\" def echo_pair(x: (Int, Bool)) -> (Int, Bool):\n    return x\n\nexport \"C\" def flip_pair(x: (Bool, Bool)) -> (Bool, Bool):\n    return (x.1, x.0)\n\ndef main():\n    y: (Bool, Int) = host_pair((1, True))\n    if y.0:\n        print(y.1)\n",
+            "test.octo",
+        )
+        .expect("compile scalar tuple C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.CTuple2 = type { i64, i64 }"));
+        assert!(library.contains("%T.T_2_Int__Bool = type { i64, i1 }"));
+        assert!(!library.contains("%T.CEnum"));
+        assert!(!library.contains("sret(%T.CTuple2)"));
+        assert!(!library.contains("byval(%T.CTuple2)"));
+        assert!(library.contains("declare %T.CTuple2 @host_pair(%T.CTuple2)"));
+        assert!(library.contains("define %T.CTuple2 @echo_pair(%T.CTuple2 %arg0)"));
+        assert!(library.contains("declare %T.CTuple2 @host_pair(%T.CTuple2)"));
+        assert!(library.contains("call %T.CTuple2 @host_pair(%T.CTuple2"));
+        assert!(library.contains("zext i1"));
+        assert!(library.contains("icmp ne i64"));
+        let executable = emit(&program);
+        assert!(executable.contains("%T.CTuple2 = type { i64, i64 }"));
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(wasm_library.contains("%T.CTuple2 = type { i64, i64 }"));
+        assert!(wasm_library.contains("declare %T.CTuple2 @host_pair(%T.CTuple2)"));
+        assert!(wasm_library.contains("define %T.CTuple2 @echo_pair(%T.CTuple2 %arg0)"));
+    }
+
+    #[test]
+    fn emits_c_abi_scalar_struct_values() {
+        let program = crate::compile_to_mir(
+            "struct Point:\n    x: Int\n    y: Bool\n\nstruct Flag:\n    on: Bool\n\nextern \"C\":\n    def host_point(p: Point) -> Point\n\nexport \"C\" def echo_point(p: Point) -> Point:\n    return p\n\nexport \"C\" def make_flag(f: Flag) -> Flag:\n    return f\n\ndef main():\n    p: Point = host_point(Point(1, True))\n    print(p.x)\n",
+            "test.octo",
+        )
+        .expect("compile scalar struct C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.CStruct_Point = type { i64, i64 }"));
+        assert!(library.contains("%T.CStruct_Flag = type { i64, i64 }"));
+        assert!(library.contains("%T.S_Point = type { i64, i1 }"));
+        assert!(library.contains("%T.S_Flag = type { i1 }"));
+        assert!(!library.contains("sret(%T.CStruct_Point)"));
+        assert!(!library.contains("byval(%T.CStruct_Point)"));
+        assert!(library.contains("declare %T.CStruct_Point @host_point(%T.CStruct_Point)"));
+        assert!(library.contains("call %T.CStruct_Point @host_point(%T.CStruct_Point"));
+        assert!(library.contains("define %T.CStruct_Point @echo_point(%T.CStruct_Point %arg0)"));
+        assert!(library.contains("define %T.CStruct_Flag @make_flag(%T.CStruct_Flag %arg0)"));
+        assert!(library.contains("zext i1"));
+        assert!(library.contains("icmp ne i64"));
+        let executable = emit(&program);
+        assert!(executable.contains("%T.CStruct_Point = type { i64, i64 }"));
+        assert!(executable.contains("call %T.CStruct_Point @host_point(%T.CStruct_Point"));
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(wasm_library.contains("%T.CStruct_Point = type { i64, i64 }"));
+        assert!(wasm_library.contains("declare %T.CStruct_Point @host_point(%T.CStruct_Point)"));
+        assert!(
+            wasm_library.contains("define %T.CStruct_Point @echo_point(%T.CStruct_Point %arg0)")
+        );
+        assert!(wasm_library.contains("define %T.CStruct_Flag @make_flag(%T.CStruct_Flag %arg0)"));
+    }
+
+    #[test]
+    fn emits_c_abi_lists_of_scalar_structs() {
+        let program = crate::compile_to_mir(
+            "struct Point:\n    x: Int\n    y: Bool\n\nstruct Flag:\n    on: Bool\n\nextern \"C\":\n    def host_points(xs: List[Point]) -> List[Point]\n    def host_flags(xs: List[Flag]) -> List[Flag]\n    def host_nested(xs: List[List[Point]]) -> List[List[Point]]\n    def host_opt(x: Option[List[Point]]) -> Option[List[Point]]\n\nexport \"C\" def echo_points(xs: List[Point]) -> List[Point]:\n    return xs\n\nexport \"C\" def make_points() -> List[Point]:\n    return [Point(4, True), Point(-2, False)]\n\ndef main():\n    xs: List[Point] = [Point(1, True)]\n    ys: List[Point] = host_points(xs)\n    print(len(ys))\n    fs: List[Flag] = host_flags([Flag(True)])\n    print(len(fs))\n    ns: List[List[Point]] = [[Point(1, False)]]\n    n2: List[List[Point]] = host_nested(ns)\n    print(len(n2))\n    os: Option[List[Point]] = Some([Point(2, True)])\n    o2: Option[List[Point]] = host_opt(os)\n    match o2:\n        case Some(vs):\n            print(len(vs))\n        case None:\n            print(-1)\n",
+            "test.octo",
+        )
+        .expect("compile scalar struct list C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.CStruct_Point = type { i64, i64 }"));
+        assert!(library.contains("%T.CStruct_Flag = type { i64, i64 }"));
+        assert!(library.contains("%T.S_Point = type { i64, i1 }"));
+        assert!(library.contains("%T.S_Flag = type { i1 }"));
+        assert!(library.contains("%T.COptionList = type"));
+        for elem in [
+            "%T.CStruct_Point",
+            "%T.CStruct_Flag",
+            "%T.S_Point",
+            "%T.S_Flag",
+        ] {
+            assert!(
+                library
+                    .lines()
+                    .any(|line| line.contains(&format!("getelementptr {elem}, ptr null"))),
+                "missing list element array allocation for {elem}"
+            );
+        }
+        assert!(library.contains("declare %T.CList @host_points(%T.CList)"));
+        assert!(library.contains("declare %T.CList @host_flags(%T.CList)"));
+        assert!(library.contains("declare %T.CList @host_nested(%T.CList)"));
+        assert!(library.contains("@host_opt"));
+        assert!(library.contains("define %T.CList @echo_points(%T.CList %arg0)"));
+        assert!(library.contains("icmp ne i64"));
+        assert!(library.contains("zext i1"));
+        let executable = emit(&program);
+        assert!(executable.contains("%T.CStruct_Point = type { i64, i64 }"));
+        assert!(executable.contains("call %T.CList @host_points(%T.CList"));
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(wasm_library.contains("%T.CStruct_Point = type { i64, i64 }"));
+        assert!(wasm_library.contains("declare %T.CList @host_points(%T.CList)"));
+    }
+
+    #[test]
+    fn emits_c_abi_lists_of_scalar_tuples() {
+        let program = crate::compile_to_mir(
+            "extern \"C\":\n    def host_pairs(xs: List[(Int, Bool)]) -> List[(Bool, Int)]\n    def host_nested(xs: List[List[(Bool, Bool)]]) -> List[List[(Bool, Bool)]]\n    def host_opt(x: Option[List[(Int, Int)]]) -> Option[List[(Int, Int)]]\n\nexport \"C\" def echo_pairs(xs: List[(Int, Bool)]) -> List[(Int, Bool)]:\n    return xs\n\nexport \"C\" def make_pairs() -> List[(Bool, Int)]:\n    return [(True, 7), (False, 2)]\n\ndef main():\n    xs: List[(Int, Bool)] = [(1, True)]\n    ys: List[(Bool, Int)] = host_pairs(xs)\n    print(len(ys))\n    ns: List[List[(Bool, Bool)]] = [[(True, False)]]\n    n2: List[List[(Bool, Bool)]] = host_nested(ns)\n    print(len(n2))\n    os: Option[List[(Int, Int)]] = Some([(1, 2)])\n    o2: Option[List[(Int, Int)]] = host_opt(os)\n    match o2:\n        case Some(vs):\n            print(len(vs))\n        case None:\n            print(-1)\n",
+            "test.octo",
+        )
+        .expect("compile scalar tuple list C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.CTuple2 = type { i64, i64 }"));
+        assert!(library.contains("%T.T_2_Int__Bool = type { i64, i1 }"));
+        assert!(library.contains("%T.T_2_Bool__Int = type { i1, i64 }"));
+        assert!(library.contains("%T.T_2_Bool__Bool = type { i1, i1 }"));
+        assert!(!library.contains("%T.CEnum = type"));
+        assert!(!library.contains("%T.CEnumAffine = type"));
+        for elem in [
+            "%T.CTuple2",
+            "%T.T_2_Int__Bool",
+            "%T.T_2_Bool__Int",
+            "%T.T_2_Bool__Bool",
+        ] {
+            assert!(
+                library
+                    .lines()
+                    .any(|line| line.contains(&format!("getelementptr {elem}, ptr null"))),
+                "missing list element array allocation for {elem}"
+            );
+        }
+        assert!(library.contains("declare %T.CList @host_pairs(%T.CList)"));
+        assert!(library.contains("declare %T.CList @host_nested(%T.CList)"));
+        assert!(library.contains("@host_opt"));
+        assert!(library.contains("%T.COptionList"));
+        assert!(library.contains("define %T.CList @echo_pairs(%T.CList %arg0)"));
+        assert!(library.contains("icmp ne i64"));
+        assert!(library.contains("zext i1"));
+        let executable = emit(&program);
+        assert!(executable.contains("%T.CTuple2 = type { i64, i64 }"));
+        assert!(executable.contains("call %T.CList @host_pairs(%T.CList"));
+    }
+
+    #[test]
+    fn emits_c_abi_tuple_option_and_result_values() {
+        let program = crate::compile_to_mir(
+            "extern \"C\":\n    def host_opt(x: Option[(Int, Bool)]) -> Option[(Bool, Int)]\n    def host_res(x: Result[(Int, Bool), (Bool, Int)]) -> Result[(Int, Int), (Int, Int)]\n\nexport \"C\" def echo_opt(x: Option[(Int, Bool)]) -> Option[(Int, Bool)]:\n    return x\n\nexport \"C\" def make_opt() -> Option[(Bool, Int)]:\n    return Some((True, 7))\n\nexport \"C\" def echo_res(x: Result[(Int, Bool), (Bool, Int)]) -> Result[(Int, Bool), (Bool, Int)]:\n    return x\n\nexport \"C\" def make_res() -> Result[(Bool, Int), (Int, Bool)]:\n    return Err((5, True))\n\ndef main():\n    o: Option[(Int, Bool)] = Some((1, True))\n    p: Option[(Bool, Int)] = host_opt(o)\n    match p:\n        case Some(v):\n            print(v.1)\n        case None:\n            print(-1)\n    r: Result[(Int, Bool), (Bool, Int)] = Ok((2, False))\n    q: Result[(Int, Int), (Int, Int)] = host_res(r)\n    match q:\n        case Ok(v):\n            print(v.1 + 1)\n        case Err(e):\n            print(e.0)\n",
+            "test.octo",
+        )
+        .expect("compile tuple option/result C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.CTuple2 = type { i64, i64 }"));
+        assert!(library.contains("%T.COptionTuple = type { i64, %T.CTuple2 }"));
+        assert!(library.contains("%T.CResultTuple = type { i64, %T.CTuple2 }"));
+        assert!(library.contains("%T.T_2_Int__Bool = type { i64, i1 }"));
+        assert!(library.contains("%T.O_T_2_Int__Bool = type"));
+        assert!(library.contains("%T.R_T_2_Int__Bool_T_2_Bool__Int = type"));
+        assert!(!library.contains("%T.COption = type"));
+        assert!(!library.contains("%T.CResult = type"));
+        assert!(library.contains("sret(%T.COptionTuple)"));
+        assert!(library.contains("byval(%T.COptionTuple)"));
+        assert!(library.contains("sret(%T.CResultTuple)"));
+        assert!(library.contains("byval(%T.CResultTuple)"));
+        assert!(library.contains("declare void @host_opt(ptr sret(%T.COptionTuple)"));
+        assert!(library.contains("call void @host_opt(ptr sret(%T.COptionTuple)"));
+        assert!(library.contains("declare void @host_res(ptr sret(%T.CResultTuple)"));
+        assert!(library.contains("call void @host_res(ptr sret(%T.CResultTuple)"));
+        assert!(library.contains("define void @echo_opt(ptr sret(%T.COptionTuple)"));
+        assert!(library.contains("define void @make_opt(ptr sret(%T.COptionTuple)"));
+        assert!(library.contains("define void @echo_res(ptr sret(%T.CResultTuple)"));
+        assert!(library.contains("define void @make_res(ptr sret(%T.CResultTuple)"));
+        assert!(library.contains("zext i1"));
+        assert!(library.contains("icmp ne i64"));
+        let executable = emit(&program);
+        assert!(executable.contains("%T.COptionTuple = type { i64, %T.CTuple2 }"));
+        assert!(executable.contains("%T.CResultTuple = type { i64, %T.CTuple2 }"));
+        assert!(executable.contains("call void @host_opt(ptr sret(%T.COptionTuple)"));
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(wasm_library.contains("%T.CTuple2 = type { i64, i64 }"));
+        assert!(wasm_library.contains("%T.COptionTuple = type { i64, %T.CTuple2 }"));
+        assert!(wasm_library.contains("%T.CResultTuple = type { i64, %T.CTuple2 }"));
+        assert!(wasm_library.contains("declare %T.COptionTuple @host_opt(%T.COptionTuple)"));
+        assert!(wasm_library.contains("declare %T.CResultTuple @host_res(%T.CResultTuple)"));
+        assert!(wasm_library.contains("define %T.COptionTuple @echo_opt(%T.COptionTuple %arg0)"));
+        assert!(wasm_library.contains("define %T.CResultTuple @echo_res(%T.CResultTuple %arg0)"));
+    }
+
+    #[test]
+    fn emits_c_abi_struct_option_and_result_values() {
+        let program = crate::compile_to_mir(
+            "struct Point:\n    x: Int\n    y: Bool\n\nstruct Flag:\n    on: Bool\n\nextern \"C\":\n    def host_opt(x: Option[Point]) -> Option[Flag]\n    def host_res(x: Result[Point, Flag]) -> Result[Flag, Point]\n\nexport \"C\" def echo_opt(x: Option[Point]) -> Option[Point]:\n    return x\n\nexport \"C\" def make_opt() -> Option[Flag]:\n    return Some(Flag(True))\n\nexport \"C\" def echo_res(x: Result[Point, Flag]) -> Result[Point, Flag]:\n    return x\n\nexport \"C\" def make_res() -> Result[Flag, Point]:\n    return Err(Point(5, True))\n\ndef main():\n    o: Option[Point] = Some(Point(1, True))\n    p: Option[Flag] = host_opt(o)\n    match p:\n        case Some(v):\n            print(1)\n        case None:\n            print(-1)\n    r: Result[Point, Flag] = Ok(Point(2, False))\n    q: Result[Flag, Point] = host_res(r)\n    match q:\n        case Ok(v):\n            print(2)\n        case Err(e):\n            print(e.x)\n",
+            "test.octo",
+        )
+        .expect("compile struct option/result C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.COptionStruct = type { i64, i64, i64 }"));
+        assert!(library.contains("%T.CResultStruct = type { i64, i64, i64 }"));
+        assert!(library.contains("%T.CStruct_Point = type { i64, i64 }"));
+        assert!(library.contains("%T.CStruct_Flag = type { i64, i64 }"));
+        assert!(library.contains("%T.S_Point = type { i64, i1 }"));
+        assert!(library.contains("%T.S_Flag = type { i1 }"));
+        assert!(!library.contains("%T.COption = type"));
+        assert!(!library.contains("%T.CResult = type"));
+        assert!(library.contains("sret(%T.COptionStruct)"));
+        assert!(library.contains("byval(%T.COptionStruct)"));
+        assert!(library.contains("sret(%T.CResultStruct)"));
+        assert!(library.contains("byval(%T.CResultStruct)"));
+        assert!(library.contains("declare void @host_opt(ptr sret(%T.COptionStruct)"));
+        assert!(library.contains("call void @host_opt(ptr sret(%T.COptionStruct)"));
+        assert!(library.contains("declare void @host_res(ptr sret(%T.CResultStruct)"));
+        assert!(library.contains("call void @host_res(ptr sret(%T.CResultStruct)"));
+        assert!(library.contains("define void @echo_opt(ptr sret(%T.COptionStruct)"));
+        assert!(library.contains("define void @make_opt(ptr sret(%T.COptionStruct)"));
+        assert!(library.contains("define void @echo_res(ptr sret(%T.CResultStruct)"));
+        assert!(library.contains("define void @make_res(ptr sret(%T.CResultStruct)"));
+        assert!(library.contains("zext i1"));
+        assert!(library.contains("icmp ne i64"));
+        let executable = emit(&program);
+        assert!(executable.contains("%T.COptionStruct = type { i64, i64, i64 }"));
+        assert!(executable.contains("%T.CResultStruct = type { i64, i64, i64 }"));
+        assert!(executable.contains("call void @host_opt(ptr sret(%T.COptionStruct)"));
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(wasm_library.contains("%T.COptionStruct = type { i64, i64, i64 }"));
+        assert!(wasm_library.contains("%T.CResultStruct = type { i64, i64, i64 }"));
+        assert!(wasm_library.contains("declare %T.COptionStruct @host_opt(%T.COptionStruct)"));
+        assert!(wasm_library.contains("declare %T.CResultStruct @host_res(%T.CResultStruct)"));
+        assert!(wasm_library.contains("define %T.COptionStruct @echo_opt(%T.COptionStruct %arg0)"));
+        assert!(wasm_library.contains("define %T.CResultStruct @echo_res(%T.CResultStruct %arg0)"));
+    }
+
+    #[test]
+    fn emits_c_abi_enum_option_and_result_values() {
+        let program = crate::compile_to_mir(
+            "enum Shape:\n    Dot\n    Circle(Int)\n    Flag(Bool)\n\nenum Unit:\n    A\n    B\n\nextern \"C\":\n    def host_opt(x: Option[Shape]) -> Option[Shape]\n    def host_res(x: Result[Shape, Unit]) -> Result[Unit, Shape]\n\nexport \"C\" def echo_opt(x: Option[Shape]) -> Option[Shape]:\n    return x\n\nexport \"C\" def make_opt() -> Option[Shape]:\n    return Some(Shape.Flag(True))\n\nexport \"C\" def echo_res(x: Result[Shape, Unit]) -> Result[Shape, Unit]:\n    return x\n\nexport \"C\" def make_res() -> Result[Unit, Shape]:\n    return Err(Shape.Circle(5))\n\ndef main():\n    o: Option[Shape] = Some(Shape.Circle(1))\n    p: Option[Shape] = host_opt(o)\n    match p:\n        case Some(s):\n            print(1)\n        case None:\n            print(-1)\n    r: Result[Shape, Unit] = Ok(Shape.Flag(False))\n    q: Result[Unit, Shape] = host_res(r)\n    match q:\n        case Ok(u):\n            print(2)\n        case Err(s):\n            print(3)\n",
+            "test.octo",
+        )
+        .expect("compile enum option/result C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.COptionEnum = type { i64, i64, i64 }"));
+        assert!(library.contains("%T.CResultEnum = type { i64, i64, i64 }"));
+        assert!(library.contains("%T.CEnum = type { i64, i64 }"));
+        assert!(library.contains("%T.E_Shape = type"));
+        assert!(library.contains("%T.E_Unit = type"));
+        assert!(!library.contains("%T.COption = type"));
+        assert!(!library.contains("%T.CResult = type"));
+        assert!(library.contains("sret(%T.COptionEnum)"));
+        assert!(library.contains("byval(%T.COptionEnum)"));
+        assert!(library.contains("sret(%T.CResultEnum)"));
+        assert!(library.contains("byval(%T.CResultEnum)"));
+        assert!(library.contains("declare void @host_opt(ptr sret(%T.COptionEnum)"));
+        assert!(library.contains("call void @host_opt(ptr sret(%T.COptionEnum)"));
+        assert!(library.contains("declare void @host_res(ptr sret(%T.CResultEnum)"));
+        assert!(library.contains("call void @host_res(ptr sret(%T.CResultEnum)"));
+        assert!(library.contains("define void @echo_opt(ptr sret(%T.COptionEnum)"));
+        assert!(library.contains("define void @make_opt(ptr sret(%T.COptionEnum)"));
+        assert!(library.contains("define void @echo_res(ptr sret(%T.CResultEnum)"));
+        assert!(library.contains("define void @make_res(ptr sret(%T.CResultEnum)"));
+        assert!(library.contains("zext i1"));
+        assert!(library.contains("icmp ne i64"));
+        let executable = emit(&program);
+        assert!(executable.contains("%T.COptionEnum = type { i64, i64, i64 }"));
+        assert!(executable.contains("%T.CResultEnum = type { i64, i64, i64 }"));
+        assert!(executable.contains("call void @host_opt(ptr sret(%T.COptionEnum)"));
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(wasm_library.contains("%T.COptionEnum = type { i64, i64, i64 }"));
+        assert!(wasm_library.contains("%T.CResultEnum = type { i64, i64, i64 }"));
+        assert!(wasm_library.contains("declare %T.COptionEnum @host_opt(%T.COptionEnum)"));
+        assert!(wasm_library.contains("declare %T.CResultEnum @host_res(%T.CResultEnum)"));
+        assert!(wasm_library.contains("define %T.COptionEnum @echo_opt(%T.COptionEnum %arg0)"));
+        assert!(wasm_library.contains("define %T.CResultEnum @echo_res(%T.CResultEnum %arg0)"));
+    }
+
+    #[test]
+    fn emits_c_abi_enum_options_and_results_with_builtin_payloads() {
+        let program = crate::compile_to_mir(
+            "extern \"C\":\n    def host_opt(x: Option[Result[Int, Bool]]) -> Option[Result[Bool, Int]]\n    def host_res(x: Result[Option[Int], Result[Bool, Int]]) -> Result[Option[Bool], Result[Int, Bool]]\n\nexport \"C\" def echo_opt(x: Option[Result[Int, Bool]]) -> Option[Result[Int, Bool]]:\n    return x\n\nexport \"C\" def make_none() -> Option[Result[Bool, Int]]:\n    o: Option[Result[Bool, Int]] = None\n    return o\n\nexport \"C\" def echo_res(x: Result[Option[Int], Result[Bool, Int]]) -> Result[Option[Int], Result[Bool, Int]]:\n    return x\n\nexport \"C\" def make_res() -> Result[Option[Bool], Result[Int, Bool]]:\n    return Err(Ok(1))\n\ndef main():\n    o: Option[Result[Int, Bool]] = Some(Ok(5))\n    p: Option[Result[Bool, Int]] = host_opt(o)\n    match p:\n        case Some(r):\n            match r:\n                case Ok(b):\n                    print(1)\n                case Err(v):\n                    print(v)\n        case None:\n            print(-1)\n    r: Result[Option[Int], Result[Bool, Int]] = Ok(Some(2))\n    q: Result[Option[Bool], Result[Int, Bool]] = host_res(r)\n    match q:\n        case Ok(v):\n            match v:\n                case Some(b):\n                    print(2)\n                case None:\n                    print(0)\n        case Err(e):\n            print(3)\n",
+            "test.octo",
+        )
+        .expect("compile built-in payload enum option/result C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.COptionEnum = type { i64, i64, i64 }"));
+        assert!(library.contains("%T.CResultEnum = type { i64, i64, i64 }"));
+        assert!(library.contains("%T.COption = type { i64, i64 }"));
+        assert!(library.contains("%T.CResult = type { i64, i64 }"));
+        assert!(library.contains("sret(%T.COptionEnum)"));
+        assert!(library.contains("byval(%T.COptionEnum)"));
+        assert!(library.contains("sret(%T.CResultEnum)"));
+        assert!(library.contains("byval(%T.CResultEnum)"));
+        assert!(library.contains("declare void @host_opt(ptr sret(%T.COptionEnum)"));
+        assert!(library.contains("call void @host_opt(ptr sret(%T.COptionEnum)"));
+        assert!(library.contains("declare void @host_res(ptr sret(%T.CResultEnum)"));
+        assert!(library.contains("call void @host_res(ptr sret(%T.CResultEnum)"));
+        assert!(library.contains("define void @echo_opt(ptr sret(%T.COptionEnum)"));
+        assert!(library.contains("define void @make_none(ptr sret(%T.COptionEnum)"));
+        assert!(library.contains("define void @echo_res(ptr sret(%T.CResultEnum)"));
+        assert!(library.contains("define void @make_res(ptr sret(%T.CResultEnum)"));
+        let executable = emit(&program);
+        assert!(executable.contains("%T.COptionEnum = type { i64, i64, i64 }"));
+        assert!(executable.contains("%T.CResultEnum = type { i64, i64, i64 }"));
+        assert!(executable.contains("call void @host_opt(ptr sret(%T.COptionEnum)"));
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(wasm_library.contains("%T.COptionEnum = type { i64, i64, i64 }"));
+        assert!(wasm_library.contains("declare %T.COptionEnum @host_opt(%T.COptionEnum)"));
+        assert!(wasm_library.contains("declare %T.CResultEnum @host_res(%T.CResultEnum)"));
+        assert!(wasm_library.contains("define %T.COptionEnum @echo_opt(%T.COptionEnum %arg0)"));
+        assert!(wasm_library.contains("define %T.CResultEnum @echo_res(%T.CResultEnum %arg0)"));
+    }
+
+    #[test]
+    fn emits_c_abi_mixed_str_results() {
+        let program = crate::compile_to_mir(
+            "extern \"C\":\n    def host_mixed(x: Result[Int, Str]) -> Result[Bool, Str]\n    def host_mixed_rev(x: Result[Str, Bool]) -> Result[Str, Int]\n\nexport \"C\" def echo_is(x: Result[Int, Str]) -> Result[Int, Str]:\n    return x\n\nexport \"C\" def echo_rev(x: Result[Str, Bool]) -> Result[Str, Bool]:\n    return x\n\nexport \"C\" def make_ok() -> Result[Int, Str]:\n    return Ok(7)\n\nexport \"C\" def make_err() -> Result[Str, Bool]:\n    return Err(True)\n\ndef main():\n    a: Result[Int, Str] = Ok(3)\n    b: Result[Bool, Str] = host_mixed(a)\n    match b:\n        case Ok(v):\n            print(1)\n        case Err(s):\n            print(len(s))\n    c: Result[Str, Bool] = Err(True)\n    d: Result[Str, Int] = host_mixed_rev(c)\n    match d:\n        case Ok(s):\n            print(len(s))\n        case Err(v):\n            print(v)\n",
+            "test.octo",
+        )
+        .expect("compile mixed result C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.CResultMixed = type { i64, i64, i64 }"));
+        assert!(library.contains("%T.R_Int_Str = type"));
+        assert!(library.contains("%T.R_Str_Bool = type"));
+        assert!(library.contains("sret(%T.CResultMixed)"));
+        assert!(library.contains("byval(%T.CResultMixed)"));
+        assert!(library.contains("declare void @host_mixed(ptr sret(%T.CResultMixed)"));
+        assert!(library.contains("call void @host_mixed(ptr sret(%T.CResultMixed)"));
+        assert!(library.contains("declare void @host_mixed_rev(ptr sret(%T.CResultMixed)"));
+        assert!(library.contains("define void @echo_is(ptr sret(%T.CResultMixed)"));
+        assert!(library.contains("define void @echo_rev(ptr sret(%T.CResultMixed)"));
+        assert!(library.contains("define void @make_ok(ptr sret(%T.CResultMixed)"));
+        assert!(library.contains("define void @make_err(ptr sret(%T.CResultMixed)"));
+        assert!(library.contains("call ptr @octo_str_clone"));
+        assert!(library.contains("inttoptr i64"));
+        assert!(library.contains("ptrtoint ptr"));
+        let executable = emit(&program);
+        assert!(executable.contains("%T.CResultMixed = type { i64, i64, i64 }"));
+        assert!(executable.contains("call void @host_mixed(ptr sret(%T.CResultMixed)"));
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(wasm_library.contains("%T.CResultMixed = type { i64, i64, i64 }"));
+        assert!(wasm_library.contains("declare %T.CResultMixed @host_mixed(%T.CResultMixed)"));
+        assert!(wasm_library.contains("declare %T.CResultMixed @host_mixed_rev(%T.CResultMixed)"));
+        assert!(wasm_library.contains("define %T.CResultMixed @echo_is(%T.CResultMixed %arg0)"));
+        assert!(wasm_library.contains("define %T.CResultMixed @echo_rev(%T.CResultMixed %arg0)"));
+    }
+
+    #[test]
+    fn emits_c_abi_lists_of_mixed_str_results() {
+        let program = crate::compile_to_mir(
+            "extern \"C\":\n    def host_rows_is(xs: List[Result[Int, Str]]) -> List[Result[Bool, Str]]\n    def host_rows_sb(xs: List[Result[Str, Bool]]) -> List[Result[Str, Int]]\n\nexport \"C\" def echo_rows_is(xs: List[Result[Int, Str]]) -> List[Result[Int, Str]]:\n    return xs\n\nexport \"C\" def make_rows_si() -> List[Result[Str, Int]]:\n    rows: List[Result[Str, Int]] = [Ok(\"a\" + \"b\"), Err(4)]\n    return rows\n\nexport \"C\" def opt_rows(x: Option[List[Result[Int, Str]]]) -> Option[List[Result[Int, Str]]]:\n    return x\n\ndef main():\n    xs: List[Result[Int, Str]] = [Ok(1), Err(\"e\")]\n    ys: List[Result[Bool, Str]] = host_rows_is(xs)\n    print(len(ys))\n    rs: List[Result[Str, Bool]] = [Ok(\"k\"), Err(True)]\n    out: List[Result[Str, Int]] = host_rows_sb(rs)\n    print(len(out))\n",
+            "test.octo",
+        )
+        .expect("compile mixed result list C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.CResultMixed = type { i64, i64, i64 }"));
+        assert!(library.contains("%T.R_Int_Str = type"));
+        assert!(library.contains("%T.R_Bool_Str = type"));
+        assert!(library.contains("%T.R_Str_Bool = type"));
+        assert!(library.contains("%T.R_Str_Int = type"));
+        for elem in ["%T.CResultMixed", "%T.R_Int_Str", "%T.R_Str_Int"] {
+            assert!(
+                library
+                    .lines()
+                    .any(|line| line.contains(&format!("getelementptr {elem}, ptr null, i64"))),
+                "missing list element array allocation for {elem}"
+            );
+        }
+        assert!(library.contains("declare %T.CList @host_rows_is(%T.CList)"));
+        assert!(library.contains("declare %T.CList @host_rows_sb(%T.CList)"));
+        assert!(library.contains("call %T.CList @host_rows_is(%T.CList"));
+        assert!(library.contains("define %T.CList @echo_rows_is(%T.CList %arg0)"));
+        assert!(library.contains("define %T.CList @make_rows_si()"));
+        assert!(library.contains("call ptr @octo_str_clone"));
+        assert!(library.contains("inttoptr i64"));
+        assert!(library.contains("ptrtoint ptr"));
+        let executable = emit(&program);
+        assert!(executable.contains("%T.CResultMixed = type { i64, i64, i64 }"));
+        assert!(executable.contains("call %T.CList @host_rows_is(%T.CList"));
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(wasm_library.contains("%T.CResultMixed = type { i64, i64, i64 }"));
+        assert!(wasm_library.contains("declare %T.CList @host_rows_is(%T.CList)"));
+        assert!(wasm_library.contains("define %T.CList @echo_rows_is(%T.CList %arg0)"));
+    }
+
+    #[test]
+    fn emits_c_abi_lists_of_struct_options_and_results() {
+        let program = crate::compile_to_mir(
+            "struct Point:\n    x: Int\n    y: Bool\n\nstruct Flag:\n    on: Bool\n\nextern \"C\":\n    def host_opts(xs: List[Option[Point]]) -> List[Option[Flag]]\n    def host_res(xs: List[Result[Point, Flag]]) -> List[Result[Flag, Point]]\n\nexport \"C\" def echo_opts(xs: List[Option[Point]]) -> List[Option[Point]]:\n    return xs\n\nexport \"C\" def make_opts() -> List[Option[Flag]]:\n    rows: List[Option[Flag]] = [Some(Flag(True)), None]\n    return rows\n\nexport \"C\" def echo_res(xs: List[Result[Point, Flag]]) -> List[Result[Point, Flag]]:\n    return xs\n\nexport \"C\" def make_res() -> List[Result[Flag, Point]]:\n    rows: List[Result[Flag, Point]] = [Ok(Flag(True)), Err(Point(3, False))]\n    return rows\n\nexport \"C\" def echo_nested(xs: List[List[Option[Point]]]) -> List[List[Option[Point]]]:\n    return xs\n\nexport \"C\" def opt_wrap(x: Option[List[Option[Point]]]) -> Option[List[Option[Point]]]:\n    return x\n\ndef main():\n    xs: List[Option[Point]] = [Some(Point(1, True)), None]\n    p: List[Option[Flag]] = host_opts(xs)\n    print(len(p))\n    r: List[Result[Point, Flag]] = [Ok(Point(2, False))]\n    q: List[Result[Flag, Point]] = host_res(r)\n    print(len(q))\n",
+            "test.octo",
+        )
+        .expect("compile struct option/result list C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.COptionStruct = type { i64, i64, i64 }"));
+        assert!(library.contains("%T.CResultStruct = type { i64, i64, i64 }"));
+        assert!(library.contains("%T.CStruct_Point = type { i64, i64 }"));
+        assert!(library.contains("%T.CStruct_Flag = type { i64, i64 }"));
+        assert!(library.contains("%T.O_S_Point = type"));
+        assert!(library.contains("%T.O_S_Flag = type"));
+        assert!(library.contains("%T.R_S_Point_S_Flag = type"));
+        assert!(library.contains("%T.R_S_Flag_S_Point = type"));
+        for elem in [
+            "%T.COptionStruct",
+            "%T.CResultStruct",
+            "%T.O_S_Point",
+            "%T.O_S_Flag",
+            "%T.R_S_Point_S_Flag",
+            "%T.R_S_Flag_S_Point",
+        ] {
+            assert!(
+                library
+                    .lines()
+                    .any(|line| line.contains(&format!("getelementptr {elem}, ptr null"))),
+                "missing list element array allocation for {elem}"
+            );
+        }
+        assert!(library.contains("declare %T.CList @host_opts(%T.CList)"));
+        assert!(library.contains("declare %T.CList @host_res(%T.CList)"));
+        assert!(library.contains("call %T.CList @host_opts(%T.CList"));
+        assert!(library.contains("call %T.CList @host_res(%T.CList"));
+        assert!(library.contains("define %T.CList @echo_opts(%T.CList %arg0)"));
+        assert!(library.contains("define %T.CList @echo_res(%T.CList %arg0)"));
+        assert!(library.contains("icmp ne i64"));
+        assert!(library.contains("zext i1"));
+        let executable = emit(&program);
+        assert!(executable.contains("%T.COptionStruct = type { i64, i64, i64 }"));
+        assert!(executable.contains("call %T.CList @host_opts(%T.CList"));
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(wasm_library.contains("%T.COptionStruct = type { i64, i64, i64 }"));
+        assert!(wasm_library.contains("%T.CResultStruct = type { i64, i64, i64 }"));
+        assert!(wasm_library.contains("declare %T.CList @host_opts(%T.CList)"));
+        assert!(wasm_library.contains("define %T.CList @echo_opts(%T.CList %arg0)"));
+    }
+
+    #[test]
+    fn emits_c_abi_lists_of_enum_options_and_results() {
+        let program = crate::compile_to_mir(
+            "enum Shape:\n    Dot\n    Circle(Int)\n    Flag(Bool)\n\nenum Unit:\n    A\n    B\n\nextern \"C\":\n    def host_opts(xs: List[Option[Shape]]) -> List[Option[Shape]]\n    def host_res(xs: List[Result[Shape, Unit]]) -> List[Result[Unit, Shape]]\n\nexport \"C\" def echo_opts(xs: List[Option[Shape]]) -> List[Option[Shape]]:\n    return xs\n\nexport \"C\" def make_opts() -> List[Option[Shape]]:\n    rows: List[Option[Shape]] = [Some(Shape.Flag(True)), None]\n    return rows\n\nexport \"C\" def echo_res(xs: List[Result[Shape, Unit]]) -> List[Result[Shape, Unit]]:\n    return xs\n\nexport \"C\" def make_res() -> List[Result[Shape, Unit]]:\n    rows: List[Result[Shape, Unit]] = [Ok(Shape.Circle(5)), Err(Unit.B)]\n    return rows\n\nexport \"C\" def echo_nested(xs: List[List[Option[Shape]]]) -> List[List[Option[Shape]]]:\n    return xs\n\nexport \"C\" def opt_wrap(x: Option[List[Option[Shape]]]) -> Option[List[Option[Shape]]]:\n    return x\n\ndef main():\n    xs: List[Option[Shape]] = [Some(Shape.Circle(1)), None]\n    ys: List[Option[Shape]] = host_opts(xs)\n    print(len(ys))\n    rs: List[Result[Shape, Unit]] = [Ok(Shape.Flag(False))]\n    out: List[Result[Unit, Shape]] = host_res(rs)\n    print(len(out))\n",
+            "test.octo",
+        )
+        .expect("compile enum option/result list C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.COptionEnum = type { i64, i64, i64 }"));
+        assert!(library.contains("%T.CResultEnum = type { i64, i64, i64 }"));
+        assert!(library.contains("%T.E_Shape = type"));
+        assert!(library.contains("%T.E_Unit = type"));
+        assert!(library.contains("%T.O_E_Shape = type"));
+        assert!(library.contains("%T.R_E_Shape_E_Unit = type"));
+        assert!(library.contains("%T.R_E_Unit_E_Shape = type"));
+        for elem in ["%T.COptionEnum", "%T.CResultEnum"] {
+            assert!(
+                library
+                    .lines()
+                    .any(|line| line.contains(&format!("getelementptr {elem}, ptr null"))),
+                "missing C list element array allocation for {elem}"
+            );
+        }
+        for elem in ["%T.O_E_Shape", "%T.R_E_Shape_E_Unit", "%T.R_E_Unit_E_Shape"] {
+            assert!(
+                library
+                    .lines()
+                    .any(|line| line.contains(&format!("getelementptr {elem}, ptr null"))),
+                "missing internal list element array allocation for {elem}"
+            );
+        }
+        assert!(library.contains("declare %T.CList @host_opts(%T.CList)"));
+        assert!(library.contains("declare %T.CList @host_res(%T.CList)"));
+        assert!(library.contains("call %T.CList @host_opts(%T.CList"));
+        assert!(library.contains("call %T.CList @host_res(%T.CList"));
+        assert!(library.contains("define %T.CList @echo_opts(%T.CList %arg0)"));
+        assert!(library.contains("define %T.CList @echo_res(%T.CList %arg0)"));
+        assert!(library.contains("define %T.CList @make_opts()"));
+        assert!(library.contains("define %T.CList @make_res()"));
+        assert!(library.contains("define %T.CList @echo_nested(%T.CList %arg0)"));
+        assert!(library.contains("define void @opt_wrap(ptr sret(%T.COptionList)"));
+        assert!(library.contains("icmp ne i64"));
+        assert!(library.contains("zext i1"));
+        let executable = emit(&program);
+        assert!(executable.contains("%T.COptionEnum = type { i64, i64, i64 }"));
+        assert!(executable.contains("call %T.CList @host_opts(%T.CList"));
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(wasm_library.contains("%T.COptionEnum = type { i64, i64, i64 }"));
+        assert!(wasm_library.contains("%T.CResultEnum = type { i64, i64, i64 }"));
+        assert!(wasm_library.contains("declare %T.CList @host_opts(%T.CList)"));
+        assert!(wasm_library.contains("define %T.CList @echo_opts(%T.CList %arg0)"));
+    }
+
+    #[test]
+    fn emits_c_abi_lists_of_builtin_enum_option_and_result_rows() {
+        let program = crate::compile_to_mir(
+            "extern \"C\":\n    def host_opt_rows(xs: List[Option[Result[Int, Bool]]]) -> List[Option[Result[Bool, Int]]]\n    def host_res_rows(xs: List[Result[Option[Int], Option[Bool]]]) -> List[Result[Option[Bool], Option[Int]]]\n\nexport \"C\" def echo_opt_rows(xs: List[Option[Result[Int, Bool]]]) -> List[Option[Result[Int, Bool]]]:\n    return xs\n\nexport \"C\" def make_opt_rows() -> List[Option[Result[Int, Bool]]]:\n    rows: List[Option[Result[Int, Bool]]] = [Some(Ok(1)), None, Some(Err(True))]\n    return rows\n\nexport \"C\" def echo_res_rows(xs: List[Result[Option[Int], Option[Bool]]]) -> List[Result[Option[Int], Option[Bool]]]:\n    return xs\n\nexport \"C\" def make_res_rows() -> List[Result[Option[Int], Option[Bool]]]:\n    rows: List[Result[Option[Int], Option[Bool]]] = [Ok(Some(2)), Err(None)]\n    return rows\n\nexport \"C\" def echo_nested(xs: List[List[Option[Result[Int, Bool]]]]) -> List[List[Option[Result[Int, Bool]]]]:\n    return xs\n\nexport \"C\" def opt_wrap(x: Option[List[Option[Result[Int, Bool]]]]) -> Option[List[Option[Result[Int, Bool]]]]:\n    return x\n\ndef main():\n    xs: List[Option[Result[Int, Bool]]] = [Some(Ok(1)), None]\n    ys: List[Option[Result[Bool, Int]]] = host_opt_rows(xs)\n    print(len(ys))\n    rs: List[Result[Option[Int], Option[Bool]]] = [Ok(Some(2))]\n    out: List[Result[Option[Bool], Option[Int]]] = host_res_rows(rs)\n    print(len(out))\n",
+            "test.octo",
+        )
+        .expect("compile built-in enum option/result row C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.COptionEnum = type { i64, i64, i64 }"));
+        assert!(library.contains("%T.CResultEnum = type { i64, i64, i64 }"));
+        assert!(library.contains("%T.O_R_Int_Bool = type"));
+        assert!(library.contains("%T.R_Int_Bool = type"));
+        assert!(library.contains("%T.O_R_Bool_Int = type"));
+        assert!(library.contains("%T.R_O_Int_O_Bool = type"));
+        assert!(library.contains("%T.O_Bool = type"));
+        assert!(library.contains("%T.O_Int = type"));
+        for elem in [
+            "%T.COptionEnum",
+            "%T.CResultEnum",
+            "%T.O_R_Int_Bool",
+            "%T.R_O_Int_O_Bool",
+            "%T.O_R_Bool_Int",
+            "%T.R_O_Bool_O_Int",
+        ] {
+            assert!(
+                library
+                    .lines()
+                    .any(|line| line.contains(&format!("getelementptr {elem}, ptr null"))),
+                "missing list element array allocation for {elem}"
+            );
+        }
+        assert!(library.contains("declare %T.CList @host_opt_rows(%T.CList)"));
+        assert!(library.contains("declare %T.CList @host_res_rows(%T.CList)"));
+        assert!(library.contains("call %T.CList @host_opt_rows(%T.CList"));
+        assert!(library.contains("call %T.CList @host_res_rows(%T.CList"));
+        for symbol in [
+            "echo_opt_rows",
+            "make_opt_rows",
+            "echo_res_rows",
+            "make_res_rows",
+            "echo_nested",
+        ] {
+            assert!(
+                library.contains(&format!("define %T.CList @{symbol}(")),
+                "missing export {symbol}"
+            );
+        }
+        assert!(library.contains("define void @opt_wrap(ptr sret(%T.COptionList)"));
+        let executable = emit(&program);
+        assert!(executable.contains("%T.COptionEnum = type { i64, i64, i64 }"));
+        assert!(executable.contains("call %T.CList @host_opt_rows(%T.CList"));
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(wasm_library.contains("%T.COptionEnum = type { i64, i64, i64 }"));
+        assert!(wasm_library.contains("%T.CResultEnum = type { i64, i64, i64 }"));
+        assert!(wasm_library.contains("declare %T.CList @host_opt_rows(%T.CList)"));
+        assert!(wasm_library.contains("define %T.CList @echo_opt_rows(%T.CList %arg0)"));
+    }
+
+    #[test]
+    fn emits_c_abi_affine_user_enum_values() {
+        let program = crate::compile_to_mir(
+            "enum Msg:\n    Text(Str)\n    Count(Int)\n    Flag(Bool)\n    Blank\n\nextern \"C\":\n    def host_msg(x: Msg) -> Msg\n\nexport \"C\" def echo_msg(x: Msg) -> Msg:\n    return x\n\nexport \"C\" def make_msg() -> Msg:\n    return Msg.Text(\"ab\" + \"c\")\n\ndef main():\n    y: Msg = host_msg(Msg.Text(\"x\" + \"y\"))\n    match y:\n        case Msg.Text(s):\n            print(len(s))\n        case Msg.Count(v):\n            print(v)\n        case Msg.Flag(b):\n            if b:\n                print(1)\n            else:\n                print(0)\n        case Msg.Blank:\n            print(-1)\n",
+            "test.octo",
+        )
+        .expect("compile affine user enum value C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.CEnumAffine = type { i64, i64, i64 }"));
+        assert!(!library.contains("%T.CEnum = type"));
+        assert!(library.contains("%T.E_Msg = type"));
+        assert!(library.contains("sret(%T.CEnumAffine)"));
+        assert!(library.contains("byval(%T.CEnumAffine)"));
+        assert!(library.contains("declare void @host_msg(ptr sret(%T.CEnumAffine)"));
+        assert!(library.contains("call void @host_msg(ptr sret(%T.CEnumAffine)"));
+        assert!(library.contains("define void @echo_msg(ptr sret(%T.CEnumAffine)"));
+        assert!(library.contains("define void @make_msg(ptr sret(%T.CEnumAffine)"));
+        assert!(library.contains("inttoptr i64"));
+        assert!(library.contains("ptrtoint ptr"));
+        assert!(library.contains("call ptr @octo_str_clone"));
+        let executable = emit(&program);
+        assert!(executable.contains("%T.CEnumAffine = type { i64, i64, i64 }"));
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(wasm_library.contains("%T.CEnumAffine = type { i64, i64, i64 }"));
+        assert!(wasm_library.contains("declare %T.CEnumAffine @host_msg(%T.CEnumAffine)"));
+        assert!(wasm_library.contains("define %T.CEnumAffine @echo_msg(%T.CEnumAffine %arg0)"));
+        assert!(wasm_library.contains("define %T.CEnumAffine @make_msg()"));
+        assert!(!wasm_library.contains("@echo_msg(%T.CEnum %arg0)"));
+    }
+
+    #[test]
+    fn emits_c_abi_lists_with_affine_enum_element_rows() {
+        let program = crate::compile_to_mir(
+            "export \"C\" def echo_opts(xs: List[Option[Str]]) -> List[Option[Str]]:\n    return xs\n\nexport \"C\" def echo_res(xs: List[Result[Str, Str]]) -> List[Result[Str, Str]]:\n    return xs\n\nextern \"C\":\n    def host_opts(xs: List[Option[Str]]) -> List[Option[Str]]\n    def host_res(xs: List[Result[Str, Str]]) -> List[Result[Str, Str]]\n\ndef main():\n    xs: List[Option[Str]] = [Some(\"a\" + \"b\"), None]\n    out: List[Option[Str]] = host_opts(xs)\n    print(len(out))\n    rs: List[Result[Str, Str]] = [Ok(\"k\"), Err(\"e\")]\n    ro: List[Result[Str, Str]] = host_res(rs)\n    print(len(ro))\n",
+            "test.octo",
+        )
+        .expect("compile affine-enum list C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.COptionStr = type { i64, %T.CStr }"));
+        assert!(library.contains("%T.CResultStr = type { i64, %T.CStr }"));
+        assert!(library.contains("%T.O_Str = type"));
+        assert!(library.contains("%T.R_Str_Str = type"));
+        for elem in ["%T.COptionStr", "%T.O_Str", "%T.CResultStr", "%T.R_Str_Str"] {
+            assert!(
+                library
+                    .lines()
+                    .any(|line| line.contains(&format!("getelementptr {elem}, ptr null"))),
+                "missing list element array allocation for {elem}"
+            );
+        }
+        let executable = emit_library(&program);
+        assert!(executable.contains("%T.COptionStr = type { i64, %T.CStr }"));
+        assert!(executable.contains("%T.CResultStr = type { i64, %T.CStr }"));
+        for symbol in ["host_opts", "host_res"] {
+            assert!(
+                library.contains(&format!("declare %T.CList @{symbol}(%T.CList)")),
+                "missing extern declaration for {symbol}"
+            );
+        }
+        assert!(library.contains("call %T.CList @host_opts(%T.CList"));
+        assert!(library.contains("call %T.CList @host_res(%T.CList"));
+    }
+
+    #[test]
+    fn emits_c_abi_option_lists_of_affine_enum_elements() {
+        let program = crate::compile_to_mir(
+            "export \"C\" def echo_opt_opts(x: Option[List[Option[Str]]]) -> Option[List[Option[Str]]]:\n    return x\n\nexport \"C\" def echo_opt_res(x: Option[List[Result[Str, Str]]]) -> Option[List[Result[Str, Str]]]:\n    return x\n\nextern \"C\":\n    def host_opt_opts(x: Option[List[Option[Str]]]) -> Option[List[Option[Str]]]\n    def host_opt_res(x: Option[List[Result[Str, Str]]]) -> Option[List[Result[Str, Str]]]\n\ndef main():\n    xs: List[Option[Str]] = [Some(\"a\" + \"b\"), None]\n    x: Option[List[Option[Str]]] = Some(xs)\n    y: Option[List[Option[Str]]] = host_opt_opts(x)\n    match y:\n        case Some(rows):\n            print(len(rows))\n        case None:\n            print(-1)\n    rs: List[Result[Str, Str]] = [Ok(\"k\"), Err(\"e\")]\n    r: Option[List[Result[Str, Str]]] = Some(rs)\n    o: Option[List[Result[Str, Str]]] = host_opt_res(r)\n    match o:\n        case Some(rows):\n            print(len(rows))\n        case None:\n            print(-1)\n",
+            "test.octo",
+        )
+        .expect("compile option-list affine-enum C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.COptionList = type { i64, %T.CList }"));
+        assert!(library.contains("%T.COptionStr = type { i64, %T.CStr }"));
+        assert!(library.contains("%T.CResultStr = type { i64, %T.CStr }"));
+        assert!(library.contains("%T.O_Str = type"));
+        assert!(library.contains("%T.R_Str_Str = type"));
+        for elem in ["%T.COptionStr", "%T.CResultStr", "%T.O_Str", "%T.R_Str_Str"] {
+            assert!(
+                library
+                    .lines()
+                    .any(|line| line.contains(&format!("getelementptr {elem}, ptr null"))),
+                "missing option-list element allocation for {elem}"
+            );
+        }
+        for symbol in ["host_opt_opts", "host_opt_res"] {
+            assert!(library.contains(symbol), "missing extern symbol {symbol}");
+        }
+    }
+
+    #[test]
+    fn emits_c_abi_nested_lists_with_affine_enum_elements() {
+        let program = crate::compile_to_mir(
+            "export \"C\" def echo_nested_opts(xs: List[List[Option[Str]]]) -> List[List[Option[Str]]]:\n    return xs\n\nexport \"C\" def echo_nested_res(xs: List[List[Result[Str, Str]]]) -> List[List[Result[Str, Str]]]:\n    return xs\n\nexport \"C\" def echo_opt_deep(x: Option[List[List[Option[Str]]]]) -> Option[List[List[Option[Str]]]]:\n    return x\n\nextern \"C\":\n    def host_nested_opts(xs: List[List[Option[Str]]]) -> List[List[Option[Str]]]\n    def host_opt_deep(x: Option[List[List[Option[Str]]]]) -> Option[List[List[Option[Str]]]]\n\ndef main():\n    grid: List[List[Option[Str]]] = [[Some(\"a\" + \"b\"), None]]\n    g2: List[List[Option[Str]]] = host_nested_opts(grid)\n    print(len(g2))\n    opt: Option[List[List[Option[Str]]]] = Some([[Some(\"p\" + \"q\")]])\n    o2: Option[List[List[Option[Str]]]] = host_opt_deep(opt)\n    match o2:\n        case Some(rows):\n            print(len(rows))\n        case None:\n            print(-1)\n",
+            "test.octo",
+        )
+        .expect("compile nested affine-enum list C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.COptionStr = type { i64, %T.CStr }"));
+        assert!(library.contains("%T.CResultStr = type { i64, %T.CStr }"));
+        assert!(library.contains("%T.COptionList = type { i64, %T.CList }"));
+        assert!(library.contains("%T.O_Str = type"));
+        assert!(library.contains("%T.R_Str_Str = type"));
+        assert!(library.contains("%T.L_O_Str = type"));
+        assert!(library.contains("%T.L_L_O_Str = type"));
+        assert!(library.contains("%T.L_R_Str_Str = type"));
+        for elem in ["%T.COptionStr", "%T.CResultStr", "%T.O_Str", "%T.R_Str_Str"] {
+            assert!(
+                library
+                    .lines()
+                    .any(|line| line.contains(&format!("getelementptr {elem}, ptr null"))),
+                "missing nested element allocation for {elem}"
+            );
+        }
+        for symbol in ["host_nested_opts", "host_opt_deep"] {
+            assert!(library.contains(symbol), "missing extern symbol {symbol}");
+        }
+    }
+
+    #[test]
+    fn emits_c_abi_lists_of_option_lists() {
+        let program = crate::compile_to_mir(
+            "export \"C\" def echo_rows(xs: List[Option[List[Int]]]) -> List[Option[List[Int]]]:\n    return xs\n\nexport \"C\" def make_rows() -> List[Option[List[Str]]]:\n    rows: List[Option[List[Str]]] = [Some([\"a\" + \"b\"]), None]\n    return rows\n\nextern \"C\":\n    def host_rows(xs: List[Option[List[Int]]]) -> List[Option[List[Int]]]\n\ndef main():\n    xs: List[Option[List[Int]]] = [Some([1])]\n    ys: List[Option[List[Int]]] = host_rows(xs)\n    print(len(ys))\n",
+            "test.octo",
+        )
+        .expect("compile option-list element C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.COptionList = type { i64, %T.CList }"));
+        assert!(library.contains("%T.O_L_Int = type"));
+        assert!(library.contains("%T.O_L_Str = type"));
+        assert!(library.contains("%T.L_O_L_Int = type"));
+        assert!(library.contains("%T.L_O_L_Str = type"));
+        assert!(library.contains("%T.CList = type { ptr, i64 }"));
+        for elem in ["%T.COptionList", "%T.O_L_Int", "%T.O_L_Str"] {
+            assert!(
+                library
+                    .lines()
+                    .any(|line| line.contains(&format!("getelementptr {elem}, ptr null"))),
+                "missing option-list element array allocation for {elem}"
+            );
+        }
+        assert!(library.contains("declare %T.CList @host_rows(%T.CList)"));
+        assert!(library.contains("call %T.CList @host_rows(%T.CList"));
+    }
+
+    #[test]
+    fn emits_c_abi_nested_scalar_options() {
+        let program = crate::compile_to_mir(
+            "export \"C\" def echo_opt2(x: Option[Option[Int]]) -> Option[Option[Int]]:\n    return x\n\nexport \"C\" def echo_flag2(x: Option[Option[Bool]]) -> Option[Option[Bool]]:\n    return x\n\nextern \"C\":\n    def host_opt2(x: Option[Option[Int]]) -> Option[Option[Int]]\n\ndef main():\n    v: Option[Option[Int]] = Some(Some(1))\n    w: Option[Option[Int]] = host_opt2(v)\n    match w:\n        case Some(inner):\n            match inner:\n                case Some(x):\n                    print(x)\n                case None:\n                    print(0)\n        case None:\n            print(-1)\n",
+            "test.octo",
+        )
+        .expect("compile nested scalar option C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.COption = type { i64, i64 }"));
+        assert!(library.contains("%T.COptionOption = type { i64, %T.COption }"));
+        assert!(library.contains("%T.O_O_Int = type"));
+        assert!(library.contains("%T.O_O_Bool = type"));
+        assert!(library.contains("sret(%T.COptionOption)"));
+        assert!(library.contains("byval(%T.COptionOption)"));
+        assert!(library.contains("@host_opt2("));
+        assert!(library.contains("call void @host_opt2"));
+        let scalar_only = crate::compile_to_mir(
+            "export \"C\" def echo_opt(x: Option[Int]) -> Option[Int]:\n    return x\n",
+            "scalar.octo",
+        )
+        .expect("compile scalar option fixture");
+        let scalar_ir = emit_library(&scalar_only);
+        assert!(scalar_ir.contains("%T.COption = type { i64, i64 }"));
+        assert!(!scalar_ir.contains("%T.COptionOption"));
+    }
+
+    #[test]
+    fn emits_c_abi_lists_of_nested_scalar_options() {
+        let program = crate::compile_to_mir(
+            "export \"C\" def echo_opt2_rows(xs: List[Option[Option[Int]]]) -> List[Option[Option[Int]]]:\n    return xs\n\nexport \"C\" def echo_opt2_flags(xs: List[Option[Option[Bool]]]) -> List[Option[Option[Bool]]]:\n    return xs\n\nextern \"C\":\n    def host_opt2_flags(xs: List[Option[Option[Bool]]]) -> List[Option[Option[Bool]]]\n\ndef main():\n    xs: List[Option[Option[Int]]] = [Some(Some(1)), Some(None), None]\n    print(len(xs))\n    flags: List[Option[Option[Bool]]] = host_opt2_flags([Some(Some(True)), None])\n    print(len(flags))\n",
+            "test.octo",
+        )
+        .expect("compile nested scalar option list fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.COptionOption = type { i64, %T.COption }"));
+        assert!(library.contains("%T.O_O_Int = type"));
+        assert!(library.contains("%T.O_O_Bool = type"));
+        assert!(library.contains("@host_opt2_flags("));
+        assert!(library.contains("call %T.CList @host_opt2_flags("));
+        assert!(library.contains("store %T.COptionOption"));
+        assert!(library.contains("load %T.O_O_Int"));
+    }
+
+    #[test]
+    fn emits_c_abi_triple_nested_scalar_options() {
+        let program = crate::compile_to_mir(
+            "export \"C\" def echo_opt3(x: Option[Option[Option[Int]]]) -> Option[Option[Option[Int]]]:\n    return x\n\nexport \"C\" def echo_opt3_rows(xs: List[Option[Option[Option[Int]]]]) -> List[Option[Option[Option[Int]]]]:\n    return xs\n\nextern \"C\":\n    def host_opt3(x: Option[Option[Option[Int]]]) -> Option[Option[Option[Int]]]\n    def host_opt3_flags(xs: List[Option[Option[Option[Bool]]]]) -> List[Option[Option[Option[Bool]]]]\n\ndef main():\n    v: Option[Option[Option[Int]]] = Some(Some(Some(1)))\n    w: Option[Option[Option[Int]]] = host_opt3(v)\n    print(0)\n    xs: List[Option[Option[Option[Int]]]] = [Some(Some(Some(1))), None]\n    print(len(xs))\n    flags: List[Option[Option[Option[Bool]]]] = host_opt3_flags([Some(Some(Some(True))), None])\n    print(len(flags))\n",
+            "test.octo",
+        )
+        .expect("compile triple nested scalar option C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.COption = type { i64, i64 }"));
+        assert!(library.contains("%T.COptionOption = type { i64, %T.COption }"));
+        assert!(library.contains("%T.COptionOptionOption = type { i64, %T.COptionOption }"));
+        assert!(library.contains("%T.O_O_O_Int = type"));
+        assert!(library.contains("%T.O_O_O_Bool = type"));
+        assert!(library.contains("sret(%T.COptionOptionOption)"));
+        assert!(library.contains("byval(%T.COptionOptionOption)"));
+        assert!(library.contains("store %T.COptionOptionOption"));
+        assert!(library.contains("load %T.O_O_O_Int"));
+        assert!(library.contains("@host_opt3("));
+        assert!(library.contains("call %T.CList @host_opt3_flags("));
+        let scalar_only = crate::compile_to_mir(
+            "export \"C\" def echo_opt2(x: Option[Option[Int]]) -> Option[Option[Int]]:\n    return x\n",
+            "opt2.octo",
+        )
+        .expect("compile depth2 option fixture");
+        let opt2_ir = emit_library(&scalar_only);
+        assert!(opt2_ir.contains("%T.COptionOption = type { i64, %T.COption }"));
+        assert!(!opt2_ir.contains("%T.COptionOptionOption"));
+    }
+
+    #[test]
+    fn emits_c_abi_depth_four_nested_scalar_options() {
+        let program = crate::compile_to_mir(
+            "export \"C\" def echo_opt4(x: Option[Option[Option[Option[Int]]]]) -> Option[Option[Option[Option[Int]]]]:\n    return x\n\nexport \"C\" def echo_opt4_rows(xs: List[Option[Option[Option[Option[Int]]]]]) -> List[Option[Option[Option[Option[Int]]]]]:\n    return xs\n\nextern \"C\":\n    def host_opt4(x: Option[Option[Option[Option[Int]]]]) -> Option[Option[Option[Option[Int]]]]\n    def host_opt4_flags(xs: List[Option[Option[Option[Option[Bool]]]]]) -> List[Option[Option[Option[Option[Bool]]]]]\n\ndef main():\n    v: Option[Option[Option[Option[Int]]]] = Some(Some(Some(Some(1))))\n    w: Option[Option[Option[Option[Int]]]] = host_opt4(v)\n    print(0)\n    xs: List[Option[Option[Option[Option[Int]]]]] = [Some(Some(Some(Some(1)))), None]\n    print(len(xs))\n    flags: List[Option[Option[Option[Option[Bool]]]]] = host_opt4_flags([Some(Some(Some(Some(True)))), None])\n    print(len(flags))\n",
+            "test.octo",
+        )
+        .expect("compile depth four nested scalar option C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.COptionOptionOption = type { i64, %T.COptionOption }"));
+        assert!(
+            library.contains("%T.COptionOptionOptionOption = type { i64, %T.COptionOptionOption }")
+        );
+        assert!(library.contains("%T.O_O_O_O_Int = type"));
+        assert!(library.contains("%T.O_O_O_O_Bool = type"));
+        assert!(library.contains("sret(%T.COptionOptionOptionOption)"));
+        assert!(library.contains("byval(%T.COptionOptionOptionOption)"));
+        assert!(library.contains("store %T.COptionOptionOptionOption"));
+        assert!(library.contains("load %T.O_O_O_O_Int"));
+        assert!(library.contains("@host_opt4("));
+        assert!(library.contains("call %T.CList @host_opt4_flags("));
+        let depth3_only = crate::compile_to_mir(
+            "export \"C\" def echo_opt3(x: Option[Option[Option[Int]]]) -> Option[Option[Option[Int]]]:\n    return x\n",
+            "opt3.octo",
+        )
+        .expect("compile depth3 option fixture");
+        let opt3_ir = emit_library(&depth3_only);
+        assert!(opt3_ir.contains("%T.COptionOptionOption = type { i64, %T.COptionOption }"));
+        assert!(!opt3_ir.contains("%T.COptionOptionOptionOption"));
+    }
+
+    #[test]
+    fn emits_c_abi_depth_five_nested_scalar_options() {
+        let program = crate::compile_to_mir(
+            "export \"C\" def echo_opt5(x: Option[Option[Option[Option[Option[Int]]]]]) -> Option[Option[Option[Option[Option[Int]]]]]:\n    return x\n\nexport \"C\" def echo_opt5_rows(xs: List[Option[Option[Option[Option[Option[Int]]]]]]) -> List[Option[Option[Option[Option[Option[Int]]]]]]:\n    return xs\n\nextern \"C\":\n    def host_opt5(x: Option[Option[Option[Option[Option[Int]]]]]) -> Option[Option[Option[Option[Option[Int]]]]]\n\ndef main():\n    v: Option[Option[Option[Option[Option[Int]]]]] = Some(Some(Some(Some(Some(1)))))\n    w: Option[Option[Option[Option[Option[Int]]]]] = host_opt5(v)\n    print(0)\n    xs: List[Option[Option[Option[Option[Option[Int]]]]]] = [Some(Some(Some(Some(Some(1))))), None]\n    print(len(xs))\n",
+            "test.octo",
+        )
+        .expect("compile depth five nested scalar option C ABI fixture");
+        let library = emit_library(&program);
+        assert!(
+            library.contains("%T.COptionOptionOptionOption = type { i64, %T.COptionOptionOption }")
+        );
+        assert!(library.contains(
+            "%T.COptionOptionOptionOptionOption = type { i64, %T.COptionOptionOptionOption }"
+        ));
+        assert!(library.contains("%T.O_O_O_O_O_Int = type"));
+        assert!(library.contains("sret(%T.COptionOptionOptionOptionOption)"));
+        assert!(library.contains("byval(%T.COptionOptionOptionOptionOption)"));
+        assert!(library.contains("store %T.COptionOptionOptionOptionOption"));
+        assert!(library.contains("@host_opt5("));
+        assert!(library.contains("call void @host_opt5("));
+    }
+
+    #[test]
+    fn emits_match_scrutinee_and_borrow_view_drop_flags_without_ownership() {
+        let program = crate::compile_to_mir(
+            "struct S:\n    name: Str\n\ndef main():\n    for i in 0..2:\n        o: Option[Str] = Some(\"x\" + \"y\")\n        match o.clone():\n            case Some(s):\n                print(len(s))\n            case None:\n                print(0)\n        s = S(\"a\" + \"b\")\n        print(len(s.name))\n",
+            "test.octo",
+        )
+        .expect("compile affine match/view fixture");
+        let ir = emit(&program);
+        let lines: Vec<&str> = ir.lines().collect();
+
+        let mut match_cleared = false;
+        for i in 0..lines.len().saturating_sub(2) {
+            if !lines[i].starts_with("  %t") || !lines[i].contains(" = load %T.O_Str, ptr %l") {
+                continue;
+            }
+            let local = lines[i].rsplit("ptr %l").next().expect("local id");
+            if lines[i + 1] == format!("  store i1 false, ptr %d{local}")
+                && lines[i + 2].contains("extractvalue %T.O_Str")
+                && lines[i + 2].ends_with(", 0")
+            {
+                match_cleared = true;
+            }
+        }
+        assert!(
+            match_cleared,
+            "match scrutinee drop flag must clear before tag dispatch"
+        );
+
+        let mut view_flag = None;
+        for i in 1..lines.len().saturating_sub(1) {
+            if !lines[i - 1].contains("extractvalue %T.S_S")
+                || !lines[i].starts_with("  store %T.Str %t")
+            {
+                continue;
+            }
+            let Some((_, local)) = lines[i].rsplit_once("ptr %l") else {
+                continue;
+            };
+            let local = local.trim();
+            if lines[i + 1] == format!("  store i1 false, ptr %d{local}") {
+                view_flag = Some(format!("%d{local}"));
+            }
+        }
+        let view_flag = view_flag.expect("borrow view temp is assigned from a field read");
+        assert!(
+            !lines
+                .iter()
+                .any(|line| line.contains(&format!("load i1, ptr {view_flag}"))),
+            "borrow view temp must never acquire drop ownership"
+        );
+    }
+
+    #[test]
+    fn emits_c_abi_mixed_result_option_values_and_rows() {
+        let program = crate::compile_to_mir(
+            "export \"C\" def echo_opt_mix(x: Option[Result[Int, Str]]) -> Option[Result[Int, Str]]:\n    return x\n\nexport \"C\" def echo_opt_mix_rows(xs: List[Option[Result[Str, Bool]]]) -> List[Option[Result[Str, Bool]]]:\n    return xs\n\nextern \"C\":\n    def host_opt_mix(x: Option[Result[Int, Str]]) -> Option[Result[Int, Str]]\n\ndef main():\n    v: Option[Result[Int, Str]] = Some(Ok(1))\n    w: Option[Result[Int, Str]] = host_opt_mix(v)\n    print(0)\n",
+            "test.octo",
+        )
+        .expect("compile mixed result option C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.CResultMixed = type { i64, i64, i64 }"));
+        assert!(library.contains("%T.COptionMixedResult = type { i64, %T.CResultMixed }"));
+        assert!(library.contains("sret(%T.COptionMixedResult)"));
+        assert!(library.contains("byval(%T.COptionMixedResult)"));
+        assert!(library.contains("@host_opt_mix("));
+        assert!(library.contains("call void @host_opt_mix"));
+        assert!(library.contains("store %T.COptionMixedResult"));
+    }
+
+    #[test]
+    fn emits_c_abi_nested_str_option_values_and_rows() {
+        let program = crate::compile_to_mir(
+            "export \"C\" def echo_opt_opt_str(x: Option[Option[Str]]) -> Option[Option[Str]]:\n    return x\n\nexport \"C\" def echo_opt_opt_str_rows(xs: List[Option[Option[Str]]]) -> List[Option[Option[Str]]]:\n    return xs\n\nextern \"C\":\n    def host_opt_opt_str(x: Option[Option[Str]]) -> Option[Option[Str]]\n\ndef main():\n    v: Option[Option[Str]] = Some(Some(\"a\" + \"b\"))\n    w: Option[Option[Str]] = host_opt_opt_str(v)\n    print(0)\n",
+            "test.octo",
+        )
+        .expect("compile nested str option C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.COptionStr = type { i64, %T.CStr }"));
+        assert!(library.contains("%T.COptionOptionStr = type { i64, %T.COptionStr }"));
+        assert!(library.contains("sret(%T.COptionOptionStr)"));
+        assert!(library.contains("byval(%T.COptionOptionStr)"));
+        assert!(library.contains("@host_opt_opt_str("));
+        assert!(library.contains("call void @host_opt_opt_str"));
+        assert!(library.contains("store %T.COptionOptionStr"));
+    }
+
+    #[test]
+    fn emits_c_abi_depth3_str_option_values_and_rows() {
+        let program = crate::compile_to_mir(
+            "export \"C\" def echo_opt3(x: Option[Option[Option[Str]]]) -> Option[Option[Option[Str]]]:\n    return x\n\nexport \"C\" def echo_opt3_rows(xs: List[Option[Option[Option[Str]]]]) -> List[Option[Option[Option[Str]]]]:\n    return xs\n\nextern \"C\":\n    def host_opt3(x: Option[Option[Option[Str]]]) -> Option[Option[Option[Str]]]\n\ndef main():\n    v: Option[Option[Option[Str]]] = Some(Some(Some(\"a\" + \"b\")))\n    w: Option[Option[Option[Str]]] = host_opt3(v)\n    print(0)\n",
+            "test.octo",
+        )
+        .expect("compile depth-3 str option C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.COptionOptionOptionStr = type { i64, %T.COptionOptionStr }"));
+        assert!(library.contains("sret(%T.COptionOptionOptionStr)"));
+        assert!(library.contains("byval(%T.COptionOptionOptionStr)"));
+        assert!(library.contains("@host_opt3("));
+        assert!(library.contains("call void @host_opt3"));
+        assert!(library.contains("store %T.COptionOptionOptionStr"));
+    }
+
+    #[test]
+    fn emits_c_abi_depth4_str_option_values_and_rows() {
+        let program = crate::compile_to_mir(
+            "export \"C\" def echo_opt4(x: Option[Option[Option[Option[Str]]]]) -> Option[Option[Option[Option[Str]]]]:\n    return x\n\nexport \"C\" def echo_opt4_rows(xs: List[Option[Option[Option[Option[Str]]]]]) -> List[Option[Option[Option[Option[Str]]]]]:\n    return xs\n\nextern \"C\":\n    def host_opt4(x: Option[Option[Option[Option[Str]]]]) -> Option[Option[Option[Option[Str]]]]\n\ndef main():\n    v: Option[Option[Option[Option[Str]]]] = Some(Some(Some(Some(\"a\" + \"b\"))))\n    w: Option[Option[Option[Option[Str]]]] = host_opt4(v)\n    print(0)\n",
+            "test.octo",
+        )
+        .expect("compile depth-4 str option C ABI fixture");
+        let library = emit_library(&program);
+        assert!(
+            library.contains(
+                "%T.COptionOptionOptionOptionStr = type { i64, %T.COptionOptionOptionStr }"
+            )
+        );
+        assert!(library.contains("sret(%T.COptionOptionOptionOptionStr)"));
+        assert!(library.contains("byval(%T.COptionOptionOptionOptionStr)"));
+        assert!(library.contains("@host_opt4("));
+        assert!(library.contains("call void @host_opt4"));
+        assert!(library.contains("store %T.COptionOptionOptionOptionStr"));
+    }
+
+    #[test]
+    fn emits_c_abi_deep_str_option_values_and_rows() {
+        let ty5 = format!("{}Str{}", "Option[".repeat(5), "]".repeat(5));
+        let ty31 = format!("{}Str{}", "Option[".repeat(31), "]".repeat(31));
+        let source = format!(
+            "export \"C\" def echo_opt5(x: {ty5}) -> {ty5}:\n    return x\n\nexport \"C\" def echo_opt5_rows(xs: List[{ty5}]) -> List[{ty5}]:\n    return xs\n\nextern \"C\":\n    def host_opt31(x: {ty31}) -> {ty31}\n\ndef main():\n    v: {ty5} = Some(Some(Some(Some(Some(\"a\" + \"b\")))))\n    print(0)\n"
+        );
+        let program = crate::compile_to_mir(&source, "test.octo")
+            .expect("compile deep str option C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains(
+            "%T.COptionOptionOptionOptionOptionStr = type { i64, %T.COptionOptionOptionOptionStr }"
+        ));
+        assert!(library.contains("sret(%T.COptionOptionOptionOptionOptionStr)"));
+        assert!(library.contains("cabi_optoptoptoptoptstr_some"));
+        assert!(library.contains("octo_optoptoptoptoptstr_some"));
+        let name31 = format!("%T.COption{}Str", "Option".repeat(30));
+        let prev31 = format!("%T.COption{}Str", "Option".repeat(29));
+        assert!(library.contains(&format!("{name31} = type {{ i64, {prev31} }}")));
+        let decl_line = library
+            .lines()
+            .find(|line| line.contains("declare") && line.contains("@host_opt31"))
+            .expect("host_opt31 declaration");
+        assert!(decl_line.contains("sret"));
+        assert!(decl_line.contains(&format!("byval({name31})")));
+    }
+
+    #[test]
+    fn emits_c_abi_str_result_option_values_and_rows() {
+        let program = crate::compile_to_mir(
+            "export \"C\" def echo_opt_str_res(x: Option[Result[Str, Str]]) -> Option[Result[Str, Str]]:\n    return x\n\nexport \"C\" def echo_opt_str_res_rows(xs: List[Option[Result[Str, Str]]]) -> List[Option[Result[Str, Str]]]:\n    return xs\n\nextern \"C\":\n    def host_opt_str_res(x: Option[Result[Str, Str]]) -> Option[Result[Str, Str]]\n\ndef main():\n    v: Option[Result[Str, Str]] = Some(Ok(\"a\" + \"b\"))\n    w: Option[Result[Str, Str]] = host_opt_str_res(v)\n    print(0)\n",
+            "test.octo",
+        )
+        .expect("compile str result option C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.CResultStr = type { i64, %T.CStr }"));
+        assert!(library.contains("%T.COptionStrResult = type { i64, %T.CResultStr }"));
+        assert!(library.contains("sret(%T.COptionStrResult)"));
+        assert!(library.contains("byval(%T.COptionStrResult)"));
+        assert!(library.contains("@host_opt_str_res("));
+        assert!(library.contains("call void @host_opt_str_res"));
+        assert!(library.contains("store %T.COptionStrResult"));
+    }
+
+    #[test]
+    fn emits_c_abi_option_str_result_values_and_rows() {
+        let program = crate::compile_to_mir(
+            "export \"C\" def echo_opt_str_res(x: Result[Option[Str], Option[Str]]) -> Result[Option[Str], Option[Str]]:\n    return x\n\nexport \"C\" def echo_opt_str_res_rows(xs: List[Result[Option[Str], Option[Str]]]) -> List[Result[Option[Str], Option[Str]]]:\n    return xs\n\nextern \"C\":\n    def host_opt_str_res(x: Result[Option[Str], Option[Str]]) -> Result[Option[Str], Option[Str]]\n\ndef main():\n    v: Result[Option[Str], Option[Str]] = Ok(Some(\"a\" + \"b\"))\n    w: Result[Option[Str], Option[Str]] = host_opt_str_res(v)\n    print(0)\n",
+            "test.octo",
+        )
+        .expect("compile option str result C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.COptionStr = type { i64, %T.CStr }"));
+        assert!(library.contains("%T.CResultOptionStr = type { i64, %T.COptionStr }"));
+        assert!(library.contains("sret(%T.CResultOptionStr)"));
+        assert!(library.contains("byval(%T.CResultOptionStr)"));
+        assert!(library.contains("@host_opt_str_res("));
+        assert!(library.contains("call void @host_opt_str_res"));
+        assert!(library.contains("store %T.CResultOptionStr"));
+    }
+
+    #[test]
+    fn emits_c_abi_asymmetric_option_str_result_values_and_rows() {
+        let program = crate::compile_to_mir(
+            "export \"C\" def echo_ok_plain(x: Result[Option[Str], Str]) -> Result[Option[Str], Str]:\n    return x\n\nexport \"C\" def echo_plain_err(x: Result[Str, Option[Str]]) -> Result[Str, Option[Str]]:\n    return x\n\nexport \"C\" def echo_ok_plain_rows(xs: List[Result[Option[Str], Str]]) -> List[Result[Option[Str], Str]]:\n    return xs\n\nexport \"C\" def echo_plain_err_rows(xs: List[Result[Str, Option[Str]]]) -> List[Result[Str, Option[Str]]]:\n    return xs\n\nextern \"C\":\n    def host_ok_plain(x: Result[Option[Str], Str]) -> Result[Option[Str], Str]\n    def host_plain_err(x: Result[Str, Option[Str]]) -> Result[Str, Option[Str]]\n\ndef main():\n    v: Result[Option[Str], Str] = Ok(Some(\"a\" + \"b\"))\n    w: Result[Option[Str], Str] = host_ok_plain(v)\n    p: Result[Str, Option[Str]] = Err(Some(\"c\" + \"d\"))\n    q: Result[Str, Option[Str]] = host_plain_err(p)\n    print(0)\n",
+            "test.octo",
+        )
+        .expect("compile asymmetric option str result C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.COptionStr = type { i64, %T.CStr }"));
+        assert!(library.contains("%T.CResultOptionStr = type { i64, %T.COptionStr }"));
+        assert!(library.contains("sret(%T.CResultOptionStr)"));
+        assert!(library.contains("byval(%T.CResultOptionStr)"));
+        assert!(library.contains("@host_ok_plain("));
+        assert!(library.contains("@host_plain_err("));
+        assert!(library.contains("call void @host_ok_plain"));
+        assert!(library.contains("call void @host_plain_err"));
+        assert!(library.contains("store %T.CResultOptionStr"));
+        assert!(library.contains("octo_str_clone"));
     }
 }

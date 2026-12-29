@@ -777,6 +777,11 @@ pub enum Instruction {
         ptr: Value,
         to: Type,
     },
+    IntToPtr {
+        result: String,
+        value: Value,
+        to: Type,
+    },
     /// `extractelement <N x T> %vec, i32 <index>` (D112 SIMD foundation).
     #[allow(dead_code)]
     ExtractElement {
@@ -988,6 +993,18 @@ impl Instruction {
         Instruction::PtrToInt {
             result: result.into(),
             ptr: ptr.into(),
+            to: to.into(),
+        }
+    }
+
+    pub fn inttoptr(
+        result: impl Into<String>,
+        value: impl Into<Value>,
+        to: impl Into<Type>,
+    ) -> Self {
+        Instruction::IntToPtr {
+            result: result.into(),
+            value: value.into(),
             to: to.into(),
         }
     }
@@ -1250,6 +1267,9 @@ impl fmt::Display for Instruction {
             } => write!(f, "{result} = zext {from} {value} to {to}")?,
             Instruction::PtrToInt { result, ptr, to } => {
                 write!(f, "{result} = ptrtoint ptr {ptr} to {to}")?
+            }
+            Instruction::IntToPtr { result, value, to } => {
+                write!(f, "{result} = inttoptr i64 {value} to {to}")?
             }
             Instruction::ExtractElement {
                 result,

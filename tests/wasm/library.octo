@@ -171,3 +171,871 @@ export "C" def wasm_resstr_flip(x: Result[Str, Str]) -> Result[Str, Str]:
             return Err(s)
         case Err(e):
             return Ok(e)
+
+export "C" def wasm_opt_strs_len(xs: List[Option[Str]]) -> Int:
+    n = 0
+    for i in 0..len(xs):
+        match xs[i].clone():
+            case Some(s):
+                n += len(s)
+            case None:
+                n += 0
+    return n
+
+export "C" def wasm_opt_strs_echo(xs: List[Option[Str]]) -> List[Option[Str]]:
+    return xs
+
+export "C" def wasm_opt_strs_make() -> List[Option[Str]]:
+    xs: List[Option[Str]] = [Some("a" + "b"), None, Some("")]
+    return xs
+
+export "C" def wasm_nested_opt_strs_len(xs: List[List[Option[Str]]]) -> Int:
+    n = 0
+    for i in 0..len(xs):
+        for j in 0..len(xs[i]):
+            match xs[i][j].clone():
+                case Some(s):
+                    n += len(s)
+                case None:
+                    n += 0
+    return n
+
+export "C" def wasm_nested_opt_strs_echo(xs: List[List[Option[Str]]]) -> List[List[Option[Str]]]:
+    return xs
+
+export "C" def wasm_opt_deep_len(x: Option[List[List[Option[Str]]]]) -> Int:
+    match x:
+        case Some(rows):
+            n = 0
+            for i in 0..len(rows):
+                for j in 0..len(rows[i]):
+                    match rows[i][j].clone():
+                        case Some(s):
+                            n += len(s)
+                        case None:
+                            n += 0
+            return n
+        case None:
+            return -1
+
+export "C" def wasm_opt_rows_len(xs: List[Option[List[Int]]]) -> Int:
+    n = 0
+    for i in 0..len(xs):
+        match xs[i].clone():
+            case Some(row):
+                n += len(row)
+            case None:
+                n += 0
+    return n
+
+export "C" def wasm_opt_rows_echo(xs: List[Option[List[Int]]]) -> List[Option[List[Int]]]:
+    return xs
+
+export "C" def wasm_opt_rows_make() -> List[Option[List[Int]]]:
+    rows: List[Option[List[Int]]] = [Some([1 + 6, 8]), None]
+    return rows
+
+export "C" def wasm_opt2_echo(x: Option[Option[Int]]) -> Option[Option[Int]]:
+    return x
+
+export "C" def wasm_opt2_flag(x: Option[Option[Bool]]) -> Option[Option[Bool]]:
+    return x
+
+export "C" def wasm_opt2_make(kind: Int, v: Int) -> Option[Option[Int]]:
+    if kind == 2:
+        return Some(Some(v))
+    if kind == 1:
+        return Some(None)
+    return None
+
+export "C" def wasm_opt2_rows_echo(xs: List[Option[Option[Int]]]) -> List[Option[Option[Int]]]:
+    return xs
+
+export "C" def wasm_opt2_flags_echo(xs: List[Option[Option[Bool]]]) -> List[Option[Option[Bool]]]:
+    return xs
+
+export "C" def wasm_opt2_rows_make() -> List[Option[Option[Int]]]:
+    rows: List[Option[Option[Int]]] = [Some(Some(7)), Some(None), None]
+    return rows
+
+export "C" def wasm_opt3_echo(x: Option[Option[Option[Int]]]) -> Option[Option[Option[Int]]]:
+    return x
+
+export "C" def wasm_opt3_flag(x: Option[Option[Option[Bool]]]) -> Option[Option[Option[Bool]]]:
+    return x
+
+export "C" def wasm_opt3_make(kind: Int, v: Int) -> Option[Option[Option[Int]]]:
+    if kind == 3:
+        return Some(Some(Some(v)))
+    if kind == 2:
+        return Some(Some(None))
+    if kind == 1:
+        return Some(None)
+    return None
+
+export "C" def wasm_opt3_rows_echo(xs: List[Option[Option[Option[Int]]]]) -> List[Option[Option[Option[Int]]]]:
+    return xs
+
+export "C" def wasm_opt3_flags_echo(xs: List[Option[Option[Option[Bool]]]]) -> List[Option[Option[Option[Bool]]]]:
+    return xs
+
+export "C" def wasm_opt3_rows_make() -> List[Option[Option[Option[Int]]]]:
+    rows: List[Option[Option[Option[Int]]]] = [Some(Some(Some(7))), Some(Some(None)), Some(None), None]
+    return rows
+
+export "C" def wasm_opt4_echo(x: Option[Option[Option[Option[Int]]]]) -> Option[Option[Option[Option[Int]]]]:
+    return x
+
+export "C" def wasm_opt4_flag(x: Option[Option[Option[Option[Bool]]]]) -> Option[Option[Option[Option[Bool]]]]:
+    return x
+
+export "C" def wasm_opt4_make(kind: Int, v: Int) -> Option[Option[Option[Option[Int]]]]:
+    if kind == 4:
+        return Some(Some(Some(Some(v))))
+    if kind == 3:
+        return Some(Some(Some(None)))
+    if kind == 2:
+        return Some(Some(None))
+    if kind == 1:
+        return Some(None)
+    return None
+
+export "C" def wasm_opt4_rows_echo(xs: List[Option[Option[Option[Option[Int]]]]]) -> List[Option[Option[Option[Option[Int]]]]]:
+    return xs
+
+export "C" def wasm_opt4_flags_echo(xs: List[Option[Option[Option[Option[Bool]]]]]) -> List[Option[Option[Option[Option[Bool]]]]]:
+    return xs
+
+export "C" def wasm_opt4_rows_make() -> List[Option[Option[Option[Option[Int]]]]]:
+    rows: List[Option[Option[Option[Option[Int]]]]] = [Some(Some(Some(Some(7)))), Some(Some(Some(None))), Some(None), None]
+    return rows
+
+export "C" def wasm_opt5_echo(x: Option[Option[Option[Option[Option[Int]]]]]) -> Option[Option[Option[Option[Option[Int]]]]]:
+    return x
+
+export "C" def wasm_opt5_flag(x: Option[Option[Option[Option[Option[Bool]]]]]) -> Option[Option[Option[Option[Option[Bool]]]]]:
+    return x
+
+export "C" def wasm_opt5_rows_echo(xs: List[Option[Option[Option[Option[Option[Int]]]]]]) -> List[Option[Option[Option[Option[Option[Int]]]]]]:
+    return xs
+
+export "C" def wasm_opt5_rows_make() -> List[Option[Option[Option[Option[Option[Int]]]]]]:
+    rows: List[Option[Option[Option[Option[Option[Int]]]]]] = [Some(Some(Some(Some(Some(7))))), Some(Some(Some(Some(None)))), None]
+    return rows
+
+enum Shape:
+    Dot
+    Circle(Int)
+    Flag(Bool)
+
+enum Unit:
+    A
+    B
+
+export "C" def wasm_shape_next(x: Shape) -> Shape:
+    match x:
+        case Shape.Dot:
+            return Shape.Circle(1)
+        case Shape.Circle(v):
+            return Shape.Flag(v > 0)
+        case Shape.Flag(b):
+            if b:
+                return Shape.Circle(10)
+            return Shape.Dot
+
+export "C" def wasm_shape_describe(x: Shape) -> Int:
+    match x:
+        case Shape.Dot:
+            return 7
+        case Shape.Circle(v):
+            return v
+        case Shape.Flag(b):
+            if b:
+                return 100
+            return 10
+
+export "C" def wasm_unit_echo(x: Unit) -> Unit:
+    return x
+
+export "C" def wasm_shape_rows_sum(xs: List[Shape]) -> Int:
+    total = 0
+    for i in 0..len(xs):
+        match xs[i]:
+            case Shape.Dot:
+                total += 100
+            case Shape.Circle(v):
+                total += v
+            case Shape.Flag(b):
+                if b:
+                    total += 1000
+                else:
+                    total += 10
+    return total
+
+export "C" def wasm_shape_rows_echo(xs: List[Shape]) -> List[Shape]:
+    return xs
+
+export "C" def wasm_shape_rows_make() -> List[Shape]:
+    return [Shape.Dot, Shape.Circle(5), Shape.Flag(True)]
+
+export "C" def wasm_unit_rows_make() -> List[Unit]:
+    return [Unit.B, Unit.A, Unit.B]
+
+enum Payload:
+    Empty
+    Number(Int)
+    Enabled(Bool)
+    Text(Str)
+    Label(Str)
+
+export "C" def wasm_payload_next(x: Payload) -> Payload:
+    match x:
+        case Payload.Empty:
+            return Payload.Number(3)
+        case Payload.Number(v):
+            return Payload.Enabled(v > 0)
+        case Payload.Enabled(b):
+            if b:
+                return Payload.Text("yes")
+            return Payload.Label("no")
+        case Payload.Text(s):
+            return Payload.Text("[" + s + "]")
+        case Payload.Label(s):
+            return Payload.Number(len(s))
+
+export "C" def wasm_payload_describe(x: Payload) -> Int:
+    match x:
+        case Payload.Empty:
+            return 10
+        case Payload.Number(v):
+            return 20 + v
+        case Payload.Enabled(b):
+            if b:
+                return 31
+            return 30
+        case Payload.Text(s):
+            return 40 + len(s)
+        case Payload.Label(s):
+            return 50 + len(s)
+
+export "C" def wasm_payload_make() -> Payload:
+    text: Str = "a" + "b"
+    return Payload.Text(text)
+
+export "C" def wasm_payload_lit() -> Payload:
+    return Payload.Label("lit")
+
+export "C" def wasm_payload_rows_sum(xs: List[Payload]) -> Int:
+    total = 0
+    for i in 0..len(xs):
+        match xs[i].clone():
+            case Payload.Empty:
+                total += 10
+            case Payload.Number(v):
+                total += 20 + v
+            case Payload.Enabled(b):
+                if b:
+                    total += 31
+                else:
+                    total += 30
+            case Payload.Text(s):
+                total += 40 + len(s)
+            case Payload.Label(s):
+                total += 50 + len(s)
+    return total
+
+export "C" def wasm_payload_rows_echo(xs: List[Payload]) -> List[Payload]:
+    return xs
+
+export "C" def wasm_payload_rows_make() -> List[Payload]:
+    text: Str = "x" + "y"
+    return [Payload.Empty, Payload.Number(4), Payload.Enabled(True), Payload.Text(text), Payload.Label("zz")]
+
+export "C" def wasm_tuple2_next(x: (Int, Bool)) -> (Bool, Int):
+    return (x.1, x.0 + 1)
+
+export "C" def wasm_tuple2_make() -> (Bool, Int):
+    return (True, 7)
+
+export "C" def wasm_tuple2_norm(x: (Bool, Bool)) -> (Bool, Bool):
+    if x.0:
+        return (False, True)
+    return (True, False)
+
+export "C" def wasm_tuple2_rows_echo(xs: List[(Int, Bool)]) -> List[(Int, Bool)]:
+    return xs
+
+export "C" def wasm_tuple2_rows_make() -> List[(Bool, Int)]:
+    return [(True, 7), (False, 2)]
+
+export "C" def wasm_tuple2_opt_next(x: Option[(Int, Bool)]) -> Option[(Int, Bool)]:
+    match x:
+        case Some(p):
+            if p.1:
+                return Some((p.0 + 1, False))
+            return Some((p.0 + 1, True))
+        case None:
+            return None
+
+export "C" def wasm_tuple2_opt_make() -> Option[(Bool, Int)]:
+    return Some((True, 7))
+
+export "C" def wasm_tuple2_opt_none() -> Option[(Bool, Int)]:
+    none_opt: Option[(Bool, Int)] = None
+    return none_opt
+
+export "C" def wasm_tuple2_res_next(x: Result[(Int, Bool), (Bool, Int)]) -> Result[(Bool, Int), (Int, Bool)]:
+    match x:
+        case Ok(p):
+            return Err((p.0 + 1, p.1))
+        case Err(q):
+            return Ok((q.0, q.1 + 1))
+
+export "C" def wasm_tuple2_res_make() -> Result[(Bool, Int), (Int, Bool)]:
+    return Err((5, True))
+
+export "C" def wasm_tuple2_opt_rows_echo(xs: List[Option[(Int, Bool)]]) -> List[Option[(Int, Bool)]]:
+    return xs
+
+export "C" def wasm_tuple2_opt_rows_make() -> List[Option[(Bool, Int)]]:
+    rows: List[Option[(Bool, Int)]] = [Some((True, 7)), None]
+    return rows
+
+export "C" def wasm_tuple2_res_rows_echo(xs: List[Result[(Int, Bool), (Bool, Int)]]) -> List[Result[(Int, Bool), (Bool, Int)]]:
+    return xs
+
+export "C" def wasm_tuple2_res_rows_make() -> List[Result[(Bool, Int), (Int, Bool)]]:
+    rows: List[Result[(Bool, Int), (Int, Bool)]] = [Ok((True, 3)), Err((5, False))]
+    return rows
+
+struct WPoint:
+    x: Int
+    y: Bool
+
+struct WFlag:
+    on: Bool
+
+export "C" def wasm_struct2_next(p: WPoint) -> WPoint:
+    if p.y:
+        return WPoint(p.x + 1, False)
+    return WPoint(p.x + 1, True)
+
+export "C" def wasm_struct2_make() -> WPoint:
+    return WPoint(7, True)
+
+export "C" def wasm_struct1_norm(f: WFlag) -> WFlag:
+    return f
+
+export "C" def wasm_struct_rows_echo(xs: List[WPoint]) -> List[WPoint]:
+    return xs
+
+export "C" def wasm_struct_rows_make() -> List[WPoint]:
+    return [WPoint(4, True), WPoint(-2, False)]
+
+export "C" def wasm_flag_rows_echo(xs: List[WFlag]) -> List[WFlag]:
+    return xs
+
+export "C" def wasm_struct2_opt_next(x: Option[WPoint]) -> Option[WPoint]:
+    match x:
+        case Some(p):
+            if p.y:
+                return Some(WPoint(p.x + 1, False))
+            return Some(WPoint(p.x + 1, True))
+        case None:
+            return None
+
+export "C" def wasm_struct2_opt_make() -> Option[WFlag]:
+    return Some(WFlag(True))
+
+export "C" def wasm_struct2_opt_none() -> Option[WPoint]:
+    none_opt: Option[WPoint] = None
+    return none_opt
+
+export "C" def wasm_struct2_res_next(x: Result[WPoint, WFlag]) -> Result[WFlag, WPoint]:
+    match x:
+        case Ok(p):
+            return Err(WPoint(p.x + 1, p.y))
+        case Err(f):
+            return Ok(WFlag(not f.on))
+
+export "C" def wasm_struct2_res_make() -> Result[WFlag, WPoint]:
+    return Err(WPoint(5, True))
+
+export "C" def wasm_struct2_opt_rows_echo(xs: List[Option[WPoint]]) -> List[Option[WPoint]]:
+    return xs
+
+export "C" def wasm_struct2_opt_rows_make() -> List[Option[WFlag]]:
+    rows: List[Option[WFlag]] = [Some(WFlag(True)), None]
+    return rows
+
+export "C" def wasm_struct2_res_rows_echo(xs: List[Result[WPoint, WFlag]]) -> List[Result[WPoint, WFlag]]:
+    return xs
+
+export "C" def wasm_struct2_res_rows_make() -> List[Result[WFlag, WPoint]]:
+    rows: List[Result[WFlag, WPoint]] = [Ok(WFlag(True)), Err(WPoint(5, True))]
+    return rows
+
+export "C" def wasm_enum_opt_next(x: Option[Shape]) -> Option[Shape]:
+    match x:
+        case Some(s):
+            match s:
+                case Shape.Dot:
+                    return Some(Shape.Circle(1))
+                case Shape.Circle(v):
+                    return Some(Shape.Flag(v > 0))
+                case Shape.Flag(b):
+                    if b:
+                        return Some(Shape.Circle(10))
+                    return Some(Shape.Dot)
+        case None:
+            return None
+
+export "C" def wasm_enum_opt_make() -> Option[Shape]:
+    return Some(Shape.Flag(True))
+
+export "C" def wasm_enum_opt_none() -> Option[Shape]:
+    none_opt: Option[Shape] = None
+    return none_opt
+
+export "C" def wasm_enum_res_next(x: Result[Shape, Unit]) -> Result[Unit, Shape]:
+    match x:
+        case Ok(s):
+            match s:
+                case Shape.Dot:
+                    return Err(Shape.Circle(3))
+                case Shape.Circle(v):
+                    return Err(Shape.Flag(v > 0))
+                case Shape.Flag(b):
+                    if b:
+                        return Ok(Unit.B)
+                    return Ok(Unit.A)
+        case Err(u):
+            match u:
+                case Unit.A:
+                    return Ok(Unit.B)
+                case Unit.B:
+                    return Ok(Unit.A)
+
+export "C" def wasm_enum_res_make() -> Result[Unit, Shape]:
+    return Err(Shape.Circle(5))
+
+export "C" def wasm_enum_opt_rows_echo(xs: List[Option[Shape]]) -> List[Option[Shape]]:
+    return xs
+
+export "C" def wasm_enum_opt_rows_make() -> List[Option[Shape]]:
+    rows: List[Option[Shape]] = [Some(Shape.Flag(True)), None]
+    return rows
+
+export "C" def wasm_enum_res_rows_echo(xs: List[Result[Shape, Unit]]) -> List[Result[Shape, Unit]]:
+    return xs
+
+export "C" def wasm_enum_res_rows_make() -> List[Result[Shape, Unit]]:
+    rows: List[Result[Shape, Unit]] = [Ok(Shape.Circle(5)), Err(Unit.B)]
+    return rows
+
+export "C" def wasm_bopt_echo(x: Option[Result[Int, Bool]]) -> Option[Result[Int, Bool]]:
+    return x
+
+export "C" def wasm_bopt_make(which: Int) -> Option[Result[Int, Bool]]:
+    if which == 0:
+        return Some(Ok(9))
+    if which == 1:
+        return Some(Err(True))
+    none_opt: Option[Result[Int, Bool]] = None
+    return none_opt
+
+export "C" def wasm_bres_echo(x: Result[Option[Int], Result[Bool, Int]]) -> Result[Option[Int], Result[Bool, Int]]:
+    return x
+
+export "C" def wasm_bres_make(which: Int) -> Result[Option[Int], Result[Bool, Int]]:
+    if which == 0:
+        return Ok(Some(6))
+    return Err(Err(8))
+
+export "C" def wasm_bopt_rows_echo(xs: List[Option[Result[Int, Bool]]]) -> List[Option[Result[Int, Bool]]]:
+    return xs
+
+export "C" def wasm_bopt_rows_make(which: Int) -> List[Option[Result[Int, Bool]]]:
+    if which == 0:
+        rows: List[Option[Result[Int, Bool]]] = [Some(Ok(9)), None]
+        return rows
+    if which == 1:
+        rows: List[Option[Result[Int, Bool]]] = [Some(Err(True))]
+        return rows
+    rows: List[Option[Result[Int, Bool]]] = []
+    return rows
+
+export "C" def wasm_bres_rows_echo(xs: List[Result[Option[Int], Option[Bool]]]) -> List[Result[Option[Int], Option[Bool]]]:
+    return xs
+
+export "C" def wasm_bres_rows_make(which: Int) -> List[Result[Option[Int], Option[Bool]]]:
+    if which == 0:
+        rows: List[Result[Option[Int], Option[Bool]]] = [Ok(Some(6)), Err(None)]
+        return rows
+    if which == 1:
+        rows: List[Result[Option[Int], Option[Bool]]] = [Err(Some(True)), Ok(None)]
+        return rows
+    rows: List[Result[Option[Int], Option[Bool]]] = []
+    return rows
+
+export "C" def wasm_resmix_is_echo(x: Result[Int, Str]) -> Result[Int, Str]:
+    return x
+
+export "C" def wasm_resmix_is_make(which: Int) -> Result[Int, Str]:
+    if which == 0:
+        return Ok(42)
+    return Err("bad" + "!")
+
+export "C" def wasm_resmix_bs_flip(x: Result[Bool, Str]) -> Result[Bool, Str]:
+    match x:
+        case Ok(b):
+            if b:
+                return Err("yes" + "")
+            return Err("no" + "")
+        case Err(s):
+            return Ok(len(s) > 0)
+
+export "C" def wasm_resmix_sb_make(which: Int) -> Result[Str, Bool]:
+    if which == 0:
+        return Ok("made" + "")
+    return Err(True)
+
+export "C" def wasm_resmix_si_wrap(x: Result[Str, Int]) -> Result[Str, Int]:
+    match x:
+        case Ok(s):
+            return Ok("<" + s + ">")
+        case Err(n):
+            return Err(n + 1)
+
+export "C" def wasm_resmix_rows_is_echo(xs: List[Result[Int, Str]]) -> List[Result[Int, Str]]:
+    return xs
+
+export "C" def wasm_resmix_rows_is_make() -> List[Result[Int, Str]]:
+    rows: List[Result[Int, Str]] = [Ok(7), Err("bad" + "!")]
+    return rows
+
+export "C" def wasm_resmix_rows_sb_flip(xs: List[Result[Str, Bool]]) -> List[Result[Str, Bool]]:
+    return xs
+
+export "C" def wasm_resmix_rows_si_make() -> List[Result[Str, Int]]:
+    rows: List[Result[Str, Int]] = [Ok("lit"), Err(4)]
+    return rows
+
+export "C" def wasm_optresmix_is_echo(x: Option[Result[Int, Str]]) -> Option[Result[Int, Str]]:
+    return x
+
+export "C" def wasm_optresmix_bs_echo(x: Option[Result[Bool, Str]]) -> Option[Result[Bool, Str]]:
+    return x
+
+export "C" def wasm_optresmix_sb_make(which: Int) -> Option[Result[Str, Bool]]:
+    if which == 0:
+        return Some(Ok("made" + ""))
+    if which == 1:
+        return Some(Err(True))
+    return None
+
+export "C" def wasm_optresmix_rows_is_echo(xs: List[Option[Result[Int, Str]]]) -> List[Option[Result[Int, Str]]]:
+    return xs
+
+export "C" def wasm_optresmix_rows_is_make() -> List[Option[Result[Int, Str]]]:
+    rows: List[Option[Result[Int, Str]]] = [Some(Ok(7)), Some(Err("bad" + "!"))]
+    return rows
+
+export "C" def wasm_optresmix_rows_si_make() -> List[Option[Result[Str, Int]]]:
+    rows: List[Option[Result[Str, Int]]] = [Some(Ok("lit")), Some(Err(4)), None]
+    return rows
+
+export "C" def wasm_optresstr_echo(x: Option[Result[Str, Str]]) -> Option[Result[Str, Str]]:
+    return x
+
+export "C" def wasm_optresstr_make(which: Int) -> Option[Result[Str, Str]]:
+    if which == 0:
+        return Some(Ok("made" + "!"))
+    if which == 1:
+        return Some(Err("bad" + "?"))
+    return None
+
+export "C" def wasm_optresstr_wrap(x: Option[Result[Str, Str]]) -> Option[Result[Str, Str]]:
+    match x:
+        case Some(r):
+            match r:
+                case Ok(s):
+                    return Some(Ok("<" + s + ">"))
+                case Err(s):
+                    return Some(Err(s + "?"))
+        case None:
+            return None
+
+export "C" def wasm_optresstr_rows_echo(xs: List[Option[Result[Str, Str]]]) -> List[Option[Result[Str, Str]]]:
+    return xs
+
+export "C" def wasm_optresstr_rows_make(which: Int) -> List[Option[Result[Str, Str]]]:
+    if which == 0:
+        rows: List[Option[Result[Str, Str]]] = [Some(Ok("a" + "b")), Some(Err("c" + "d")), None]
+        return rows
+    if which == 1:
+        rows: List[Option[Result[Str, Str]]] = []
+        return rows
+    rows: List[Option[Result[Str, Str]]] = [None]
+    return rows
+
+export "C" def wasm_optstrres_echo(x: Result[Option[Str], Option[Str]]) -> Result[Option[Str], Option[Str]]:
+    return x
+
+export "C" def wasm_optstrres_make(which: Int) -> Result[Option[Str], Option[Str]]:
+    if which == 0:
+        return Ok(Some("made" + "!"))
+    if which == 1:
+        return Ok(None)
+    if which == 2:
+        return Err(Some("bad" + "?"))
+    return Err(None)
+
+export "C" def wasm_optstrres_wrap(x: Result[Option[Str], Option[Str]]) -> Result[Option[Str], Option[Str]]:
+    match x:
+        case Ok(inner):
+            match inner:
+                case Some(s):
+                    return Err(Some("<" + s + ">"))
+                case None:
+                    return Err(None)
+        case Err(inner):
+            match inner:
+                case Some(s):
+                    return Ok(Some(s + "?"))
+                case None:
+                    return Ok(None)
+
+export "C" def wasm_optstrres_rows_echo(xs: List[Result[Option[Str], Option[Str]]]) -> List[Result[Option[Str], Option[Str]]]:
+    return xs
+
+export "C" def wasm_optstrres_rows_make(which: Int) -> List[Result[Option[Str], Option[Str]]]:
+    if which == 0:
+        rows: List[Result[Option[Str], Option[Str]]] = [Ok(Some("a" + "b")), Ok(None), Err(Some("c" + "d")), Err(None)]
+        return rows
+    if which == 1:
+        rows: List[Result[Option[Str], Option[Str]]] = []
+        return rows
+    rows: List[Result[Option[Str], Option[Str]]] = [Err(None)]
+    return rows
+
+export "C" def wasm_okpstrres_echo(x: Result[Option[Str], Str]) -> Result[Option[Str], Str]:
+    return x
+
+export "C" def wasm_okpstrres_make(which: Int) -> Result[Option[Str], Str]:
+    if which == 0:
+        return Ok(Some("made" + "!"))
+    if which == 1:
+        return Ok(None)
+    if which == 2:
+        return Err("bad" + "?")
+    return Ok(Some(""))
+
+export "C" def wasm_okpstrres_wrap(x: Result[Option[Str], Str]) -> Result[Option[Str], Str]:
+    match x:
+        case Ok(inner):
+            match inner:
+                case Some(s):
+                    return Err("<" + s + ">")
+                case None:
+                    return Err("none")
+        case Err(s):
+            return Ok(Some(s + "?"))
+
+export "C" def wasm_okpstrres_rows_echo(xs: List[Result[Option[Str], Str]]) -> List[Result[Option[Str], Str]]:
+    return xs
+
+export "C" def wasm_okpstrres_rows_make(which: Int) -> List[Result[Option[Str], Str]]:
+    if which == 0:
+        rows: List[Result[Option[Str], Str]] = [Ok(Some("a" + "b")), Ok(None), Err("c" + "d")]
+        return rows
+    if which == 1:
+        rows: List[Result[Option[Str], Str]] = []
+        return rows
+    rows: List[Result[Option[Str], Str]] = [Err("z")]
+    return rows
+
+export "C" def wasm_peoptstrres_echo(x: Result[Str, Option[Str]]) -> Result[Str, Option[Str]]:
+    return x
+
+export "C" def wasm_peoptstrres_make(which: Int) -> Result[Str, Option[Str]]:
+    if which == 0:
+        return Ok("made" + "!")
+    if which == 1:
+        return Err(Some("bad" + "?"))
+    if which == 2:
+        return Err(None)
+    return Ok("")
+
+export "C" def wasm_peoptstrres_wrap(x: Result[Str, Option[Str]]) -> Result[Str, Option[Str]]:
+    match x:
+        case Ok(s):
+            return Err(Some("<" + s + ">"))
+        case Err(inner):
+            match inner:
+                case Some(s):
+                    return Ok(s + "?")
+                case None:
+                    return Ok("none")
+
+export "C" def wasm_peoptstrres_rows_echo(xs: List[Result[Str, Option[Str]]]) -> List[Result[Str, Option[Str]]]:
+    return xs
+
+export "C" def wasm_peoptstrres_rows_make(which: Int) -> List[Result[Str, Option[Str]]]:
+    if which == 0:
+        rows: List[Result[Str, Option[Str]]] = [Ok("a" + "b"), Err(Some("c" + "d")), Err(None)]
+        return rows
+    if which == 1:
+        rows: List[Result[Str, Option[Str]]] = []
+        return rows
+    rows: List[Result[Str, Option[Str]]] = [Ok("z")]
+    return rows
+
+export "C" def wasm_optoptstr_echo(x: Option[Option[Str]]) -> Option[Option[Str]]:
+    return x
+
+export "C" def wasm_optoptstr_make(which: Int) -> Option[Option[Str]]:
+    if which == 0:
+        return Some(Some("made" + "!"))
+    if which == 1:
+        return Some(None)
+    return None
+
+export "C" def wasm_optoptstr_wrap(x: Option[Option[Str]]) -> Option[Option[Str]]:
+    match x:
+        case Some(inner):
+            match inner:
+                case Some(s):
+                    return Some(Some("<" + s + ">"))
+                case None:
+                    return Some(None)
+        case None:
+            return None
+
+export "C" def wasm_optoptstr_rows_echo(xs: List[Option[Option[Str]]]) -> List[Option[Option[Str]]]:
+    return xs
+
+export "C" def wasm_optoptstr_rows_make(which: Int) -> List[Option[Option[Str]]]:
+    if which == 0:
+        rows: List[Option[Option[Str]]] = [Some(Some("a" + "b")), Some(None), None]
+        return rows
+    if which == 1:
+        rows: List[Option[Option[Str]]] = []
+        return rows
+    rows: List[Option[Option[Str]]] = [None]
+    return rows
+
+export "C" def wasm_optoptoptstr_echo(x: Option[Option[Option[Str]]]) -> Option[Option[Option[Str]]]:
+    return x
+
+export "C" def wasm_optoptoptstr_make(which: Int) -> Option[Option[Option[Str]]]:
+    if which == 0:
+        return Some(Some(Some("made" + "!")))
+    if which == 1:
+        return Some(Some(None))
+    if which == 2:
+        return Some(None)
+    return None
+
+export "C" def wasm_optoptoptstr_wrap(x: Option[Option[Option[Str]]]) -> Option[Option[Option[Str]]]:
+    match x:
+        case Some(mid):
+            match mid:
+                case Some(inner):
+                    match inner:
+                        case Some(s):
+                            return Some(Some(Some("<" + s + ">")))
+                        case None:
+                            return Some(Some(None))
+                case None:
+                    return Some(None)
+        case None:
+            return None
+
+export "C" def wasm_optoptoptstr_rows_echo(xs: List[Option[Option[Option[Str]]]]) -> List[Option[Option[Option[Str]]]]:
+    return xs
+
+export "C" def wasm_optoptoptstr_rows_make(which: Int) -> List[Option[Option[Option[Str]]]]:
+    if which == 0:
+        rows: List[Option[Option[Option[Str]]]] = [Some(Some(Some("a" + "b"))), Some(Some(None)), Some(None), None]
+        return rows
+    if which == 1:
+        rows: List[Option[Option[Option[Str]]]] = []
+        return rows
+    rows: List[Option[Option[Option[Str]]]] = [None]
+    return rows
+
+export "C" def wasm_optoptoptoptstr_echo(x: Option[Option[Option[Option[Str]]]]) -> Option[Option[Option[Option[Str]]]]:
+    return x
+
+export "C" def wasm_optoptoptoptstr_make(which: Int) -> Option[Option[Option[Option[Str]]]]:
+    if which == 0:
+        return Some(Some(Some(Some("made" + "!"))))
+    if which == 1:
+        return Some(Some(Some(None)))
+    if which == 2:
+        return Some(Some(None))
+    if which == 3:
+        return Some(None)
+    return None
+
+export "C" def wasm_optoptoptoptstr_wrap(x: Option[Option[Option[Option[Str]]]]) -> Option[Option[Option[Option[Str]]]]:
+    match x:
+        case Some(l3):
+            match l3:
+                case Some(l2):
+                    match l2:
+                        case Some(inner):
+                            match inner:
+                                case Some(s):
+                                    return Some(Some(Some(Some("<" + s + ">"))))
+                                case None:
+                                    return Some(Some(Some(None)))
+                        case None:
+                            return Some(Some(None))
+                case None:
+                    return Some(None)
+        case None:
+            return None
+
+export "C" def wasm_optoptoptoptstr_rows_echo(xs: List[Option[Option[Option[Option[Str]]]]]) -> List[Option[Option[Option[Option[Str]]]]]:
+    return xs
+
+export "C" def wasm_optoptoptoptstr_rows_make(which: Int) -> List[Option[Option[Option[Option[Str]]]]]:
+    if which == 0:
+        rows: List[Option[Option[Option[Option[Str]]]]] = [Some(Some(Some(Some("a" + "b")))), Some(Some(Some(None))), Some(Some(None)), Some(None), None]
+        return rows
+    if which == 1:
+        rows: List[Option[Option[Option[Option[Str]]]]] = []
+        return rows
+    rows: List[Option[Option[Option[Option[Str]]]]] = [None]
+    return rows
+
+export "C" def wasm_optoptoptoptoptstr_echo(x: Option[Option[Option[Option[Option[Str]]]]]) -> Option[Option[Option[Option[Option[Str]]]]]:
+    return x
+
+export "C" def wasm_optoptoptoptoptstr_make(which: Int) -> Option[Option[Option[Option[Option[Str]]]]]:
+    if which == 0:
+        return Some(Some(Some(Some(Some("made" + "!")))))
+    if which == 1:
+        return Some(Some(Some(Some(None))))
+    if which == 2:
+        return Some(Some(Some(None)))
+    if which == 3:
+        return Some(Some(None))
+    if which == 4:
+        return Some(None)
+    return None
+
+export "C" def wasm_optoptoptoptoptstr_rows_echo(xs: List[Option[Option[Option[Option[Option[Str]]]]]]) -> List[Option[Option[Option[Option[Option[Str]]]]]]:
+    return xs
+
+export "C" def wasm_optoptoptoptoptstr_rows_make(which: Int) -> List[Option[Option[Option[Option[Option[Str]]]]]]:
+    if which == 0:
+        rows: List[Option[Option[Option[Option[Option[Str]]]]]] = [Some(Some(Some(Some(Some("a" + "b"))))), Some(Some(Some(Some(None)))), Some(Some(Some(None))), Some(Some(None)), Some(None), None]
+        return rows
+    if which == 1:
+        rows: List[Option[Option[Option[Option[Option[Str]]]]]] = []
+        return rows
+    rows: List[Option[Option[Option[Option[Option[Str]]]]]] = [None]
+    return rows

@@ -330,3 +330,79 @@ fn native_ir_snapshots_and_usage_errors() {
         "failed generation must not create crate dir"
     );
 }
+
+#[test]
+fn owned_rust_crate_matches_llvm_output() {
+    let dir = TempDir::new("owned-crate");
+    let owned_crate = dir.path().join("owned_crate");
+    let llvm_crate = dir.path().join("llvm_crate");
+
+    let build_owned = octo()
+        .env("OCTO_BACKEND", "owned")
+        .args(["build", "tests/rust_native/library.octo", "--rust-crate"])
+        .arg(&owned_crate)
+        .output()
+        .expect("octo build --rust-crate starts");
+    assert_silent_success(&build_owned, "owned crate generation");
+
+    let build_llvm = octo()
+        .args(["build", "tests/rust_native/library.octo", "--rust-crate"])
+        .arg(&llvm_crate)
+        .output()
+        .expect("octo build --rust-crate starts");
+    assert_silent_success(&build_llvm, "llvm crate generation");
+
+    for relative in ["Cargo.toml", "build.rs", "src/lib.rs"] {
+        assert_eq!(
+            fs::read(owned_crate.join(relative)).unwrap(),
+            fs::read(llvm_crate.join(relative)).unwrap(),
+            "generated crate file `{relative}` differs between backends"
+        );
+    }
+    for crate_dir in [&owned_crate, &llvm_crate] {
+        let archive_path = crate_dir.join("lib/libocto_library.a");
+        assert!(archive_path.is_file(), "missing archive in generated crate");
+        let archive_list = Command::new("ar")
+            .arg("t")
+            .arg(&archive_path)
+            .output()
+            .expect("ar t starts");
+        assert!(archive_list.status.success());
+        assert_eq!(String::from_utf8_lossy(&archive_list.stdout), "octo.o\n");
+        assert!(
+            crate_dir.join("lib/libocto_runtime_host.a").is_file(),
+            "missing host runtime archive"
+        );
+    }
+
+    let host_source = "fn main() {\n    assert_eq!(octo_library::native_add(20, 22), 62);\n    assert!(octo_library::native_not(false));\n    assert_eq!(octo_library::native_len(\"native rust\"), 11);\n    assert_eq!(octo_library::native_len(\"\"), 0);\n    octo_library::native_noop();\n    println!(\"native-rust-ok\");\n}\n";
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
+    let mut outputs = Vec::new();
+    for (label, crate_dir) in [("owned", &owned_crate), ("llvm", &llvm_crate)] {
+        let host_dir = dir.path().join(format!("host-{label}"));
+        fs::create_dir_all(host_dir.join("src")).expect("create host src");
+        let host_manifest = format!(
+            "[package]\nname = \"native-host-{label}\"\nversion = \"0.0.1\"\nedition = \"2024\"\nrust-version = \"1.96\"\n\n[dependencies]\nocto_library = {{ path = \"{}\" }}\n\n[workspace]\n",
+            crate_dir.display()
+        );
+        fs::write(host_dir.join("Cargo.toml"), host_manifest).unwrap();
+        fs::write(host_dir.join("src/main.rs"), host_source).unwrap();
+        let run = Command::new(&cargo)
+            .args(["run", "--quiet", "--offline", "--manifest-path"])
+            .arg(host_dir.join("Cargo.toml"))
+            .arg("--target-dir")
+            .arg(dir.path().join(format!("target-{label}")))
+            .env("CARGO_NET_OFFLINE", "true")
+            .output()
+            .expect("cargo starts");
+        assert!(
+            run.status.success(),
+            "{label} native Cargo host failed:\n{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&run.stderr), "");
+        outputs.push(run.stdout);
+    }
+    assert_eq!(outputs[0], b"native-rust-ok\n");
+    assert_eq!(outputs[1], outputs[0]);
+}

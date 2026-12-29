@@ -2,10 +2,11 @@
 
 mod manifest;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use octo_compiler::backend::BackendKind;
 use octo_compiler::borrow;
 use octo_compiler::driver;
 use octo_compiler::formatter;
@@ -13,6 +14,7 @@ use octo_compiler::interp;
 use octo_compiler::mir::Program;
 use octo_compiler::prove;
 use octo_compiler::target::{CpuProfile, OptLevel, TargetKind, TargetProfile};
+use octo_compiler::x86_64;
 use octo_compiler::{
     StripChecksMode, code_module_names, compile_to_hir, compile_to_mir, compile_to_mir_stripping,
     emit_library_ll, emit_library_modules_ll, emit_ll, emit_modules_ll, emit_wasm_library_ll,
@@ -75,6 +77,9 @@ Environment:
   OCTO_CACHE     Set to 0 to disable the native executable cache
   OCTO_CACHE_DIR Directory for cached executables (default:
                   $XDG_CACHE_HOME/octo or $HOME/.cache/octo)
+  OCTO_BACKEND   Native `build`/`run` backend: `llvm` (default) or `owned`
+                  (opt-in S3 x86-64 slice; unsupported constructs error,
+                  never fall back)
 ";
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -657,6 +662,22 @@ fn cmd_build(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let backend = match selected_backend() {
+        Ok(backend) => backend,
+        Err(code) => return code,
+    };
+    if backend == BackendKind::OwnedX86_64 {
+        let unsupported = if target == Some(BuildTarget::Wasm32) {
+            Some("wasm32 targets")
+        } else if profile != TargetProfile::native() {
+            Some("non-default `--opt`/`--cpu` profiles")
+        } else {
+            None
+        };
+        if let Some(what) = unsupported {
+            return reject_owned_unsupported(what);
+        }
+    }
     let (path, manifest) = match resolve_source_file("build", file) {
         Ok(resolved) => resolved,
         Err(code) => return code,
@@ -710,6 +731,40 @@ fn cmd_build(args: &[String]) -> ExitCode {
         Err(code) => return code,
     };
     report_strip(strip_checks, removed);
+    if backend == BackendKind::OwnedX86_64 {
+        if let Some(crate_dir) = rust_crate.as_deref() {
+            let crate_stem = match &manifest {
+                Some(manifest) => manifest.name.clone(),
+                None => std::path::Path::new(&path)
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "library".to_string()),
+            };
+            return build_rust_crate(&program, &crate_stem, crate_dir, profile, backend);
+        }
+        let assembly = match if library {
+            owned_library_assembly(&program)
+        } else {
+            owned_assembly(&program)
+        } {
+            Ok(assembly) => assembly,
+            Err(code) => return code,
+        };
+        let result = if library {
+            driver::compile_owned_asm_to_library_with_profile(&assembly, &output, profile)
+        } else if links.is_empty() {
+            driver::compile_owned_asm_to_exe_with_profile(&assembly, &output, profile)
+        } else {
+            driver::compile_asm_to_exe_with_links(&assembly, &output, &links)
+        };
+        return match result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("error: {message}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if let Some(crate_dir) = rust_crate {
         let crate_stem = match &manifest {
             Some(manifest) => manifest.name.clone(),
@@ -718,7 +773,7 @@ fn cmd_build(args: &[String]) -> ExitCode {
                 .map(|stem| stem.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "library".to_string()),
         };
-        return build_rust_crate(&program, &crate_stem, &crate_dir, profile);
+        return build_rust_crate(&program, &crate_stem, &crate_dir, profile, backend);
     }
     if target == Some(BuildTarget::Wasm32) {
         if let Err(message) = validate_wasm_program(&program) {
@@ -769,6 +824,7 @@ fn build_rust_crate(
     stem: &str,
     crate_dir: &std::path::Path,
     profile: TargetProfile,
+    backend: BackendKind,
 ) -> ExitCode {
     let generated = match generate_rust_crate(program, stem) {
         Ok(generated) => generated,
@@ -789,7 +845,14 @@ fn build_rust_crate(
         return ExitCode::from(1);
     }
     let archive = lib_dir.join(generated.archive_file_name());
-    let archive_result = if code_module_names(program).len() > 1 {
+    let archive_result = if backend == BackendKind::OwnedX86_64 {
+        match owned_library_assembly(program) {
+            Ok(assembly) => {
+                driver::compile_owned_asm_to_library_with_profile(&assembly, &archive, profile)
+            }
+            Err(code) => return code,
+        }
+    } else if code_module_names(program).len() > 1 {
         let modules = emit_library_modules_ll(program);
         driver::compile_modules_to_library_with_profile(&modules, &archive, profile)
     } else {
@@ -824,6 +887,20 @@ fn cmd_run(args: &[String]) -> ExitCode {
         Ok(parsed) => parsed,
         Err(code) => return code,
     };
+    let backend = match selected_backend() {
+        Ok(backend) => backend,
+        Err(code) => return code,
+    };
+    if backend == BackendKind::OwnedX86_64 {
+        let unsupported = if profile != TargetProfile::native() {
+            Some("non-default `--opt`/`--cpu` profiles")
+        } else {
+            None
+        };
+        if let Some(what) = unsupported {
+            return reject_owned_unsupported(what);
+        }
+    }
     let (path, _) = match resolve_source_file("run", file) {
         Ok(resolved) => resolved,
         Err(code) => return code,
@@ -833,6 +910,40 @@ fn cmd_run(args: &[String]) -> ExitCode {
         Err(code) => return code,
     };
     report_strip(strip_checks, removed);
+    if backend == BackendKind::OwnedX86_64 {
+        let assembly = match owned_assembly(&program) {
+            Ok(assembly) => assembly,
+            Err(code) => return code,
+        };
+        let (exe, temporary) = if !links.is_empty() {
+            let exe = temp_exe_path();
+            if let Err(message) = driver::compile_asm_to_exe_with_links(&assembly, &exe, &links) {
+                eprintln!("error: {message}");
+                let _ = std::fs::remove_file(&exe);
+                return ExitCode::from(1);
+            }
+            (exe, true)
+        } else {
+            let cached = match driver::cached_owned_exe_with_profile(&assembly, profile) {
+                Ok(cached) => cached,
+                Err(message) => {
+                    eprintln!("error: {message}");
+                    return ExitCode::from(1);
+                }
+            };
+            let (exe, temporary) = match cached {
+                Some(path) => (path, false),
+                None => (temp_exe_path(), true),
+            };
+            if temporary && let Err(message) = driver::compile_asm_to_exe(&assembly, &exe) {
+                eprintln!("error: {message}");
+                let _ = std::fs::remove_file(&exe);
+                return ExitCode::from(1);
+            }
+            (exe, temporary)
+        };
+        return run_executable(&exe, temporary);
+    }
     let separate_modules = code_module_names(&program).len() > 1;
     let modules = if separate_modules {
         emit_modules_ll(&program)
@@ -878,9 +989,13 @@ fn cmd_run(args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     }
-    let status = Command::new(&exe).status();
+    run_executable(&exe, temporary)
+}
+
+fn run_executable(exe: &Path, temporary: bool) -> ExitCode {
+    let status = Command::new(exe).status();
     if temporary {
-        let _ = std::fs::remove_file(&exe);
+        let _ = std::fs::remove_file(exe);
     }
     match status {
         Ok(status) => ExitCode::from(u8::try_from(status.code().unwrap_or(1)).unwrap_or(1)),
@@ -889,6 +1004,39 @@ fn cmd_run(args: &[String]) -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+fn selected_backend() -> Result<BackendKind, ExitCode> {
+    driver::backend_from_env().map_err(|message| {
+        eprintln!("error: {message}");
+        ExitCode::from(2)
+    })
+}
+
+fn reject_owned_unsupported(what: &str) -> ExitCode {
+    eprintln!(
+        "error: OCTO_BACKEND=owned (S3 x86-64 slice) does not support {what}; unset OCTO_BACKEND or set `llvm` for the default pipeline"
+    );
+    ExitCode::from(2)
+}
+
+fn owned_assembly(program: &Program) -> Result<String, ExitCode> {
+    owned_assembly_result(x86_64::lower(program))
+}
+
+fn owned_library_assembly(program: &Program) -> Result<String, ExitCode> {
+    owned_assembly_result(x86_64::lower_library(program))
+}
+
+fn owned_assembly_result(
+    result: Result<String, Vec<x86_64::Unsupported>>,
+) -> Result<String, ExitCode> {
+    result.map_err(|errors| {
+        for error in errors {
+            eprintln!("error: owned backend: {}", error.render());
+        }
+        ExitCode::from(1)
+    })
 }
 
 /// Parse `run <file> [--link <archive>]... [--strip-checks <mode>] [--opt <level>] [--cpu <profile>]`.

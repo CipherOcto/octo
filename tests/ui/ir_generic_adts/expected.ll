@@ -583,6 +583,7 @@ drop_done47:
   store %T.E_Maybe$S %t156, ptr %l3
   store i1 true, ptr %d3
   %t159 = load %T.E_Maybe$S, ptr %l3
+  store i1 false, ptr %d3
   %t160 = extractvalue %T.E_Maybe$S %t159, 0
   %t161 = icmp eq i64 %t160, 0
   br i1 %t161, label %match_arm49, label %match_next50

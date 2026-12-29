@@ -1,0 +1,4525 @@
+//! S2 owned machine IR prototype: typed scalar/string/vector/aggregate model,
+//! deterministic printer, and verifier (D262, extended D266/D268; design
+//! contract D259).
+//!
+//! This module is not wired into the canonical pipeline; LLVM remains the only
+//! backend. It pins the S2 value/verifier model from `docs/forward-design.md`
+//! §11; concrete target lowering and full export/ABI signature attributes
+//! remain for later S3/S4 slices.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::fmt::{self, Write as _};
+
+use crate::diag::Span;
+use crate::trap::TrapKind;
+
+/// Fixed-width vector element types in the S2 prototype subset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VectorElem {
+    Int,
+    Bool,
+}
+
+impl VectorElem {
+    pub fn scalar_type(self) -> Type {
+        match self {
+            VectorElem::Int => Type::Int,
+            VectorElem::Bool => Type::Bool,
+        }
+    }
+}
+
+impl fmt::Display for VectorElem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            VectorElem::Int => "i64",
+            VectorElem::Bool => "i1",
+        })
+    }
+}
+
+/// Lane-wise binary operation kind retained from MIR vector operators.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VectorBinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Mod,
+    And,
+    Or,
+}
+
+impl VectorBinOp {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            VectorBinOp::Add => "add",
+            VectorBinOp::Sub => "sub",
+            VectorBinOp::Mul => "mul",
+            VectorBinOp::Div => "div",
+            VectorBinOp::Mod => "mod",
+            VectorBinOp::And => "and",
+            VectorBinOp::Or => "or",
+        }
+    }
+}
+
+/// Concrete types in the S2 prototype subset.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Type {
+    Int,
+    Bool,
+    Unit,
+    Str,
+    Vector {
+        elem: VectorElem,
+        lanes: u32,
+    },
+    Tuple(Vec<Type>),
+    Struct {
+        name: String,
+        fields: Vec<Type>,
+    },
+    Enum {
+        name: String,
+        variants: Vec<Vec<Type>>,
+    },
+    List(Box<Type>),
+    Option(Box<Type>),
+    Result(Box<Type>, Box<Type>),
+}
+
+impl fmt::Display for Type {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Type::Int => f.write_str("i64"),
+            Type::Bool => f.write_str("i1"),
+            Type::Unit => f.write_str("unit"),
+            Type::Str => f.write_str("str"),
+            Type::Vector { elem, lanes } => write!(f, "<{lanes} x {elem}>"),
+            Type::Tuple(elems) => {
+                let elems: Vec<String> = elems.iter().map(ToString::to_string).collect();
+                write!(f, "({})", elems.join(", "))
+            }
+            Type::Struct { name, fields } => {
+                let fields: Vec<String> = fields.iter().map(ToString::to_string).collect();
+                write!(f, "struct {name}{{{}}}", fields.join(", "))
+            }
+            Type::Enum { name, variants } => {
+                let variants: Vec<String> = variants
+                    .iter()
+                    .enumerate()
+                    .map(|(index, fields)| {
+                        let fields: Vec<String> = fields.iter().map(ToString::to_string).collect();
+                        format!("{index}:[{}]", fields.join(", "))
+                    })
+                    .collect();
+                write!(f, "enum {name}{{{}}}", variants.join("|"))
+            }
+            Type::List(elem) => write!(f, "list<{elem}>"),
+            Type::Option(inner) => write!(f, "option<{inner}>"),
+            Type::Result(ok, err) => write!(f, "result<{ok}, {err}>"),
+        }
+    }
+}
+
+/// Export ABI flavor retained by the S4 export-signature model (D275).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AbiFlavor {
+    C,
+    Rust,
+}
+
+impl AbiFlavor {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AbiFlavor::C => "C",
+            AbiFlavor::Rust => "Rust",
+        }
+    }
+}
+
+/// ABI mapping class for one value in an exported signature (D275). The
+/// vocabulary mirrors the canonical `abi.rs` classes (D016–D104); types not
+/// representable in the current machine-IR `Type` remain `Unsupported` here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AbiClass {
+    Int,
+    Bool,
+    Str,
+    List,
+    ScalarOption,
+    NestedScalarOption,
+    StrOption,
+    NestedStrOption,
+    ListOption,
+    ScalarResult,
+    StrResult,
+    MixedStrResult,
+    MixedResultOption,
+    StrResultOption,
+    OptionStrResult,
+    ScalarUserEnum,
+    AffineUserEnum,
+    TupleOption,
+    TupleResult,
+    StructOption,
+    StructResult,
+    EnumOption,
+    EnumResult,
+    ScalarTuple,
+    ScalarStruct,
+    None,
+    Unsupported,
+}
+
+impl AbiClass {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AbiClass::Int => "int",
+            AbiClass::Bool => "bool",
+            AbiClass::Str => "str",
+            AbiClass::List => "list",
+            AbiClass::ScalarOption => "scalar-option",
+            AbiClass::NestedScalarOption => "nested-scalar-option",
+            AbiClass::StrOption => "str-option",
+            AbiClass::NestedStrOption => "nested-str-option",
+            AbiClass::ListOption => "list-option",
+            AbiClass::ScalarResult => "scalar-result",
+            AbiClass::StrResult => "str-result",
+            AbiClass::MixedStrResult => "mixed-str-result",
+            AbiClass::MixedResultOption => "mixed-result-option",
+            AbiClass::StrResultOption => "str-result-option",
+            AbiClass::OptionStrResult => "option-str-result",
+            AbiClass::ScalarUserEnum => "scalar-user-enum",
+            AbiClass::AffineUserEnum => "affine-user-enum",
+            AbiClass::TupleOption => "tuple-option",
+            AbiClass::TupleResult => "tuple-result",
+            AbiClass::StructOption => "struct-option",
+            AbiClass::StructResult => "struct-result",
+            AbiClass::EnumOption => "enum-option",
+            AbiClass::EnumResult => "enum-result",
+            AbiClass::ScalarTuple => "scalar-tuple",
+            AbiClass::ScalarStruct => "scalar-struct",
+            AbiClass::None => "none",
+            AbiClass::Unsupported => "unsupported",
+        }
+    }
+}
+
+/// Ownership/borrow transfer attribute for an exported parameter or return.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AbiOwnership {
+    Copy,
+    Borrowed,
+    Owned,
+    CallerOwned,
+    None,
+}
+
+impl AbiOwnership {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AbiOwnership::Copy => "copy",
+            AbiOwnership::Borrowed => "borrowed",
+            AbiOwnership::Owned => "owned",
+            AbiOwnership::CallerOwned => "caller-owned",
+            AbiOwnership::None => "none",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExportParam {
+    pub ty: Type,
+    pub abi_class: AbiClass,
+    pub ownership: AbiOwnership,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExportSignature {
+    pub flavor: AbiFlavor,
+    pub exported_name: String,
+    pub params: Vec<ExportParam>,
+    pub ret_class: AbiClass,
+    pub ret_ownership: AbiOwnership,
+}
+
+impl ExportSignature {
+    /// Deterministic one-line snapshot format for export/ABI signatures.
+    pub fn render(&self) -> String {
+        let params: Vec<String> = self
+            .params
+            .iter()
+            .map(|param| {
+                format!(
+                    "{}:{}/{}",
+                    param.ty,
+                    param.abi_class.as_str(),
+                    param.ownership.as_str()
+                )
+            })
+            .collect();
+        format!(
+            "export {} abi={} params=[{}] ret={}/{}",
+            self.exported_name,
+            self.flavor.as_str(),
+            params.join(", "),
+            self.ret_class.as_str(),
+            self.ret_ownership.as_str()
+        )
+    }
+}
+
+/// True for a standalone two-element scalar structural tuple (D349): exactly
+/// two fields, each `Int` or `Bool`.
+fn is_c_abi_scalar_tuple(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Tuple(elems)
+            if elems.len() == 2
+                && elems
+                    .iter()
+                    .all(|elem| matches!(elem, Type::Int | Type::Bool))
+    )
+}
+
+/// True for a standalone one- or two-field scalar user struct (D353): each
+/// field is `Int` or `Bool`. Such structs map to a 16-byte C-ABI
+/// `%T.CStruct_<Name> = { i64, i64 }` row with `Bool` fields normalized to
+/// `0`/`1` and an absent second field zeroed.
+fn is_c_abi_scalar_struct(ty: &Type) -> bool {
+    let Type::Struct { fields, .. } = ty else {
+        return false;
+    };
+    (1..=2).contains(&fields.len())
+        && fields
+            .iter()
+            .all(|field| matches!(field, Type::Int | Type::Bool))
+}
+
+/// True for a scalar enum-shaped 2-qword C-ABI payload (D361): a user enum
+/// with the D343 scalar profile, a scalar `Option[Int|Bool]`, or a scalar
+/// `Result[Int|Bool, Int|Bool]`. Such payloads share the `{ i64 tag, i64
+/// payload }` shape and can be nested inside a standalone enum-shaped
+/// `Option`/`Result`.
+/// True for a scalar nested option chain `Option^d(Int|Bool)` for
+/// `2..=31` (D327, D328, D363–D365).
+fn is_c_abi_nested_scalar_option(ty: &Type) -> bool {
+    let mut depth = 0usize;
+    let mut current = ty;
+    while let Type::Option(inner) = current {
+        depth += 1;
+        current = inner;
+    }
+    (2..=31).contains(&depth) && matches!(current, Type::Int | Type::Bool)
+}
+
+fn is_c_abi_nested_str_option(ty: &Type) -> bool {
+    let mut depth = 0usize;
+    let mut current = ty;
+    while let Type::Option(inner) = current {
+        depth += 1;
+        current = inner;
+    }
+    (2..=31).contains(&depth) && *current == Type::Str
+}
+
+fn is_c_abi_mixed_str_result(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Result(ok, err)
+            if (matches!(ok.as_ref(), Type::Int | Type::Bool) && err.as_ref() == &Type::Str)
+                || (ok.as_ref() == &Type::Str && matches!(err.as_ref(), Type::Int | Type::Bool))
+    )
+}
+
+fn is_c_abi_str_result(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Result(ok, err) if **ok == Type::Str && **err == Type::Str
+    )
+}
+
+fn is_c_abi_option_str_result_side(ty: &Type) -> bool {
+    *ty == Type::Str || matches!(ty, Type::Option(inner) if **inner == Type::Str)
+}
+
+fn is_c_abi_option_str_result(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Result(ok, err)
+            if is_c_abi_option_str_result_side(ok)
+                && is_c_abi_option_str_result_side(err)
+                && (matches!(ok.as_ref(), Type::Option(_))
+                    || matches!(err.as_ref(), Type::Option(_)))
+    )
+}
+
+fn is_c_abi_scalar_enum_payload(ty: &Type) -> bool {
+    is_c_abi_scalar_user_enum(ty)
+        || matches!(
+            ty,
+            Type::Option(inner) if matches!(inner.as_ref(), Type::Int | Type::Bool)
+        )
+        || matches!(
+            ty,
+            Type::Result(ok, err)
+                if matches!(ok.as_ref(), Type::Int | Type::Bool)
+                    && matches!(err.as_ref(), Type::Int | Type::Bool)
+        )
+}
+
+/// True for a user enum with the D343 scalar C-ABI row profile: at least one
+/// variant, every variant has zero or one field, and any field is `Int`/
+/// `Bool`.
+fn is_c_abi_scalar_user_enum(ty: &Type) -> bool {
+    let Type::Enum { variants, .. } = ty else {
+        return false;
+    };
+    !variants.is_empty()
+        && variants.iter().all(|fields| match fields.as_slice() {
+            [] => true,
+            [Type::Int | Type::Bool] => true,
+            _ => false,
+        })
+}
+
+/// True for a user enum with the D346 affine C-ABI list-row profile: at
+/// least one variant, every variant has zero or one field of `Int`/`Bool`/
+/// `Str`, and at least one variant has a `Str` field.
+fn is_c_abi_affine_user_enum(ty: &Type) -> bool {
+    let Type::Enum { variants, .. } = ty else {
+        return false;
+    };
+    !variants.is_empty()
+        && variants.iter().all(|fields| match fields.as_slice() {
+            [] => true,
+            [Type::Int | Type::Bool | Type::Str] => true,
+            _ => false,
+        })
+        && variants
+            .iter()
+            .any(|fields| matches!(fields.as_slice(), [Type::Str]))
+}
+
+fn is_c_abi_nested_list_elem(ty: &Type) -> bool {
+    match ty {
+        Type::Int | Type::Bool | Type::Str => true,
+        ty if is_c_abi_scalar_tuple(ty) => true,
+        ty if is_c_abi_scalar_struct(ty) => true,
+        ty if is_c_abi_scalar_user_enum(ty) || is_c_abi_affine_user_enum(ty) => true,
+        Type::List(inner) => is_c_abi_nested_list_elem(inner),
+        Type::Option(inner) => {
+            if is_c_abi_nested_scalar_option(ty) || is_c_abi_nested_str_option(ty) {
+                return true;
+            }
+            match inner.as_ref() {
+                Type::Int | Type::Bool | Type::Str => true,
+                Type::Tuple(_) if is_c_abi_scalar_tuple(inner.as_ref()) => true,
+                Type::List(elem) => is_c_abi_list_elem(elem),
+                ty if is_c_abi_scalar_struct(ty) => true,
+                ty if is_c_abi_mixed_str_result(ty) => true,
+                ty if is_c_abi_str_result(ty) => true,
+                ty if is_c_abi_scalar_enum_payload(ty) => true,
+                _ => false,
+            }
+        }
+        Type::Result(ok, err) => {
+            (matches!(ok.as_ref(), Type::Int | Type::Bool)
+                && matches!(err.as_ref(), Type::Int | Type::Bool))
+                || (matches!(ok.as_ref(), Type::Str) && matches!(err.as_ref(), Type::Str))
+                || (matches!(ok.as_ref(), Type::Int | Type::Bool) && err.as_ref() == &Type::Str)
+                || (ok.as_ref() == &Type::Str && matches!(err.as_ref(), Type::Int | Type::Bool))
+                || (is_c_abi_scalar_tuple(ok.as_ref()) && is_c_abi_scalar_tuple(err.as_ref()))
+                || (is_c_abi_scalar_struct(ok.as_ref()) && is_c_abi_scalar_struct(err.as_ref()))
+                || (is_c_abi_scalar_enum_payload(ok.as_ref())
+                    && is_c_abi_scalar_enum_payload(err.as_ref()))
+                || is_c_abi_option_str_result(ty)
+        }
+        _ => false,
+    }
+}
+
+fn is_c_abi_list_elem(ty: &Type) -> bool {
+    match ty {
+        Type::Int | Type::Bool | Type::Str => true,
+        ty if is_c_abi_scalar_tuple(ty) => true,
+        ty if is_c_abi_scalar_struct(ty) => true,
+        ty if is_c_abi_scalar_user_enum(ty) || is_c_abi_affine_user_enum(ty) => true,
+        Type::List(inner) => is_c_abi_nested_list_elem(inner),
+        Type::Option(inner) => {
+            if is_c_abi_nested_scalar_option(ty) || is_c_abi_nested_str_option(ty) {
+                return true;
+            }
+            match inner.as_ref() {
+                Type::Int | Type::Bool | Type::Str => true,
+                Type::Tuple(_) if is_c_abi_scalar_tuple(inner.as_ref()) => true,
+                Type::List(elem) => is_c_abi_list_elem(elem),
+                ty if is_c_abi_scalar_struct(ty) => true,
+                ty if is_c_abi_mixed_str_result(ty) => true,
+                ty if is_c_abi_str_result(ty) => true,
+                ty if is_c_abi_scalar_enum_payload(ty) => true,
+                _ => false,
+            }
+        }
+        Type::Result(ok, err) => {
+            (matches!(ok.as_ref(), Type::Int | Type::Bool)
+                && matches!(err.as_ref(), Type::Int | Type::Bool))
+                || (matches!(ok.as_ref(), Type::Str) && matches!(err.as_ref(), Type::Str))
+                || (matches!(ok.as_ref(), Type::Int | Type::Bool) && err.as_ref() == &Type::Str)
+                || (ok.as_ref() == &Type::Str && matches!(err.as_ref(), Type::Int | Type::Bool))
+                || (is_c_abi_scalar_tuple(ok.as_ref()) && is_c_abi_scalar_tuple(err.as_ref()))
+                || (is_c_abi_scalar_struct(ok.as_ref()) && is_c_abi_scalar_struct(err.as_ref()))
+                || (is_c_abi_scalar_enum_payload(ok.as_ref())
+                    && is_c_abi_scalar_enum_payload(err.as_ref()))
+                || is_c_abi_option_str_result(ty)
+        }
+        _ => false,
+    }
+}
+
+/// Classify one parameter/return type for the C ABI (D016–D104 subset
+/// representable in machine IR).
+fn c_abi_class(ty: &Type) -> AbiClass {
+    match ty {
+        Type::Int => AbiClass::Int,
+        Type::Bool => AbiClass::Bool,
+        Type::Str => AbiClass::Str,
+        Type::Unit => AbiClass::None,
+        Type::List(inner) if is_c_abi_list_elem(inner) => AbiClass::List,
+        Type::Option(inner) => {
+            if is_c_abi_nested_scalar_option(ty) {
+                AbiClass::NestedScalarOption
+            } else if is_c_abi_nested_str_option(ty) {
+                AbiClass::NestedStrOption
+            } else {
+                match inner.as_ref() {
+                    Type::Int | Type::Bool => AbiClass::ScalarOption,
+                    Type::Str => AbiClass::StrOption,
+                    Type::List(elem) if is_c_abi_list_elem(elem) => AbiClass::ListOption,
+                    Type::Tuple(_) if is_c_abi_scalar_tuple(inner) => AbiClass::TupleOption,
+                    Type::Struct { .. } if is_c_abi_scalar_struct(inner) => AbiClass::StructOption,
+                    ty if is_c_abi_mixed_str_result(ty) => AbiClass::MixedResultOption,
+                    ty if is_c_abi_str_result(ty) => AbiClass::StrResultOption,
+                    ty if is_c_abi_scalar_enum_payload(ty) => AbiClass::EnumOption,
+                    _ => AbiClass::Unsupported,
+                }
+            }
+        }
+        Type::Result(ok, err) => {
+            if matches!(ok.as_ref(), Type::Int | Type::Bool)
+                && matches!(err.as_ref(), Type::Int | Type::Bool)
+            {
+                AbiClass::ScalarResult
+            } else if **ok == Type::Str && **err == Type::Str {
+                AbiClass::StrResult
+            } else if (matches!(ok.as_ref(), Type::Int | Type::Bool) && **err == Type::Str)
+                || (**ok == Type::Str && matches!(err.as_ref(), Type::Int | Type::Bool))
+            {
+                AbiClass::MixedStrResult
+            } else if is_c_abi_scalar_tuple(ok) && is_c_abi_scalar_tuple(err) {
+                AbiClass::TupleResult
+            } else if is_c_abi_scalar_struct(ok) && is_c_abi_scalar_struct(err) {
+                AbiClass::StructResult
+            } else if is_c_abi_scalar_enum_payload(ok) && is_c_abi_scalar_enum_payload(err) {
+                AbiClass::EnumResult
+            } else if is_c_abi_option_str_result(ty) {
+                AbiClass::OptionStrResult
+            } else {
+                AbiClass::Unsupported
+            }
+        }
+        ty if is_c_abi_scalar_tuple(ty) => AbiClass::ScalarTuple,
+        ty if is_c_abi_scalar_struct(ty) => AbiClass::ScalarStruct,
+        ty if is_c_abi_scalar_user_enum(ty) => AbiClass::ScalarUserEnum,
+        ty if is_c_abi_affine_user_enum(ty) => AbiClass::AffineUserEnum,
+        _ => AbiClass::Unsupported,
+    }
+}
+
+fn rust_abi_param_class(ty: &Type) -> AbiClass {
+    match ty {
+        Type::Int => AbiClass::Int,
+        Type::Bool => AbiClass::Bool,
+        Type::Str => AbiClass::Str,
+        _ => AbiClass::Unsupported,
+    }
+}
+
+fn c_abi_ownership(ty: &Type, is_return: bool) -> AbiOwnership {
+    match c_abi_class(ty) {
+        AbiClass::Int
+        | AbiClass::Bool
+        | AbiClass::ScalarOption
+        | AbiClass::NestedScalarOption
+        | AbiClass::ScalarResult
+        | AbiClass::ScalarUserEnum
+        | AbiClass::TupleOption
+        | AbiClass::TupleResult
+        | AbiClass::StructOption
+        | AbiClass::StructResult
+        | AbiClass::EnumOption
+        | AbiClass::EnumResult
+        | AbiClass::ScalarTuple
+        | AbiClass::ScalarStruct => AbiOwnership::Copy,
+        AbiClass::Str => {
+            if is_return {
+                AbiOwnership::CallerOwned
+            } else {
+                AbiOwnership::Borrowed
+            }
+        }
+        AbiClass::List
+        | AbiClass::StrOption
+        | AbiClass::NestedStrOption
+        | AbiClass::ListOption
+        | AbiClass::StrResult
+        | AbiClass::MixedStrResult
+        | AbiClass::MixedResultOption
+        | AbiClass::StrResultOption
+        | AbiClass::OptionStrResult
+        | AbiClass::AffineUserEnum => {
+            if is_return {
+                AbiOwnership::CallerOwned
+            } else {
+                AbiOwnership::Owned
+            }
+        }
+        AbiClass::None | AbiClass::Unsupported => AbiOwnership::None,
+    }
+}
+
+/// Virtual register identifier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct VReg(pub u32);
+
+impl fmt::Display for VReg {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "v{}", self.0)
+    }
+}
+
+pub type BlockId = u32;
+
+/// Call argument passing mode retained from MIR `CallArg`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArgMode {
+    Value,
+    Owned,
+    Ref { mutable: bool },
+    PlaceRef { mutable: bool },
+}
+
+/// Canonical trap description retained from `trap::Trap`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TrapSite {
+    pub kind: TrapKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Op {
+    ConstInt(i64),
+    ConstBool(bool),
+    ConstUnit,
+    Copy(VReg),
+    Add(VReg, VReg),
+    Sub(VReg, VReg),
+    Mul(VReg, VReg),
+    Div(VReg, VReg),
+    Mod(VReg, VReg),
+    Neg(VReg),
+    Not(VReg),
+    Eq(VReg, VReg),
+    Ne(VReg, VReg),
+    Lt(VReg, VReg),
+    Le(VReg, VReg),
+    Gt(VReg, VReg),
+    Ge(VReg, VReg),
+    And(VReg, VReg),
+    Or(VReg, VReg),
+    ConstStr(String),
+    StrConcat(VReg, VReg),
+    StrLen(VReg),
+    VectorLit {
+        elem: VectorElem,
+        lanes: u32,
+        elems: Vec<VReg>,
+    },
+    VectorSplat {
+        value: VReg,
+        elem: VectorElem,
+        lanes: u32,
+    },
+    LaneExtract {
+        vector: VReg,
+        index: VReg,
+        elem: VectorElem,
+        lanes: u32,
+    },
+    LaneInsert {
+        vector: VReg,
+        index: VReg,
+        value: VReg,
+        elem: VectorElem,
+        lanes: u32,
+    },
+    VectorBinary {
+        op: VectorBinOp,
+        lhs: VReg,
+        rhs: VReg,
+        elem: VectorElem,
+        lanes: u32,
+    },
+    VectorReduceAdd {
+        vector: VReg,
+        elem: VectorElem,
+        lanes: u32,
+    },
+    AggregateLit {
+        ty: Type,
+        fields: Vec<VReg>,
+    },
+    EnumLit {
+        ty: Type,
+        variant: u32,
+        fields: Vec<VReg>,
+    },
+    FieldGet {
+        base: VReg,
+        base_ty: Type,
+        field: usize,
+    },
+    ListLit {
+        elem: Type,
+        elems: Vec<VReg>,
+    },
+    ListIndex {
+        list: VReg,
+        index: VReg,
+        elem: Type,
+    },
+    ListLen {
+        list: VReg,
+        elem: Type,
+    },
+    Call {
+        symbol: String,
+        args: Vec<(VReg, ArgMode)>,
+        ret_ty: Type,
+    },
+    Drop(VReg),
+}
+
+impl Op {
+    /// Checked operations that require an explicit `fallible` edge.
+    pub fn trap_kind(&self) -> Option<TrapKind> {
+        match self {
+            Op::Add(..) => Some(TrapKind::OverflowAdd),
+            Op::Sub(..) => Some(TrapKind::OverflowSub),
+            Op::Mul(..) => Some(TrapKind::OverflowMul),
+            Op::Div(..) => Some(TrapKind::DivByZero),
+            Op::Mod(..) => Some(TrapKind::RemByZero),
+            Op::Neg(..) => Some(TrapKind::OverflowNeg),
+            Op::LaneExtract { .. } | Op::LaneInsert { .. } => Some(TrapKind::LaneOutOfBounds),
+            Op::VectorBinary { op, .. } => match op {
+                VectorBinOp::Add => Some(TrapKind::OverflowAdd),
+                VectorBinOp::Sub => Some(TrapKind::OverflowSub),
+                VectorBinOp::Mul => Some(TrapKind::OverflowMul),
+                VectorBinOp::Div => Some(TrapKind::DivByZero),
+                VectorBinOp::Mod => Some(TrapKind::RemByZero),
+                VectorBinOp::And | VectorBinOp::Or => None,
+            },
+            Op::VectorReduceAdd { .. } => Some(TrapKind::OverflowAdd),
+            Op::ListIndex { .. } => Some(TrapKind::IndexOutOfBounds),
+            _ => None,
+        }
+    }
+
+    fn uses(&self, out: &mut Vec<VReg>) {
+        match self {
+            Op::ConstInt(_) | Op::ConstBool(_) | Op::ConstUnit | Op::ConstStr(_) => {}
+            Op::Copy(v) | Op::Neg(v) | Op::Not(v) | Op::Drop(v) | Op::StrLen(v) => out.push(*v),
+            Op::VectorSplat { value, .. } => out.push(*value),
+            Op::VectorLit { elems, .. } => out.extend(elems.iter().copied()),
+            Op::LaneExtract { vector, index, .. } => {
+                out.push(*vector);
+                out.push(*index);
+            }
+            Op::LaneInsert {
+                vector,
+                index,
+                value,
+                ..
+            } => {
+                out.push(*vector);
+                out.push(*index);
+                out.push(*value);
+            }
+            Op::VectorBinary { lhs, rhs, .. } => {
+                out.push(*lhs);
+                out.push(*rhs);
+            }
+            Op::VectorReduceAdd { vector, .. } => out.push(*vector),
+            Op::AggregateLit { fields, .. } | Op::EnumLit { fields, .. } => {
+                out.extend(fields.iter().copied())
+            }
+            Op::FieldGet { base, .. } => out.push(*base),
+            Op::ListLit { elems, .. } => out.extend(elems.iter().copied()),
+            Op::ListIndex { list, index, .. } => {
+                out.push(*list);
+                out.push(*index);
+            }
+            Op::ListLen { list, .. } => out.push(*list),
+            Op::Add(a, b)
+            | Op::Sub(a, b)
+            | Op::Mul(a, b)
+            | Op::Div(a, b)
+            | Op::Mod(a, b)
+            | Op::Eq(a, b)
+            | Op::Ne(a, b)
+            | Op::Lt(a, b)
+            | Op::Le(a, b)
+            | Op::Gt(a, b)
+            | Op::Ge(a, b)
+            | Op::And(a, b)
+            | Op::Or(a, b)
+            | Op::StrConcat(a, b) => {
+                out.push(*a);
+                out.push(*b);
+            }
+            Op::Call { args, .. } => out.extend(args.iter().map(|(v, _)| *v)),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Inst {
+    pub result: Option<VReg>,
+    pub op: Op,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MatchArm {
+    pub variant: u32,
+    pub bindings: Vec<VReg>,
+    pub target: BlockId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Terminator {
+    Jump(BlockId),
+    Branch {
+        cond: VReg,
+        then_block: BlockId,
+        else_block: BlockId,
+    },
+    Match {
+        scrutinee: VReg,
+        ty: Type,
+        arms: Vec<MatchArm>,
+    },
+    /// A potentially trapping instruction: normal `next` edge and `trap` edge.
+    Fallible {
+        next: BlockId,
+        trap: BlockId,
+    },
+    Return(Option<VReg>),
+    Trap(Vec<TrapSite>),
+}
+
+impl Terminator {
+    fn successors(&self) -> Vec<BlockId> {
+        match self {
+            Terminator::Jump(b) => vec![*b],
+            Terminator::Branch {
+                then_block,
+                else_block,
+                ..
+            } => vec![*then_block, *else_block],
+            Terminator::Match { arms, .. } => arms.iter().map(|arm| arm.target).collect(),
+            Terminator::Fallible { next, trap } => vec![*next, *trap],
+            Terminator::Return(_) | Terminator::Trap(_) => Vec::new(),
+        }
+    }
+
+    fn uses(&self, out: &mut Vec<VReg>) {
+        match self {
+            Terminator::Branch { cond, .. } => out.push(*cond),
+            Terminator::Match { scrutinee, .. } => out.push(*scrutinee),
+            Terminator::Return(Some(value)) => out.push(*value),
+            Terminator::Jump(_)
+            | Terminator::Return(None)
+            | Terminator::Fallible { .. }
+            | Terminator::Trap(_) => {}
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Block {
+    pub id: BlockId,
+    pub insts: Vec<Inst>,
+    pub terminator: Terminator,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Function {
+    pub symbol: String,
+    pub entry: BlockId,
+    pub params: Vec<(VReg, Type)>,
+    pub ret_ty: Type,
+    pub blocks: Vec<Block>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Extern {
+    pub symbol: String,
+    pub params: Vec<Type>,
+    pub ret_ty: Type,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Program {
+    pub functions: Vec<Function>,
+    pub externs: Vec<Extern>,
+}
+
+impl Program {
+    pub fn print(&self) -> String {
+        let mut out = String::new();
+        for (index, ext) in self.externs.iter().enumerate() {
+            if index > 0 {
+                out.push('\n');
+            }
+            let params: Vec<String> = ext.params.iter().map(|ty| ty.to_string()).collect();
+            let _ = writeln!(
+                out,
+                "extern @{}({}) -> {}",
+                ext.symbol,
+                params.join(", "),
+                ext.ret_ty
+            );
+        }
+        for (index, function) in self.functions.iter().enumerate() {
+            if index > 0 || !self.externs.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(&function.print());
+        }
+        out
+    }
+}
+
+impl Function {
+    pub fn print(&self) -> String {
+        let mut out = String::new();
+        let params: Vec<String> = self
+            .params
+            .iter()
+            .map(|(vreg, ty)| format!("{vreg}: {ty}"))
+            .collect();
+        let _ = writeln!(
+            out,
+            "func @{}() -> {} entry bb{} {{",
+            self.symbol, self.ret_ty, self.entry
+        );
+        out.push_str(&format!("  params: {}\n", params.join(", ")));
+        for block in &self.blocks {
+            let _ = writeln!(out, "bb{}:", block.id);
+            for inst in &block.insts {
+                let _ = write!(out, "  ");
+                if let Some(result) = inst.result {
+                    let _ = write!(out, "{result} = ");
+                }
+                let _ = write!(out, "{}", format_op(&inst.op));
+                if let Some(kind) = inst.op.trap_kind() {
+                    let _ = write!(out, "  ; may trap {}", kind.description());
+                }
+                out.push('\n');
+            }
+            let line = format_terminator(&block.terminator);
+            let _ = writeln!(out, "  {line}");
+        }
+        out.push_str("}\n");
+        out
+    }
+}
+
+impl Function {
+    /// Build the full export/ABI signature for this function under `flavor`
+    /// (D275). Returns deterministic diagnostics for unsupported types,
+    /// reserved or empty export names, and ABI-only restrictions.
+    pub fn export_signature(
+        &self,
+        flavor: AbiFlavor,
+        exported_name: &str,
+    ) -> Result<ExportSignature, Vec<String>> {
+        let mut errors = Vec::new();
+        if exported_name.is_empty() {
+            errors.push("export name is empty".to_string());
+        }
+        if exported_name == "main" {
+            errors.push("export name `main` is reserved".to_string());
+        }
+        if exported_name.starts_with("octo_") {
+            errors.push(format!(
+                "export name `{exported_name}` uses reserved `octo_` prefix"
+            ));
+        }
+        let mut params = Vec::new();
+        for (vreg, ty) in &self.params {
+            let (class, ownership) = match flavor {
+                AbiFlavor::C => {
+                    let class = c_abi_class(ty);
+                    if class == AbiClass::Unsupported || class == AbiClass::None {
+                        errors.push(format!("parameter {vreg} type `{ty}` has no C-ABI mapping"));
+                        continue;
+                    }
+                    (class, c_abi_ownership(ty, false))
+                }
+                AbiFlavor::Rust => {
+                    let class = rust_abi_param_class(ty);
+                    if class == AbiClass::Unsupported {
+                        errors.push(format!(
+                            "parameter {vreg} type `{ty}` has no Rust-ABI mapping"
+                        ));
+                        continue;
+                    }
+                    let ownership = if class == AbiClass::Str {
+                        AbiOwnership::Borrowed
+                    } else {
+                        AbiOwnership::Copy
+                    };
+                    (class, ownership)
+                }
+            };
+            params.push(ExportParam {
+                ty: ty.clone(),
+                abi_class: class,
+                ownership,
+            });
+        }
+        let (ret_class, ret_ownership) = match flavor {
+            AbiFlavor::C => {
+                let class = c_abi_class(&self.ret_ty);
+                if class == AbiClass::Unsupported {
+                    errors.push(format!(
+                        "return type `{}` has no C-ABI mapping",
+                        self.ret_ty
+                    ));
+                    (class, AbiOwnership::None)
+                } else {
+                    (class, c_abi_ownership(&self.ret_ty, true))
+                }
+            }
+            AbiFlavor::Rust => match &self.ret_ty {
+                Type::Unit => (AbiClass::None, AbiOwnership::None),
+                Type::Int => (AbiClass::Int, AbiOwnership::Copy),
+                Type::Bool => (AbiClass::Bool, AbiOwnership::Copy),
+                other => {
+                    errors.push(format!("return type `{other}` has no Rust-ABI mapping"));
+                    (AbiClass::Unsupported, AbiOwnership::None)
+                }
+            },
+        };
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        Ok(ExportSignature {
+            flavor,
+            exported_name: exported_name.to_string(),
+            params,
+            ret_class,
+            ret_ownership,
+        })
+    }
+}
+
+fn format_op(op: &Op) -> String {
+    match op {
+        Op::ConstInt(value) => format!("const.int {value}"),
+        Op::ConstBool(value) => format!("const.bool {value}"),
+        Op::ConstUnit => "const.unit".to_string(),
+        Op::Copy(v) => format!("copy {v}"),
+        Op::Add(a, b) => format!("add.checked {a}, {b}"),
+        Op::Sub(a, b) => format!("sub.checked {a}, {b}"),
+        Op::Mul(a, b) => format!("mul.checked {a}, {b}"),
+        Op::Div(a, b) => format!("div.checked {a}, {b}"),
+        Op::Mod(a, b) => format!("mod.checked {a}, {b}"),
+        Op::Neg(v) => format!("neg.checked {v}"),
+        Op::Not(v) => format!("not {v}"),
+        Op::Eq(a, b) => format!("eq {a}, {b}"),
+        Op::Ne(a, b) => format!("ne {a}, {b}"),
+        Op::Lt(a, b) => format!("lt {a}, {b}"),
+        Op::Le(a, b) => format!("le {a}, {b}"),
+        Op::Gt(a, b) => format!("gt {a}, {b}"),
+        Op::Ge(a, b) => format!("ge {a}, {b}"),
+        Op::And(a, b) => format!("and {a}, {b}"),
+        Op::Or(a, b) => format!("or {a}, {b}"),
+        Op::ConstStr(value) => format!("const.str {value:?}"),
+        Op::StrConcat(a, b) => format!("str.concat {a}, {b}"),
+        Op::StrLen(v) => format!("str.len {v}"),
+        Op::VectorLit { elem, lanes, elems } => {
+            let elems: Vec<String> = elems.iter().map(|v| v.to_string()).collect();
+            format!("vlit.<{lanes} x {elem}> [{}]", elems.join(", "))
+        }
+        Op::VectorSplat { value, elem, lanes } => format!("v.splat.<{lanes} x {elem}> {value}"),
+        Op::LaneExtract {
+            vector,
+            index,
+            elem,
+            lanes,
+        } => format!("lane.extract.<{lanes} x {elem}> {vector}, {index}"),
+        Op::LaneInsert {
+            vector,
+            index,
+            value,
+            elem,
+            lanes,
+        } => format!("lane.insert.<{lanes} x {elem}> {vector}, {index}, {value}"),
+        Op::VectorBinary {
+            op,
+            lhs,
+            rhs,
+            elem,
+            lanes,
+        } => {
+            let checked = if matches!(op, VectorBinOp::And | VectorBinOp::Or) {
+                ""
+            } else {
+                ".checked"
+            };
+            format!("v.{}{checked}.<{lanes} x {elem}> {lhs}, {rhs}", op.as_str())
+        }
+        Op::VectorReduceAdd {
+            vector,
+            elem,
+            lanes,
+        } => format!("v.reduce.add.checked.<{lanes} x {elem}> {vector}"),
+        Op::AggregateLit { ty, fields } => {
+            let fields: Vec<String> = fields.iter().map(|v| v.to_string()).collect();
+            format!("agg.{ty} [{}]", fields.join(", "))
+        }
+        Op::EnumLit {
+            ty,
+            variant,
+            fields,
+        } => {
+            let fields: Vec<String> = fields.iter().map(|v| v.to_string()).collect();
+            format!("enum.lit.{variant} : {ty} [{}]", fields.join(", "))
+        }
+        Op::FieldGet {
+            base,
+            base_ty,
+            field,
+        } => format!("field.get.{field}.{base_ty} {base}"),
+        Op::ListLit { elem, elems } => {
+            let elems: Vec<String> = elems.iter().map(|v| v.to_string()).collect();
+            format!("list.<{elem}> [{}]", elems.join(", "))
+        }
+        Op::ListIndex { list, index, elem } => {
+            format!("list.index.<{elem}> {list}, {index}")
+        }
+        Op::ListLen { list, elem } => format!("list.len.<{elem}> {list}"),
+        Op::Call {
+            symbol,
+            args,
+            ret_ty,
+        } => {
+            let args: Vec<String> = args
+                .iter()
+                .map(|(v, mode)| {
+                    let mode = match mode {
+                        ArgMode::Value => "value".to_string(),
+                        ArgMode::Owned => "owned".to_string(),
+                        ArgMode::Ref { mutable } => {
+                            if *mutable {
+                                "mut ref".to_string()
+                            } else {
+                                "ref".to_string()
+                            }
+                        }
+                        ArgMode::PlaceRef { mutable } => {
+                            if *mutable {
+                                "place mut ref".to_string()
+                            } else {
+                                "place ref".to_string()
+                            }
+                        }
+                    };
+                    format!("{v} [{mode}]")
+                })
+                .collect();
+            format!("call @{symbol}({}) -> {ret_ty}", args.join(", "))
+        }
+        Op::Drop(v) => format!("drop {v}"),
+    }
+}
+
+fn format_terminator(term: &Terminator) -> String {
+    match term {
+        Terminator::Jump(target) => format!("jump bb{target}"),
+        Terminator::Branch {
+            cond,
+            then_block,
+            else_block,
+        } => format!("branch {cond}, bb{then_block}, bb{else_block}"),
+        Terminator::Match {
+            scrutinee,
+            ty,
+            arms,
+        } => {
+            let arms: Vec<String> = arms
+                .iter()
+                .map(|arm| {
+                    let bindings: Vec<String> =
+                        arm.bindings.iter().map(|v| v.to_string()).collect();
+                    format!(
+                        "{}=>[{}] -> bb{}",
+                        arm.variant,
+                        bindings.join(", "),
+                        arm.target
+                    )
+                })
+                .collect();
+            format!("match {scrutinee}: {ty} [{}]", arms.join(", "))
+        }
+        Terminator::Fallible { next, trap } => format!("fallible bb{next}, bb{trap}"),
+        Terminator::Return(Some(value)) => format!("ret {value}"),
+        Terminator::Return(None) => "ret".to_string(),
+        Terminator::Trap(sites) => {
+            let sites: Vec<String> = sites
+                .iter()
+                .map(|site| {
+                    format!(
+                        "{}@{}:{}:{}",
+                        site.kind.description(),
+                        site.span.source,
+                        site.span.line,
+                        site.span.col
+                    )
+                })
+                .collect();
+            format!("trap {}", sites.join(", "))
+        }
+    }
+}
+
+impl Program {
+    /// Verify every function in deterministic order; returns all findings.
+    pub fn verify(&self) -> Result<(), Vec<String>> {
+        let mut errors = Vec::new();
+        let mut signatures: BTreeMap<&str, (Vec<Type>, Type)> = BTreeMap::new();
+        for ext in &self.externs {
+            if signatures
+                .insert(&ext.symbol, (ext.params.clone(), ext.ret_ty.clone()))
+                .is_some()
+            {
+                errors.push(format!("duplicate signature `{}`", ext.symbol));
+            }
+        }
+        for function in &self.functions {
+            if signatures
+                .insert(
+                    &function.symbol,
+                    (
+                        function.params.iter().map(|(_, ty)| ty.clone()).collect(),
+                        function.ret_ty.clone(),
+                    ),
+                )
+                .is_some()
+            {
+                errors.push(format!("duplicate signature `{}`", function.symbol));
+            }
+        }
+        for function in &self.functions {
+            verify_function(function, &signatures, &mut errors);
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum DefSite {
+    Param,
+    Inst(BlockId, usize),
+    BlockEntry(BlockId),
+}
+
+fn verify_function(
+    function: &Function,
+    signatures: &BTreeMap<&str, (Vec<Type>, Type)>,
+    errors: &mut Vec<String>,
+) {
+    let prefix = &function.symbol;
+    if function.blocks.is_empty() {
+        errors.push(format!("{prefix}: function has no blocks"));
+        return;
+    }
+    let mut indices: BTreeMap<BlockId, usize> = BTreeMap::new();
+    for (index, block) in function.blocks.iter().enumerate() {
+        if indices.insert(block.id, index).is_some() {
+            errors.push(format!("{prefix}: duplicate block bb{}", block.id));
+        }
+    }
+    if !indices.contains_key(&function.entry) {
+        errors.push(format!(
+            "{prefix}: entry block bb{} does not exist",
+            function.entry
+        ));
+    }
+
+    // Definitions and def locations (parameters dominate all reachable
+    // blocks; match bindings are block-entry definitions of their arm target).
+    // Duplicate definitions are rejected immediately.
+    let mut defs: BTreeMap<VReg, DefSite> = BTreeMap::new();
+    let mut types: BTreeMap<VReg, Type> = function
+        .params
+        .iter()
+        .map(|(vreg, ty)| (*vreg, ty.clone()))
+        .collect();
+    for (vreg, _) in &function.params {
+        if defs.insert(*vreg, DefSite::Param).is_some() {
+            errors.push(format!("{prefix}: duplicate definition of {vreg}"));
+        }
+    }
+    for block in &function.blocks {
+        for (index, inst) in block.insts.iter().enumerate() {
+            if let Some(result) = inst.result {
+                if defs
+                    .insert(result, DefSite::Inst(block.id, index))
+                    .is_some()
+                {
+                    errors.push(format!("{prefix}: duplicate definition of {result}"));
+                }
+            }
+        }
+        if let Terminator::Match { ty, arms, .. } = &block.terminator
+            && let Some((_, variants)) = variant_layout(ty)
+        {
+            for arm in arms {
+                if let Some(fields) = variants.get(arm.variant as usize) {
+                    for (binding, field_ty) in arm.bindings.iter().zip(fields) {
+                        if defs
+                            .insert(*binding, DefSite::BlockEntry(arm.target))
+                            .is_some()
+                        {
+                            errors.push(format!("{prefix}: duplicate definition of {binding}"));
+                        }
+                        types.insert(*binding, field_ty.clone());
+                    }
+                }
+            }
+        }
+    }
+    // Infer result types by fixpoint so cross-block/loop uses and Copy chains
+    // resolve independent of block order.
+    loop {
+        let mut changed = false;
+        for block in &function.blocks {
+            for inst in &block.insts {
+                let Some(result) = inst.result else { continue };
+                if types.contains_key(&result) {
+                    continue;
+                }
+                if let Some(ty) = infer_op_type(&inst.op, &types) {
+                    types.insert(result, ty);
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    // Dominators over reachable blocks from entry.
+    let reachable = reachable_blocks(function, &indices);
+    let mut preds: BTreeMap<BlockId, BTreeSet<BlockId>> = BTreeMap::new();
+    for block in &function.blocks {
+        if !reachable.contains(&block.id) {
+            continue;
+        }
+        for succ in block.terminator.successors() {
+            if reachable.contains(&succ) {
+                preds.entry(succ).or_default().insert(block.id);
+            }
+        }
+    }
+    let all: BTreeSet<BlockId> = reachable.iter().copied().collect();
+    let mut dom: BTreeMap<BlockId, BTreeSet<BlockId>> = BTreeMap::new();
+    for id in &reachable {
+        dom.insert(*id, all.clone());
+    }
+    if reachable.contains(&function.entry) {
+        dom.get_mut(&function.entry).unwrap().clear();
+        dom.get_mut(&function.entry).unwrap().insert(function.entry);
+    }
+    loop {
+        let mut changed = false;
+        for id in reachable.iter().copied() {
+            if id == function.entry {
+                continue;
+            }
+            let mut new_set: Option<BTreeSet<BlockId>> = None;
+            if let Some(ps) = preds.get(&id) {
+                for p in ps {
+                    let Some(pd) = dom.get(p) else { continue };
+                    new_set = Some(match new_set {
+                        None => pd.clone(),
+                        Some(acc) => acc.intersection(pd).copied().collect(),
+                    });
+                }
+            }
+            let mut new_set = new_set.unwrap_or_default();
+            new_set.insert(id);
+            if dom.get(&id) != Some(&new_set) {
+                dom.insert(id, new_set);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    // Check terminator targets and structure.
+    for block in &function.blocks {
+        let prefix_block = format!("{prefix}: bb{}", block.id);
+        for succ in block.terminator.successors() {
+            if !indices.contains_key(&succ) {
+                errors.push(format!("{prefix_block}: unknown target bb{succ}"));
+            }
+        }
+        for (index, inst) in block.insts.iter().enumerate() {
+            if inst.op.trap_kind().is_some()
+                && (index + 1 != block.insts.len()
+                    || !matches!(block.terminator, Terminator::Fallible { .. }))
+            {
+                errors.push(format!(
+                    "{prefix_block}: trapping instruction must end a fallible block"
+                ));
+            }
+        }
+        match &block.terminator {
+            Terminator::Fallible { next, trap } => {
+                let last = block.insts.last();
+                let kind = last.and_then(|inst| inst.op.trap_kind());
+                if last.is_none() || kind.is_none() {
+                    errors.push(format!(
+                        "{prefix_block}: fallible block must end in a trapping instruction"
+                    ));
+                }
+                if let Some(kind) = kind {
+                    match indices.get(trap).map(|i| &function.blocks[*i]) {
+                        Some(trap_block) => match &trap_block.terminator {
+                            Terminator::Trap(sites) if !sites.is_empty() => {
+                                if !sites.iter().any(|site| site.kind == kind) {
+                                    errors.push(format!(
+                                        "{prefix_block}: trap block bb{trap} lacks a `{}` site",
+                                        kind.description()
+                                    ));
+                                }
+                            }
+                            _ => errors.push(format!(
+                                "{prefix_block}: trap target bb{trap} must terminate in a non-empty trap"
+                            )),
+                        },
+                        None => errors.push(format!("{prefix_block}: unknown trap target bb{trap}")),
+                    }
+                }
+                let _ = next;
+            }
+            Terminator::Branch { cond, .. } => {
+                if types.get(cond) != Some(&Type::Bool) {
+                    errors.push(format!(
+                        "{prefix_block}: branch condition {cond} is not Bool"
+                    ));
+                }
+            }
+            Terminator::Match {
+                scrutinee,
+                ty,
+                arms,
+            } => {
+                if types.get(scrutinee) != Some(ty) {
+                    errors.push(format!(
+                        "{prefix_block}: match scrutinee {scrutinee} type mismatch"
+                    ));
+                }
+                if let Some((label, variants)) = variant_layout(ty) {
+                    let mut seen = BTreeSet::new();
+                    for arm in arms {
+                        match variants.get(arm.variant as usize) {
+                            None => errors.push(format!(
+                                "{prefix_block}: match on {label} has unknown variant {}",
+                                arm.variant
+                            )),
+                            Some(fields) => {
+                                if !seen.insert(arm.variant) {
+                                    errors.push(format!(
+                                        "{prefix_block}: duplicate match arm for variant {}",
+                                        arm.variant
+                                    ));
+                                }
+                                if arm.bindings.len() != fields.len() {
+                                    errors.push(format!(
+                                        "{prefix_block}: match arm {} has {} bindings, expected {}",
+                                        arm.variant,
+                                        arm.bindings.len(),
+                                        fields.len()
+                                    ));
+                                }
+                                for (binding, field_ty) in arm.bindings.iter().zip(fields) {
+                                    if types.get(binding) != Some(field_ty) {
+                                        errors.push(format!(
+                                            "{prefix_block}: match binding {binding} type mismatch"
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    for (index, _) in variants.iter().enumerate() {
+                        if !seen.contains(&(index as u32)) {
+                            errors.push(format!(
+                                "{prefix_block}: match on {label} is missing variant {index}"
+                            ));
+                        }
+                    }
+                } else {
+                    errors.push(format!(
+                        "{prefix_block}: match scrutinee type must be an enum, Option, or Result"
+                    ));
+                }
+            }
+            Terminator::Return(value) => match (value, &function.ret_ty) {
+                (Some(v), ret_ty) => {
+                    if types.get(v) != Some(ret_ty) {
+                        errors.push(format!(
+                            "{prefix_block}: return value {v} does not match function return type"
+                        ));
+                    }
+                }
+                (None, Type::Unit) => {}
+                (None, _) => errors.push(format!(
+                    "{prefix_block}: missing return value for non-unit function"
+                )),
+            },
+            Terminator::Trap(sites) => {
+                if sites.is_empty() {
+                    errors.push(format!("{prefix_block}: trap terminator has no sites"));
+                }
+            }
+            Terminator::Jump(_) => {}
+        }
+        // Dominance-check uses in this block.
+        for (index, inst) in block.insts.iter().enumerate() {
+            check_uses(
+                function,
+                block.id,
+                index,
+                &inst_uses(inst),
+                &types,
+                &defs,
+                &reachable,
+                &dom,
+                prefix,
+                errors,
+            );
+        }
+        let mut term_uses = Vec::new();
+        block.terminator.uses(&mut term_uses);
+        check_uses(
+            function,
+            block.id,
+            block.insts.len(),
+            &term_uses,
+            &types,
+            &defs,
+            &reachable,
+            &dom,
+            prefix,
+            errors,
+        );
+    }
+
+    // Type-check operators now that all types are available.
+    for block in &function.blocks {
+        for inst in &block.insts {
+            verify_inst_types(inst, block.id, &types, prefix, signatures, errors);
+        }
+    }
+}
+
+fn reachable_blocks(function: &Function, indices: &BTreeMap<BlockId, usize>) -> BTreeSet<BlockId> {
+    let mut seen = BTreeSet::new();
+    let mut queue = VecDeque::new();
+    if indices.contains_key(&function.entry) {
+        queue.push_back(function.entry);
+        seen.insert(function.entry);
+    }
+    while let Some(id) = queue.pop_front() {
+        let Some(index) = indices.get(&id) else {
+            continue;
+        };
+        for succ in function.blocks[*index].terminator.successors() {
+            if indices.contains_key(&succ) && seen.insert(succ) {
+                queue.push_back(succ);
+            }
+        }
+    }
+    seen
+}
+
+fn inst_uses(inst: &Inst) -> Vec<VReg> {
+    let mut out = Vec::new();
+    inst.op.uses(&mut out);
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_uses(
+    function: &Function,
+    block_id: BlockId,
+    use_index: usize,
+    uses: &[VReg],
+    types: &BTreeMap<VReg, Type>,
+    defs: &BTreeMap<VReg, DefSite>,
+    reachable: &BTreeSet<BlockId>,
+    dom: &BTreeMap<BlockId, BTreeSet<BlockId>>,
+    prefix: &str,
+    errors: &mut Vec<String>,
+) {
+    let _ = function;
+    for vreg in uses {
+        if !types.contains_key(vreg) {
+            errors.push(format!("{prefix}: bb{block_id} uses undefined {vreg}"));
+            continue;
+        }
+        let Some(site) = defs.get(vreg) else {
+            errors.push(format!("{prefix}: bb{block_id} uses undefined {vreg}"));
+            continue;
+        };
+        if !reachable.contains(&block_id) {
+            continue;
+        }
+        match site {
+            DefSite::Param => {}
+            DefSite::Inst(def_block, def_index) => {
+                if *def_block == block_id {
+                    if *def_index >= use_index {
+                        errors.push(format!(
+                            "{prefix}: bb{block_id} uses {vreg} before its definition"
+                        ));
+                    }
+                } else if !dom
+                    .get(&block_id)
+                    .map(|set| set.contains(def_block))
+                    .unwrap_or(false)
+                {
+                    errors.push(format!(
+                        "{prefix}: bb{block_id} uses {vreg} without a dominating definition"
+                    ));
+                }
+            }
+            DefSite::BlockEntry(def_block) => {
+                if *def_block != block_id
+                    && !dom
+                        .get(&block_id)
+                        .map(|set| set.contains(def_block))
+                        .unwrap_or(false)
+                {
+                    errors.push(format!(
+                        "{prefix}: bb{block_id} uses {vreg} without a dominating definition"
+                    ));
+                }
+            }
+        }
+    }
+}
+
+fn infer_op_type(op: &Op, types: &BTreeMap<VReg, Type>) -> Option<Type> {
+    match op {
+        Op::ConstInt(_) => Some(Type::Int),
+        Op::ConstBool(_) => Some(Type::Bool),
+        Op::ConstUnit => Some(Type::Unit),
+        Op::Copy(v) => types.get(v).cloned(),
+        Op::Add(..) | Op::Sub(..) | Op::Mul(..) | Op::Div(..) | Op::Mod(..) | Op::Neg(..) => {
+            Some(Type::Int)
+        }
+        Op::Not(..)
+        | Op::Eq(..)
+        | Op::Ne(..)
+        | Op::Lt(..)
+        | Op::Le(..)
+        | Op::Gt(..)
+        | Op::Ge(..)
+        | Op::And(..)
+        | Op::Or(..) => Some(Type::Bool),
+        Op::ConstStr(_) | Op::StrConcat(..) => Some(Type::Str),
+        Op::StrLen(_) | Op::VectorReduceAdd { .. } => Some(Type::Int),
+        Op::VectorLit { elem, lanes, .. }
+        | Op::VectorSplat { elem, lanes, .. }
+        | Op::LaneInsert { elem, lanes, .. }
+        | Op::VectorBinary { elem, lanes, .. } => Some(Type::Vector {
+            elem: *elem,
+            lanes: *lanes,
+        }),
+        Op::LaneExtract { elem, .. } => Some(elem.scalar_type()),
+        Op::AggregateLit { ty, .. } | Op::EnumLit { ty, .. } => Some(ty.clone()),
+        Op::FieldGet { base_ty, field, .. } => match base_ty {
+            Type::Tuple(elems) => elems.get(*field).cloned(),
+            Type::Struct { fields, .. } => fields.get(*field).cloned(),
+            _ => None,
+        },
+        Op::ListLit { elem, .. } => Some(Type::List(Box::new(elem.clone()))),
+        Op::ListIndex { elem, .. } => Some(elem.clone()),
+        Op::ListLen { .. } => Some(Type::Int),
+        Op::Call { ret_ty, .. } => Some(ret_ty.clone()),
+        Op::Drop(_) => None,
+    }
+}
+
+/// Variant layout for enum-like scrutinees: user enums plus built-in
+/// `Option` (0 = Some(inner), 1 = None) and `Result` (0 = Ok(ok), 1 =
+/// Err(err)). Returns the diagnostic label and per-variant field types (D282).
+fn variant_layout(ty: &Type) -> Option<(String, Vec<Vec<Type>>)> {
+    match ty {
+        Type::Enum { name, variants } => Some((name.clone(), variants.clone())),
+        Type::Option(inner) => Some((ty.to_string(), vec![vec![(**inner).clone()], Vec::new()])),
+        Type::Result(ok, err) => Some((
+            ty.to_string(),
+            vec![vec![(**ok).clone()], vec![(**err).clone()]],
+        )),
+        _ => None,
+    }
+}
+
+fn validate_vector_lanes(lanes: u32, location: &str, errors: &mut Vec<String>) {
+    if lanes == 0 || lanes > 16 {
+        errors.push(format!(
+            "{location}: vector lane count {lanes} must be in 1..=16"
+        ));
+    }
+}
+
+fn check_result(
+    inst: &Inst,
+    expected: Type,
+    label: &str,
+    location: &str,
+    types: &BTreeMap<VReg, Type>,
+    errors: &mut Vec<String>,
+) {
+    match inst.result {
+        Some(result) => {
+            if types.get(&result) != Some(&expected) {
+                errors.push(format!(
+                    "{location}: {label} result {result} must be {expected}"
+                ));
+            }
+        }
+        None => errors.push(format!("{location}: {label} instruction has no result")),
+    }
+}
+
+fn verify_inst_types(
+    inst: &Inst,
+    block_id: BlockId,
+    types: &BTreeMap<VReg, Type>,
+    prefix: &str,
+    signatures: &BTreeMap<&str, (Vec<Type>, Type)>,
+    errors: &mut Vec<String>,
+) {
+    let location = format!("{prefix}: bb{block_id}");
+    let require = |vreg: VReg, ty: Type, expected_name: &str, errors: &mut Vec<String>| match types
+        .get(&vreg)
+    {
+        Some(actual) if *actual == ty => true,
+        Some(_) => {
+            errors.push(format!("{location}: {vreg} must be {expected_name}"));
+            false
+        }
+        None => false,
+    };
+    match &inst.op {
+        Op::ConstInt(_) | Op::ConstBool(_) | Op::ConstUnit => {}
+        Op::Copy(v) => {
+            if let (Some(result), Some(actual)) = (inst.result, types.get(v)) {
+                if types.get(&result) != Some(actual) {
+                    errors.push(format!("{location}: copy result type mismatch"));
+                }
+            }
+        }
+        Op::Add(a, b) | Op::Sub(a, b) | Op::Mul(a, b) | Op::Div(a, b) | Op::Mod(a, b) => {
+            require(*a, Type::Int, "Int", errors);
+            require(*b, Type::Int, "Int", errors);
+            if let Some(result) = inst.result {
+                if types.get(&result) != Some(&Type::Int) {
+                    errors.push(format!(
+                        "{location}: arithmetic result {result} must be Int"
+                    ));
+                }
+            } else {
+                errors.push(format!("{location}: arithmetic instruction has no result"));
+            }
+        }
+        Op::Neg(v) => {
+            require(*v, Type::Int, "Int", errors);
+            if let Some(result) = inst.result {
+                if types.get(&result) != Some(&Type::Int) {
+                    errors.push(format!("{location}: neg result {result} must be Int"));
+                }
+            } else {
+                errors.push(format!("{location}: neg instruction has no result"));
+            }
+        }
+        Op::Not(v) => {
+            require(*v, Type::Bool, "Bool", errors);
+            if let Some(result) = inst.result {
+                if types.get(&result) != Some(&Type::Bool) {
+                    errors.push(format!("{location}: not result {result} must be Bool"));
+                }
+            } else {
+                errors.push(format!("{location}: not instruction has no result"));
+            }
+        }
+        Op::Eq(a, b) | Op::Ne(a, b) | Op::Lt(a, b) | Op::Le(a, b) | Op::Gt(a, b) | Op::Ge(a, b) => {
+            require(*a, Type::Int, "Int", errors);
+            require(*b, Type::Int, "Int", errors);
+            if let Some(result) = inst.result {
+                if types.get(&result) != Some(&Type::Bool) {
+                    errors.push(format!(
+                        "{location}: comparison result {result} must be Bool"
+                    ));
+                }
+            } else {
+                errors.push(format!("{location}: comparison instruction has no result"));
+            }
+        }
+        Op::And(a, b) | Op::Or(a, b) => {
+            require(*a, Type::Bool, "Bool", errors);
+            require(*b, Type::Bool, "Bool", errors);
+            if let Some(result) = inst.result {
+                if types.get(&result) != Some(&Type::Bool) {
+                    errors.push(format!("{location}: boolean result {result} must be Bool"));
+                }
+            } else {
+                errors.push(format!("{location}: boolean instruction has no result"));
+            }
+        }
+        Op::ConstStr(_) => {}
+        Op::StrConcat(a, b) => {
+            require(*a, Type::Str, "Str", errors);
+            require(*b, Type::Str, "Str", errors);
+            check_result(inst, Type::Str, "string concat", &location, types, errors);
+        }
+        Op::StrLen(v) => {
+            require(*v, Type::Str, "Str", errors);
+            check_result(inst, Type::Int, "string length", &location, types, errors);
+        }
+        Op::VectorLit { elem, lanes, elems } => {
+            validate_vector_lanes(*lanes, &location, errors);
+            if elems.len() != *lanes as usize {
+                errors.push(format!(
+                    "{location}: vector literal has {} elements, expected {lanes}",
+                    elems.len()
+                ));
+            }
+            let element_ty = elem.scalar_type();
+            for (index, value) in elems.iter().enumerate() {
+                if types.get(value) != Some(&element_ty) {
+                    errors.push(format!(
+                        "{location}: vector literal element {index} ({value}) must be {element_ty}"
+                    ));
+                }
+            }
+            let result_ty = Type::Vector {
+                elem: *elem,
+                lanes: *lanes,
+            };
+            check_result(inst, result_ty, "vector literal", &location, types, errors);
+        }
+        Op::VectorSplat { value, elem, lanes } => {
+            validate_vector_lanes(*lanes, &location, errors);
+            require(*value, elem.scalar_type(), "vector element", errors);
+            let result_ty = Type::Vector {
+                elem: *elem,
+                lanes: *lanes,
+            };
+            check_result(inst, result_ty, "vector splat", &location, types, errors);
+        }
+        Op::LaneExtract {
+            vector,
+            index,
+            elem,
+            lanes,
+        } => {
+            validate_vector_lanes(*lanes, &location, errors);
+            let vector_ty = Type::Vector {
+                elem: *elem,
+                lanes: *lanes,
+            };
+            if types.get(vector) != Some(&vector_ty) {
+                errors.push(format!(
+                    "{location}: lane.extract vector {vector} must be {vector_ty}"
+                ));
+            }
+            require(*index, Type::Int, "Int", errors);
+            check_result(
+                inst,
+                elem.scalar_type(),
+                "lane extract",
+                &location,
+                types,
+                errors,
+            );
+        }
+        Op::LaneInsert {
+            vector,
+            index,
+            value,
+            elem,
+            lanes,
+        } => {
+            validate_vector_lanes(*lanes, &location, errors);
+            let vector_ty = Type::Vector {
+                elem: *elem,
+                lanes: *lanes,
+            };
+            if types.get(vector) != Some(&vector_ty) {
+                errors.push(format!(
+                    "{location}: lane.insert vector {vector} must be {vector_ty}"
+                ));
+            }
+            require(*index, Type::Int, "Int", errors);
+            require(*value, elem.scalar_type(), "vector element", errors);
+            check_result(inst, vector_ty, "lane insert", &location, types, errors);
+        }
+        Op::VectorBinary {
+            op,
+            lhs,
+            rhs,
+            elem,
+            lanes,
+        } => {
+            validate_vector_lanes(*lanes, &location, errors);
+            match op {
+                VectorBinOp::Add
+                | VectorBinOp::Sub
+                | VectorBinOp::Mul
+                | VectorBinOp::Div
+                | VectorBinOp::Mod => {
+                    if *elem != VectorElem::Int {
+                        errors.push(format!("{location}: vector arithmetic requires Int lanes"));
+                    }
+                }
+                VectorBinOp::And | VectorBinOp::Or => {
+                    if *elem != VectorElem::Bool {
+                        errors.push(format!("{location}: vector boolean op requires Bool lanes"));
+                    }
+                }
+            }
+            let vector_ty = Type::Vector {
+                elem: *elem,
+                lanes: *lanes,
+            };
+            if types.get(lhs) != Some(&vector_ty) {
+                errors.push(format!(
+                    "{location}: vector op lhs {lhs} must be {vector_ty}"
+                ));
+            }
+            if types.get(rhs) != Some(&vector_ty) {
+                errors.push(format!(
+                    "{location}: vector op rhs {rhs} must be {vector_ty}"
+                ));
+            }
+            check_result(inst, vector_ty, "vector binary", &location, types, errors);
+        }
+        Op::VectorReduceAdd {
+            vector,
+            elem,
+            lanes,
+        } => {
+            validate_vector_lanes(*lanes, &location, errors);
+            if *elem != VectorElem::Int {
+                errors.push(format!("{location}: vector reduce_add requires Int lanes"));
+            }
+            let vector_ty = Type::Vector {
+                elem: *elem,
+                lanes: *lanes,
+            };
+            if types.get(vector) != Some(&vector_ty) {
+                errors.push(format!(
+                    "{location}: vector reduce_add operand {vector} must be {vector_ty}"
+                ));
+            }
+            check_result(
+                inst,
+                Type::Int,
+                "vector reduce_add",
+                &location,
+                types,
+                errors,
+            );
+        }
+        Op::AggregateLit { ty, fields } => {
+            match ty {
+                Type::Tuple(elems) => {
+                    if elems.len() < 2 {
+                        errors.push(format!(
+                            "{location}: tuple aggregate requires at least two elements"
+                        ));
+                    }
+                    if fields.len() != elems.len() {
+                        errors.push(format!(
+                            "{location}: aggregate literal has {} fields, expected {}",
+                            fields.len(),
+                            elems.len()
+                        ));
+                    }
+                    for (index, (field, expected)) in fields.iter().zip(elems).enumerate() {
+                        if types.get(field) != Some(expected) {
+                            errors.push(format!(
+                                "{location}: aggregate field {index} ({field}) must be {expected}"
+                            ));
+                        }
+                    }
+                }
+                Type::Struct {
+                    name,
+                    fields: field_tys,
+                } => {
+                    if fields.len() != field_tys.len() {
+                        errors.push(format!(
+                            "{location}: struct {name} literal has {} fields, expected {}",
+                            fields.len(),
+                            field_tys.len()
+                        ));
+                    }
+                    for (index, (field, expected)) in fields.iter().zip(field_tys).enumerate() {
+                        if types.get(field) != Some(expected) {
+                            errors.push(format!(
+                                "{location}: struct {name} field {index} ({field}) must be {expected}"
+                            ));
+                        }
+                    }
+                }
+                _ => errors.push(format!(
+                    "{location}: aggregate literal type must be Tuple or Struct"
+                )),
+            }
+            check_result(
+                inst,
+                ty.clone(),
+                "aggregate literal",
+                &location,
+                types,
+                errors,
+            );
+        }
+        Op::EnumLit {
+            ty,
+            variant,
+            fields,
+        } => {
+            if let Some((_, variants)) = variant_layout(ty) {
+                match variants.get(*variant as usize) {
+                    None => errors.push(format!("{location}: {ty} has no variant {variant}")),
+                    Some(expected_fields) => {
+                        if fields.len() != expected_fields.len() {
+                            errors.push(format!(
+                                "{location}: {ty} variant {variant} has {} fields, expected {}",
+                                fields.len(),
+                                expected_fields.len()
+                            ));
+                        }
+                        for (index, (field, expected)) in
+                            fields.iter().zip(expected_fields).enumerate()
+                        {
+                            if types.get(field) != Some(expected) {
+                                errors.push(format!(
+                                    "{location}: {ty} field {index} ({field}) must be {expected}"
+                                ));
+                            }
+                        }
+                    }
+                }
+            } else {
+                errors.push(format!(
+                    "{location}: enum literal type {ty} must be Enum, Option, or Result"
+                ));
+            }
+            check_result(inst, ty.clone(), "enum literal", &location, types, errors);
+        }
+        Op::FieldGet {
+            base,
+            base_ty,
+            field,
+        } => {
+            let field_ty = match base_ty {
+                Type::Tuple(elems) => elems.get(*field).cloned(),
+                Type::Struct { fields, .. } => fields.get(*field).cloned(),
+                _ => None,
+            };
+            match field_ty {
+                None => errors.push(format!(
+                    "{location}: field.get type {base_ty} has no field {field}"
+                )),
+                Some(expected) => {
+                    if types.get(base) != Some(base_ty) {
+                        errors.push(format!(
+                            "{location}: field.get base {base} must be {base_ty}"
+                        ));
+                    }
+                    check_result(inst, expected, "field get", &location, types, errors);
+                }
+            }
+        }
+        Op::ListLit { elem, elems } => {
+            for (index, value) in elems.iter().enumerate() {
+                if types.get(value) != Some(elem) {
+                    errors.push(format!(
+                        "{location}: list literal element {index} ({value}) must be {elem}"
+                    ));
+                }
+            }
+            check_result(
+                inst,
+                Type::List(Box::new(elem.clone())),
+                "list literal",
+                &location,
+                types,
+                errors,
+            );
+        }
+        Op::ListIndex { list, index, elem } => {
+            let list_ty = Type::List(Box::new(elem.clone()));
+            if types.get(list) != Some(&list_ty) {
+                errors.push(format!(
+                    "{location}: list.index operand {list} must be {list_ty}"
+                ));
+            }
+            require(*index, Type::Int, "Int", errors);
+            check_result(inst, elem.clone(), "list index", &location, types, errors);
+        }
+        Op::ListLen { list, elem } => {
+            let list_ty = Type::List(Box::new(elem.clone()));
+            if types.get(list) != Some(&list_ty) {
+                errors.push(format!(
+                    "{location}: list.len operand {list} must be {list_ty}"
+                ));
+            }
+            check_result(inst, Type::Int, "list len", &location, types, errors);
+        }
+        Op::Call {
+            symbol,
+            args,
+            ret_ty,
+        } => {
+            if let Some((params, _)) = signatures.get(symbol.as_str()) {
+                if params.len() != args.len() {
+                    errors.push(format!(
+                        "{location}: call @{symbol} has {} arguments, expected {}",
+                        args.len(),
+                        params.len()
+                    ));
+                } else {
+                    for ((vreg, _mode), param_ty) in args.iter().zip(params) {
+                        if types.get(vreg) != Some(param_ty) {
+                            errors.push(format!(
+                                "{location}: call @{symbol} argument {vreg} type mismatch"
+                            ));
+                        }
+                    }
+                }
+            }
+            match inst.result {
+                Some(result) if ret_ty != &Type::Unit => {
+                    if types.get(&result) != Some(ret_ty) {
+                        errors.push(format!("{location}: call result {result} type mismatch"));
+                    }
+                }
+                Some(result) if ret_ty == &Type::Unit => {
+                    errors.push(format!(
+                        "{location}: unit call @{symbol} must not define {result}"
+                    ));
+                }
+                None if ret_ty != &Type::Unit => {
+                    errors.push(format!(
+                        "{location}: call @{symbol} returns {ret_ty} but has no result"
+                    ));
+                }
+                None | Some(_) => {}
+            }
+        }
+        Op::Drop(v) => {
+            if !types.contains_key(v) {
+                errors.push(format!("{location}: drop of undefined {v}"));
+            }
+            if inst.result.is_some() {
+                errors.push(format!("{location}: drop must not define a result"));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn trap_site(line: u32) -> TrapSite {
+        TrapSite {
+            kind: TrapKind::OverflowAdd,
+            span: Span::new(line, 1),
+        }
+    }
+
+    fn sample_program() -> Program {
+        let function = Function {
+            symbol: "sample".to_string(),
+            entry: 0,
+            params: vec![(VReg(0), Type::Int), (VReg(1), Type::Int)],
+            ret_ty: Type::Int,
+            blocks: vec![
+                Block {
+                    id: 0,
+                    insts: vec![Inst {
+                        result: Some(VReg(2)),
+                        op: Op::Add(VReg(0), VReg(1)),
+                    }],
+                    terminator: Terminator::Fallible { next: 1, trap: 2 },
+                },
+                Block {
+                    id: 1,
+                    insts: vec![],
+                    terminator: Terminator::Return(Some(VReg(2))),
+                },
+                Block {
+                    id: 2,
+                    insts: vec![],
+                    terminator: Terminator::Trap(vec![trap_site(1)]),
+                },
+            ],
+        };
+        Program {
+            functions: vec![function],
+            externs: vec![Extern {
+                symbol: "octo_print_int".to_string(),
+                params: vec![Type::Int],
+                ret_ty: Type::Unit,
+            }],
+        }
+    }
+
+    #[test]
+    fn machine_ir_prints_deterministically_and_verifies() {
+        let program = sample_program();
+        program.verify().expect("valid scalar machine IR");
+        let first = program.print();
+        let second = program.print();
+        assert_eq!(first, second);
+        assert!(first.contains("extern @octo_print_int(i64) -> unit"));
+        assert!(first.contains("func @sample() -> i64 entry bb0 {"));
+        assert!(first.contains("v2 = add.checked v0, v1"));
+        assert!(first.contains("fallible bb1, bb2"));
+        assert!(first.contains("trap integer overflow in `+`@0:1:1"));
+    }
+
+    #[test]
+    fn machine_ir_rejects_use_without_dominating_definition() {
+        let mut program = sample_program();
+        program.functions[0].blocks[1].terminator = Terminator::Return(Some(VReg(3)));
+        let errors = program.verify().expect_err("undefined vreg must fail");
+        assert!(errors.iter().any(|e| e.contains("uses undefined v3")));
+    }
+
+    #[test]
+    fn machine_ir_rejects_duplicate_defs_and_blocks() {
+        let mut program = sample_program();
+        program.functions[0].blocks[0].insts.push(Inst {
+            result: Some(VReg(0)),
+            op: Op::ConstInt(1),
+        });
+        program.functions[0].blocks.push(Block {
+            id: 1,
+            insts: vec![],
+            terminator: Terminator::Return(None),
+        });
+        let errors = program
+            .verify()
+            .expect_err("duplicate defs/blocks must fail");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("duplicate definition of v0"))
+        );
+        assert!(errors.iter().any(|e| e.contains("duplicate block bb1")));
+    }
+
+    #[test]
+    fn machine_ir_rejects_fallible_without_trapping_op_or_site() {
+        let mut program = sample_program();
+        program.functions[0].blocks[0].insts[0].op = Op::Copy(VReg(0));
+        let errors = program.verify().expect_err("fallible copy must fail");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("fallible block must end in a trapping instruction"))
+        );
+
+        let mut program = sample_program();
+        program.functions[0].blocks[2].terminator = Terminator::Trap(vec![TrapSite {
+            kind: TrapKind::OverflowSub,
+            span: Span::new(1, 1),
+        }]);
+        let errors = program
+            .verify()
+            .expect_err("mismatched trap site must fail");
+        assert!(errors.iter().any(|e| e.contains("lacks a")));
+
+        let mut program = sample_program();
+        program.functions[0].blocks[0].terminator = Terminator::Jump(1);
+        let errors = program
+            .verify()
+            .expect_err("trapping op outside fallible block must fail");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("trapping instruction must end a fallible block"))
+        );
+    }
+
+    #[test]
+    fn machine_ir_rejects_branch_type_mismatch() {
+        let mut program = sample_program();
+        program.functions[0].blocks[0].terminator = Terminator::Branch {
+            cond: VReg(0),
+            then_block: 1,
+            else_block: 2,
+        };
+        let errors = program
+            .verify()
+            .expect_err("Int branch condition must fail");
+        assert!(errors.iter().any(|e| e.contains("is not Bool")));
+    }
+
+    fn vector_program() -> Program {
+        Program {
+            functions: vec![Function {
+                symbol: "vectors".to_string(),
+                entry: 0,
+                params: vec![],
+                ret_ty: Type::Int,
+                blocks: vec![
+                    Block {
+                        id: 0,
+                        insts: vec![
+                            Inst {
+                                result: Some(VReg(0)),
+                                op: Op::ConstInt(1),
+                            },
+                            Inst {
+                                result: Some(VReg(1)),
+                                op: Op::ConstInt(2),
+                            },
+                            Inst {
+                                result: Some(VReg(2)),
+                                op: Op::ConstInt(3),
+                            },
+                            Inst {
+                                result: Some(VReg(3)),
+                                op: Op::ConstInt(4),
+                            },
+                            Inst {
+                                result: Some(VReg(4)),
+                                op: Op::VectorLit {
+                                    elem: VectorElem::Int,
+                                    lanes: 4,
+                                    elems: vec![VReg(0), VReg(1), VReg(2), VReg(3)],
+                                },
+                            },
+                            Inst {
+                                result: Some(VReg(5)),
+                                op: Op::ConstInt(2),
+                            },
+                            Inst {
+                                result: Some(VReg(6)),
+                                op: Op::VectorSplat {
+                                    value: VReg(5),
+                                    elem: VectorElem::Int,
+                                    lanes: 4,
+                                },
+                            },
+                            Inst {
+                                result: Some(VReg(7)),
+                                op: Op::VectorBinary {
+                                    op: VectorBinOp::Add,
+                                    lhs: VReg(4),
+                                    rhs: VReg(6),
+                                    elem: VectorElem::Int,
+                                    lanes: 4,
+                                },
+                            },
+                        ],
+                        terminator: Terminator::Fallible { next: 1, trap: 3 },
+                    },
+                    Block {
+                        id: 1,
+                        insts: vec![
+                            Inst {
+                                result: Some(VReg(8)),
+                                op: Op::ConstInt(1),
+                            },
+                            Inst {
+                                result: Some(VReg(9)),
+                                op: Op::LaneExtract {
+                                    vector: VReg(7),
+                                    index: VReg(8),
+                                    elem: VectorElem::Int,
+                                    lanes: 4,
+                                },
+                            },
+                        ],
+                        terminator: Terminator::Fallible { next: 2, trap: 3 },
+                    },
+                    Block {
+                        id: 2,
+                        insts: vec![Inst {
+                            result: Some(VReg(10)),
+                            op: Op::LaneInsert {
+                                vector: VReg(7),
+                                index: VReg(8),
+                                value: VReg(9),
+                                elem: VectorElem::Int,
+                                lanes: 4,
+                            },
+                        }],
+                        terminator: Terminator::Fallible { next: 4, trap: 3 },
+                    },
+                    Block {
+                        id: 3,
+                        insts: vec![],
+                        terminator: Terminator::Trap(vec![
+                            TrapSite {
+                                kind: TrapKind::OverflowAdd,
+                                span: Span::new(1, 1),
+                            },
+                            TrapSite {
+                                kind: TrapKind::LaneOutOfBounds,
+                                span: Span::new(2, 1),
+                            },
+                        ]),
+                    },
+                    Block {
+                        id: 4,
+                        insts: vec![Inst {
+                            result: Some(VReg(11)),
+                            op: Op::VectorReduceAdd {
+                                vector: VReg(10),
+                                elem: VectorElem::Int,
+                                lanes: 4,
+                            },
+                        }],
+                        terminator: Terminator::Fallible { next: 5, trap: 3 },
+                    },
+                    Block {
+                        id: 5,
+                        insts: vec![],
+                        terminator: Terminator::Return(Some(VReg(11))),
+                    },
+                ],
+            }],
+            externs: vec![],
+        }
+    }
+
+    #[test]
+    fn machine_ir_verifies_vector_ops() {
+        let program = vector_program();
+        program.verify().expect("valid vector machine IR");
+        let printed = program.print();
+        assert!(printed.contains("v4 = vlit.<4 x i64> [v0, v1, v2, v3]"));
+        assert!(printed.contains("v6 = v.splat.<4 x i64> v5"));
+        assert!(printed.contains("v7 = v.add.checked.<4 x i64> v4, v6"));
+        assert!(printed.contains("v9 = lane.extract.<4 x i64> v7, v8"));
+        assert!(printed.contains("v10 = lane.insert.<4 x i64> v7, v8, v9"));
+        assert!(printed.contains("v11 = v.reduce.add.checked.<4 x i64> v10"));
+        assert!(printed.contains("vector lane index out of bounds@0:2:1"));
+        assert!(printed.contains("v7 = v.add.checked"));
+        assert!(printed.contains("; may trap integer overflow in `+`"));
+    }
+
+    #[test]
+    fn machine_ir_verifies_string_ops() {
+        let program = Program {
+            functions: vec![Function {
+                symbol: "strings".to_string(),
+                entry: 0,
+                params: vec![],
+                ret_ty: Type::Int,
+                blocks: vec![Block {
+                    id: 0,
+                    insts: vec![
+                        Inst {
+                            result: Some(VReg(0)),
+                            op: Op::ConstStr("hi".to_string()),
+                        },
+                        Inst {
+                            result: Some(VReg(1)),
+                            op: Op::ConstStr("!".to_string()),
+                        },
+                        Inst {
+                            result: Some(VReg(2)),
+                            op: Op::StrConcat(VReg(0), VReg(1)),
+                        },
+                        Inst {
+                            result: Some(VReg(3)),
+                            op: Op::StrLen(VReg(2)),
+                        },
+                    ],
+                    terminator: Terminator::Return(Some(VReg(3))),
+                }],
+            }],
+            externs: vec![],
+        };
+        program.verify().expect("valid string machine IR");
+        let printed = program.print();
+        assert!(printed.contains("v0 = const.str \"hi\""));
+        assert!(printed.contains("v2 = str.concat v0, v1"));
+        assert!(printed.contains("v3 = str.len v2"));
+        let mut bad = program.clone();
+        bad.functions[0].blocks[0].insts[2].op = Op::StrConcat(VReg(0), VReg(3));
+        let errors = bad
+            .verify()
+            .expect_err("string concat with Int operand must fail");
+        assert!(errors.iter().any(|e| e.contains("v3 must be Str")));
+    }
+
+    #[test]
+    fn machine_ir_rejects_invalid_vector_types_and_lanes() {
+        let mut bad = vector_program();
+        bad.functions[0].blocks[0].insts[4].op = Op::VectorLit {
+            elem: VectorElem::Int,
+            lanes: 4,
+            elems: vec![VReg(0), VReg(1), VReg(2)],
+        };
+        let errors = bad.verify().expect_err("short vector literal must fail");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("vector literal has 3 elements, expected 4"))
+        );
+
+        let mut bad = vector_program();
+        bad.functions[0].blocks[0].insts[6].op = Op::VectorSplat {
+            value: VReg(5),
+            elem: VectorElem::Int,
+            lanes: 0,
+        };
+        let errors = bad.verify().expect_err("zero vector lanes must fail");
+        assert!(errors.iter().any(|e| e.contains("must be in 1..=16")));
+
+        let mut bad = vector_program();
+        bad.functions[0].blocks[0].insts[7].op = Op::VectorBinary {
+            op: VectorBinOp::And,
+            lhs: VReg(4),
+            rhs: VReg(6),
+            elem: VectorElem::Int,
+            lanes: 4,
+        };
+        let errors = bad.verify().expect_err("Int vector and must fail");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("vector boolean op requires Bool lanes"))
+        );
+
+        let mut bad = vector_program();
+        bad.functions[0].blocks[4].insts[0].op = Op::VectorReduceAdd {
+            vector: VReg(10),
+            elem: VectorElem::Bool,
+            lanes: 4,
+        };
+        let errors = bad.verify().expect_err("Bool vector reduce_add must fail");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("vector reduce_add requires Int lanes"))
+        );
+
+        let mut bad = vector_program();
+        bad.functions[0].blocks[0].insts[6].op = Op::VectorSplat {
+            value: VReg(9),
+            elem: VectorElem::Int,
+            lanes: 4,
+        };
+        let errors = bad.verify().expect_err("splat from lane-int mismatch");
+        assert!(!errors.is_empty());
+    }
+
+    #[test]
+    fn machine_ir_vector_lane_trap_site_matching() {
+        let mut program = vector_program();
+        program.functions[0].blocks[3].terminator = Terminator::Trap(vec![trap_site(1)]);
+        let errors = program
+            .verify()
+            .expect_err("missing lane bounds trap site must fail");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("vector lane index out of bounds"))
+        );
+
+        let mut bad = vector_program();
+        bad.functions[0].blocks[1].insts[1].op = Op::LaneExtract {
+            vector: VReg(7),
+            index: VReg(8),
+            elem: VectorElem::Int,
+            lanes: 2,
+        };
+        let errors = bad
+            .verify()
+            .expect_err("lane extract lane-count mismatch must fail");
+        assert!(errors.iter().any(|e| e.contains("lane.extract vector v7")));
+    }
+
+    #[test]
+    fn machine_ir_verifies_aggregates_enums_and_match() {
+        let point_ty = Type::Struct {
+            name: "Point".to_string(),
+            fields: vec![Type::Int, Type::Int],
+        };
+        let shape_ty = Type::Enum {
+            name: "Shape".to_string(),
+            variants: vec![vec![Type::Int], vec![]],
+        };
+        let program = Program {
+            functions: vec![Function {
+                symbol: "shapes".to_string(),
+                entry: 0,
+                params: vec![(VReg(0), Type::Int), (VReg(1), Type::Int)],
+                ret_ty: Type::Int,
+                blocks: vec![
+                    Block {
+                        id: 0,
+                        insts: vec![
+                            Inst {
+                                result: Some(VReg(2)),
+                                op: Op::AggregateLit {
+                                    ty: point_ty.clone(),
+                                    fields: vec![VReg(0), VReg(1)],
+                                },
+                            },
+                            Inst {
+                                result: Some(VReg(3)),
+                                op: Op::FieldGet {
+                                    base: VReg(2),
+                                    base_ty: point_ty.clone(),
+                                    field: 1,
+                                },
+                            },
+                            Inst {
+                                result: Some(VReg(4)),
+                                op: Op::EnumLit {
+                                    ty: shape_ty.clone(),
+                                    variant: 0,
+                                    fields: vec![VReg(3)],
+                                },
+                            },
+                        ],
+                        terminator: Terminator::Match {
+                            scrutinee: VReg(4),
+                            ty: shape_ty.clone(),
+                            arms: vec![
+                                MatchArm {
+                                    variant: 0,
+                                    bindings: vec![VReg(5)],
+                                    target: 1,
+                                },
+                                MatchArm {
+                                    variant: 1,
+                                    bindings: vec![],
+                                    target: 2,
+                                },
+                            ],
+                        },
+                    },
+                    Block {
+                        id: 1,
+                        insts: vec![Inst {
+                            result: Some(VReg(6)),
+                            op: Op::Copy(VReg(5)),
+                        }],
+                        terminator: Terminator::Return(Some(VReg(6))),
+                    },
+                    Block {
+                        id: 2,
+                        insts: vec![Inst {
+                            result: Some(VReg(7)),
+                            op: Op::ConstInt(0),
+                        }],
+                        terminator: Terminator::Return(Some(VReg(7))),
+                    },
+                ],
+            }],
+            externs: vec![],
+        };
+        program
+            .verify()
+            .expect("valid aggregate/enum/match machine IR");
+        let printed = program.print();
+        assert!(printed.contains("v2 = agg.struct Point{i64, i64} [v0, v1]"));
+        assert!(printed.contains("v3 = field.get.1.struct Point{i64, i64} v2"));
+        assert!(printed.contains("v4 = enum.lit.0 : enum Shape{0:[i64]|1:[]} [v3]"));
+        assert!(
+            printed.contains("match v4: enum Shape{0:[i64]|1:[]} [0=>[v5] -> bb1, 1=>[] -> bb2]")
+        );
+
+        let mut bad = program.clone();
+        if let Terminator::Match { arms, .. } = &mut bad.functions[0].blocks[0].terminator {
+            arms.pop();
+        }
+        let errors = bad.verify().expect_err("missing match arm must fail");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("match on Shape is missing variant 1"))
+        );
+
+        let mut bad = program.clone();
+        bad.functions[0].blocks[0].insts[1].op = Op::FieldGet {
+            base: VReg(2),
+            base_ty: point_ty,
+            field: 5,
+        };
+        let errors = bad.verify().expect_err("out-of-range field must fail");
+        assert!(errors.iter().any(|e| e.contains("has no field 5")));
+
+        let mut bad = program.clone();
+        bad.functions[0].blocks[0].insts[2].op = Op::EnumLit {
+            ty: shape_ty,
+            variant: 2,
+            fields: vec![VReg(3)],
+        };
+        let errors = bad.verify().expect_err("unknown enum variant must fail");
+        assert!(errors.iter().any(|e| e.contains("has no variant 2")));
+
+        let mut bad = program;
+        bad.functions[0].blocks[2].insts[0].op = Op::Copy(VReg(5));
+        let errors = bad
+            .verify()
+            .expect_err("match binding outside its arm must fail");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("without a dominating definition"))
+        );
+    }
+
+    #[test]
+    fn machine_ir_verifies_lists_and_place_ref_calls() {
+        let int_list = Type::List(Box::new(Type::Int));
+        let program = Program {
+            functions: vec![Function {
+                symbol: "lists".to_string(),
+                entry: 0,
+                params: vec![],
+                ret_ty: Type::Int,
+                blocks: vec![
+                    Block {
+                        id: 0,
+                        insts: vec![
+                            Inst {
+                                result: Some(VReg(0)),
+                                op: Op::ConstInt(1),
+                            },
+                            Inst {
+                                result: Some(VReg(1)),
+                                op: Op::ConstInt(2),
+                            },
+                            Inst {
+                                result: Some(VReg(2)),
+                                op: Op::ListLit {
+                                    elem: Type::Int,
+                                    elems: vec![VReg(0), VReg(1)],
+                                },
+                            },
+                            Inst {
+                                result: Some(VReg(3)),
+                                op: Op::ConstInt(0),
+                            },
+                            Inst {
+                                result: Some(VReg(4)),
+                                op: Op::ListIndex {
+                                    list: VReg(2),
+                                    index: VReg(3),
+                                    elem: Type::Int,
+                                },
+                            },
+                        ],
+                        terminator: Terminator::Fallible { next: 1, trap: 2 },
+                    },
+                    Block {
+                        id: 1,
+                        insts: vec![
+                            Inst {
+                                result: Some(VReg(5)),
+                                op: Op::ListLen {
+                                    list: VReg(2),
+                                    elem: Type::Int,
+                                },
+                            },
+                            Inst {
+                                result: None,
+                                op: Op::Call {
+                                    symbol: "consume".to_string(),
+                                    args: vec![
+                                        (VReg(2), ArgMode::Value),
+                                        (VReg(4), ArgMode::PlaceRef { mutable: true }),
+                                    ],
+                                    ret_ty: Type::Unit,
+                                },
+                            },
+                        ],
+                        terminator: Terminator::Return(Some(VReg(5))),
+                    },
+                    Block {
+                        id: 2,
+                        insts: vec![],
+                        terminator: Terminator::Trap(vec![TrapSite {
+                            kind: TrapKind::IndexOutOfBounds,
+                            span: Span::new(3, 1),
+                        }]),
+                    },
+                ],
+            }],
+            externs: vec![Extern {
+                symbol: "consume".to_string(),
+                params: vec![int_list, Type::Int],
+                ret_ty: Type::Unit,
+            }],
+        };
+        program.verify().expect("valid list/place-ref machine IR");
+        let printed = program.print();
+        assert!(printed.contains("v2 = list.<i64> [v0, v1]"));
+        assert!(printed.contains("v4 = list.index.<i64> v2, v3"));
+        assert!(printed.contains("v5 = list.len.<i64> v2"));
+        assert!(printed.contains("v2 [value], v4 [place mut ref]"));
+        assert!(printed.contains("list index out of bounds@0:3:1"));
+
+        let mut bad = program.clone();
+        bad.functions[0].blocks[0].insts[3].op = Op::ConstBool(true);
+        let errors = bad.verify().expect_err("Bool list index must fail");
+        assert!(errors.iter().any(|e| e.contains("v3 must be Int")));
+
+        let mut bad = program.clone();
+        bad.functions[0].blocks[0].insts[2].op = Op::ListLit {
+            elem: Type::Bool,
+            elems: vec![VReg(0), VReg(1)],
+        };
+        let errors = bad.verify().expect_err("list element mismatch must fail");
+        assert!(errors.iter().any(|e| e.contains("list literal element 0")));
+
+        let mut bad = program;
+        bad.functions[0].blocks[1].insts[1].op = Op::Call {
+            symbol: "consume".to_string(),
+            args: vec![
+                (VReg(2), ArgMode::Value),
+                (VReg(2), ArgMode::PlaceRef { mutable: true }),
+            ],
+            ret_ty: Type::Unit,
+        };
+        let errors = bad
+            .verify()
+            .expect_err("call argument type mismatch must fail");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("argument v2 type mismatch"))
+        );
+    }
+
+    #[test]
+    fn machine_ir_verifies_typed_call_and_unit_return() {
+        let program = Program {
+            functions: vec![Function {
+                symbol: "main".to_string(),
+                entry: 0,
+                params: vec![],
+                ret_ty: Type::Unit,
+                blocks: vec![Block {
+                    id: 0,
+                    insts: vec![
+                        Inst {
+                            result: Some(VReg(0)),
+                            op: Op::ConstInt(7),
+                        },
+                        Inst {
+                            result: None,
+                            op: Op::Call {
+                                symbol: "octo_print_int".to_string(),
+                                args: vec![(VReg(0), ArgMode::Value)],
+                                ret_ty: Type::Unit,
+                            },
+                        },
+                    ],
+                    terminator: Terminator::Return(None),
+                }],
+            }],
+            externs: vec![Extern {
+                symbol: "octo_print_int".to_string(),
+                params: vec![Type::Int],
+                ret_ty: Type::Unit,
+            }],
+        };
+        program.verify().expect("typed call should verify");
+        let printed = program.print();
+        assert!(printed.contains("v0 [value]"));
+        let mut bad = program.clone();
+        bad.functions[0].blocks[0].insts[1].op = Op::Call {
+            symbol: "octo_print_int".to_string(),
+            args: vec![(VReg(9), ArgMode::Value)],
+            ret_ty: Type::Unit,
+        };
+        assert!(bad.verify().is_err());
+    }
+
+    #[test]
+    fn classifies_export_abi_signatures() {
+        let function = Function {
+            symbol: "octo_fn_export_me".to_string(),
+            entry: 0,
+            params: vec![
+                (VReg(0), Type::Int),
+                (VReg(1), Type::Bool),
+                (VReg(2), Type::Str),
+                (VReg(3), Type::List(Box::new(Type::Int))),
+            ],
+            ret_ty: Type::Str,
+            blocks: vec![Block {
+                id: 0,
+                insts: vec![Inst {
+                    result: Some(VReg(4)),
+                    op: Op::ConstStr("ok".to_string()),
+                }],
+                terminator: Terminator::Return(Some(VReg(4))),
+            }],
+        };
+        let c = function
+            .export_signature(AbiFlavor::C, "export_me")
+            .expect("C signature");
+        assert_eq!(
+            c.render(),
+            "export export_me abi=C params=[i64:int/copy, i1:bool/copy, str:str/borrowed, list<i64>:list/owned] ret=str/caller-owned"
+        );
+        assert_eq!(c.params[2].ownership, AbiOwnership::Borrowed);
+        assert_eq!(c.ret_ownership, AbiOwnership::CallerOwned);
+
+        let rust = function
+            .export_signature(AbiFlavor::Rust, "export_me")
+            .expect_err("Rust ABI rejects list parameter and Str return");
+        assert!(rust.iter().any(|error| error.contains("list<i64>")));
+        assert!(rust.iter().any(|error| error.contains("return type `str`")));
+
+        let rust_ok = Function {
+            symbol: "octo_fn_rust_me".to_string(),
+            entry: 0,
+            params: vec![(VReg(0), Type::Int), (VReg(1), Type::Str)],
+            ret_ty: Type::Bool,
+            blocks: vec![Block {
+                id: 0,
+                insts: vec![Inst {
+                    result: Some(VReg(2)),
+                    op: Op::ConstBool(true),
+                }],
+                terminator: Terminator::Return(Some(VReg(2))),
+            }],
+        };
+        let rust = rust_ok
+            .export_signature(AbiFlavor::Rust, "rust_me")
+            .expect("Rust signature");
+        assert_eq!(
+            rust.render(),
+            "export rust_me abi=Rust params=[i64:int/copy, str:str/borrowed] ret=bool/copy"
+        );
+
+        let bad = function
+            .export_signature(AbiFlavor::C, "octo_bad")
+            .expect_err("reserved prefix rejected");
+        assert!(bad.iter().any(|error| error.contains("octo_")));
+        let unit_param = Function {
+            symbol: "octo_fn_bad".to_string(),
+            entry: 0,
+            params: vec![(VReg(0), Type::Unit)],
+            ret_ty: Type::Unit,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let bad = unit_param
+            .export_signature(AbiFlavor::C, "bad")
+            .expect_err("unit parameter rejected");
+        assert!(bad.iter().any(|error| error.contains("unit")));
+
+        let list_of_list = Function {
+            symbol: "octo_fn_nested".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::List(Box::new(Type::List(Box::new(Type::Bool)))),
+            )],
+            ret_ty: Type::Unit,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let nested = list_of_list
+            .export_signature(AbiFlavor::C, "nested")
+            .expect("nested list C signature");
+        assert_eq!(nested.ret_class, AbiClass::None);
+        assert_eq!(nested.ret_ownership, AbiOwnership::None);
+
+        let enum_list = Function {
+            symbol: "octo_fn_enum_rows".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::List(Box::new(Type::Enum {
+                    name: "Shape".to_string(),
+                    variants: vec![vec![], vec![Type::Int], vec![Type::Bool]],
+                })),
+            )],
+            ret_ty: Type::Unit,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let enum_rows = enum_list
+            .export_signature(AbiFlavor::C, "enum_rows")
+            .expect("scalar user enum list C signature");
+        assert_eq!(enum_rows.params[0].abi_class, AbiClass::List);
+        assert_eq!(enum_rows.params[0].ownership, AbiOwnership::Owned);
+        // D346: affine-payload user-enum list elements are accepted.
+        let affine_enum_list = Function {
+            symbol: "octo_fn_affine_enum_rows".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::List(Box::new(Type::Enum {
+                    name: "Msg".to_string(),
+                    variants: vec![vec![Type::Str], vec![]],
+                })),
+            )],
+            ret_ty: Type::Unit,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let affine_rows = affine_enum_list
+            .export_signature(AbiFlavor::C, "affine_enum_rows")
+            .expect("affine user enum list C signature");
+        assert_eq!(affine_rows.params[0].abi_class, AbiClass::List);
+        assert_eq!(affine_rows.params[0].ownership, AbiOwnership::Owned);
+        let bad_enum_list = Function {
+            symbol: "octo_fn_bad_enum_rows".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::List(Box::new(Type::Enum {
+                    name: "Pair".to_string(),
+                    variants: vec![vec![Type::Str, Type::Int], vec![]],
+                })),
+            )],
+            ret_ty: Type::Unit,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        assert!(
+            bad_enum_list
+                .export_signature(AbiFlavor::C, "bad_enum_rows")
+                .is_err()
+        );
+
+        // D344: standalone scalar-payload user-enum values are copy values.
+        let enum_value = Function {
+            symbol: "octo_fn_enum_value".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::Enum {
+                    name: "Shape".to_string(),
+                    variants: vec![vec![], vec![Type::Int], vec![Type::Bool]],
+                },
+            )],
+            ret_ty: Type::Enum {
+                name: "Shape".to_string(),
+                variants: vec![vec![], vec![Type::Int], vec![Type::Bool]],
+            },
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let enum_value_sig = enum_value
+            .export_signature(AbiFlavor::C, "enum_value")
+            .expect("standalone scalar user enum C signature");
+        assert_eq!(enum_value_sig.params[0].abi_class, AbiClass::ScalarUserEnum);
+        assert_eq!(enum_value_sig.params[0].ownership, AbiOwnership::Copy);
+        assert_eq!(enum_value_sig.ret_class, AbiClass::ScalarUserEnum);
+        assert_eq!(enum_value_sig.ret_ownership, AbiOwnership::Copy);
+        // D347: standalone affine-payload user-enum values are owned values.
+        let affine_enum_value = Function {
+            symbol: "octo_fn_affine_enum_value".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::Enum {
+                    name: "Msg".to_string(),
+                    variants: vec![vec![Type::Str], vec![]],
+                },
+            )],
+            ret_ty: Type::Enum {
+                name: "Msg".to_string(),
+                variants: vec![vec![Type::Str], vec![]],
+            },
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let affine_enum_value_sig = affine_enum_value
+            .export_signature(AbiFlavor::C, "affine_enum_value")
+            .expect("standalone affine user enum C signature");
+        assert_eq!(
+            affine_enum_value_sig.params[0].abi_class,
+            AbiClass::AffineUserEnum
+        );
+        assert_eq!(
+            affine_enum_value_sig.params[0].ownership,
+            AbiOwnership::Owned
+        );
+        assert_eq!(affine_enum_value_sig.ret_class, AbiClass::AffineUserEnum);
+        assert_eq!(
+            affine_enum_value_sig.ret_ownership,
+            AbiOwnership::CallerOwned
+        );
+        let bad_enum_value = Function {
+            symbol: "octo_fn_bad_enum_value".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::Enum {
+                    name: "Pair".to_string(),
+                    variants: vec![vec![Type::Str, Type::Int], vec![]],
+                },
+            )],
+            ret_ty: Type::Unit,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        assert!(
+            bad_enum_value
+                .export_signature(AbiFlavor::C, "bad_enum_value")
+                .is_err()
+        );
+        // D349: standalone two-element scalar structural tuples are copy values.
+        let tuple_value = Function {
+            symbol: "octo_fn_tuple_value".to_string(),
+            entry: 0,
+            params: vec![(VReg(0), Type::Tuple(vec![Type::Int, Type::Bool]))],
+            ret_ty: Type::Tuple(vec![Type::Bool, Type::Int]),
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let tuple_sig = tuple_value
+            .export_signature(AbiFlavor::C, "tuple_value")
+            .expect("standalone scalar tuple C signature");
+        assert_eq!(tuple_sig.params[0].abi_class, AbiClass::ScalarTuple);
+        assert_eq!(tuple_sig.params[0].ownership, AbiOwnership::Copy);
+        assert_eq!(tuple_sig.ret_class, AbiClass::ScalarTuple);
+        assert_eq!(tuple_sig.ret_ownership, AbiOwnership::Copy);
+        let tuple_list_value = Function {
+            symbol: "octo_fn_tuple_list_value".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::List(Box::new(Type::Tuple(vec![Type::Int, Type::Bool]))),
+            )],
+            ret_ty: Type::List(Box::new(Type::Tuple(vec![Type::Bool, Type::Int]))),
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let tuple_list_sig = tuple_list_value
+            .export_signature(AbiFlavor::C, "tuple_list_value")
+            .expect("scalar tuple list C signature");
+        assert_eq!(tuple_list_sig.params[0].abi_class, AbiClass::List);
+        assert_eq!(tuple_list_sig.ret_class, AbiClass::List);
+        // D353: standalone one-/two-field scalar user structs are copy values.
+        let struct_value = Function {
+            symbol: "octo_fn_struct_value".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::Struct {
+                    name: "Point".to_string(),
+                    fields: vec![Type::Int, Type::Bool],
+                },
+            )],
+            ret_ty: Type::Struct {
+                name: "Flag".to_string(),
+                fields: vec![Type::Bool],
+            },
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let struct_sig = struct_value
+            .export_signature(AbiFlavor::C, "struct_value")
+            .expect("standalone scalar struct C signature");
+        assert_eq!(struct_sig.params[0].abi_class, AbiClass::ScalarStruct);
+        assert_eq!(struct_sig.params[0].ownership, AbiOwnership::Copy);
+        assert_eq!(struct_sig.ret_class, AbiClass::ScalarStruct);
+        assert_eq!(struct_sig.ret_ownership, AbiOwnership::Copy);
+        let bad_struct_value = Function {
+            symbol: "octo_fn_bad_struct_value".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::Struct {
+                    name: "Triple".to_string(),
+                    fields: vec![Type::Int, Type::Int, Type::Bool],
+                },
+            )],
+            ret_ty: Type::Unit,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        assert!(
+            bad_struct_value
+                .export_signature(AbiFlavor::C, "bad_struct_value")
+                .is_err()
+        );
+        let struct_list_value = Function {
+            symbol: "octo_fn_struct_list_value".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::List(Box::new(Type::Struct {
+                    name: "Point".to_string(),
+                    fields: vec![Type::Int, Type::Bool],
+                })),
+            )],
+            ret_ty: Type::List(Box::new(Type::Struct {
+                name: "Flag".to_string(),
+                fields: vec![Type::Bool],
+            })),
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let struct_list_sig = struct_list_value
+            .export_signature(AbiFlavor::C, "struct_list_value")
+            .expect("scalar struct list C signature");
+        assert_eq!(struct_list_sig.params[0].abi_class, AbiClass::List);
+        assert_eq!(struct_list_sig.ret_class, AbiClass::List);
+        let bad_struct_list_value = Function {
+            symbol: "octo_fn_bad_struct_list_value".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::List(Box::new(Type::Struct {
+                    name: "Triple".to_string(),
+                    fields: vec![Type::Int, Type::Int, Type::Bool],
+                })),
+            )],
+            ret_ty: Type::Unit,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        assert!(
+            bad_struct_list_value
+                .export_signature(AbiFlavor::C, "bad_struct_list_value")
+                .is_err()
+        );
+        // D351: standalone tuple Option/Result values are 24-byte copy rows.
+        let tuple_option_value = Function {
+            symbol: "octo_fn_tuple_option_value".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::Option(Box::new(Type::Tuple(vec![Type::Int, Type::Bool]))),
+            )],
+            ret_ty: Type::Option(Box::new(Type::Tuple(vec![Type::Bool, Type::Int]))),
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let tuple_option_sig = tuple_option_value
+            .export_signature(AbiFlavor::C, "tuple_option_value")
+            .expect("tuple option C signature");
+        assert_eq!(tuple_option_sig.params[0].abi_class, AbiClass::TupleOption);
+        assert_eq!(tuple_option_sig.params[0].ownership, AbiOwnership::Copy);
+        assert_eq!(tuple_option_sig.ret_class, AbiClass::TupleOption);
+        assert_eq!(tuple_option_sig.ret_ownership, AbiOwnership::Copy);
+        let tuple_result_value = Function {
+            symbol: "octo_fn_tuple_result_value".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::Result(
+                    Box::new(Type::Tuple(vec![Type::Int, Type::Bool])),
+                    Box::new(Type::Tuple(vec![Type::Bool, Type::Int])),
+                ),
+            )],
+            ret_ty: Type::Result(
+                Box::new(Type::Tuple(vec![Type::Bool, Type::Bool])),
+                Box::new(Type::Tuple(vec![Type::Int, Type::Int])),
+            ),
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let tuple_result_sig = tuple_result_value
+            .export_signature(AbiFlavor::C, "tuple_result_value")
+            .expect("tuple result C signature");
+        assert_eq!(tuple_result_sig.params[0].abi_class, AbiClass::TupleResult);
+        assert_eq!(tuple_result_sig.params[0].ownership, AbiOwnership::Copy);
+        assert_eq!(tuple_result_sig.ret_class, AbiClass::TupleResult);
+        assert_eq!(tuple_result_sig.ret_ownership, AbiOwnership::Copy);
+        // D355: standalone Option/Result struct payloads are 24-byte copy
+        // aggregates with their own ABI classes.
+        let point_ty = || Type::Struct {
+            name: "Point".to_string(),
+            fields: vec![Type::Int, Type::Bool],
+        };
+        let flag_ty = || Type::Struct {
+            name: "Flag".to_string(),
+            fields: vec![Type::Bool],
+        };
+        let struct_option_value = Function {
+            symbol: "octo_fn_struct_option_value".to_string(),
+            entry: 0,
+            params: vec![(VReg(0), Type::Option(Box::new(point_ty())))],
+            ret_ty: Type::Option(Box::new(flag_ty())),
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let struct_option_sig = struct_option_value
+            .export_signature(AbiFlavor::C, "struct_option_value")
+            .expect("struct option C signature");
+        assert_eq!(
+            struct_option_sig.params[0].abi_class,
+            AbiClass::StructOption
+        );
+        assert_eq!(struct_option_sig.params[0].ownership, AbiOwnership::Copy);
+        assert_eq!(struct_option_sig.ret_class, AbiClass::StructOption);
+        assert_eq!(struct_option_sig.ret_ownership, AbiOwnership::Copy);
+        let struct_result_value = Function {
+            symbol: "octo_fn_struct_result_value".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::Result(Box::new(point_ty()), Box::new(flag_ty())),
+            )],
+            ret_ty: Type::Result(Box::new(flag_ty()), Box::new(point_ty())),
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let struct_result_sig = struct_result_value
+            .export_signature(AbiFlavor::C, "struct_result_value")
+            .expect("struct result C signature");
+        assert_eq!(
+            struct_result_sig.params[0].abi_class,
+            AbiClass::StructResult
+        );
+        assert_eq!(struct_result_sig.params[0].ownership, AbiOwnership::Copy);
+        assert_eq!(struct_result_sig.ret_class, AbiClass::StructResult);
+        assert_eq!(struct_result_sig.ret_ownership, AbiOwnership::Copy);
+        let bad_struct_option = Function {
+            symbol: "octo_fn_bad_struct_option".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::Option(Box::new(Type::Struct {
+                    name: "Triple".to_string(),
+                    fields: vec![Type::Int, Type::Int, Type::Bool],
+                })),
+            )],
+            ret_ty: Type::Unit,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        assert!(
+            bad_struct_option
+                .export_signature(AbiFlavor::C, "bad_struct_option")
+                .is_err()
+        );
+        let bad_struct_result = Function {
+            symbol: "octo_fn_bad_struct_result".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::Result(
+                    Box::new(point_ty()),
+                    Box::new(Type::Struct {
+                        name: "Label".to_string(),
+                        fields: vec![Type::Str],
+                    }),
+                ),
+            )],
+            ret_ty: Type::Unit,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        assert!(
+            bad_struct_result
+                .export_signature(AbiFlavor::C, "bad_struct_result")
+                .is_err()
+        );
+        // D356: lists of struct-payload Option/Result rows use the List class.
+        for list_ty in [
+            Type::List(Box::new(Type::Option(Box::new(point_ty())))),
+            Type::List(Box::new(Type::Result(
+                Box::new(point_ty()),
+                Box::new(flag_ty()),
+            ))),
+            Type::List(Box::new(Type::List(Box::new(Type::Option(Box::new(
+                point_ty(),
+            )))))),
+        ] {
+            let list_value = Function {
+                symbol: "octo_fn_struct_enum_list".to_string(),
+                entry: 0,
+                params: vec![(VReg(0), list_ty.clone())],
+                ret_ty: list_ty.clone(),
+                blocks: vec![Block {
+                    id: 0,
+                    insts: Vec::new(),
+                    terminator: Terminator::Return(None),
+                }],
+            };
+            let list_sig = list_value
+                .export_signature(AbiFlavor::C, "struct_enum_list")
+                .expect("struct option/result list C signature");
+            assert_eq!(list_sig.params[0].abi_class, AbiClass::List);
+            assert_eq!(list_sig.ret_class, AbiClass::List);
+        }
+        // D357: standalone Option/Result over scalar-payload user enums are
+        // 24-byte copy aggregates with their own ABI classes.
+        let shape_ty = || Type::Enum {
+            name: "Shape".to_string(),
+            variants: vec![vec![], vec![Type::Int], vec![Type::Bool]],
+        };
+        let unit_ty = || Type::Enum {
+            name: "Unit".to_string(),
+            variants: vec![vec![], vec![]],
+        };
+        let enum_option_value = Function {
+            symbol: "octo_fn_enum_option_value".to_string(),
+            entry: 0,
+            params: vec![(VReg(0), Type::Option(Box::new(shape_ty())))],
+            ret_ty: Type::Option(Box::new(unit_ty())),
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let enum_option_sig = enum_option_value
+            .export_signature(AbiFlavor::C, "enum_option_value")
+            .expect("enum option C signature");
+        assert_eq!(enum_option_sig.params[0].abi_class, AbiClass::EnumOption);
+        assert_eq!(enum_option_sig.params[0].ownership, AbiOwnership::Copy);
+        assert_eq!(enum_option_sig.ret_class, AbiClass::EnumOption);
+        assert_eq!(enum_option_sig.ret_ownership, AbiOwnership::Copy);
+        let enum_result_value = Function {
+            symbol: "octo_fn_enum_result_value".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::Result(Box::new(shape_ty()), Box::new(unit_ty())),
+            )],
+            ret_ty: Type::Result(Box::new(unit_ty()), Box::new(shape_ty())),
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let enum_result_sig = enum_result_value
+            .export_signature(AbiFlavor::C, "enum_result_value")
+            .expect("enum result C signature");
+        assert_eq!(enum_result_sig.params[0].abi_class, AbiClass::EnumResult);
+        assert_eq!(enum_result_sig.params[0].ownership, AbiOwnership::Copy);
+        assert_eq!(enum_result_sig.ret_class, AbiClass::EnumResult);
+        assert_eq!(enum_result_sig.ret_ownership, AbiOwnership::Copy);
+        // D361: built-in scalar Option/Result payloads are accepted in
+        // standalone enum-shaped Option/Result values, while nested scalar
+        // Option[Option[...]] keeps its own class and mixed plain payloads
+        // stay rejected.
+        let builtin_option_value = Function {
+            symbol: "octo_fn_builtin_option_value".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::Option(Box::new(Type::Result(
+                    Box::new(Type::Int),
+                    Box::new(Type::Bool),
+                ))),
+            )],
+            ret_ty: Type::Option(Box::new(Type::Option(Box::new(Type::Bool)))),
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let builtin_option_sig = builtin_option_value
+            .export_signature(AbiFlavor::C, "builtin_option_value")
+            .expect("built-in option payload C signature");
+        assert_eq!(builtin_option_sig.params[0].abi_class, AbiClass::EnumOption);
+        assert_eq!(builtin_option_sig.params[0].ownership, AbiOwnership::Copy);
+        assert_eq!(builtin_option_sig.ret_class, AbiClass::NestedScalarOption);
+        let builtin_result_value = Function {
+            symbol: "octo_fn_builtin_result_value".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::Result(
+                    Box::new(Type::Option(Box::new(Type::Int))),
+                    Box::new(Type::Result(Box::new(Type::Bool), Box::new(Type::Int))),
+                ),
+            )],
+            ret_ty: Type::Result(Box::new(Type::Int), Box::new(Type::Int)),
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let builtin_result_sig = builtin_result_value
+            .export_signature(AbiFlavor::C, "builtin_result_value")
+            .expect("built-in result payload C signature");
+        assert_eq!(builtin_result_sig.params[0].abi_class, AbiClass::EnumResult);
+        assert_eq!(builtin_result_sig.params[0].ownership, AbiOwnership::Copy);
+        assert_eq!(builtin_result_sig.ret_class, AbiClass::ScalarResult);
+        // D362: C-ABI list rows over built-in enum-shaped Option/Result
+        // payloads are owned list signatures too.
+        let builtin_opt_row_ty = Type::List(Box::new(Type::Option(Box::new(Type::Result(
+            Box::new(Type::Int),
+            Box::new(Type::Bool),
+        )))));
+        let builtin_opt_rows = Function {
+            symbol: "octo_fn_builtin_option_rows".to_string(),
+            entry: 0,
+            params: vec![(VReg(0), builtin_opt_row_ty.clone())],
+            ret_ty: builtin_opt_row_ty,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let builtin_opt_rows_sig = builtin_opt_rows
+            .export_signature(AbiFlavor::C, "builtin_option_rows")
+            .expect("built-in option row list C signature");
+        assert_eq!(builtin_opt_rows_sig.params[0].abi_class, AbiClass::List);
+        assert_eq!(
+            builtin_opt_rows_sig.params[0].ownership,
+            AbiOwnership::Owned
+        );
+        assert_eq!(builtin_opt_rows_sig.ret_class, AbiClass::List);
+        assert_eq!(
+            builtin_opt_rows_sig.ret_ownership,
+            AbiOwnership::CallerOwned
+        );
+        let builtin_res_row_ty = Type::List(Box::new(Type::Result(
+            Box::new(Type::Option(Box::new(Type::Int))),
+            Box::new(Type::Option(Box::new(Type::Bool))),
+        )));
+        let builtin_res_rows = Function {
+            symbol: "octo_fn_builtin_result_rows".to_string(),
+            entry: 0,
+            params: vec![(VReg(0), builtin_res_row_ty.clone())],
+            ret_ty: builtin_res_row_ty,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let builtin_res_rows_sig = builtin_res_rows
+            .export_signature(AbiFlavor::C, "builtin_result_rows")
+            .expect("built-in result row list C signature");
+        assert_eq!(builtin_res_rows_sig.params[0].abi_class, AbiClass::List);
+        assert_eq!(
+            builtin_res_rows_sig.params[0].ownership,
+            AbiOwnership::Owned
+        );
+        assert_eq!(builtin_res_rows_sig.ret_class, AbiClass::List);
+        assert_eq!(
+            builtin_res_rows_sig.ret_ownership,
+            AbiOwnership::CallerOwned
+        );
+        let mixed_plain_result = Function {
+            symbol: "octo_fn_mixed_plain_result".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::Result(
+                    Box::new(Type::Option(Box::new(Type::Int))),
+                    Box::new(Type::Int),
+                ),
+            )],
+            ret_ty: Type::Unit,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        assert!(
+            mixed_plain_result
+                .export_signature(AbiFlavor::C, "mixed_plain_result")
+                .is_err()
+        );
+        // D359: standalone mixed scalar/Str Result values are owned affine
+        // aggregates with their own ABI class.
+        let mixed_result_value = Function {
+            symbol: "octo_fn_mixed_result_value".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::Result(Box::new(Type::Int), Box::new(Type::Str)),
+            )],
+            ret_ty: Type::Result(Box::new(Type::Bool), Box::new(Type::Str)),
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let mixed_result_sig = mixed_result_value
+            .export_signature(AbiFlavor::C, "mixed_result_value")
+            .expect("mixed result C signature");
+        assert_eq!(
+            mixed_result_sig.params[0].abi_class,
+            AbiClass::MixedStrResult
+        );
+        assert_eq!(mixed_result_sig.params[0].ownership, AbiOwnership::Owned);
+        assert_eq!(mixed_result_sig.ret_class, AbiClass::MixedStrResult);
+        assert_eq!(mixed_result_sig.ret_ownership, AbiOwnership::CallerOwned);
+        // D358: C-ABI list rows over enum-payload Option/Result values are
+        // owned list signatures.
+        let enum_opt_list_ty = Type::List(Box::new(Type::Option(Box::new(shape_ty()))));
+        let enum_opt_list = Function {
+            symbol: "octo_fn_enum_option_list".to_string(),
+            entry: 0,
+            params: vec![(VReg(0), enum_opt_list_ty.clone())],
+            ret_ty: enum_opt_list_ty,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let enum_opt_list_sig = enum_opt_list
+            .export_signature(AbiFlavor::C, "enum_option_list")
+            .expect("enum option list C signature");
+        assert_eq!(enum_opt_list_sig.params[0].abi_class, AbiClass::List);
+        assert_eq!(enum_opt_list_sig.params[0].ownership, AbiOwnership::Owned);
+        assert_eq!(enum_opt_list_sig.ret_class, AbiClass::List);
+        assert_eq!(enum_opt_list_sig.ret_ownership, AbiOwnership::CallerOwned);
+        let enum_res_list_ty = Type::List(Box::new(Type::Result(
+            Box::new(shape_ty()),
+            Box::new(unit_ty()),
+        )));
+        let enum_res_list = Function {
+            symbol: "octo_fn_enum_result_list".to_string(),
+            entry: 0,
+            params: vec![(VReg(0), enum_res_list_ty.clone())],
+            ret_ty: enum_res_list_ty,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let enum_res_list_sig = enum_res_list
+            .export_signature(AbiFlavor::C, "enum_result_list")
+            .expect("enum result list C signature");
+        assert_eq!(enum_res_list_sig.params[0].abi_class, AbiClass::List);
+        assert_eq!(enum_res_list_sig.params[0].ownership, AbiOwnership::Owned);
+        assert_eq!(enum_res_list_sig.ret_class, AbiClass::List);
+        assert_eq!(enum_res_list_sig.ret_ownership, AbiOwnership::CallerOwned);
+        let bad_enum_option = Function {
+            symbol: "octo_fn_bad_enum_option".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::Option(Box::new(Type::Enum {
+                    name: "Msg".to_string(),
+                    variants: vec![vec![Type::Str]],
+                })),
+            )],
+            ret_ty: Type::Unit,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        assert!(
+            bad_enum_option
+                .export_signature(AbiFlavor::C, "bad_enum_option")
+                .is_err()
+        );
+        let bad_enum_result = Function {
+            symbol: "octo_fn_bad_enum_result".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::Result(Box::new(shape_ty()), Box::new(Type::Int)),
+            )],
+            ret_ty: Type::Unit,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        assert!(
+            bad_enum_result
+                .export_signature(AbiFlavor::C, "bad_enum_result")
+                .is_err()
+        );
+        let opt_list_ty = Type::Option(Box::new(Type::List(Box::new(Type::Result(
+            Box::new(point_ty()),
+            Box::new(flag_ty()),
+        )))));
+        let opt_list_value = Function {
+            symbol: "octo_fn_struct_enum_opt_list".to_string(),
+            entry: 0,
+            params: vec![(VReg(0), opt_list_ty.clone())],
+            ret_ty: opt_list_ty,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let opt_list_sig = opt_list_value
+            .export_signature(AbiFlavor::C, "struct_enum_opt_list")
+            .expect("struct option/result option-list C signature");
+        assert_eq!(opt_list_sig.params[0].abi_class, AbiClass::ListOption);
+        assert_eq!(opt_list_sig.ret_class, AbiClass::ListOption);
+        for bad_ty in [
+            Type::List(Box::new(Type::Option(Box::new(Type::Struct {
+                name: "Triple".to_string(),
+                fields: vec![Type::Int, Type::Int, Type::Bool],
+            })))),
+            Type::List(Box::new(Type::Result(
+                Box::new(point_ty()),
+                Box::new(Type::Struct {
+                    name: "Label".to_string(),
+                    fields: vec![Type::Str],
+                }),
+            ))),
+        ] {
+            let bad_list = Function {
+                symbol: "octo_fn_bad_struct_enum_list".to_string(),
+                entry: 0,
+                params: vec![(VReg(0), bad_ty)],
+                ret_ty: Type::Unit,
+                blocks: vec![Block {
+                    id: 0,
+                    insts: Vec::new(),
+                    terminator: Terminator::Return(None),
+                }],
+            };
+            assert!(
+                bad_list
+                    .export_signature(AbiFlavor::C, "bad_struct_enum_list")
+                    .is_err()
+            );
+        }
+        // D352: lists of tuple-backed Option/Result rows use the List class.
+        for list_ty in [
+            Type::List(Box::new(Type::Option(Box::new(Type::Tuple(vec![
+                Type::Int,
+                Type::Bool,
+            ]))))),
+            Type::List(Box::new(Type::Result(
+                Box::new(Type::Tuple(vec![Type::Int, Type::Bool])),
+                Box::new(Type::Tuple(vec![Type::Bool, Type::Int])),
+            ))),
+        ] {
+            let list_value = Function {
+                symbol: "octo_fn_tuple_enum_list".to_string(),
+                entry: 0,
+                params: vec![(VReg(0), list_ty.clone())],
+                ret_ty: list_ty.clone(),
+                blocks: vec![Block {
+                    id: 0,
+                    insts: Vec::new(),
+                    terminator: Terminator::Return(None),
+                }],
+            };
+            let list_sig = list_value
+                .export_signature(AbiFlavor::C, "tuple_enum_list")
+                .expect("tuple option/result list C signature");
+            assert_eq!(list_sig.params[0].abi_class, AbiClass::List);
+            assert_eq!(list_sig.ret_class, AbiClass::List);
+        }
+        for bad_ty in [
+            Type::Tuple(vec![Type::Int, Type::Str]),
+            Type::Tuple(vec![Type::Int, Type::Bool, Type::Bool]),
+            Type::Tuple(vec![Type::Int]),
+            Type::List(Box::new(Type::Tuple(vec![Type::Int, Type::Str]))),
+            Type::List(Box::new(Type::Option(Box::new(Type::Tuple(vec![
+                Type::Int,
+                Type::Str,
+            ]))))),
+            Type::List(Box::new(Type::Result(
+                Box::new(Type::Tuple(vec![Type::Int, Type::Bool])),
+                Box::new(Type::Int),
+            ))),
+        ] {
+            let bad_tuple = Function {
+                symbol: "octo_fn_bad_tuple".to_string(),
+                entry: 0,
+                params: vec![(VReg(0), bad_ty.clone())],
+                ret_ty: Type::Unit,
+                blocks: vec![Block {
+                    id: 0,
+                    insts: Vec::new(),
+                    terminator: Terminator::Return(None),
+                }],
+            };
+            assert!(
+                bad_tuple
+                    .export_signature(AbiFlavor::C, "bad_tuple")
+                    .is_err(),
+                "{bad_ty:?}"
+            );
+        }
+
+        let unsupported = Function {
+            symbol: "octo_fn_vec".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::Vector {
+                    elem: VectorElem::Int,
+                    lanes: 4,
+                },
+            )],
+            ret_ty: Type::Unit,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        assert!(unsupported.export_signature(AbiFlavor::C, "vec").is_err());
+    }
+
+    #[test]
+    fn classifies_option_and_result_export_abi_signatures() {
+        let function = Function {
+            symbol: "octo_fn_options".to_string(),
+            entry: 0,
+            params: vec![
+                (VReg(0), Type::Option(Box::new(Type::Int))),
+                (VReg(1), Type::Option(Box::new(Type::Str))),
+                (
+                    VReg(2),
+                    Type::Option(Box::new(Type::List(Box::new(Type::Bool)))),
+                ),
+                (
+                    VReg(3),
+                    Type::Result(Box::new(Type::Int), Box::new(Type::Bool)),
+                ),
+                (
+                    VReg(4),
+                    Type::Result(Box::new(Type::Str), Box::new(Type::Str)),
+                ),
+            ],
+            ret_ty: Type::Result(Box::new(Type::Str), Box::new(Type::Str)),
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let c = function
+            .export_signature(AbiFlavor::C, "options")
+            .expect("C option/result signature");
+        assert_eq!(
+            c.render(),
+            "export options abi=C params=[option<i64>:scalar-option/copy, option<str>:str-option/owned, option<list<i1>>:list-option/owned, result<i64, i1>:scalar-result/copy, result<str, str>:str-result/owned] ret=str-result/caller-owned"
+        );
+        assert_eq!(c.params[1].ownership, AbiOwnership::Owned);
+        assert_eq!(c.params[4].ownership, AbiOwnership::Owned);
+        assert_eq!(c.ret_ownership, AbiOwnership::CallerOwned);
+
+        let rust = function
+            .export_signature(AbiFlavor::Rust, "options")
+            .expect_err("Rust ABI rejects option/result");
+        assert!(rust.iter().any(|error| error.contains("option<i64>")));
+        assert!(rust.iter().any(|error| error.contains("return type")));
+
+        let unsupported_option = Function {
+            symbol: "octo_fn_bad_option".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::Option(Box::new(Type::List(Box::new(Type::Vector {
+                    elem: VectorElem::Int,
+                    lanes: 2,
+                })))),
+            )],
+            ret_ty: Type::Unit,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        assert!(
+            unsupported_option
+                .export_signature(AbiFlavor::C, "bad_option")
+                .is_err()
+        );
+
+        let nested_option = Function {
+            symbol: "octo_fn_nested_option".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::Option(Box::new(Type::Option(Box::new(Type::Int)))),
+            )],
+            ret_ty: Type::Unit,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let nested = nested_option
+            .export_signature(AbiFlavor::C, "nested_option")
+            .expect("nested scalar option C signature");
+        assert_eq!(nested.params[0].abi_class, AbiClass::NestedScalarOption);
+        assert_eq!(nested.params[0].ownership, AbiOwnership::Copy);
+        let nested_rows = Function {
+            symbol: "octo_fn_nested_option_rows".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::List(Box::new(Type::Option(Box::new(Type::Option(Box::new(
+                    Type::Int,
+                )))))),
+            )],
+            ret_ty: Type::Unit,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let nested_rows_sig = nested_rows
+            .export_signature(AbiFlavor::C, "nested_option_rows")
+            .expect("nested scalar option list C signature");
+        assert_eq!(nested_rows_sig.params[0].abi_class, AbiClass::List);
+        assert_eq!(nested_rows_sig.params[0].ownership, AbiOwnership::Owned);
+        let depth3_option = Function {
+            symbol: "octo_fn_depth3_option".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::Option(Box::new(Type::Option(Box::new(Type::Option(Box::new(
+                    Type::Int,
+                )))))),
+            )],
+            ret_ty: Type::Unit,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let depth3 = depth3_option
+            .export_signature(AbiFlavor::C, "depth3_option")
+            .expect("depth-3 nested scalar option C signature");
+        assert_eq!(depth3.params[0].abi_class, AbiClass::NestedScalarOption);
+        assert_eq!(depth3.params[0].ownership, AbiOwnership::Copy);
+        let depth4_option = Function {
+            symbol: "octo_fn_depth4_option".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::Option(Box::new(Type::Option(Box::new(Type::Option(Box::new(
+                    Type::Option(Box::new(Type::Int)),
+                )))))),
+            )],
+            ret_ty: Type::Unit,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let depth4 = depth4_option
+            .export_signature(AbiFlavor::C, "depth4_option")
+            .expect("depth-4 nested scalar option C signature");
+        assert_eq!(depth4.params[0].abi_class, AbiClass::NestedScalarOption);
+        assert_eq!(depth4.params[0].ownership, AbiOwnership::Copy);
+        let depth5_option = Function {
+            symbol: "octo_fn_depth5_option".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::Option(Box::new(Type::Option(Box::new(Type::Option(Box::new(
+                    Type::Option(Box::new(Type::Option(Box::new(Type::Int)))),
+                )))))),
+            )],
+            ret_ty: Type::Unit,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let depth5 = depth5_option
+            .export_signature(AbiFlavor::C, "depth5_option")
+            .expect("depth-5 nested scalar option C signature");
+        assert_eq!(depth5.params[0].abi_class, AbiClass::NestedScalarOption);
+        assert_eq!(depth5.params[0].ownership, AbiOwnership::Copy);
+        let mut affine_nested_option_ty = Type::Str;
+        for _ in 0..32 {
+            affine_nested_option_ty = Type::Option(Box::new(affine_nested_option_ty));
+        }
+        let affine_nested_option = Function {
+            symbol: "octo_fn_affine_nested_option".to_string(),
+            entry: 0,
+            params: vec![(VReg(0), affine_nested_option_ty)],
+            ret_ty: Type::Unit,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        assert!(
+            affine_nested_option
+                .export_signature(AbiFlavor::C, "affine_nested_option")
+                .is_err()
+        );
+
+        // D359: mixed scalar/Str Result values are accepted as owned
+        // affine C-ABI aggregates; mixed Str/List payloads stay unsupported.
+        let mixed_result = Function {
+            symbol: "octo_fn_mixed_result".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::Result(Box::new(Type::Str), Box::new(Type::Int)),
+            )],
+            ret_ty: Type::Unit,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let mixed_sig = mixed_result
+            .export_signature(AbiFlavor::C, "mixed_result")
+            .expect("mixed result C signature");
+        assert_eq!(mixed_sig.params[0].abi_class, AbiClass::MixedStrResult);
+        assert_eq!(mixed_sig.params[0].ownership, AbiOwnership::Owned);
+        // D360: mixed scalar/Str Result values as C-ABI list rows.
+        let mixed_list_ty = Type::List(Box::new(Type::Result(
+            Box::new(Type::Str),
+            Box::new(Type::Bool),
+        )));
+        let mixed_list = Function {
+            symbol: "octo_fn_mixed_result_list".to_string(),
+            entry: 0,
+            params: vec![(VReg(0), mixed_list_ty.clone())],
+            ret_ty: mixed_list_ty,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let mixed_list_sig = mixed_list
+            .export_signature(AbiFlavor::C, "mixed_result_list")
+            .expect("mixed result list C signature");
+        assert_eq!(mixed_list_sig.params[0].abi_class, AbiClass::List);
+        assert_eq!(mixed_list_sig.params[0].ownership, AbiOwnership::Owned);
+        assert_eq!(mixed_list_sig.ret_class, AbiClass::List);
+        assert_eq!(mixed_list_sig.ret_ownership, AbiOwnership::CallerOwned);
+        // D366: Option over mixed scalar/Str Result values and list rows.
+        let mixed_opt_ty = Type::Option(Box::new(Type::Result(
+            Box::new(Type::Int),
+            Box::new(Type::Str),
+        )));
+        let mixed_opt = Function {
+            symbol: "octo_fn_mixed_result_option".to_string(),
+            entry: 0,
+            params: vec![(VReg(0), mixed_opt_ty.clone())],
+            ret_ty: mixed_opt_ty,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let mixed_opt_sig = mixed_opt
+            .export_signature(AbiFlavor::C, "mixed_result_option")
+            .expect("mixed result option C signature");
+        assert_eq!(
+            mixed_opt_sig.params[0].abi_class,
+            AbiClass::MixedResultOption
+        );
+        assert_eq!(mixed_opt_sig.params[0].ownership, AbiOwnership::Owned);
+        assert_eq!(mixed_opt_sig.ret_class, AbiClass::MixedResultOption);
+        assert_eq!(mixed_opt_sig.ret_ownership, AbiOwnership::CallerOwned);
+        let mixed_opt_list_ty = Type::List(Box::new(Type::Option(Box::new(Type::Result(
+            Box::new(Type::Str),
+            Box::new(Type::Bool),
+        )))));
+        let mixed_opt_list = Function {
+            symbol: "octo_fn_mixed_result_option_list".to_string(),
+            entry: 0,
+            params: vec![(VReg(0), mixed_opt_list_ty.clone())],
+            ret_ty: mixed_opt_list_ty,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let mixed_opt_list_sig = mixed_opt_list
+            .export_signature(AbiFlavor::C, "mixed_result_option_list")
+            .expect("mixed result option list C signature");
+        assert_eq!(mixed_opt_list_sig.params[0].abi_class, AbiClass::List);
+        assert_eq!(mixed_opt_list_sig.params[0].ownership, AbiOwnership::Owned);
+        assert_eq!(mixed_opt_list_sig.ret_class, AbiClass::List);
+        assert_eq!(mixed_opt_list_sig.ret_ownership, AbiOwnership::CallerOwned);
+        let bad_mixed_result = Function {
+            symbol: "octo_fn_bad_mixed_result".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::Result(
+                    Box::new(Type::Str),
+                    Box::new(Type::List(Box::new(Type::Int))),
+                ),
+            )],
+            ret_ty: Type::Unit,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        assert!(
+            bad_mixed_result
+                .export_signature(AbiFlavor::C, "bad_mixed_result")
+                .is_err()
+        );
+
+        // D368: direct nested affine Option[Option[Str]] values and rows.
+        let nested_str_opt_ty = Type::Option(Box::new(Type::Option(Box::new(Type::Str))));
+        let nested_str_opt = Function {
+            symbol: "octo_fn_nested_str_option".to_string(),
+            entry: 0,
+            params: vec![(VReg(0), nested_str_opt_ty.clone())],
+            ret_ty: nested_str_opt_ty.clone(),
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let nested_str_opt_sig = nested_str_opt
+            .export_signature(AbiFlavor::C, "nested_str_option")
+            .expect("nested str option C signature");
+        assert_eq!(
+            nested_str_opt_sig.params[0].abi_class,
+            AbiClass::NestedStrOption
+        );
+        assert_eq!(nested_str_opt_sig.params[0].ownership, AbiOwnership::Owned);
+        assert_eq!(nested_str_opt_sig.ret_class, AbiClass::NestedStrOption);
+        assert_eq!(nested_str_opt_sig.ret_ownership, AbiOwnership::CallerOwned);
+        let nested_str_opt_list_ty = Type::List(Box::new(nested_str_opt_ty.clone()));
+        let nested_str_opt_list = Function {
+            symbol: "octo_fn_nested_str_option_list".to_string(),
+            entry: 0,
+            params: vec![(VReg(0), nested_str_opt_list_ty.clone())],
+            ret_ty: nested_str_opt_list_ty,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let nested_str_opt_list_sig = nested_str_opt_list
+            .export_signature(AbiFlavor::C, "nested_str_option_list")
+            .expect("nested str option list C signature");
+        assert_eq!(nested_str_opt_list_sig.params[0].abi_class, AbiClass::List);
+        assert_eq!(
+            nested_str_opt_list_sig.params[0].ownership,
+            AbiOwnership::Owned
+        );
+        assert_eq!(nested_str_opt_list_sig.ret_class, AbiClass::List);
+        assert_eq!(
+            nested_str_opt_list_sig.ret_ownership,
+            AbiOwnership::CallerOwned
+        );
+        let nested_str_opt3_ty = Type::Option(Box::new(nested_str_opt_ty.clone()));
+        let nested_str_opt3 = Function {
+            symbol: "octo_fn_nested_str_option3".to_string(),
+            entry: 0,
+            params: vec![(VReg(0), nested_str_opt3_ty.clone())],
+            ret_ty: nested_str_opt3_ty.clone(),
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let nested_str_opt3_sig = nested_str_opt3
+            .export_signature(AbiFlavor::C, "nested_str_option3")
+            .expect("nested str option depth-3 C signature");
+        assert_eq!(
+            nested_str_opt3_sig.params[0].abi_class,
+            AbiClass::NestedStrOption
+        );
+        assert_eq!(nested_str_opt3_sig.params[0].ownership, AbiOwnership::Owned);
+        assert_eq!(nested_str_opt3_sig.ret_class, AbiClass::NestedStrOption);
+        assert_eq!(nested_str_opt3_sig.ret_ownership, AbiOwnership::CallerOwned);
+        let nested_str_opt3_list_ty = Type::List(Box::new(nested_str_opt3_ty.clone()));
+        let nested_str_opt3_list = Function {
+            symbol: "octo_fn_nested_str_option3_list".to_string(),
+            entry: 0,
+            params: vec![(VReg(0), nested_str_opt3_list_ty.clone())],
+            ret_ty: nested_str_opt3_list_ty,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let nested_str_opt3_list_sig = nested_str_opt3_list
+            .export_signature(AbiFlavor::C, "nested_str_option3_list")
+            .expect("nested str option depth-3 list C signature");
+        assert_eq!(nested_str_opt3_list_sig.params[0].abi_class, AbiClass::List);
+        assert_eq!(nested_str_opt3_list_sig.ret_class, AbiClass::List);
+        let nested_str_opt4_ty = Type::Option(Box::new(nested_str_opt3_ty.clone()));
+        let nested_str_opt4 = Function {
+            symbol: "octo_fn_nested_str_option4".to_string(),
+            entry: 0,
+            params: vec![(VReg(0), nested_str_opt4_ty.clone())],
+            ret_ty: nested_str_opt4_ty.clone(),
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let nested_str_opt4_sig = nested_str_opt4
+            .export_signature(AbiFlavor::C, "nested_str_option4")
+            .expect("nested str option depth-4 C signature");
+        assert_eq!(
+            nested_str_opt4_sig.params[0].abi_class,
+            AbiClass::NestedStrOption
+        );
+        assert_eq!(nested_str_opt4_sig.params[0].ownership, AbiOwnership::Owned);
+        assert_eq!(nested_str_opt4_sig.ret_class, AbiClass::NestedStrOption);
+        assert_eq!(nested_str_opt4_sig.ret_ownership, AbiOwnership::CallerOwned);
+        let nested_str_opt4_list_ty = Type::List(Box::new(nested_str_opt4_ty.clone()));
+        let nested_str_opt4_list = Function {
+            symbol: "octo_fn_nested_str_option4_list".to_string(),
+            entry: 0,
+            params: vec![(VReg(0), nested_str_opt4_list_ty.clone())],
+            ret_ty: nested_str_opt4_list_ty,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let nested_str_opt4_list_sig = nested_str_opt4_list
+            .export_signature(AbiFlavor::C, "nested_str_option4_list")
+            .expect("nested str option depth-4 list C signature");
+        assert_eq!(nested_str_opt4_list_sig.params[0].abi_class, AbiClass::List);
+        assert_eq!(nested_str_opt4_list_sig.ret_class, AbiClass::List);
+        let nested_str_opt5_ty = Type::Option(Box::new(nested_str_opt4_ty.clone()));
+        let nested_str_opt5 = Function {
+            symbol: "octo_fn_nested_str_option5".to_string(),
+            entry: 0,
+            params: vec![(VReg(0), nested_str_opt5_ty.clone())],
+            ret_ty: nested_str_opt5_ty.clone(),
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let nested_str_opt5_sig = nested_str_opt5
+            .export_signature(AbiFlavor::C, "nested_str_option5")
+            .expect("nested str option depth-5 C signature");
+        assert_eq!(
+            nested_str_opt5_sig.params[0].abi_class,
+            AbiClass::NestedStrOption
+        );
+        assert_eq!(nested_str_opt5_sig.params[0].ownership, AbiOwnership::Owned);
+        assert_eq!(nested_str_opt5_sig.ret_class, AbiClass::NestedStrOption);
+        assert_eq!(nested_str_opt5_sig.ret_ownership, AbiOwnership::CallerOwned);
+        let nested_str_opt5_list_ty = Type::List(Box::new(nested_str_opt5_ty));
+        let nested_str_opt5_list = Function {
+            symbol: "octo_fn_nested_str_option5_list".to_string(),
+            entry: 0,
+            params: vec![(VReg(0), nested_str_opt5_list_ty.clone())],
+            ret_ty: nested_str_opt5_list_ty,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let nested_str_opt5_list_sig = nested_str_opt5_list
+            .export_signature(AbiFlavor::C, "nested_str_option5_list")
+            .expect("nested str option depth-5 list C signature");
+        assert_eq!(nested_str_opt5_list_sig.params[0].abi_class, AbiClass::List);
+        assert_eq!(nested_str_opt5_list_sig.ret_class, AbiClass::List);
+        let mut bad_nested_str_opt_ty = Type::Str;
+        for _ in 0..32 {
+            bad_nested_str_opt_ty = Type::Option(Box::new(bad_nested_str_opt_ty));
+        }
+        let bad_nested_str_opt = Function {
+            symbol: "octo_fn_bad_nested_str_option".to_string(),
+            entry: 0,
+            params: vec![(VReg(0), bad_nested_str_opt_ty)],
+            ret_ty: Type::Unit,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        assert!(
+            bad_nested_str_opt
+                .export_signature(AbiFlavor::C, "bad_nested_str_option")
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn verifies_option_and_result_literals_and_matches() {
+        let option_ty = Type::Option(Box::new(Type::Int));
+        let result_ty = Type::Result(Box::new(Type::Int), Box::new(Type::Bool));
+        let program = Program {
+            functions: vec![
+                Function {
+                    symbol: "octo_fn_opt".to_string(),
+                    entry: 0,
+                    params: vec![(VReg(0), option_ty.clone())],
+                    ret_ty: Type::Int,
+                    blocks: vec![
+                        Block {
+                            id: 0,
+                            insts: Vec::new(),
+                            terminator: Terminator::Match {
+                                scrutinee: VReg(0),
+                                ty: option_ty.clone(),
+                                arms: vec![
+                                    MatchArm {
+                                        variant: 0,
+                                        bindings: vec![VReg(1)],
+                                        target: 1,
+                                    },
+                                    MatchArm {
+                                        variant: 1,
+                                        bindings: vec![],
+                                        target: 2,
+                                    },
+                                ],
+                            },
+                        },
+                        Block {
+                            id: 1,
+                            insts: Vec::new(),
+                            terminator: Terminator::Return(Some(VReg(1))),
+                        },
+                        Block {
+                            id: 2,
+                            insts: vec![Inst {
+                                result: Some(VReg(2)),
+                                op: Op::ConstInt(0),
+                            }],
+                            terminator: Terminator::Return(Some(VReg(2))),
+                        },
+                    ],
+                },
+                Function {
+                    symbol: "octo_fn_res".to_string(),
+                    entry: 0,
+                    params: vec![(VReg(0), result_ty.clone())],
+                    ret_ty: Type::Int,
+                    blocks: vec![
+                        Block {
+                            id: 0,
+                            insts: Vec::new(),
+                            terminator: Terminator::Match {
+                                scrutinee: VReg(0),
+                                ty: result_ty.clone(),
+                                arms: vec![
+                                    MatchArm {
+                                        variant: 0,
+                                        bindings: vec![VReg(1)],
+                                        target: 1,
+                                    },
+                                    MatchArm {
+                                        variant: 1,
+                                        bindings: vec![VReg(2)],
+                                        target: 2,
+                                    },
+                                ],
+                            },
+                        },
+                        Block {
+                            id: 1,
+                            insts: Vec::new(),
+                            terminator: Terminator::Return(Some(VReg(1))),
+                        },
+                        Block {
+                            id: 2,
+                            insts: vec![Inst {
+                                result: Some(VReg(3)),
+                                op: Op::ConstInt(0),
+                            }],
+                            terminator: Terminator::Return(Some(VReg(3))),
+                        },
+                    ],
+                },
+                Function {
+                    symbol: "octo_fn_make_opt".to_string(),
+                    entry: 0,
+                    params: vec![],
+                    ret_ty: option_ty.clone(),
+                    blocks: vec![Block {
+                        id: 0,
+                        insts: vec![
+                            Inst {
+                                result: Some(VReg(0)),
+                                op: Op::ConstInt(7),
+                            },
+                            Inst {
+                                result: Some(VReg(1)),
+                                op: Op::EnumLit {
+                                    ty: option_ty.clone(),
+                                    variant: 0,
+                                    fields: vec![VReg(0)],
+                                },
+                            },
+                        ],
+                        terminator: Terminator::Return(Some(VReg(1))),
+                    }],
+                },
+            ],
+            externs: vec![],
+        };
+        program
+            .verify()
+            .expect("valid Option/Result literals and matches");
+        let printed = program.print();
+        assert!(printed.contains("option<i64>"));
+        assert!(printed.contains("result<i64, i1>"));
+        assert!(printed.contains("v1 = enum.lit.0 : option<i64> [v0]"));
+        assert!(printed.contains("match v0: option<i64>"));
+
+        let mut bad = program.clone();
+        if let Terminator::Match { arms, .. } = &mut bad.functions[0].blocks[0].terminator {
+            arms.pop();
+        }
+        let errors = bad.verify().expect_err("Option must be exhaustive");
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains("match on option<i64> is missing variant 1"))
+        );
+
+        let mut bad = program.clone();
+        bad.functions[2].blocks[0].insts[1].op = Op::EnumLit {
+            ty: Type::Result(Box::new(Type::Int), Box::new(Type::Bool)),
+            variant: 2,
+            fields: vec![VReg(0)],
+        };
+        let errors = bad.verify().expect_err("Result has only variants 0 and 1");
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains("has no variant 2"))
+        );
+    }
+}

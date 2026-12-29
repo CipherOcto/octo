@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::backend::{self, BackendKind};
 use crate::target::{OptLevel, TargetKind, TargetProfile};
 
 /// Runtime symbols exported to Rust shared libraries linked into an octo
@@ -130,6 +131,12 @@ fn resolve_ar_info() -> Result<(String, String), String> {
 /// Format version for the native executable cache. Bump this whenever the
 /// cache layout, compile flags, or key composition changes (D030).
 const EXE_CACHE_FORMAT: &str = "octo-exe-cache-v1";
+
+/// Format version for the opt-in owned x86-64 executable cache (D283).
+const OWNED_EXE_CACHE_FORMAT: &str = "octo-owned-exe-cache-v1";
+
+/// Format version for the opt-in owned x86-64 library archive cache (D309).
+const OWNED_LIB_CACHE_FORMAT: &str = "octo-owned-lib-cache-v1";
 
 /// Format version for the separate-compilation module object cache (D110).
 const MODULE_OBJ_CACHE_FORMAT: &str = "octo-module-obj-cache-v1";
@@ -467,6 +474,53 @@ fn exe_cache_key(
     Ok(cache_digest(&refs))
 }
 
+fn owned_exe_cache_key(
+    assembly: &str,
+    clang: &str,
+    clang_version: &str,
+    runtime: &[u8],
+    profile: TargetProfile,
+) -> String {
+    let mut parts: Vec<Vec<u8>> = vec![
+        OWNED_EXE_CACHE_FORMAT.as_bytes().to_vec(),
+        BackendKind::OwnedX86_64.identity().as_bytes().to_vec(),
+        assembly.as_bytes().to_vec(),
+        clang.as_bytes().to_vec(),
+        clang_version.as_bytes().to_vec(),
+        runtime.to_vec(),
+    ];
+    for flag in profile.clang_flags() {
+        parts.push(flag.into_bytes());
+    }
+    let refs: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+    cache_digest(&refs)
+}
+
+fn owned_library_cache_key(
+    assembly: &str,
+    clang: &str,
+    clang_version: &str,
+    ar: &str,
+    ar_version: &str,
+    profile: TargetProfile,
+) -> String {
+    let mut parts: Vec<Vec<u8>> = vec![
+        OWNED_LIB_CACHE_FORMAT.as_bytes().to_vec(),
+        BackendKind::OwnedX86_64.identity().as_bytes().to_vec(),
+        assembly.as_bytes().to_vec(),
+        clang.as_bytes().to_vec(),
+        clang_version.as_bytes().to_vec(),
+        ar.as_bytes().to_vec(),
+        ar_version.as_bytes().to_vec(),
+        b"-fPIC".to_vec(),
+    ];
+    for flag in profile.clang_flags() {
+        parts.push(flag.into_bytes());
+    }
+    let refs: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+    cache_digest(&refs)
+}
+
 fn require_target(profile: TargetProfile, expected: TargetKind, what: &str) -> Result<(), String> {
     if profile.target == expected {
         Ok(())
@@ -541,6 +595,326 @@ pub fn cached_exe_with_profile(
 /// archive into `output` using the resolved Clang.
 pub fn compile_ll_to_exe(ir: &str, output: &Path) -> Result<(), String> {
     compile_ll_to_exe_with_links(ir, output, &[])
+}
+
+/// Read the explicit `OCTO_BACKEND` opt-in selection from the environment
+/// (D259/D276/D283). Unset selects the LLVM default; invalid, empty, or
+/// non-UTF-8 values are explicit errors with no fallback.
+pub fn backend_from_env() -> Result<BackendKind, String> {
+    match std::env::var(backend::BACKEND_ENV) {
+        Ok(value) => backend::parse_backend(Some(&value)),
+        Err(std::env::VarError::NotPresent) => backend::parse_backend(None),
+        Err(std::env::VarError::NotUnicode(_)) => Err(format!(
+            "{} is not valid UTF-8; use `llvm` or `owned`",
+            backend::BACKEND_ENV
+        )),
+    }
+}
+
+/// Return a cached opt-in owned x86-64 executable for `assembly`, assembling
+/// and linking on a cache miss (D283). The cache key is tagged with the owned
+/// backend identity and isolated from the LLVM executable cache; returns
+/// `Ok(None)` when caching is disabled.
+pub fn cached_owned_exe_with_profile(
+    assembly: &str,
+    profile: TargetProfile,
+) -> Result<Option<PathBuf>, String> {
+    require_target(profile, TargetKind::Native, "owned native executable cache")?;
+    profile.validate()?;
+    if profile != TargetProfile::native() {
+        return Err(
+            "owned x86-64 backend supports only the default native profile (--opt 0 --cpu generic)"
+                .to_string(),
+        );
+    }
+    let Some(root) = exe_cache_root()? else {
+        return Ok(None);
+    };
+    let (clang, clang_version) = resolve_clang_info()?;
+    let runtime = runtime_cache_identity()?;
+    let key = owned_exe_cache_key(assembly, &clang, &clang_version, &runtime, profile);
+    std::fs::create_dir_all(&root).map_err(|error| {
+        format!(
+            "cannot create executable cache directory `{}`: {error}",
+            root.display()
+        )
+    })?;
+    let target = root.join(format!("exe-{key}"));
+    if target.is_file() {
+        return Ok(Some(target));
+    }
+    let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temporary = root.join(format!(".tmp-{}-{key}-{counter}", std::process::id()));
+    if let Err(error) = compile_asm_to_exe(assembly, &temporary) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error);
+    }
+    match std::fs::rename(&temporary, &target) {
+        Ok(()) => Ok(Some(target)),
+        Err(_) if target.is_file() => {
+            let _ = std::fs::remove_file(&temporary);
+            Ok(Some(target))
+        }
+        Err(error) => {
+            let _ = std::fs::remove_file(&temporary);
+            Err(format!(
+                "cannot store cached executable `{}`: {error}",
+                target.display()
+            ))
+        }
+    }
+}
+
+/// Assemble owned textual assembly and install the resulting executable at
+/// `output`, reusing the backend-tagged owned executable cache when enabled
+/// (D283). Only the default native profile is supported.
+pub fn compile_owned_asm_to_exe_with_profile(
+    assembly: &str,
+    output: &Path,
+    profile: TargetProfile,
+) -> Result<(), String> {
+    require_target(profile, TargetKind::Native, "owned native executable")?;
+    profile.validate()?;
+    if profile != TargetProfile::native() {
+        return Err(
+            "owned x86-64 backend supports only the default native profile (--opt 0 --cpu generic)"
+                .to_string(),
+        );
+    }
+    if let Some(cached) = cached_owned_exe_with_profile(assembly, profile)? {
+        return install_cached_exe(&cached, output);
+    }
+    compile_asm_to_exe(assembly, output)
+}
+
+/// Assemble owned textual assembly into a native static archive at `output`
+/// (`octo build --library` under `OCTO_BACKEND=owned`, D309). The archive
+/// contains only the owned object (`octo.o`) with local octo internals and
+/// global `export "C"` wrappers; the host links the runtime archive once.
+/// Caches archives as backend-tagged `lib-<digest>` entries when enabled.
+pub fn compile_owned_asm_to_library_with_profile(
+    assembly: &str,
+    output: &Path,
+    profile: TargetProfile,
+) -> Result<(), String> {
+    require_target(profile, TargetKind::Native, "owned native library")?;
+    profile.validate()?;
+    if profile != TargetProfile::native() {
+        return Err(
+            "owned x86-64 backend supports only the default native profile (--opt 0 --cpu generic)"
+                .to_string(),
+        );
+    }
+    ensure_output_parent(output)?;
+    let Some(root) = exe_cache_root()? else {
+        let clang = resolve_clang()?;
+        let ar = std::env::var("AR").unwrap_or_else(|_| "ar".to_string());
+        return compile_owned_asm_to_library_at(assembly, output, &clang, &ar, profile);
+    };
+    let (clang, clang_version) = resolve_clang_info()?;
+    let (ar, ar_version) = resolve_ar_info()?;
+    let key = owned_library_cache_key(assembly, &clang, &clang_version, &ar, &ar_version, profile);
+    std::fs::create_dir_all(&root).map_err(|error| {
+        format!(
+            "cannot create library cache directory `{}`: {error}",
+            root.display()
+        )
+    })?;
+    let target = root.join(format!("lib-{key}"));
+    if target.is_file() {
+        return install_cached_artifact(&target, output, "archive");
+    }
+    let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temporary = root.join(format!(".tmp-lib-{}-{key}-{counter}", std::process::id()));
+    if let Err(error) = compile_owned_asm_to_library_at(assembly, &temporary, &clang, &ar, profile)
+    {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error);
+    }
+    match std::fs::rename(&temporary, &target) {
+        Ok(()) => {}
+        Err(_) if target.is_file() => {
+            let _ = std::fs::remove_file(&temporary);
+        }
+        Err(error) => {
+            let _ = std::fs::remove_file(&temporary);
+            return Err(format!(
+                "cannot store cached library archive `{}`: {error}",
+                target.display()
+            ));
+        }
+    }
+    install_cached_artifact(&target, output, "archive")
+}
+
+fn compile_owned_asm_to_library_at(
+    assembly: &str,
+    output: &Path,
+    clang: &str,
+    ar: &str,
+    profile: TargetProfile,
+) -> Result<(), String> {
+    let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("octo-owned-lib-{}-{counter}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(|error| {
+        format!(
+            "cannot create temporary directory `{}`: {error}",
+            dir.display()
+        )
+    })?;
+    let asm_path = dir.join("octo.s");
+    let obj_path = dir.join("octo.o");
+    let archive_path = dir.join("libocto.a");
+    let result = (|| -> Result<(), String> {
+        std::fs::write(&asm_path, assembly).map_err(|error| {
+            format!(
+                "cannot write temporary assembly `{}`: {error}",
+                asm_path.display()
+            )
+        })?;
+        let mut command = Command::new(clang);
+        command
+            .args(profile.clang_flags())
+            .args(["-fPIC", "-c"])
+            .arg(&asm_path)
+            .arg("-o")
+            .arg(&obj_path);
+        let process = command
+            .output()
+            .map_err(|error| format!("failed to run clang (`{clang}`): {error}"))?;
+        if !process.status.success() {
+            return Err(format!(
+                "clang (`{clang}`) failed with status {}:\n{}",
+                process.status,
+                String::from_utf8_lossy(&process.stderr).trim_end()
+            ));
+        }
+        let process = Command::new(ar)
+            .args(["rcs"])
+            .arg(&archive_path)
+            .arg(&obj_path)
+            .output()
+            .map_err(|error| format!("failed to run ar (`{ar}`): {error}"))?;
+        if !process.status.success() {
+            return Err(format!(
+                "ar (`{ar}`) failed with status {}:\n{}",
+                process.status,
+                String::from_utf8_lossy(&process.stderr).trim_end()
+            ));
+        }
+        std::fs::copy(&archive_path, output).map_err(|error| {
+            let _ = std::fs::remove_file(output);
+            format!("cannot write archive to `{}`: {error}", output.display())
+        })?;
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    result
+}
+
+/// Assemble owned textual assembly with the resolved external Clang and link
+/// it with the runtime archive into `output` (D276/D277). This is the
+/// external-assembler/linker path for the S3 owned x86-64 slice; it does not
+/// change the default LLVM pipeline and performs no caching.
+pub fn compile_asm_to_exe(assembly: &str, output: &Path) -> Result<(), String> {
+    let clang = resolve_clang()?;
+    let runtime = resolve_runtime()?;
+    let asm_path = temp_path("s");
+    let result = (|| -> Result<(), String> {
+        std::fs::write(&asm_path, assembly).map_err(|error| {
+            format!(
+                "cannot write temporary assembly `{}`: {error}",
+                asm_path.display()
+            )
+        })?;
+        let mut command = Command::new(&clang);
+        command
+            .args(TargetProfile::native().clang_flags())
+            .arg(&asm_path)
+            .arg(runtime.path())
+            .arg("-lpthread")
+            .arg("-o")
+            .arg(output);
+        let process = command
+            .output()
+            .map_err(|error| format!("failed to run clang (`{clang}`): {error}"))?;
+        if process.status.success() {
+            Ok(())
+        } else {
+            Err(format!(
+                "clang (`{clang}`) failed with status {}:\n{}",
+                process.status,
+                String::from_utf8_lossy(&process.stderr).trim_end()
+            ))
+        }
+    })();
+    let _ = std::fs::remove_file(&asm_path);
+    runtime.cleanup();
+    result
+}
+
+/// Assemble owned textual assembly and link `--link` libraries into `output`
+/// (D310). Mirrors the LLVM linked-build rules: canonicalized link paths,
+/// shared-library rpaths, and a runtime-ABI-only dynamic export list when a
+/// shared library may call back into `octo_*`. Linked builds bypass the owned
+/// executable cache and accept only the default native profile.
+pub fn compile_asm_to_exe_with_links(
+    assembly: &str,
+    output: &Path,
+    links: &[PathBuf],
+) -> Result<(), String> {
+    let profile = TargetProfile::native();
+    let resolved_links = resolve_link_libraries(links)?;
+    let has_shared = resolved_links.iter().any(|path| is_shared_library(path));
+    let clang = resolve_clang()?;
+    let runtime = resolve_runtime()?;
+    let asm_path = temp_path("s");
+    let exports_path = has_shared.then(|| temp_path("map"));
+    let result = (|| -> Result<(), String> {
+        std::fs::write(&asm_path, assembly).map_err(|error| {
+            format!(
+                "cannot write temporary assembly `{}`: {error}",
+                asm_path.display()
+            )
+        })?;
+        let mut command = Command::new(&clang);
+        command.args(profile.clang_flags()).arg(&asm_path);
+        if let Some(exports_path) = &exports_path {
+            std::fs::write(exports_path, runtime_export_script()).map_err(|error| {
+                format!(
+                    "cannot write temporary export script `{}`: {error}",
+                    exports_path.display()
+                )
+            })?;
+            command
+                .arg("-Wl,--export-dynamic")
+                .arg(format!("-Wl,--version-script={}", exports_path.display()));
+        }
+        append_link_libraries(&mut command, &resolved_links);
+        command
+            .arg(runtime.path())
+            .arg("-lpthread")
+            .arg("-o")
+            .arg(output);
+        let process = command
+            .output()
+            .map_err(|error| format!("failed to run clang (`{clang}`): {error}"))?;
+        if process.status.success() {
+            Ok(())
+        } else {
+            Err(format!(
+                "clang (`{clang}`) failed with status {}:\n{}",
+                process.status,
+                String::from_utf8_lossy(&process.stderr).trim_end()
+            ))
+        }
+    })();
+    let _ = std::fs::remove_file(&asm_path);
+    if let Some(exports_path) = exports_path {
+        let _ = std::fs::remove_file(exports_path);
+    }
+    runtime.cleanup();
+    result
 }
 
 /// Like [`compile_ll_to_exe`], also linking user static archives or shared
@@ -1767,4 +2141,91 @@ fn temp_path(extension: &str) -> PathBuf {
 
 fn is_shared_library(path: &Path) -> bool {
     path.extension().and_then(|extension| extension.to_str()) == Some("so")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn owned_cache_key_is_backend_tagged_and_input_sensitive() {
+        let profile = TargetProfile::native();
+        let base = owned_exe_cache_key("asm", "clang-19", "19.1", b"runtime", profile);
+        assert_eq!(
+            base,
+            owned_exe_cache_key("asm", "clang-19", "19.1", b"runtime", profile)
+        );
+        assert_ne!(
+            base,
+            owned_exe_cache_key("asm2", "clang-19", "19.1", b"runtime", profile)
+        );
+        assert_ne!(
+            base,
+            owned_exe_cache_key("asm", "clang-19", "19.1", b"runtime2", profile)
+        );
+        assert_ne!(
+            base,
+            owned_exe_cache_key("asm", "clang-19", "20.1", b"runtime", profile)
+        );
+        assert_ne!(
+            base,
+            owned_exe_cache_key(
+                "asm",
+                "clang-19",
+                "19.1",
+                b"runtime",
+                profile.with_opt(OptLevel::O2)
+            )
+        );
+        // The backend identity is part of the hashed key material: dropping it
+        // must change the digest.
+        let mut parts: Vec<Vec<u8>> = vec![
+            OWNED_EXE_CACHE_FORMAT.as_bytes().to_vec(),
+            b"asm".to_vec(),
+            b"clang-19".to_vec(),
+            b"19.1".to_vec(),
+            b"runtime".to_vec(),
+        ];
+        for flag in profile.clang_flags() {
+            parts.push(flag.into_bytes());
+        }
+        let refs: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+        assert_ne!(base, cache_digest(&refs));
+    }
+
+    #[test]
+    fn owned_library_cache_key_is_backend_tagged_and_input_sensitive() {
+        let profile = TargetProfile::native();
+        let base = owned_library_cache_key("asm", "clang-19", "19.1", "ar", "GNU ar", profile);
+        assert_eq!(
+            base,
+            owned_library_cache_key("asm", "clang-19", "19.1", "ar", "GNU ar", profile)
+        );
+        assert_ne!(
+            base,
+            owned_library_cache_key("asm2", "clang-19", "19.1", "ar", "GNU ar", profile)
+        );
+        assert_ne!(
+            base,
+            owned_library_cache_key("asm", "clang-19", "19.1", "ar2", "GNU ar", profile)
+        );
+        assert_ne!(
+            base,
+            owned_library_cache_key("asm", "clang-19", "19.1", "ar", "GNU ar2", profile)
+        );
+        let mut parts: Vec<Vec<u8>> = vec![
+            OWNED_LIB_CACHE_FORMAT.as_bytes().to_vec(),
+            b"asm".to_vec(),
+            b"clang-19".to_vec(),
+            b"19.1".to_vec(),
+            b"ar".to_vec(),
+            b"GNU ar".to_vec(),
+            b"-fPIC".to_vec(),
+        ];
+        for flag in profile.clang_flags() {
+            parts.push(flag.into_bytes());
+        }
+        let refs: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+        assert_ne!(base, cache_digest(&refs));
+    }
 }

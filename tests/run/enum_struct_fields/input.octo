@@ -1,0 +1,113 @@
+struct Pt:
+    x: Int
+    y: Int
+
+struct Inner:
+    name: Str
+    xs: List[Int]
+
+struct Big:
+    name: Str
+    xs: List[Int]
+    t: (Str, Int)
+
+enum Shape:
+    Dot
+    Circle(Pt)
+    Box(Inner)
+    Pair(Inner, Pt)
+    Nested(Option[Inner])
+    Wide(Big, Big)
+
+def mk_shape(k: Int) -> Shape:
+    if k == 0:
+        return Shape.Circle(Pt(1, 2))
+    if k == 1:
+        return Shape.Box(Inner("a" + "b", [1, 2, 3]))
+    if k == 2:
+        return Shape.Pair(Inner("c" + "d", [4, 5]), Pt(6, 7))
+    if k == 3:
+        return Shape.Nested(Some(Inner("e" + "f", [8])))
+    return Shape.Wide(Big("w" + "1", [1], ("t" + "1", 2)), Big("w" + "2", [3, 4], ("t" + "2", 5)))
+
+def show(s: Shape) -> Int:
+    match s:
+        case Shape.Dot:
+            return 0
+        case Shape.Circle(p):
+            return p.x + p.y
+        case Shape.Box(i):
+            return len(i.name) + len(i.xs.clone())
+        case Shape.Pair(i, p):
+            return len(i.name) + p.x + p.y
+        case Shape.Nested(o):
+            match o.clone():
+                case Some(i):
+                    return len(i.name) + len(i.xs)
+                case None:
+                    return -1
+        case Shape.Wide(a, b):
+            return len(a.name) + len(b.name) + a.t.1 + b.t.1
+
+def echo(s: Shape) -> Shape:
+    return s.clone()
+
+def show_opt(o: Option[Big], r: Result[Big, Big]) -> Int:
+    n = 0
+    match o.clone():
+        case Some(b):
+            n += len(b.name) + len(b.xs)
+        case None:
+            n += 0
+    match r:
+        case Ok(b):
+            n += len(b.name)
+        case Err(b):
+            n += len(b.name) * 2
+    return n
+
+def main():
+    for k in 0..5:
+        s = mk_shape(k)
+        sc = s.clone()
+        print(show(sc.clone()))
+        print(show(echo(sc.clone())))
+    opts: List[Option[Pt]] = [Some(Pt(3, 4)), None]
+    oc = opts.clone()
+    match oc[0].clone():
+        case Some(p):
+            print(p.x + p.y)
+        case None:
+            print(-1)
+    rs: List[Result[Pt, Pt]] = [Ok(Pt(5, 6)), Err(Pt(7, 8))]
+    rc = rs.clone()
+    match rc[1].clone():
+        case Ok(p):
+            print(p.x)
+        case Err(p):
+            print(p.y)
+    s0 = mk_shape(1)
+    bs: List[Shape] = [s0.clone(), Shape.Dot, mk_shape(2)]
+    bc = bs.clone()
+    print(show(bc[0].clone()))
+    print(show(bc[2].clone()))
+    o: Option[Big] = Some(Big("o" + "k", [1, 2], ("t" + "0", 9)))
+    r: Result[Big, Big] = Err(Big("e" + "r", [3], ("t" + "1", 4)))
+    print(show_opt(o.clone(), r.clone()))
+    inner_pair = Shape.Pair(Inner("p" + "q", [7]), Pt(9, 10))
+    ipc = inner_pair.clone()
+    print(show(ipc.clone()))
+    match ipc:
+        case Shape.Pair(i, p):
+            print(i.name)
+            print(p.y)
+        case Shape.Dot:
+            print(-1)
+        case Shape.Circle(p):
+            print(p.x)
+        case Shape.Box(i):
+            print(len(i.xs))
+        case Shape.Nested(o):
+            print(0)
+        case Shape.Wide(a, b):
+            print(a.t.1)

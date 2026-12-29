@@ -104,7 +104,10 @@ def main():
 - `match expr:` is statement-only, with `case Pattern:` arms. Patterns are
   `Some(x)`, `None`, `Ok(v)`, `Err(e)`, `Enum.Variant(bindings)`,
   `Enum.Unit`, and `_` discard bindings; all variants must be covered
-  (`E0007`). Matching an affine scrutinee moves it.
+  (`E0007`). Matching an affine scrutinee moves it: every variant field is
+  transferred into the arm's bindings (including wildcard bindings), so the
+  scrutinee local no longer owns those fields and must not drop them again
+  when the hidden scrutinee temporary is reused (D322).
 - Functions may begin with `requires`/`ensures` clauses before executable
   statements; `result` is available in `ensures` only for `Int` and `Bool`
   return types (D014). Loops may begin with `invariant` clauses before their
@@ -661,7 +664,10 @@ def main():
   bindings drop at arm exit; moved-from locals do not drop again; value
   parameters drop at function exit; `ref` parameters are not dropped.
   Temporaries are hidden locals dropped with their enclosing scope unless
-  moved out. There are no user-defined destructors in the prototype.
+  moved out. Non-owning affine field/index reads (print/len/comparison) lower
+  to unregistered view temporaries that never acquire drop ownership, so
+  reusing those temporaries across loop iterations does not drop borrowed
+  values (D322). There are no user-defined destructors in the prototype.
 - `Str` is `{ ptr, len, owned }`; literals are static and non-owning, while
   concatenation and `.clone()` allocate through the runtime and are owned.
   `List[T]` owns a runtime-allocated buffer (including empty lists) and frees
@@ -1212,9 +1218,113 @@ def main():
     example a literal) with `octo_str_clone`; the Rust host must release every
     returned buffer with `octo_free` and may call `octo_runtime_finish` after
     freeing all returns to check for octo leaks.
-  - `List[T]` over `Int`, `Bool`, `Str`, and recursively nested lists
-    (D036/D095/D097) (C ABI only) maps to `%T.CList = { ptr, i64 }`, emitted
-    only when used. `Int` elements are
+  - `List[T]` over `Int`, `Bool`, `Str`, scalar-payload `Option`/`Result`
+    (D321), scalar-payload user enums (zero or one `Int`/`Bool` payload per
+    variant, D343), scalar-user-enum-payload `Option`/`Result` values
+    (standalone D357 and `List[Option[E]]`/`List[Result[E1, E2]]` rows D358),
+    direct nested scalar `Option[Option[Int]]`/`Option[Option[Bool]]`
+    (D328/D363–D365), affine `Option[Str]`/`Result[Str, Str]` and
+    direct nested affine `Str` option chains of depths two through
+    thirty-one (D368–D371) and `Result[Option[Str], Option[Str]]`/
+    `Result[Option[Str], Str]`/`Result[Str, Option[Str]]` (D372/D373) at any
+    element or nested leaf position (D323/D325/D368–D372),
+    `Option[List[...]]` elements (D326), and
+    recursively nested lists over those elements (D036/D095/D097, C ABI only)
+    maps to `%T.CList = { ptr, i64 }`, emitted only when used.
+    `Option[List[T]]` composes with the same element set (D324/D325/D328),
+    including immediate and nested affine enum list elements
+    (`Option[List[Option[Str]]]`, `Option[List[List[Option[Str]]]]`), and
+    when used as a list element maps to a 24-byte `%T.COptionList` row with
+    tag normalization and recursive payload conversion (D326). Direct nested
+    scalar options `Option[Option[Int]]`/`Option[Option[Bool]]` are supported
+    as signatures and 24-byte `%T.COptionOption` list rows (D327/D328),
+    scalar option chains of depth two through thirty-one over `Int`/`Bool`
+    leaves as signatures and `8*(depth+1)`-byte
+    `%T.COptionOption... = { i64, %T.COption... }` list rows with dynamically
+    emitted named types (D363–D365: depth three is 32-byte
+    `%T.COptionOptionOption`, depth four is 40-byte
+    `%T.COptionOptionOptionOption`, depth five is 48-byte
+    `%T.COptionOptionOptionOptionOption`, and so on through depth thirty-one);
+    nested options deeper than thirty-one levels and affine direct nested
+    `Str` options deeper than depth thirty-one (D368–D371) remain
+    unsupported.
+    The same recursive list
+    conversions apply to freestanding wasm32 C exports (32-bit pointers,
+    flattened/sret aggregates), including affine enum leaves,
+    `Option[List[...]]` elements (D323–D326), scalar- and affine-payload
+    user-enum list rows, standalone scalar- and affine-payload user-enum
+    values (D343–D348), and two-element scalar tuples `(Int|Bool, Int|Bool)`
+    as standalone values or list elements (D349/D350), as standalone
+    `Option`/`Result` payloads (D351), as `Option`/`Result` elements of
+    C-ABI lists and nested lists (D352), standalone one- or two-field
+    scalar user structs (D353), those scalar structs as C-ABI list rows
+    (D354: `List[S]`, nested lists, and `Option[List[S]]` compositions, with
+    fixed 16-byte C rows and stride-aware internal conversion), and those
+    scalar structs as standalone `Option[S]`/`Result[S1, S2]` C-ABI payloads
+    (D355: 24-byte `%T.COptionStruct`/`%T.CResultStruct` aggregates with tag
+    and struct-word normalization and zeroed inactive payloads), and those
+    struct-payload `Option`/`Result` values as C-ABI list rows (D356:
+    `List[Option[S]]`/`List[Result[S1, S2]]`, nested lists, and
+    `Option[List[...]]` compositions with fixed 24-byte C rows and
+    stride-aware internal rows), and standalone `Option[E]`/`Result[E1, E2]`
+    payloads of scalar-payload user enums (D357: 24-byte
+    `%T.COptionEnum`/`%T.CResultEnum` aggregates with outer/inner tag and
+    `Bool` normalization and zeroed inactive `None` payloads), and those
+    enum-payload `Option`/`Result` values as C-ABI list rows (D358:
+    `List[Option[E]]`/`List[Result[E1, E2]]`, nested lists, and
+    `Option[List[...]]` compositions with fixed 24-byte C rows and
+    stride-aware internal rows), and standalone mixed scalar/`Str` `Result`
+    values (D359: `Result[Int|Bool, Str]` and `Result[Str, Int|Bool]` as
+    24-byte `%T.CResultMixed` aggregates with normalized tags and zeroed
+    inactive payload words), and those mixed scalar/`Str` `Result` values as
+    C-ABI list rows (D360: `List[Result[Int|Bool, Str]]` and
+    `List[Result[Str, Int|Bool]]`, recursively nested lists, and
+    `Option[List[...]]` compositions with fixed 24-byte `%T.CResultMixed`
+    rows and stride-aware internal enum rows), and standalone enum-shaped
+    `Option`/`Result` values over built-in scalar `Option`/`Result` payloads
+    (D361: `Option[Result[...]]`, `Result[Option[...], ...]`, and
+    `Result[Result[...], ...]` over `Int`/`Bool` scalar payloads sharing the
+    D357 24-byte aggregates with centered outer/inner normalization), and
+    C-ABI list rows of those built-in enum-shaped `Option`/`Result` payloads
+    (D362: `List[Option[Result[...]]]`, `List[Result[Option[...], ...]]`,
+    `List[Result[Result[...], ...]]`, and combinations with user-enum
+    payloads, recursively nested lists, and `Option[List[...]]` compositions
+    with fixed 24-byte C rows and stride-aware internal enum rows), and
+    standalone `Option`/`Result` over mixed scalar/`Str` results
+    (`Option[Result[Int|Bool, Str]]`/`Option[Result[Str, Int|Bool]]`) and
+    their `List[Option[...]]` rows via 32-byte `%T.COptionMixedResult = { i64,
+    %T.CResultMixed }` values and stride-aware 40-byte internal enum rows
+    (D366), and standalone `Option[Result[Str, Str]]` values and their
+    `List[Option[Result[Str, Str]]]` rows via 32-byte
+    `%T.COptionStrResult = { i64, %T.CResultStr }` values and stride-aware
+    40-byte internal enum rows (D367), and standalone `Option[Option[Str]]`
+    values and their `List[Option[Option[Str]]]` rows via 32-byte
+    `%T.COptionOptionStr = { i64, %T.COptionStr }` values and stride-aware
+    40-byte internal enum rows (D368), and standalone
+    `Option[Option[Option[Str]]]` values and their
+    `List[Option[Option[Option[Str]]]]` rows via 40-byte
+    `%T.COptionOptionOptionStr = { i64, %T.COptionOptionStr }` values and
+    stride-aware 48-byte internal enum rows (D369), and standalone
+    `Option[Option[Option[Option[Str]]]]` values and their
+    `List[Option[Option[Option[Option[Str]]]]]` rows via 48-byte
+    `%T.COptionOptionOptionOptionStr = { i64, %T.COptionOptionOptionStr }`
+    values and stride-aware 56-byte internal enum rows (D370), generalized by
+    D371 to affine direct nested `Str` option chains of depths two through
+    thirty-one with dynamically emitted
+    `%T.COption...Str = { i64, prev }` aggregates (`8*(depth+2)` bytes),
+    depth-generic recursive conversion delegating down to the D101
+    `Option[Str]` conversion, stride-aware `8*(depth+3)`-byte internal enum
+    rows, and depth-thirty-two rejection, extended by D372 to standalone
+    `Result[Option[Str], Option[Str]]` values and their
+    `List[Result[Option[Str], Option[Str]]]` rows (including nested lists and
+    `Option[List[...]]` compositions) via 32-byte
+    `%T.CResultOptionStr = { i64, %T.COptionStr }` values and stride-aware
+    40-byte internal enum rows, and by D373 to the asymmetric
+    `Result[Option[Str], Str]`/`Result[Str, Option[Str]]` values and rows
+    (same aggregate and row layouts, with plain `Str` sides ignoring any
+    incoming option tag, emitting canonical option tag `0`, and owning the
+    active buffer). `Int`
+    elements are
     contiguous `i64`/`int64_t`; `Bool` elements are one byte each (`0`/`1`,
     LLVM `i1` in memory, Rust `u8`/C `_Bool`). Parameters and returns
     **transfer ownership** (matching octo's move semantics): an octo->Rust
@@ -1259,10 +1369,58 @@ def main():
     zero-extended `0`/`1` (`Option[Bool]`), and `0` for `None`. Scalar
     options are copy values, so both directions convert by extracting/inserting
     the internal option tag and payload without allocation or ownership
-    transfer; non-zero incoming tags normalize to `None`. List elements do not
-    include options, so `List[Option[...]]` remains rejected. The same
-    wrappers apply to wasm32 C exports (two flattened `i64` parameters,
-    16-byte sret return).
+    transfer; non-zero incoming tags normalize to `None`. D321 maps scalar
+    options as 16-byte `%T.COption` list rows; D323 maps `Option[Str]` as an
+    immediate 24-byte `%T.COptionStr` list row (tag `0`/non-zero normalized,
+    `CStr` pair, ownership transferred); D325 nests those affine enum leaves
+    through recursive scalar/affine list levels. D327 maps direct nested
+    scalar options `Option[Option[Int]]`/`Option[Option[Bool]]` as 24-byte
+    `%T.COptionOption = type { i64, %T.COption }` values (outer tag, inner
+    `%T.COption`, zeroing the inner option and payload on `None`, normalizing
+    non-zero tags and `Bool` payloads, with no allocation or ownership
+    transfer). Native SysV passes/returns the 24-byte aggregate through
+    hidden `sret`/`byval` memory pointers (counted against the five-GP limit
+    with `sret`); wasm32 uses a 24-byte sret out buffer plus three flattened
+    `i64` arguments (outer tag, inner tag, payload). D328 maps direct nested
+    scalar options as 24-byte `%T.COptionOption` list rows (outer tag, inner
+    tag, payload) with the same normalization rules on LLVM, owned x86-64,
+    and wasm32; both backends convert rows in place with no allocation or
+    ownership transfer. D363 extends the same mapping to depth-three scalar
+    options `Option[Option[Option[Int]]]`/`Option[Option[Option[Bool]]]` as
+    32-byte `%T.COptionOptionOption = type { i64, %T.COptionOption }` values
+    (outer, middle, and inner tags plus payload; each `None` zeroes all later
+    tags/payload and non-zero tags and `Bool` payloads normalize in both
+    directions). Native SysV passes/returns the 32-byte aggregate through
+    hidden `sret`/`byval` memory pointers; wasm32 uses a 32-byte sret out
+    buffer plus four flattened `i64` arguments (outer tag, middle tag, inner
+    tag, payload). Depth-three scalar options also map as 32-byte
+    `%T.COptionOptionOption` list rows on LLVM, owned x86-64, and wasm32 with
+    the same in-place normalization. D364 extends the same mapping to
+    depth-four scalar options
+    `Option[Option[Option[Option[Int]]]]`/
+    `Option[Option[Option[Option[Bool]]]]` as 40-byte
+    `%T.COptionOptionOptionOption = type { i64, %T.COptionOptionOption }`
+    values and list rows with the same recursive normalization; native SysV
+    passes/returns the 40-byte aggregate through hidden `sret`/`byval` memory
+    pointers, wasm32 uses a 40-byte sret out buffer plus five flattened `i64`
+    arguments (four tags and payload), and owned x86-64 returns wide internal
+    values through a hidden sret buffer with 40-byte stack staging and list
+    strides. D365 removes the fixed depth-four cap: direct scalar option chains
+    of depth `2..=31` over `Int`/`Bool` are accepted as values and list rows,
+    with named LLVM types generated recursively
+    (`%T.COptionOption...` = `{ i64, <%T.COption...> }`, size
+    `8*(depth+1)` bytes), recursive tag/payload normalization, wasm32 sret
+    buffers plus `depth+1` flattened `i64` arguments, and owned x86-64
+    dynamically sized wrapper frames, staging blocks, hidden-sret buffers, and
+    list-row strides bounded by the 32-qword scratch-block ceiling. Depth
+    thirty-two or deeper remains rejected. D329 aligns owned x86-64 `Bool` payload normalization
+    with LLVM's non-zero-to-true rule (`icmp ne 0`): scalar and nested scalar
+    `Option`/`Result` `Bool` payloads and their list rows normalize any
+    non-zero value to `1`/true in both directions (`test`/`setne` on owned),
+    while direct scalar `Bool` and `List[Bool]` element byte/qword
+    conversions keep low-bit `i1` semantics. The same wrappers apply
+    to wasm32 C exports (two flattened `i64` parameters, 16-byte sret return
+    for single-level scalar options).
   - Affine `Option[Str]` (D101, C ABI only) maps to
     `%T.COptionStr = type { i64, %T.CStr }`, emitted only when used. Tag `0`
     is `Some` with a `%T.CStr { ptr, i64 }` payload and tag `1` is `None`.
@@ -1279,8 +1437,10 @@ def main():
   - Affine `Option[List[T]]` (D102, C ABI only) maps to
     `%T.COptionList = type { i64, %T.CList }`, emitted only when used. Tag `0`
     is `Some` with a `%T.CList` payload and tag `1` is `None`. `T` must be a
-    supported list element type (`Int`/`Bool`/`Str` or recursively nested
-    lists); list elements still never include options. Ownership transfers
+    list element type (`Int`/`Bool`/`Str`, scalar or affine
+    `Option`/`Result` such as `Option[Str]`/`Result[Str, Str]` at any nested
+    leaf position (D321/D323/D324/D325), or recursively nested lists over
+    those elements). Ownership transfers
     recursively through the list conversion in both directions: a
     octo->Rust argument moves the local and transfers/clones list buffers;
     a bridge-returned `Some` list moves into an owning octo list; a
@@ -1296,9 +1456,14 @@ def main():
     (`0`/`1`). Results with scalar payloads are copy values, so both
     directions convert by extracting/inserting the internal result tag and
     payloads without allocation or ownership transfer; non-zero incoming tags
-    normalize to `Err` and `Bool` payloads normalize to `i1`. List elements
-    never include results, so `List[Result[...]]` and `Option[Result[...]]`
-    remain rejected. Native SysV passes/returns the 16-byte aggregate
+    normalize to `Err` and `Bool` payloads normalize to `i1` (non-zero-to-true,
+    D103/D329). D321 maps scalar
+    results as 16-byte `%T.CResult` list rows; D361 additionally admits
+    `Option[Result[Int|Bool, Int|Bool]]` as a standalone enum-shaped
+    aggregate and D362 admits built-in enum-shaped `Option`/`Result` payloads
+    as list rows (see below), while other nested result shapes remain
+    rejected.
+    Native SysV passes/returns the 16-byte aggregate
     directly; wasm32 uses flattened `(tag i64, payload i64)` parameters and a
     16-byte sret return.
   - Affine `Result[Str, Str]` (D104, C ABI only) maps to
@@ -1313,11 +1478,305 @@ def main():
     non-owned strings cloned. Native SysV uses hidden `sret`/`byval` pointer
     parameters for the 24-byte aggregate; wasm32 uses flattened
     `(tag i64, ptr i32, len i64)` parameters and a 24-byte sret return with
-    the CStr at offset 8.
-  Structs, enums, mixed scalar/string or other non-scalar `Result` payloads,
-  remaining non-scalar `Option` (nested options), and `ref`/`mut ref`
-  parameters are not ABI-mapped in either ABI mode; the native Rust ABI still
-  maps only `Int`, `Bool`, and borrowed `Str` parameters.
+    the CStr at offset 8. D323 maps `Result[Str, Str]` as an immediate 24-byte
+    `%T.CResultStr` list row (active string always owns/transfers; non-zero
+    tags normalize to Err); D325 nests those affine enum leaves through
+    recursive scalar/affine list levels.
+  - Scalar-payload user enums (D343/D344, C ABI only) are mapped as list
+    elements (`List[E]`, recursively nested `List[List[E]]`, and composed with
+    scalar `Option[List[...]]` and other existing list element types) and as
+    standalone parameters and returns (D344). An eligible user enum has at
+    least one variant and every variant has zero or one field of type `Int` or
+    `Bool`; each value maps to a 16-byte `%T.CEnum = type { i64, i64 }` row
+    with tag equal to the variant index and payload encoding the active
+    variant's zero-extended `Int`/`Bool` (unit variants store zero).
+    Out-of-range incoming tags normalize to the last variant and non-zero
+    `Bool` payloads normalize to true (`icmp ne 0` on LLVM, `test`/`setne` on
+    owned) in both directions; scalar user-enum values are copy values, so
+    conversion allocates no string or payload storage and ownership transfers
+    only with an enclosing list buffer. Parameters and returns both convert
+    the row; `%T.CEnum` is emitted only when a C-ABI signature or declaration
+    uses it. D357 also maps standalone `Option[E]`/`Result[E1, E2]` C-ABI
+    parameters and returns whose payload enums satisfy the D343 scalar
+    profile to 24-byte `%T.COptionEnum`/`%T.CResultEnum = type { i64, i64,
+    i64 }` aggregates emitted only when used: field 0 is the normalized outer
+    tag (`0` `Some`/`Ok`, non-zero normalized to `1`), field 1 is the active
+    inner enum variant tag normalized to the last variant when out of range,
+    and field 2 is the active inner `Int` payload or non-zero-to-true `Bool`
+    payload; an inactive `Option` `None` zeroes fields 1 and 2 in both
+    directions. Internal enum layout is unchanged. Native SysV passes and
+    returns these 24-byte values through `byval`/hidden-`sret` memory, while
+    wasm32 uses an out-pointer plus three flattened `i64` JS arguments. D358
+    also maps these enum-payload `Option`/`Result` values as C-ABI list
+    elements (`List[Option[E]]`/`List[Result[E1, E2]]`, recursively nested
+    lists, and `Option[List[...]]` compositions): C rows are fixed 24-byte
+    `%T.COptionEnum`/`%T.CResultEnum` values while internal owned rows use the
+    enum layout stride (16 bytes when both payload enums are unit-only, 24
+    bytes otherwise), so conversion is stride-aware and normalizes outer/inner
+    tags and `Bool` payloads and zeroes inactive `None` inner words in both
+    directions. D361 generalizes the standalone D357 payload predicate from
+    scalar-payload user enums to any scalar enum-shaped payload: a
+    scalar-payload user enum, a scalar `Option[Int|Bool]` (`%T.COption`), or
+    a scalar `Result[Int|Bool, Int|Bool]` (`%T.CResult`). Thus
+    `Option[Result[Int|Bool, Int|Bool]]`,
+    `Result[Option[Int|Bool], ...]`, and
+    `Result[Result[Int|Bool, Int|Bool], ...]` reuse the same 24-byte
+    `%T.COptionEnum`/`%T.CResultEnum` aggregates with normalized outer/inner
+    tags, normalized `Bool` payloads, and zeroed inactive `Option` `None`
+    inner words, delegating the inner two-word aggregate conversion to the
+    existing scalar `Option`/`Result` paths. Both `Result` sides must be
+    enum-shaped (user enum or built-in scalar `Option`/`Result`), so mixing an
+    enum-shaped side with a plain `Int`/`Bool` stays rejected, and
+    `Option[Option[Int|Bool]]` keeps its separate D327
+    `%T.COptionOption` mapping, and depth-three and deeper scalar options keep
+    the D363–D365 dynamically named `%T.COption...` mappings. D362 also maps these built-in-payload
+    `Option`/`Result` values as C-ABI list rows
+    (`List[Option[Result[...]]]`, `List[Result[Option[...], ...]]`,
+    `List[Result[Result[...], ...]]`, combinations with user-enum payloads,
+    recursively nested lists, and `Option[List[...]]` compositions) with
+    fixed 24-byte C rows and stride-aware internal enum rows (24 bytes for a
+    two-qword scalar payload, 16 bytes for unit-only user-enum payloads).
+  - Standalone mixed scalar/`Str` `Result` (D359, C ABI only) maps
+    `Result[Int|Bool, Str]` and `Result[Str, Int|Bool]` to
+    `%T.CResultMixed = type { i64, i64, i64 }`, emitted only when used. Field
+    0 is the normalized tag (`0` `Ok`, non-zero normalized to `1` `Err`); an
+    active scalar side stores its `Int` or non-zero-to-true `Bool` in field 1
+    and zeroes field 2; an active `Str` side stores `(ptr, len)` in fields 1
+    and 2, transferring an owned buffer or cloning a borrowed literal with
+    `octo_str_clone` on octo->Rust returns and taking ownership of the
+    incoming buffer on Rust->octo parameters, where an inactive `Str` side
+    becomes a deterministic empty non-owned string and an inactive scalar
+    becomes `0`/`false`. Conversions are tag-branching so the inactive `Str`
+    side is never transferred or cloned. Native SysV passes/returns the
+    24-byte aggregate through `byval`/hidden `sret`; wasm32 uses flattened
+    `(tag, word0, word1)` JS arguments with a 24-byte sret return. D360
+    additionally admits these mixed scalar/`Str` `Result` values as C-ABI list
+    elements (`List[Result[Int|Bool, Str]]`/`List[Result[Str, Int|Bool]]`,
+    recursively nested lists, and `Option[List[...]]` compositions): C rows
+    are fixed 24-byte `%T.CResultMixed` values while internal owned rows use
+    the 32-byte enum layout (`{tag, ptr, len, owned}` on the `Str` side), so
+    conversion is stride-aware, normalizes tags and `Bool` payloads, transfers
+    or clones the active string, and zeroes inactive scalar words and empty
+    non-owned inactive strings in both directions. D366 additionally admits
+    standalone `Option[Result[Int|Bool, Str]]`/`Option[Result[Str, Int|Bool]]`
+    values and their `List[Option[Result[...]]]` rows (including recursively
+    nested lists and `Option[List[...]]` compositions) as 32-byte
+    `%T.COptionMixedResult = type { i64, %T.CResultMixed }` C values with
+    outer-tag normalization: `None` zeroes the whole inner mixed result without
+    transferring or cloning a string, and `Some` delegates to the D359
+    conversion; internal owned rows use a 40-byte five-qword layout
+    (`outer tag, inner tag, word0, word1, owned flag`), native SysV passes and
+    returns 32-byte values through `byval`/hidden `sret`, and wasm32 uses a
+    32-byte sret out buffer plus four flattened `i64` arguments (outer tag,
+    inner tag, word0, word1). D367 additionally admits standalone
+    `Option[Result[Str, Str]]` values and their `List[Option[Result[Str, Str]]]`
+    rows (including recursively nested lists and `Option[List[...]]`
+    compositions) as 32-byte `%T.COptionStrResult = type { i64, %T.CResultStr }`
+    C values: the outer tag normalizes `0`=`Some`/non-zero=`None`, `None`
+    zeroes the entire inner `Result[Str, Str]` without transferring or cloning
+    a string, and `Some` delegates to the D104 str-result conversion
+    (normalized inner tag, active string transfer/clone, zeroed inactive
+    payload); internal owned rows use the same 40-byte five-qword layout
+    (`outer tag, inner tag, ptr, len, owned flag`) as D366, native SysV passes
+    and returns 32-byte values through `byval`/hidden `sret`, and wasm32 uses a
+    32-byte sret out buffer plus flattened fields (outer tag, inner tag, 32-bit
+    pointer, length). D368 additionally admits standalone `Option[Option[Str]]`
+    values and their `List[Option[Option[Str]]]` rows (including recursively
+    nested lists and `Option[List[...]]` compositions) as 32-byte
+    `%T.COptionOptionStr = type { i64, %T.COptionStr }` C values: the outer tag
+    normalizes `0`=`Some`/non-zero=`None`, outer `None` zeroes the inner
+    `Option[Str]` aggregate without transferring or cloning a string, and
+    outer `Some` delegates to the D101 `Option[Str]` conversion (normalized
+    inner tag, active string transfer/clone, zeroed inactive payload); internal
+    owned rows use the same 40-byte five-qword layout (`outer tag, inner tag,
+    ptr, len, owned flag`) as D366/D367, native SysV passes and returns 32-byte
+    values through `byval`/hidden `sret`, and wasm32 uses a 32-byte sret out
+    buffer plus flattened fields (outer tag, inner tag, 32-bit pointer,
+    length). D369 additionally admits standalone
+    `Option[Option[Option[Str]]]` values and their
+    `List[Option[Option[Option[Str]]]]` rows (including recursively nested
+    lists and `Option[List[...]]` compositions) as 40-byte
+    `%T.COptionOptionOptionStr = type { i64, %T.COptionOptionStr }` C values:
+    every tag normalizes `0`=`Some`/non-zero=`None`, outer or mid `None`
+    zeroes the inner `Option` aggregates without transferring or cloning a
+    string, and outer `Some` delegates to the D368 depth-two conversion
+    (normalized mid/inner tags, active string transfer/clone, zeroed inactive
+    payload); internal owned rows use the 48-byte six-qword layout (`outer
+    tag, mid tag, inner tag, ptr, len, owned flag`), native SysV passes and
+    returns 40-byte values through `byval`/hidden `sret`, and wasm32 uses a
+    40-byte sret out buffer plus flattened fields (outer, mid, and inner tags,
+    32-bit pointer, length). D370 additionally admits standalone
+    `Option[Option[Option[Option[Str]]]]` values and their
+    `List[Option[Option[Option[Option[Str]]]]]` rows (including recursively
+    nested lists and `Option[List[...]]` compositions) as 48-byte
+    `%T.COptionOptionOptionOptionStr = type { i64, %T.COptionOptionOptionStr }`
+    C values: every tag normalizes `0`=`Some`/non-zero=`None`, any inactive
+    outer/mid/inner tag zeroes all deeper `Option` aggregates without
+    transferring or cloning a string, and outer `Some` delegates to the D369
+    depth-three conversion (normalized deeper tags, active string
+    transfer/clone, zeroed inactive payload); internal owned rows use the
+    56-byte seven-qword layout (`outer tag, tag2, tag3, inner tag, ptr, len,
+    owned flag`), native SysV passes and returns 48-byte values through
+    `byval`/hidden `sret`, and wasm32 uses a 48-byte sret out buffer plus
+    flattened fields (four tags, 32-bit pointer, length). D371 generalizes
+    this profile to direct nested affine `Str` options of depths two through
+    thirty-one on all three targets: the
+    `%T.COption...Str = type { i64, prev }` named chain is emitted dynamically
+    up to the deepest depth in use, C values and list rows are
+    `8*(depth+2)` bytes, internal owned rows are `8*(depth+3)` bytes,
+    conversion recurses per depth (delegating at the innermost level to the
+    D101 `Option[Str]` conversion) so any inactive tag zeroes all deeper
+    aggregates without transferring or cloning and an all-`Some` value
+    transfers or clones once, native SysV passes and returns wider aggregates
+    through `byval`/hidden `sret`, and wasm32 uses an `8*(depth+2)`-byte sret
+    out buffer plus `depth` flattened tag fields, a 32-bit pointer, and
+    length; depth thirty-two or deeper remains rejected. D372 additionally
+    admits standalone `Result[Option[Str], Option[Str]]` values and their
+    `List[Result[Option[Str], Option[Str]]]` rows (including recursively
+    nested lists and `Option[List[...]]` compositions) as 32-byte
+    `%T.CResultOptionStr = type { i64, %T.COptionStr }` C values: the result
+    tag normalizes `0`=`Ok`/non-zero=`Err` to `0`/`1` and the active option
+    tag independently normalizes `0`=`Some`/non-zero=`None` to `0`/`1`, an
+    active `Some` transfers an owned buffer or clones a borrowed literal
+    through `octo_str_clone`, and option `None` zeroes `ptr`/`len` and the
+    owned flag without taking ownership; internal owned result rows use the
+    40-byte five-qword layout (`result tag, option tag, ptr, len, owned
+    flag`), native SysV passes and returns 32-byte values through
+    `byval`/hidden `sret`, and wasm32 uses a 32-byte sret out buffer plus
+    flattened fields (result tag, option tag, 32-bit pointer with padding,
+    length). D373 extends the profile to asymmetric
+    `Result[Option[Str], Str]` and `Result[Str, Option[Str]]` values and
+    `List[Result[...]]` rows (including nested lists and `Option[List[...]]`
+    compositions): an `Option[Str]` side normalizes its option tag, transfers
+    or clones the active string, and canonicalizes `None`; a plain `Str`
+    side ignores any incoming option tag, emits canonical tag `0`, takes
+    ownership of the active buffer, and uses the same 32-byte C aggregate;
+    the internal owned result layout places a plain `Str` payload at the
+    shared payload start. `Result` over mixed-result payloads,
+    `Result[Option[Str], Option[List[...]]]`, deeper option nesting inside
+    `Result`, `List[Result[Str, List[Int]]]`, `List[Result[Int,
+    Option[Str]]]`, and other mixed payloads (`Str`/list, `Str`/struct)
+    remain rejected; internal `Result` layout is unchanged.
+  - Standalone and list-element two-element scalar structural tuples
+    (D349/D350, C ABI only) admit exactly two elements that are each `Bool`
+    or `Int` as extern/export parameters and returns and as C-ABI list
+    elements (`List[T]`, recursively nested lists, and `Option[List[...]]`
+    compositions). D351 additionally accepts standalone tuple
+    `Option[(Int|Bool, Int|Bool)]` and
+    `Result[(Int|Bool, Int|Bool), (Int|Bool, Int|Bool)]` values, and D352
+    accepts those tuple-backed `Option`/`Result` values as C-ABI list
+    elements (`List[Option[...]]`, `List[Result[...]]`, recursively nested
+    lists, and `Option[List[...]]` compositions). Other tuple positions,
+    other arities, nested tuples, and non-scalar fields stay rejected. Each
+    value and plain list row maps to a 16-byte
+    `%T.CTuple2 = type { i64, i64 }` row emitted only when used, with `Int`
+    fields copied directly and `Bool` fields normalized to `0`/`1` in both
+    directions (`zext i1` outward, non-zero-to-true inward at standalone and
+    list conversion sites). Native SysV passes and returns standalone tuple
+    words directly in general-purpose registers without `byval` or hidden
+    `sret`; wasm32 lowers standalone values to a flattened
+    out-pointer-plus-two-`i64` JS convention and list rows through the shared
+    `%T.CList` conversions. D351 standalone tuple-backed options/results map
+    to 24-byte `%T.COptionTuple`/`%T.CResultTuple = type { i64, %T.CTuple2 }`
+    aggregates with tag `0`/`1` normalization, zeroed inactive `Option`
+    payloads, and the same `Bool` normalization on the active tuple fields;
+    native SysV uses `byval`/hidden-`sret` memory passing, while wasm32 uses
+    a 24-byte sret out buffer plus three flattened `i64` arguments (tag and
+    two tuple fields). D352 reuses those 24-byte rows as C-ABI list elements:
+    `List[Option[tuple]]`/`List[Result[tuple, tuple]]` and nested list rows
+    normalize tags and `Bool` fields on both C-to-internal and
+    internal-to-C conversions, zero inactive `Option` payloads, and honor
+    differing `Ok`/`Err` tuple shapes. Tuples remain copy values with
+    unchanged internal layout and semantics.
+  - Standalone one- or two-field scalar user structs (D353, C ABI only)
+    admit a struct definition with one or two fields, each of type `Int` or
+    `Bool`, as extern/export parameters and returns. Each struct name maps to
+    a 16-byte `%T.CStruct_<Name> = type { i64, i64 }` row emitted only when a
+    C-ABI signature uses it: field 0 occupies word 0, field 1 (when present)
+    occupies word 1, an absent second field is zeroed in both directions, and
+    `Bool` fields normalize to `0`/`1` in both directions (`zext i1` outward,
+    non-zero-to-true inward). Scalar-field structs are copy values with no
+    string or list ownership, and internal struct layout is unchanged. Native
+    SysV passes and returns the two words directly in general-purpose
+    registers without `byval` or hidden `sret`; wasm32 lowers the aggregate
+    to an out-pointer plus two flattened `i64` JS arguments. D354 also maps
+    these scalar structs as C-ABI list elements (`List[S]`, recursively
+    nested lists, and `Option[List[S]]` compositions): C rows are always
+    the fixed 16-byte `%T.CStruct_<Name>` layout, while internal owned rows
+    keep the struct layout stride (8 bytes for a one-field struct, 16 bytes
+    for a two-field struct), so conversions are stride-aware and normalize
+    `Bool` words and absent second words in both directions. D355 also maps
+    those scalar structs as standalone `Option[S]` and `Result[S1, S2]`
+    C-ABI payloads: each value is a 24-byte
+    `%T.COptionStruct`/`%T.CResultStruct = type { i64, i64, i64 }` aggregate
+    emitted only when used, with tag `0` for `Some`/`Ok`, non-zero tags
+    normalized to `1` for `None`/`Err`, active payload struct words following
+    the D353 field/word/`Bool` normalization rules, and inactive payload
+    words zeroed in both directions. Native SysV passes and returns these
+    24-byte values through `byval`/hidden-`sret` memory, while wasm32 uses an
+    out-pointer plus three flattened `i64` JS arguments (tag and two payload
+    words). D356 also maps those struct-payload `Option`/`Result` values as
+    C-ABI list elements (`List[Option[S]]`/`List[Result[S1, S2]]`, recursively
+    nested lists, and `Option[List[...]]` compositions): C rows are always the
+    fixed 24-byte `%T.COptionStruct`/`%T.CResultStruct` layout while internal
+    owned rows use the enum layout stride (16 bytes when the widest variant
+    payload is a one-field struct, 24 bytes for a two-field payload), so
+    conversion is stride-aware and normalizes tags/`Bool` fields and zeroes
+    inactive/absent words in both directions. Zero-field structs, structs with
+    three or more fields, and non-scalar fields remain rejected.
+  Affine-payload user enums (D346/D347, C ABI list elements and standalone
+  parameters and returns) are mapped as
+  list elements (`List[E]`, recursively nested `List[List[E]]`, and composed
+  with scalar `Option[List[...]]` and other existing list element types) and
+  as standalone parameters and returns (D347). An
+  eligible affine user enum has at least one variant, every variant has zero
+  or one field of type `Int`, `Bool`, or `Str`, and at least one variant has a
+  `Str` field. Each value maps to a 24-byte
+  `%T.CEnumAffine = type { i64, i64, i64 }` row with tag equal to the variant
+  index; unit variants store zero payload words, `Int` copies into the first
+  payload word, `Bool` normalizes non-zero to the first payload word (`0`/`1`)
+  and zeroes the second, and an active `Str` variant stores `{ptr, len}` in
+  the two payload words (transferring an owned buffer or cloning a borrowed
+  literal with `octo_str_clone`). Incoming out-of-range tags normalize to the
+  last variant and non-zero `Bool` payloads normalize to true in both
+  directions; an active incoming `Str` variant takes ownership of its buffer
+  (the owned internal row is 32 bytes `{tag, ptr, len, owned}`, matching
+  affine `Option[Str]`). Standalone affine user-enum parameters and returns
+  use the same 24-byte value with SysV `byval`/hidden-`sret` memory passing
+  natively and aggregate value lowering on wasm32, transferring/cloning
+  `Str` payloads and normalizing tags and `Bool` payloads identically.
+  `%T.CEnumAffine` is emitted only when a C-ABI signature or
+  declaration uses it; the freestanding wasm32 fixture exercises both
+  standalone affine user-enum values and list rows (D348), and the
+  freestanding wasm runtime supplies `memset`/`memcpy`/`memmove`/`memcmp`
+  for compiler-generated optimization libcalls (D348).
+  Structs other than standalone one- or two-field scalar user structs
+  (D353), list elements of those structs (D354), standalone `Option`/`Result`
+  payloads of those structs (D355), and list rows of those struct-payload
+  `Option`/`Result` values (D356), standalone `Option`/`Result` payloads of
+  scalar-payload user enums or built-in scalar `Option`/`Result` payloads
+  (D357/D361), list rows of those enum-payload `Option`/`Result` values
+  (D358/D362, including built-in scalar `Option`/`Result` payloads),
+  multi-field or
+  nested-payload user enums (as list elements, standalone signatures, or
+  `Option`/`Result` payloads), structural tuples other than
+  standalone/list-element/standalone-`Option`/`Result`-payload two-element
+  scalar tuples and `List[Option[...]]`/`List[Result[...]]` rows over those
+  tuple payloads (D349–D352), mixed
+  scalar/`Str` `Result` values beyond standalone signatures,
+  `List[Result[...]]` rows, standalone `Option[Result[Int|Bool, Str]]`/
+  `Option[Result[Str, Int|Bool]]` values (D366), their
+  `List[Option[Result[...]]]` rows, standalone `Option[Result[Str, Str]]`
+  values (D367), their `List[Option[Result[Str, Str]]]` rows (such as
+  `Result[Option[Result[...]], ...]`), `Result[Option[Str], Option[List[...]]]`,
+  and deeper option nesting inside `Result` (D372/D373), other non-scalar
+  `Result` payloads (such as `Str`/list or `Str`/struct),
+  nested scalar option chains deeper than depth thirty-one
+  (including as list elements), affine direct nested `Str` options deeper
+  than depth thirty-one (D371), and `ref`/`mut ref`
+  parameters are not ABI-mapped in either ABI
+  mode; the native Rust ABI still maps only `Int`, `Bool`, and borrowed `Str`
+  parameters.
 - **Native Rust ABI mapping (D026):** `Int` <-> Rust `i64`; `Bool` <-> Rust
   `bool` (`zeroext i1`); a borrowed `Str` parameter <-> Rust `&str`, lowered as
   two LLVM arguments `(ptr, i64)` in declarations, calls, and export wrappers
@@ -1603,7 +2062,9 @@ source(s) + imports/prelude
 - M2/M3 IR shape: `%T.Str = { ptr, i64, i1 }`; `%T.L_<key>` for lists,
   `%T.S_<name>` for structs, `%T.E_<name>` plus `%T.P_<key>_<variant>` for
   enums; non-Copy types get `@octo_drop_<key>`/`@octo_clone_<key>` helpers;
-  hidden `%d<id>` drop flags and `%fl<loop_id>` loop counters; user functions
+  hidden `%d<id>` drop flags (match scrutinees clear their flag after field
+  ownership transfers to arm bindings, and borrow-view assignments store
+  `false`, D322) and `%fl<loop_id>` loop counters; user functions
   are `@octo_fn_<name>` and `@main` calls the user main, runs
   `@octo_runtime_finish`, and returns 0 (D013). M3 adds check blocks that
   branch to `octo_abort` with interned contract/assert messages before
@@ -1841,10 +2302,35 @@ path in trap strings) and snapshotted exactly.
   crate, callbacks/threads, fallible error conventions, and richer ABI types
   (beyond C-ABI lists of `Int`/`Bool`/`Str`, recursively nested lists, scalar
   `Option[Int]`/`Option[Bool]`, affine `Option[Str]`, affine
-  `Option[List[T]]`, scalar `Result[ok, err]` over `Int`/`Bool` payloads, and
-  affine `Result[Str, Str]` from
-  D036/D095/D097/D100/D101/D102/D103/D104, aggregates, nested options, or
-  owned `Str` returns on the native Rust ABI) are deferred
+  `Option[List[T]]`, scalar `Result[ok, err]` over `Int`/`Bool` payloads,
+  affine `Result[Str, Str]`, affine enum list elements including nested
+  affine enum leaves, and `Option[List[...]]` list elements from
+  D036/D095/D097/D100/D101/D102/D103/D104/D321/D323/D324/D325/D326,
+  direct nested scalar `Option[Option[Int]]`/`Option[Option[Bool]]` from
+  D327, their list rows from D328, depth-two-through-thirty-one scalar nested
+  options and rows from D363–D365, owned/LLVM Bool-payload normalization
+  parity from D329, C-ABI lists of scalar-payload user-enum elements from
+  D343, standalone scalar-payload user-enum values from D344, C-ABI lists of
+  affine-payload user-enum elements from D346, standalone affine-payload
+  user-enum values from D347, standalone mixed scalar/`Str` `Result` values
+  from D359, their C-ABI list rows from D360, standalone enum-shaped
+  `Option`/`Result` values over built-in scalar `Option`/`Result` payloads
+  from D361, their C-ABI list rows from D362, depth-three and deeper scalar
+  options and rows from D363–D365, standalone
+  `Option[Result[Int|Bool, Str]]`/`Option[Result[Str, Int|Bool]]` values and
+  their C-ABI list rows from D366, standalone `Option[Result[Str, Str]]`
+  values and their C-ABI list rows from D367, standalone `Option[Option[Str]]`
+  values and their C-ABI list rows from D368, standalone
+  `Option[Option[Option[Str]]]` values and their C-ABI list rows from D369,
+  standalone `Option[Option[Option[Option[Str]]]]` values and their C-ABI
+  list rows from D370, direct nested affine `Str` option chains of depths
+  two through thirty-one and their C-ABI list rows from D371, and
+  `Result[Option[Str], Option[Str]]`, `Result[Option[Str], Str]`, and
+  `Result[Str, Option[Str]]` values and their C-ABI list rows from D372/D373,
+  aggregates, affine nested options deeper than depth thirty-one, nested
+  options beyond depth thirty-one, or owned
+  `Str` returns on the native Rust ABI) are
+  deferred
   (D020, D024, D026–D028, D036, D095, D097, D100, D101, D102, D103, D104).
 
 ## 9. Open design directions

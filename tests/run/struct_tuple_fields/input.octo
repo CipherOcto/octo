@@ -1,0 +1,70 @@
+struct CopyPair:
+    a: Int
+    p: (Int, Int)
+    q: (Bool, (Int, Int))
+
+struct Aff:
+    id: Int
+    p: (Int, Str)
+    nested: (Bool, (Int, Str))
+
+def make_aff(n: Int, s: Str) -> Aff:
+    return Aff(n, (n + 1, s.clone() + "!"), (True, (n + 2, s + "?")))
+
+def total(a: Aff) -> Int:
+    return a.id + a.p.0 + a.nested.1.0
+
+def read_ref(a: ref Aff) -> Int:
+    p = a.p.clone()
+    return p.0 + len(p.1)
+
+def mutate(a: mut ref Aff, s: Str):
+    a.p = (a.p.0 + 10, s.clone() + "R")
+    a.nested = (False, (7, s + "N"))
+    a.nested.1 = (8, "inner" + "!")
+
+def sum_copy(c: CopyPair) -> Int:
+    return c.a + c.p.0 + c.p.1 + c.q.1.0 + c.q.1.1
+
+def main():
+    c = CopyPair(1, (2, 3), (True, (4, 5)))
+    print(sum_copy(c))
+    c2 = c.clone()
+    c2.p = (10, 20)
+    print(c2.p.0 + c2.p.1)
+    cs: List[CopyPair] = [c, c2]
+    print(len(cs))
+    ctmp = cs[1]
+    print(sum_copy(ctmp.clone()))
+
+    a = make_aff(5, "ab")
+    print(total(a.clone()))
+    print(read_ref(a))
+    mutate(a, "x")
+    print(total(a.clone()))
+    print(read_ref(a))
+    p = a.p.clone()
+    print(p.0)
+    print(len(p.1))
+    (u, v) = a.p.clone()
+    print(u)
+    print(len(v))
+    match a.nested.clone():
+        case (flag, inner):
+            if flag:
+                print(1)
+            else:
+                print(0)
+            print(inner.0)
+            print(len(inner.1))
+    a.p = (99, "new" + "!")
+    print(a.p.0)
+    print(len(a.p.1))
+    a.nested.1 = (55, "nested" + "!")
+    print(a.nested.1.0)
+    print(len(a.nested.1.1))
+    b = a.clone()
+    b.p = (0, "zero" + "!")
+    print(len(b.p.1))
+    print(len(a.p.1))
+    print(b.nested.1.0)

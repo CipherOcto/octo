@@ -1,0 +1,71 @@
+struct Wrap:
+    name: Str
+    grid: List[List[Vector[Int, 2]]]
+
+enum Box:
+    Empty
+    Grid(List[List[Vector[Int, 2]]])
+
+def mk(a: Int, b: Int) -> Vector[Int, 2]:
+    return [a, b]
+
+def echo(g: List[List[Vector[Int, 2]]]) -> List[List[Vector[Int, 2]]]:
+    return g.clone()
+
+def cell(g: ref List[List[Vector[Int, 2]]], i: Int, j: Int) -> Int:
+    return g[i][j][0] + g[i][j][1]
+
+def main():
+    xs: List[List[Vector[Int, 2]]] = [[[1, 2], [3, 4]], [[5, 6]]]
+    ys = xs.clone()
+    print(len(xs))
+    print(xs[1][0][1])
+    ys[0] = [[7, 8]]
+    print(xs[0][0][0])
+    print(ys[0][0][0])
+    print(cell(xs, 0, 1))
+    row = xs[0].clone()
+    row[0] = [9, 10]
+    print(xs[0][0][1])
+    print(row[0][1])
+    print(len(echo(ys.clone())))
+    v0 = xs[0][0].clone()
+    print(v0[0])
+    print(v0[1])
+    empty: List[List[Vector[Int, 2]]] = []
+    print(len(empty))
+    bs: List[List[Vector[Bool, 2]]] = [[[True, False]], [[False, True]]]
+    bc = bs.clone()
+    bc[0] = [[False, False]]
+    print(bs[0][0][0])
+    print(bc[0][0][0])
+    deep: List[List[List[Vector[Int, 2]]]] = [[[[1, 2]]], []]
+    dc = deep.clone()
+    print(len(dc))
+    print(dc[0][0][0][0])
+    w = Wrap("w" + "1", xs.clone())
+    wc = w.clone()
+    wc.grid[0] = [[11, 12]]
+    print(w.grid[0][0][0])
+    print(wc.grid[0][0][0])
+    b = Box.Grid(xs.clone())
+    bc2 = b.clone()
+    match bc2:
+        case Box.Grid(g):
+            print(len(g))
+            print(g[1][0][0])
+        case Box.Empty:
+            print(-1)
+    o: Option[List[List[Vector[Int, 2]]]] = Some(xs.clone())
+    oc = o.clone()
+    match oc:
+        case Some(g):
+            print(len(g))
+            print(g[0][0][1])
+        case None:
+            print(-2)
+    t: ((List[List[Vector[Int, 2]]], Int)) = (xs.clone(), 3)
+    tc = t.clone()
+    print(len(tc.0))
+    print(tc.1)
+    print(tc.0[0][0][0])

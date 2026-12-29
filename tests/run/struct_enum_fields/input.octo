@@ -1,0 +1,116 @@
+enum Shape:
+    Dot
+    Line(Int, Int)
+    Text(Str)
+
+struct Mixed:
+    n: Int
+    o: Option[Int]
+    r: Result[Bool, Int]
+    f: Bool
+
+struct Affine:
+    tag: Int
+    opt: Option[Str]
+    res: Result[Str, Str]
+    shape: Shape
+    nested: Option[Option[Str]]
+    opts: List[Option[Str]]
+
+struct Outer:
+    inner: Affine
+    count: Int
+
+def make_affine(s: Str, t: Str) -> Affine:
+    return Affine(7, Some(s + "1"), Ok(t + "2"), Shape.Text(s + t), Some(Some(s + t)), [Some(s), None, Some(t)])
+
+def take_affine(a: Affine) -> Int:
+    match a.opt.clone():
+        case Some(s):
+            print(len(s))
+        case None:
+            print(0)
+    return a.tag
+
+def take_ref(a: ref Affine) -> Int:
+    match a.res.clone():
+        case Ok(s):
+            return len(s)
+        case Err(e):
+            return -len(e)
+
+def mut_ref_update(a: mut ref Affine):
+    a.opt = Some("updated" + "!")
+    a.shape = Shape.Line(1, 2)
+
+def main():
+    m = Mixed(3, Some(9), Err(4), True)
+    match m.o:
+        case Some(x):
+            print(x)
+        case None:
+            print(0)
+    print(m.n)
+    if m.f:
+        print(1)
+    a = make_affine("ab", "cde")
+    print(take_affine(a.clone()))
+    print(take_ref(a))
+    a.opt = Some("replaced" + "x")
+    a.shape = Shape.Text("hello" + "!")
+    a.opts = [Some("q"), None, Some("zz")]
+    match a.opts[2].clone():
+        case Some(s):
+            print(len(s))
+        case None:
+            print(0)
+    match a.res.clone():
+        case Ok(s):
+            print(len(s))
+        case Err(e):
+            print(len(e))
+    mut_ref_update(a)
+    match a.opt.clone():
+        case Some(s):
+            print(len(s))
+        case None:
+            print(0)
+    match a.shape.clone():
+        case Shape.Dot:
+            print(0)
+        case Shape.Line(x, y):
+            print(x + y)
+        case Shape.Text(t):
+            print(len(t))
+    match a.nested.clone():
+        case Some(inner):
+            match inner:
+                case Some(s):
+                    print(len(s))
+                case None:
+                    print(-1)
+        case None:
+            print(-2)
+    b = a.clone()
+    b.opt = Some("bee" + "ee")
+    print(take_ref(b))
+    print(take_ref(a))
+    o = Outer(a.clone(), 42)
+    print(o.count)
+    oi = o.inner.clone()
+    print(take_ref(oi))
+    c = o.clone()
+    print(c.inner.tag)
+    match c.inner.opts[2].clone():
+        case Some(s):
+            print(len(s))
+        case None:
+            print(0)
+    # scalar enum field via local variable
+    s = m.o
+    match s:
+        case Some(x):
+            print(x)
+        case None:
+            print(0)
+    print(2)

@@ -1,0 +1,93 @@
+enum Shape:
+    Dot
+    Text(Str)
+    Pair(Str, (Int, Str))
+
+enum CopyTag:
+    A
+    B(Int)
+
+struct Item:
+    name: Str
+    xs: List[Int]
+
+def show_shape(s: Shape) -> Int:
+    match s:
+        case Shape.Dot:
+            return 0
+        case Shape.Text(t):
+            return len(t)
+        case Shape.Pair(t, p):
+            return len(t) + p.0 + len(p.1)
+
+def show_opt2(o: Option[Option[Str]]) -> Int:
+    match o.clone():
+        case Some(inner):
+            match inner:
+                case Some(s):
+                    return len(s)
+                case None:
+                    return -1
+        case None:
+            return -2
+
+def show_opt_list(o: Option[List[Str]]) -> Int:
+    match o.clone():
+        case Some(xs):
+            return len(xs)
+        case None:
+            return -3
+
+def show_opt1(o: Option[Str]) -> Int:
+    match o:
+        case Some(s):
+            return len(s)
+        case None:
+            return -4
+
+def main():
+    s1 = Shape.Pair("ab" + "!", (2, "cd" + "?"))
+    grids: List[List[Shape]] = [[s1.clone(), Shape.Dot], [Shape.Text("xy" + "z")]]
+    gc = grids.clone()
+    print(len(gc))
+    print(show_shape(grids[0][0].clone()))
+    print(show_shape(gc[0][0].clone()))
+    gc[0] = [Shape.Text("q" + "r")]
+    print(show_shape(grids[0][0].clone()))
+    print(show_shape(gc[0][0].clone()))
+    print(show_shape(gc[1][0].clone()))
+    tags: List[List[CopyTag]] = [[CopyTag.A, CopyTag.B(3)], [CopyTag.A]]
+    tc = tags.clone()
+    print(len(tc))
+    print(len(tc[0]))
+    opts: List[List[Option[Option[Str]]]] = [[Some(Some("a" + "b")), None], [Some(None)]]
+    oc = opts.clone()
+    print(show_opt2(opts[0][0].clone()))
+    print(show_opt2(oc[0][0].clone()))
+    oc[0] = [Some(Some("z" + "w"))]
+    print(show_opt2(opts[0][0].clone()))
+    print(show_opt2(oc[0][0].clone()))
+    print(show_opt2(oc[1][0].clone()))
+    ol: List[List[Option[List[Str]]]] = [[Some(["a" + "1", "b" + "2"]), None], []]
+    olc = ol.clone()
+    print(show_opt_list(olc[0][0].clone()))
+    print(show_opt_list(olc[0][1].clone()))
+    olc[0] = [Some(["c" + "3"])]
+    print(show_opt_list(ol[0][0].clone()))
+    print(show_opt_list(olc[0][0].clone()))
+    res: List[List[Result[Option[Str], Option[Str]]]] = [[Ok(Some("o" + "k")), Err(Some("e" + "r"))]]
+    rc = res.clone()
+    match rc[0][0].clone():
+        case Ok(v):
+            print(show_opt1(v))
+        case Err(v):
+            print(show_opt1(v))
+    match rc[0][1].clone():
+        case Ok(v):
+            print(show_opt1(v))
+        case Err(v):
+            print(show_opt1(v))
+    items: List[List[Item]] = [[Item("i" + "t", [1, 2])]]
+    ic = items.clone()
+    print(len(ic))
+    print(ic[0][0].name)

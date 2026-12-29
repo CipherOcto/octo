@@ -363,7 +363,7 @@ here.
 | Post-M4 | Proof-lite constant vector lane writes | D257 |
 | Post-M4 | Proof-lite branching aggregate return summaries | D258 |
 
-## Future goals — direction and roadmap (D106–D258)
+## Future goals — direction and roadmap (D106–D263)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -646,6 +646,310 @@ semantics, tests, and measurements.
    - Measure before setting budgets or claiming speedups; preserve exact
      default IR snapshots, ownership rules, and honest proof/interpreter
      reporting at every stage.
+7. **Owned native backend ladder and vectorization planning (research direction in `docs/research-notes.md`; design-only, gated).**
+   - Long-horizon goal: Octo designs, grows, and owns its own native backend
+     and eventually replaces LLVM for native targets, while keeping the
+     textual LLVM backend as the default until a recorded decision flips it.
+     Staging, backend contract, and exit criteria are in
+     `docs/forward-design.md` §11 (S0–S7); the persistent research execution
+     backlog is at the end of `docs/research-notes.md`. These are not
+     committed milestones and authorize no syntax, semantics, ABI, CLI, or
+     dependency changes without their own decisions; D259 records the S1
+     backend contract/opt-in policy, D260 the V1–V3 planning policy, D261 the
+     GPU direction gate status (Direction B closed as negative feasibility),
+     D262 the standalone S2 scalar machine-IR prototype, D263/D264 the
+     standalone V1 legality-analysis prototypes (vector/`parallel_map` and
+     loop/barrier/dependence checks), D265 the standalone V2 plan-recipe
+     prototype with measured cost-input baseline, D266 the S2 machine-IR
+     string/vector coverage extension, D267 the deterministic `octo-dev
+     legality`/`plans` inspection transport, D268 the S2 machine-IR
+     aggregate/match/list/ABI-placeholder coverage extension, D269 the
+     CFG-derived natural loop-region slice, D270 the proof-lite evidence
+     provenance slice, D271 the loop-predicate/trip-count refinement slice
+     completing the V1 prototype scope, and D272 the V2 richer cost-input and
+     per-alternative measurement baseline, and D273 the design-only
+     transactional apply/revert model, D274 the S2 prototype scope closure
+     keeping S3/S4 as gated implementation slices, D275 the S4 export/ABI
+     signature attribute model, D276 the hybrid-backend composition policy
+     with three-way `octo-dev differential` tooling, and D277 the first
+     standalone S3a owned x86-64 scalar assembly slice with clang-19
+     assemble/link execution, stable rejection diagnostics, differential
+     parity, and recorded measurements, and D278 the scalar control-flow,
+     compound-assignment, check-trap, and string-literal extension reaching
+     5/59 `tests/run` coverage, and D279 the deliberate deferral of the V3
+     predication/EVL representation with explicit revisit triggers, and D280
+     the standalone S5 transactional apply/validate/score/commit/revert
+     prototype with selection still disabled, and D281 the machine-IR
+     Option/Result type and C-ABI classification extension, and D282 the
+     Option/Result literal and exhaustive-match verification extension, and
+     D283 the opt-in `OCTO_BACKEND=owned` wiring into native `build`/`run`
+     with a backend-tagged executable cache and explicit no-fallback
+     rejection diagnostics, D284 the owned x86-64 `Str` value/ownership
+     lowering extension with string operations and value-call tests, and D285
+     the owned x86-64 Copy-struct and `ref`/`mut ref` parameter/field
+     extension unlocking 8/59 fixture coverage, D286 scalar Copy `.clone()`
+     on locals/fields unlocking 9/59 coverage, D287 affine single-`Str`
+     field structs unlocking 12/59 coverage, D288 fixed-width vector and
+     lane-place lowering unlocking 22/59 coverage, D289 unit-variant enums
+     and `match` lowering unlocking 27/59 coverage, and D290 Copy payload
+     enums with match bindings and affine `Str`-field compound unlocking
+     30/59 coverage, D291 affine `Str`-field clone/assignment unlocking
+     31/59 coverage, and D292 structural tuples with nested field places,
+     recursive `Str`-element clone/drop, destructuring, and tuple matches
+     unlocking 37/59 coverage, and D293 affine `Str`-payload enums with
+     recursive enum clone/drop and `Str` match bindings unlocking 38/59
+     coverage, D294 owned `List[Int]` locals/literals, `len`, `ForList`,
+     `parallel_map`/context calls, and owned drops unlocking 43/59 coverage,
+     D295 `List[Int]` indexed reads and index place assignment unlocking
+     44/59 coverage, and D296 owned `List[Int]` value parameters and indexed
+     scalar `.clone()` unlocking 45/59 coverage, and D297 variable-size
+     struct frame-tail storage with `List[Int]` fields and field-rooted list
+     index reads unlocking 46/59 coverage, and D298 built-in
+     `Option`/`Result` enum lowering and scalar `List[Bool]` unlocking 47/59
+     coverage, D299 `ref`/`mut ref Str` parameters unlocking 48/59 coverage,
+     and D300 `ref`/`mut ref List[Int]` parameters and `Swap` places unlocking
+     49/59 coverage, D301 nested struct fields with recursive layout,
+     composite literal fields, nested field assignment/compound assignment,
+     and recursive drops, and D302 `List[Str]` literals/reads/writes/
+     compound assignment/recursive drops plus compound index place
+     assignment unlocking 52/59 coverage (`place_assign`,
+     `compound_assign`, `custom_index`), and D303 owned `List[Int]`/
+     `List[Str]` returns via hidden sret and nested non-affine enum payload
+     fields unlocking 53/59 coverage (`generic_functions`), and D304
+     frame-tail enum storage with tuple payload fields and tuple enum-pattern
+     destructuring unlocking 54/59 coverage (`match_enum_tuple_pattern`), and
+     D305 non-affine struct lists, hidden-sret wide struct returns, and affine
+     struct clones unlocking 55/59 coverage (`generic_adts`), and D306 wide
+     struct scratch storage, `PlaceRef` `Str`/aggregate call arguments, struct
+     place assignment, and list/nested struct clones unlocking 56/59 coverage
+     (`place_compound`), and D307 vector aggregate fields/list elements, lane
+     place chains, lane swap/compound/clone, and elementwise vector compound
+     assignment unlocking 59/59 coverage (`vector_run`,
+     `vector_index_run`, `vector_lane_assign_run`), and D308 deterministic
+     seeded three-way differential fuzzing via `octo-dev differential-fuzz`,
+     and D309 owned x86-64 native `--library` archives with scoped
+     `export "C"` scalar/`Str` wrappers, explicit unsupported-signature
+     rejection, and backend-tagged archive caching, and D310 owned native
+     `--link` builds and scoped extern `C`/`Rust` calls with rpaths and
+     runtime-ABI-only dynamic exports, and D311 owned x86-64 C-ABI export
+     wrappers for scalar `List[Int]`/`List[Bool]` and scalar-payload
+     `Option`/`Result` with `List[Bool]` byte/qword conversion and ownership
+     transfer, and D312 owned x86-64 `extern "C"` calls for scalar
+     `List[Int]`/`List[Bool]` and scalar-payload `Option`/`Result` with
+     staged argument conversion and tag/payload normalization, and D313 owned
+     x86-64 C-ABI `List[Str]` export wrappers and extern calls with CStr-array
+     and owned-element ownership transfer, and D314 owned x86-64 C-ABI
+     `Option[Str]`/`Result[Str, Str]` export wrappers and extern calls with
+     SysV stack aggregates, hidden `sret` returns, normalized tags, and
+     owned/borrowed string transfer or cloning, and D315 owned internal
+     `Option[List[...]]` enum payloads and owned x86-64 C-ABI
+     `Option[List[Int]]`/`Option[List[Bool]]`/`Option[List[Str]]` export
+     wrappers and extern calls with C/owned list payload conversion and deep
+     enum list clones, and D316 owned internal nested scalar-list elements
+     `List[List[...]]` with recursive deep clone/drop, chained indexing,
+     nested literals, and list-valued place/field assignment, and D317 owned
+     x86-64 C-ABI nested-list export wrappers and `extern "C"` calls for
+     scalar nested lists and `Option[List[List[...]]]` with recursive
+     depth-aware conversions, and D318 owned x86-64 native Rust ABI
+     `export "Rust"` wrappers and generated `--rust-crate` archives over the
+     pinned `Int`/`Bool`/borrowed-`Str` profile, and D319 owned internal list
+     elements of Copy enum-shaped types (`Option`/`Result`/user enums with
+     inline qword rows and enum-derived strides), and D320 owned internal
+     affine enum list elements with variant-aware deep clone/drop, indexed
+     clone, and index place assignment, and D321 C-ABI lists of scalar-payload
+     `Option`/`Result` elements (`List[Option[Int]]`, `List[Option[Bool]]`,
+     scalar `List[Result[...]]`, recursive `List[List[Option[...]]]` and
+     `Option[List[Option[...]]]`) on both LLVM and owned x86-64 with
+     normalized 16-byte element rows and matching `%T.COption`/`%T.CResult`
+     and internal enum layouts, and D322 fixes affine loop drop ownership on
+     both LLVM and owned (match scrutinees clear their drop/enum flag after
+     transferring fields into arm bindings, and hidden `Field`/`Index` read
+     views never drop the previous view or acquire ownership) with a new
+     `affine_match_loop_views` run fixture reaching 60/60 owned parity, and
+     D323 C-ABI lists of affine enum elements
+     (`List[Option[Str]]`/`List[Result[Str, Str]]`) on LLVM and owned x86-64
+     with 24-byte `%T.COptionStr`/`%T.CResultStr` rows, 32-byte owned internal
+     enum rows, and ownership transfer/cloning, and D324 C-ABI
+     `Option[List[...]]` composition over those affine enum list elements,
+     and D325 C-ABI nested list element chains ending in affine
+     `Option[Str]`/`Result[Str, Str]` leaves
+     (`List[List[Option[Str]]]`, `List[List[Result[Str, Str]]]`,
+     `Option[List[List[Option[Str]]]]`) on LLVM and owned x86-64, and D326
+     C-ABI `Option[List[...]]` list elements
+     (`List[Option[List[Int]]]`, `List[Option[List[Str]]]`, nested and
+     affine-enum payload variants) on LLVM and owned x86-64, and D327 direct
+     C-ABI nested scalar options `Option[Option[Int]]`/`Option[Option[Bool]]`
+     on LLVM, owned x86-64, and wasm32 with 24-byte
+     `%T.COptionOption { i64, %T.COption }` values and normalized tags, and
+     D328 direct nested scalar option list rows
+     (`List[Option[Option[Int]]]`, `List[Option[Option[Bool]]]`, nested
+     compositions) on all three targets with in-place normalization, and D363
+     depth-three scalar nested options
+     (`Option[Option[Option[Int]]]`/`Option[Option[Option[Bool]]]`) and list
+     rows on all three targets with 32-byte `%T.COptionOptionOption` values,
+     D364 depth-four scalar nested options
+     (`Option[Option[Option[Option[Int]]]]`/`Option[Option[Option[Option[Bool]]]]`)
+     and list rows on all three targets with 40-byte
+     `%T.COptionOptionOptionOption` values, and D365 generalized scalar nested
+     option values and list rows for depths `2..=31` with dynamically named
+     types and dynamically sized owned wrapper layout, D329
+     owned x86-64 C-ABI `Bool` payload non-zero-to-true normalization parity
+     matching LLVM for scalar/nested `Option`/`Result` values and list rows,
+     D330 owned x86-64 internal nested affine enum payload fields with
+     recursive layout, nested move/flag handling, deep clone, recursive drop,
+     and match bindings, D331 owned x86-64 hidden-sret returns for
+     internal enum values wider than four qwords, and D332 owned struct
+     fields holding scalar and affine enum-shaped values with layout, clone,
+     drop, field assignment, and parameter/return support, D333 owned struct
+     fields holding tuple values with inline layout, recursive clone/drop, and
+     tuple field assignment, D334 owned tuple elements holding lists,
+     enum-shaped values (including affine options/results), and vectors with
+     recursive clone/drop, destructuring, and nested tuple-field assignment,
+     D335 owned tuple elements holding affine struct values with recursive
+     layout/clone/drop, destructuring, and nested tuple-field assignment, and
+     D336 owned lists of affine struct elements with deep clone/drop, index
+     assignment, and compositions over tuples/enums/options, and D337 owned
+     enum payload fields holding copy and affine struct values with inline
+     layout, clone/drop, match bindings, and `Option`/`Result` compositions,
+     and D338 owned nested lists over copy and affine struct leaves with
+     recursive deep clone/drop, inner-list index assignment, and
+     struct/enum/option/tuple compositions, and D339 owned nested lists over
+     valid enum-shaped leaves including affine/copy user enums, nested affine
+     options, and option/result list payloads, and D340 owned enum payload
+     fields holding fixed-width vector values, D341 owned lists of
+     structural tuple elements including affine/nested tuples, D342 owned
+     nested lists over fixed-width vector leaves with vector `.clone()`,
+     D343 C-ABI lists of scalar-payload user-enum elements on LLVM and owned
+     x86-64 with 16-byte `%T.CEnum` rows, nested and `Option[List[...]]`
+     compositions, and `Bool`/tag normalization, D344 standalone C-ABI
+     parameters and returns of scalar-payload user enums on both backends
+     with the same 16-byte row, and D345 freestanding wasm32 C-export fixture
+     and Node host coverage for scalar-payload user-enum list rows and
+     standalone values, and D346 C-ABI lists of affine-payload user-enum
+     elements on LLVM and owned x86-64 with 24-byte `%T.CEnumAffine` rows,
+     nested and `Option[List[...]]` compositions, string ownership
+     transfer/cloning, `Bool` payload normalization, and out-of-range tag
+     normalization, and D347 standalone affine-payload user-enum C-ABI
+     parameters and returns on LLVM and owned x86-64 with the same 24-byte
+     `%T.CEnumAffine` row, SysV `byval`/hidden-`sret` memory passing, wasm
+     aggregate lowering, string ownership transfer/cloning, and `Bool`/tag
+     normalization, D348 freestanding wasm32 C-export fixture and Node
+     host coverage for affine-payload user-enum standalone values and list
+     rows, and D349 standalone two-element scalar structural tuple C ABI
+     `(Int|Bool, Int|Bool)` values with 16-byte `%T.CTuple2` rows, direct
+     two-register SysV passing, wasm flattened aggregate calls, and `Bool`
+     normalization, D350 C-ABI lists of those two-element scalar
+     structural tuple elements (`List[T]`, nested lists, and
+     `Option[List[...]]` compositions) on LLVM, owned x86-64, and wasm with
+     16-byte normalized `%T.CTuple2` rows and backend/wasm fixtures, and
+     D351 standalone tuple-backed `Option`/`Result` C-ABI values with 24-byte
+     `%T.COptionTuple`/`%T.CResultTuple` aggregates, tag/`Bool`
+     normalization, zeroed inactive payloads, and backend/wasm fixtures, and
+     D352 tuple-backed `Option`/`Result` C-ABI list rows (`List[Option[...]]`,
+     `List[Result[...]]`, nested lists, and `Option[List[...]]` compositions)
+     with 24-byte normalized rows on LLVM, owned x86-64, and wasm plus
+     backend/wasm fixtures, D353 standalone one- or two-field scalar user
+     structs as 16-byte `%T.CStruct_<Name>` C-ABI values with `Bool`
+     normalization, zeroed absent fields, and backend/wasm fixtures, D354
+     those scalar structs as C-ABI list rows (`List[S]`, nested lists, and
+     `Option[List[S]]` compositions) with fixed 16-byte C rows, stride-aware
+     internal conversion, `Bool` normalization, zeroed absent second words,
+     and backend/wasm fixtures, and D355 standalone `Option[S]`/`Result[S1,
+     S2]` C-ABI values over those scalar structs as 24-byte
+     `%T.COptionStruct`/`%T.CResultStruct` aggregates with tag/word
+     normalization, zeroed inactive payloads, and backend/wasm fixtures, and
+     D356 those struct-payload `Option`/`Result` values as C-ABI list rows
+     (`List[Option[S]]`/`List[Result[S1, S2]]`, nested lists, and
+     `Option[List[...]]` compositions) with fixed 24-byte C rows,
+     stride-aware internal enum rows, tag/word normalization, zeroed
+     inactive/absent words, and backend/wasm fixtures, and D357 standalone
+     `Option[E]`/`Result[E1, E2]` C-ABI values over scalar-payload user enums
+     as 24-byte `%T.COptionEnum`/`%T.CResultEnum` aggregates with outer/inner
+     tag and `Bool` normalization, zeroed inactive `None` payloads, and
+     backend/wasm fixtures, and D358 those enum-payload `Option`/`Result`
+     values as C-ABI list rows (`List[Option[E]]`/`List[Result[E1, E2]]`,
+     nested lists, and `Option[List[...]]` compositions) with fixed 24-byte C
+     rows, stride-aware internal enum rows, outer/inner tag and `Bool`
+     normalization, zeroed inactive `None` inner words, and backend/wasm
+     fixtures, and D359 standalone mixed scalar/`Str` `Result` C-ABI values
+     (`Result[Int|Bool, Str]`/`Result[Str, Int|Bool]`) as 24-byte
+     `%T.CResultMixed` aggregates with normalized tags, zeroed inactive scalar
+     words, tag-branching string transfer/cloning, and backend/wasm fixtures,
+     and D360 those mixed scalar/`Str` `Result` values as C-ABI list rows
+     (`List[Result[Int|Bool, Str]]`/`List[Result[Str, Int|Bool]]`, nested
+     lists, and `Option[List[...]]` compositions) with fixed 24-byte
+     `%T.CResultMixed` rows, stride-aware internal enum rows, tag and `Bool`
+     normalization, zeroed inactive scalar words, tag-branching string
+     transfer/cloning, and backend/wasm fixtures, and D361 standalone
+     enum-shaped `Option`/`Result` C-ABI values over built-in scalar
+     `Option`/`Result` payloads (`Option[Result[...]]`,
+     `Result[Option[...], ...]`, `Result[Result[...], ...]`) as 24-byte
+     `%T.COptionEnum`/`%T.CResultEnum` aggregates with inner tag/`Bool`/
+     inactive-`None` normalization and backend/wasm fixtures, and D362 C-ABI
+     list rows over those built-in enum-shaped `Option`/`Result` payloads
+     (`List[Option[Result[...]]]`, `List[Result[Option[...], ...]]`,
+     combinations with user-enum payloads, nested lists, and
+     `Option[List[...]]` compositions) with fixed 24-byte C rows,
+     stride-aware internal enum rows, outer/inner tag and `Bool`
+     normalization, zeroed inactive `None` inner words, and backend/wasm
+     fixtures, D363 depth-three scalar nested option values and list rows with
+     32-byte `%T.COptionOptionOption` values and backend/wasm fixtures, D364
+     depth-four scalar nested option values and list rows with 40-byte
+     `%T.COptionOptionOptionOption` values and backend/wasm fixtures, and D365
+     generalized direct nested scalar option values and list rows for depths
+     `2..=31` with dynamically named LLVM types and dynamically sized owned
+     wrapper frame/staging/hidden-sret/row layout, and D366 standalone
+     `Option[Result[Int|Bool, Str]]`/`Option[Result[Str, Int|Bool]]` values
+     and C-ABI list rows as 32-byte `%T.COptionMixedResult` aggregates with
+     outer-tag normalization, zeroed `None` payloads, and tag-branching string
+     transfer/cloning and backend/wasm fixtures, and D367 standalone
+     `Option[Result[Str, Str]]` values and C-ABI list rows as 32-byte
+     `%T.COptionStrResult` aggregates with outer-tag normalization, zeroed
+     `None` payloads, tag-branching string transfer/cloning, and backend/wasm
+     fixtures, and D368 standalone `Option[Option[Str]]` values and C-ABI list
+     rows as 32-byte `%T.COptionOptionStr` aggregates with outer-tag
+     normalization, zeroed `None` inner payloads, tag-branching string
+     transfer/cloning, and backend/wasm fixtures, and D369 standalone
+     `Option[Option[Option[Str]]]` values and C-ABI list rows as 40-byte
+     `%T.COptionOptionOptionStr` aggregates with outer/mid-tag normalization,
+     zeroed inner `None` payloads, recursive string transfer/cloning, and
+     backend/wasm fixtures, and D370 standalone
+     `Option[Option[Option[Option[Str]]]]` values and C-ABI list rows as
+     48-byte `%T.COptionOptionOptionOptionStr` aggregates with
+     outer/mid/inner-tag normalization, zeroed deeper `None` payloads,
+     recursive string transfer/cloning, and backend/wasm fixtures, and D371
+     generalized direct nested affine `Str` option values and C-ABI list rows
+     for depths `2..=31` with dynamically emitted `%T.COption...Str` chains,
+     `8*(depth+2)`-byte C rows, `8*(depth+3)`-byte owned internal rows, and
+     depth-generic recursive conversion on all three targets, and D372
+     standalone `Result[Option[Str], Option[Str]]` values and C-ABI list
+     rows as 32-byte `%T.CResultOptionStr` aggregates with independent
+     result/option tag normalization, zeroed option `None` payloads,
+     string transfer/cloning, and backend/wasm fixtures, and D373 adds
+     asymmetric `Result[Option[Str], Str]`/`Result[Str, Option[Str]]` values
+     and C-ABI list rows reusing that aggregate with plain-`Str` option-tag
+     canonicalization and ownership.
+   - S0 boundary freeze and three-way differential corpus convention first;
+     S1 backend contract and invariant-amendment decision; S2 machine-IR
+     verification prototype (scratch until promoted); S3 first x86-64 Linux
+     slice via the existing external toolchain (selection before assembler/
+     linker ownership); S4 full current-language coverage and runtime parity;
+     S5 Octo-owned optimizer/planner; S6 default flip for the chosen target
+     by decision; S7 self-host compiler components after the surface
+     stabilizes.
+   - Vectorization legality and planning (`docs/forward-design.md` §12):
+     V1 pure legality diagnostics over structured MIR/CFG first; V2
+     inspectable plan recipes for existing legal `Vector`/`parallel_map`
+     lowerings tied to cost estimates; V3 predication/EVL research decision
+     only. No automatic vectorization/parallelization surface, cost claims,
+     or synthetic thresholds before measured baselines.
+   - GPU directions A/B/C stay in the acceleration track's Stage 4 above and
+     are independent of this ladder; Direction A would be a separate device
+     pipeline beside the owned native backend sharing its contract.
+   - Acceptance: every stage records timings and differential evidence before
+     claims; one default backend at a time; no new backend dependency without
+     a decision; default IR snapshots, wasm path, interpreter oracle, and
+     proof-lite reports preserved.
 
 ### User-defined generics and monomorphization (D106)
 

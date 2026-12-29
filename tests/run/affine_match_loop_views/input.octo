@@ -1,0 +1,45 @@
+struct Label:
+    name: Str
+    n: Int
+
+def find_len(xs: ref List[Option[Str]], target: Int) -> Int:
+    for i in 0..len(xs):
+        match xs[i].clone():
+            case Some(s):
+                if len(s) == target:
+                    return i
+            case None:
+                continue
+    return -1
+
+def main():
+    xs: List[Option[Str]] = [Some("ab" + "c"), None, Some("de" + "f")]
+    for round in 0..3:
+        o: Option[Str] = Some("xy" + "z")
+        match o.clone():
+            case Some(s):
+                print(len(s))
+            case None:
+                print(0)
+        match o:
+            case Some(s):
+                print(len(s) + round)
+            case None:
+                print(-1)
+        rows: List[Str] = ["he" + "llo", "hi"]
+        total = 0
+        for j in 0..len(rows):
+            total += len(rows[j])
+        print(total)
+        s = Label("na" + "me", 4)
+        p = (("q" + "r"), 9)
+        print(len(s.name) + s.n + len(p.0) + p.1)
+        if p.0 == "qr":
+            print(1)
+        tup: Option[(Str, Int)] = Some(("ab" + "c", 2))
+        match tup.clone():
+            case Some((a, b)):
+                print(len(a) + b)
+            case None:
+                print(0)
+        print(find_len(xs, 3))

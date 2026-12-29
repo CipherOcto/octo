@@ -172,7 +172,7 @@ measurements are in [docs/handover.md](docs/handover.md),
 3. [docs/design.md](docs/design.md) — language, pipeline, ABI, toolchain, and
    deliberate non-goals.
 4. [docs/decisions.md](docs/decisions.md) — decision rationale and audit trail
-   (D001–D258).
+   (D001–D373).
 5. [docs/plan.md](docs/plan.md) — milestone history, exit criteria, and
    forward roadmap.
 6. [docs/forward-design.md](docs/forward-design.md) — research-backed
@@ -210,7 +210,8 @@ measurements are in [docs/handover.md](docs/handover.md),
   `rust_native.rs`, `wasm.rs`, `oracle.rs`, `trace.rs`, `prove.rs`,
   `runner.rs`). `src/manifest.rs` is the dependency-free `octo.toml` parser.
 - `crates/devtool` — std-only `octo-dev` repository tool (`refresh`,
-  `counts`, `audit`, `outline`; D105/D113/D124/D125/D126).
+  `counts`, `audit`, `outline`, `legality`, `legality-evidence`, `plans`;
+  D105/D113/D124/D125/D126/D267/D270).
 - `examples/` — hello/fib, C-ABI interop bridges and hosts, native Rust ABI
   bridges/generated crates/hosts, and freestanding wasm library hosts.
 - `tests/` — `ui/`, `run/`, `oracle/`, `trace/`, `prove/`, `test/`,

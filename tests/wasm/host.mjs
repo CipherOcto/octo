@@ -25,6 +25,9 @@ if (imports.length !== 0) {
 }
 const instance = await WebAssembly.instantiate(module, {});
 const e = instance.exports;
+function dv() {
+  return new DataView(e.memory.buffer);
+}
 
 function check(condition, what) {
   if (!condition) {
@@ -140,6 +143,15 @@ function readCResultStr(out) {
   return { tag, ptr, len, text };
 }
 
+function readCMono(out) {
+  const view = new DataView(e.memory.buffer);
+  return {
+    tag: Number(view.getBigInt64(out, true)),
+    a: Number(view.getBigInt64(out + 8, true)),
+    b: Number(view.getBigInt64(out + 16, true)),
+  };
+}
+
 function readCOptionList(out) {
   const view = new DataView(e.memory.buffer);
   return {
@@ -147,6 +159,94 @@ function readCOptionList(out) {
     ptr: view.getInt32(out + 8, true),
     len: Number(view.getBigInt64(out + 16, true)),
   };
+}
+
+
+function allocEnumRows(rows) {
+  const ptr = e.octo_alloc(BigInt(rows.length * 16));
+  rows.forEach((row, index) => {
+    const base = ptr + index * 16;
+    dv().setBigInt64(base, BigInt(row[0]), true);
+    dv().setBigInt64(base + 8, BigInt(row[1]), true);
+  });
+  return { ptr, len: rows.length };
+}
+
+function readEnumRows(out) {
+  const list = readCList(out);
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    const base = list.ptr + index * 16;
+    const tag = Number(dv().getBigInt64(base, true));
+    const payload = Number(dv().getBigInt64(base + 8, true));
+    rows.push([tag, payload]);
+  }
+  if (list.ptr) e.octo_free(list.ptr);
+  return rows;
+}
+
+function showEnumRows(rows) {
+  return rows.map((row) => `[${row[0]},${row[1]}]`).join(";");
+}
+
+function readCEnumValue(out) {
+  const view = new DataView(e.memory.buffer);
+  return {
+    tag: Number(view.getBigInt64(out, true)),
+    payload: Number(view.getBigInt64(out + 8, true)),
+  };
+}
+
+function readCEnumAffine(out) {
+  const view = new DataView(e.memory.buffer);
+  return {
+    tag: Number(view.getBigInt64(out, true)),
+    payload: Number(view.getBigInt64(out + 8, true)),
+    len: Number(view.getBigInt64(out + 16, true)),
+  };
+}
+
+function allocAffineEnumRows(rows) {
+  const ptr = e.octo_alloc(BigInt(rows.length * 24));
+  rows.forEach((row, index) => {
+    const base = ptr + index * 24;
+    const view = new DataView(e.memory.buffer);
+    view.setBigInt64(base, BigInt(row[0]), true);
+    view.setBigInt64(base + 8, BigInt(row[1]), true);
+    view.setBigInt64(base + 16, BigInt(row[2]), true);
+  });
+  return { ptr, len: rows.length };
+}
+
+function readAffineEnumRows(list) {
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    const base = list.ptr + index * 24;
+    const view = new DataView(e.memory.buffer);
+    const tag = Number(view.getBigInt64(base, true));
+    const payload = Number(view.getBigInt64(base + 8, true));
+    const len = Number(view.getBigInt64(base + 16, true));
+    rows.push({ tag, payload, len });
+  }
+  return rows;
+}
+
+function affineRowText(row) {
+  if ((row.tag !== 3 && row.tag !== 4) || row.len === 0) return "";
+  return decoder.decode(new Uint8Array(e.memory.buffer, row.payload, row.len));
+}
+
+function showAffineRow(row) {
+  if (row.tag === 3 || row.tag === 4) {
+    return `[${row.tag},${affineRowText(row)}]`;
+  }
+  return `[${row.tag},${row.payload},${row.len}]`;
+}
+
+function freeAffineRow(row) {
+  if ((row.tag === 3 || row.tag === 4) && row.payload) {
+    e.octo_free(row.payload);
+  }
 }
 
 function freeStrList(list) {
@@ -228,6 +328,251 @@ function freeNestedStrs(list) {
     e.octo_free(row.ptr);
   }
   e.octo_free(list.ptr);
+}
+
+function allocOptStrRows(rows) {
+  const ptr = e.octo_alloc(BigInt(rows.length * 24));
+  rows.forEach((row, index) => {
+    const base = ptr + index * 24;
+    if (row === null) {
+      dv().setBigInt64(base, 1n, true);
+      dv().setInt32(base + 8, 0, true);
+      dv().setBigInt64(base + 16, 0n, true);
+    } else {
+      const s = allocString(row);
+      dv().setBigInt64(base, 0n, true);
+      dv().setInt32(base + 8, s.ptr, true);
+      dv().setBigInt64(base + 16, BigInt(s.len), true);
+    }
+  });
+  return { ptr, len: rows.length };
+}
+
+function readOptStrRows(ptr, len) {
+  const entries = [];
+  for (let index = 0; index < len; index += 1) {
+    const base = ptr + index * 24;
+    const tag = Number(dv().getBigInt64(base, true));
+    const sptr = dv().getInt32(base + 8, true);
+    const slen = Number(dv().getBigInt64(base + 16, true));
+    const text = tag === 0 ? decoder.decode(new Uint8Array(e.memory.buffer, sptr, slen)) : null;
+    entries.push({ tag, ptr: sptr, len: slen, text });
+  }
+  return entries;
+}
+
+function freeOptStrRows(entries) {
+  for (const entry of entries) {
+    if (entry.ptr) e.octo_free(entry.ptr);
+  }
+}
+
+function readOptStrList(out) {
+  const list = readCList(out);
+  const entries = readOptStrRows(list.ptr, list.len);
+  e.octo_free(list.ptr);
+  return entries;
+}
+
+function showOptStr(entries) {
+  return entries.map((entry) => (entry.tag === 0 ? entry.text : "N")).join(",");
+}
+
+function allocNestedOptStrs(rows) {
+  const ptr = e.octo_alloc(BigInt(rows.length * 16));
+  rows.forEach((row, index) => {
+    const inner = allocOptStrRows(row);
+    dv().setInt32(ptr + index * 16, inner.ptr, true);
+    dv().setBigInt64(ptr + index * 16 + 8, BigInt(inner.len), true);
+  });
+  return { ptr, len: rows.length };
+}
+
+function readNestedOptStrs(out) {
+  const list = readCList(out);
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    const ptr = dv().getInt32(list.ptr + index * 16, true);
+    const len = Number(dv().getBigInt64(list.ptr + index * 16 + 8, true));
+    const entries = readOptStrRows(ptr, len);
+    if (ptr) e.octo_free(ptr);
+    rows.push(entries);
+  }
+  e.octo_free(list.ptr);
+  return rows;
+}
+
+function allocOptIntRows(rows) {
+  const ptr = e.octo_alloc(BigInt(rows.length * 24));
+  rows.forEach((row, index) => {
+    const base = ptr + index * 24;
+    if (row === null) {
+      dv().setBigInt64(base, 1n, true);
+      dv().setInt32(base + 8, 0, true);
+      dv().setBigInt64(base + 16, 0n, true);
+    } else {
+      const inner = allocInts(row);
+      dv().setBigInt64(base, 0n, true);
+      dv().setInt32(base + 8, inner.ptr, true);
+      dv().setBigInt64(base + 16, BigInt(inner.len), true);
+    }
+  });
+  return { ptr, len: rows.length };
+}
+
+function readOptIntRows(out) {
+  const list = readCList(out);
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    const base = list.ptr + index * 24;
+    const tag = Number(dv().getBigInt64(base, true));
+    const ptr = dv().getInt32(base + 8, true);
+    const len = Number(dv().getBigInt64(base + 16, true));
+    if (tag !== 0) {
+      rows.push(null);
+      continue;
+    }
+    const values = [];
+    for (let item = 0; item < len; item += 1) {
+      values.push(dv().getBigInt64(ptr + item * 8, true));
+    }
+    if (ptr) e.octo_free(ptr);
+    rows.push(values);
+  }
+  e.octo_free(list.ptr);
+  return rows;
+}
+
+function showOptInts(rows) {
+  return rows
+    .map((row) => (row === null ? "N" : `[${row.join(",")}]`))
+    .join(";");
+}
+
+function allocOpt2Rows(rows) {
+  const ptr = e.octo_alloc(BigInt(rows.length * 24));
+  rows.forEach((row, index) => {
+    const base = ptr + index * 24;
+    dv().setBigInt64(base, BigInt(row[0]), true);
+    dv().setBigInt64(base + 8, BigInt(row[1]), true);
+    dv().setBigInt64(base + 16, BigInt(row[2]), true);
+  });
+  return { ptr, len: rows.length };
+}
+
+function readOpt2Rows(out) {
+  const list = readCList(out);
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    const base = list.ptr + index * 24;
+    rows.push([
+      dv().getBigInt64(base, true),
+      dv().getBigInt64(base + 8, true),
+      dv().getBigInt64(base + 16, true),
+    ]);
+  }
+  e.octo_free(list.ptr);
+  return rows;
+}
+
+function showOpt2Rows(rows) {
+  return rows.map((row) => `[${row.join(",")}]`).join(";");
+}
+
+function allocOpt3Rows(rows) {
+  const ptr = e.octo_alloc(BigInt(rows.length * 32));
+  rows.forEach((row, index) => {
+    const base = ptr + index * 32;
+    dv().setBigInt64(base, BigInt(row[0]), true);
+    dv().setBigInt64(base + 8, BigInt(row[1]), true);
+    dv().setBigInt64(base + 16, BigInt(row[2]), true);
+    dv().setBigInt64(base + 24, BigInt(row[3]), true);
+  });
+  return { ptr, len: rows.length };
+}
+
+function readOpt3Rows(out) {
+  const list = readCList(out);
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    const base = list.ptr + index * 32;
+    rows.push([
+      dv().getBigInt64(base, true),
+      dv().getBigInt64(base + 8, true),
+      dv().getBigInt64(base + 16, true),
+      dv().getBigInt64(base + 24, true),
+    ]);
+  }
+  e.octo_free(list.ptr);
+  return rows;
+}
+
+function showOpt3Rows(rows) {
+  return rows.map((row) => `[${row.join(",")}]`).join(";");
+}
+
+function allocOpt4Rows(rows) {
+  const ptr = e.octo_alloc(BigInt(rows.length * 40));
+  rows.forEach((row, index) => {
+    const base = ptr + index * 40;
+    dv().setBigInt64(base, BigInt(row[0]), true);
+    dv().setBigInt64(base + 8, BigInt(row[1]), true);
+    dv().setBigInt64(base + 16, BigInt(row[2]), true);
+    dv().setBigInt64(base + 24, BigInt(row[3]), true);
+    dv().setBigInt64(base + 32, BigInt(row[4]), true);
+  });
+  return { ptr, len: rows.length };
+}
+
+function readOpt4Rows(out) {
+  const list = readCList(out);
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    const base = list.ptr + index * 40;
+    rows.push([
+      dv().getBigInt64(base, true),
+      dv().getBigInt64(base + 8, true),
+      dv().getBigInt64(base + 16, true),
+      dv().getBigInt64(base + 24, true),
+      dv().getBigInt64(base + 32, true),
+    ]);
+  }
+  e.octo_free(list.ptr);
+  return rows;
+}
+
+function showOpt4Rows(rows) {
+  return rows.map((row) => `[${row.join(",")}]`).join(";");
+}
+
+function allocOpt5Rows(rows) {
+  const ptr = e.octo_alloc(BigInt(rows.length * 48));
+  rows.forEach((row, index) => {
+    const base = ptr + index * 48;
+    for (let field = 0; field < 6; field += 1) {
+      dv().setBigInt64(base + field * 8, BigInt(row[field]), true);
+    }
+  });
+  return { ptr, len: rows.length };
+}
+
+function readOpt5Rows(out) {
+  const list = readCList(out);
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    const base = list.ptr + index * 48;
+    const row = [];
+    for (let field = 0; field < 6; field += 1) {
+      row.push(dv().getBigInt64(base + field * 8, true));
+    }
+    rows.push(row);
+  }
+  e.octo_free(list.ptr);
+  return rows;
+}
+
+function showOpt5Rows(rows) {
+  return rows.map((row) => `[${row.join(",")}]`).join(";");
 }
 
 console.log(`wasm_add=${e.wasm_add(20n, 22n)}`);
@@ -679,6 +1024,3925 @@ console.log(
 );
 e.octo_free(resStrFlippedErr.ptr);
 e.octo_free(resStrFlipErrOut);
+
+// C ABI affine enum lists and Option[List] list elements (D323-D326).
+const optStrsLenInput = allocOptStrRows(["ab", null]);
+const optStrsLen = e.wasm_opt_strs_len(optStrsLenInput.ptr, BigInt(optStrsLenInput.len));
+check(optStrsLen === 2n, `opt strs len ${optStrsLen}`);
+console.log(`wasm_opt_strs_len=${optStrsLen}`);
+
+const optStrsEchoOut = e.octo_alloc(16n);
+const optStrsEchoInput = allocOptStrRows(["x", null, ""]);
+e.wasm_opt_strs_echo(optStrsEchoOut, optStrsEchoInput.ptr, BigInt(optStrsEchoInput.len));
+const optStrsEcho = readOptStrList(optStrsEchoOut);
+check(
+  showOptStr(optStrsEcho) === "x,N,",
+  `opt strs echo ${showOptStr(optStrsEcho)}`,
+);
+console.log(`wasm_opt_strs_echo=${showOptStr(optStrsEcho)}`);
+freeOptStrRows(optStrsEcho);
+e.octo_free(optStrsEchoOut);
+
+const optStrsMakeOut = e.octo_alloc(16n);
+e.wasm_opt_strs_make(optStrsMakeOut);
+const optStrsMade = readOptStrList(optStrsMakeOut);
+check(
+  showOptStr(optStrsMade) === "ab,N,",
+  `opt strs make ${showOptStr(optStrsMade)}`,
+);
+console.log(`wasm_opt_strs_make=${showOptStr(optStrsMade)}`);
+freeOptStrRows(optStrsMade);
+e.octo_free(optStrsMakeOut);
+
+const nestedOptsLenInput = allocNestedOptStrs([["a", "bb"], []]);
+const nestedOptsLen = e.wasm_nested_opt_strs_len(
+  nestedOptsLenInput.ptr,
+  BigInt(nestedOptsLenInput.len),
+);
+check(nestedOptsLen === 3n, `nested opt strs len ${nestedOptsLen}`);
+console.log(`wasm_nested_opt_strs_len=${nestedOptsLen}`);
+
+const nestedOptsEchoOut = e.octo_alloc(16n);
+const nestedOptsEchoInput = allocNestedOptStrs([["x", null], [""]]);
+e.wasm_nested_opt_strs_echo(
+  nestedOptsEchoOut,
+  nestedOptsEchoInput.ptr,
+  BigInt(nestedOptsEchoInput.len),
+);
+const nestedOptsEcho = readNestedOptStrs(nestedOptsEchoOut);
+const nestedOptsText = nestedOptsEcho
+  .map((row) => `[${showOptStr(row)}]`)
+  .join(";");
+check(nestedOptsText === "[x,N];[]", `nested opt strs echo ${nestedOptsText}`);
+console.log(`wasm_nested_opt_strs_echo=${nestedOptsText}`);
+for (const row of nestedOptsEcho) freeOptStrRows(row);
+e.octo_free(nestedOptsEchoOut);
+
+const optDeepInput = allocNestedOptStrs([["a", "bc"], []]);
+const optDeepLen = e.wasm_opt_deep_len(0n, optDeepInput.ptr, BigInt(optDeepInput.len));
+check(optDeepLen === 3n, `opt deep len ${optDeepLen}`);
+console.log(`wasm_opt_deep_len=${optDeepLen}`);
+const optDeepNone = e.wasm_opt_deep_len(1n, 0, 0n);
+check(optDeepNone === -1n, `opt deep none ${optDeepNone}`);
+console.log(`wasm_opt_deep_none=${optDeepNone === -1n}`);
+
+const optRowsLenInput = allocOptIntRows([[1, 2], null, [3]]);
+const optRowsLen = e.wasm_opt_rows_len(optRowsLenInput.ptr, BigInt(optRowsLenInput.len));
+check(optRowsLen === 3n, `opt rows len ${optRowsLen}`);
+console.log(`wasm_opt_rows_len=${optRowsLen}`);
+
+const optRowsEchoOut = e.octo_alloc(16n);
+const optRowsEchoInput = allocOptIntRows([[4], null, [5, 6]]);
+e.wasm_opt_rows_echo(
+  optRowsEchoOut,
+  optRowsEchoInput.ptr,
+  BigInt(optRowsEchoInput.len),
+);
+const optRowsEcho = readOptIntRows(optRowsEchoOut);
+check(showOptInts(optRowsEcho) === "[4];N;[5,6]", `opt rows echo ${showOptInts(optRowsEcho)}`);
+console.log(`wasm_opt_rows_echo=${showOptInts(optRowsEcho)}`);
+e.octo_free(optRowsEchoOut);
+
+const optRowsMakeOut = e.octo_alloc(16n);
+e.wasm_opt_rows_make(optRowsMakeOut);
+const optRowsMade = readOptIntRows(optRowsMakeOut);
+check(showOptInts(optRowsMade) === "[7,8];N", `opt rows make ${showOptInts(optRowsMade)}`);
+console.log(`wasm_opt_rows_make=${showOptInts(optRowsMade)}`);
+e.octo_free(optRowsMakeOut);
+
+// Direct C ABI nested scalar options (D327): 24-byte {outer tag, inner tag, payload}.
+const opt2EchoOut = e.octo_alloc(24n);
+e.wasm_opt2_echo(opt2EchoOut, 0n, 0n, 55n);
+const opt2Echo = [0, 8, 16].map((offset) =>
+  Number(dv().getBigInt64(Number(opt2EchoOut) + offset, true)),
+);
+check(opt2Echo.join(",") === "0,0,55", `opt2 echo ${opt2Echo}`);
+console.log(`wasm_opt2_echo=${opt2Echo.join(",")}`);
+e.octo_free(opt2EchoOut);
+
+const opt2NoneOut = e.octo_alloc(24n);
+e.wasm_opt2_echo(opt2NoneOut, 3n, 9n, 11n);
+const opt2None = [0, 8, 16].map((offset) =>
+  Number(dv().getBigInt64(Number(opt2NoneOut) + offset, true)),
+);
+check(opt2None.join(",") === "1,0,0", `opt2 none ${opt2None}`);
+console.log(`wasm_opt2_echo_norm=${opt2None.join(",")}`);
+e.octo_free(opt2NoneOut);
+
+const opt2FlagOut = e.octo_alloc(24n);
+e.wasm_opt2_flag(opt2FlagOut, 0n, 0n, 5n);
+const opt2Flag = [0, 8, 16].map((offset) =>
+  Number(dv().getBigInt64(Number(opt2FlagOut) + offset, true)),
+);
+check(opt2Flag.join(",") === "0,0,1", `opt2 flag ${opt2Flag}`);
+console.log(`wasm_opt2_flag=${opt2Flag.join(",")}`);
+e.octo_free(opt2FlagOut);
+
+const opt2FlagNoneOut = e.octo_alloc(24n);
+e.wasm_opt2_flag(opt2FlagNoneOut, 0n, 1n, 1n);
+const opt2FlagNone = [0, 8, 16].map((offset) =>
+  Number(dv().getBigInt64(Number(opt2FlagNoneOut) + offset, true)),
+);
+check(opt2FlagNone.join(",") === "0,1,0", `opt2 flag none ${opt2FlagNone}`);
+console.log(`wasm_opt2_flag_norm=${opt2FlagNone.join(",")}`);
+e.octo_free(opt2FlagNoneOut);
+
+const opt2Made = [0n, 1n, 2n].map((kind) => {
+  const out = e.octo_alloc(24n);
+  e.wasm_opt2_make(out, kind, 77n);
+  const values = [0, 8, 16].map((offset) =>
+    Number(dv().getBigInt64(Number(out) + offset, true)),
+  );
+  e.octo_free(out);
+  return `[${values.join(",")}]`;
+});
+check(
+  opt2Made.join(";") === "[1,0,0];[0,1,0];[0,0,77]",
+  `opt2 make ${opt2Made.join(";")}`,
+);
+console.log(`wasm_opt2_make=${opt2Made.join(";")}`);
+
+// C ABI lists of nested scalar options (D328): 24-byte rows.
+const opt2RowsEchoOut = e.octo_alloc(16n);
+const opt2RowsEchoInput = allocOpt2Rows([
+  [0, 0, 4],
+  [0, 3, 7],
+  [2, 9, 11],
+  [0, 0, 0],
+]);
+e.wasm_opt2_rows_echo(
+  opt2RowsEchoOut,
+  opt2RowsEchoInput.ptr,
+  BigInt(opt2RowsEchoInput.len),
+);
+const opt2RowsEcho = readOpt2Rows(opt2RowsEchoOut);
+check(
+  showOpt2Rows(opt2RowsEcho) === "[0,0,4];[0,1,0];[1,0,0];[0,0,0]",
+  `opt2 rows echo ${showOpt2Rows(opt2RowsEcho)}`,
+);
+console.log(`wasm_opt2_rows_echo=${showOpt2Rows(opt2RowsEcho)}`);
+e.octo_free(opt2RowsEchoOut);
+
+const opt2FlagsEchoOut = e.octo_alloc(16n);
+const opt2FlagsEchoInput = allocOpt2Rows([
+  [0, 0, 5],
+  [0, 2, 7],
+  [4, 9, 1],
+]);
+e.wasm_opt2_flags_echo(
+  opt2FlagsEchoOut,
+  opt2FlagsEchoInput.ptr,
+  BigInt(opt2FlagsEchoInput.len),
+);
+const opt2FlagsEcho = readOpt2Rows(opt2FlagsEchoOut);
+check(
+  showOpt2Rows(opt2FlagsEcho) === "[0,0,1];[0,1,0];[1,0,0]",
+  `opt2 flags echo ${showOpt2Rows(opt2FlagsEcho)}`,
+);
+console.log(`wasm_opt2_flags_echo=${showOpt2Rows(opt2FlagsEcho)}`);
+e.octo_free(opt2FlagsEchoOut);
+
+const opt2RowsMakeOut = e.octo_alloc(16n);
+e.wasm_opt2_rows_make(opt2RowsMakeOut);
+const opt2RowsMade = readOpt2Rows(opt2RowsMakeOut);
+check(
+  showOpt2Rows(opt2RowsMade) === "[0,0,7];[0,1,0];[1,0,0]",
+  `opt2 rows make ${showOpt2Rows(opt2RowsMade)}`,
+);
+console.log(`wasm_opt2_rows_make=${showOpt2Rows(opt2RowsMade)}`);
+e.octo_free(opt2RowsMakeOut);
+
+// Direct C ABI triple-nested scalar options (D363): 32-byte {tag, tag, tag, payload}.
+const opt3EchoOut = e.octo_alloc(32n);
+e.wasm_opt3_echo(opt3EchoOut, 0n, 0n, 0n, 55n);
+const opt3Echo = [0, 8, 16, 24].map((offset) =>
+  Number(dv().getBigInt64(Number(opt3EchoOut) + offset, true)),
+);
+check(opt3Echo.join(",") === "0,0,0,55", `opt3 echo ${opt3Echo}`);
+console.log(`wasm_opt3_echo=${opt3Echo.join(",")}`);
+e.octo_free(opt3EchoOut);
+
+const opt3NoneOut = e.octo_alloc(32n);
+e.wasm_opt3_echo(opt3NoneOut, 3n, 9n, 11n, 13n);
+const opt3None = [0, 8, 16, 24].map((offset) =>
+  Number(dv().getBigInt64(Number(opt3NoneOut) + offset, true)),
+);
+check(opt3None.join(",") === "1,0,0,0", `opt3 none ${opt3None}`);
+console.log(`wasm_opt3_echo_norm=${opt3None.join(",")}`);
+e.octo_free(opt3NoneOut);
+
+const opt3FlagOut = e.octo_alloc(32n);
+e.wasm_opt3_flag(opt3FlagOut, 0n, 0n, 0n, 5n);
+const opt3Flag = [0, 8, 16, 24].map((offset) =>
+  Number(dv().getBigInt64(Number(opt3FlagOut) + offset, true)),
+);
+check(opt3Flag.join(",") === "0,0,0,1", `opt3 flag ${opt3Flag}`);
+console.log(`wasm_opt3_flag=${opt3Flag.join(",")}`);
+e.octo_free(opt3FlagOut);
+
+const opt3FlagInnerNoneOut = e.octo_alloc(32n);
+e.wasm_opt3_flag(opt3FlagInnerNoneOut, 0n, 0n, 1n, 1n);
+const opt3FlagInnerNone = [0, 8, 16, 24].map((offset) =>
+  Number(dv().getBigInt64(Number(opt3FlagInnerNoneOut) + offset, true)),
+);
+check(
+  opt3FlagInnerNone.join(",") === "0,0,1,0",
+  `opt3 flag inner none ${opt3FlagInnerNone}`,
+);
+console.log(`wasm_opt3_flag_norm=${opt3FlagInnerNone.join(",")}`);
+e.octo_free(opt3FlagInnerNoneOut);
+
+const opt3Made = [0n, 1n, 2n, 3n].map((kind) => {
+  const out = e.octo_alloc(32n);
+  e.wasm_opt3_make(out, kind, 77n);
+  const values = [0, 8, 16, 24].map((offset) =>
+    Number(dv().getBigInt64(Number(out) + offset, true)),
+  );
+  e.octo_free(out);
+  return `[${values.join(",")}]`;
+});
+check(
+  opt3Made.join(";") === "[1,0,0,0];[0,1,0,0];[0,0,1,0];[0,0,0,77]",
+  `opt3 make ${opt3Made.join(";")}`,
+);
+console.log(`wasm_opt3_make=${opt3Made.join(";")}`);
+
+// C ABI lists of triple-nested scalar options (D363): 32-byte rows.
+const opt3RowsEchoOut = e.octo_alloc(16n);
+const opt3RowsEchoInput = allocOpt3Rows([
+  [0, 0, 0, 4],
+  [0, 0, 3, 7],
+  [0, 2, 9, 11],
+  [0, 0, 1, 5],
+  [2, 9, 11, 13],
+  [0, 0, 0, 0],
+]);
+e.wasm_opt3_rows_echo(
+  opt3RowsEchoOut,
+  opt3RowsEchoInput.ptr,
+  BigInt(opt3RowsEchoInput.len),
+);
+const opt3RowsEcho = readOpt3Rows(opt3RowsEchoOut);
+check(
+  showOpt3Rows(opt3RowsEcho) ===
+    "[0,0,0,4];[0,0,1,0];[0,1,0,0];[0,0,1,0];[1,0,0,0];[0,0,0,0]",
+  `opt3 rows echo ${showOpt3Rows(opt3RowsEcho)}`,
+);
+console.log(`wasm_opt3_rows_echo=${showOpt3Rows(opt3RowsEcho)}`);
+e.octo_free(opt3RowsEchoOut);
+
+const opt3FlagsEchoOut = e.octo_alloc(16n);
+const opt3FlagsEchoInput = allocOpt3Rows([
+  [0, 0, 0, 5],
+  [0, 0, 2, 7],
+  [0, 1, 5, 1],
+  [4, 9, 1, 1],
+]);
+e.wasm_opt3_flags_echo(
+  opt3FlagsEchoOut,
+  opt3FlagsEchoInput.ptr,
+  BigInt(opt3FlagsEchoInput.len),
+);
+const opt3FlagsEcho = readOpt3Rows(opt3FlagsEchoOut);
+check(
+  showOpt3Rows(opt3FlagsEcho) ===
+    "[0,0,0,1];[0,0,1,0];[0,1,0,0];[1,0,0,0]",
+  `opt3 flags echo ${showOpt3Rows(opt3FlagsEcho)}`,
+);
+console.log(`wasm_opt3_flags_echo=${showOpt3Rows(opt3FlagsEcho)}`);
+e.octo_free(opt3FlagsEchoOut);
+
+const opt3RowsMakeOut = e.octo_alloc(16n);
+e.wasm_opt3_rows_make(opt3RowsMakeOut);
+const opt3RowsMade = readOpt3Rows(opt3RowsMakeOut);
+check(
+  showOpt3Rows(opt3RowsMade) === "[0,0,0,7];[0,0,1,0];[0,1,0,0];[1,0,0,0]",
+  `opt3 rows make ${showOpt3Rows(opt3RowsMade)}`,
+);
+console.log(`wasm_opt3_rows_make=${showOpt3Rows(opt3RowsMade)}`);
+e.octo_free(opt3RowsMakeOut);
+
+// Direct C ABI depth-four nested scalar options (D364): 40-byte rows.
+const opt4EchoOut = e.octo_alloc(40n);
+e.wasm_opt4_echo(opt4EchoOut, 0n, 0n, 0n, 0n, 55n);
+const opt4Echo = [0, 8, 16, 24, 32].map((offset) =>
+  Number(dv().getBigInt64(Number(opt4EchoOut) + offset, true)),
+);
+check(opt4Echo.join(",") === "0,0,0,0,55", `opt4 echo ${opt4Echo}`);
+console.log(`wasm_opt4_echo=${opt4Echo.join(",")}`);
+e.octo_free(opt4EchoOut);
+
+const opt4NoneOut = e.octo_alloc(40n);
+e.wasm_opt4_echo(opt4NoneOut, 3n, 9n, 11n, 13n, 15n);
+const opt4None = [0, 8, 16, 24, 32].map((offset) =>
+  Number(dv().getBigInt64(Number(opt4NoneOut) + offset, true)),
+);
+check(opt4None.join(",") === "1,0,0,0,0", `opt4 none ${opt4None}`);
+console.log(`wasm_opt4_echo_norm=${opt4None.join(",")}`);
+e.octo_free(opt4NoneOut);
+
+const opt4FlagOut = e.octo_alloc(40n);
+e.wasm_opt4_flag(opt4FlagOut, 0n, 0n, 0n, 0n, 5n);
+const opt4Flag = [0, 8, 16, 24, 32].map((offset) =>
+  Number(dv().getBigInt64(Number(opt4FlagOut) + offset, true)),
+);
+check(opt4Flag.join(",") === "0,0,0,0,1", `opt4 flag ${opt4Flag}`);
+console.log(`wasm_opt4_flag=${opt4Flag.join(",")}`);
+e.octo_free(opt4FlagOut);
+
+const opt4FlagInnerNoneOut = e.octo_alloc(40n);
+e.wasm_opt4_flag(opt4FlagInnerNoneOut, 0n, 0n, 0n, 1n, 1n);
+const opt4FlagInnerNone = [0, 8, 16, 24, 32].map((offset) =>
+  Number(dv().getBigInt64(Number(opt4FlagInnerNoneOut) + offset, true)),
+);
+check(
+  opt4FlagInnerNone.join(",") === "0,0,0,1,0",
+  `opt4 flag inner none ${opt4FlagInnerNone}`,
+);
+console.log(`wasm_opt4_flag_norm=${opt4FlagInnerNone.join(",")}`);
+e.octo_free(opt4FlagInnerNoneOut);
+
+const opt4Made = [0n, 1n, 2n, 3n, 4n].map((kind) => {
+  const out = e.octo_alloc(40n);
+  e.wasm_opt4_make(out, kind, 77n);
+  const values = [0, 8, 16, 24, 32].map((offset) =>
+    Number(dv().getBigInt64(Number(out) + offset, true)),
+  );
+  e.octo_free(out);
+  return `[${values.join(",")}]`;
+});
+check(
+  opt4Made.join(";") ===
+    "[1,0,0,0,0];[0,1,0,0,0];[0,0,1,0,0];[0,0,0,1,0];[0,0,0,0,77]",
+  `opt4 make ${opt4Made.join(";")}`,
+);
+console.log(`wasm_opt4_make=${opt4Made.join(";")}`);
+
+// C ABI lists of depth-four nested scalar options (D364): 40-byte rows.
+const opt4RowsEchoOut = e.octo_alloc(16n);
+const opt4RowsEchoInput = allocOpt4Rows([
+  [0, 0, 0, 0, 4],
+  [0, 0, 0, 3, 7],
+  [0, 0, 2, 9, 11],
+  [0, 0, 0, 1, 5],
+  [2, 9, 11, 13, 15],
+  [0, 0, 0, 0, 0],
+]);
+e.wasm_opt4_rows_echo(
+  opt4RowsEchoOut,
+  opt4RowsEchoInput.ptr,
+  BigInt(opt4RowsEchoInput.len),
+);
+const opt4RowsEcho = readOpt4Rows(opt4RowsEchoOut);
+check(
+  showOpt4Rows(opt4RowsEcho) ===
+    "[0,0,0,0,4];[0,0,0,1,0];[0,0,1,0,0];[0,0,0,1,0];[1,0,0,0,0];[0,0,0,0,0]",
+  `opt4 rows echo ${showOpt4Rows(opt4RowsEcho)}`,
+);
+console.log(`wasm_opt4_rows_echo=${showOpt4Rows(opt4RowsEcho)}`);
+e.octo_free(opt4RowsEchoOut);
+
+const opt4FlagsEchoOut = e.octo_alloc(16n);
+const opt4FlagsEchoInput = allocOpt4Rows([
+  [0, 0, 0, 0, 5],
+  [0, 0, 0, 2, 7],
+  [0, 0, 1, 5, 1],
+  [0, 3, 9, 11, 13],
+  [4, 9, 1, 1, 1],
+]);
+e.wasm_opt4_flags_echo(
+  opt4FlagsEchoOut,
+  opt4FlagsEchoInput.ptr,
+  BigInt(opt4FlagsEchoInput.len),
+);
+const opt4FlagsEcho = readOpt4Rows(opt4FlagsEchoOut);
+check(
+  showOpt4Rows(opt4FlagsEcho) ===
+    "[0,0,0,0,1];[0,0,0,1,0];[0,0,1,0,0];[0,1,0,0,0];[1,0,0,0,0]",
+  `opt4 flags echo ${showOpt4Rows(opt4FlagsEcho)}`,
+);
+console.log(`wasm_opt4_flags_echo=${showOpt4Rows(opt4FlagsEcho)}`);
+e.octo_free(opt4FlagsEchoOut);
+
+const opt4RowsMakeOut = e.octo_alloc(16n);
+e.wasm_opt4_rows_make(opt4RowsMakeOut);
+const opt4RowsMade = readOpt4Rows(opt4RowsMakeOut);
+check(
+  showOpt4Rows(opt4RowsMade) ===
+    "[0,0,0,0,7];[0,0,0,1,0];[0,1,0,0,0];[1,0,0,0,0]",
+  `opt4 rows make ${showOpt4Rows(opt4RowsMade)}`,
+);
+console.log(`wasm_opt4_rows_make=${showOpt4Rows(opt4RowsMade)}`);
+e.octo_free(opt4RowsMakeOut);
+
+// Direct C ABI depth-five nested scalar options (D365): 48-byte rows.
+const opt5EchoOut = e.octo_alloc(48n);
+e.wasm_opt5_echo(opt5EchoOut, 0n, 0n, 0n, 0n, 0n, 55n);
+const opt5Echo = [0, 8, 16, 24, 32, 40].map((offset) =>
+  Number(dv().getBigInt64(Number(opt5EchoOut) + offset, true)),
+);
+check(
+  opt5Echo.join(",") === "0,0,0,0,0,55",
+  `opt5 echo ${opt5Echo}`,
+);
+console.log(`wasm_opt5_echo=${opt5Echo.join(",")}`);
+e.octo_free(opt5EchoOut);
+
+const opt5NoneOut = e.octo_alloc(48n);
+e.wasm_opt5_echo(opt5NoneOut, 3n, 9n, 11n, 13n, 15n, 17n);
+const opt5None = [0, 8, 16, 24, 32, 40].map((offset) =>
+  Number(dv().getBigInt64(Number(opt5NoneOut) + offset, true)),
+);
+check(opt5None.join(",") === "1,0,0,0,0,0", `opt5 none ${opt5None}`);
+console.log(`wasm_opt5_echo_norm=${opt5None.join(",")}`);
+e.octo_free(opt5NoneOut);
+
+const opt5FlagOut = e.octo_alloc(48n);
+e.wasm_opt5_flag(opt5FlagOut, 0n, 0n, 0n, 0n, 0n, 5n);
+const opt5Flag = [0, 8, 16, 24, 32, 40].map((offset) =>
+  Number(dv().getBigInt64(Number(opt5FlagOut) + offset, true)),
+);
+check(opt5Flag.join(",") === "0,0,0,0,0,1", `opt5 flag ${opt5Flag}`);
+console.log(`wasm_opt5_flag=${opt5Flag.join(",")}`);
+e.octo_free(opt5FlagOut);
+
+const opt5FlagInnerNoneOut = e.octo_alloc(48n);
+e.wasm_opt5_flag(opt5FlagInnerNoneOut, 0n, 0n, 0n, 0n, 1n, 1n);
+const opt5FlagInnerNone = [0, 8, 16, 24, 32, 40].map((offset) =>
+  Number(dv().getBigInt64(Number(opt5FlagInnerNoneOut) + offset, true)),
+);
+check(
+  opt5FlagInnerNone.join(",") === "0,0,0,0,1,0",
+  `opt5 flag inner none ${opt5FlagInnerNone}`,
+);
+console.log(`wasm_opt5_flag_norm=${opt5FlagInnerNone.join(",")}`);
+e.octo_free(opt5FlagInnerNoneOut);
+
+// C ABI lists of depth-five nested scalar options (D365): 48-byte rows.
+const opt5RowsEchoOut = e.octo_alloc(16n);
+const opt5RowsEchoInput = allocOpt5Rows([
+  [0, 0, 0, 0, 0, 4],
+  [0, 0, 0, 0, 3, 7],
+  [0, 0, 0, 2, 9, 11],
+  [0, 0, 0, 0, 1, 5],
+  [2, 9, 11, 13, 15, 17],
+  [0, 0, 0, 0, 0, 0],
+]);
+e.wasm_opt5_rows_echo(
+  opt5RowsEchoOut,
+  opt5RowsEchoInput.ptr,
+  BigInt(opt5RowsEchoInput.len),
+);
+const opt5RowsEcho = readOpt5Rows(opt5RowsEchoOut);
+check(
+  showOpt5Rows(opt5RowsEcho) ===
+    "[0,0,0,0,0,4];[0,0,0,0,1,0];[0,0,0,1,0,0];[0,0,0,0,1,0];[1,0,0,0,0,0];[0,0,0,0,0,0]",
+  `opt5 rows echo ${showOpt5Rows(opt5RowsEcho)}`,
+);
+console.log(`wasm_opt5_rows_echo=${showOpt5Rows(opt5RowsEcho)}`);
+e.octo_free(opt5RowsEchoOut);
+
+const opt5RowsMakeOut = e.octo_alloc(16n);
+e.wasm_opt5_rows_make(opt5RowsMakeOut);
+const opt5RowsMade = readOpt5Rows(opt5RowsMakeOut);
+check(
+  showOpt5Rows(opt5RowsMade) ===
+    "[0,0,0,0,0,7];[0,0,0,0,1,0];[1,0,0,0,0,0]",
+  `opt5 rows make ${showOpt5Rows(opt5RowsMade)}`,
+);
+console.log(`wasm_opt5_rows_make=${showOpt5Rows(opt5RowsMade)}`);
+e.octo_free(opt5RowsMakeOut);
+
+
+// C ABI scalar-payload user-enum values and list rows (D343/D344).
+const shapeNextOut = e.octo_alloc(16n);
+e.wasm_shape_next(shapeNextOut, 0n, 0n);
+const shapeNextDot = readCEnumValue(shapeNextOut);
+check(
+  shapeNextDot.tag === 1 && shapeNextDot.payload === 1,
+  `shape next dot ${shapeNextDot.tag}/${shapeNextDot.payload}`,
+);
+console.log(`wasm_shape_next_dot=[${shapeNextDot.tag},${shapeNextDot.payload}]`);
+e.wasm_shape_next(shapeNextOut, 1n, 9n);
+const shapeNextCircle = readCEnumValue(shapeNextOut);
+check(
+  shapeNextCircle.tag === 2 && shapeNextCircle.payload === 1,
+  `shape next circle ${shapeNextCircle.tag}/${shapeNextCircle.payload}`,
+);
+console.log(`wasm_shape_next_circle=[${shapeNextCircle.tag},${shapeNextCircle.payload}]`);
+e.wasm_shape_next(shapeNextOut, 2n, 0n);
+const shapeNextFalse = readCEnumValue(shapeNextOut);
+check(
+  shapeNextFalse.tag === 0 && shapeNextFalse.payload === 0,
+  `shape next false ${shapeNextFalse.tag}/${shapeNextFalse.payload}`,
+);
+console.log(`wasm_shape_next_false=[${shapeNextFalse.tag},${shapeNextFalse.payload}]`);
+e.wasm_shape_next(shapeNextOut, 2n, 7n);
+const shapeNextTrue = readCEnumValue(shapeNextOut);
+check(
+  shapeNextTrue.tag === 1 && shapeNextTrue.payload === 10,
+  `shape next true ${shapeNextTrue.tag}/${shapeNextTrue.payload}`,
+);
+console.log(`wasm_shape_next_true=[${shapeNextTrue.tag},${shapeNextTrue.payload}]`);
+e.octo_free(shapeNextOut);
+
+const shapeDescribe = [
+  [0, 0],
+  [1, 5],
+  [2, 1],
+  [2, 0],
+].map(([tag, payload]) => e.wasm_shape_describe(BigInt(tag), BigInt(payload)));
+check(
+  shapeDescribe.join(",") === "7,5,100,10",
+  `shape describe ${shapeDescribe}`,
+);
+console.log(`wasm_shape_describe=${shapeDescribe.join(",")}`);
+
+const unitOutBuf = e.octo_alloc(16n);
+e.wasm_unit_echo(unitOutBuf, 5n, 9n);
+const unitEcho = readCEnumValue(unitOutBuf);
+check(
+  unitEcho.tag === 1 && unitEcho.payload === 0,
+  `unit echo ${unitEcho.tag}/${unitEcho.payload}`,
+);
+console.log(`wasm_unit_echo=[${unitEcho.tag},${unitEcho.payload}]`);
+e.octo_free(unitOutBuf);
+
+const shapeRowsSumInput = allocEnumRows([
+  [0, 99],
+  [1, 4],
+  [2, 1],
+  [2, 0],
+  [9, 3],
+]);
+const shapeRowsSum = e.wasm_shape_rows_sum(
+  shapeRowsSumInput.ptr,
+  BigInt(shapeRowsSumInput.len),
+);
+check(shapeRowsSum === 2114n, `shape rows sum ${shapeRowsSum}`);
+console.log(`wasm_shape_rows_sum=${shapeRowsSum}`);
+
+const shapeRowsEchoOut = e.octo_alloc(16n);
+const shapeRowsEchoInput = allocEnumRows([
+  [0, 0],
+  [1, 3],
+  [2, 5],
+  [7, 0],
+]);
+e.wasm_shape_rows_echo(
+  shapeRowsEchoOut,
+  shapeRowsEchoInput.ptr,
+  BigInt(shapeRowsEchoInput.len),
+);
+const shapeRowsEcho = readEnumRows(shapeRowsEchoOut);
+check(
+  showEnumRows(shapeRowsEcho) === "[0,0];[1,3];[2,1];[2,0]",
+  `shape rows echo ${showEnumRows(shapeRowsEcho)}`,
+);
+console.log(`wasm_shape_rows_echo=${showEnumRows(shapeRowsEcho)}`);
+e.octo_free(shapeRowsEchoOut);
+
+const shapeRowsMakeOut = e.octo_alloc(16n);
+e.wasm_shape_rows_make(shapeRowsMakeOut);
+const shapeRowsMade = readEnumRows(shapeRowsMakeOut);
+check(
+  showEnumRows(shapeRowsMade) === "[0,0];[1,5];[2,1]",
+  `shape rows make ${showEnumRows(shapeRowsMade)}`,
+);
+console.log(`wasm_shape_rows_make=${showEnumRows(shapeRowsMade)}`);
+e.octo_free(shapeRowsMakeOut);
+
+const unitRowsMakeOut = e.octo_alloc(16n);
+e.wasm_unit_rows_make(unitRowsMakeOut);
+const unitRowsMade = readEnumRows(unitRowsMakeOut);
+check(
+  showEnumRows(unitRowsMade) === "[1,0];[0,0];[1,0]",
+  `unit rows make ${showEnumRows(unitRowsMade)}`,
+);
+console.log(`wasm_unit_rows_make=${showEnumRows(unitRowsMade)}`);
+e.octo_free(unitRowsMakeOut);
+
+
+// C ABI standalone affine-payload user-enum values and list rows (D346/D347).
+const payloadNextOut = e.octo_alloc(24n);
+e.wasm_payload_next(payloadNextOut, 0n, 0n, 0n);
+const payloadNextEmpty = readCEnumAffine(payloadNextOut);
+check(
+  payloadNextEmpty.tag === 1 && payloadNextEmpty.payload === 3 && payloadNextEmpty.len === 0,
+  `payload next empty ${showAffineRow(payloadNextEmpty)}`,
+);
+check(
+  e.wasm_payload_describe(0n, 0n, 0n) === 10n &&
+    e.wasm_payload_describe(1n, 7n, 0n) === 27n &&
+    e.wasm_payload_describe(2n, 1n, 0n) === 31n &&
+    e.wasm_payload_describe(2n, 0n, 0n) === 30n,
+  "payload describe scalar variants",
+);
+e.octo_free(payloadNextOut);
+
+const payloadNextTextOut = e.octo_alloc(24n);
+const payloadTextInput = allocString("hi");
+e.wasm_payload_next(
+  payloadNextTextOut,
+  3n,
+  BigInt(payloadTextInput.ptr),
+  BigInt(payloadTextInput.len),
+);
+const payloadNextText = readCEnumAffine(payloadNextTextOut);
+check(
+  payloadNextText.tag === 3 && affineRowText(payloadNextText) === "[hi]",
+  `payload next text ${showAffineRow(payloadNextText)}`,
+);
+freeAffineRow(payloadNextText);
+e.octo_free(payloadNextTextOut);
+
+const payloadNextLabelOut = e.octo_alloc(24n);
+const payloadLabelInput = allocString("abc");
+e.wasm_payload_next(
+  payloadNextLabelOut,
+  4n,
+  BigInt(payloadLabelInput.ptr),
+  BigInt(payloadLabelInput.len),
+);
+const payloadNextLabel = readCEnumAffine(payloadNextLabelOut);
+check(
+  payloadNextLabel.tag === 1 && payloadNextLabel.payload === 3 && payloadNextLabel.len === 0,
+  `payload next label ${showAffineRow(payloadNextLabel)}`,
+);
+const payloadDescribeText = allocString("hi");
+const payloadDescribeLabel = allocString("abcd");
+check(
+  e.wasm_payload_describe(
+    3n,
+    BigInt(payloadDescribeText.ptr),
+    BigInt(payloadDescribeText.len),
+  ) === 42n &&
+    e.wasm_payload_describe(
+      4n,
+      BigInt(payloadDescribeLabel.ptr),
+      BigInt(payloadDescribeLabel.len),
+    ) === 54n,
+  "payload describe string variants",
+);
+e.octo_free(payloadNextLabelOut);
+
+const payloadBadOut = e.octo_alloc(24n);
+const payloadBadInput = allocString("zz");
+e.wasm_payload_next(
+  payloadBadOut,
+  99n,
+  BigInt(payloadBadInput.ptr),
+  BigInt(payloadBadInput.len),
+);
+const payloadBadNext = readCEnumAffine(payloadBadOut);
+const payloadBadDescribeInput = allocString("z");
+check(
+  payloadBadNext.tag === 1 &&
+    payloadBadNext.payload === 2 &&
+    e.wasm_payload_describe(
+      99n,
+      BigInt(payloadBadDescribeInput.ptr),
+      BigInt(payloadBadDescribeInput.len),
+    ) === 51n,
+  `payload out-of-range tag ${showAffineRow(payloadBadNext)}`,
+);
+e.octo_free(payloadBadOut);
+
+const payloadMakeOut = e.octo_alloc(24n);
+e.wasm_payload_make(payloadMakeOut);
+const payloadMade = readCEnumAffine(payloadMakeOut);
+check(
+  payloadMade.tag === 3 && affineRowText(payloadMade) === "ab",
+  `payload make ${showAffineRow(payloadMade)}`,
+);
+freeAffineRow(payloadMade);
+e.octo_free(payloadMakeOut);
+
+const payloadLitOut = e.octo_alloc(24n);
+e.wasm_payload_lit(payloadLitOut);
+const payloadLit = readCEnumAffine(payloadLitOut);
+check(
+  payloadLit.tag === 4 && affineRowText(payloadLit) === "lit",
+  `payload lit ${showAffineRow(payloadLit)}`,
+);
+freeAffineRow(payloadLit);
+e.octo_free(payloadLitOut);
+
+const payloadRowsSumText = allocString("hi");
+const payloadRowsSumLabel = allocString("abc");
+const payloadRowsSumBad = allocString("zz");
+const payloadRowsSumInput = allocAffineEnumRows([
+  [0, 0, 0],
+  [1, 4, 0],
+  [2, 1, 0],
+  [2, 7, 0],
+  [3, BigInt(payloadRowsSumText.ptr), BigInt(payloadRowsSumText.len)],
+  [4, BigInt(payloadRowsSumLabel.ptr), BigInt(payloadRowsSumLabel.len)],
+  [99, BigInt(payloadRowsSumBad.ptr), BigInt(payloadRowsSumBad.len)],
+]);
+const payloadRowsSum = e.wasm_payload_rows_sum(
+  payloadRowsSumInput.ptr,
+  BigInt(payloadRowsSumInput.len),
+);
+check(payloadRowsSum === 243n, `payload rows sum ${payloadRowsSum}`);
+console.log(`wasm_payload_rows_sum=${payloadRowsSum}`);
+
+const payloadRowsEchoText = allocString("x");
+const payloadRowsEchoLabel = allocString("y");
+const payloadRowsEchoBad = allocString("q");
+const payloadRowsEchoOut = e.octo_alloc(16n);
+const payloadRowsEchoInput = allocAffineEnumRows([
+  [0, 0, 0],
+  [1, 3, 0],
+  [2, 7, 0],
+  [3, BigInt(payloadRowsEchoText.ptr), BigInt(payloadRowsEchoText.len)],
+  [4, BigInt(payloadRowsEchoLabel.ptr), BigInt(payloadRowsEchoLabel.len)],
+  [42, BigInt(payloadRowsEchoBad.ptr), BigInt(payloadRowsEchoBad.len)],
+]);
+e.wasm_payload_rows_echo(
+  payloadRowsEchoOut,
+  payloadRowsEchoInput.ptr,
+  BigInt(payloadRowsEchoInput.len),
+);
+const payloadRowsEchoList = readCList(payloadRowsEchoOut);
+const payloadRowsEcho = readAffineEnumRows(payloadRowsEchoList);
+const payloadRowsEchoTextRows = payloadRowsEcho.map(showAffineRow).join(";");
+check(
+  payloadRowsEchoTextRows ===
+    "[0,0,0];[1,3,0];[2,1,0];[3,x];[4,y];[4,q]",
+  `payload rows echo ${payloadRowsEchoTextRows}`,
+);
+console.log(`wasm_payload_rows_echo=${payloadRowsEchoTextRows}`);
+for (const row of payloadRowsEcho) freeAffineRow(row);
+if (payloadRowsEchoList.ptr) e.octo_free(payloadRowsEchoList.ptr);
+e.octo_free(payloadRowsEchoOut);
+
+const payloadRowsMakeOut = e.octo_alloc(16n);
+e.wasm_payload_rows_make(payloadRowsMakeOut);
+const payloadRowsMakeList = readCList(payloadRowsMakeOut);
+const payloadRowsMade = readAffineEnumRows(payloadRowsMakeList);
+const payloadRowsMakeText = payloadRowsMade.map(showAffineRow).join(";");
+check(
+  payloadRowsMakeText === "[0,0,0];[1,4,0];[2,1,0];[3,xy];[4,zz]",
+  `payload rows make ${payloadRowsMakeText}`,
+);
+console.log(`wasm_payload_rows_make=${payloadRowsMakeText}`);
+for (const row of payloadRowsMade) freeAffineRow(row);
+if (payloadRowsMakeList.ptr) e.octo_free(payloadRowsMakeList.ptr);
+e.octo_free(payloadRowsMakeOut);
+
+const tupleNextOut = e.octo_alloc(16n);
+e.wasm_tuple2_next(tupleNextOut, 4n, 1n);
+const tupleNextTrue = [
+  Number(dv().getBigInt64(Number(tupleNextOut), true)),
+  Number(dv().getBigInt64(Number(tupleNextOut) + 8, true)),
+];
+check(
+  tupleNextTrue[0] === 1 && tupleNextTrue[1] === 5,
+  `tuple2 next true ${tupleNextTrue}`,
+);
+console.log(`wasm_tuple2_next_true=${tupleNextTrue.join(",")}`);
+e.octo_free(tupleNextOut);
+
+const tupleNextFalseOut = e.octo_alloc(16n);
+e.wasm_tuple2_next(tupleNextFalseOut, 4n, 0n);
+const tupleNextFalse = [
+  Number(dv().getBigInt64(Number(tupleNextFalseOut), true)),
+  Number(dv().getBigInt64(Number(tupleNextFalseOut) + 8, true)),
+];
+check(
+  tupleNextFalse[0] === 0 && tupleNextFalse[1] === 5,
+  `tuple2 next false ${tupleNextFalse}`,
+);
+console.log(`wasm_tuple2_next_false=${tupleNextFalse.join(",")}`);
+e.octo_free(tupleNextFalseOut);
+
+const tupleMakeOut = e.octo_alloc(16n);
+e.wasm_tuple2_make(tupleMakeOut);
+const tupleMade = [
+  Number(dv().getBigInt64(Number(tupleMakeOut), true)),
+  Number(dv().getBigInt64(Number(tupleMakeOut) + 8, true)),
+];
+check(
+  tupleMade[0] === 1 && tupleMade[1] === 7,
+  `tuple2 make ${tupleMade}`,
+);
+console.log(`wasm_tuple2_make=${tupleMade.join(",")}`);
+e.octo_free(tupleMakeOut);
+
+const tupleNormRawOut = e.octo_alloc(16n);
+e.wasm_tuple2_norm(tupleNormRawOut, 2n, 0n);
+const tupleNormRaw = [
+  Number(dv().getBigInt64(Number(tupleNormRawOut), true)),
+  Number(dv().getBigInt64(Number(tupleNormRawOut) + 8, true)),
+];
+check(
+  tupleNormRaw[0] === 0 && tupleNormRaw[1] === 1,
+  `tuple2 norm raw ${tupleNormRaw}`,
+);
+console.log(`wasm_tuple2_norm_raw=${tupleNormRaw.join(",")}`);
+e.octo_free(tupleNormRawOut);
+
+const tupleNormZeroOut = e.octo_alloc(16n);
+e.wasm_tuple2_norm(tupleNormZeroOut, 0n, -5n);
+const tupleNormZero = [
+  Number(dv().getBigInt64(Number(tupleNormZeroOut), true)),
+  Number(dv().getBigInt64(Number(tupleNormZeroOut) + 8, true)),
+];
+check(
+  tupleNormZero[0] === 1 && tupleNormZero[1] === 0,
+  `tuple2 norm zero ${tupleNormZero}`,
+);
+console.log(`wasm_tuple2_norm_zero=${tupleNormZero.join(",")}`);
+e.octo_free(tupleNormZeroOut);
+
+const tupleRowsEchoOut = e.octo_alloc(16n);
+const tupleRowsEchoInput = e.octo_alloc(32n);
+dv().setBigInt64(Number(tupleRowsEchoInput), 4n, true);
+dv().setBigInt64(Number(tupleRowsEchoInput) + 8, 7n, true);
+dv().setBigInt64(Number(tupleRowsEchoInput) + 16, -5n, true);
+dv().setBigInt64(Number(tupleRowsEchoInput) + 24, 0n, true);
+e.wasm_tuple2_rows_echo(tupleRowsEchoOut, tupleRowsEchoInput, 2n);
+const tupleRowsEcho = readCList(tupleRowsEchoOut);
+const tupleRowsEchoText = [];
+for (let index = 0; index < tupleRowsEcho.len; index += 1) {
+  const base = tupleRowsEcho.ptr + index * 16;
+  tupleRowsEchoText.push([
+    Number(dv().getBigInt64(base, true)),
+    Number(dv().getBigInt64(base + 8, true)),
+  ]);
+}
+const tupleRowsEchoRendered = `${tupleRowsEcho.len}:${tupleRowsEchoText
+  .map((row) => `[${row[0]},${row[1]}]`)
+  .join(";")}`;
+check(
+  tupleRowsEchoRendered === "2:[4,1];[-5,0]",
+  `tuple2 rows echo ${tupleRowsEchoRendered}`,
+);
+console.log(`wasm_tuple2_rows_echo=${tupleRowsEchoRendered}`);
+if (tupleRowsEcho.ptr) e.octo_free(tupleRowsEcho.ptr);
+e.octo_free(tupleRowsEchoOut);
+
+const tupleRowsMakeOut = e.octo_alloc(16n);
+e.wasm_tuple2_rows_make(tupleRowsMakeOut);
+const tupleRowsMade = readCList(tupleRowsMakeOut);
+const tupleRowsMadeText = [];
+for (let index = 0; index < tupleRowsMade.len; index += 1) {
+  const base = tupleRowsMade.ptr + index * 16;
+  tupleRowsMadeText.push([
+    Number(dv().getBigInt64(base, true)),
+    Number(dv().getBigInt64(base + 8, true)),
+  ]);
+}
+const tupleRowsMadeRendered = `${tupleRowsMade.len}:${tupleRowsMadeText
+  .map((row) => `[${row[0]},${row[1]}]`)
+  .join(";")}`;
+check(
+  tupleRowsMadeRendered === "2:[1,7];[0,2]",
+  `tuple2 rows make ${tupleRowsMadeRendered}`,
+);
+console.log(`wasm_tuple2_rows_make=${tupleRowsMadeRendered}`);
+if (tupleRowsMade.ptr) e.octo_free(tupleRowsMade.ptr);
+e.octo_free(tupleRowsMakeOut);
+
+const optTupleNextOut = e.octo_alloc(24n);
+e.wasm_tuple2_opt_next(optTupleNextOut, 0n, 4n, 1n);
+const optTupleNextTrue = readCMono(optTupleNextOut);
+check(
+  optTupleNextTrue.tag === 0 && optTupleNextTrue.a === 5 && optTupleNextTrue.b === 0,
+  `tuple2 opt next true ${JSON.stringify(optTupleNextTrue)}`,
+);
+console.log(`wasm_tuple2_opt_next_true=${optTupleNextTrue.tag},${optTupleNextTrue.a},${optTupleNextTrue.b}`);
+e.octo_free(optTupleNextOut);
+
+const optTupleNextFalseOut = e.octo_alloc(24n);
+e.wasm_tuple2_opt_next(optTupleNextFalseOut, 0n, 4n, 0n);
+const optTupleNextFalse = readCMono(optTupleNextFalseOut);
+check(
+  optTupleNextFalse.tag === 0 && optTupleNextFalse.a === 5 && optTupleNextFalse.b === 1,
+  `tuple2 opt next false ${JSON.stringify(optTupleNextFalse)}`,
+);
+console.log(`wasm_tuple2_opt_next_false=${optTupleNextFalse.tag},${optTupleNextFalse.a},${optTupleNextFalse.b}`);
+e.octo_free(optTupleNextFalseOut);
+
+const optTupleNextNoneOut = e.octo_alloc(24n);
+e.wasm_tuple2_opt_next(optTupleNextNoneOut, 1n, 3n, 3n);
+const optTupleNextNone = readCMono(optTupleNextNoneOut);
+check(
+  optTupleNextNone.tag === 1 && optTupleNextNone.a === 0 && optTupleNextNone.b === 0,
+  `tuple2 opt next none ${JSON.stringify(optTupleNextNone)}`,
+);
+console.log(`wasm_tuple2_opt_next_none=${optTupleNextNone.tag},${optTupleNextNone.a},${optTupleNextNone.b}`);
+e.octo_free(optTupleNextNoneOut);
+
+const optTupleMakeOut = e.octo_alloc(24n);
+e.wasm_tuple2_opt_make(optTupleMakeOut);
+const optTupleMade = readCMono(optTupleMakeOut);
+check(
+  optTupleMade.tag === 0 && optTupleMade.a === 1 && optTupleMade.b === 7,
+  `tuple2 opt make ${JSON.stringify(optTupleMade)}`,
+);
+console.log(`wasm_tuple2_opt_make=${optTupleMade.tag},${optTupleMade.a},${optTupleMade.b}`);
+e.octo_free(optTupleMakeOut);
+
+const optTupleNoneOut = e.octo_alloc(24n);
+e.wasm_tuple2_opt_none(optTupleNoneOut);
+const optTupleNone = readCMono(optTupleNoneOut);
+check(
+  optTupleNone.tag === 1 && optTupleNone.a === 0 && optTupleNone.b === 0,
+  `tuple2 opt none ${JSON.stringify(optTupleNone)}`,
+);
+console.log(`wasm_tuple2_opt_none=${optTupleNone.tag},${optTupleNone.a},${optTupleNone.b}`);
+e.octo_free(optTupleNoneOut);
+
+const resTupleOkOut = e.octo_alloc(24n);
+e.wasm_tuple2_res_next(resTupleOkOut, 0n, 4n, 1n);
+const resTupleOk = readCMono(resTupleOkOut);
+check(
+  resTupleOk.tag === 1 && resTupleOk.a === 5 && resTupleOk.b === 1,
+  `tuple2 res next ok ${JSON.stringify(resTupleOk)}`,
+);
+console.log(`wasm_tuple2_res_next_ok=${resTupleOk.tag},${resTupleOk.a},${resTupleOk.b}`);
+e.octo_free(resTupleOkOut);
+
+const resTupleErrOut = e.octo_alloc(24n);
+e.wasm_tuple2_res_next(resTupleErrOut, 1n, 1n, 6n);
+const resTupleErr = readCMono(resTupleErrOut);
+check(
+  resTupleErr.tag === 0 && resTupleErr.a === 1 && resTupleErr.b === 7,
+  `tuple2 res next err ${JSON.stringify(resTupleErr)}`,
+);
+console.log(`wasm_tuple2_res_next_err=${resTupleErr.tag},${resTupleErr.a},${resTupleErr.b}`);
+e.octo_free(resTupleErrOut);
+
+const resTupleMakeOut = e.octo_alloc(24n);
+e.wasm_tuple2_res_make(resTupleMakeOut);
+const resTupleMade = readCMono(resTupleMakeOut);
+check(
+  resTupleMade.tag === 1 && resTupleMade.a === 5 && resTupleMade.b === 1,
+  `tuple2 res make ${JSON.stringify(resTupleMade)}`,
+);
+console.log(`wasm_tuple2_res_make=${resTupleMade.tag},${resTupleMade.a},${resTupleMade.b}`);
+e.octo_free(resTupleMakeOut);
+
+function allocT2MonoRows(rows) {
+  const ptr = e.octo_alloc(BigInt(rows.length * 24 || 8));
+  rows.forEach((row, index) => {
+    const base = Number(ptr) + index * 24;
+    dv().setBigInt64(base, BigInt(row[0]), true);
+    dv().setBigInt64(base + 8, BigInt(row[1]), true);
+    dv().setBigInt64(base + 16, BigInt(row[2]), true);
+  });
+  return { ptr, len: rows.length };
+}
+
+function renderT2MonoRows(list) {
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    const base = list.ptr + index * 24;
+    rows.push([
+      Number(dv().getBigInt64(base, true)),
+      Number(dv().getBigInt64(base + 8, true)),
+      Number(dv().getBigInt64(base + 16, true)),
+    ]);
+  }
+  return `${list.len}:${rows
+    .map((row) => `${row[0]}:[${row[1]},${row[2]}]`)
+    .join(";")}`;
+}
+
+const t2OptRowsEchoOut = e.octo_alloc(16n);
+const t2OptRowsEchoIn = allocT2MonoRows([
+  [0, 4, 9],
+  [7, 3, 4],
+  [0, -2, 0],
+]);
+e.wasm_tuple2_opt_rows_echo(t2OptRowsEchoOut, t2OptRowsEchoIn.ptr, BigInt(t2OptRowsEchoIn.len));
+const t2OptRowsEchoList = readCList(t2OptRowsEchoOut);
+const t2OptRowsEchoRendered = renderT2MonoRows(t2OptRowsEchoList);
+check(
+  t2OptRowsEchoRendered === "3:0:[4,1];1:[0,0];0:[-2,0]",
+  `tuple2 opt rows echo ${t2OptRowsEchoRendered}`,
+);
+console.log(`wasm_tuple2_opt_rows_echo=${t2OptRowsEchoRendered}`);
+if (t2OptRowsEchoList.ptr) e.octo_free(t2OptRowsEchoList.ptr);
+e.octo_free(t2OptRowsEchoOut);
+
+const t2OptRowsMakeOut = e.octo_alloc(16n);
+e.wasm_tuple2_opt_rows_make(t2OptRowsMakeOut);
+const t2OptRowsMakeList = readCList(t2OptRowsMakeOut);
+const t2OptRowsMakeRendered = renderT2MonoRows(t2OptRowsMakeList);
+check(
+  t2OptRowsMakeRendered === "2:0:[1,7];1:[0,0]",
+  `tuple2 opt rows make ${t2OptRowsMakeRendered}`,
+);
+console.log(`wasm_tuple2_opt_rows_make=${t2OptRowsMakeRendered}`);
+if (t2OptRowsMakeList.ptr) e.octo_free(t2OptRowsMakeList.ptr);
+e.octo_free(t2OptRowsMakeOut);
+
+const t2ResRowsEchoOut = e.octo_alloc(16n);
+const t2ResRowsEchoIn = allocT2MonoRows([
+  [0, 1, 9],
+  [1, 5, 0],
+  [9, 7, 3],
+]);
+e.wasm_tuple2_res_rows_echo(t2ResRowsEchoOut, t2ResRowsEchoIn.ptr, BigInt(t2ResRowsEchoIn.len));
+const t2ResRowsEchoList = readCList(t2ResRowsEchoOut);
+const t2ResRowsEchoRendered = renderT2MonoRows(t2ResRowsEchoList);
+check(
+  t2ResRowsEchoRendered === "3:0:[1,1];1:[1,0];1:[1,3]",
+  `tuple2 res rows echo ${t2ResRowsEchoRendered}`,
+);
+console.log(`wasm_tuple2_res_rows_echo=${t2ResRowsEchoRendered}`);
+if (t2ResRowsEchoList.ptr) e.octo_free(t2ResRowsEchoList.ptr);
+e.octo_free(t2ResRowsEchoOut);
+
+const t2ResRowsMakeOut = e.octo_alloc(16n);
+e.wasm_tuple2_res_rows_make(t2ResRowsMakeOut);
+const t2ResRowsMakeList = readCList(t2ResRowsMakeOut);
+const t2ResRowsMakeRendered = renderT2MonoRows(t2ResRowsMakeList);
+check(
+  t2ResRowsMakeRendered === "2:0:[1,3];1:[5,0]",
+  `tuple2 res rows make ${t2ResRowsMakeRendered}`,
+);
+console.log(`wasm_tuple2_res_rows_make=${t2ResRowsMakeRendered}`);
+if (t2ResRowsMakeList.ptr) e.octo_free(t2ResRowsMakeList.ptr);
+e.octo_free(t2ResRowsMakeOut);
+
+function readCStruct2(out) {
+  const base = Number(out);
+  return {
+    a: Number(dv().getBigInt64(base, true)),
+    b: Number(dv().getBigInt64(base + 8, true)),
+  };
+}
+
+const structNextOut = e.octo_alloc(16n);
+e.wasm_struct2_next(structNextOut, 4n, 1n);
+const structNextTrue = readCStruct2(structNextOut);
+check(
+  structNextTrue.a === 5 && structNextTrue.b === 0,
+  `struct2 next true ${JSON.stringify(structNextTrue)}`,
+);
+console.log(`wasm_struct2_next_true=${structNextTrue.a},${structNextTrue.b}`);
+e.octo_free(structNextOut);
+
+const structNextFalseOut = e.octo_alloc(16n);
+e.wasm_struct2_next(structNextFalseOut, 4n, 0n);
+const structNextFalse = readCStruct2(structNextFalseOut);
+check(
+  structNextFalse.a === 5 && structNextFalse.b === 1,
+  `struct2 next false ${JSON.stringify(structNextFalse)}`,
+);
+console.log(`wasm_struct2_next_false=${structNextFalse.a},${structNextFalse.b}`);
+e.octo_free(structNextFalseOut);
+
+const structNextNormOut = e.octo_alloc(16n);
+e.wasm_struct2_next(structNextNormOut, 10n, -7n);
+const structNextNorm = readCStruct2(structNextNormOut);
+check(
+  structNextNorm.a === 11 && structNextNorm.b === 0,
+  `struct2 next norm ${JSON.stringify(structNextNorm)}`,
+);
+console.log(`wasm_struct2_next_norm=${structNextNorm.a},${structNextNorm.b}`);
+e.octo_free(structNextNormOut);
+
+const structMakeOut = e.octo_alloc(16n);
+e.wasm_struct2_make(structMakeOut);
+const structMade = readCStruct2(structMakeOut);
+check(
+  structMade.a === 7 && structMade.b === 1,
+  `struct2 make ${JSON.stringify(structMade)}`,
+);
+console.log(`wasm_struct2_make=${structMade.a},${structMade.b}`);
+e.octo_free(structMakeOut);
+
+const structFlagOut = e.octo_alloc(16n);
+e.wasm_struct1_norm(structFlagOut, 7n, 99n);
+const structFlagTrue = readCStruct2(structFlagOut);
+check(
+  structFlagTrue.a === 1 && structFlagTrue.b === 0,
+  `struct1 norm true ${JSON.stringify(structFlagTrue)}`,
+);
+console.log(`wasm_struct1_norm_true=${structFlagTrue.a},${structFlagTrue.b}`);
+e.octo_free(structFlagOut);
+
+const structFlagZeroOut = e.octo_alloc(16n);
+e.wasm_struct1_norm(structFlagZeroOut, 0n, 99n);
+const structFlagFalse = readCStruct2(structFlagZeroOut);
+check(
+  structFlagFalse.a === 0 && structFlagFalse.b === 0,
+  `struct1 norm false ${JSON.stringify(structFlagFalse)}`,
+);
+console.log(`wasm_struct1_norm_false=${structFlagFalse.a},${structFlagFalse.b}`);
+e.octo_free(structFlagZeroOut);
+
+function readStructRows(list) {
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    const base = list.ptr + index * 16;
+    rows.push([
+      Number(dv().getBigInt64(base, true)),
+      Number(dv().getBigInt64(base + 8, true)),
+    ]);
+  }
+  return `${list.len}:${rows.map((row) => `[${row[0]},${row[1]}]`).join(";")}`;
+}
+
+const structRowsEchoOut = e.octo_alloc(16n);
+const structRowsEchoInput = e.octo_alloc(32n);
+dv().setBigInt64(Number(structRowsEchoInput), 4n, true);
+dv().setBigInt64(Number(structRowsEchoInput) + 8, 7n, true);
+dv().setBigInt64(Number(structRowsEchoInput) + 16, -5n, true);
+dv().setBigInt64(Number(structRowsEchoInput) + 24, 0n, true);
+e.wasm_struct_rows_echo(structRowsEchoOut, structRowsEchoInput, 2n);
+const structRowsEcho = readCList(structRowsEchoOut);
+const structRowsEchoRendered = readStructRows(structRowsEcho);
+check(
+  structRowsEchoRendered === "2:[4,1];[-5,0]",
+  `struct rows echo ${structRowsEchoRendered}`,
+);
+console.log(`wasm_struct_rows_echo=${structRowsEchoRendered}`);
+if (structRowsEcho.ptr) e.octo_free(structRowsEcho.ptr);
+e.octo_free(structRowsEchoOut);
+
+const structRowsMakeOut = e.octo_alloc(16n);
+e.wasm_struct_rows_make(structRowsMakeOut);
+const structRowsMade = readCList(structRowsMakeOut);
+const structRowsMadeRendered = readStructRows(structRowsMade);
+check(
+  structRowsMadeRendered === "2:[4,1];[-2,0]",
+  `struct rows make ${structRowsMadeRendered}`,
+);
+console.log(`wasm_struct_rows_make=${structRowsMadeRendered}`);
+if (structRowsMade.ptr) e.octo_free(structRowsMade.ptr);
+e.octo_free(structRowsMakeOut);
+
+const flagRowsEchoOut = e.octo_alloc(16n);
+const flagRowsEchoInput = e.octo_alloc(32n);
+dv().setBigInt64(Number(flagRowsEchoInput), 7n, true);
+dv().setBigInt64(Number(flagRowsEchoInput) + 8, 4n, true);
+dv().setBigInt64(Number(flagRowsEchoInput) + 16, 0n, true);
+dv().setBigInt64(Number(flagRowsEchoInput) + 24, -3n, true);
+e.wasm_flag_rows_echo(flagRowsEchoOut, flagRowsEchoInput, 2n);
+const flagRowsEcho = readCList(flagRowsEchoOut);
+const flagRowsEchoRendered = readStructRows(flagRowsEcho);
+check(
+  flagRowsEchoRendered === "2:[1,0];[0,0]",
+  `flag rows echo ${flagRowsEchoRendered}`,
+);
+console.log(`wasm_flag_rows_echo=${flagRowsEchoRendered}`);
+if (flagRowsEcho.ptr) e.octo_free(flagRowsEcho.ptr);
+e.octo_free(flagRowsEchoOut);
+
+const structOptNextOut = e.octo_alloc(24n);
+e.wasm_struct2_opt_next(structOptNextOut, 0n, 4n, 1n);
+const structOptNextTrue = readCMono(structOptNextOut);
+check(
+  structOptNextTrue.tag === 0 && structOptNextTrue.a === 5 && structOptNextTrue.b === 0,
+  `struct opt next true ${JSON.stringify(structOptNextTrue)}`,
+);
+console.log(`wasm_struct2_opt_next_true=${structOptNextTrue.tag},${structOptNextTrue.a},${structOptNextTrue.b}`);
+e.octo_free(structOptNextOut);
+
+const structOptNextFalseOut = e.octo_alloc(24n);
+e.wasm_struct2_opt_next(structOptNextFalseOut, 0n, 4n, 0n);
+const structOptNextFalse = readCMono(structOptNextFalseOut);
+check(
+  structOptNextFalse.tag === 0 && structOptNextFalse.a === 5 && structOptNextFalse.b === 1,
+  `struct opt next false ${JSON.stringify(structOptNextFalse)}`,
+);
+console.log(`wasm_struct2_opt_next_false=${structOptNextFalse.tag},${structOptNextFalse.a},${structOptNextFalse.b}`);
+e.octo_free(structOptNextFalseOut);
+
+const structOptNextNoneOut = e.octo_alloc(24n);
+e.wasm_struct2_opt_next(structOptNextNoneOut, 7n, 3n, 3n);
+const structOptNextNone = readCMono(structOptNextNoneOut);
+check(
+  structOptNextNone.tag === 1 && structOptNextNone.a === 0 && structOptNextNone.b === 0,
+  `struct opt next none ${JSON.stringify(structOptNextNone)}`,
+);
+console.log(`wasm_struct2_opt_next_none=${structOptNextNone.tag},${structOptNextNone.a},${structOptNextNone.b}`);
+e.octo_free(structOptNextNoneOut);
+
+const structOptMakeOut = e.octo_alloc(24n);
+e.wasm_struct2_opt_make(structOptMakeOut);
+const structOptMade = readCMono(structOptMakeOut);
+check(
+  structOptMade.tag === 0 && structOptMade.a === 1 && structOptMade.b === 0,
+  `struct opt make ${JSON.stringify(structOptMade)}`,
+);
+console.log(`wasm_struct2_opt_make=${structOptMade.tag},${structOptMade.a},${structOptMade.b}`);
+e.octo_free(structOptMakeOut);
+
+const structOptNoneOut = e.octo_alloc(24n);
+e.wasm_struct2_opt_none(structOptNoneOut);
+const structOptNone = readCMono(structOptNoneOut);
+check(
+  structOptNone.tag === 1 && structOptNone.a === 0 && structOptNone.b === 0,
+  `struct opt none ${JSON.stringify(structOptNone)}`,
+);
+console.log(`wasm_struct2_opt_none=${structOptNone.tag},${structOptNone.a},${structOptNone.b}`);
+e.octo_free(structOptNoneOut);
+
+const structResOkOut = e.octo_alloc(24n);
+e.wasm_struct2_res_next(structResOkOut, 0n, 4n, 1n);
+const structResOk = readCMono(structResOkOut);
+check(
+  structResOk.tag === 1 && structResOk.a === 5 && structResOk.b === 1,
+  `struct res next ok ${JSON.stringify(structResOk)}`,
+);
+console.log(`wasm_struct2_res_next_ok=${structResOk.tag},${structResOk.a},${structResOk.b}`);
+e.octo_free(structResOkOut);
+
+const structResErrOut = e.octo_alloc(24n);
+e.wasm_struct2_res_next(structResErrOut, 9n, -7n, 99n);
+const structResErr = readCMono(structResErrOut);
+check(
+  structResErr.tag === 0 && structResErr.a === 0 && structResErr.b === 0,
+  `struct res next err ${JSON.stringify(structResErr)}`,
+);
+console.log(`wasm_struct2_res_next_err=${structResErr.tag},${structResErr.a},${structResErr.b}`);
+e.octo_free(structResErrOut);
+
+const structResMakeOut = e.octo_alloc(24n);
+e.wasm_struct2_res_make(structResMakeOut);
+const structResMade = readCMono(structResMakeOut);
+check(
+  structResMade.tag === 1 && structResMade.a === 5 && structResMade.b === 1,
+  `struct res make ${JSON.stringify(structResMade)}`,
+);
+console.log(`wasm_struct2_res_make=${structResMade.tag},${structResMade.a},${structResMade.b}`);
+e.octo_free(structResMakeOut);
+
+const structOptRowsEchoOut = e.octo_alloc(16n);
+const structOptRowsEchoIn = allocT2MonoRows([
+  [0, 4, 9],
+  [7, 3, 4],
+  [0, -2, 0],
+]);
+e.wasm_struct2_opt_rows_echo(structOptRowsEchoOut, structOptRowsEchoIn.ptr, BigInt(structOptRowsEchoIn.len));
+const structOptRowsEchoList = readCList(structOptRowsEchoOut);
+const structOptRowsEchoRendered = renderT2MonoRows(structOptRowsEchoList);
+check(
+  structOptRowsEchoRendered === "3:0:[4,1];1:[0,0];0:[-2,0]",
+  `struct opt rows echo ${structOptRowsEchoRendered}`,
+);
+console.log(`wasm_struct2_opt_rows_echo=${structOptRowsEchoRendered}`);
+if (structOptRowsEchoList.ptr) e.octo_free(structOptRowsEchoList.ptr);
+e.octo_free(structOptRowsEchoOut);
+
+const structOptRowsMakeOut = e.octo_alloc(16n);
+e.wasm_struct2_opt_rows_make(structOptRowsMakeOut);
+const structOptRowsMakeList = readCList(structOptRowsMakeOut);
+const structOptRowsMakeRendered = renderT2MonoRows(structOptRowsMakeList);
+check(
+  structOptRowsMakeRendered === "2:0:[1,0];1:[0,0]",
+  `struct opt rows make ${structOptRowsMakeRendered}`,
+);
+console.log(`wasm_struct2_opt_rows_make=${structOptRowsMakeRendered}`);
+if (structOptRowsMakeList.ptr) e.octo_free(structOptRowsMakeList.ptr);
+e.octo_free(structOptRowsMakeOut);
+
+const structResRowsEchoOut = e.octo_alloc(16n);
+const structResRowsEchoIn = allocT2MonoRows([
+  [0, 5, 9],
+  [4, 7, 99],
+]);
+e.wasm_struct2_res_rows_echo(structResRowsEchoOut, structResRowsEchoIn.ptr, BigInt(structResRowsEchoIn.len));
+const structResRowsEchoList = readCList(structResRowsEchoOut);
+const structResRowsEchoRendered = renderT2MonoRows(structResRowsEchoList);
+check(
+  structResRowsEchoRendered === "2:0:[5,1];1:[1,0]",
+  `struct res rows echo ${structResRowsEchoRendered}`,
+);
+console.log(`wasm_struct2_res_rows_echo=${structResRowsEchoRendered}`);
+if (structResRowsEchoList.ptr) e.octo_free(structResRowsEchoList.ptr);
+e.octo_free(structResRowsEchoOut);
+
+const structResRowsMakeOut = e.octo_alloc(16n);
+e.wasm_struct2_res_rows_make(structResRowsMakeOut);
+const structResRowsMakeList = readCList(structResRowsMakeOut);
+const structResRowsMakeRendered = renderT2MonoRows(structResRowsMakeList);
+check(
+  structResRowsMakeRendered === "2:0:[1,0];1:[5,1]",
+  `struct res rows make ${structResRowsMakeRendered}`,
+);
+console.log(`wasm_struct2_res_rows_make=${structResRowsMakeRendered}`);
+if (structResRowsMakeList.ptr) e.octo_free(structResRowsMakeList.ptr);
+e.octo_free(structResRowsMakeOut);
+
+function checkEnumOption(label, out, tag, inner, payload) {
+  const value = readCMono(out);
+  check(
+    value.tag === tag && value.a === inner && value.b === payload,
+    `enum option ${label} ${JSON.stringify(value)}`,
+  );
+  console.log(`wasm_enum_opt_${label}=${value.tag},${value.a},${value.b}`);
+}
+
+const enumOptDotOut = e.octo_alloc(24n);
+e.wasm_enum_opt_next(enumOptDotOut, 0n, 0n, 99n);
+checkEnumOption("dot", enumOptDotOut, 0, 1, 1);
+e.octo_free(enumOptDotOut);
+
+const enumOptCircleOut = e.octo_alloc(24n);
+e.wasm_enum_opt_next(enumOptCircleOut, 0n, 1n, 4n);
+checkEnumOption("circle", enumOptCircleOut, 0, 2, 1);
+e.octo_free(enumOptCircleOut);
+
+const enumOptNegOut = e.octo_alloc(24n);
+e.wasm_enum_opt_next(enumOptNegOut, 0n, 1n, -2n);
+checkEnumOption("neg", enumOptNegOut, 0, 2, 0);
+e.octo_free(enumOptNegOut);
+
+const enumOptFlagOut = e.octo_alloc(24n);
+e.wasm_enum_opt_next(enumOptFlagOut, 0n, 2n, 5n);
+checkEnumOption("flag", enumOptFlagOut, 0, 1, 10);
+e.octo_free(enumOptFlagOut);
+
+const enumOptFlagZeroOut = e.octo_alloc(24n);
+e.wasm_enum_opt_next(enumOptFlagZeroOut, 0n, 2n, 0n);
+checkEnumOption("flag_zero", enumOptFlagZeroOut, 0, 0, 0);
+e.octo_free(enumOptFlagZeroOut);
+
+const enumOptNoneOut = e.octo_alloc(24n);
+e.wasm_enum_opt_next(enumOptNoneOut, 7n, 1n, 3n);
+checkEnumOption("none", enumOptNoneOut, 1, 0, 0);
+e.octo_free(enumOptNoneOut);
+
+const enumOptBadOut = e.octo_alloc(24n);
+e.wasm_enum_opt_next(enumOptBadOut, 0n, 42n, 9n);
+checkEnumOption("bad", enumOptBadOut, 0, 1, 10);
+e.octo_free(enumOptBadOut);
+
+const enumOptMakeOut = e.octo_alloc(24n);
+e.wasm_enum_opt_make(enumOptMakeOut);
+checkEnumOption("make", enumOptMakeOut, 0, 2, 1);
+e.octo_free(enumOptMakeOut);
+
+const enumOptNoneMakeOut = e.octo_alloc(24n);
+e.wasm_enum_opt_none(enumOptNoneMakeOut);
+checkEnumOption("none_make", enumOptNoneMakeOut, 1, 0, 0);
+e.octo_free(enumOptNoneMakeOut);
+
+function checkEnumResult(label, out, tag, inner, payload) {
+  const value = readCMono(out);
+  check(
+    value.tag === tag && value.a === inner && value.b === payload,
+    `enum result ${label} ${JSON.stringify(value)}`,
+  );
+  console.log(`wasm_enum_res_${label}=${value.tag},${value.a},${value.b}`);
+}
+
+const enumResDotOut = e.octo_alloc(24n);
+e.wasm_enum_res_next(enumResDotOut, 0n, 0n, 0n);
+checkEnumResult("dot", enumResDotOut, 1, 1, 3);
+e.octo_free(enumResDotOut);
+
+const enumResCircleOut = e.octo_alloc(24n);
+e.wasm_enum_res_next(enumResCircleOut, 0n, 1n, 4n);
+checkEnumResult("circle", enumResCircleOut, 1, 2, 1);
+e.octo_free(enumResCircleOut);
+
+const enumResNegOut = e.octo_alloc(24n);
+e.wasm_enum_res_next(enumResNegOut, 0n, 1n, -1n);
+checkEnumResult("neg", enumResNegOut, 1, 2, 0);
+e.octo_free(enumResNegOut);
+
+const enumResFlagOut = e.octo_alloc(24n);
+e.wasm_enum_res_next(enumResFlagOut, 0n, 2n, 7n);
+checkEnumResult("flag", enumResFlagOut, 0, 1, 0);
+e.octo_free(enumResFlagOut);
+
+const enumResFlagZeroOut = e.octo_alloc(24n);
+e.wasm_enum_res_next(enumResFlagZeroOut, 0n, 2n, 0n);
+checkEnumResult("flag_zero", enumResFlagZeroOut, 0, 0, 0);
+e.octo_free(enumResFlagZeroOut);
+
+const enumResUnitAOut = e.octo_alloc(24n);
+e.wasm_enum_res_next(enumResUnitAOut, 1n, 0n, 9n);
+checkEnumResult("unit_a", enumResUnitAOut, 0, 1, 0);
+e.octo_free(enumResUnitAOut);
+
+const enumResUnitBOut = e.octo_alloc(24n);
+e.wasm_enum_res_next(enumResUnitBOut, 1n, 1n, 9n);
+checkEnumResult("unit_b", enumResUnitBOut, 0, 0, 0);
+e.octo_free(enumResUnitBOut);
+
+const enumResErrBadOut = e.octo_alloc(24n);
+e.wasm_enum_res_next(enumResErrBadOut, 9n, 1n, 4n);
+checkEnumResult("err_bad", enumResErrBadOut, 0, 0, 0);
+e.octo_free(enumResErrBadOut);
+
+const enumResInnerBadOut = e.octo_alloc(24n);
+e.wasm_enum_res_next(enumResInnerBadOut, 1n, 7n, 2n);
+checkEnumResult("inner_bad", enumResInnerBadOut, 0, 0, 0);
+e.octo_free(enumResInnerBadOut);
+
+const enumResMakeOut = e.octo_alloc(24n);
+e.wasm_enum_res_make(enumResMakeOut);
+checkEnumResult("make", enumResMakeOut, 1, 1, 5);
+e.octo_free(enumResMakeOut);
+
+function checkBuiltinEnum(label, out, tag, inner, payload) {
+  const value = readCMono(out);
+  check(
+    value.tag === tag && value.a === inner && value.b === payload,
+    `builtin enum ${label} ${JSON.stringify(value)}`,
+  );
+  console.log(`wasm_builtin_enum_${label}=${value.tag},${value.a},${value.b}`);
+}
+
+const boptEchoOkOut = e.octo_alloc(24n);
+e.wasm_bopt_echo(boptEchoOkOut, 0n, 0n, 5n);
+checkBuiltinEnum("bopt_ok", boptEchoOkOut, 0, 0, 5);
+e.octo_free(boptEchoOkOut);
+
+const boptEchoErrFalseOut = e.octo_alloc(24n);
+e.wasm_bopt_echo(boptEchoErrFalseOut, 0n, 1n, 0n);
+checkBuiltinEnum("bopt_err_false", boptEchoErrFalseOut, 0, 1, 0);
+e.octo_free(boptEchoErrFalseOut);
+
+const boptEchoNoneOut = e.octo_alloc(24n);
+e.wasm_bopt_echo(boptEchoNoneOut, 4n, 0n, 5n);
+checkBuiltinEnum("bopt_none", boptEchoNoneOut, 1, 0, 0);
+e.octo_free(boptEchoNoneOut);
+
+const boptEchoBadInnerOut = e.octo_alloc(24n);
+e.wasm_bopt_echo(boptEchoBadInnerOut, 0n, 7n, 3n);
+checkBuiltinEnum("bopt_bad_inner", boptEchoBadInnerOut, 0, 1, 1);
+e.octo_free(boptEchoBadInnerOut);
+
+const boptMakeOkOut = e.octo_alloc(24n);
+e.wasm_bopt_make(boptMakeOkOut, 0n);
+checkBuiltinEnum("bopt_make_ok", boptMakeOkOut, 0, 0, 9);
+e.octo_free(boptMakeOkOut);
+
+const boptMakeErrOut = e.octo_alloc(24n);
+e.wasm_bopt_make(boptMakeErrOut, 1n);
+checkBuiltinEnum("bopt_make_err", boptMakeErrOut, 0, 1, 1);
+e.octo_free(boptMakeErrOut);
+
+const boptMakeNoneOut = e.octo_alloc(24n);
+e.wasm_bopt_make(boptMakeNoneOut, 2n);
+checkBuiltinEnum("bopt_make_none", boptMakeNoneOut, 1, 0, 0);
+e.octo_free(boptMakeNoneOut);
+
+const bresEchoOkOut = e.octo_alloc(24n);
+e.wasm_bres_echo(bresEchoOkOut, 0n, 0n, 6n);
+checkBuiltinEnum("bres_ok_some", bresEchoOkOut, 0, 0, 6);
+e.octo_free(bresEchoOkOut);
+
+const bresEchoOkNoneOut = e.octo_alloc(24n);
+e.wasm_bres_echo(bresEchoOkNoneOut, 0n, 1n, 7n);
+checkBuiltinEnum("bres_ok_none", bresEchoOkNoneOut, 0, 1, 0);
+e.octo_free(bresEchoOkNoneOut);
+
+const bresEchoErrOkOut = e.octo_alloc(24n);
+e.wasm_bres_echo(bresEchoErrOkOut, 1n, 0n, 5n);
+checkBuiltinEnum("bres_err_ok", bresEchoErrOkOut, 1, 0, 1);
+e.octo_free(bresEchoErrOkOut);
+
+const bresEchoBadTagsOut = e.octo_alloc(24n);
+e.wasm_bres_echo(bresEchoBadTagsOut, 3n, 6n, 8n);
+checkBuiltinEnum("bres_bad_tags", bresEchoBadTagsOut, 1, 1, 8);
+e.octo_free(bresEchoBadTagsOut);
+
+const bresMakeOkOut = e.octo_alloc(24n);
+e.wasm_bres_make(bresMakeOkOut, 0n);
+checkBuiltinEnum("bres_make_ok", bresMakeOkOut, 0, 0, 6);
+e.octo_free(bresMakeOkOut);
+
+const bresMakeErrOut = e.octo_alloc(24n);
+e.wasm_bres_make(bresMakeErrOut, 1n);
+checkBuiltinEnum("bres_make_err", bresMakeErrOut, 1, 1, 8);
+e.octo_free(bresMakeErrOut);
+
+const boptRowsEchoOut = e.octo_alloc(16n);
+const boptRowsEchoIn = allocT2MonoRows([
+  [0, 0, 5],
+  [0, 1, 2],
+  [4, 0, 9],
+  [0, 7, 3],
+]);
+e.wasm_bopt_rows_echo(boptRowsEchoOut, boptRowsEchoIn.ptr, BigInt(boptRowsEchoIn.len));
+const boptRowsEchoList = readCList(boptRowsEchoOut);
+const boptRowsEchoRendered = renderT2MonoRows(boptRowsEchoList);
+check(
+  boptRowsEchoRendered === "4:0:[0,5];0:[1,1];1:[0,0];0:[1,1]",
+  `builtin opt rows echo ${boptRowsEchoRendered}`,
+);
+console.log(`wasm_bopt_rows_echo=${boptRowsEchoRendered}`);
+if (boptRowsEchoList.ptr) e.octo_free(boptRowsEchoList.ptr);
+e.octo_free(boptRowsEchoOut);
+
+for (const [which, expected] of [[0, "2:0:[0,9];1:[0,0]"], [1, "1:0:[1,1]"], [2, "0:"]]) {
+  const out = e.octo_alloc(16n);
+  e.wasm_bopt_rows_make(out, BigInt(which));
+  const list = readCList(out);
+  const rendered = renderT2MonoRows(list);
+  check(rendered === expected, `builtin opt rows make ${which} ${rendered}`);
+  console.log(`wasm_bopt_rows_make_${which}=${rendered}`);
+  if (list.ptr) e.octo_free(list.ptr);
+  e.octo_free(out);
+}
+
+const bresRowsEchoOut = e.octo_alloc(16n);
+const bresRowsEchoIn = allocT2MonoRows([
+  [0, 0, 4],
+  [0, 1, 9],
+  [1, 0, 5],
+  [1, 3, 0],
+]);
+e.wasm_bres_rows_echo(bresRowsEchoOut, bresRowsEchoIn.ptr, BigInt(bresRowsEchoIn.len));
+const bresRowsEchoList = readCList(bresRowsEchoOut);
+const bresRowsEchoRendered = renderT2MonoRows(bresRowsEchoList);
+check(
+  bresRowsEchoRendered === "4:0:[0,4];0:[1,0];1:[0,1];1:[1,0]",
+  `builtin res rows echo ${bresRowsEchoRendered}`,
+);
+console.log(`wasm_bres_rows_echo=${bresRowsEchoRendered}`);
+if (bresRowsEchoList.ptr) e.octo_free(bresRowsEchoList.ptr);
+e.octo_free(bresRowsEchoOut);
+
+for (const [which, expected] of [[0, "2:0:[0,6];1:[1,0]"], [1, "2:1:[0,1];0:[1,0]"], [2, "0:"]]) {
+  const out = e.octo_alloc(16n);
+  e.wasm_bres_rows_make(out, BigInt(which));
+  const list = readCList(out);
+  const rendered = renderT2MonoRows(list);
+  check(rendered === expected, `builtin res rows make ${which} ${rendered}`);
+  console.log(`wasm_bres_rows_make_${which}=${rendered}`);
+  if (list.ptr) e.octo_free(list.ptr);
+  e.octo_free(out);
+}
+
+const enumOptRowsEchoOut = e.octo_alloc(16n);
+const enumOptRowsEchoIn = allocT2MonoRows([
+  [0, 1, 5],
+  [0, 2, 7],
+  [9, 2, 7],
+  [0, 42, 7],
+]);
+e.wasm_enum_opt_rows_echo(enumOptRowsEchoOut, enumOptRowsEchoIn.ptr, BigInt(enumOptRowsEchoIn.len));
+const enumOptRowsEchoList = readCList(enumOptRowsEchoOut);
+const enumOptRowsEchoRendered = renderT2MonoRows(enumOptRowsEchoList);
+check(
+  enumOptRowsEchoRendered === "4:0:[1,5];0:[2,1];1:[0,0];0:[2,1]",
+  `enum opt rows echo ${enumOptRowsEchoRendered}`,
+);
+console.log(`wasm_enum_opt_rows_echo=${enumOptRowsEchoRendered}`);
+if (enumOptRowsEchoList.ptr) e.octo_free(enumOptRowsEchoList.ptr);
+e.octo_free(enumOptRowsEchoOut);
+
+const enumOptRowsMakeOut = e.octo_alloc(16n);
+e.wasm_enum_opt_rows_make(enumOptRowsMakeOut);
+const enumOptRowsMakeList = readCList(enumOptRowsMakeOut);
+const enumOptRowsMakeRendered = renderT2MonoRows(enumOptRowsMakeList);
+check(
+  enumOptRowsMakeRendered === "2:0:[2,1];1:[0,0]",
+  `enum opt rows make ${enumOptRowsMakeRendered}`,
+);
+console.log(`wasm_enum_opt_rows_make=${enumOptRowsMakeRendered}`);
+if (enumOptRowsMakeList.ptr) e.octo_free(enumOptRowsMakeList.ptr);
+e.octo_free(enumOptRowsMakeOut);
+
+const enumResRowsEchoOut = e.octo_alloc(16n);
+const enumResRowsEchoIn = allocT2MonoRows([
+  [0, 1, 4],
+  [5, 1, 9],
+  [0, 9, 1],
+]);
+e.wasm_enum_res_rows_echo(enumResRowsEchoOut, enumResRowsEchoIn.ptr, BigInt(enumResRowsEchoIn.len));
+const enumResRowsEchoList = readCList(enumResRowsEchoOut);
+const enumResRowsEchoRendered = renderT2MonoRows(enumResRowsEchoList);
+check(
+  enumResRowsEchoRendered === "3:0:[1,4];1:[1,0];0:[2,1]",
+  `enum res rows echo ${enumResRowsEchoRendered}`,
+);
+console.log(`wasm_enum_res_rows_echo=${enumResRowsEchoRendered}`);
+if (enumResRowsEchoList.ptr) e.octo_free(enumResRowsEchoList.ptr);
+e.octo_free(enumResRowsEchoOut);
+
+const enumResRowsMakeOut = e.octo_alloc(16n);
+e.wasm_enum_res_rows_make(enumResRowsMakeOut);
+const enumResRowsMakeList = readCList(enumResRowsMakeOut);
+const enumResRowsMakeRendered = renderT2MonoRows(enumResRowsMakeList);
+check(
+  enumResRowsMakeRendered === "2:0:[1,5];1:[1,0]",
+  `enum res rows make ${enumResRowsMakeRendered}`,
+);
+console.log(`wasm_enum_res_rows_make=${enumResRowsMakeRendered}`);
+if (enumResRowsMakeList.ptr) e.octo_free(enumResRowsMakeList.ptr);
+e.octo_free(enumResRowsMakeOut);
+
+// Mixed scalar/string Result C ABI values (D359).
+function readMixedText(out) {
+  const row = readCMono(out);
+  const text = row.b === 0
+    ? ""
+    : decoder.decode(new Uint8Array(e.memory.buffer, row.a, row.b));
+  return { ...row, text };
+}
+
+const mixIsEchoOkOut = e.octo_alloc(24n);
+e.wasm_resmix_is_echo(mixIsEchoOkOut, 0n, 7n, 99n);
+const mixIsEchoOk = readCMono(mixIsEchoOkOut);
+check(
+  mixIsEchoOk.tag === 0 && mixIsEchoOk.a === 7 && mixIsEchoOk.b === 0,
+  `resmix is echo ok ${mixIsEchoOk.tag}:${mixIsEchoOk.a},${mixIsEchoOk.b}`,
+);
+console.log(
+  `wasm_resmix_is_echo_ok=${mixIsEchoOk.tag}:${mixIsEchoOk.a},${mixIsEchoOk.b}`,
+);
+e.octo_free(mixIsEchoOkOut);
+
+const mixIsEchoErrOut = e.octo_alloc(24n);
+const mixIsEchoIn = allocString("oops");
+e.wasm_resmix_is_echo(
+  mixIsEchoErrOut,
+  5n,
+  BigInt(mixIsEchoIn.ptr),
+  BigInt(mixIsEchoIn.len),
+);
+const mixIsEchoErr = readMixedText(mixIsEchoErrOut);
+check(
+  mixIsEchoErr.tag === 1 && mixIsEchoErr.text === "oops" && mixIsEchoErr.b === 4,
+  `resmix is echo err ${mixIsEchoErr.tag}:${mixIsEchoErr.text}`,
+);
+console.log(`wasm_resmix_is_echo_err=${mixIsEchoErr.tag}:${mixIsEchoErr.text}`);
+e.octo_free(mixIsEchoErr.a);
+e.octo_free(mixIsEchoErrOut);
+
+const mixIsMakeOkOut = e.octo_alloc(24n);
+e.wasm_resmix_is_make(mixIsMakeOkOut, 0n);
+const mixIsMakeOk = readCMono(mixIsMakeOkOut);
+check(
+  mixIsMakeOk.tag === 0 && mixIsMakeOk.a === 42 && mixIsMakeOk.b === 0,
+  `resmix is make ok ${mixIsMakeOk.tag}:${mixIsMakeOk.a},${mixIsMakeOk.b}`,
+);
+console.log(
+  `wasm_resmix_is_make_ok=${mixIsMakeOk.tag}:${mixIsMakeOk.a},${mixIsMakeOk.b}`,
+);
+e.octo_free(mixIsMakeOkOut);
+
+const mixIsMakeErrOut = e.octo_alloc(24n);
+e.wasm_resmix_is_make(mixIsMakeErrOut, 1n);
+const mixIsMakeErr = readMixedText(mixIsMakeErrOut);
+check(
+  mixIsMakeErr.tag === 1 && mixIsMakeErr.text === "bad!",
+  `resmix is make err ${mixIsMakeErr.tag}:${mixIsMakeErr.text}`,
+);
+console.log(`wasm_resmix_is_make_err=${mixIsMakeErr.tag}:${mixIsMakeErr.text}`);
+e.octo_free(mixIsMakeErr.a);
+e.octo_free(mixIsMakeErrOut);
+
+const mixBsTrueOut = e.octo_alloc(24n);
+e.wasm_resmix_bs_flip(mixBsTrueOut, 0n, 5n, 77n);
+const mixBsTrue = readMixedText(mixBsTrueOut);
+check(
+  mixBsTrue.tag === 1 && mixBsTrue.text === "yes",
+  `resmix bs true ${mixBsTrue.tag}:${mixBsTrue.text}`,
+);
+console.log(`wasm_resmix_bs_true=${mixBsTrue.tag}:${mixBsTrue.text}`);
+e.octo_free(mixBsTrue.a);
+e.octo_free(mixBsTrueOut);
+
+const mixBsFalseOut = e.octo_alloc(24n);
+e.wasm_resmix_bs_flip(mixBsFalseOut, 0n, 0n, 77n);
+const mixBsFalse = readMixedText(mixBsFalseOut);
+check(
+  mixBsFalse.tag === 1 && mixBsFalse.text === "no",
+  `resmix bs false ${mixBsFalse.tag}:${mixBsFalse.text}`,
+);
+console.log(`wasm_resmix_bs_false=${mixBsFalse.tag}:${mixBsFalse.text}`);
+e.octo_free(mixBsFalse.a);
+e.octo_free(mixBsFalseOut);
+
+const mixBsErrOut = e.octo_alloc(24n);
+const mixBsErrIn = allocString("xyz");
+e.wasm_resmix_bs_flip(
+  mixBsErrOut,
+  2n,
+  BigInt(mixBsErrIn.ptr),
+  BigInt(mixBsErrIn.len),
+);
+const mixBsErr = readCMono(mixBsErrOut);
+check(
+  mixBsErr.tag === 0 && mixBsErr.a === 1 && mixBsErr.b === 0,
+  `resmix bs err ${mixBsErr.tag}:${mixBsErr.a},${mixBsErr.b}`,
+);
+console.log(`wasm_resmix_bs_err=${mixBsErr.tag}:${mixBsErr.a},${mixBsErr.b}`);
+e.octo_free(mixBsErrOut);
+
+const mixBsEmptyOut = e.octo_alloc(24n);
+const mixBsEmptyIn = allocString("");
+e.wasm_resmix_bs_flip(
+  mixBsEmptyOut,
+  2n,
+  BigInt(mixBsEmptyIn.ptr),
+  0n,
+);
+const mixBsEmpty = readCMono(mixBsEmptyOut);
+check(
+  mixBsEmpty.tag === 0 && mixBsEmpty.a === 0 && mixBsEmpty.b === 0,
+  `resmix bs empty ${mixBsEmpty.tag}:${mixBsEmpty.a},${mixBsEmpty.b}`,
+);
+console.log(`wasm_resmix_bs_empty=${mixBsEmpty.tag}:${mixBsEmpty.a},${mixBsEmpty.b}`);
+e.octo_free(mixBsEmptyOut);
+
+const mixSbMakeOkOut = e.octo_alloc(24n);
+e.wasm_resmix_sb_make(mixSbMakeOkOut, 0n);
+const mixSbMakeOk = readMixedText(mixSbMakeOkOut);
+check(
+  mixSbMakeOk.tag === 0 && mixSbMakeOk.text === "made",
+  `resmix sb make ok ${mixSbMakeOk.tag}:${mixSbMakeOk.text}`,
+);
+console.log(`wasm_resmix_sb_make_ok=${mixSbMakeOk.tag}:${mixSbMakeOk.text}`);
+e.octo_free(mixSbMakeOk.a);
+e.octo_free(mixSbMakeOkOut);
+
+const mixSbMakeErrOut = e.octo_alloc(24n);
+e.wasm_resmix_sb_make(mixSbMakeErrOut, 1n);
+const mixSbMakeErr = readCMono(mixSbMakeErrOut);
+check(
+  mixSbMakeErr.tag === 1 && mixSbMakeErr.a === 1 && mixSbMakeErr.b === 0,
+  `resmix sb make err ${mixSbMakeErr.tag}:${mixSbMakeErr.a},${mixSbMakeErr.b}`,
+);
+console.log(
+  `wasm_resmix_sb_make_err=${mixSbMakeErr.tag}:${mixSbMakeErr.a},${mixSbMakeErr.b}`,
+);
+e.octo_free(mixSbMakeErrOut);
+
+const mixSiWrapOkOut = e.octo_alloc(24n);
+const mixSiWrapOkIn = allocString("x");
+e.wasm_resmix_si_wrap(
+  mixSiWrapOkOut,
+  0n,
+  BigInt(mixSiWrapOkIn.ptr),
+  BigInt(mixSiWrapOkIn.len),
+);
+const mixSiWrapOk = readMixedText(mixSiWrapOkOut);
+check(
+  mixSiWrapOk.tag === 0 && mixSiWrapOk.text === "<x>",
+  `resmix si wrap ok ${mixSiWrapOk.tag}:${mixSiWrapOk.text}`,
+);
+console.log(`wasm_resmix_si_wrap_ok=${mixSiWrapOk.tag}:${mixSiWrapOk.text}`);
+e.octo_free(mixSiWrapOk.a);
+e.octo_free(mixSiWrapOkOut);
+
+const mixSiWrapErrOut = e.octo_alloc(24n);
+e.wasm_resmix_si_wrap(mixSiWrapErrOut, 8n, 4n, 99n);
+const mixSiWrapErr = readCMono(mixSiWrapErrOut);
+check(
+  mixSiWrapErr.tag === 1 && mixSiWrapErr.a === 5 && mixSiWrapErr.b === 0,
+  `resmix si wrap err ${mixSiWrapErr.tag}:${mixSiWrapErr.a},${mixSiWrapErr.b}`,
+);
+console.log(
+  `wasm_resmix_si_wrap_err=${mixSiWrapErr.tag}:${mixSiWrapErr.a},${mixSiWrapErr.b}`,
+);
+e.octo_free(mixSiWrapErrOut);
+
+// Mixed scalar/string Result C ABI list rows (D360).
+function allocMixedRows(rows) {
+  const ptr = e.octo_alloc(BigInt(rows.length * 24));
+  const view = new DataView(e.memory.buffer);
+  rows.forEach((row, index) => {
+    const base = ptr + index * 24;
+    view.setBigInt64(base, BigInt(row.tag), true);
+    view.setBigInt64(base + 8, BigInt(row.a), true);
+    view.setBigInt64(base + 16, BigInt(row.b), true);
+  });
+  return { ptr, len: rows.length };
+}
+
+function readMixedRows(out) {
+  const list = readCList(out);
+  const rows = [];
+  const view = new DataView(e.memory.buffer);
+  for (let index = 0; index < list.len; index += 1) {
+    const base = list.ptr + index * 24;
+    rows.push({
+      tag: Number(view.getBigInt64(base, true)),
+      a: Number(view.getBigInt64(base + 8, true)),
+      b: Number(view.getBigInt64(base + 16, true)),
+    });
+  }
+  return { ...list, rows };
+}
+
+function mixedRowText(row) {
+  return row.b === 0
+    ? ""
+    : decoder.decode(new Uint8Array(e.memory.buffer, row.a, row.b));
+}
+
+const mixRowsIsOut = e.octo_alloc(16n);
+const mixRowsIsStr = allocString("oops");
+const mixRowsIsIn = allocMixedRows([
+  { tag: 0, a: 7, b: 99 },
+  { tag: 5, a: mixRowsIsStr.ptr, b: mixRowsIsStr.len },
+  { tag: 0, a: -3, b: 55 },
+]);
+e.wasm_resmix_rows_is_echo(mixRowsIsOut, mixRowsIsIn.ptr, BigInt(mixRowsIsIn.len));
+const mixRowsIsEcho = readMixedRows(mixRowsIsOut);
+const mixRowsIsEchoText = mixRowsIsEcho.rows
+  .map((row) =>
+    row.tag === 0 ? `ok:${row.a},${row.b}` : `err:${row.tag}:${mixedRowText(row)}`,
+  )
+  .join(";");
+check(
+  mixRowsIsEchoText === "ok:7,0;err:1:oops;ok:-3,0",
+  `resmix rows is echo ${mixRowsIsEchoText}`,
+);
+console.log(`wasm_resmix_rows_is_echo=${mixRowsIsEchoText}`);
+e.octo_free(mixRowsIsEcho.rows[1].a);
+e.octo_free(mixRowsIsEcho.ptr);
+e.octo_free(mixRowsIsOut);
+
+const mixRowsIsMakeOut = e.octo_alloc(16n);
+e.wasm_resmix_rows_is_make(mixRowsIsMakeOut);
+const mixRowsIsMake = readMixedRows(mixRowsIsMakeOut);
+const mixRowsIsMakeText = mixRowsIsMake.rows
+  .map((row) =>
+    row.tag === 0 ? `ok:${row.a},${row.b}` : `err:${row.tag}:${mixedRowText(row)}`,
+  )
+  .join(";");
+check(
+  mixRowsIsMakeText === "ok:7,0;err:1:bad!",
+  `resmix rows is make ${mixRowsIsMakeText}`,
+);
+console.log(`wasm_resmix_rows_is_make=${mixRowsIsMakeText}`);
+e.octo_free(mixRowsIsMake.rows[1].a);
+e.octo_free(mixRowsIsMake.ptr);
+e.octo_free(mixRowsIsMakeOut);
+
+const mixRowsSbOut = e.octo_alloc(16n);
+const mixRowsSbStr = allocString("hi");
+const mixRowsSbIn = allocMixedRows([
+  { tag: 0, a: mixRowsSbStr.ptr, b: mixRowsSbStr.len },
+  { tag: 8, a: 5, b: 77 },
+]);
+e.wasm_resmix_rows_sb_flip(mixRowsSbOut, mixRowsSbIn.ptr, BigInt(mixRowsSbIn.len));
+const mixRowsSbFlip = readMixedRows(mixRowsSbOut);
+const mixRowsSbText = mixRowsSbFlip.rows
+  .map((row) =>
+    row.tag === 0 ? `ok:${mixedRowText(row)}` : `err:${row.tag}:${row.a},${row.b}`,
+  )
+  .join(";");
+check(
+  mixRowsSbText === "ok:hi;err:1:1,0",
+  `resmix rows sb flip ${mixRowsSbText}`,
+);
+console.log(`wasm_resmix_rows_sb_flip=${mixRowsSbText}`);
+e.octo_free(mixRowsSbFlip.rows[0].a);
+e.octo_free(mixRowsSbFlip.ptr);
+e.octo_free(mixRowsSbOut);
+
+const mixRowsSiMakeOut = e.octo_alloc(16n);
+e.wasm_resmix_rows_si_make(mixRowsSiMakeOut);
+const mixRowsSiMake = readMixedRows(mixRowsSiMakeOut);
+const mixRowsSiText = mixRowsSiMake.rows
+  .map((row) =>
+    row.tag === 0 ? `ok:${mixedRowText(row)}` : `err:${row.tag}:${row.a},${row.b}`,
+  )
+  .join(";");
+check(
+  mixRowsSiText === "ok:lit;err:1:4,0",
+  `resmix rows si make ${mixRowsSiText}`,
+);
+console.log(`wasm_resmix_rows_si_make=${mixRowsSiText}`);
+e.octo_free(mixRowsSiMake.rows[0].a);
+e.octo_free(mixRowsSiMake.ptr);
+e.octo_free(mixRowsSiMakeOut);
+
+// Option[Result[scalar, Str]] C ABI values and list rows (D366): 32-byte rows.
+function allocOptResRows(rows) {
+  const ptr = e.octo_alloc(BigInt(rows.length * 32));
+  rows.forEach((row, index) => {
+    const base = ptr + index * 32;
+    for (let field = 0; field < 4; field += 1) {
+      dv().setBigInt64(base + field * 8, BigInt(row[field]), true);
+    }
+  });
+  return { ptr, len: rows.length };
+}
+
+function readOptRes(out) {
+  return [0, 8, 16, 24].map((offset) =>
+    Number(dv().getBigInt64(Number(out) + offset, true)),
+  );
+}
+
+function readOptResRows(out) {
+  const list = readCList(out);
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    const base = list.ptr + index * 32;
+    rows.push(Array.from({ length: 4 }, (_, field) =>
+      Number(dv().getBigInt64(base + field * 8, true)),
+    ));
+  }
+  return { ...list, rows };
+}
+
+function optResRowText(row) {
+  return row[3] === 0
+    ? ""
+    : decoder.decode(new Uint8Array(e.memory.buffer, row[2], row[3]));
+}
+
+const optresIsOkOut = e.octo_alloc(32n);
+e.wasm_optresmix_is_echo(optresIsOkOut, 0n, 0n, 7n, 0n);
+const optresIsOk = readOptRes(optresIsOkOut);
+check(
+  optresIsOk.join(",") === "0,0,7,0",
+  `optresmix is echo ok ${optresIsOk}`,
+);
+console.log(`wasm_optresmix_is_echo_ok=${optresIsOk.join(",")}`);
+e.octo_free(optresIsOkOut);
+
+const optresIsErrOut = e.octo_alloc(32n);
+const optresIsErrStr = allocString("oops");
+e.wasm_optresmix_is_echo(
+  optresIsErrOut,
+  0n,
+  1n,
+  BigInt(optresIsErrStr.ptr),
+  BigInt(optresIsErrStr.len),
+);
+const optresIsErr = readOptRes(optresIsErrOut);
+const optresIsErrText = optResRowText(optresIsErr);
+check(
+  optresIsErr[0] === 0 && optresIsErr[1] === 1 && optresIsErr[3] === 4 &&
+    optresIsErrText === "oops",
+  `optresmix is echo err ${optresIsErr.join(",")}:${optresIsErrText}`,
+);
+console.log(
+  `wasm_optresmix_is_echo_err=${optresIsErr[0]}:${optresIsErr[1]},${optresIsErrText},${optresIsErr[3]}`,
+);
+e.octo_free(optresIsErr[2]);
+e.octo_free(optresIsErrOut);
+
+const optresIsNoneOut = e.octo_alloc(32n);
+e.wasm_optresmix_is_echo(optresIsNoneOut, 3n, 9n, 11n, 13n);
+const optresIsNone = readOptRes(optresIsNoneOut);
+check(
+  optresIsNone.join(",") === "1,0,0,0",
+  `optresmix is echo none ${optresIsNone}`,
+);
+console.log(`wasm_optresmix_is_echo_none=${optresIsNone.join(",")}`);
+e.octo_free(optresIsNoneOut);
+
+const optresBsOut = e.octo_alloc(32n);
+e.wasm_optresmix_bs_echo(optresBsOut, 0n, 0n, 5n, 77n);
+const optresBsRaw = readOptRes(optresBsOut);
+check(
+  optresBsRaw.join(",") === "0,0,1,0",
+  `optresmix bs echo ${optresBsRaw}`,
+);
+console.log(`wasm_optresmix_bs_echo=${optresBsRaw.join(",")}`);
+e.octo_free(optresBsOut);
+
+const optresBsNoneOut = e.octo_alloc(32n);
+e.wasm_optresmix_bs_echo(optresBsNoneOut, 3n, 9n, 11n, 13n);
+const optresBsNone = readOptRes(optresBsNoneOut);
+check(
+  optresBsNone.join(",") === "1,0,0,0",
+  `optresmix bs none ${optresBsNone}`,
+);
+console.log(`wasm_optresmix_bs_none=${optresBsNone.join(",")}`);
+e.octo_free(optresBsNoneOut);
+
+const optresSbOkOut = e.octo_alloc(32n);
+e.wasm_optresmix_sb_make(optresSbOkOut, 0n);
+const optresSbOk = readOptRes(optresSbOkOut);
+const optresSbOkText = optResRowText(optresSbOk);
+check(
+  optresSbOk[0] === 0 && optresSbOk[1] === 0 && optresSbOk[3] === 4 &&
+    optresSbOkText === "made",
+  `optresmix sb make ok ${optresSbOk.join(",")}:${optresSbOkText}`,
+);
+console.log(
+  `wasm_optresmix_sb_make_ok=${optresSbOk[0]}:${optresSbOk[1]},${optresSbOkText},${optresSbOk[3]}`,
+);
+e.octo_free(optresSbOk[2]);
+e.octo_free(optresSbOkOut);
+
+const optresSbErrOut = e.octo_alloc(32n);
+e.wasm_optresmix_sb_make(optresSbErrOut, 1n);
+const optresSbErr = readOptRes(optresSbErrOut);
+check(
+  optresSbErr.join(",") === "0,1,1,0",
+  `optresmix sb make err ${optresSbErr}`,
+);
+console.log(`wasm_optresmix_sb_make_err=${optresSbErr.join(",")}`);
+e.octo_free(optresSbErrOut);
+
+const optresSbNoneOut = e.octo_alloc(32n);
+e.wasm_optresmix_sb_make(optresSbNoneOut, 2n);
+const optresSbNone = readOptRes(optresSbNoneOut);
+check(
+  optresSbNone.join(",") === "1,0,0,0",
+  `optresmix sb make none ${optresSbNone}`,
+);
+console.log(`wasm_optresmix_sb_make_none=${optresSbNone.join(",")}`);
+e.octo_free(optresSbNoneOut);
+
+const optresRowsIsOut = e.octo_alloc(16n);
+const optresRowsIsStr = allocString("oops");
+const optresRowsIsIn = allocOptResRows([
+  [0, 0, 7, 0],
+  [0, 1, optresRowsIsStr.ptr, optresRowsIsStr.len],
+  [3, 9, 11, 13],
+]);
+e.wasm_optresmix_rows_is_echo(
+  optresRowsIsOut,
+  optresRowsIsIn.ptr,
+  BigInt(optresRowsIsIn.len),
+);
+const optresRowsIsEcho = readOptResRows(optresRowsIsOut);
+const optresRowsIsText = optresRowsIsEcho.rows
+  .map((row) =>
+    row[0] === 1
+      ? `none:${row.slice(1).join(",")}`
+      : row[1] === 0
+      ? `ok:${row[2]},${row[3]}`
+      : `err:${row[1]}:${optResRowText(row)}`,
+  )
+  .join(";");
+check(
+  optresRowsIsText === "ok:7,0;err:1:oops;none:0,0,0",
+  `optresmix rows is echo ${optresRowsIsText}`,
+);
+console.log(`wasm_optresmix_rows_is_echo=${optresRowsIsText}`);
+e.octo_free(optresRowsIsEcho.rows[1][2]);
+e.octo_free(optresRowsIsEcho.ptr);
+e.octo_free(optresRowsIsOut);
+
+const optresRowsIsMakeOut = e.octo_alloc(16n);
+e.wasm_optresmix_rows_is_make(optresRowsIsMakeOut);
+const optresRowsIsMake = readOptResRows(optresRowsIsMakeOut);
+const optresRowsIsMakeText = optresRowsIsMake.rows
+  .map((row) =>
+    row[0] === 1
+      ? `none:${row.slice(1).join(",")}`
+      : row[1] === 0
+      ? `ok:${row[2]},${row[3]}`
+      : `err:${row[1]}:${optResRowText(row)}`,
+  )
+  .join(";");
+check(
+  optresRowsIsMakeText === "ok:7,0;err:1:bad!",
+  `optresmix rows is make ${optresRowsIsMakeText}`,
+);
+console.log(`wasm_optresmix_rows_is_make=${optresRowsIsMakeText}`);
+e.octo_free(optresRowsIsMake.rows[1][2]);
+e.octo_free(optresRowsIsMake.ptr);
+e.octo_free(optresRowsIsMakeOut);
+
+const optresRowsSiMakeOut = e.octo_alloc(16n);
+e.wasm_optresmix_rows_si_make(optresRowsSiMakeOut);
+const optresRowsSiMake = readOptResRows(optresRowsSiMakeOut);
+const optresRowsSiMakeText = optresRowsSiMake.rows
+  .map((row) =>
+    row[0] === 1
+      ? `none:${row.slice(1).join(",")}`
+      : row[1] === 0
+      ? `ok:${optResRowText(row)}`
+      : `err:${row[1]}:${row[2]},${row[3]}`,
+  )
+  .join(";");
+check(
+  optresRowsSiMakeText === "ok:lit;err:1:4,0;none:0,0,0",
+  `optresmix rows si make ${optresRowsSiMakeText}`,
+);
+console.log(`wasm_optresmix_rows_si_make=${optresRowsSiMakeText}`);
+e.octo_free(optresRowsSiMake.rows[0][2]);
+e.octo_free(optresRowsSiMake.ptr);
+e.octo_free(optresRowsSiMakeOut);
+
+// Option[Result[Str, Str]] C ABI values and list rows (D367): 32-byte rows
+// with wasm32 layout {i64 outer tag, i64 inner tag, i32 ptr + pad, i64 len}.
+function allocOptStrResRows(rows) {
+  const ptr = e.octo_alloc(BigInt(rows.length * 32));
+  rows.forEach((row, index) => {
+    const base = ptr + index * 32;
+    dv().setBigInt64(base, BigInt(row[0]), true);
+    dv().setBigInt64(base + 8, BigInt(row[1]), true);
+    dv().setInt32(base + 16, row[2], true);
+    dv().setBigInt64(base + 24, BigInt(row[3]), true);
+  });
+  return { ptr, len: rows.length };
+}
+
+function readOptStrRes(out) {
+  const base = Number(out);
+  return [
+    Number(dv().getBigInt64(base, true)),
+    Number(dv().getBigInt64(base + 8, true)),
+    dv().getInt32(base + 16, true),
+    Number(dv().getBigInt64(base + 24, true)),
+  ];
+}
+
+function readOptStrResRows(out) {
+  const list = readCList(out);
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    const base = list.ptr + index * 32;
+    rows.push([
+      Number(dv().getBigInt64(base, true)),
+      Number(dv().getBigInt64(base + 8, true)),
+      dv().getInt32(base + 16, true),
+      Number(dv().getBigInt64(base + 24, true)),
+    ]);
+  }
+  return { ...list, rows };
+}
+
+function showOptResStr(row) {
+  if (row[0] !== 0) {
+    return `none:${row.slice(1).join(",")}`;
+  }
+  return row[1] === 0
+    ? `ok:${optResRowText(row)}`
+    : `err:${row[1]}:${optResRowText(row)}`;
+}
+
+const optresStrOkOut = e.octo_alloc(32n);
+const optresStrOkStr = allocString("hi");
+e.wasm_optresstr_echo(
+  optresStrOkOut,
+  0n,
+  0n,
+  optresStrOkStr.ptr,
+  BigInt(optresStrOkStr.len),
+);
+const optresStrOk = readOptStrRes(optresStrOkOut);
+const optresStrOkText = optResRowText(optresStrOk);
+check(
+  optresStrOk[0] === 0 && optresStrOk[1] === 0 && optresStrOk[3] === 2 &&
+    optresStrOkText === "hi",
+  `optresstr echo ok ${optresStrOk.join(",")}:${optresStrOkText}`,
+);
+console.log(
+  `wasm_optresstr_echo_ok=${optresStrOk[0]}:${optresStrOk[1]},${optresStrOkText},${optresStrOk[3]}`,
+);
+e.octo_free(optresStrOk[2]);
+e.octo_free(optresStrOkOut);
+
+const optresStrErrOut = e.octo_alloc(32n);
+const optresStrErrStr = allocString("oops");
+e.wasm_optresstr_echo(
+  optresStrErrOut,
+  0n,
+  5n,
+  optresStrErrStr.ptr,
+  BigInt(optresStrErrStr.len),
+);
+const optresStrErr = readOptStrRes(optresStrErrOut);
+const optresStrErrText = optResRowText(optresStrErr);
+check(
+  optresStrErr[0] === 0 && optresStrErr[1] === 1 && optresStrErr[3] === 4 &&
+    optresStrErrText === "oops",
+  `optresstr echo err ${optresStrErr.join(",")}:${optresStrErrText}`,
+);
+console.log(
+  `wasm_optresstr_echo_err=${optresStrErr[0]}:${optresStrErr[1]},${optresStrErrText},${optresStrErr[3]}`,
+);
+e.octo_free(optresStrErr[2]);
+e.octo_free(optresStrErrOut);
+
+const optresStrNoneOut = e.octo_alloc(32n);
+e.wasm_optresstr_echo(optresStrNoneOut, 3n, 9n, 11, 13n);
+const optresStrNone = readOptStrRes(optresStrNoneOut);
+check(
+  optresStrNone.join(",") === "1,0,0,0",
+  `optresstr echo none ${optresStrNone}`,
+);
+console.log(`wasm_optresstr_echo_none=${optresStrNone.join(",")}`);
+e.octo_free(optresStrNoneOut);
+
+const optresStrMake0Out = e.octo_alloc(32n);
+e.wasm_optresstr_make(optresStrMake0Out, 0n);
+const optresStrMake0 = readOptStrRes(optresStrMake0Out);
+const optresStrMake0Text = optResRowText(optresStrMake0);
+check(
+  optresStrMake0[0] === 0 && optresStrMake0[1] === 0 &&
+    optresStrMake0[3] === 5 && optresStrMake0Text === "made!",
+  `optresstr make0 ${optresStrMake0.join(",")}:${optresStrMake0Text}`,
+);
+console.log(
+  `wasm_optresstr_make0=${optresStrMake0[0]}:${optresStrMake0[1]},${optresStrMake0Text},${optresStrMake0[3]}`,
+);
+e.octo_free(optresStrMake0[2]);
+e.octo_free(optresStrMake0Out);
+
+const optresStrMake1Out = e.octo_alloc(32n);
+e.wasm_optresstr_make(optresStrMake1Out, 1n);
+const optresStrMake1 = readOptStrRes(optresStrMake1Out);
+const optresStrMake1Text = optResRowText(optresStrMake1);
+check(
+  optresStrMake1[0] === 0 && optresStrMake1[1] === 1 &&
+    optresStrMake1[3] === 4 && optresStrMake1Text === "bad?",
+  `optresstr make1 ${optresStrMake1.join(",")}:${optresStrMake1Text}`,
+);
+console.log(
+  `wasm_optresstr_make1=${optresStrMake1[0]}:${optresStrMake1[1]},${optresStrMake1Text},${optresStrMake1[3]}`,
+);
+e.octo_free(optresStrMake1[2]);
+e.octo_free(optresStrMake1Out);
+
+const optresStrMake2Out = e.octo_alloc(32n);
+e.wasm_optresstr_make(optresStrMake2Out, 2n);
+const optresStrMake2 = readOptStrRes(optresStrMake2Out);
+check(
+  optresStrMake2.join(",") === "1,0,0,0",
+  `optresstr make2 ${optresStrMake2}`,
+);
+console.log(`wasm_optresstr_make2=${optresStrMake2.join(",")}`);
+e.octo_free(optresStrMake2Out);
+
+const optresStrWrapOkOut = e.octo_alloc(32n);
+const optresStrWrapOkStr = allocString("x");
+e.wasm_optresstr_wrap(
+  optresStrWrapOkOut,
+  0n,
+  0n,
+  optresStrWrapOkStr.ptr,
+  BigInt(optresStrWrapOkStr.len),
+);
+const optresStrWrapOk = readOptStrRes(optresStrWrapOkOut);
+const optresStrWrapOkText = optResRowText(optresStrWrapOk);
+check(
+  optresStrWrapOk[0] === 0 && optresStrWrapOk[1] === 0 && optresStrWrapOkText === "<x>",
+  `optresstr wrap ok ${optresStrWrapOk.join(",")}:${optresStrWrapOkText}`,
+);
+console.log(`wasm_optresstr_wrap_ok=${optresStrWrapOkText}`);
+e.octo_free(optresStrWrapOk[2]);
+e.octo_free(optresStrWrapOkOut);
+
+const optresStrWrapErrOut = e.octo_alloc(32n);
+const optresStrWrapErrStr = allocString("y");
+e.wasm_optresstr_wrap(
+  optresStrWrapErrOut,
+  0n,
+  1n,
+  optresStrWrapErrStr.ptr,
+  BigInt(optresStrWrapErrStr.len),
+);
+const optresStrWrapErr = readOptStrRes(optresStrWrapErrOut);
+const optresStrWrapErrText = optResRowText(optresStrWrapErr);
+check(
+  optresStrWrapErr[0] === 0 && optresStrWrapErr[1] === 1 &&
+    optresStrWrapErrText === "y?",
+  `optresstr wrap err ${optresStrWrapErr.join(",")}:${optresStrWrapErrText}`,
+);
+console.log(`wasm_optresstr_wrap_err=${optresStrWrapErrText}`);
+e.octo_free(optresStrWrapErr[2]);
+e.octo_free(optresStrWrapErrOut);
+
+const optresStrWrapNoneOut = e.octo_alloc(32n);
+e.wasm_optresstr_wrap(optresStrWrapNoneOut, 3n, 9n, 11, 13n);
+const optresStrWrapNone = readOptStrRes(optresStrWrapNoneOut);
+check(
+  optresStrWrapNone.join(",") === "1,0,0,0",
+  `optresstr wrap none ${optresStrWrapNone}`,
+);
+console.log(`wasm_optresstr_wrap_none=${optresStrWrapNone.join(",")}`);
+e.octo_free(optresStrWrapNoneOut);
+
+const optresStrRowsEchoOut = e.octo_alloc(16n);
+const optresStrRowsEchoStr = allocString("oops");
+const optresStrRowsEchoIn = allocOptStrResRows([
+  [0, 0, optresStrRowsEchoStr.ptr, optresStrRowsEchoStr.len],
+  [0, 1, 0, 0],
+  [3, 9, 11, 13],
+]);
+e.wasm_optresstr_rows_echo(
+  optresStrRowsEchoOut,
+  optresStrRowsEchoIn.ptr,
+  BigInt(optresStrRowsEchoIn.len),
+);
+const optresStrRowsEcho = readOptStrResRows(optresStrRowsEchoOut);
+const optresStrRowsEchoText = optresStrRowsEcho.rows
+  .map(showOptResStr)
+  .join(";");
+check(
+  optresStrRowsEchoText === "ok:oops;err:1:;none:0,0,0",
+  `optresstr rows echo ${optresStrRowsEchoText}`,
+);
+console.log(`wasm_optresstr_rows_echo=${optresStrRowsEchoText}`);
+e.octo_free(optresStrRowsEcho.rows[0][2]);
+e.octo_free(optresStrRowsEcho.ptr);
+e.octo_free(optresStrRowsEchoOut);
+
+const optresStrRowsMake0Out = e.octo_alloc(16n);
+e.wasm_optresstr_rows_make(optresStrRowsMake0Out, 0n);
+const optresStrRowsMake0 = readOptStrResRows(optresStrRowsMake0Out);
+const optresStrRowsMake0Text = optresStrRowsMake0.rows
+  .map(showOptResStr)
+  .join(";");
+check(
+  optresStrRowsMake0Text === "ok:ab;err:1:cd;none:0,0,0",
+  `optresstr rows make0 ${optresStrRowsMake0Text}`,
+);
+console.log(`wasm_optresstr_rows_make0=${optresStrRowsMake0Text}`);
+e.octo_free(optresStrRowsMake0.rows[0][2]);
+e.octo_free(optresStrRowsMake0.rows[1][2]);
+e.octo_free(optresStrRowsMake0.ptr);
+e.octo_free(optresStrRowsMake0Out);
+
+const optresStrRowsMake1Out = e.octo_alloc(16n);
+e.wasm_optresstr_rows_make(optresStrRowsMake1Out, 1n);
+const optresStrRowsMake1 = readOptStrResRows(optresStrRowsMake1Out);
+check(
+  optresStrRowsMake1.len === 0,
+  `optresstr rows make1 ${optresStrRowsMake1.len}`,
+);
+console.log(`wasm_optresstr_rows_make1=${optresStrRowsMake1.len}`);
+if (optresStrRowsMake1.ptr !== 0) e.octo_free(optresStrRowsMake1.ptr);
+e.octo_free(optresStrRowsMake1Out);
+
+const optresStrRowsMake2Out = e.octo_alloc(16n);
+e.wasm_optresstr_rows_make(optresStrRowsMake2Out, 2n);
+const optresStrRowsMake2 = readOptStrResRows(optresStrRowsMake2Out);
+const optresStrRowsMake2Text = optresStrRowsMake2.rows
+  .map(showOptResStr)
+  .join(";");
+check(
+  optresStrRowsMake2Text === "none:0,0,0",
+  `optresstr rows make2 ${optresStrRowsMake2Text}`,
+);
+console.log(`wasm_optresstr_rows_make2=${optresStrRowsMake2Text}`);
+e.octo_free(optresStrRowsMake2.ptr);
+e.octo_free(optresStrRowsMake2Out);
+
+// Option[Option[Str]] C ABI values and list rows (D368): 32-byte rows
+// with wasm32 layout {i64 outer tag, i64 inner tag, i32 ptr + pad, i64 len}.
+function allocOptOptStrRows(rows) {
+  const ptr = e.octo_alloc(BigInt(rows.length * 32));
+  rows.forEach((row, index) => {
+    const base = ptr + index * 32;
+    dv().setBigInt64(base, BigInt(row[0]), true);
+    dv().setBigInt64(base + 8, BigInt(row[1]), true);
+    dv().setInt32(base + 16, row[2], true);
+    dv().setBigInt64(base + 24, BigInt(row[3]), true);
+  });
+  return { ptr, len: rows.length };
+}
+
+function readOptOptStr(out) {
+  const base = Number(out);
+  return [
+    Number(dv().getBigInt64(base, true)),
+    Number(dv().getBigInt64(base + 8, true)),
+    dv().getInt32(base + 16, true),
+    Number(dv().getBigInt64(base + 24, true)),
+  ];
+}
+
+function readOptOptStrRows(out) {
+  const list = readCList(out);
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    const base = list.ptr + index * 32;
+    rows.push([
+      Number(dv().getBigInt64(base, true)),
+      Number(dv().getBigInt64(base + 8, true)),
+      dv().getInt32(base + 16, true),
+      Number(dv().getBigInt64(base + 24, true)),
+    ]);
+  }
+  return { ...list, rows };
+}
+
+function showOptOptStr(row) {
+  if (row[0] !== 0) return `none:${row.slice(1).join(",")}`;
+  if (row[1] !== 0) return `some_none:${row.slice(1).join(",")}`;
+  return `some:${optResRowText(row)}`;
+}
+
+const optOptStrEchoSomeOut = e.octo_alloc(32n);
+const optOptStrEchoSomeStr = allocString("hi");
+e.wasm_optoptstr_echo(
+  optOptStrEchoSomeOut,
+  0n,
+  0n,
+  optOptStrEchoSomeStr.ptr,
+  BigInt(optOptStrEchoSomeStr.len),
+);
+const optOptStrEchoSome = readOptOptStr(optOptStrEchoSomeOut);
+const optOptStrEchoSomeText = showOptOptStr(optOptStrEchoSome);
+check(
+  optOptStrEchoSomeText === "some:hi" && optOptStrEchoSome[3] === 2,
+  `optoptstr echo some ${optOptStrEchoSome.join(",")}:${optOptStrEchoSomeText}`,
+);
+console.log(
+  `wasm_optoptstr_echo_some=${optOptStrEchoSome[0]}:${optOptStrEchoSome[1]},${optOptStrEchoSomeText},${optOptStrEchoSome[3]}`,
+);
+e.octo_free(optOptStrEchoSome[2]);
+e.octo_free(optOptStrEchoSomeOut);
+
+const optOptStrEchoInnerNoneOut = e.octo_alloc(32n);
+e.wasm_optoptstr_echo(optOptStrEchoInnerNoneOut, 0n, 1n, 0, 0n);
+const optOptStrEchoInnerNone = readOptOptStr(optOptStrEchoInnerNoneOut);
+const optOptStrEchoInnerNoneText = showOptOptStr(optOptStrEchoInnerNone);
+check(
+  optOptStrEchoInnerNoneText === "some_none:1,0,0",
+  `optoptstr echo inner none ${optOptStrEchoInnerNone.join(",")}:${optOptStrEchoInnerNoneText}`,
+);
+console.log(
+  `wasm_optoptstr_echo_inner_none=${optOptStrEchoInnerNone.join(",")}`,
+);
+e.octo_free(optOptStrEchoInnerNoneOut);
+
+const optOptStrEchoNoneOut = e.octo_alloc(32n);
+e.wasm_optoptstr_echo(optOptStrEchoNoneOut, 3n, 9n, 11, 13n);
+const optOptStrEchoNone = readOptOptStr(optOptStrEchoNoneOut);
+check(
+  optOptStrEchoNone.join(",") === "1,0,0,0",
+  `optoptstr echo none ${optOptStrEchoNone}`,
+);
+console.log(`wasm_optoptstr_echo_none=${optOptStrEchoNone.join(",")}`);
+e.octo_free(optOptStrEchoNoneOut);
+
+const optOptStrMake0Out = e.octo_alloc(32n);
+e.wasm_optoptstr_make(optOptStrMake0Out, 0n);
+const optOptStrMake0 = readOptOptStr(optOptStrMake0Out);
+const optOptStrMake0Text = showOptOptStr(optOptStrMake0);
+check(
+  optOptStrMake0Text === "some:made!" && optOptStrMake0[3] === 5,
+  `optoptstr make0 ${optOptStrMake0.join(",")}:${optOptStrMake0Text}`,
+);
+console.log(
+  `wasm_optoptstr_make0=${optOptStrMake0[0]}:${optOptStrMake0[1]},${optOptStrMake0Text},${optOptStrMake0[3]}`,
+);
+e.octo_free(optOptStrMake0[2]);
+e.octo_free(optOptStrMake0Out);
+
+const optOptStrMake1Out = e.octo_alloc(32n);
+e.wasm_optoptstr_make(optOptStrMake1Out, 1n);
+const optOptStrMake1 = readOptOptStr(optOptStrMake1Out);
+const optOptStrMake1Text = showOptOptStr(optOptStrMake1);
+check(
+  optOptStrMake1Text === "some_none:1,0,0",
+  `optoptstr make1 ${optOptStrMake1.join(",")}:${optOptStrMake1Text}`,
+);
+console.log(`wasm_optoptstr_make1=${optOptStrMake1Text}`);
+e.octo_free(optOptStrMake1Out);
+
+const optOptStrMake2Out = e.octo_alloc(32n);
+e.wasm_optoptstr_make(optOptStrMake2Out, 2n);
+const optOptStrMake2 = readOptOptStr(optOptStrMake2Out);
+check(
+  optOptStrMake2.join(",") === "1,0,0,0",
+  `optoptstr make2 ${optOptStrMake2}`,
+);
+console.log(`wasm_optoptstr_make2=${optOptStrMake2.join(",")}`);
+e.octo_free(optOptStrMake2Out);
+
+const optOptStrWrapSomeOut = e.octo_alloc(32n);
+const optOptStrWrapSomeStr = allocString("x");
+e.wasm_optoptstr_wrap(
+  optOptStrWrapSomeOut,
+  0n,
+  0n,
+  optOptStrWrapSomeStr.ptr,
+  BigInt(optOptStrWrapSomeStr.len),
+);
+const optOptStrWrapSome = readOptOptStr(optOptStrWrapSomeOut);
+const optOptStrWrapSomeText = showOptOptStr(optOptStrWrapSome);
+check(
+  optOptStrWrapSomeText === "some:<x>",
+  `optoptstr wrap some ${optOptStrWrapSome.join(",")}:${optOptStrWrapSomeText}`,
+);
+console.log(`wasm_optoptstr_wrap_some=${optOptStrWrapSomeText}`);
+e.octo_free(optOptStrWrapSome[2]);
+e.octo_free(optOptStrWrapSomeOut);
+
+const optOptStrWrapInnerNoneOut = e.octo_alloc(32n);
+e.wasm_optoptstr_wrap(optOptStrWrapInnerNoneOut, 0n, 1n, 0, 0n);
+const optOptStrWrapInnerNone = readOptOptStr(optOptStrWrapInnerNoneOut);
+const optOptStrWrapInnerNoneText = showOptOptStr(optOptStrWrapInnerNone);
+check(
+  optOptStrWrapInnerNoneText === "some_none:1,0,0",
+  `optoptstr wrap inner none ${optOptStrWrapInnerNone.join(",")}:${optOptStrWrapInnerNoneText}`,
+);
+console.log(
+  `wasm_optoptstr_wrap_inner_none=${optOptStrWrapInnerNoneText}`,
+);
+e.octo_free(optOptStrWrapInnerNoneOut);
+
+const optOptStrWrapNoneOut = e.octo_alloc(32n);
+e.wasm_optoptstr_wrap(optOptStrWrapNoneOut, 3n, 9n, 11, 13n);
+const optOptStrWrapNone = readOptOptStr(optOptStrWrapNoneOut);
+check(
+  optOptStrWrapNone.join(",") === "1,0,0,0",
+  `optoptstr wrap none ${optOptStrWrapNone}`,
+);
+console.log(`wasm_optoptstr_wrap_none=${optOptStrWrapNone.join(",")}`);
+e.octo_free(optOptStrWrapNoneOut);
+
+const optOptStrRowsEchoOut = e.octo_alloc(16n);
+const optOptStrRowsEchoStr = allocString("oops");
+const optOptStrRowsEchoIn = allocOptOptStrRows([
+  [0, 0, optOptStrRowsEchoStr.ptr, optOptStrRowsEchoStr.len],
+  [0, 1, 0, 0],
+  [3, 9, 11, 13],
+]);
+e.wasm_optoptstr_rows_echo(
+  optOptStrRowsEchoOut,
+  optOptStrRowsEchoIn.ptr,
+  BigInt(optOptStrRowsEchoIn.len),
+);
+const optOptStrRowsEcho = readOptOptStrRows(optOptStrRowsEchoOut);
+const optOptStrRowsEchoText = optOptStrRowsEcho.rows
+  .map(showOptOptStr)
+  .join(";");
+check(
+  optOptStrRowsEchoText === "some:oops;some_none:1,0,0;none:0,0,0",
+  `optoptstr rows echo ${optOptStrRowsEchoText}`,
+);
+console.log(`wasm_optoptstr_rows_echo=${optOptStrRowsEchoText}`);
+e.octo_free(optOptStrRowsEcho.rows[0][2]);
+e.octo_free(optOptStrRowsEcho.ptr);
+e.octo_free(optOptStrRowsEchoOut);
+
+const optOptStrRowsMake0Out = e.octo_alloc(16n);
+e.wasm_optoptstr_rows_make(optOptStrRowsMake0Out, 0n);
+const optOptStrRowsMake0 = readOptOptStrRows(optOptStrRowsMake0Out);
+const optOptStrRowsMake0Text = optOptStrRowsMake0.rows
+  .map(showOptOptStr)
+  .join(";");
+check(
+  optOptStrRowsMake0Text === "some:ab;some_none:1,0,0;none:0,0,0",
+  `optoptstr rows make0 ${optOptStrRowsMake0Text}`,
+);
+console.log(`wasm_optoptstr_rows_make0=${optOptStrRowsMake0Text}`);
+e.octo_free(optOptStrRowsMake0.rows[0][2]);
+e.octo_free(optOptStrRowsMake0.ptr);
+e.octo_free(optOptStrRowsMake0Out);
+
+const optOptStrRowsMake1Out = e.octo_alloc(16n);
+e.wasm_optoptstr_rows_make(optOptStrRowsMake1Out, 1n);
+const optOptStrRowsMake1 = readOptOptStrRows(optOptStrRowsMake1Out);
+check(
+  optOptStrRowsMake1.len === 0,
+  `optoptstr rows make1 ${optOptStrRowsMake1.len}`,
+);
+console.log(`wasm_optoptstr_rows_make1=${optOptStrRowsMake1.len}`);
+if (optOptStrRowsMake1.ptr !== 0) e.octo_free(optOptStrRowsMake1.ptr);
+e.octo_free(optOptStrRowsMake1Out);
+
+const optOptStrRowsMake2Out = e.octo_alloc(16n);
+e.wasm_optoptstr_rows_make(optOptStrRowsMake2Out, 2n);
+const optOptStrRowsMake2 = readOptOptStrRows(optOptStrRowsMake2Out);
+const optOptStrRowsMake2Text = optOptStrRowsMake2.rows
+  .map(showOptOptStr)
+  .join(";");
+check(
+  optOptStrRowsMake2Text === "none:0,0,0",
+  `optoptstr rows make2 ${optOptStrRowsMake2Text}`,
+);
+console.log(`wasm_optoptstr_rows_make2=${optOptStrRowsMake2Text}`);
+e.octo_free(optOptStrRowsMake2.ptr);
+e.octo_free(optOptStrRowsMake2Out);
+
+// Option[Option[Option[Str]]] C ABI values and list rows (D369): 40-byte
+// rows with wasm32 layout {i64 outer tag, i64 mid tag, i64 inner tag,
+// i32 ptr + pad, i64 len}.
+function allocOptOptOptStrRows(rows) {
+  const ptr = e.octo_alloc(BigInt(rows.length * 40));
+  rows.forEach((row, index) => {
+    const base = ptr + index * 40;
+    dv().setBigInt64(base, BigInt(row[0]), true);
+    dv().setBigInt64(base + 8, BigInt(row[1]), true);
+    dv().setBigInt64(base + 16, BigInt(row[2]), true);
+    dv().setInt32(base + 24, row[3], true);
+    dv().setBigInt64(base + 32, BigInt(row[4]), true);
+  });
+  return { ptr, len: rows.length };
+}
+
+function readOptOptOptStr(out) {
+  const base = Number(out);
+  return [
+    Number(dv().getBigInt64(base, true)),
+    Number(dv().getBigInt64(base + 8, true)),
+    Number(dv().getBigInt64(base + 16, true)),
+    dv().getInt32(base + 24, true),
+    Number(dv().getBigInt64(base + 32, true)),
+  ];
+}
+
+function readOptOptOptStrRows(out) {
+  const list = readCList(out);
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    const base = list.ptr + index * 40;
+    rows.push([
+      Number(dv().getBigInt64(base, true)),
+      Number(dv().getBigInt64(base + 8, true)),
+      Number(dv().getBigInt64(base + 16, true)),
+      dv().getInt32(base + 24, true),
+      Number(dv().getBigInt64(base + 32, true)),
+    ]);
+  }
+  return { ...list, rows };
+}
+
+function showOptOptOptStr(row) {
+  if (row[0] !== 0) return `none:${row.slice(1).join(",")}`;
+  if (row[1] !== 0) return `mid_none:${row.slice(1).join(",")}`;
+  if (row[2] !== 0) return `inner_none:${row.slice(1).join(",")}`;
+  const text = row[4] === 0
+    ? ""
+    : decoder.decode(new Uint8Array(e.memory.buffer, row[3], row[4]));
+  return `some:${text}`;
+}
+
+const optOptOptStrEchoSomeOut = e.octo_alloc(40n);
+const optOptOptStrEchoSomeStr = allocString("hi");
+e.wasm_optoptoptstr_echo(
+  optOptOptStrEchoSomeOut,
+  0n,
+  0n,
+  0n,
+  optOptOptStrEchoSomeStr.ptr,
+  BigInt(optOptOptStrEchoSomeStr.len),
+);
+const optOptOptStrEchoSome = readOptOptOptStr(optOptOptStrEchoSomeOut);
+const optOptOptStrEchoSomeText = showOptOptOptStr(optOptOptStrEchoSome);
+check(
+  optOptOptStrEchoSomeText === "some:hi" && optOptOptStrEchoSome[4] === 2,
+  `optoptoptstr echo some ${optOptOptStrEchoSome.join(",")}:${optOptOptStrEchoSomeText}`,
+);
+console.log(
+  `wasm_optoptoptstr_echo_some=${optOptOptStrEchoSome[0]}:${optOptOptStrEchoSome[1]}:${optOptOptStrEchoSome[2]},${optOptOptStrEchoSomeText},${optOptOptStrEchoSome[4]}`,
+);
+e.octo_free(optOptOptStrEchoSome[3]);
+e.octo_free(optOptOptStrEchoSomeOut);
+
+const optOptOptStrEchoMidNoneOut = e.octo_alloc(40n);
+e.wasm_optoptoptstr_echo(optOptOptStrEchoMidNoneOut, 0n, 1n, 9n, 11, 13n);
+const optOptOptStrEchoMidNone = readOptOptOptStr(optOptOptStrEchoMidNoneOut);
+check(
+  optOptOptStrEchoMidNone.join(",") === "0,1,0,0,0",
+  `optoptoptstr echo mid none ${optOptOptStrEchoMidNone}`,
+);
+console.log(`wasm_optoptoptstr_echo_mid_none=${optOptOptStrEchoMidNone.join(",")}`);
+e.octo_free(optOptOptStrEchoMidNoneOut);
+
+const optOptOptStrEchoInnerNoneOut = e.octo_alloc(40n);
+e.wasm_optoptoptstr_echo(optOptOptStrEchoInnerNoneOut, 0n, 0n, 1n, 11, 13n);
+const optOptOptStrEchoInnerNone = readOptOptOptStr(optOptOptStrEchoInnerNoneOut);
+check(
+  optOptOptStrEchoInnerNone.join(",") === "0,0,1,0,0",
+  `optoptoptstr echo inner none ${optOptOptStrEchoInnerNone}`,
+);
+console.log(
+  `wasm_optoptoptstr_echo_inner_none=${optOptOptStrEchoInnerNone.join(",")}`,
+);
+e.octo_free(optOptOptStrEchoInnerNoneOut);
+
+const optOptOptStrEchoNoneOut = e.octo_alloc(40n);
+e.wasm_optoptoptstr_echo(optOptOptStrEchoNoneOut, 3n, 5n, 7n, 11, 13n);
+const optOptOptStrEchoNone = readOptOptOptStr(optOptOptStrEchoNoneOut);
+check(
+  optOptOptStrEchoNone.join(",") === "1,0,0,0,0",
+  `optoptoptstr echo none ${optOptOptStrEchoNone}`,
+);
+console.log(`wasm_optoptoptstr_echo_none=${optOptOptStrEchoNone.join(",")}`);
+e.octo_free(optOptOptStrEchoNoneOut);
+
+for (const which of [0n, 1n, 2n, 3n]) {
+  const out = e.octo_alloc(40n);
+  e.wasm_optoptoptstr_make(out, which);
+  const row = readOptOptOptStr(out);
+  const text = showOptOptOptStr(row);
+  if (which === 0n) {
+    check(
+      text === "some:made!" && row[4] === 5,
+      `optoptoptstr make0 ${row.join(",")}:${text}`,
+    );
+    e.octo_free(row[3]);
+  } else if (which === 1n) {
+    check(
+      row.join(",") === "0,0,1,0,0",
+      `optoptoptstr make1 ${row}`,
+    );
+  } else if (which === 2n) {
+    check(
+      row.join(",") === "0,1,0,0,0",
+      `optoptoptstr make2 ${row}`,
+    );
+  } else {
+    check(
+      row.join(",") === "1,0,0,0,0",
+      `optoptoptstr make3 ${row}`,
+    );
+  }
+  const makeDetail = which === 0n ? `,${row[4]}` : "";
+  console.log(
+    `wasm_optoptoptstr_make${which}=${row[0]}:${row[1]}:${row[2]},${text}${makeDetail}`,
+  );
+  e.octo_free(out);
+}
+
+const optOptOptStrWrapSomeOut = e.octo_alloc(40n);
+const optOptOptStrWrapSomeStr = allocString("x");
+e.wasm_optoptoptstr_wrap(
+  optOptOptStrWrapSomeOut,
+  0n,
+  0n,
+  0n,
+  optOptOptStrWrapSomeStr.ptr,
+  BigInt(optOptOptStrWrapSomeStr.len),
+);
+const optOptOptStrWrapSome = readOptOptOptStr(optOptOptStrWrapSomeOut);
+const optOptOptStrWrapSomeText = showOptOptOptStr(optOptOptStrWrapSome);
+check(
+  optOptOptStrWrapSomeText === "some:<x>",
+  `optoptoptstr wrap some ${optOptOptStrWrapSome.join(",")}:${optOptOptStrWrapSomeText}`,
+);
+console.log(`wasm_optoptoptstr_wrap_some=${optOptOptStrWrapSomeText}`);
+e.octo_free(optOptOptStrWrapSome[3]);
+e.octo_free(optOptOptStrWrapSomeOut);
+
+const optOptOptStrWrapInnerNoneOut = e.octo_alloc(40n);
+e.wasm_optoptoptstr_wrap(optOptOptStrWrapInnerNoneOut, 0n, 0n, 1n, 0, 0n);
+const optOptOptStrWrapInnerNone = readOptOptOptStr(optOptOptStrWrapInnerNoneOut);
+check(
+  optOptOptStrWrapInnerNone.join(",") === "0,0,1,0,0",
+  `optoptoptstr wrap inner none ${optOptOptStrWrapInnerNone}`,
+);
+console.log(
+  `wasm_optoptoptstr_wrap_inner_none=${optOptOptStrWrapInnerNone.join(",")}`,
+);
+e.octo_free(optOptOptStrWrapInnerNoneOut);
+
+const optOptOptStrWrapNoneOut = e.octo_alloc(40n);
+e.wasm_optoptoptstr_wrap(optOptOptStrWrapNoneOut, 3n, 5n, 7n, 11, 13n);
+const optOptOptStrWrapNone = readOptOptOptStr(optOptOptStrWrapNoneOut);
+check(
+  optOptOptStrWrapNone.join(",") === "1,0,0,0,0",
+  `optoptoptstr wrap none ${optOptOptStrWrapNone}`,
+);
+console.log(`wasm_optoptoptstr_wrap_none=${optOptOptStrWrapNone.join(",")}`);
+e.octo_free(optOptOptStrWrapNoneOut);
+
+const optOptOptStrRowsEchoOut = e.octo_alloc(16n);
+const optOptOptStrRowsEchoStr = allocString("oops");
+const optOptOptStrRowsEchoIn = allocOptOptOptStrRows([
+  [0, 0, 0, optOptOptStrRowsEchoStr.ptr, optOptOptStrRowsEchoStr.len],
+  [0, 0, 1, 0, 0],
+  [0, 1, 9, 0, 0],
+  [3, 5, 7, 11, 13],
+]);
+e.wasm_optoptoptstr_rows_echo(
+  optOptOptStrRowsEchoOut,
+  optOptOptStrRowsEchoIn.ptr,
+  BigInt(optOptOptStrRowsEchoIn.len),
+);
+const optOptOptStrRowsEcho = readOptOptOptStrRows(optOptOptStrRowsEchoOut);
+const optOptOptStrRowsEchoText = optOptOptStrRowsEcho.rows
+  .map(showOptOptOptStr)
+  .join(";");
+check(
+  optOptOptStrRowsEchoText === "some:oops;inner_none:0,1,0,0;mid_none:1,0,0,0;none:0,0,0,0",
+  `optoptoptstr rows echo ${optOptOptStrRowsEchoText}`,
+);
+console.log(`wasm_optoptoptstr_rows_echo=${optOptOptStrRowsEchoText}`);
+e.octo_free(optOptOptStrRowsEcho.rows[0][3]);
+e.octo_free(optOptOptStrRowsEcho.ptr);
+e.octo_free(optOptOptStrRowsEchoOut);
+
+const optOptOptStrRowsMake0Out = e.octo_alloc(16n);
+e.wasm_optoptoptstr_rows_make(optOptOptStrRowsMake0Out, 0n);
+const optOptOptStrRowsMake0 = readOptOptOptStrRows(optOptOptStrRowsMake0Out);
+const optOptOptStrRowsMake0Text = optOptOptStrRowsMake0.rows
+  .map(showOptOptOptStr)
+  .join(";");
+check(
+  optOptOptStrRowsMake0Text === "some:ab;inner_none:0,1,0,0;mid_none:1,0,0,0;none:0,0,0,0",
+  `optoptoptstr rows make0 ${optOptOptStrRowsMake0Text}`,
+);
+console.log(`wasm_optoptoptstr_rows_make0=${optOptOptStrRowsMake0Text}`);
+e.octo_free(optOptOptStrRowsMake0.rows[0][3]);
+e.octo_free(optOptOptStrRowsMake0.ptr);
+e.octo_free(optOptOptStrRowsMake0Out);
+
+const optOptOptStrRowsMake1Out = e.octo_alloc(16n);
+e.wasm_optoptoptstr_rows_make(optOptOptStrRowsMake1Out, 1n);
+const optOptOptStrRowsMake1 = readOptOptOptStrRows(optOptOptStrRowsMake1Out);
+check(
+  optOptOptStrRowsMake1.len === 0,
+  `optoptoptstr rows make1 ${optOptOptStrRowsMake1.len}`,
+);
+console.log(`wasm_optoptoptstr_rows_make1=${optOptOptStrRowsMake1.len}`);
+if (optOptOptStrRowsMake1.ptr !== 0) e.octo_free(optOptOptStrRowsMake1.ptr);
+e.octo_free(optOptOptStrRowsMake1Out);
+
+const optOptOptStrRowsMake2Out = e.octo_alloc(16n);
+e.wasm_optoptoptstr_rows_make(optOptOptStrRowsMake2Out, 2n);
+const optOptOptStrRowsMake2 = readOptOptOptStrRows(optOptOptStrRowsMake2Out);
+const optOptOptStrRowsMake2Text = optOptOptStrRowsMake2.rows
+  .map(showOptOptOptStr)
+  .join(";");
+check(
+  optOptOptStrRowsMake2Text === "none:0,0,0,0",
+  `optoptoptstr rows make2 ${optOptOptStrRowsMake2Text}`,
+);
+console.log(`wasm_optoptoptstr_rows_make2=${optOptOptStrRowsMake2Text}`);
+e.octo_free(optOptOptStrRowsMake2.ptr);
+e.octo_free(optOptOptStrRowsMake2Out);
+
+// Option[Option[Option[Option[Str]]]] C ABI values and list rows (D370):
+// 48-byte rows with wasm32 layout {i64 outer tag, i64 second tag, i64 third
+// tag, i64 inner tag, i32 ptr + pad, i64 len}.
+function allocOptOptOptOptStrRows(rows) {
+  const ptr = e.octo_alloc(BigInt(rows.length * 48));
+  rows.forEach((row, index) => {
+    const base = ptr + index * 48;
+    dv().setBigInt64(base, BigInt(row[0]), true);
+    dv().setBigInt64(base + 8, BigInt(row[1]), true);
+    dv().setBigInt64(base + 16, BigInt(row[2]), true);
+    dv().setBigInt64(base + 24, BigInt(row[3]), true);
+    dv().setInt32(base + 32, row[4], true);
+    dv().setBigInt64(base + 40, BigInt(row[5]), true);
+  });
+  return { ptr, len: rows.length };
+}
+
+function readOptOptOptOptStr(out) {
+  const base = Number(out);
+  return [
+    Number(dv().getBigInt64(base, true)),
+    Number(dv().getBigInt64(base + 8, true)),
+    Number(dv().getBigInt64(base + 16, true)),
+    Number(dv().getBigInt64(base + 24, true)),
+    dv().getInt32(base + 32, true),
+    Number(dv().getBigInt64(base + 40, true)),
+  ];
+}
+
+function readOptOptOptOptStrRows(out) {
+  const list = readCList(out);
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    const base = list.ptr + index * 48;
+    rows.push([
+      Number(dv().getBigInt64(base, true)),
+      Number(dv().getBigInt64(base + 8, true)),
+      Number(dv().getBigInt64(base + 16, true)),
+      Number(dv().getBigInt64(base + 24, true)),
+      dv().getInt32(base + 32, true),
+      Number(dv().getBigInt64(base + 40, true)),
+    ]);
+  }
+  return { ...list, rows };
+}
+
+function showOptOptOptOptStr(row) {
+  if (row[0] !== 0) return `none:${row.slice(1).join(",")}`;
+  if (row[1] !== 0) return `mid_none:${row.slice(1).join(",")}`;
+  if (row[2] !== 0) return `mid2_none:${row.slice(1).join(",")}`;
+  if (row[3] !== 0) return `inner_none:${row.slice(1).join(",")}`;
+  const text = row[5] === 0
+    ? ""
+    : decoder.decode(new Uint8Array(e.memory.buffer, row[4], row[5]));
+  return `some:${text}`;
+}
+
+const optOptOptOptStrEchoSomeOut = e.octo_alloc(48n);
+const optOptOptOptStrEchoSomeStr = allocString("hi");
+e.wasm_optoptoptoptstr_echo(
+  optOptOptOptStrEchoSomeOut,
+  0n,
+  0n,
+  0n,
+  0n,
+  optOptOptOptStrEchoSomeStr.ptr,
+  BigInt(optOptOptOptStrEchoSomeStr.len),
+);
+const optOptOptOptStrEchoSome = readOptOptOptOptStr(optOptOptOptStrEchoSomeOut);
+const optOptOptOptStrEchoSomeText = showOptOptOptOptStr(optOptOptOptStrEchoSome);
+check(
+  optOptOptOptStrEchoSomeText === "some:hi" && optOptOptOptStrEchoSome[5] === 2,
+  `optoptoptoptstr echo some ${optOptOptOptStrEchoSome.join(",")}:${optOptOptOptStrEchoSomeText}`,
+);
+console.log(
+  `wasm_optoptoptoptstr_echo_some=${optOptOptOptStrEchoSome[0]}:${optOptOptOptStrEchoSome[1]}:${optOptOptOptStrEchoSome[2]}:${optOptOptOptStrEchoSome[3]},${optOptOptOptStrEchoSomeText},${optOptOptOptStrEchoSome[5]}`,
+);
+e.octo_free(optOptOptOptStrEchoSome[4]);
+e.octo_free(optOptOptOptStrEchoSomeOut);
+
+const optOptOptOptStrEchoMidNoneOut = e.octo_alloc(48n);
+e.wasm_optoptoptoptstr_echo(optOptOptOptStrEchoMidNoneOut, 0n, 1n, 9n, 11n, 13, 15n);
+const optOptOptOptStrEchoMidNone = readOptOptOptOptStr(optOptOptOptStrEchoMidNoneOut);
+check(
+  optOptOptOptStrEchoMidNone.join(",") === "0,1,0,0,0,0",
+  `optoptoptoptstr echo mid none ${optOptOptOptStrEchoMidNone}`,
+);
+console.log(`wasm_optoptoptoptstr_echo_mid_none=${optOptOptOptStrEchoMidNone.join(",")}`);
+e.octo_free(optOptOptOptStrEchoMidNoneOut);
+
+const optOptOptOptStrEchoMid2NoneOut = e.octo_alloc(48n);
+e.wasm_optoptoptoptstr_echo(optOptOptOptStrEchoMid2NoneOut, 0n, 0n, 1n, 9n, 11, 13n);
+const optOptOptOptStrEchoMid2None = readOptOptOptOptStr(optOptOptOptStrEchoMid2NoneOut);
+check(
+  optOptOptOptStrEchoMid2None.join(",") === "0,0,1,0,0,0",
+  `optoptoptoptstr echo mid2 none ${optOptOptOptStrEchoMid2None}`,
+);
+console.log(
+  `wasm_optoptoptoptstr_echo_mid2_none=${optOptOptOptStrEchoMid2None.join(",")}`,
+);
+e.octo_free(optOptOptOptStrEchoMid2NoneOut);
+
+const optOptOptOptStrEchoInnerNoneOut = e.octo_alloc(48n);
+e.wasm_optoptoptoptstr_echo(optOptOptOptStrEchoInnerNoneOut, 0n, 0n, 0n, 1n, 11, 13n);
+const optOptOptOptStrEchoInnerNone = readOptOptOptOptStr(optOptOptOptStrEchoInnerNoneOut);
+check(
+  optOptOptOptStrEchoInnerNone.join(",") === "0,0,0,1,0,0",
+  `optoptoptoptstr echo inner none ${optOptOptOptStrEchoInnerNone}`,
+);
+console.log(
+  `wasm_optoptoptoptstr_echo_inner_none=${optOptOptOptStrEchoInnerNone.join(",")}`,
+);
+e.octo_free(optOptOptOptStrEchoInnerNoneOut);
+
+const optOptOptOptStrEchoNoneOut = e.octo_alloc(48n);
+e.wasm_optoptoptoptstr_echo(optOptOptOptStrEchoNoneOut, 3n, 5n, 7n, 9n, 11, 13n);
+const optOptOptOptStrEchoNone = readOptOptOptOptStr(optOptOptOptStrEchoNoneOut);
+check(
+  optOptOptOptStrEchoNone.join(",") === "1,0,0,0,0,0",
+  `optoptoptoptstr echo none ${optOptOptOptStrEchoNone}`,
+);
+console.log(`wasm_optoptoptoptstr_echo_none=${optOptOptOptStrEchoNone.join(",")}`);
+e.octo_free(optOptOptOptStrEchoNoneOut);
+
+for (const which of [0n, 1n, 2n, 3n, 4n]) {
+  const out = e.octo_alloc(48n);
+  e.wasm_optoptoptoptstr_make(out, which);
+  const row = readOptOptOptOptStr(out);
+  const text = showOptOptOptOptStr(row);
+  if (which === 0n) {
+    check(
+      text === "some:made!" && row[5] === 5,
+      `optoptoptoptstr make0 ${row.join(",")}:${text}`,
+    );
+    e.octo_free(row[4]);
+  } else if (which === 1n) {
+    check(
+      row.join(",") === "0,0,0,1,0,0",
+      `optoptoptoptstr make1 ${row}`,
+    );
+  } else if (which === 2n) {
+    check(
+      row.join(",") === "0,0,1,0,0,0",
+      `optoptoptoptstr make2 ${row}`,
+    );
+  } else if (which === 3n) {
+    check(
+      row.join(",") === "0,1,0,0,0,0",
+      `optoptoptoptstr make3 ${row}`,
+    );
+  } else {
+    check(
+      row.join(",") === "1,0,0,0,0,0",
+      `optoptoptoptstr make4 ${row}`,
+    );
+  }
+  const makeDetail = which === 0n ? `,${row[5]}` : "";
+  console.log(
+    `wasm_optoptoptoptstr_make${which}=${row[0]}:${row[1]}:${row[2]}:${row[3]},${text}${makeDetail}`,
+  );
+  e.octo_free(out);
+}
+
+const optOptOptOptStrWrapSomeOut = e.octo_alloc(48n);
+const optOptOptOptStrWrapSomeStr = allocString("x");
+e.wasm_optoptoptoptstr_wrap(
+  optOptOptOptStrWrapSomeOut,
+  0n,
+  0n,
+  0n,
+  0n,
+  optOptOptOptStrWrapSomeStr.ptr,
+  BigInt(optOptOptOptStrWrapSomeStr.len),
+);
+const optOptOptOptStrWrapSome = readOptOptOptOptStr(optOptOptOptStrWrapSomeOut);
+const optOptOptOptStrWrapSomeText = showOptOptOptOptStr(optOptOptOptStrWrapSome);
+check(
+  optOptOptOptStrWrapSomeText === "some:<x>",
+  `optoptoptoptstr wrap some ${optOptOptOptStrWrapSome.join(",")}:${optOptOptOptStrWrapSomeText}`,
+);
+console.log(`wasm_optoptoptoptstr_wrap_some=${optOptOptOptStrWrapSomeText}`);
+e.octo_free(optOptOptOptStrWrapSome[4]);
+e.octo_free(optOptOptOptStrWrapSomeOut);
+
+const optOptOptOptStrWrapInnerNoneOut = e.octo_alloc(48n);
+e.wasm_optoptoptoptstr_wrap(optOptOptOptStrWrapInnerNoneOut, 0n, 0n, 0n, 1n, 0, 0n);
+const optOptOptOptStrWrapInnerNone = readOptOptOptOptStr(optOptOptOptStrWrapInnerNoneOut);
+check(
+  optOptOptOptStrWrapInnerNone.join(",") === "0,0,0,1,0,0",
+  `optoptoptoptstr wrap inner none ${optOptOptOptStrWrapInnerNone}`,
+);
+console.log(
+  `wasm_optoptoptoptstr_wrap_inner_none=${optOptOptOptStrWrapInnerNone.join(",")}`,
+);
+e.octo_free(optOptOptOptStrWrapInnerNoneOut);
+
+const optOptOptOptStrWrapNoneOut = e.octo_alloc(48n);
+e.wasm_optoptoptoptstr_wrap(optOptOptOptStrWrapNoneOut, 3n, 5n, 7n, 9n, 11, 13n);
+const optOptOptOptStrWrapNone = readOptOptOptOptStr(optOptOptOptStrWrapNoneOut);
+check(
+  optOptOptOptStrWrapNone.join(",") === "1,0,0,0,0,0",
+  `optoptoptoptstr wrap none ${optOptOptOptStrWrapNone}`,
+);
+console.log(`wasm_optoptoptoptstr_wrap_none=${optOptOptOptStrWrapNone.join(",")}`);
+e.octo_free(optOptOptOptStrWrapNoneOut);
+
+const optOptOptOptStrRowsEchoOut = e.octo_alloc(16n);
+const optOptOptOptStrRowsEchoStr = allocString("oops");
+const optOptOptOptStrRowsEchoIn = allocOptOptOptOptStrRows([
+  [0, 0, 0, 0, optOptOptOptStrRowsEchoStr.ptr, optOptOptOptStrRowsEchoStr.len],
+  [0, 0, 0, 1, 0, 0],
+  [0, 0, 1, 0, 0, 0],
+  [0, 1, 0, 0, 0, 0],
+  [3, 5, 7, 9, 11, 13],
+]);
+e.wasm_optoptoptoptstr_rows_echo(
+  optOptOptOptStrRowsEchoOut,
+  optOptOptOptStrRowsEchoIn.ptr,
+  BigInt(optOptOptOptStrRowsEchoIn.len),
+);
+const optOptOptOptStrRowsEcho = readOptOptOptOptStrRows(optOptOptOptStrRowsEchoOut);
+const optOptOptOptStrRowsEchoText = optOptOptOptStrRowsEcho.rows
+  .map(showOptOptOptOptStr)
+  .join(";");
+check(
+  optOptOptOptStrRowsEchoText ===
+    "some:oops;inner_none:0,0,1,0,0;mid2_none:0,1,0,0,0;mid_none:1,0,0,0,0;none:0,0,0,0,0",
+  `optoptoptoptstr rows echo ${optOptOptOptStrRowsEchoText}`,
+);
+console.log(`wasm_optoptoptoptstr_rows_echo=${optOptOptOptStrRowsEchoText}`);
+e.octo_free(optOptOptOptStrRowsEcho.rows[0][4]);
+e.octo_free(optOptOptOptStrRowsEcho.ptr);
+e.octo_free(optOptOptOptStrRowsEchoOut);
+
+const optOptOptOptStrRowsMake0Out = e.octo_alloc(16n);
+e.wasm_optoptoptoptstr_rows_make(optOptOptOptStrRowsMake0Out, 0n);
+const optOptOptOptStrRowsMake0 = readOptOptOptOptStrRows(optOptOptOptStrRowsMake0Out);
+const optOptOptOptStrRowsMake0Text = optOptOptOptStrRowsMake0.rows
+  .map(showOptOptOptOptStr)
+  .join(";");
+check(
+  optOptOptOptStrRowsMake0Text ===
+    "some:ab;inner_none:0,0,1,0,0;mid2_none:0,1,0,0,0;mid_none:1,0,0,0,0;none:0,0,0,0,0",
+  `optoptoptoptstr rows make0 ${optOptOptOptStrRowsMake0Text}`,
+);
+console.log(`wasm_optoptoptoptstr_rows_make0=${optOptOptOptStrRowsMake0Text}`);
+e.octo_free(optOptOptOptStrRowsMake0.rows[0][4]);
+e.octo_free(optOptOptOptStrRowsMake0.ptr);
+e.octo_free(optOptOptOptStrRowsMake0Out);
+
+const optOptOptOptStrRowsMake1Out = e.octo_alloc(16n);
+e.wasm_optoptoptoptstr_rows_make(optOptOptOptStrRowsMake1Out, 1n);
+const optOptOptOptStrRowsMake1 = readOptOptOptOptStrRows(optOptOptOptStrRowsMake1Out);
+check(
+  optOptOptOptStrRowsMake1.len === 0,
+  `optoptoptoptstr rows make1 ${optOptOptOptStrRowsMake1.len}`,
+);
+console.log(`wasm_optoptoptoptstr_rows_make1=${optOptOptOptStrRowsMake1.len}`);
+if (optOptOptOptStrRowsMake1.ptr !== 0) e.octo_free(optOptOptOptStrRowsMake1.ptr);
+e.octo_free(optOptOptOptStrRowsMake1Out);
+
+const optOptOptOptStrRowsMake2Out = e.octo_alloc(16n);
+e.wasm_optoptoptoptstr_rows_make(optOptOptOptStrRowsMake2Out, 2n);
+const optOptOptOptStrRowsMake2 = readOptOptOptOptStrRows(optOptOptOptStrRowsMake2Out);
+const optOptOptOptStrRowsMake2Text = optOptOptOptStrRowsMake2.rows
+  .map(showOptOptOptOptStr)
+  .join(";");
+check(
+  optOptOptOptStrRowsMake2Text === "none:0,0,0,0,0",
+  `optoptoptoptstr rows make2 ${optOptOptOptStrRowsMake2Text}`,
+);
+console.log(`wasm_optoptoptoptstr_rows_make2=${optOptOptOptStrRowsMake2Text}`);
+e.octo_free(optOptOptOptStrRowsMake2.ptr);
+e.octo_free(optOptOptOptStrRowsMake2Out);
+
+// Option[Option[Option[Option[Option[Str]]]]] C ABI values and list rows
+// (D371): 56-byte rows with wasm32 layout {i64 outer tag, i64 second tag, i64
+// third tag, i64 fourth tag, i64 inner tag, i32 ptr + pad, i64 len}.
+function allocOpt5StrRows(rows) {
+  const ptr = e.octo_alloc(BigInt(rows.length * 56));
+  rows.forEach((row, index) => {
+    const base = ptr + index * 56;
+    dv().setBigInt64(base, BigInt(row[0]), true);
+    dv().setBigInt64(base + 8, BigInt(row[1]), true);
+    dv().setBigInt64(base + 16, BigInt(row[2]), true);
+    dv().setBigInt64(base + 24, BigInt(row[3]), true);
+    dv().setBigInt64(base + 32, BigInt(row[4]), true);
+    dv().setInt32(base + 40, row[5], true);
+    dv().setBigInt64(base + 48, BigInt(row[6]), true);
+  });
+  return { ptr, len: rows.length };
+}
+
+function readOpt5Str(out) {
+  const base = Number(out);
+  return [
+    Number(dv().getBigInt64(base, true)),
+    Number(dv().getBigInt64(base + 8, true)),
+    Number(dv().getBigInt64(base + 16, true)),
+    Number(dv().getBigInt64(base + 24, true)),
+    Number(dv().getBigInt64(base + 32, true)),
+    dv().getInt32(base + 40, true),
+    Number(dv().getBigInt64(base + 48, true)),
+  ];
+}
+
+function readOpt5StrRows(out) {
+  const list = readCList(out);
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    const base = list.ptr + index * 56;
+    rows.push([
+      Number(dv().getBigInt64(base, true)),
+      Number(dv().getBigInt64(base + 8, true)),
+      Number(dv().getBigInt64(base + 16, true)),
+      Number(dv().getBigInt64(base + 24, true)),
+      Number(dv().getBigInt64(base + 32, true)),
+      dv().getInt32(base + 40, true),
+      Number(dv().getBigInt64(base + 48, true)),
+    ]);
+  }
+  return { ...list, rows };
+}
+
+function showOpt5Str(row) {
+  if (row[0] !== 0) return "none";
+  if (row[1] !== 0) return "mid_none";
+  if (row[2] !== 0) return "mid2_none";
+  if (row[3] !== 0) return "mid3_none";
+  if (row[4] !== 0) return "inner_none";
+  const text = row[6] === 0
+    ? ""
+    : decoder.decode(new Uint8Array(e.memory.buffer, row[5], row[6]));
+  return `some:${text}`;
+}
+
+const opt5StrEchoSomeOut = e.octo_alloc(56n);
+const opt5StrEchoSomeStr = allocString("hi");
+e.wasm_optoptoptoptoptstr_echo(
+  opt5StrEchoSomeOut,
+  0n,
+  0n,
+  0n,
+  0n,
+  0n,
+  opt5StrEchoSomeStr.ptr,
+  BigInt(opt5StrEchoSomeStr.len),
+);
+const opt5StrEchoSome = readOpt5Str(opt5StrEchoSomeOut);
+const opt5StrEchoSomeText = showOpt5Str(opt5StrEchoSome);
+check(
+  opt5StrEchoSomeText === "some:hi" && opt5StrEchoSome[6] === 2,
+  `opt5str echo some ${opt5StrEchoSome.join(",")}:${opt5StrEchoSomeText}`,
+);
+console.log(
+  `wasm_opt5str_echo_some=${opt5StrEchoSome[0]}:${opt5StrEchoSome[1]}:${opt5StrEchoSome[2]}:${opt5StrEchoSome[3]}:${opt5StrEchoSome[4]},${opt5StrEchoSomeText},${opt5StrEchoSome[6]}`,
+);
+e.octo_free(opt5StrEchoSome[5]);
+e.octo_free(opt5StrEchoSomeOut);
+
+for (const [label, tags, expected] of [
+  ["mid_none", [0n, 1n, 9n, 11n, 13n], "0,1,0,0,0,0,0"],
+  ["mid3_none", [0n, 0n, 0n, 1n, 9n], "0,0,0,1,0,0,0"],
+  ["inner_none", [0n, 0n, 0n, 0n, 1n], "0,0,0,0,1,0,0"],
+  ["none", [3n, 5n, 7n, 9n, 11n], "1,0,0,0,0,0,0"],
+]) {
+  const out = e.octo_alloc(56n);
+  e.wasm_optoptoptoptoptstr_echo(out, tags[0], tags[1], tags[2], tags[3], tags[4], 13, 15n);
+  const row = readOpt5Str(out);
+  const text = showOpt5Str(row);
+  check(
+    row.join(",") === expected,
+    `opt5str echo ${label} ${row.join(",")}`,
+  );
+  console.log(`wasm_opt5str_echo_${label}=${row.join(",")}`);
+  console.log(`wasm_opt5str_echo_${label}_text=${text}`);
+  e.octo_free(out);
+}
+
+for (const which of [0n, 1n, 2n, 3n, 4n, 5n]) {
+  const out = e.octo_alloc(56n);
+  e.wasm_optoptoptoptoptstr_make(out, which);
+  const row = readOpt5Str(out);
+  const text = showOpt5Str(row);
+  const expected = {
+    0: "0,0,0,0,0",
+    1: "0,0,0,0,1,0,0",
+    2: "0,0,0,1,0,0,0",
+    3: "0,0,1,0,0,0,0",
+    4: "0,1,0,0,0,0,0",
+    5: "1,0,0,0,0,0,0",
+  }[Number(which)];
+  check(
+    which === 0n
+      ? row[0] === 0 && row[1] === 0 && row[2] === 0 && row[3] === 0 && row[4] === 0 && row[6] === 5
+      : row.join(",") === expected,
+    `opt5str make${which} ${row.join(",")}:${text}`,
+  );
+  if (which === 0n) e.octo_free(row[5]);
+  console.log(
+    `wasm_opt5str_make${which}=${row[0]}:${row[1]}:${row[2]}:${row[3]}:${row[4]},${text}${which === 0n ? `,${row[6]}` : ""}`,
+  );
+  e.octo_free(out);
+}
+
+const opt5StrRowsEchoOut = e.octo_alloc(16n);
+const opt5StrRowsEchoStr = allocString("oops");
+const opt5StrRowsEchoIn = allocOpt5StrRows([
+  [0, 0, 0, 0, 0, opt5StrRowsEchoStr.ptr, opt5StrRowsEchoStr.len],
+  [0, 0, 0, 0, 1, 0, 0],
+  [0, 0, 0, 1, 0, 0, 0],
+  [0, 0, 1, 0, 0, 0, 0],
+  [0, 1, 0, 0, 0, 0, 0],
+  [3, 5, 7, 9, 11, 13, 15],
+]);
+e.wasm_optoptoptoptoptstr_rows_echo(
+  opt5StrRowsEchoOut,
+  opt5StrRowsEchoIn.ptr,
+  BigInt(opt5StrRowsEchoIn.len),
+);
+const opt5StrRowsEcho = readOpt5StrRows(opt5StrRowsEchoOut);
+const opt5StrRowsEchoText = opt5StrRowsEcho.rows
+  .map(showOpt5Str)
+  .join(";");
+check(
+  opt5StrRowsEchoText === "some:oops;inner_none;mid3_none;mid2_none;mid_none;none",
+  `opt5str rows echo ${opt5StrRowsEchoText}`,
+);
+console.log(`wasm_opt5str_rows_echo=${opt5StrRowsEchoText}`);
+e.octo_free(opt5StrRowsEcho.rows[0][5]);
+e.octo_free(opt5StrRowsEcho.ptr);
+e.octo_free(opt5StrRowsEchoOut);
+
+const opt5StrRowsMake0Out = e.octo_alloc(16n);
+e.wasm_optoptoptoptoptstr_rows_make(opt5StrRowsMake0Out, 0n);
+const opt5StrRowsMake0 = readOpt5StrRows(opt5StrRowsMake0Out);
+const opt5StrRowsMake0Text = opt5StrRowsMake0.rows
+  .map(showOpt5Str)
+  .join(";");
+check(
+  opt5StrRowsMake0Text === "some:ab;inner_none;mid3_none;mid2_none;mid_none;none",
+  `opt5str rows make0 ${opt5StrRowsMake0Text}`,
+);
+console.log(`wasm_opt5str_rows_make0=${opt5StrRowsMake0Text}`);
+e.octo_free(opt5StrRowsMake0.rows[0][5]);
+e.octo_free(opt5StrRowsMake0.ptr);
+e.octo_free(opt5StrRowsMake0Out);
+
+const opt5StrRowsMake1Out = e.octo_alloc(16n);
+e.wasm_optoptoptoptoptstr_rows_make(opt5StrRowsMake1Out, 1n);
+const opt5StrRowsMake1 = readOpt5StrRows(opt5StrRowsMake1Out);
+check(opt5StrRowsMake1.len === 0, `opt5str rows make1 ${opt5StrRowsMake1.len}`);
+console.log(`wasm_opt5str_rows_make1=${opt5StrRowsMake1.len}`);
+if (opt5StrRowsMake1.ptr !== 0) e.octo_free(opt5StrRowsMake1.ptr);
+e.octo_free(opt5StrRowsMake1Out);
+
+const opt5StrRowsMake2Out = e.octo_alloc(16n);
+e.wasm_optoptoptoptoptstr_rows_make(opt5StrRowsMake2Out, 2n);
+const opt5StrRowsMake2 = readOpt5StrRows(opt5StrRowsMake2Out);
+const opt5StrRowsMake2Text = opt5StrRowsMake2.rows
+  .map(showOpt5Str)
+  .join(";");
+check(
+  opt5StrRowsMake2Text === "none",
+  `opt5str rows make2 ${opt5StrRowsMake2Text}`,
+);
+console.log(`wasm_opt5str_rows_make2=${opt5StrRowsMake2Text}`);
+e.octo_free(opt5StrRowsMake2.ptr);
+e.octo_free(opt5StrRowsMake2Out);
+
+// Result[Option[Str], Option[Str]] C ABI values and list rows (D372): 32-byte
+// rows with wasm32 layout {i64 result tag, i64 option tag, i32 ptr + pad,
+// i64 len}. Tag 0 is Ok/Some; nonzero tags normalize to 1.
+function showResOptStr(row) {
+  const branch = row[0] === 0 ? "ok" : `err${row[0]}`;
+  return row[1] === 0 ? `${branch}:some:${optResRowText(row)}` : `${branch}:none`;
+}
+
+const optStrResEchoOkSomeOut = e.octo_alloc(32n);
+const optStrResEchoOkSomeStr = allocString("hi");
+e.wasm_optstrres_echo(
+  optStrResEchoOkSomeOut,
+  0n,
+  0n,
+  optStrResEchoOkSomeStr.ptr,
+  BigInt(optStrResEchoOkSomeStr.len),
+);
+const optStrResEchoOkSome = readOptStrRes(optStrResEchoOkSomeOut);
+const optStrResEchoOkSomeText = optResRowText(optStrResEchoOkSome);
+check(
+  optStrResEchoOkSome[0] === 0 && optStrResEchoOkSome[1] === 0 &&
+    optStrResEchoOkSome[3] === 2 && optStrResEchoOkSomeText === "hi",
+  `optstrres echo ok some ${optStrResEchoOkSome.join(",")}:${optStrResEchoOkSomeText}`,
+);
+console.log(
+  `wasm_optstrres_echo_ok_some=${optStrResEchoOkSome[0]}:${optStrResEchoOkSome[1]},${optStrResEchoOkSomeText},${optStrResEchoOkSome[3]}`,
+);
+e.octo_free(optStrResEchoOkSome[2]);
+e.octo_free(optStrResEchoOkSomeOut);
+
+const optStrResEchoOkNoneOut = e.octo_alloc(32n);
+e.wasm_optstrres_echo(optStrResEchoOkNoneOut, 0n, 9n, 11, 13n);
+const optStrResEchoOkNone = readOptStrRes(optStrResEchoOkNoneOut);
+check(
+  optStrResEchoOkNone.join(",") === "0,1,0,0",
+  `optstrres echo ok none ${optStrResEchoOkNone}`,
+);
+console.log(`wasm_optstrres_echo_ok_none=${optStrResEchoOkNone.join(",")}`);
+e.octo_free(optStrResEchoOkNoneOut);
+
+const optStrResEchoErrSomeOut = e.octo_alloc(32n);
+const optStrResEchoErrSomeStr = allocString("oops");
+e.wasm_optstrres_echo(
+  optStrResEchoErrSomeOut,
+  5n,
+  0n,
+  optStrResEchoErrSomeStr.ptr,
+  BigInt(optStrResEchoErrSomeStr.len),
+);
+const optStrResEchoErrSome = readOptStrRes(optStrResEchoErrSomeOut);
+const optStrResEchoErrSomeText = optResRowText(optStrResEchoErrSome);
+check(
+  optStrResEchoErrSome[0] === 1 && optStrResEchoErrSome[1] === 0 &&
+    optStrResEchoErrSome[3] === 4 && optStrResEchoErrSomeText === "oops",
+  `optstrres echo err some ${optStrResEchoErrSome.join(",")}:${optStrResEchoErrSomeText}`,
+);
+console.log(
+  `wasm_optstrres_echo_err_some=${optStrResEchoErrSome[0]}:${optStrResEchoErrSome[1]},${optStrResEchoErrSomeText},${optStrResEchoErrSome[3]}`,
+);
+e.octo_free(optStrResEchoErrSome[2]);
+e.octo_free(optStrResEchoErrSomeOut);
+
+const optStrResEchoErrNoneOut = e.octo_alloc(32n);
+e.wasm_optstrres_echo(optStrResEchoErrNoneOut, 3n, 9n, 11, 13n);
+const optStrResEchoErrNone = readOptStrRes(optStrResEchoErrNoneOut);
+check(
+  optStrResEchoErrNone.join(",") === "1,1,0,0",
+  `optstrres echo err none ${optStrResEchoErrNone}`,
+);
+console.log(`wasm_optstrres_echo_err_none=${optStrResEchoErrNone.join(",")}`);
+e.octo_free(optStrResEchoErrNoneOut);
+
+const optStrResMakeOutputs = [];
+for (let which = 0; which < 4; which += 1) {
+  const out = e.octo_alloc(32n);
+  e.wasm_optstrres_make(out, BigInt(which));
+  const row = readOptStrRes(out);
+  optStrResMakeOutputs.push(row);
+  console.log(`wasm_optstrres_make${which}=${showResOptStr(row)}`);
+  if (row[1] === 0) e.octo_free(row[2]);
+  e.octo_free(out);
+}
+check(
+  optStrResMakeOutputs.map(showResOptStr).join(";") ===
+    "ok:some:made!;ok:none;err1:some:bad?;err1:none",
+  `optstrres make ${optStrResMakeOutputs.map(showResOptStr).join(";")}`,
+);
+
+const optStrResWrapOkOut = e.octo_alloc(32n);
+const optStrResWrapOkStr = allocString("x");
+e.wasm_optstrres_wrap(
+  optStrResWrapOkOut,
+  0n,
+  0n,
+  optStrResWrapOkStr.ptr,
+  BigInt(optStrResWrapOkStr.len),
+);
+const optStrResWrapOk = readOptStrRes(optStrResWrapOkOut);
+const optStrResWrapOkText = optResRowText(optStrResWrapOk);
+check(
+  optStrResWrapOk[0] === 1 && optStrResWrapOk[1] === 0 &&
+    optStrResWrapOkText === "<x>",
+  `optstrres wrap ok ${optStrResWrapOk.join(",")}:${optStrResWrapOkText}`,
+);
+console.log(`wasm_optstrres_wrap_ok=${optStrResWrapOkText}`);
+e.octo_free(optStrResWrapOk[2]);
+e.octo_free(optStrResWrapOkOut);
+
+const optStrResWrapErrOut = e.octo_alloc(32n);
+const optStrResWrapErrStr = allocString("y");
+e.wasm_optstrres_wrap(
+  optStrResWrapErrOut,
+  4n,
+  0n,
+  optStrResWrapErrStr.ptr,
+  BigInt(optStrResWrapErrStr.len),
+);
+const optStrResWrapErr = readOptStrRes(optStrResWrapErrOut);
+const optStrResWrapErrText = optResRowText(optStrResWrapErr);
+check(
+  optStrResWrapErr[0] === 0 && optStrResWrapErr[1] === 0 &&
+    optStrResWrapErrText === "y?",
+  `optstrres wrap err ${optStrResWrapErr.join(",")}:${optStrResWrapErrText}`,
+);
+console.log(`wasm_optstrres_wrap_err=${optStrResWrapErrText}`);
+e.octo_free(optStrResWrapErr[2]);
+e.octo_free(optStrResWrapErrOut);
+
+const optStrResWrapOkNoneOut = e.octo_alloc(32n);
+e.wasm_optstrres_wrap(optStrResWrapOkNoneOut, 0n, 9n, 11, 13n);
+const optStrResWrapOkNone = readOptStrRes(optStrResWrapOkNoneOut);
+check(
+  optStrResWrapOkNone.join(",") === "1,1,0,0",
+  `optstrres wrap ok none ${optStrResWrapOkNone}`,
+);
+console.log(`wasm_optstrres_wrap_ok_none=${optStrResWrapOkNone.join(",")}`);
+e.octo_free(optStrResWrapOkNoneOut);
+
+const optStrResWrapErrNoneOut = e.octo_alloc(32n);
+e.wasm_optstrres_wrap(optStrResWrapErrNoneOut, 2n, 9n, 11, 13n);
+const optStrResWrapErrNone = readOptStrRes(optStrResWrapErrNoneOut);
+check(
+  optStrResWrapErrNone.join(",") === "0,1,0,0",
+  `optstrres wrap err none ${optStrResWrapErrNone}`,
+);
+console.log(`wasm_optstrres_wrap_err_none=${optStrResWrapErrNone.join(",")}`);
+e.octo_free(optStrResWrapErrNoneOut);
+
+const optStrResRowsEchoOut = e.octo_alloc(16n);
+const optStrResRowsEchoStr = allocString("oops");
+const optStrResRowsEchoStr2 = allocString("z");
+const optStrResRowsEchoIn = allocOptStrResRows([
+  [0, 0, optStrResRowsEchoStr.ptr, optStrResRowsEchoStr.len],
+  [0, 9, 11, 13],
+  [3, 0, optStrResRowsEchoStr2.ptr, optStrResRowsEchoStr2.len],
+  [7, 9, 11, 13],
+]);
+e.wasm_optstrres_rows_echo(
+  optStrResRowsEchoOut,
+  optStrResRowsEchoIn.ptr,
+  BigInt(optStrResRowsEchoIn.len),
+);
+const optStrResRowsEcho = readOptStrResRows(optStrResRowsEchoOut);
+const optStrResRowsEchoText = optStrResRowsEcho.rows
+  .map(showResOptStr)
+  .join(";");
+check(
+  optStrResRowsEchoText === "ok:some:oops;ok:none;err1:some:z;err1:none",
+  `optstrres rows echo ${optStrResRowsEchoText}`,
+);
+console.log(`wasm_optstrres_rows_echo=${optStrResRowsEchoText}`);
+e.octo_free(optStrResRowsEcho.rows[0][2]);
+e.octo_free(optStrResRowsEcho.rows[2][2]);
+e.octo_free(optStrResRowsEcho.ptr);
+e.octo_free(optStrResRowsEchoOut);
+
+const optStrResRowsMake0Out = e.octo_alloc(16n);
+e.wasm_optstrres_rows_make(optStrResRowsMake0Out, 0n);
+const optStrResRowsMake0 = readOptStrResRows(optStrResRowsMake0Out);
+const optStrResRowsMake0Text = optStrResRowsMake0.rows
+  .map(showResOptStr)
+  .join(";");
+check(
+  optStrResRowsMake0Text === "ok:some:ab;ok:none;err1:some:cd;err1:none",
+  `optstrres rows make0 ${optStrResRowsMake0Text}`,
+);
+console.log(`wasm_optstrres_rows_make0=${optStrResRowsMake0Text}`);
+e.octo_free(optStrResRowsMake0.rows[0][2]);
+e.octo_free(optStrResRowsMake0.rows[2][2]);
+e.octo_free(optStrResRowsMake0.ptr);
+e.octo_free(optStrResRowsMake0Out);
+
+const optStrResRowsMake1Out = e.octo_alloc(16n);
+e.wasm_optstrres_rows_make(optStrResRowsMake1Out, 1n);
+const optStrResRowsMake1 = readOptStrResRows(optStrResRowsMake1Out);
+check(
+  optStrResRowsMake1.len === 0,
+  `optstrres rows make1 ${optStrResRowsMake1.len}`,
+);
+console.log(`wasm_optstrres_rows_make1=${optStrResRowsMake1.len}`);
+if (optStrResRowsMake1.ptr !== 0) e.octo_free(optStrResRowsMake1.ptr);
+e.octo_free(optStrResRowsMake1Out);
+
+const optStrResRowsMake2Out = e.octo_alloc(16n);
+e.wasm_optstrres_rows_make(optStrResRowsMake2Out, 2n);
+const optStrResRowsMake2 = readOptStrResRows(optStrResRowsMake2Out);
+const optStrResRowsMake2Text = optStrResRowsMake2.rows
+  .map(showResOptStr)
+  .join(";");
+check(
+  optStrResRowsMake2Text === "err1:none",
+  `optstrres rows make2 ${optStrResRowsMake2Text}`,
+);
+console.log(`wasm_optstrres_rows_make2=${optStrResRowsMake2Text}`);
+e.octo_free(optStrResRowsMake2.ptr);
+e.octo_free(optStrResRowsMake2Out);
+
+// Asymmetric Result[Option[Str], Str] / Result[Str, Option[Str]] C ABI values
+// and list rows (D373): 32-byte rows with wasm32 layout {i64 result tag,
+// i64 option tag, i32 ptr + pad, i64 len}. Plain Str sides always carry option
+// tag 0 on output and ignore any incoming option tag.
+function showOkpRes(row) {
+  if (row[0] === 0) {
+    if (row[1] === 0) return `ok:some:${optResRowText(row)}`;
+    if (row[1] === 1) return "ok:none";
+    return `ok:rawopt:${row[1]},${row[2]},${row[3]}`;
+  }
+  if (row[0] === 1) {
+    if (row[1] === 0) return `err:plain:${optResRowText(row)}`;
+    return `err:rawopt:${row[1]},${row[2]},${row[3]}`;
+  }
+  return `rawtag:${row[0]}`;
+}
+function showPeRes(row) {
+  if (row[0] === 0) {
+    if (row[1] === 0) return `ok:plain:${optResRowText(row)}`;
+    return `ok:rawopt:${row[1]},${row[2]},${row[3]}`;
+  }
+  if (row[0] === 1) {
+    if (row[1] === 0) return `err:some:${optResRowText(row)}`;
+    if (row[1] === 1) return "err:none";
+    return `err:rawopt:${row[1]},${row[2]},${row[3]}`;
+  }
+  return `rawtag:${row[0]}`;
+}
+function freeActive(ptr) {
+  if (ptr !== 0) e.octo_free(ptr);
+}
+
+const okpStrResEchoOkSomeOut = e.octo_alloc(32n);
+const okpStrResEchoOkSomeStr = allocString("hi");
+e.wasm_okpstrres_echo(
+  okpStrResEchoOkSomeOut,
+  0n,
+  0n,
+  okpStrResEchoOkSomeStr.ptr,
+  BigInt(okpStrResEchoOkSomeStr.len),
+);
+const okpStrResEchoOkSome = readOptStrRes(okpStrResEchoOkSomeOut);
+check(
+  okpStrResEchoOkSome[0] === 0 && okpStrResEchoOkSome[1] === 0 &&
+    optResRowText(okpStrResEchoOkSome) === "hi",
+  `okpstrres echo ok some ${okpStrResEchoOkSome.join(",")}`,
+);
+console.log(`wasm_okpstrres_echo_ok_some=${okpStrResEchoOkSome[0]}:${okpStrResEchoOkSome[1]},${optResRowText(okpStrResEchoOkSome)},${okpStrResEchoOkSome[3]}`);
+e.octo_free(okpStrResEchoOkSome[2]);
+e.octo_free(okpStrResEchoOkSomeOut);
+
+const okpStrResEchoOkNoneOut = e.octo_alloc(32n);
+e.wasm_okpstrres_echo(okpStrResEchoOkNoneOut, 0n, 9n, 11, 13n);
+const okpStrResEchoOkNone = readOptStrRes(okpStrResEchoOkNoneOut);
+check(
+  okpStrResEchoOkNone.join(",") === "0,1,0,0",
+  `okpstrres echo ok none ${okpStrResEchoOkNone}`,
+);
+console.log(`wasm_okpstrres_echo_ok_none=${okpStrResEchoOkNone.join(",")}`);
+e.octo_free(okpStrResEchoOkNoneOut);
+
+const okpStrResEchoErrOut = e.octo_alloc(32n);
+const okpStrResEchoErrStr = allocString("oops");
+e.wasm_okpstrres_echo(
+  okpStrResEchoErrOut,
+  5n,
+  7n,
+  okpStrResEchoErrStr.ptr,
+  BigInt(okpStrResEchoErrStr.len),
+);
+const okpStrResEchoErr = readOptStrRes(okpStrResEchoErrOut);
+check(
+  okpStrResEchoErr[0] === 1 && okpStrResEchoErr[1] === 0 &&
+    optResRowText(okpStrResEchoErr) === "oops",
+  `okpstrres echo err plain ${okpStrResEchoErr.join(",")}`,
+);
+console.log(`wasm_okpstrres_echo_err_plain=${okpStrResEchoErr[0]}:${okpStrResEchoErr[1]},${optResRowText(okpStrResEchoErr)},${okpStrResEchoErr[3]}`);
+e.octo_free(okpStrResEchoErr[2]);
+e.octo_free(okpStrResEchoErrOut);
+
+const peOptStrResEchoOkOut = e.octo_alloc(32n);
+const peOptStrResEchoOkStr = allocString("hi");
+e.wasm_peoptstrres_echo(
+  peOptStrResEchoOkOut,
+  0n,
+  7n,
+  peOptStrResEchoOkStr.ptr,
+  BigInt(peOptStrResEchoOkStr.len),
+);
+const peOptStrResEchoOk = readOptStrRes(peOptStrResEchoOkOut);
+check(
+  peOptStrResEchoOk[0] === 0 && peOptStrResEchoOk[1] === 0 &&
+    optResRowText(peOptStrResEchoOk) === "hi",
+  `peoptstrres echo ok plain ${peOptStrResEchoOk.join(",")}`,
+);
+console.log(`wasm_peoptstrres_echo_ok_plain=${peOptStrResEchoOk[0]}:${peOptStrResEchoOk[1]},${optResRowText(peOptStrResEchoOk)},${peOptStrResEchoOk[3]}`);
+e.octo_free(peOptStrResEchoOk[2]);
+e.octo_free(peOptStrResEchoOkOut);
+
+const peOptStrResEchoErrSomeOut = e.octo_alloc(32n);
+const peOptStrResEchoErrSomeStr = allocString("oops");
+e.wasm_peoptstrres_echo(
+  peOptStrResEchoErrSomeOut,
+  5n,
+  0n,
+  peOptStrResEchoErrSomeStr.ptr,
+  BigInt(peOptStrResEchoErrSomeStr.len),
+);
+const peOptStrResEchoErrSome = readOptStrRes(peOptStrResEchoErrSomeOut);
+check(
+  peOptStrResEchoErrSome[0] === 1 && peOptStrResEchoErrSome[1] === 0 &&
+    optResRowText(peOptStrResEchoErrSome) === "oops",
+  `peoptstrres echo err some ${peOptStrResEchoErrSome.join(",")}`,
+);
+console.log(`wasm_peoptstrres_echo_err_some=${peOptStrResEchoErrSome[0]}:${peOptStrResEchoErrSome[1]},${optResRowText(peOptStrResEchoErrSome)},${peOptStrResEchoErrSome[3]}`);
+e.octo_free(peOptStrResEchoErrSome[2]);
+e.octo_free(peOptStrResEchoErrSomeOut);
+
+const peOptStrResEchoErrNoneOut = e.octo_alloc(32n);
+e.wasm_peoptstrres_echo(peOptStrResEchoErrNoneOut, 5n, 9n, 11, 13n);
+const peOptStrResEchoErrNone = readOptStrRes(peOptStrResEchoErrNoneOut);
+check(
+  peOptStrResEchoErrNone.join(",") === "1,1,0,0",
+  `peoptstrres echo err none ${peOptStrResEchoErrNone}`,
+);
+console.log(`wasm_peoptstrres_echo_err_none=${peOptStrResEchoErrNone.join(",")}`);
+e.octo_free(peOptStrResEchoErrNoneOut);
+
+const okpStrResMakeOutputs = [];
+for (let which = 0; which < 4; which += 1) {
+  const out = e.octo_alloc(32n);
+  e.wasm_okpstrres_make(out, BigInt(which));
+  const row = readOptStrRes(out);
+  okpStrResMakeOutputs.push(row);
+  console.log(`wasm_okpstrres_make${which}=${showOkpRes(row)}`);
+  if (row[0] === 1 || (row[0] === 0 && row[1] === 0)) freeActive(row[2]);
+  e.octo_free(out);
+}
+check(
+  okpStrResMakeOutputs.map(showOkpRes).join(";") ===
+    "ok:some:made!;ok:none;err:plain:bad?;ok:some:",
+  `okpstrres make ${okpStrResMakeOutputs.map(showOkpRes).join(";")}`,
+);
+
+const peOptStrResMakeOutputs = [];
+for (let which = 0; which < 4; which += 1) {
+  const out = e.octo_alloc(32n);
+  e.wasm_peoptstrres_make(out, BigInt(which));
+  const row = readOptStrRes(out);
+  peOptStrResMakeOutputs.push(row);
+  console.log(`wasm_peoptstrres_make${which}=${showPeRes(row)}`);
+  if (row[0] === 0 || (row[0] === 1 && row[1] === 0)) freeActive(row[2]);
+  e.octo_free(out);
+}
+check(
+  peOptStrResMakeOutputs.map(showPeRes).join(";") ===
+    "ok:plain:made!;err:some:bad?;err:none;ok:plain:",
+  `peoptstrres make ${peOptStrResMakeOutputs.map(showPeRes).join(";")}`,
+);
+
+const okpStrResWrapOkOut = e.octo_alloc(32n);
+const okpStrResWrapOkStr = allocString("x");
+e.wasm_okpstrres_wrap(
+  okpStrResWrapOkOut,
+  0n,
+  0n,
+  okpStrResWrapOkStr.ptr,
+  BigInt(okpStrResWrapOkStr.len),
+);
+const okpStrResWrapOk = readOptStrRes(okpStrResWrapOkOut);
+check(
+  okpStrResWrapOk[0] === 1 && okpStrResWrapOk[1] === 0 &&
+    optResRowText(okpStrResWrapOk) === "<x>",
+  `okpstrres wrap ok ${okpStrResWrapOk.join(",")}`,
+);
+console.log(`wasm_okpstrres_wrap_ok=${optResRowText(okpStrResWrapOk)}`);
+e.octo_free(okpStrResWrapOk[2]);
+e.octo_free(okpStrResWrapOkOut);
+
+const okpStrResWrapNoneOut = e.octo_alloc(32n);
+e.wasm_okpstrres_wrap(okpStrResWrapNoneOut, 0n, 9n, 11, 13n);
+const okpStrResWrapNone = readOptStrRes(okpStrResWrapNoneOut);
+check(
+  okpStrResWrapNone[0] === 1 && okpStrResWrapNone[1] === 0 &&
+    optResRowText(okpStrResWrapNone) === "none",
+  `okpstrres wrap none ${okpStrResWrapNone.join(",")}`,
+);
+console.log(`wasm_okpstrres_wrap_none=${optResRowText(okpStrResWrapNone)}`);
+e.octo_free(okpStrResWrapNone[2]);
+e.octo_free(okpStrResWrapNoneOut);
+
+const okpStrResWrapErrOut = e.octo_alloc(32n);
+const okpStrResWrapErrStr = allocString("y");
+e.wasm_okpstrres_wrap(
+  okpStrResWrapErrOut,
+  4n,
+  0n,
+  okpStrResWrapErrStr.ptr,
+  BigInt(okpStrResWrapErrStr.len),
+);
+const okpStrResWrapErr = readOptStrRes(okpStrResWrapErrOut);
+check(
+  okpStrResWrapErr[0] === 0 && okpStrResWrapErr[1] === 0 &&
+    optResRowText(okpStrResWrapErr) === "y?",
+  `okpstrres wrap err ${okpStrResWrapErr.join(",")}`,
+);
+console.log(`wasm_okpstrres_wrap_err=${optResRowText(okpStrResWrapErr)}`);
+e.octo_free(okpStrResWrapErr[2]);
+e.octo_free(okpStrResWrapErrOut);
+
+const peOptStrResWrapOkOut = e.octo_alloc(32n);
+const peOptStrResWrapOkStr = allocString("x");
+e.wasm_peoptstrres_wrap(
+  peOptStrResWrapOkOut,
+  0n,
+  0n,
+  peOptStrResWrapOkStr.ptr,
+  BigInt(peOptStrResWrapOkStr.len),
+);
+const peOptStrResWrapOk = readOptStrRes(peOptStrResWrapOkOut);
+check(
+  peOptStrResWrapOk[0] === 1 && peOptStrResWrapOk[1] === 0 &&
+    optResRowText(peOptStrResWrapOk) === "<x>",
+  `peoptstrres wrap ok ${peOptStrResWrapOk.join(",")}`,
+);
+console.log(`wasm_peoptstrres_wrap_ok=${optResRowText(peOptStrResWrapOk)}`);
+e.octo_free(peOptStrResWrapOk[2]);
+e.octo_free(peOptStrResWrapOkOut);
+
+const peOptStrResWrapErrOut = e.octo_alloc(32n);
+const peOptStrResWrapErrStr = allocString("y");
+e.wasm_peoptstrres_wrap(
+  peOptStrResWrapErrOut,
+  4n,
+  0n,
+  peOptStrResWrapErrStr.ptr,
+  BigInt(peOptStrResWrapErrStr.len),
+);
+const peOptStrResWrapErr = readOptStrRes(peOptStrResWrapErrOut);
+check(
+  peOptStrResWrapErr[0] === 0 && peOptStrResWrapErr[1] === 0 &&
+    optResRowText(peOptStrResWrapErr) === "y?",
+  `peoptstrres wrap err ${peOptStrResWrapErr.join(",")}`,
+);
+console.log(`wasm_peoptstrres_wrap_err=${optResRowText(peOptStrResWrapErr)}`);
+e.octo_free(peOptStrResWrapErr[2]);
+e.octo_free(peOptStrResWrapErrOut);
+
+const peOptStrResWrapNoneOut = e.octo_alloc(32n);
+e.wasm_peoptstrres_wrap(peOptStrResWrapNoneOut, 4n, 9n, 11, 13n);
+const peOptStrResWrapNone = readOptStrRes(peOptStrResWrapNoneOut);
+check(
+  peOptStrResWrapNone[0] === 0 && peOptStrResWrapNone[1] === 0 &&
+    optResRowText(peOptStrResWrapNone) === "none",
+  `peoptstrres wrap none ${peOptStrResWrapNone.join(",")}`,
+);
+console.log(`wasm_peoptstrres_wrap_none=${optResRowText(peOptStrResWrapNone)}`);
+e.octo_free(peOptStrResWrapNone[2]);
+e.octo_free(peOptStrResWrapNoneOut);
+
+const okpStrResRowsEchoOut = e.octo_alloc(16n);
+const okpStrResRowsEchoStr = allocString("oops");
+const okpStrResRowsEchoStr2 = allocString("z");
+const okpStrResRowsEchoIn = allocOptStrResRows([
+  [0, 0, okpStrResRowsEchoStr.ptr, okpStrResRowsEchoStr.len],
+  [0, 9, 11, 13],
+  [3, 7, okpStrResRowsEchoStr2.ptr, okpStrResRowsEchoStr2.len],
+]);
+e.wasm_okpstrres_rows_echo(
+  okpStrResRowsEchoOut,
+  okpStrResRowsEchoIn.ptr,
+  BigInt(okpStrResRowsEchoIn.len),
+);
+const okpStrResRowsEcho = readOptStrResRows(okpStrResRowsEchoOut);
+const okpStrResRowsEchoText = okpStrResRowsEcho.rows
+  .map(showOkpRes)
+  .join(";");
+check(
+  okpStrResRowsEchoText === "ok:some:oops;ok:none;err:plain:z",
+  `okpstrres rows echo ${okpStrResRowsEchoText}`,
+);
+console.log(`wasm_okpstrres_rows_echo=${okpStrResRowsEchoText}`);
+e.octo_free(okpStrResRowsEcho.rows[0][2]);
+e.octo_free(okpStrResRowsEcho.rows[2][2]);
+e.octo_free(okpStrResRowsEcho.ptr);
+e.octo_free(okpStrResRowsEchoOut);
+
+const peOptStrResRowsEchoOut = e.octo_alloc(16n);
+const peOptStrResRowsEchoStr = allocString("oops");
+const peOptStrResRowsEchoStr2 = allocString("z");
+const peOptStrResRowsEchoIn = allocOptStrResRows([
+  [0, 4, peOptStrResRowsEchoStr.ptr, peOptStrResRowsEchoStr.len],
+  [3, 0, peOptStrResRowsEchoStr2.ptr, peOptStrResRowsEchoStr2.len],
+  [7, 9, 11, 13],
+]);
+e.wasm_peoptstrres_rows_echo(
+  peOptStrResRowsEchoOut,
+  peOptStrResRowsEchoIn.ptr,
+  BigInt(peOptStrResRowsEchoIn.len),
+);
+const peOptStrResRowsEcho = readOptStrResRows(peOptStrResRowsEchoOut);
+const peOptStrResRowsEchoText = peOptStrResRowsEcho.rows
+  .map(showPeRes)
+  .join(";");
+check(
+  peOptStrResRowsEchoText === "ok:plain:oops;err:some:z;err:none",
+  `peoptstrres rows echo ${peOptStrResRowsEchoText}`,
+);
+console.log(`wasm_peoptstrres_rows_echo=${peOptStrResRowsEchoText}`);
+e.octo_free(peOptStrResRowsEcho.rows[0][2]);
+e.octo_free(peOptStrResRowsEcho.rows[1][2]);
+e.octo_free(peOptStrResRowsEcho.ptr);
+e.octo_free(peOptStrResRowsEchoOut);
+
+const okpStrResRowsMake0Out = e.octo_alloc(16n);
+e.wasm_okpstrres_rows_make(okpStrResRowsMake0Out, 0n);
+const okpStrResRowsMake0 = readOptStrResRows(okpStrResRowsMake0Out);
+const okpStrResRowsMake0Text = okpStrResRowsMake0.rows
+  .map(showOkpRes)
+  .join(";");
+check(
+  okpStrResRowsMake0Text === "ok:some:ab;ok:none;err:plain:cd",
+  `okpstrres rows make0 ${okpStrResRowsMake0Text}`,
+);
+console.log(`wasm_okpstrres_rows_make0=${okpStrResRowsMake0Text}`);
+e.octo_free(okpStrResRowsMake0.rows[0][2]);
+e.octo_free(okpStrResRowsMake0.rows[2][2]);
+e.octo_free(okpStrResRowsMake0.ptr);
+e.octo_free(okpStrResRowsMake0Out);
+
+const okpStrResRowsMake1Out = e.octo_alloc(16n);
+e.wasm_okpstrres_rows_make(okpStrResRowsMake1Out, 1n);
+const okpStrResRowsMake1 = readOptStrResRows(okpStrResRowsMake1Out);
+check(
+  okpStrResRowsMake1.len === 0,
+  `okpstrres rows make1 ${okpStrResRowsMake1.len}`,
+);
+console.log(`wasm_okpstrres_rows_make1=${okpStrResRowsMake1.len}`);
+if (okpStrResRowsMake1.ptr !== 0) e.octo_free(okpStrResRowsMake1.ptr);
+e.octo_free(okpStrResRowsMake1Out);
+
+const okpStrResRowsMake2Out = e.octo_alloc(16n);
+e.wasm_okpstrres_rows_make(okpStrResRowsMake2Out, 2n);
+const okpStrResRowsMake2 = readOptStrResRows(okpStrResRowsMake2Out);
+const okpStrResRowsMake2Text = okpStrResRowsMake2.rows
+  .map(showOkpRes)
+  .join(";");
+check(
+  okpStrResRowsMake2Text === "err:plain:z",
+  `okpstrres rows make2 ${okpStrResRowsMake2Text}`,
+);
+console.log(`wasm_okpstrres_rows_make2=${okpStrResRowsMake2Text}`);
+e.octo_free(okpStrResRowsMake2.rows[0][2]);
+e.octo_free(okpStrResRowsMake2.ptr);
+e.octo_free(okpStrResRowsMake2Out);
+
+const peOptStrResRowsMake0Out = e.octo_alloc(16n);
+e.wasm_peoptstrres_rows_make(peOptStrResRowsMake0Out, 0n);
+const peOptStrResRowsMake0 = readOptStrResRows(peOptStrResRowsMake0Out);
+const peOptStrResRowsMake0Text = peOptStrResRowsMake0.rows
+  .map(showPeRes)
+  .join(";");
+check(
+  peOptStrResRowsMake0Text === "ok:plain:ab;err:some:cd;err:none",
+  `peoptstrres rows make0 ${peOptStrResRowsMake0Text}`,
+);
+console.log(`wasm_peoptstrres_rows_make0=${peOptStrResRowsMake0Text}`);
+e.octo_free(peOptStrResRowsMake0.rows[0][2]);
+e.octo_free(peOptStrResRowsMake0.rows[1][2]);
+e.octo_free(peOptStrResRowsMake0.ptr);
+e.octo_free(peOptStrResRowsMake0Out);
+
+const peOptStrResRowsMake1Out = e.octo_alloc(16n);
+e.wasm_peoptstrres_rows_make(peOptStrResRowsMake1Out, 1n);
+const peOptStrResRowsMake1 = readOptStrResRows(peOptStrResRowsMake1Out);
+check(
+  peOptStrResRowsMake1.len === 0,
+  `peoptstrres rows make1 ${peOptStrResRowsMake1.len}`,
+);
+console.log(`wasm_peoptstrres_rows_make1=${peOptStrResRowsMake1.len}`);
+if (peOptStrResRowsMake1.ptr !== 0) e.octo_free(peOptStrResRowsMake1.ptr);
+e.octo_free(peOptStrResRowsMake1Out);
+
+const peOptStrResRowsMake2Out = e.octo_alloc(16n);
+e.wasm_peoptstrres_rows_make(peOptStrResRowsMake2Out, 2n);
+const peOptStrResRowsMake2 = readOptStrResRows(peOptStrResRowsMake2Out);
+const peOptStrResRowsMake2Text = peOptStrResRowsMake2.rows
+  .map(showPeRes)
+  .join(";");
+check(
+  peOptStrResRowsMake2Text === "ok:plain:z",
+  `peoptstrres rows make2 ${peOptStrResRowsMake2Text}`,
+);
+console.log(`wasm_peoptstrres_rows_make2=${peOptStrResRowsMake2Text}`);
+e.octo_free(peOptStrResRowsMake2.rows[0][2]);
+e.octo_free(peOptStrResRowsMake2.ptr);
+e.octo_free(peOptStrResRowsMake2Out);
 
 e.octo_runtime_finish();
 console.log("wasm_finish=ok");

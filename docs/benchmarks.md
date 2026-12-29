@@ -125,3 +125,152 @@ Observations:
 - Cache isolation between profiles is verified behaviorally by
   `crates/cli/tests/accel.rs` (`--opt 0` and `--opt 2` produce two `exe-`
   entries); optimized runtime speed is not claimed or budgeted here.
+
+## 2026-12-28 — research baseline before owned-backend/GPU work (D258 state)
+
+Host: Ubuntu 20.04.6 x86-64 (kernel 5.15.0-139, Intel i9-9900K), Rust 1.96.0
+debug build, clang-19 19.1.7, 9 samples, fresh cache directory, fixture
+`examples/fib.octo`; command
+`cargo test -p octo-cli --test baseline -- --ignored --nocapture`.
+Recorded as the before-reference for the research directions in
+`docs/research-notes.md` and `docs/forward-design.md` §11–§12; no code or
+pipeline change accompanied this run.
+
+| case | min (ms) | median (ms) | mean (ms) |
+| --- | ---: | ---: | ---: |
+| check | 1.29 | 1.38 | 1.41 |
+| emit-ir | 1.54 | 1.56 | 1.57 |
+| build-cold (`OCTO_CACHE=0`) | 84.82 | 89.37 | 89.63 |
+| build-warm | 20.12 | 21.39 | 21.51 |
+| run-cold (`OCTO_CACHE=0`) | 90.67 | 92.97 | 94.07 |
+| run-warm | 18.05 | 18.70 | 18.60 |
+
+Observations:
+
+- Within host/run-to-run variance of the 2026-12-26 D112 table; cold native
+  cases remain dominated by external `clang-19` invocation and link.
+- No budget or speedup is claimed from this table; it anchors later
+  differential/optimizer/GPU-economics measurements.
+
+## 2026-12-28 — V2 plan-recipe cost inputs (D265)
+
+Host: same Ubuntu 20.04.6 x86-64 host (kernel 5.15.0-139, Intel i9-9900K),
+Rust 1.96.0 debug build (`target/debug/octo`), clang-19 not invoked (IR
+emission only). Scratch fixtures live in git-ignored `scratch/v2-plan-measure/`.
+Each fixture was measured with 9 samples of
+`target/debug/octo emit <fixture> --emit=ll`; these are development-loop
+observations for the structural plan cost inputs (`lanes`/`elements`,
+`context`, `count`), not recipe selection thresholds or runtime claims.
+
+Vector fixtures: literal + `Vector.splat(2)` + lane-wise `+` +
+`reduce_add()`, lane count `N`:
+
+| fixture | lanes `N` | min (ms) | median (ms) | mean (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| `vec1.octo` | 1 | 1.386 | 1.481 | 1.475 |
+| `vec2.octo` | 2 | 1.466 | 1.489 | 1.527 |
+| `vec4.octo` | 4 | 1.427 | 1.489 | 1.595 |
+| `vec8.octo` | 8 | 1.620 | 1.706 | 1.720 |
+| `vec16.octo` | 16 | 1.672 | 1.830 | 1.856 |
+
+Parallel fixtures: one `(Int) -> Int` or `(Int, Int) -> Int` worker with
+constant `count`:
+
+| fixture | context | count | min (ms) | median (ms) | mean (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `par_noctx_const8.octo` | no | 8 | 1.624 | 1.668 | 1.721 |
+| `par_ctx_const8.octo` | yes | 8 | 1.546 | 1.674 | 1.792 |
+| `par_noctx_const1024.octo` | no | 1024 | 1.690 | 1.821 | 1.795 |
+
+Observations:
+
+- Vector emit median rises from 1.481 ms at `N=1` to 1.830 ms at `N=16`
+  (emitted IR bytes also grew from 2249 to 10057 in the same run), so the
+  structural `lanes`/`elements` cost inputs track a measured compile-side
+  cost direction; per-mille differences are within run-to-run noise and no
+  threshold is derived.
+- Parallel context and count changes stay within noise of each other at IR
+  emission time; `count` is modeled as a runtime operand and no compile-time
+  scaling is claimed from this table. `max_workers` stays the existing D115
+  runtime bound (at most `min(count, 8)` native pthreads, 1 sequential).
+- No plan alternative is selected and no performance budget is enforced.
+
+
+## 2026-12-28 — V2 per-alternative runtime/code-size baseline (D272)
+
+Host: same Ubuntu 20.04.6 x86-64 host (kernel 5.15.0-139, Intel i9-9900K),
+Rust 1.96.0 debug build (`target/debug/octo`), clang-19 19.1.7, 9 samples
+after one warmup, stdout/stderr discarded. Scratch fixtures live in git-ignored
+`scratch/v2-alt-measure/`: `vec_loop.octo` runs 20,000 iterations of literal
+`splat + lane-wise + + reduce_add` over `Vector[Int, 4]`; `par_work.octo`
+runs `parallel_map(worker, 64)` with a 200-iteration pure worker.
+`vec_loop.exe` and `par_work.exe` were built once with `OCTO_CACHE=0 octo
+build`; native rows time direct executable execution, while interpreter rows
+time the end-to-end `octo trace <fixture>` process (front end + lowered MIR
+interpretation). These are development-loop baseline observations, not
+selection thresholds, budgets, or cross-backend speed claims.
+
+| alternative / case | fixture | min (ms) | median (ms) | mean (ms) |
+| --- | --- | ---: | ---: | ---: |
+| `llvm-vector` (compiled executable) | `vec_loop.octo` | 0.637 | 0.679 | 0.737 |
+| `interpreter-lanes` (`octo trace`) | `vec_loop.octo` | 517.779 | 543.356 | 541.674 |
+| `native-pthreads` (compiled executable) | `par_work.octo` | 0.638 | 0.659 | 0.670 |
+| `sequential-parallel` (`octo trace`) | `par_work.octo` | 69.372 | 76.620 | 75.867 |
+
+Code-size observations (bytes, same fixtures; `par_work_wasm.octo` is the
+exported wasm library variant of the same worker):
+
+| alternative / artifact | source | LLVM IR bytes | emitted artifact bytes |
+| --- | --- | ---: | ---: |
+| `llvm-vector` | `vec_loop.octo` | 5533 | 878872 (native executable) |
+| `interpreter-lanes` | `vec_loop.octo` | n/a | n/a (host interpreter; no per-candidate code artifact) |
+| `native-pthreads` | `par_work.octo` | 8971 | 878992 (native executable) |
+| `sequential-parallel` | `par_work.octo` | n/a | n/a (host interpreter; no per-candidate code artifact) |
+| `wasm-sequential` | `par_work_wasm.octo` | 8022 | 3025 (wasm module) |
+
+Observations:
+
+- The measured process-level difference between native compiled execution and
+  `octo trace` is dominated by interpreter execution plus repeated front-end
+  work for these small scratch loops; the table records raw baselines only.
+- Native executable sizes are dominated by the shared runtime/startup code; the
+  per-candidate difference between vector and parallel fixtures is within
+  link variance, while emitted IR and wasm bytes reflect the candidate shape.
+- The wasm-sequential alternative was measured for artifact size only; no
+  wasm runtime measurement is claimed here.
+- No alternative is selected (`chosen=none` stays), no threshold is derived,
+  and no performance budget is enforced.
+
+## 2026-12-28 — S3a owned x86-64 scalar slice (D277)
+
+Host: same Ubuntu 20.04.6 x86-64 host (kernel 5.15.0-139, Intel i9-9900K),
+Rust 1.96.0 debug build (`target/debug/octo`, `target/debug/octo-dev`),
+clang-19 19.1.7, 7 samples for compile commands and 9 samples after one
+warmup for executable runs; stdout/stderr discarded. Scratch fixture lives in
+git-ignored `scratch/x86-measure/sum.octo`: `work(n)` runs a `while` loop with
+checked `+`/`*`/`/`/`%` over 2,000,000 iterations and `main` prints the
+result. `sum.s` was produced by `octo-dev x86-64`, assembled with `clang-19
+-c`, and linked with the embedded runtime archive plus `-lpthread -ldl -lm`;
+the LLVM executable was built once with `OCTO_CACHE=0 octo build` (default
+`--opt 0`). Both executables printed the same value
+(`5714287714285`). These are development-loop observations, not selection
+thresholds or default-backend speed claims.
+
+| measurement | owned x86-64 | LLVM path | note |
+| --- | ---: | ---: | --- |
+| emit median (ms) | 2.05 | 1.89 | `octo-dev x86-64` vs `octo emit --emit=ll`; includes CLI startup |
+| cold build median (ms) | 67.86 | 95.06 | owned = clang assemble + link; LLVM = `octo build` with `OCTO_CACHE=0` |
+| executable run median (ms) | 33.16 | 40.57 | direct execution of the same 2,000,000-iteration loop |
+| assembly / IR size (bytes) | 6,767 | n/a | 198 lines of `.s` for owned |
+| object size (bytes) | 2,520 | n/a | assembled owned object |
+| executable size (bytes) | 878,936 | 878,904 | runtime-dominated; not a code-density claim |
+
+Observations:
+
+- The owned path's external assembler/link build is faster on this fixture
+  because the LLVM path also emits/debug-info compiles textual IR at `--opt
+  0`; no optimization or code-quality claim is made.
+- Executable size is dominated by the shared runtime archive; the 32-byte
+  difference is link/ordering variance, not a code-size measurement.
+- Coverage is intentionally narrow (scalar MIR subset only); unsupported
+  constructs are rejected with diagnostics and never fall back silently.

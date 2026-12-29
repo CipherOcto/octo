@@ -179,6 +179,19 @@ pub enum ProofRule {
     NoReturnStates,
 }
 
+impl ProofRule {
+    /// Stable deterministic label for evidence rendering.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ProofRule::LinearIntBoolSolver => "linear-int-bool-solver",
+            ProofRule::OpaqueStringContent => "opaque-string-content",
+            ProofRule::OutOfFragment => "out-of-fragment",
+            ProofRule::BudgetExhausted => "budget-exhausted",
+            ProofRule::NoReturnStates => "no-return-states",
+        }
+    }
+}
+
 /// Deterministic reason a proof-lite obligation stayed `unknown` (D139).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum UnknownCause {
@@ -208,6 +221,23 @@ pub enum UnknownCause {
 }
 
 impl UnknownCause {
+    /// Stable deterministic label for evidence rendering.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            UnknownCause::OutOfFragment => "out-of-fragment",
+            UnknownCause::StepBudget => "step-budget",
+            UnknownCause::StateBudget => "state-budget",
+            UnknownCause::DnfBudget => "dnf-budget",
+            UnknownCause::DpllBudget => "dpll-budget",
+            UnknownCause::IntegerSolverLimit => "integer-solver-limit",
+            UnknownCause::IntegerSolverOverflow => "integer-solver-overflow",
+            UnknownCause::StringOriginBudget => "string-origin-budget",
+            UnknownCause::OpaqueStringContent => "opaque-string-content",
+            UnknownCause::NoReturnStates => "no-return-states",
+            UnknownCause::LoopInvariant => "loop-invariant",
+        }
+    }
+
     fn rule(self) -> ProofRule {
         match self {
             UnknownCause::OutOfFragment | UnknownCause::LoopInvariant => ProofRule::OutOfFragment,
@@ -264,6 +294,10 @@ impl ClauseProvenance {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClauseReport {
     pub function: String,
+    /// Stable MIR/LLVM symbol of the declaring function (D270 evidence).
+    pub symbol: String,
+    /// Span of the clause keyword (D270 evidence).
+    pub span: Span,
     pub kind: ClauseKind,
     pub text: String,
     pub verdict: Verdict,
@@ -375,6 +409,8 @@ pub fn prove(program: &Program) -> Report {
         for (index, clause) in function.ensures.iter().enumerate() {
             clauses.push(ClauseReport {
                 function: function.name.clone(),
+                symbol: function.symbol.clone(),
+                span: clause.span,
                 kind: ClauseKind::Ensures,
                 text: clause.text.clone(),
                 verdict: analysis.ensures[index],

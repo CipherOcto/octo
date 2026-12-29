@@ -21,7 +21,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::abi::{is_c_abi_type, is_rust_abi_ret_type, is_rust_abi_type};
+use crate::abi::{
+    is_c_abi_affine_user_enum_type, is_c_abi_scalar_struct_type, is_c_abi_scalar_user_enum_type,
+    is_c_abi_type, is_rust_abi_ret_type, is_rust_abi_type,
+};
 use crate::ast::{
     self, BinOp as AstBinOp, Expr, Program, Stmt, TypeAnn, TypeAnnKind, UnaryOp as AstUnaryOp,
 };
@@ -54,6 +57,82 @@ struct FuncSig {
     type_params: Vec<String>,
     name_span: Span,
     ret_span: Option<Span>,
+}
+
+/// True when every user enum mentioned inside a C-ABI type satisfies its
+/// profile: standalone and list-element user enums accept the D343/D344
+/// scalar profile (zero or one `Int`/`Bool` field per variant) or the
+/// D346/D347 affine profile (zero or one `Int`/`Bool`/`Str` field per
+/// variant with at least one `Str` variant). Keys off the shared
+/// classification checks so the resolver, LLVM emitter, and owned backend
+/// agree.
+fn c_abi_user_enums_ok(ty: &Ty, defs: TypeDefs<'_>) -> bool {
+    match ty {
+        Ty::Enum(_) => {
+            is_c_abi_scalar_user_enum_type(ty, defs) || is_c_abi_affine_user_enum_type(ty, defs)
+        }
+        Ty::Struct(_) => is_c_abi_scalar_struct_type(ty, defs),
+        Ty::List(inner) => c_abi_list_elem_enums_ok(inner, defs),
+        Ty::Option(inner) => match inner.as_ref() {
+            Ty::Enum(_) => is_c_abi_scalar_user_enum_type(inner, defs),
+            _ => c_abi_user_enums_ok(inner, defs),
+        },
+        Ty::Result(ok, err) => {
+            let ok_ok = match ok.as_ref() {
+                Ty::Enum(_) => is_c_abi_scalar_user_enum_type(ok, defs),
+                _ => c_abi_user_enums_ok(ok, defs),
+            };
+            let err_ok = match err.as_ref() {
+                Ty::Enum(_) => is_c_abi_scalar_user_enum_type(err, defs),
+                _ => c_abi_user_enums_ok(err, defs),
+            };
+            ok_ok && err_ok
+        }
+        _ => true,
+    }
+}
+
+/// True when every user enum inside a C-ABI list element position (including
+/// nested lists and `Option[List[...]]` elements) has a supported scalar or
+/// affine profile.
+fn c_abi_list_elem_enums_ok(ty: &Ty, defs: TypeDefs<'_>) -> bool {
+    match ty {
+        Ty::Enum(_) => {
+            is_c_abi_scalar_user_enum_type(ty, defs) || is_c_abi_affine_user_enum_type(ty, defs)
+        }
+        Ty::Struct(_) => is_c_abi_scalar_struct_type(ty, defs),
+        Ty::List(inner) => c_abi_list_elem_enums_ok(inner, defs),
+        Ty::Option(inner) => match inner.as_ref() {
+            Ty::Enum(_) => is_c_abi_scalar_user_enum_type(inner, defs),
+            _ => c_abi_list_elem_enums_ok(inner, defs),
+        },
+        Ty::Result(ok, err) => {
+            let ok_ok = match ok.as_ref() {
+                Ty::Enum(_) => is_c_abi_scalar_user_enum_type(ok, defs),
+                _ => c_abi_list_elem_enums_ok(ok, defs),
+            };
+            let err_ok = match err.as_ref() {
+                Ty::Enum(_) => is_c_abi_scalar_user_enum_type(err, defs),
+                _ => c_abi_list_elem_enums_ok(err, defs),
+            };
+            ok_ok && err_ok
+        }
+        _ => true,
+    }
+}
+
+/// True when a C-ABI export/extern signature type is supported: either a
+/// syntactic C-ABI shape (lists/options/results), a standalone scalar- or
+/// affine-payload user enum (D344/D347), a standalone one- or two-field
+/// scalar user struct (D353), or a standalone/list-element two-element scalar
+/// structural tuple (D349/D350), with every nested user enum satisfying the
+/// same profile.
+fn c_abi_signature_type_ok(ty: &Ty, defs: TypeDefs<'_>) -> bool {
+    (is_c_abi_type(ty)
+        || is_c_abi_scalar_user_enum_type(ty, defs)
+        || is_c_abi_affine_user_enum_type(ty, defs)
+        || is_c_abi_scalar_struct_type(ty, defs))
+        && c_abi_user_enums_ok(ty, defs)
 }
 
 struct ExternSig {
@@ -1722,7 +1801,11 @@ pub fn resolve_modules(
                 )
             };
             diags.push(Diagnostic::new(Code::Extern, ret_span, message).with_hint(hint));
-        } else if exported && !rust_export && ret_ty != Ty::None && !is_c_abi_type(&ret_ty) {
+        } else if exported
+            && !rust_export
+            && ret_ty != Ty::None
+            && !c_abi_signature_type_ok(&ret_ty, defs)
+        {
             diags.push(
                 Diagnostic::new(
                     Code::Extern,
@@ -1733,7 +1816,7 @@ pub fn resolve_modules(
                     ),
                 )
                 .with_hint(
-                    "supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Str]`, `Option[List[T]]`, `Result[T, E]` with `Int`/`Bool` payloads or `Result[Str, Str]`, and nested `List[T]` of the scalar/string types",
+                    "supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Option[Int]]`, `Option[Option[Bool]]`, `Option[Option[Option[Int]]]`, `Option[Option[Option[Bool]]]`, `Option[Option[Option[Option[Int]]]]`, `Option[Option[Option[Option[Bool]]]]`, `Option[Str]`, `Option[List[T]]`, `Result[T, E]` with `Int`/`Bool` payloads, `Result[Str, Str]`, or mixed scalar/`Str` payloads (standalone, `List[Result[...]]` rows, and `Option[...]`/`List[Option[...]]` compositions), `Option[Result[Str, Str]]`, `Result[Option[Str], Option[Str]]`, `Result[Option[Str], Str]`, and `Result[Str, Option[Str]]` (values, `List[Result[...]]` rows, nested lists, and `Option[List[...]]` compositions), and depth-two-through-thirty-one `Option[Option[Str]]` values and `List[Option[...]]` rows, nested `List[T]` of the scalar/string types, `List[T]` of scalar- or affine-payload user enums, standalone scalar- or affine-payload user enums, `Option`/`Result` over scalar-payload user enums (standalone and `List[Option[...]]`/`List[Result[...]]` rows), `Option`/`Result` over built-in scalar `Option`/`Result` payloads (standalone and `List[Option[...]]`/`List[Result[...]]` rows), one- or two-field scalar user structs (standalone, `Option`/`Result` payloads, list elements, `List[Option[...]]`/`List[Result[...]]` rows over those payloads, and `Option[List[...]]` compositions), and two-element scalar tuples `(Int|Bool, Int|Bool)` (standalone, list elements, `Option`/`Result` payloads, and `List[Option[...]]`/`List[Result[...]]` rows over those payloads)",
                 ),
             );
         }
@@ -1766,7 +1849,7 @@ pub fn resolve_modules(
                     && if rust_export {
                         !is_rust_abi_type(&ty)
                     } else {
-                        !is_c_abi_type(&ty)
+                        !c_abi_signature_type_ok(&ty, defs)
                     }
                 {
                     let (message, hint) = if rust_export {
@@ -1785,7 +1868,7 @@ pub fn resolve_modules(
                                 param.name,
                                 ty.display()
                             ),
-                            "supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Str]`, `Option[List[T]]`, `Result[T, E]` with `Int`/`Bool` payloads or `Result[Str, Str]`, and nested `List[T]` of the scalar/string types",
+                            "supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Option[Int]]`, `Option[Option[Bool]]`, `Option[Option[Option[Int]]]`, `Option[Option[Option[Bool]]]`, `Option[Option[Option[Option[Int]]]]`, `Option[Option[Option[Option[Bool]]]]`, `Option[Str]`, `Option[List[T]]`, `Result[T, E]` with `Int`/`Bool` payloads, `Result[Str, Str]`, or mixed scalar/`Str` payloads (standalone, `List[Result[...]]` rows, and `Option[...]`/`List[Option[...]]` compositions), `Option[Result[Str, Str]]`, `Result[Option[Str], Option[Str]]`, `Result[Option[Str], Str]`, and `Result[Str, Option[Str]]` (values, `List[Result[...]]` rows, nested lists, and `Option[List[...]]` compositions), and depth-two-through-thirty-one `Option[Option[Str]]` values and `List[Option[...]]` rows, nested `List[T]` of the scalar/string types, `List[T]` of scalar- or affine-payload user enums, standalone scalar- or affine-payload user enums, `Option`/`Result` over scalar-payload user enums (standalone and `List[Option[...]]`/`List[Result[...]]` rows), `Option`/`Result` over built-in scalar `Option`/`Result` payloads (standalone and `List[Option[...]]`/`List[Result[...]]` rows), one- or two-field scalar user structs (standalone, `Option`/`Result` payloads, list elements, `List[Option[...]]`/`List[Result[...]]` rows over those payloads, and `Option[List[...]]` compositions), and two-element scalar tuples `(Int|Bool, Int|Bool)` (standalone, list elements, `Option`/`Result` payloads, and `List[Option[...]]`/`List[Result[...]]` rows over those payloads)",
                         )
                     };
                     diags.push(
@@ -1955,7 +2038,7 @@ pub fn resolve_modules(
                 )
             };
             diags.push(Diagnostic::new(Code::Extern, ret_span, message).with_hint(hint));
-        } else if !rust_extern && ret_ty != Ty::None && !is_c_abi_type(&ret_ty) {
+        } else if !rust_extern && ret_ty != Ty::None && !c_abi_signature_type_ok(&ret_ty, defs) {
             diags.push(
                 Diagnostic::new(
                     Code::Extern,
@@ -1966,7 +2049,7 @@ pub fn resolve_modules(
                     ),
                 )
                 .with_hint(
-                    "supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Str]`, `Option[List[T]]`, `Result[T, E]` with `Int`/`Bool` payloads or `Result[Str, Str]`, and nested `List[T]` of the scalar/string types",
+                    "supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Option[Int]]`, `Option[Option[Bool]]`, `Option[Option[Option[Int]]]`, `Option[Option[Option[Bool]]]`, `Option[Option[Option[Option[Int]]]]`, `Option[Option[Option[Option[Bool]]]]`, `Option[Str]`, `Option[List[T]]`, `Result[T, E]` with `Int`/`Bool` payloads, `Result[Str, Str]`, or mixed scalar/`Str` payloads (standalone, `List[Result[...]]` rows, and `Option[...]`/`List[Option[...]]` compositions), `Option[Result[Str, Str]]`, `Result[Option[Str], Option[Str]]`, `Result[Option[Str], Str]`, and `Result[Str, Option[Str]]` (values, `List[Result[...]]` rows, nested lists, and `Option[List[...]]` compositions), and depth-two-through-thirty-one `Option[Option[Str]]` values and `List[Option[...]]` rows, nested `List[T]` of the scalar/string types, `List[T]` of scalar- or affine-payload user enums, standalone scalar- or affine-payload user enums, `Option`/`Result` over scalar-payload user enums (standalone and `List[Option[...]]`/`List[Result[...]]` rows), `Option`/`Result` over built-in scalar `Option`/`Result` payloads (standalone and `List[Option[...]]`/`List[Result[...]]` rows), one- or two-field scalar user structs (standalone, `Option`/`Result` payloads, list elements, `List[Option[...]]`/`List[Result[...]]` rows over those payloads, and `Option[List[...]]` compositions), and two-element scalar tuples `(Int|Bool, Int|Bool)` (standalone, list elements, `Option`/`Result` payloads, and `List[Option[...]]`/`List[Result[...]]` rows over those payloads)",
                 ),
             );
         }
@@ -1997,7 +2080,7 @@ pub fn resolve_modules(
             } else if if rust_extern {
                 !is_rust_abi_type(&ty)
             } else {
-                !is_c_abi_type(&ty)
+                !c_abi_signature_type_ok(&ty, defs)
             } {
                 let (message, hint) = if rust_extern {
                     (
@@ -2015,7 +2098,7 @@ pub fn resolve_modules(
                             param.name,
                             ty.display()
                         ),
-                        "supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Str]`, `Option[List[T]]`, `Result[T, E]` with `Int`/`Bool` payloads or `Result[Str, Str]`, and nested `List[T]` of the scalar/string types",
+                        "supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Option[Int]]`, `Option[Option[Bool]]`, `Option[Option[Option[Int]]]`, `Option[Option[Option[Bool]]]`, `Option[Option[Option[Option[Int]]]]`, `Option[Option[Option[Option[Bool]]]]`, `Option[Str]`, `Option[List[T]]`, `Result[T, E]` with `Int`/`Bool` payloads, `Result[Str, Str]`, or mixed scalar/`Str` payloads (standalone, `List[Result[...]]` rows, and `Option[...]`/`List[Option[...]]` compositions), `Option[Result[Str, Str]]`, `Result[Option[Str], Option[Str]]`, `Result[Option[Str], Str]`, and `Result[Str, Option[Str]]` (values, `List[Result[...]]` rows, nested lists, and `Option[List[...]]` compositions), and depth-two-through-thirty-one `Option[Option[Str]]` values and `List[Option[...]]` rows, nested `List[T]` of the scalar/string types, `List[T]` of scalar- or affine-payload user enums, standalone scalar- or affine-payload user enums, `Option`/`Result` over scalar-payload user enums (standalone and `List[Option[...]]`/`List[Result[...]]` rows), `Option`/`Result` over built-in scalar `Option`/`Result` payloads (standalone and `List[Option[...]]`/`List[Result[...]]` rows), one- or two-field scalar user structs (standalone, `Option`/`Result` payloads, list elements, `List[Option[...]]`/`List[Result[...]]` rows over those payloads, and `Option[List[...]]` compositions), and two-element scalar tuples `(Int|Bool, Int|Bool)` (standalone, list elements, `Option`/`Result` payloads, and `List[Option[...]]`/`List[Result[...]]` rows over those payloads)",
                     )
                 };
                 diags.push(Diagnostic::new(Code::Extern, param.ty.span, message).with_hint(hint));
@@ -11233,6 +11316,10 @@ mod tests {
         resolve(&program, &["<test>".to_string()])
     }
 
+    fn option_str_type(depth: usize) -> String {
+        format!("{}Str{}", "Option[".repeat(depth), "]".repeat(depth))
+    }
+
     fn resolve_alias_modules(
         app: &str,
         util: &str,
@@ -12113,7 +12200,7 @@ def secret() -> Int:
                 .any(|d| d.code == Code::Extern && d.message.contains("reserved `octo_` prefix"))
         );
         let diags = resolve_str(
-            "struct Box:\n    v: Int\n\nexport \"C\" def bad(x: ref Int) -> List[Box]:\n    return [Box(1)]\n",
+            "struct Triple:\n    a: Int\n    b: Int\n    c: Bool\n\nexport \"C\" def bad(x: ref Int) -> List[Triple]:\n    return []\n",
         )
         .unwrap_err();
         assert!(
@@ -12127,7 +12214,7 @@ def secret() -> Int:
                 .any(|d| d.code == Code::Extern && d.message.contains("not supported by the C ABI"))
         );
         let diags = resolve_str(
-            "struct Box:\n    v: Int\n\nexport \"C\" def bad(xs: List[Box]) -> Int:\n    return 0\n",
+            "struct Triple:\n    a: Int\n    b: Int\n    c: Bool\n\nexport \"C\" def bad(xs: List[Triple]) -> Int:\n    return 0\n",
         )
         .unwrap_err();
         assert!(
@@ -12193,7 +12280,7 @@ def secret() -> Int:
                 .any(|d| d.code == Code::Extern && d.message.contains("unsupported Rust ABI type"))
         );
         let diags = resolve_str(
-            "struct Box:\n    v: Int\n\nstruct Bad:\n    xs: List[Box]\n\nextern \"C\":\n    def bad(xs: List[Box]) -> Int\n\ndef main():\n    print(0)\n",
+            "struct Triple:\n    a: Int\n    b: Int\n    c: Bool\n\nstruct Bad:\n    xs: List[Triple]\n\nextern \"C\":\n    def bad(xs: List[Triple]) -> Int\n\ndef main():\n    print(0)\n",
         )
         .unwrap_err();
         assert!(
@@ -12224,13 +12311,16 @@ def secret() -> Int:
             Ty::Option(Box::new(Ty::List(Box::new(Ty::Str))))
         );
         assert_eq!(hir.functions[0].ret_ty, Ty::Option(Box::new(Ty::Int)));
+        let too_deep = option_str_type(32);
         for bad in [
-            "extern \"C\":\n    def bad(x: Option[Result[Int, Str]]) -> Int\n\ndef main():\n    print(0)\n",
-            "extern \"C\":\n    def bad(x: Option[Option[Int]]) -> Int\n\ndef main():\n    print(0)\n",
-            "extern \"C\":\n    def bad(x: List[Option[Int]]) -> Int\n\ndef main():\n    print(0)\n",
-            "extern \"C\":\n    def bad(x: Option[List[Option[Int]]]) -> Int\n\ndef main():\n    print(0)\n",
+            format!(
+                "extern \"C\":\n    def bad(x: {too_deep}) -> Int\n\ndef main():\n    print(0)\n"
+            ),
+            format!(
+                "extern \"C\":\n    def bad(x: List[{too_deep}]) -> Int\n\ndef main():\n    print(0)\n"
+            ),
         ] {
-            let diags = resolve_str(bad).unwrap_err();
+            let diags = resolve_str(&bad).unwrap_err();
             assert!(
                 diags
                     .iter()
@@ -12244,6 +12334,112 @@ def secret() -> Int:
                 .iter()
                 .any(|d| d.code == Code::Extern && d.message.contains("unsupported Rust ABI type"))
         );
+    }
+
+    #[test]
+    fn resolves_c_abi_nested_scalar_options() {
+        let hir = resolve_str(
+            "extern \"C\":\n    def opt2_inc(x: Option[Option[Int]]) -> Option[Option[Int]]\n    def opt2_flag(x: Option[Option[Bool]]) -> Option[Option[Bool]]\n    def opt2_rows(xs: List[Option[Option[Int]]]) -> List[Option[Option[Int]]]\n    def opt2_flags(xs: List[Option[Option[Bool]]]) -> List[Option[Option[Bool]]]\n    def opt3_inc(x: Option[Option[Option[Int]]]) -> Option[Option[Option[Int]]]\n    def opt3_flag(x: Option[Option[Option[Bool]]]) -> Option[Option[Option[Bool]]]\n    def opt3_rows(xs: List[Option[Option[Option[Int]]]]) -> List[Option[Option[Option[Int]]]]\n    def opt4_inc(x: Option[Option[Option[Option[Int]]]]) -> Option[Option[Option[Option[Int]]]]\n    def opt4_flag(x: Option[Option[Option[Option[Bool]]]]) -> Option[Option[Option[Option[Bool]]]]\n    def opt4_rows(xs: List[Option[Option[Option[Option[Int]]]]]) -> List[Option[Option[Option[Option[Int]]]]]\n    def opt5_inc(x: Option[Option[Option[Option[Option[Int]]]]]) -> Option[Option[Option[Option[Option[Int]]]]]\n    def opt5_rows(xs: List[Option[Option[Option[Option[Option[Bool]]]]]]) -> List[Option[Option[Option[Option[Option[Bool]]]]]]\n\nexport \"C\" def give_opt2(x: Option[Option[Int]]) -> Option[Option[Bool]]:\n    return Some(Some(True))\n\nexport \"C\" def give_opt2_rows(xs: List[Option[Option[Int]]]) -> List[Option[Option[Bool]]]:\n    return [Some(Some(True))]\n\nexport \"C\" def give_opt3(x: Option[Option[Option[Int]]]) -> Option[Option[Option[Bool]]]:\n    return Some(Some(Some(True)))\n\nexport \"C\" def give_opt4(x: Option[Option[Option[Option[Int]]]]) -> Option[Option[Option[Option[Bool]]]]:\n    return Some(Some(Some(Some(True))))\n",
+        )
+        .unwrap();
+        assert_eq!(
+            hir.externs[0].params,
+            vec![Ty::Option(Box::new(Ty::Option(Box::new(Ty::Int))))]
+        );
+        assert_eq!(
+            hir.externs[0].ret_ty,
+            Ty::Option(Box::new(Ty::Option(Box::new(Ty::Int))))
+        );
+        assert_eq!(
+            hir.externs[1].params,
+            vec![Ty::Option(Box::new(Ty::Option(Box::new(Ty::Bool))))]
+        );
+        assert_eq!(
+            hir.functions[0].ret_ty,
+            Ty::Option(Box::new(Ty::Option(Box::new(Ty::Bool))))
+        );
+        assert_eq!(
+            hir.externs[2].params,
+            vec![Ty::List(Box::new(Ty::Option(Box::new(Ty::Option(
+                Box::new(Ty::Int)
+            )))))]
+        );
+        assert_eq!(
+            hir.externs[3].ret_ty,
+            Ty::List(Box::new(Ty::Option(Box::new(Ty::Option(Box::new(
+                Ty::Bool
+            ))))))
+        );
+        assert_eq!(
+            hir.functions[1].ret_ty,
+            Ty::List(Box::new(Ty::Option(Box::new(Ty::Option(Box::new(
+                Ty::Bool
+            ))))))
+        );
+        assert_eq!(
+            hir.externs[4].params,
+            vec![Ty::Option(Box::new(Ty::Option(Box::new(Ty::Option(
+                Box::new(Ty::Int)
+            )))))]
+        );
+        assert_eq!(
+            hir.externs[5].ret_ty,
+            Ty::Option(Box::new(Ty::Option(Box::new(Ty::Option(Box::new(
+                Ty::Bool
+            ))))))
+        );
+        let opt3_int = Ty::Option(Box::new(Ty::Option(Box::new(Ty::Option(Box::new(
+            Ty::Int,
+        ))))));
+        assert_eq!(hir.externs[6].params, vec![Ty::List(Box::new(opt3_int))]);
+        assert_eq!(
+            hir.functions[2].ret_ty,
+            Ty::Option(Box::new(Ty::Option(Box::new(Ty::Option(Box::new(
+                Ty::Bool
+            ))))))
+        );
+        let opt4_int = Ty::Option(Box::new(Ty::Option(Box::new(Ty::Option(Box::new(
+            Ty::Option(Box::new(Ty::Int)),
+        ))))));
+        assert_eq!(hir.externs[7].params, vec![opt4_int.clone()]);
+        assert_eq!(hir.externs[8].ret_ty, hir.externs[8].params[0]);
+        assert_eq!(
+            hir.externs[9].params,
+            vec![Ty::List(Box::new(opt4_int.clone()))]
+        );
+        let opt5_int = Ty::Option(Box::new(opt4_int));
+        assert_eq!(hir.externs[10].params, vec![opt5_int.clone()]);
+        assert_eq!(hir.externs[10].ret_ty, opt5_int);
+        assert_eq!(
+            hir.externs[11].ret_ty,
+            Ty::List(Box::new(Ty::Option(Box::new(Ty::Option(Box::new(
+                Ty::Option(Box::new(Ty::Option(Box::new(Ty::Option(Box::new(
+                    Ty::Bool
+                ))))))
+            ))))))
+        );
+        assert_eq!(
+            hir.functions[3].ret_ty,
+            Ty::Option(Box::new(Ty::Option(Box::new(Ty::Option(Box::new(
+                Ty::Option(Box::new(Ty::Bool))
+            ))))))
+        );
+        let too_deep = option_str_type(32);
+        for bad in [
+            format!(
+                "extern \"C\":\n    def bad(x: {too_deep}) -> Int\n\ndef main():\n    print(0)\n"
+            ),
+            format!(
+                "extern \"C\":\n    def bad(x: List[{too_deep}]) -> Int\n\ndef main():\n    print(0)\n"
+            ),
+        ] {
+            let diags = resolve_str(&bad).unwrap_err();
+            assert!(
+                diags
+                    .iter()
+                    .any(|d| d.code == Code::Extern && d.message.contains("unsupported C ABI type"))
+            );
+        }
     }
 
     #[test]
@@ -12273,10 +12469,8 @@ def secret() -> Int:
             Ty::Result(Box::new(Ty::Int), Box::new(Ty::Bool))
         );
         for bad in [
-            "extern \"C\":\n    def bad(x: Result[Int, Str]) -> Int\n\ndef main():\n    print(0)\n",
-            "extern \"C\":\n    def bad(x: Result[Str, Int]) -> Int\n\ndef main():\n    print(0)\n",
-            "extern \"C\":\n    def bad(x: List[Result[Int, Int]]) -> Int\n\ndef main():\n    print(0)\n",
-            "extern \"C\":\n    def bad(x: Option[Result[Int, Int]]) -> Int\n\ndef main():\n    print(0)\n",
+            "extern \"C\":\n    def bad(x: Result[Str, List[Int]]) -> Int\n\ndef main():\n    print(0)\n",
+            "extern \"C\":\n    def bad(x: Result[List[Int], Str]) -> Int\n\ndef main():\n    print(0)\n",
         ] {
             let diags = resolve_str(bad).unwrap_err();
             assert!(
@@ -12296,11 +12490,155 @@ def secret() -> Int:
     }
 
     #[test]
-    fn resolves_c_abi_string_results() {
+    fn resolves_c_abi_mixed_string_results() {
         let hir = resolve_str(
-            "extern \"C\":\n    def res_echo(x: Result[Str, Str]) -> Result[Str, Str]\n\nexport \"C\" def give_res(x: Result[Str, Str]) -> Result[Str, Str]:\n    return x\n",
+            "extern \"C\":\n    def inc(x: Result[Int, Str]) -> Result[Bool, Str]\n    def flip(x: Result[Str, Bool]) -> Result[Str, Int]\n    def rows_is(xs: List[Result[Int, Str]]) -> List[Result[Int, Str]]\n    def rows_sb(xs: List[List[Result[Str, Bool]]]) -> List[List[Result[Str, Bool]]]\n    def opt_mix(x: Option[Result[Int, Str]]) -> Option[Result[Int, Str]]\n    def opt_mix_rows(xs: List[Option[Result[Str, Bool]]]) -> List[Option[Result[Str, Bool]]]\n\nexport \"C\" def give_int_str(x: Result[Int, Str]) -> Result[Int, Str]:\n    return x\n\nexport \"C\" def give_str_bool(x: Result[Str, Bool]) -> Result[Str, Bool]:\n    return x\n\nexport \"C\" def give_rows(xs: List[Result[Str, Int]]) -> List[Result[Str, Int]]:\n    return xs\n\nexport \"C\" def give_opt_mix(x: Option[Result[Str, Int]]) -> Option[Result[Str, Int]]:\n    return x\n",
         )
         .unwrap();
+        assert_eq!(
+            hir.externs[0].params,
+            vec![Ty::Result(Box::new(Ty::Int), Box::new(Ty::Str))]
+        );
+        assert_eq!(
+            hir.externs[0].ret_ty,
+            Ty::Result(Box::new(Ty::Bool), Box::new(Ty::Str))
+        );
+        assert_eq!(
+            hir.externs[1].params,
+            vec![Ty::Result(Box::new(Ty::Str), Box::new(Ty::Bool))]
+        );
+        assert_eq!(
+            hir.externs[1].ret_ty,
+            Ty::Result(Box::new(Ty::Str), Box::new(Ty::Int))
+        );
+        assert_eq!(
+            hir.externs[2].params,
+            vec![Ty::List(Box::new(Ty::Result(
+                Box::new(Ty::Int),
+                Box::new(Ty::Str)
+            )))]
+        );
+        assert_eq!(
+            hir.externs[3].ret_ty,
+            Ty::List(Box::new(Ty::List(Box::new(Ty::Result(
+                Box::new(Ty::Str),
+                Box::new(Ty::Bool)
+            )))))
+        );
+        assert_eq!(
+            hir.functions[2].ret_ty,
+            Ty::List(Box::new(Ty::Result(Box::new(Ty::Str), Box::new(Ty::Int))))
+        );
+        assert_eq!(
+            hir.externs[4].params,
+            vec![Ty::Option(Box::new(Ty::Result(
+                Box::new(Ty::Int),
+                Box::new(Ty::Str)
+            )))]
+        );
+        assert_eq!(
+            hir.externs[5].ret_ty,
+            Ty::List(Box::new(Ty::Option(Box::new(Ty::Result(
+                Box::new(Ty::Str),
+                Box::new(Ty::Bool)
+            )))))
+        );
+        assert_eq!(
+            hir.functions[3].ret_ty,
+            Ty::Option(Box::new(Ty::Result(Box::new(Ty::Str), Box::new(Ty::Int))))
+        );
+        for bad in [
+            "extern \"C\":\n    def bad(x: Result[Str, List[Int]]) -> Int\n\ndef main():\n    print(0)\n",
+            "extern \"C\":\n    def bad(x: List[Result[Str, List[Int]]]) -> Int\n\ndef main():\n    print(0)\n",
+            "extern \"C\":\n    def bad(x: Result[Option[Result[Int, Str]], Option[Result[Int, Str]]]) -> Int\n\ndef main():\n    print(0)\n",
+        ] {
+            let diags = resolve_str(bad).unwrap_err();
+            assert!(
+                diags
+                    .iter()
+                    .any(|d| d.code == Code::Extern && d.message.contains("unsupported C ABI type"))
+            );
+        }
+    }
+
+    #[test]
+    fn resolves_c_abi_string_results() {
+        let hir = resolve_str(
+            "extern \"C\":\n    def res_echo(x: Result[Str, Str]) -> Result[Str, Str]\n    def opt_res(x: Option[Result[Str, Str]]) -> Option[Result[Str, Str]]\n    def opt_res_rows(xs: List[Option[Result[Str, Str]]]) -> List[Option[Result[Str, Str]]]\n    def opt_opt_str(x: Option[Option[Str]]) -> Option[Option[Str]]\n    def opt_opt_str_rows(xs: List[Option[Option[Str]]]) -> List[Option[Option[Str]]]\n    def opt_opt_str3(x: Option[Option[Option[Str]]]) -> Option[Option[Option[Str]]]\n    def opt_opt_str3_rows(xs: List[Option[Option[Option[Str]]]]) -> List[Option[Option[Option[Str]]]]\n    def opt_opt_str4(x: Option[Option[Option[Option[Str]]]]) -> Option[Option[Option[Option[Str]]]]\n    def opt_opt_str4_rows(xs: List[Option[Option[Option[Option[Str]]]]]) -> List[Option[Option[Option[Option[Str]]]]]\n\nexport \"C\" def give_res(x: Result[Str, Str]) -> Result[Str, Str]:\n    return x\n\nexport \"C\" def give_opt_res(x: Option[Result[Str, Str]]) -> Option[Result[Str, Str]]:\n    return x\n\nexport \"C\" def give_opt_res_rows(xs: List[Option[Result[Str, Str]]]) -> List[Option[Result[Str, Str]]]:\n    return xs\n\nexport \"C\" def give_opt_opt_str(x: Option[Option[Str]]) -> Option[Option[Str]]:\n    return x\n\nexport \"C\" def give_opt_opt_str_rows(xs: List[Option[Option[Str]]]) -> List[Option[Option[Str]]]:\n    return xs\n\nexport \"C\" def give_opt_opt_str3(x: Option[Option[Option[Str]]]) -> Option[Option[Option[Str]]]:\n    return x\n\nexport \"C\" def give_opt_opt_str3_rows(xs: List[Option[Option[Option[Str]]]]) -> List[Option[Option[Option[Str]]]]:\n    return xs\n\nexport \"C\" def give_opt_opt_str4(x: Option[Option[Option[Option[Str]]]]) -> Option[Option[Option[Option[Str]]]]:\n    return x\n\nexport \"C\" def give_opt_opt_str4_rows(xs: List[Option[Option[Option[Option[Str]]]]]) -> List[Option[Option[Option[Option[Str]]]]]:\n    return xs\n",
+        )
+        .unwrap();
+        assert_eq!(
+            hir.externs[1].params,
+            vec![Ty::Option(Box::new(Ty::Result(
+                Box::new(Ty::Str),
+                Box::new(Ty::Str)
+            )))]
+        );
+        assert_eq!(
+            hir.externs[2].ret_ty,
+            Ty::List(Box::new(Ty::Option(Box::new(Ty::Result(
+                Box::new(Ty::Str),
+                Box::new(Ty::Str)
+            )))))
+        );
+        assert_eq!(
+            hir.functions[1].ret_ty,
+            Ty::Option(Box::new(Ty::Result(Box::new(Ty::Str), Box::new(Ty::Str))))
+        );
+        assert_eq!(
+            hir.functions[2].ret_ty,
+            Ty::List(Box::new(Ty::Option(Box::new(Ty::Result(
+                Box::new(Ty::Str),
+                Box::new(Ty::Str)
+            )))))
+        );
+        let opt_opt_str = Ty::Option(Box::new(Ty::Option(Box::new(Ty::Str))));
+        assert_eq!(hir.externs[3].params, vec![opt_opt_str.clone()]);
+        assert_eq!(
+            hir.externs[4].params,
+            vec![Ty::List(Box::new(opt_opt_str.clone()))]
+        );
+        assert_eq!(
+            hir.externs[4].ret_ty,
+            Ty::List(Box::new(opt_opt_str.clone()))
+        );
+        assert_eq!(hir.functions[3].ret_ty, opt_opt_str);
+        assert_eq!(
+            hir.functions[4].ret_ty,
+            Ty::List(Box::new(Ty::Option(Box::new(Ty::Option(Box::new(
+                Ty::Str
+            ))))))
+        );
+        let opt_opt_str3 = Ty::Option(Box::new(opt_opt_str.clone()));
+        assert_eq!(hir.externs[5].params, vec![opt_opt_str3.clone()]);
+        assert_eq!(
+            hir.externs[6].params,
+            vec![Ty::List(Box::new(opt_opt_str3.clone()))]
+        );
+        assert_eq!(
+            hir.externs[6].ret_ty,
+            Ty::List(Box::new(opt_opt_str3.clone()))
+        );
+        assert_eq!(hir.functions[5].ret_ty, opt_opt_str3);
+        assert_eq!(
+            hir.functions[6].ret_ty,
+            Ty::List(Box::new(opt_opt_str3.clone()))
+        );
+        let opt_opt_str4 = Ty::Option(Box::new(opt_opt_str3));
+        assert_eq!(hir.externs[7].params, vec![opt_opt_str4.clone()]);
+        assert_eq!(
+            hir.externs[8].params,
+            vec![Ty::List(Box::new(opt_opt_str4.clone()))]
+        );
+        assert_eq!(
+            hir.externs[8].ret_ty,
+            Ty::List(Box::new(opt_opt_str4.clone()))
+        );
+        assert_eq!(hir.functions[7].ret_ty, opt_opt_str4);
+        assert_eq!(
+            hir.functions[8].ret_ty,
+            Ty::List(Box::new(opt_opt_str4.clone()))
+        );
         assert_eq!(
             hir.externs[0].params,
             vec![Ty::Result(Box::new(Ty::Str), Box::new(Ty::Str))]
@@ -12313,13 +12651,46 @@ def secret() -> Int:
             hir.functions[0].ret_ty,
             Ty::Result(Box::new(Ty::Str), Box::new(Ty::Str))
         );
+        let opt_opt_str5 = Ty::Option(Box::new(opt_opt_str4.clone()));
+        let mut opt_opt_str31 = Ty::Str;
+        for _ in 0..31 {
+            opt_opt_str31 = Ty::Option(Box::new(opt_opt_str31));
+        }
+        let deep5 = option_str_type(5);
+        let deep31 = option_str_type(31);
+        let deep_hir = resolve_str(&format!(
+            "extern \"C\":\n    def opt_opt_str5(x: {deep5}) -> {deep5}\n    def opt_opt_str5_rows(xs: List[{deep5}]) -> List[{deep5}]\n    def opt_opt_str31(x: {deep31}) -> {deep31}\n    def opt_opt_str31_rows(xs: List[{deep31}]) -> List[{deep31}]\n\nexport \"C\" def give_opt_opt_str5(x: {deep5}) -> {deep5}:\n    return x\n"
+        ))
+        .unwrap();
+        assert_eq!(deep_hir.externs[0].params, vec![opt_opt_str5.clone()]);
+        assert_eq!(deep_hir.externs[0].ret_ty, opt_opt_str5.clone());
+        assert_eq!(
+            deep_hir.externs[1].params,
+            vec![Ty::List(Box::new(opt_opt_str5.clone()))]
+        );
+        assert_eq!(
+            deep_hir.externs[1].ret_ty,
+            Ty::List(Box::new(opt_opt_str5.clone()))
+        );
+        assert_eq!(deep_hir.functions[0].ret_ty, opt_opt_str5);
+        assert_eq!(deep_hir.externs[2].params, vec![opt_opt_str31.clone()]);
+        assert_eq!(deep_hir.externs[2].ret_ty, opt_opt_str31.clone());
+        assert_eq!(
+            deep_hir.externs[3].params,
+            vec![Ty::List(Box::new(opt_opt_str31.clone()))]
+        );
+        assert_eq!(
+            deep_hir.externs[3].ret_ty,
+            Ty::List(Box::new(opt_opt_str31))
+        );
+        let too_deep = option_str_type(32);
         for bad in [
-            "extern \"C\":\n    def bad(x: Result[Str, Int]) -> Int\n\ndef main():\n    print(0)\n",
-            "extern \"C\":\n    def bad(x: Result[Int, Str]) -> Int\n\ndef main():\n    print(0)\n",
-            "extern \"C\":\n    def bad(x: List[Result[Str, Str]]) -> Int\n\ndef main():\n    print(0)\n",
-            "extern \"C\":\n    def bad(x: Option[Result[Str, Str]]) -> Int\n\ndef main():\n    print(0)\n",
+            "extern \"C\":\n    def bad(x: List[Result[Int, Option[Str]]]) -> Int\n\ndef main():\n    print(0)\n"
+                .to_string(),
+            format!("extern \"C\":\n    def bad(x: List[List[{too_deep}]]) -> Int\n\ndef main():\n    print(0)\n"),
+            format!("extern \"C\":\n    def bad(x: {too_deep}) -> Int\n\ndef main():\n    print(0)\n"),
         ] {
-            let diags = resolve_str(bad).unwrap_err();
+            let diags = resolve_str(&bad).unwrap_err();
             assert!(
                 diags
                     .iter()
@@ -12334,6 +12705,70 @@ def secret() -> Int:
                 .iter()
                 .any(|d| d.code == Code::Extern && d.message.contains("unsupported Rust ABI type"))
         );
+    }
+
+    #[test]
+    fn resolves_c_abi_option_str_results() {
+        let hir = resolve_str(
+            "extern \"C\":\n    def take(x: Result[Option[Str], Option[Str]]) -> Result[Option[Str], Option[Str]]\n    def take_rows(xs: List[Result[Option[Str], Option[Str]]]) -> List[Result[Option[Str], Option[Str]]]\n    def take_nested(xs: List[List[Result[Option[Str], Option[Str]]]]) -> List[List[Result[Option[Str], Option[Str]]]]\n    def take_opt_list(x: Option[List[Result[Option[Str], Option[Str]]]]) -> Option[List[Result[Option[Str], Option[Str]]]]\n\nexport \"C\" def give(x: Result[Option[Str], Option[Str]]) -> Result[Option[Str], Option[Str]]:\n    return x\n\nexport \"C\" def give_rows(xs: List[Result[Option[Str], Option[Str]]]) -> List[Result[Option[Str], Option[Str]]]:\n    return xs\n",
+        )
+        .unwrap();
+        let row = Ty::Result(
+            Box::new(Ty::Option(Box::new(Ty::Str))),
+            Box::new(Ty::Option(Box::new(Ty::Str))),
+        );
+        assert_eq!(hir.externs[0].params, vec![row.clone()]);
+        assert_eq!(hir.externs[0].ret_ty, row.clone());
+        assert_eq!(hir.externs[1].params, vec![Ty::List(Box::new(row.clone()))]);
+        assert_eq!(hir.externs[1].ret_ty, Ty::List(Box::new(row.clone())));
+        let nested = Ty::List(Box::new(Ty::List(Box::new(row.clone()))));
+        assert_eq!(hir.externs[2].params, vec![nested.clone()]);
+        assert_eq!(hir.externs[2].ret_ty, nested.clone());
+        let opt_list = Ty::Option(Box::new(Ty::List(Box::new(row.clone()))));
+        assert_eq!(hir.externs[3].params, vec![opt_list.clone()]);
+        assert_eq!(hir.externs[3].ret_ty, opt_list);
+        assert_eq!(hir.functions[0].ret_ty, row.clone());
+        assert_eq!(hir.functions[1].ret_ty, Ty::List(Box::new(row.clone())));
+        let ok_plain = Ty::Result(Box::new(Ty::Option(Box::new(Ty::Str))), Box::new(Ty::Str));
+        let plain_err = Ty::Result(Box::new(Ty::Str), Box::new(Ty::Option(Box::new(Ty::Str))));
+        let asymmetric = resolve_str(
+            "extern \"C\":\n    def take_ok(x: Result[Option[Str], Str]) -> Result[Option[Str], Str]\n    def take_err(x: Result[Str, Option[Str]]) -> Result[Str, Option[Str]]\n    def take_rows(xs: List[Result[Option[Str], Str]]) -> List[Result[Str, Option[Str]]]\n    def take_nested(xs: List[List[Result[Str, Option[Str]]]]) -> Option[List[Result[Option[Str], Str]]]\n\nexport \"C\" def give_ok(x: Result[Option[Str], Str]) -> Result[Option[Str], Str]:\n    return x\n\nexport \"C\" def give_err(x: Result[Str, Option[Str]]) -> Result[Str, Option[Str]]:\n    return x\n",
+        )
+        .unwrap();
+        assert_eq!(asymmetric.externs[0].params, vec![ok_plain.clone()]);
+        assert_eq!(asymmetric.externs[0].ret_ty, ok_plain.clone());
+        assert_eq!(asymmetric.externs[1].params, vec![plain_err.clone()]);
+        assert_eq!(asymmetric.externs[1].ret_ty, plain_err.clone());
+        assert_eq!(
+            asymmetric.externs[2].params,
+            vec![Ty::List(Box::new(ok_plain.clone()))]
+        );
+        assert_eq!(
+            asymmetric.externs[2].ret_ty,
+            Ty::List(Box::new(plain_err.clone()))
+        );
+        let opt_list = Ty::Option(Box::new(Ty::List(Box::new(ok_plain.clone()))));
+        assert_eq!(
+            asymmetric.externs[3].params,
+            vec![Ty::List(Box::new(Ty::List(Box::new(plain_err.clone()))))]
+        );
+        assert_eq!(asymmetric.externs[3].ret_ty, opt_list);
+        assert_eq!(asymmetric.functions[0].ret_ty, ok_plain);
+        assert_eq!(asymmetric.functions[1].ret_ty, plain_err);
+        for bad in [
+            "extern \"C\":\n    def bad(x: Result[Option[Str], Option[List[Str]]]) -> Int\n\ndef main():\n    print(0)\n",
+            "extern \"C\":\n    def bad(xs: List[Result[Option[Str], Option[List[Str]]]]) -> Int\n\ndef main():\n    print(0)\n",
+            "extern \"C\":\n    def bad(x: Result[Option[Option[Str]], Option[Str]]) -> Int\n\ndef main():\n    print(0)\n",
+            "extern \"C\":\n    def bad(x: Result[Option[Str], Option[Option[Str]]]) -> Int\n\ndef main():\n    print(0)\n",
+        ] {
+            let diags = resolve_str(bad).unwrap_err();
+            assert!(
+                diags
+                    .iter()
+                    .any(|d| d.code == Code::Extern && d.message.contains("unsupported C ABI type")),
+                "{diags:?}"
+            );
+        }
     }
 
     #[test]
@@ -12442,7 +12877,7 @@ def secret() -> Int:
                 .any(|d| d.code == Code::Extern && d.message.contains("cannot be a reference"))
         );
         let diags = resolve_str(
-            "struct Box:\n    v: Int\n\nextern \"C\":\n    def bad(xs: List[Box]) -> Int\n\ndef main():\n    print(0)\n",
+            "struct Triple:\n    a: Int\n    b: Int\n    c: Bool\n\nextern \"C\":\n    def bad(xs: List[Triple]) -> Int\n\ndef main():\n    print(0)\n",
         )
         .unwrap_err();
         assert!(
@@ -12450,14 +12885,719 @@ def secret() -> Int:
                 .iter()
                 .any(|d| d.code == Code::Extern && d.message.contains("unsupported C ABI type"))
         );
-        let diags = resolve_str(
-            "extern \"C\":\n    def bad(xs: List[List[Option[Int]]]) -> Int\n\ndef main():\n    print(0)\n",
+        let too_deep = option_str_type(32);
+        for bad in [format!(
+            "extern \"C\":\n    def bad(xs: List[{too_deep}]) -> Int\n\ndef main():\n    print(0)\n"
+        )] {
+            let diags = resolve_str(&bad).unwrap_err();
+            assert!(
+                diags
+                    .iter()
+                    .any(|d| d.code == Code::Extern && d.message.contains("unsupported C ABI type"))
+            );
+        }
+    }
+
+    #[test]
+    fn resolves_c_abi_scalar_enum_lists() {
+        let hir = resolve_str(
+            "extern \"C\":\n    def take_opts(xs: List[Option[Int]]) -> List[Option[Bool]]\n    def take_res(xs: List[Result[Int, Bool]]) -> List[Result[Bool, Int]]\n    def deep(xs: List[List[Option[Int]]]) -> List[List[Option[Bool]]]\n    def opt_deep(x: Option[List[Option[Int]]]) -> Option[List[Option[Bool]]]\n\nexport \"C\" def give_opts(xs: List[Option[Int]]) -> List[Option[Int]]:\n    return xs\n",
         )
-        .unwrap_err();
-        assert!(
-            diags
-                .iter()
-                .any(|d| d.code == Code::Extern && d.message.contains("unsupported C ABI type"))
+        .unwrap();
+        assert_eq!(
+            hir.externs[0].params,
+            vec![Ty::List(Box::new(Ty::Option(Box::new(Ty::Int))))]
+        );
+        assert_eq!(
+            hir.externs[0].ret_ty,
+            Ty::List(Box::new(Ty::Option(Box::new(Ty::Bool))))
+        );
+        assert_eq!(
+            hir.externs[1].params,
+            vec![Ty::List(Box::new(Ty::Result(
+                Box::new(Ty::Int),
+                Box::new(Ty::Bool)
+            )))]
+        );
+        assert_eq!(
+            hir.externs[1].ret_ty,
+            Ty::List(Box::new(Ty::Result(Box::new(Ty::Bool), Box::new(Ty::Int))))
+        );
+        assert_eq!(
+            hir.externs[2].params,
+            vec![Ty::List(Box::new(Ty::List(Box::new(Ty::Option(
+                Box::new(Ty::Int)
+            )))))]
+        );
+        assert_eq!(
+            hir.externs[3].params,
+            vec![Ty::Option(Box::new(Ty::List(Box::new(Ty::Option(
+                Box::new(Ty::Int)
+            )))))]
+        );
+        assert_eq!(
+            hir.functions[0].ret_ty,
+            Ty::List(Box::new(Ty::Option(Box::new(Ty::Int))))
+        );
+    }
+
+    #[test]
+    fn resolves_c_abi_scalar_user_enum_lists() {
+        let hir = resolve_str(
+            "enum Shape:\n    Dot\n    Circle(Int)\n    Flag(Bool)\n\nenum Empty:\n    None\n\nextern \"C\":\n    def take_shapes(xs: List[Shape]) -> List[Shape]\n    def take_nested(xs: List[List[Shape]]) -> List[List[Shape]]\n    def take_opt(x: Option[List[Shape]]) -> Option[List[Shape]]\n    def take_empty(xs: List[Empty]) -> List[Empty]\n\nexport \"C\" def give_shapes(xs: List[Shape]) -> List[Shape]:\n    return xs\n\nexport \"C\" def give_made() -> List[Shape]:\n    return [Shape.Circle(1), Shape.Flag(True), Shape.Dot]\n",
+        )
+        .unwrap();
+        let shape = Ty::Enum("Shape".to_string());
+        assert_eq!(
+            hir.externs[0].params,
+            vec![Ty::List(Box::new(shape.clone()))]
+        );
+        assert_eq!(hir.functions[0].ret_ty, Ty::List(Box::new(shape.clone())));
+        assert_eq!(
+            hir.externs[1].params,
+            vec![Ty::List(Box::new(Ty::List(Box::new(shape.clone()))))]
+        );
+        assert_eq!(
+            hir.externs[2].params,
+            vec![Ty::Option(Box::new(Ty::List(Box::new(shape.clone()))))]
+        );
+        for bad in [
+            "enum Pair:\n    Two(Int, Bool)\n    One(Int)\n\nextern \"C\":\n    def bad(xs: List[Pair]) -> Int\n\ndef main():\n    print(0)\n",
+            "enum Shape:\n    Dot\n\nextern \"C\":\n    def bad(xs: List[Result[Shape, Int]]) -> Int\n\ndef main():\n    print(0)\n",
+            "enum Shape:\n    Dot(Str, Int)\n\nexport \"C\" def bad() -> List[Shape]:\n    return []\n",
+            "enum Pair:\n    Two(Int, Bool)\n\nexport \"C\" def bad(x: Pair) -> Pair:\n    return x\n",
+        ] {
+            let diags = resolve_str(bad).unwrap_err();
+            assert!(
+                diags.iter().any(|d| d.code == Code::Extern
+                    && (d.message.contains("unsupported C ABI type")
+                        || d.message.contains("not supported by the C ABI"))),
+                "{diags:?}"
+            );
+        }
+
+        // D344: standalone scalar-payload user-enum parameters and returns.
+        let standalone = resolve_str(
+            "enum Shape:\n    Dot\n    Circle(Int)\n    Flag(Bool)\n\nextern \"C\":\n    def take(x: Shape) -> Shape\n\nexport \"C\" def give(x: Shape) -> Shape:\n    return x\n",
+        )
+        .unwrap();
+        let shape = Ty::Enum("Shape".to_string());
+        assert_eq!(standalone.externs[0].params, vec![shape.clone()]);
+        assert_eq!(standalone.externs[0].ret_ty, shape.clone());
+        let param_id = standalone.functions[0].params[0];
+        assert_eq!(
+            standalone.functions[0].locals[param_id as usize].ty,
+            shape.clone()
+        );
+        assert_eq!(standalone.functions[0].ret_ty, shape);
+    }
+
+    #[test]
+    fn resolves_c_abi_scalar_enum_option_and_result_values() {
+        let hir = resolve_str(
+            "enum Shape:\n    Dot\n    Circle(Int)\n    Flag(Bool)\n\nenum Unit:\n    A\n    B\n\nextern \"C\":\n    def take_opt(x: Option[Shape]) -> Option[Shape]\n    def take_res(x: Result[Shape, Unit]) -> Result[Unit, Shape]\n    def take_opt_rows(xs: List[Option[Shape]]) -> List[Option[Shape]]\n    def take_res_rows(xs: List[Result[Shape, Unit]]) -> List[Result[Unit, Shape]]\n    def take_opt_list(x: Option[List[Option[Shape]]]) -> Option[List[Option[Shape]]]\n    def take_builtin_opt(x: Option[Result[Int, Bool]]) -> Option[Result[Bool, Int]]\n    def take_builtin_res(x: Result[Option[Int], Result[Bool, Int]]) -> Result[Option[Bool], Result[Int, Bool]]\n    def take_builtin_opt_rows(xs: List[Option[Result[Int, Bool]]]) -> List[Option[Result[Bool, Int]]]\n    def take_builtin_res_rows(xs: List[Result[Option[Int], Option[Bool]]]) -> List[Result[Option[Bool], Option[Int]]]\n    def take_builtin_nested(xs: List[List[Option[Result[Int, Bool]]]]) -> List[List[Option[Result[Bool, Int]]]]\n    def take_builtin_opt_list(x: Option[List[Option[Result[Int, Bool]]]]) -> Option[List[Option[Result[Bool, Int]]]]\n\nexport \"C\" def give_opt(x: Option[Unit]) -> Option[Unit]:\n    return x\n\nexport \"C\" def give_res(x: Result[Shape, Shape]) -> Result[Shape, Shape]:\n    return x\n\nexport \"C\" def give_builtin_opt(x: Option[Option[Int]]) -> Option[Option[Int]]:\n    return x\n",
+        )
+        .unwrap();
+        let shape = Ty::Enum("Shape".to_string());
+        let unit = Ty::Enum("Unit".to_string());
+        assert_eq!(
+            hir.externs[0].params,
+            vec![Ty::Option(Box::new(shape.clone()))]
+        );
+        assert_eq!(hir.externs[0].ret_ty, Ty::Option(Box::new(shape.clone())));
+        assert_eq!(
+            hir.externs[1].params,
+            vec![Ty::Result(Box::new(shape.clone()), Box::new(unit.clone()))]
+        );
+        assert_eq!(
+            hir.externs[1].ret_ty,
+            Ty::Result(Box::new(unit.clone()), Box::new(shape.clone()))
+        );
+        assert_eq!(hir.functions[0].ret_ty, Ty::Option(Box::new(unit.clone())));
+        assert_eq!(
+            hir.functions[1].ret_ty,
+            Ty::Result(Box::new(shape.clone()), Box::new(shape.clone()))
+        );
+        let opt_shape = Ty::Option(Box::new(shape.clone()));
+        assert_eq!(
+            hir.externs[2].params,
+            vec![Ty::List(Box::new(opt_shape.clone()))]
+        );
+        assert_eq!(hir.externs[2].ret_ty, Ty::List(Box::new(opt_shape.clone())));
+        assert_eq!(
+            hir.externs[3].params,
+            vec![Ty::List(Box::new(Ty::Result(
+                Box::new(shape.clone()),
+                Box::new(unit.clone())
+            )))]
+        );
+        assert_eq!(
+            hir.externs[3].ret_ty,
+            Ty::List(Box::new(Ty::Result(
+                Box::new(unit.clone()),
+                Box::new(shape.clone())
+            )))
+        );
+        assert_eq!(
+            hir.externs[4].params,
+            vec![Ty::Option(Box::new(Ty::List(Box::new(opt_shape.clone()))))]
+        );
+        assert_eq!(
+            hir.externs[4].ret_ty,
+            Ty::Option(Box::new(Ty::List(Box::new(opt_shape))))
+        );
+        assert_eq!(
+            hir.externs[5].params,
+            vec![Ty::Option(Box::new(Ty::Result(
+                Box::new(Ty::Int),
+                Box::new(Ty::Bool)
+            )))]
+        );
+        assert_eq!(
+            hir.externs[5].ret_ty,
+            Ty::Option(Box::new(Ty::Result(Box::new(Ty::Bool), Box::new(Ty::Int))))
+        );
+        assert_eq!(
+            hir.externs[6].params,
+            vec![Ty::Result(
+                Box::new(Ty::Option(Box::new(Ty::Int))),
+                Box::new(Ty::Result(Box::new(Ty::Bool), Box::new(Ty::Int)))
+            )]
+        );
+        assert_eq!(
+            hir.externs[6].ret_ty,
+            Ty::Result(
+                Box::new(Ty::Option(Box::new(Ty::Bool))),
+                Box::new(Ty::Result(Box::new(Ty::Int), Box::new(Ty::Bool)))
+            )
+        );
+        assert_eq!(
+            hir.externs[7].params,
+            vec![Ty::List(Box::new(Ty::Option(Box::new(Ty::Result(
+                Box::new(Ty::Int),
+                Box::new(Ty::Bool)
+            )))))]
+        );
+        assert_eq!(
+            hir.externs[7].ret_ty,
+            Ty::List(Box::new(Ty::Option(Box::new(Ty::Result(
+                Box::new(Ty::Bool),
+                Box::new(Ty::Int)
+            )))))
+        );
+        assert_eq!(
+            hir.externs[8].params,
+            vec![Ty::List(Box::new(Ty::Result(
+                Box::new(Ty::Option(Box::new(Ty::Int))),
+                Box::new(Ty::Option(Box::new(Ty::Bool)))
+            )))]
+        );
+        assert_eq!(
+            hir.externs[8].ret_ty,
+            Ty::List(Box::new(Ty::Result(
+                Box::new(Ty::Option(Box::new(Ty::Bool))),
+                Box::new(Ty::Option(Box::new(Ty::Int)))
+            )))
+        );
+        assert_eq!(
+            hir.externs[9].params,
+            vec![Ty::List(Box::new(Ty::List(Box::new(Ty::Option(
+                Box::new(Ty::Result(Box::new(Ty::Int), Box::new(Ty::Bool)))
+            )))))]
+        );
+        assert_eq!(
+            hir.externs[10].params,
+            vec![Ty::Option(Box::new(Ty::List(Box::new(Ty::Option(
+                Box::new(Ty::Result(Box::new(Ty::Int), Box::new(Ty::Bool)))
+            )))))]
+        );
+        assert_eq!(
+            hir.functions[2].ret_ty,
+            Ty::Option(Box::new(Ty::Option(Box::new(Ty::Int))))
+        );
+        for bad in [
+            "enum Msg:\n    Text(Str)\n    Blank\n\nextern \"C\":\n    def bad(x: Option[Msg]) -> Int\n\ndef main():\n    print(0)\n",
+            "extern \"C\":\n    def bad(x: List[Result[Option[Int], Option[Str]]]) -> Int\n\ndef main():\n    print(0)\n",
+            "enum Msg:\n    Text(Str)\n    Blank\n\nenum Shape:\n    Dot\n\nextern \"C\":\n    def bad(x: Result[Shape, Msg]) -> Int\n\ndef main():\n    print(0)\n",
+            "enum Pair:\n    Two(Int, Bool)\n\nextern \"C\":\n    def bad(x: Option[Pair]) -> Option[Pair]\n\ndef main():\n    print(0)\n",
+            "enum Msg:\n    Text(Str)\n    Blank\n\nextern \"C\":\n    def bad(xs: List[Option[Msg]]) -> Int\n\ndef main():\n    print(0)\n",
+            "enum Shape:\n    Dot\n\nexport \"C\" def bad() -> Result[Shape, Int]:\n    return Ok(Shape.Dot)\n",
+        ] {
+            let diags = resolve_str(bad).unwrap_err();
+            assert!(
+                diags.iter().any(|d| d.code == Code::Extern
+                    && (d.message.contains("unsupported C ABI type")
+                        || d.message.contains("not supported by the C ABI"))),
+                "{diags:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn resolves_c_abi_affine_user_enum_lists() {
+        let hir = resolve_str(
+            "enum Msg:\n    Blank\n    Count(Int)\n    Flag(Bool)\n    Text(Str)\n\nextern \"C\":\n    def take(xs: List[Msg]) -> List[Msg]\n    def take_nested(xs: List[List[Msg]]) -> List[List[Msg]]\n    def take_opt(x: Option[List[Msg]]) -> Option[List[Msg]]\n\nexport \"C\" def give(xs: List[Msg]) -> List[Msg]:\n    return xs\n",
+        )
+        .unwrap();
+        let msg = Ty::Enum("Msg".to_string());
+        assert_eq!(hir.externs[0].params, vec![Ty::List(Box::new(msg.clone()))]);
+        assert_eq!(
+            hir.externs[1].params,
+            vec![Ty::List(Box::new(Ty::List(Box::new(msg.clone()))))]
+        );
+        assert_eq!(
+            hir.externs[2].params,
+            vec![Ty::Option(Box::new(Ty::List(Box::new(msg.clone()))))]
+        );
+        assert_eq!(hir.functions[0].ret_ty, Ty::List(Box::new(msg)));
+        for bad in [
+            "enum Msg:\n    Pair(Str, Int)\n    Blank\n\nextern \"C\":\n    def bad(xs: List[Msg]) -> List[Msg]\n\ndef main():\n    print(0)\n",
+            "enum Msg:\n    Text(Str)\n    Blank\n\nextern \"C\":\n    def bad(xs: List[Option[Msg]]) -> Int\n\ndef main():\n    print(0)\n",
+            "enum Msg:\n    Pair(Str, Int)\n    Blank\n\nextern \"C\":\n    def bad(x: Msg) -> Msg\n\ndef main():\n    print(0)\n",
+        ] {
+            let diags = resolve_str(bad).unwrap_err();
+            assert!(
+                diags.iter().any(|d| d.code == Code::Extern
+                    && (d.message.contains("unsupported C ABI type")
+                        || d.message.contains("not supported by the C ABI"))),
+                "{diags:?}"
+            );
+        }
+
+        // D347: standalone affine-payload user-enum parameters and returns.
+        let standalone = resolve_str(
+            "enum Msg:\n    Text(Str)\n    Blank\n\nextern \"C\":\n    def take(x: Msg) -> Msg\n\nexport \"C\" def give(x: Msg) -> Msg:\n    return x\n",
+        )
+        .unwrap();
+        let msg = Ty::Enum("Msg".to_string());
+        assert_eq!(standalone.externs[0].params, vec![msg.clone()]);
+        assert_eq!(standalone.externs[0].ret_ty, msg.clone());
+        let param_id = standalone.functions[0].params[0];
+        assert_eq!(
+            standalone.functions[0].locals[param_id as usize].ty,
+            msg.clone()
+        );
+        assert_eq!(standalone.functions[0].ret_ty, msg);
+    }
+
+    #[test]
+    fn resolves_c_abi_scalar_tuple_values() {
+        let hir = resolve_str(
+            "extern \"C\":\n    def take(x: (Int, Bool)) -> (Bool, Int)\n    def take_list(xs: List[(Int, Bool)]) -> List[(Bool, Int)]\n    def take_nested(xs: List[List[(Bool, Bool)]]) -> List[List[(Bool, Bool)]]\n    def take_opt_list(x: Option[List[(Int, Int)]]) -> Option[List[(Int, Int)]]\n    def take_opt_tup(x: Option[(Int, Bool)]) -> Option[(Bool, Int)]\n    def take_res_tup(x: Result[(Int, Bool), (Bool, Int)]) -> Result[(Bool, Bool), (Int, Int)]\n    def take_opt_tup_list(xs: List[Option[(Int, Bool)]]) -> List[Option[(Bool, Int)]]\n    def take_res_tup_list(xs: List[Result[(Int, Bool), (Bool, Int)]]) -> List[Result[(Bool, Bool), (Int, Int)]]\n    def take_opt_res_tup_list(x: Option[List[Result[(Int, Bool), (Bool, Int)]]]) -> Option[List[Result[(Bool, Bool), (Int, Int)]]]\n\nexport \"C\" def give(x: (Bool, Bool)) -> (Int, Bool):\n    return (1, True)\n\nexport \"C\" def give_list(xs: List[(Bool, Int)]) -> List[(Int, Bool)]:\n    return [(1, True)]\n\nexport \"C\" def give_opt_tup(x: Option[(Bool, Bool)]) -> Option[(Int, Bool)]:\n    return Some((1, True))\n\nexport \"C\" def give_res_tup(x: Result[(Int, Bool), (Bool, Int)]) -> Result[(Bool, Int), (Int, Bool)]:\n    return Ok((True, 2))\n\nexport \"C\" def give_opt_tup_list(xs: List[Option[(Bool, Bool)]]) -> List[Option[(Int, Bool)]]:\n    return [Some((1, True)), None]\n\nexport \"C\" def give_res_tup_list(xs: List[Result[(Int, Bool), (Bool, Int)]]) -> List[Result[(Bool, Int), (Int, Bool)]]:\n    return [Ok((True, 2)), Err((1, False))]\n",
+        )
+        .unwrap();
+        let bool_int = Ty::Tuple(vec![Ty::Bool, Ty::Int]);
+        let bool_bool = Ty::Tuple(vec![Ty::Bool, Ty::Bool]);
+        let int_out = Ty::Tuple(vec![Ty::Int, Ty::Bool]);
+        assert_eq!(
+            hir.externs[0].params,
+            vec![Ty::Tuple(vec![Ty::Int, Ty::Bool])]
+        );
+        assert_eq!(hir.externs[0].ret_ty, bool_int);
+        let param_id = hir.functions[0].params[0];
+        assert_eq!(
+            hir.functions[0].locals[param_id as usize].ty,
+            bool_bool.clone()
+        );
+        assert_eq!(hir.functions[0].ret_ty, int_out);
+        assert_eq!(
+            hir.externs[1].params,
+            vec![Ty::List(Box::new(Ty::Tuple(vec![Ty::Int, Ty::Bool])))]
+        );
+        assert_eq!(
+            hir.externs[1].ret_ty,
+            Ty::List(Box::new(Ty::Tuple(vec![Ty::Bool, Ty::Int])))
+        );
+        assert_eq!(
+            hir.externs[2].params,
+            vec![Ty::List(Box::new(Ty::List(Box::new(bool_bool.clone()))))]
+        );
+        assert_eq!(
+            hir.externs[3].params,
+            vec![Ty::Option(Box::new(Ty::List(Box::new(Ty::Tuple(vec![
+                Ty::Int,
+                Ty::Int
+            ])))))]
+        );
+        assert_eq!(
+            hir.externs[4].params,
+            vec![Ty::Option(Box::new(Ty::Tuple(vec![Ty::Int, Ty::Bool])))]
+        );
+        assert_eq!(
+            hir.externs[4].ret_ty,
+            Ty::Option(Box::new(Ty::Tuple(vec![Ty::Bool, Ty::Int])))
+        );
+        assert_eq!(
+            hir.externs[5].params,
+            vec![Ty::Result(
+                Box::new(Ty::Tuple(vec![Ty::Int, Ty::Bool])),
+                Box::new(Ty::Tuple(vec![Ty::Bool, Ty::Int]))
+            )]
+        );
+        assert_eq!(
+            hir.externs[5].ret_ty,
+            Ty::Result(
+                Box::new(Ty::Tuple(vec![Ty::Bool, Ty::Bool])),
+                Box::new(Ty::Tuple(vec![Ty::Int, Ty::Int]))
+            )
+        );
+        assert_eq!(
+            hir.externs[6].params,
+            vec![Ty::List(Box::new(Ty::Option(Box::new(Ty::Tuple(vec![
+                Ty::Int,
+                Ty::Bool
+            ])))))]
+        );
+        assert_eq!(
+            hir.externs[6].ret_ty,
+            Ty::List(Box::new(Ty::Option(Box::new(Ty::Tuple(vec![
+                Ty::Bool,
+                Ty::Int
+            ])))))
+        );
+        assert_eq!(
+            hir.externs[7].params,
+            vec![Ty::List(Box::new(Ty::Result(
+                Box::new(Ty::Tuple(vec![Ty::Int, Ty::Bool])),
+                Box::new(Ty::Tuple(vec![Ty::Bool, Ty::Int]))
+            )))]
+        );
+        assert_eq!(
+            hir.externs[7].ret_ty,
+            Ty::List(Box::new(Ty::Result(
+                Box::new(Ty::Tuple(vec![Ty::Bool, Ty::Bool])),
+                Box::new(Ty::Tuple(vec![Ty::Int, Ty::Int]))
+            )))
+        );
+        assert_eq!(
+            hir.externs[8].params,
+            vec![Ty::Option(Box::new(Ty::List(Box::new(Ty::Result(
+                Box::new(Ty::Tuple(vec![Ty::Int, Ty::Bool])),
+                Box::new(Ty::Tuple(vec![Ty::Bool, Ty::Int]))
+            )))))]
+        );
+        assert_eq!(
+            hir.externs[8].ret_ty,
+            Ty::Option(Box::new(Ty::List(Box::new(Ty::Result(
+                Box::new(Ty::Tuple(vec![Ty::Bool, Ty::Bool])),
+                Box::new(Ty::Tuple(vec![Ty::Int, Ty::Int]))
+            )))))
+        );
+        assert_eq!(
+            hir.functions[1].ret_ty,
+            Ty::List(Box::new(Ty::Tuple(vec![Ty::Int, Ty::Bool])))
+        );
+        let opt_param = hir.functions[2].params[0];
+        assert_eq!(
+            hir.functions[2].locals[opt_param as usize].ty,
+            Ty::Option(Box::new(Ty::Tuple(vec![Ty::Bool, Ty::Bool])))
+        );
+        assert_eq!(
+            hir.functions[2].ret_ty,
+            Ty::Option(Box::new(Ty::Tuple(vec![Ty::Int, Ty::Bool])))
+        );
+        let res_param = hir.functions[3].params[0];
+        assert_eq!(
+            hir.functions[3].locals[res_param as usize].ty,
+            Ty::Result(
+                Box::new(Ty::Tuple(vec![Ty::Int, Ty::Bool])),
+                Box::new(Ty::Tuple(vec![Ty::Bool, Ty::Int]))
+            )
+        );
+        assert_eq!(
+            hir.functions[3].ret_ty,
+            Ty::Result(
+                Box::new(Ty::Tuple(vec![Ty::Bool, Ty::Int])),
+                Box::new(Ty::Tuple(vec![Ty::Int, Ty::Bool]))
+            )
+        );
+        let opt_list_param = hir.functions[4].params[0];
+        assert_eq!(
+            hir.functions[4].locals[opt_list_param as usize].ty,
+            Ty::List(Box::new(Ty::Option(Box::new(Ty::Tuple(vec![
+                Ty::Bool,
+                Ty::Bool
+            ])))))
+        );
+        assert_eq!(
+            hir.functions[4].ret_ty,
+            Ty::List(Box::new(Ty::Option(Box::new(Ty::Tuple(vec![
+                Ty::Int,
+                Ty::Bool
+            ])))))
+        );
+        let res_list_param = hir.functions[5].params[0];
+        assert_eq!(
+            hir.functions[5].locals[res_list_param as usize].ty,
+            Ty::List(Box::new(Ty::Result(
+                Box::new(Ty::Tuple(vec![Ty::Int, Ty::Bool])),
+                Box::new(Ty::Tuple(vec![Ty::Bool, Ty::Int]))
+            )))
+        );
+        assert_eq!(
+            hir.functions[5].ret_ty,
+            Ty::List(Box::new(Ty::Result(
+                Box::new(Ty::Tuple(vec![Ty::Bool, Ty::Int])),
+                Box::new(Ty::Tuple(vec![Ty::Int, Ty::Bool]))
+            )))
+        );
+        for bad in [
+            "extern \"C\":\n    def bad(x: List[(Int, Str)]) -> Int\n\ndef main():\n    print(0)\n",
+            "extern \"C\":\n    def bad(x: List[(Int, Int, Bool)]) -> Int\n\ndef main():\n    print(0)\n",
+            "extern \"C\":\n    def bad(x: (Int, Str)) -> Int\n\ndef main():\n    print(0)\n",
+            "extern \"C\":\n    def bad(x: (Int, Int, Bool)) -> Int\n\ndef main():\n    print(0)\n",
+            "export \"C\" def bad() -> (Bool, Bool, Int):\n    return (True, False, 1)\n",
+            "extern \"C\":\n    def bad(x: List[Option[(Int, Str)]]) -> Int\n\ndef main():\n    print(0)\n",
+            "extern \"C\":\n    def bad(x: List[Result[(Int, Bool), Int]]) -> Int\n\ndef main():\n    print(0)\n",
+            "extern \"C\":\n    def bad(x: Option[(Int, Str)]) -> Int\n\ndef main():\n    print(0)\n",
+            "extern \"C\":\n    def bad(x: Result[(Int, Bool), Int]) -> Int\n\ndef main():\n    print(0)\n",
+            "export \"C\" def bad() -> List[Option[(Int, Str)]]:\n    return []\n",
+        ] {
+            let diags = resolve_str(bad).unwrap_err();
+            assert!(
+                diags.iter().any(|d| d.code == Code::Extern
+                    && (d.message.contains("unsupported C ABI type")
+                        || d.message.contains("not supported by the C ABI"))),
+                "{diags:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn resolves_c_abi_scalar_struct_values() {
+        let hir = resolve_str(
+            "struct Point:\n    x: Int\n    y: Bool\n\nstruct Flag:\n    on: Bool\n\nextern \"C\":\n    def take_point(p: Point) -> Point\n    def take_flag(f: Flag) -> Flag\n\nexport \"C\" def give_point(p: Point) -> Point:\n    return p\n\nexport \"C\" def give_flag(f: Flag) -> Flag:\n    return f\n",
+        )
+        .unwrap();
+        let point = Ty::Struct("Point".to_string());
+        let flag = Ty::Struct("Flag".to_string());
+        assert_eq!(hir.externs[0].params, vec![point.clone()]);
+        assert_eq!(hir.externs[0].ret_ty, point);
+        assert_eq!(hir.externs[1].params, vec![flag.clone()]);
+        assert_eq!(hir.externs[1].ret_ty, flag);
+        assert_eq!(hir.functions[0].ret_ty, point);
+        assert_eq!(hir.functions[1].ret_ty, flag);
+        let hir_lists = resolve_str(
+            "struct Point:\n    x: Int\n    y: Bool\n\nstruct Flag:\n    on: Bool\n\nextern \"C\":\n    def take_list(xs: List[Point]) -> List[Point]\n    def take_nested(xs: List[List[Point]]) -> List[List[Flag]]\n    def take_opt_list(x: Option[List[Point]]) -> Option[List[Flag]]\n\nexport \"C\" def give_list(xs: List[Point]) -> List[Point]:\n    return xs\n\nexport \"C\" def give_opt_list(x: Option[List[Point]]) -> Option[List[Point]]:\n    return x\n",
+        )
+        .unwrap();
+        assert_eq!(
+            hir_lists.externs[0].params,
+            vec![Ty::List(Box::new(Ty::Struct("Point".to_string())))]
+        );
+        assert_eq!(
+            hir_lists.externs[0].ret_ty,
+            Ty::List(Box::new(Ty::Struct("Point".to_string())))
+        );
+        assert_eq!(
+            hir_lists.externs[1].params,
+            vec![Ty::List(Box::new(Ty::List(Box::new(Ty::Struct(
+                "Point".to_string()
+            )))))]
+        );
+        assert_eq!(
+            hir_lists.externs[1].ret_ty,
+            Ty::List(Box::new(Ty::List(Box::new(Ty::Struct("Flag".to_string())))))
+        );
+        assert_eq!(
+            hir_lists.externs[2].params,
+            vec![Ty::Option(Box::new(Ty::List(Box::new(Ty::Struct(
+                "Point".to_string()
+            )))))]
+        );
+        assert_eq!(
+            hir_lists.functions[1].ret_ty,
+            Ty::Option(Box::new(Ty::List(Box::new(Ty::Struct(
+                "Point".to_string()
+            )))))
+        );
+        let hir_payloads = resolve_str(
+            "struct Point:\n    x: Int\n    y: Bool\n\nstruct Flag:\n    on: Bool\n\nextern \"C\":\n    def take_opt(p: Option[Point]) -> Option[Point]\n    def take_res(r: Result[Point, Flag]) -> Result[Flag, Point]\n\nexport \"C\" def give_opt(p: Option[Flag]) -> Option[Flag]:\n    return p\n\nexport \"C\" def give_res(r: Result[Point, Point]) -> Result[Point, Point]:\n    return r\n",
+        )
+        .unwrap();
+        assert_eq!(
+            hir_payloads.externs[0].params,
+            vec![Ty::Option(Box::new(Ty::Struct("Point".to_string())))]
+        );
+        assert_eq!(
+            hir_payloads.externs[1].ret_ty,
+            Ty::Result(
+                Box::new(Ty::Struct("Flag".to_string())),
+                Box::new(Ty::Struct("Point".to_string()))
+            )
+        );
+        assert_eq!(
+            hir_payloads.functions[0].ret_ty,
+            Ty::Option(Box::new(Ty::Struct("Flag".to_string())))
+        );
+        assert_eq!(
+            hir_payloads.functions[1].ret_ty,
+            Ty::Result(
+                Box::new(Ty::Struct("Point".to_string())),
+                Box::new(Ty::Struct("Point".to_string()))
+            )
+        );
+        let hir_rows = resolve_str(
+            "struct Point:\n    x: Int\n    y: Bool\n\nstruct Flag:\n    on: Bool\n\nextern \"C\":\n    def take_opts(xs: List[Option[Point]]) -> List[Option[Flag]]\n    def take_nested(xs: List[List[Option[Point]]]) -> List[List[Option[Point]]]\n    def take_opt_list(x: Option[List[Option[Point]]]) -> Option[List[Option[Point]]]\n    def take_res(xs: List[Result[Point, Flag]]) -> List[Result[Flag, Point]]\n    def take_opt_res_list(x: Option[List[Result[Point, Flag]]]) -> Option[List[Result[Point, Flag]]]\n\nexport \"C\" def give_opts(xs: List[Option[Point]]) -> List[Option[Point]]:\n    return xs\n\nexport \"C\" def give_res(xs: List[Result[Point, Flag]]) -> List[Result[Point, Flag]]:\n    return xs\n",
+        )
+        .unwrap();
+        assert_eq!(
+            hir_rows.externs[0].params,
+            vec![Ty::List(Box::new(Ty::Option(Box::new(Ty::Struct(
+                "Point".to_string()
+            )))))]
+        );
+        assert_eq!(
+            hir_rows.externs[0].ret_ty,
+            Ty::List(Box::new(Ty::Option(Box::new(Ty::Struct(
+                "Flag".to_string()
+            )))))
+        );
+        assert_eq!(
+            hir_rows.externs[3].params,
+            vec![Ty::List(Box::new(Ty::Result(
+                Box::new(Ty::Struct("Point".to_string())),
+                Box::new(Ty::Struct("Flag".to_string()))
+            )))]
+        );
+        assert_eq!(
+            hir_rows.functions[0].ret_ty,
+            Ty::List(Box::new(Ty::Option(Box::new(Ty::Struct(
+                "Point".to_string()
+            )))))
+        );
+        assert_eq!(
+            hir_rows.functions[1].ret_ty,
+            Ty::List(Box::new(Ty::Result(
+                Box::new(Ty::Struct("Point".to_string())),
+                Box::new(Ty::Struct("Flag".to_string()))
+            )))
+        );
+        for bad in [
+            "struct Triple:\n    a: Int\n    b: Int\n    c: Bool\n\nextern \"C\":\n    def bad(p: Triple) -> Int\n\ndef main():\n    print(0)\n",
+            "struct Label:\n    text: Str\n\nextern \"C\":\n    def bad(p: Label) -> Int\n\ndef main():\n    print(0)\n",
+            "struct Triple:\n    a: Int\n    b: Int\n    c: Bool\n\nexport \"C\" def bad() -> List[Triple]:\n    return []\n",
+            "struct Triple:\n    a: Int\n    b: Int\n    c: Bool\n\nextern \"C\":\n    def bad(xs: List[Triple]) -> Int\n\ndef main():\n    print(0)\n",
+            "struct Label:\n    text: Str\n\nextern \"C\":\n    def bad(xs: List[Label]) -> Int\n\ndef main():\n    print(0)\n",
+            "struct Point:\n    x: Int\n    y: Bool\n\nstruct Triple:\n    a: Int\n    b: Int\n    c: Bool\n\nextern \"C\":\n    def bad(xs: List[Option[Triple]]) -> Int\n\ndef main():\n    print(0)\n",
+            "struct Point:\n    x: Int\n    y: Bool\n\nstruct Label:\n    text: Str\n\nextern \"C\":\n    def bad(xs: List[Result[Point, Label]]) -> Int\n\ndef main():\n    print(0)\n",
+            "struct Triple:\n    a: Int\n    b: Int\n    c: Bool\n\nextern \"C\":\n    def bad(p: Option[Triple]) -> Int\n\ndef main():\n    print(0)\n",
+            "struct Label:\n    text: Str\n\nextern \"C\":\n    def bad(r: Result[Label, Label]) -> Int\n\ndef main():\n    print(0)\n",
+        ] {
+            let diags = resolve_str(bad).unwrap_err();
+            assert!(
+                diags.iter().any(|d| d.code == Code::Extern
+                    && (d.message.contains("unsupported C ABI type")
+                        || d.message.contains("not supported by the C ABI"))),
+                "{diags:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn resolves_c_abi_affine_enum_lists() {
+        let hir = resolve_str(
+            "extern \"C\":\n    def take_opts(xs: List[Option[Str]]) -> List[Option[Str]]\n    def take_res(xs: List[Result[Str, Str]]) -> List[Result[Str, Str]]\n    def take_opt_opts(x: Option[List[Option[Str]]]) -> Option[List[Option[Str]]]\n    def take_opt_res(x: Option[List[Result[Str, Str]]]) -> Option[List[Result[Str, Str]]]\n    def take_deep_opts(xs: List[List[Option[Str]]]) -> List[List[Option[Str]]]\n    def take_deep_res(xs: List[List[Result[Str, Str]]]) -> List[List[Result[Str, Str]]]\n    def take_opt_deep(x: Option[List[List[Option[Str]]]]) -> Option[List[List[Option[Str]]]]\n\nexport \"C\" def give_opts(xs: List[Option[Str]]) -> List[Option[Str]]:\n    return xs\n\nexport \"C\" def give_res(xs: List[Result[Str, Str]]) -> List[Result[Str, Str]]:\n    return xs\n\nexport \"C\" def give_opt_opts(x: Option[List[Option[Str]]]) -> Option[List[Option[Str]]]:\n    return x\n",
+        )
+        .unwrap();
+        assert_eq!(
+            hir.externs[0].params,
+            vec![Ty::List(Box::new(Ty::Option(Box::new(Ty::Str))))]
+        );
+        assert_eq!(
+            hir.externs[0].ret_ty,
+            Ty::List(Box::new(Ty::Option(Box::new(Ty::Str))))
+        );
+        assert_eq!(
+            hir.externs[1].params,
+            vec![Ty::List(Box::new(Ty::Result(
+                Box::new(Ty::Str),
+                Box::new(Ty::Str)
+            )))]
+        );
+        assert_eq!(
+            hir.externs[2].params,
+            vec![Ty::Option(Box::new(Ty::List(Box::new(Ty::Option(
+                Box::new(Ty::Str)
+            )))))]
+        );
+        assert_eq!(
+            hir.externs[3].params,
+            vec![Ty::Option(Box::new(Ty::List(Box::new(Ty::Result(
+                Box::new(Ty::Str),
+                Box::new(Ty::Str)
+            )))))]
+        );
+        assert_eq!(
+            hir.functions[0].ret_ty,
+            Ty::List(Box::new(Ty::Option(Box::new(Ty::Str))))
+        );
+        assert_eq!(
+            hir.functions[1].ret_ty,
+            Ty::List(Box::new(Ty::Result(Box::new(Ty::Str), Box::new(Ty::Str))))
+        );
+        assert_eq!(
+            hir.functions[2].ret_ty,
+            Ty::Option(Box::new(Ty::List(Box::new(Ty::Option(Box::new(Ty::Str))))))
+        );
+        assert_eq!(
+            hir.externs[4].params,
+            vec![Ty::List(Box::new(Ty::List(Box::new(Ty::Option(
+                Box::new(Ty::Str)
+            )))))]
+        );
+        assert_eq!(
+            hir.externs[5].params,
+            vec![Ty::List(Box::new(Ty::List(Box::new(Ty::Result(
+                Box::new(Ty::Str),
+                Box::new(Ty::Str)
+            )))))]
+        );
+        assert_eq!(
+            hir.externs[6].params,
+            vec![Ty::Option(Box::new(Ty::List(Box::new(Ty::List(
+                Box::new(Ty::Option(Box::new(Ty::Str)))
+            )))))]
+        );
+    }
+
+    #[test]
+    fn resolves_c_abi_option_list_elements() {
+        let hir = resolve_str(
+            "extern \"C\":\n    def take_rows(xs: List[Option[List[Int]]]) -> List[Option[List[Str]]]\n    def take_deep(xs: List[List[Option[List[Int]]]]) -> List[Option[List[Option[Str]]]]\n    def take_opt(x: Option[List[Option[List[Int]]]]) -> Option[List[Option[List[Str]]]]\n\nexport \"C\" def give(xs: List[Option[List[Int]]]) -> List[Option[List[Int]]]:\n    return xs\n",
+        )
+        .unwrap();
+        assert_eq!(
+            hir.externs[0].params,
+            vec![Ty::List(Box::new(Ty::Option(Box::new(Ty::List(
+                Box::new(Ty::Int)
+            )))))]
+        );
+        assert_eq!(
+            hir.externs[0].ret_ty,
+            Ty::List(Box::new(Ty::Option(Box::new(Ty::List(Box::new(Ty::Str))))))
+        );
+        assert_eq!(
+            hir.externs[1].params,
+            vec![Ty::List(Box::new(Ty::List(Box::new(Ty::Option(
+                Box::new(Ty::List(Box::new(Ty::Int)))
+            )))))]
+        );
+        assert_eq!(
+            hir.externs[1].ret_ty,
+            Ty::List(Box::new(Ty::Option(Box::new(Ty::List(Box::new(
+                Ty::Option(Box::new(Ty::Str))
+            ))))))
+        );
+        assert_eq!(
+            hir.externs[2].params,
+            vec![Ty::Option(Box::new(Ty::List(Box::new(Ty::Option(
+                Box::new(Ty::List(Box::new(Ty::Int)))
+            )))))]
+        );
+        assert_eq!(
+            hir.functions[0].ret_ty,
+            Ty::List(Box::new(Ty::Option(Box::new(Ty::List(Box::new(Ty::Int))))))
         );
     }
 

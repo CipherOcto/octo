@@ -12,6 +12,7 @@ use crate::hir::{
     TypeDefs, UnaryOp,
 };
 
+#[derive(Clone)]
 pub struct Program {
     /// Source paths indexed by [`Span::source`]; entry 0 is the root file.
     pub sources: Vec<String>,

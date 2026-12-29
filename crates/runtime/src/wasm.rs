@@ -188,6 +188,77 @@ pub extern "C" fn octo_str_eq(
     1
 }
 
+/// Freestanding `memset` for compiler-generated optimization libcalls
+/// (D348). LLVM can lower zero-initialized aggregate stores to `memset` at
+/// `--opt 2`/`3`; volatile byte stores keep this implementation from being
+/// recognized and rewritten back into a recursive `memset` call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn memset(dest: *mut u8, value: i32, count: usize) -> *mut u8 {
+    let byte = value as u8;
+    let mut index = 0usize;
+    while index < count {
+        unsafe {
+            ptr::write_volatile(dest.add(index), byte);
+        }
+        index += 1;
+    }
+    dest
+}
+
+/// Freestanding `memcpy` for compiler-generated optimization libcalls (D348).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn memcpy(dest: *mut u8, src: *const u8, count: usize) -> *mut u8 {
+    let mut index = 0usize;
+    while index < count {
+        let byte = unsafe { ptr::read_volatile(src.add(index)) };
+        unsafe {
+            ptr::write_volatile(dest.add(index), byte);
+        }
+        index += 1;
+    }
+    dest
+}
+
+/// Freestanding `memmove` for compiler-generated optimization libcalls (D348).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn memmove(dest: *mut u8, src: *const u8, count: usize) -> *mut u8 {
+    if (dest as usize) <= (src as usize) {
+        let mut index = 0usize;
+        while index < count {
+            let byte = unsafe { ptr::read_volatile(src.add(index)) };
+            unsafe {
+                ptr::write_volatile(dest.add(index), byte);
+            }
+            index += 1;
+        }
+    } else {
+        let mut index = count;
+        while index > 0 {
+            index -= 1;
+            let byte = unsafe { ptr::read_volatile(src.add(index)) };
+            unsafe {
+                ptr::write_volatile(dest.add(index), byte);
+            }
+        }
+    }
+    dest
+}
+
+/// Freestanding `memcmp` for compiler-generated optimization libcalls (D348).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn memcmp(a: *const u8, b: *const u8, count: usize) -> i32 {
+    let mut index = 0usize;
+    while index < count {
+        let left = unsafe { ptr::read_volatile(a.add(index)) };
+        let right = unsafe { ptr::read_volatile(b.add(index)) };
+        if left != right {
+            return left as i32 - right as i32;
+        }
+        index += 1;
+    }
+    0
+}
+
 /// Called by the host after it has freed every returned buffer. Traps when
 /// any tracked allocation is still live.
 #[unsafe(no_mangle)]

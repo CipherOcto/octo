@@ -1086,16 +1086,12 @@ impl<'a> Lowerer<'a> {
                         // view. The owning local/temporary stays in octo and
                         // drops at its normal scope exit.
                         call_args.push(CallArg::Value(self.as_operand(lowered)));
-                    } else if matches!(param_ty, Ty::List(_))
-                        || matches!(param_ty, Ty::Option(inner)
-                            if matches!(**inner, Ty::Str | Ty::List(_)))
-                        || matches!(param_ty, Ty::Result(ok, err)
-                            if **ok == Ty::Str && **err == Ty::Str)
-                    {
+                    } else if !self.is_copy(param_ty) {
                         // C-ABI list arguments (D036), affine options
-                        // (Option[Str] D101, Option[List[...]] D102), and
-                        // affine `Result[Str, Str]` (D104) transfer ownership;
-                        // clear the drop flag just like an octo move.
+                        // (Option[Str] D101, Option[List[...]] D102), affine
+                        // `Result[Str, Str]` (D104), and standalone affine
+                        // user enums (D347) transfer ownership; clear the
+                        // drop flag just like an octo move.
                         call_args.push(CallArg::Owned(self.into_owned(lowered)));
                     } else {
                         call_args.push(CallArg::Value(self.into_copy(lowered)));

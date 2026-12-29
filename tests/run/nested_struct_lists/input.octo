@@ -1,0 +1,118 @@
+struct Inner:
+    tag: Str
+    xs: List[Int]
+
+struct Item:
+    name: Str
+    inner: Inner
+
+struct Pt:
+    x: Int
+    y: Int
+
+enum Box:
+    Empty
+    Many(List[List[Item]])
+
+struct Grid:
+    label: Str
+    rows: List[List[Item]]
+
+def mk(s: Str, n: Int) -> Item:
+    return Item(s + "!", Inner(s + "?", [n, n + 1]))
+
+def count(grid: List[List[Item]]) -> Int:
+    t = 0
+    for i in 0..len(grid):
+        top = grid[i].clone()
+        t += len(top)
+        for j in 0..len(top):
+            t += len(top[j].name)
+    return t
+
+def echo(grid: List[List[Item]]) -> List[List[Item]]:
+    return grid.clone()
+
+def ref_rows(g: ref Grid) -> Int:
+    return len(g.rows)
+
+def show(b: Box) -> Int:
+    match b:
+        case Box.Empty:
+            return 0
+        case Box.Many(rows):
+            return len(rows)
+
+def show_pt(p: Pt) -> Int:
+    return p.x * 10 + p.y
+
+def main():
+    r1: List[Item] = [mk("a", 1), mk("b", 2)]
+    r2: List[Item] = [mk("c", 3)]
+    grid: List[List[Item]] = [r1, r2]
+    print(len(grid))
+    first = grid[0].clone()
+    print(first[0].name)
+    print(grid[1][0].name)
+    gc = grid.clone()
+    print(count(gc.clone()))
+    row = grid[0].clone()
+    row[1] = mk("z", 9)
+    print(grid[0][1].name)
+    print(row[1].name)
+    grid[0][1] = mk("w", 4)
+    print(grid[0][1].name)
+    print(grid[0][0].name)
+    print(count(echo(gc.clone())))
+    empty: List[List[Item]] = []
+    print(len(empty))
+    print(count(empty))
+    deep: List[List[List[Item]]] = [[[mk("d", 4)]], []]
+    dc = deep.clone()
+    print(len(dc))
+    print(dc[0][0][0].name)
+    g = Grid("g" + "1", grid.clone())
+    print(g.label)
+    print(ref_rows(g))
+    gg = g.clone()
+    gg.rows[0][1].name = "q" + "!"
+    print(g.rows[0][1].name)
+    print(gg.rows[0][1].name)
+    b = Box.Many(grid.clone())
+    print(show(b.clone()))
+    o: Option[List[List[Item]]] = Some(grid.clone())
+    oc = o.clone()
+    match oc:
+        case Some(rows):
+            print(len(rows))
+            print(rows[0][0].name)
+        case None:
+            print(-1)
+    t: (List[List[Item]], Int) = (grid.clone(), 7)
+    tc = t.clone()
+    print(len(tc.0))
+    print(tc.1)
+    mixed: List[List[Option[Item]]] = [[Some(mk("m", 5)), None], []]
+    mc = mixed.clone()
+    match mc[0][0].clone():
+        case Some(it):
+            print(it.name)
+        case None:
+            print(-1)
+    rs: List[List[Result[Item, Item]]] = [[Ok(mk("ok", 1)), Err(mk("er", 2))], []]
+    rc = rs.clone()
+    match rc[0][0].clone():
+        case Ok(it):
+            print(it.name)
+        case Err(it):
+            print(it.name)
+    match rc[0][1].clone():
+        case Ok(it):
+            print(it.name)
+        case Err(it):
+            print(it.name)
+    ps: List[List[Pt]] = [[Pt(1, 2)], [Pt(3, 4), Pt(5, 6)]]
+    pc = ps.clone()
+    pc[1][0] = Pt(7, 8)
+    print(show_pt(ps[1][0].clone()))
+    print(show_pt(pc[1][0].clone()))

@@ -112,43 +112,35 @@ entry:
   store i1 false, ptr %l2
   %t0 = load %T.S_Box, ptr %l0
   %t1 = extractvalue %T.S_Box %t0, 0
-  %t2 = load i1, ptr %d3
-  br i1 %t2, label %drop0, label %drop_done1
-drop0:
-  store i1 false, ptr %d3
-  %t3 = load %T.Str, ptr %l3
-  call void @octo_drop_Str(%T.Str %t3)
-  br label %drop_done1
-drop_done1:
   store %T.Str %t1, ptr %l3
-  store i1 true, ptr %d3
-  %t4 = load %T.Str, ptr %l3
-  %t5 = extractvalue %T.Str %t4, 1
-  store i64 %t5, ptr %l4
-  %t6 = load i64, ptr %l4
-  %t7 = icmp sgt i64 %t6, 0
-  store i1 %t7, ptr %l5
-  %t8 = load i1, ptr %l5
-  br i1 %t8, label %if_then2, label %if_else3
-if_then2:
-  %t9 = load i1, ptr %l1
-  store i1 %t9, ptr %l2
-  br label %if_end4
-if_else3:
-  br label %if_end4
-if_end4:
-  %t10 = load i1, ptr %l2
-  store i1 %t10, ptr %l6
-  %t11 = load i1, ptr %d0
-  br i1 %t11, label %drop5, label %drop_done6
-drop5:
+  store i1 false, ptr %d3
+  %t2 = load %T.Str, ptr %l3
+  %t3 = extractvalue %T.Str %t2, 1
+  store i64 %t3, ptr %l4
+  %t4 = load i64, ptr %l4
+  %t5 = icmp sgt i64 %t4, 0
+  store i1 %t5, ptr %l5
+  %t6 = load i1, ptr %l5
+  br i1 %t6, label %if_then0, label %if_else1
+if_then0:
+  %t7 = load i1, ptr %l1
+  store i1 %t7, ptr %l2
+  br label %if_end2
+if_else1:
+  br label %if_end2
+if_end2:
+  %t8 = load i1, ptr %l2
+  store i1 %t8, ptr %l6
+  %t9 = load i1, ptr %d0
+  br i1 %t9, label %drop3, label %drop_done4
+drop3:
   store i1 false, ptr %d0
-  %t12 = load %T.S_Box, ptr %l0
-  call void @octo_drop_S_Box(%T.S_Box %t12)
-  br label %drop_done6
-drop_done6:
-  %t13 = load i1, ptr %l6
-  ret i1 %t13
+  %t10 = load %T.S_Box, ptr %l0
+  call void @octo_drop_S_Box(%T.S_Box %t10)
+  br label %drop_done4
+drop_done4:
+  %t11 = load i1, ptr %l6
+  ret i1 %t11
 }
 define i1 @octo_fn_Box.op_or(%T.S_Box %arg0, i1 %arg1) {
 entry:
@@ -167,45 +159,37 @@ entry:
   store i1 true, ptr %d0
   store i1 %arg1, ptr %l1
   store i1 true, ptr %l2
-  %t14 = load %T.S_Box, ptr %l0
-  %t15 = extractvalue %T.S_Box %t14, 0
-  %t16 = load i1, ptr %d3
-  br i1 %t16, label %drop7, label %drop_done8
-drop7:
+  %t12 = load %T.S_Box, ptr %l0
+  %t13 = extractvalue %T.S_Box %t12, 0
+  store %T.Str %t13, ptr %l3
   store i1 false, ptr %d3
-  %t17 = load %T.Str, ptr %l3
-  call void @octo_drop_Str(%T.Str %t17)
-  br label %drop_done8
-drop_done8:
-  store %T.Str %t15, ptr %l3
-  store i1 true, ptr %d3
-  %t18 = load %T.Str, ptr %l3
-  %t19 = extractvalue %T.Str %t18, 1
-  store i64 %t19, ptr %l4
-  %t20 = load i64, ptr %l4
-  %t21 = icmp sgt i64 %t20, 0
-  store i1 %t21, ptr %l5
-  %t22 = load i1, ptr %l5
-  br i1 %t22, label %if_then9, label %if_else10
-if_then9:
-  br label %if_end11
-if_else10:
-  %t23 = load i1, ptr %l1
-  store i1 %t23, ptr %l2
-  br label %if_end11
-if_end11:
-  %t24 = load i1, ptr %l2
-  store i1 %t24, ptr %l6
-  %t25 = load i1, ptr %d0
-  br i1 %t25, label %drop12, label %drop_done13
-drop12:
+  %t14 = load %T.Str, ptr %l3
+  %t15 = extractvalue %T.Str %t14, 1
+  store i64 %t15, ptr %l4
+  %t16 = load i64, ptr %l4
+  %t17 = icmp sgt i64 %t16, 0
+  store i1 %t17, ptr %l5
+  %t18 = load i1, ptr %l5
+  br i1 %t18, label %if_then5, label %if_else6
+if_then5:
+  br label %if_end7
+if_else6:
+  %t19 = load i1, ptr %l1
+  store i1 %t19, ptr %l2
+  br label %if_end7
+if_end7:
+  %t20 = load i1, ptr %l2
+  store i1 %t20, ptr %l6
+  %t21 = load i1, ptr %d0
+  br i1 %t21, label %drop8, label %drop_done9
+drop8:
   store i1 false, ptr %d0
-  %t26 = load %T.S_Box, ptr %l0
-  call void @octo_drop_S_Box(%T.S_Box %t26)
-  br label %drop_done13
-drop_done13:
-  %t27 = load i1, ptr %l6
-  ret i1 %t27
+  %t22 = load %T.S_Box, ptr %l0
+  call void @octo_drop_S_Box(%T.S_Box %t22)
+  br label %drop_done9
+drop_done9:
+  %t23 = load i1, ptr %l6
+  ret i1 %t23
 }
 define i1 @octo_fn_RefBox.op_and(ptr %arg0, ptr %arg1) {
 entry:
@@ -214,11 +198,11 @@ entry:
   %l2 = alloca i1
   store ptr %arg0, ptr %l0
   store ptr %arg1, ptr %l1
-  %t28 = load ptr, ptr %l1
-  %t29 = load i1, ptr %t28
-  store i1 %t29, ptr %l2
-  %t30 = load i1, ptr %l2
-  ret i1 %t30
+  %t24 = load ptr, ptr %l1
+  %t25 = load i1, ptr %t24
+  store i1 %t25, ptr %l2
+  %t26 = load i1, ptr %l2
+  ret i1 %t26
 }
 define i1 @octo_fn_MutBox.op_or(ptr %arg0, ptr %arg1) {
 entry:
@@ -227,11 +211,11 @@ entry:
   %l2 = alloca i1
   store ptr %arg0, ptr %l0
   store ptr %arg1, ptr %l1
-  %t31 = load ptr, ptr %l1
-  %t32 = load i1, ptr %t31
-  store i1 %t32, ptr %l2
-  %t33 = load i1, ptr %l2
-  ret i1 %t33
+  %t27 = load ptr, ptr %l1
+  %t28 = load i1, ptr %t27
+  store i1 %t28, ptr %l2
+  %t29 = load i1, ptr %l2
+  ret i1 %t29
 }
 define i1 @octo_fn_Num.op_and(%T.S_Num %arg0, i64 %arg1) {
 entry:
@@ -242,17 +226,17 @@ entry:
   %l4 = alloca i1
   store %T.S_Num %arg0, ptr %l0
   store i64 %arg1, ptr %l1
-  %t34 = load %T.S_Num, ptr %l0
-  %t35 = extractvalue %T.S_Num %t34, 0
-  store i64 %t35, ptr %l2
-  %t36 = load i64, ptr %l2
-  %t37 = load i64, ptr %l1
-  %t38 = icmp sgt i64 %t36, %t37
-  store i1 %t38, ptr %l3
-  %t39 = load i1, ptr %l3
-  store i1 %t39, ptr %l4
-  %t40 = load i1, ptr %l4
-  ret i1 %t40
+  %t30 = load %T.S_Num, ptr %l0
+  %t31 = extractvalue %T.S_Num %t30, 0
+  store i64 %t31, ptr %l2
+  %t32 = load i64, ptr %l2
+  %t33 = load i64, ptr %l1
+  %t34 = icmp sgt i64 %t32, %t33
+  store i1 %t34, ptr %l3
+  %t35 = load i1, ptr %l3
+  store i1 %t35, ptr %l4
+  %t36 = load i1, ptr %l4
+  ret i1 %t36
 }
 define %T.S_Box @octo_fn_make_box(%T.Str %arg0) {
 entry:
@@ -267,49 +251,49 @@ entry:
   store i1 false, ptr %d2
   store %T.Str %arg0, ptr %l0
   store i1 true, ptr %d0
-  %t41 = load %T.Str, ptr %l0
+  %t37 = load %T.Str, ptr %l0
   store i1 false, ptr %d0
-  %t42 = insertvalue %T.S_Box undef, %T.Str %t41, 0
-  %t43 = load i1, ptr %d1
-  br i1 %t43, label %drop14, label %drop_done15
+  %t38 = insertvalue %T.S_Box undef, %T.Str %t37, 0
+  %t39 = load i1, ptr %d1
+  br i1 %t39, label %drop10, label %drop_done11
+drop10:
+  store i1 false, ptr %d1
+  %t40 = load %T.S_Box, ptr %l1
+  call void @octo_drop_S_Box(%T.S_Box %t40)
+  br label %drop_done11
+drop_done11:
+  store %T.S_Box %t38, ptr %l1
+  store i1 true, ptr %d1
+  %t41 = load %T.S_Box, ptr %l1
+  store i1 false, ptr %d1
+  %t42 = load i1, ptr %d2
+  br i1 %t42, label %drop12, label %drop_done13
+drop12:
+  store i1 false, ptr %d2
+  %t43 = load %T.S_Box, ptr %l2
+  call void @octo_drop_S_Box(%T.S_Box %t43)
+  br label %drop_done13
+drop_done13:
+  store %T.S_Box %t41, ptr %l2
+  store i1 true, ptr %d2
+  %t44 = load i1, ptr %d1
+  br i1 %t44, label %drop14, label %drop_done15
 drop14:
   store i1 false, ptr %d1
-  %t44 = load %T.S_Box, ptr %l1
-  call void @octo_drop_S_Box(%T.S_Box %t44)
+  %t45 = load %T.S_Box, ptr %l1
+  call void @octo_drop_S_Box(%T.S_Box %t45)
   br label %drop_done15
 drop_done15:
-  store %T.S_Box %t42, ptr %l1
-  store i1 true, ptr %d1
-  %t45 = load %T.S_Box, ptr %l1
-  store i1 false, ptr %d1
-  %t46 = load i1, ptr %d2
+  %t46 = load i1, ptr %d0
   br i1 %t46, label %drop16, label %drop_done17
 drop16:
-  store i1 false, ptr %d2
-  %t47 = load %T.S_Box, ptr %l2
-  call void @octo_drop_S_Box(%T.S_Box %t47)
+  store i1 false, ptr %d0
+  %t47 = load %T.Str, ptr %l0
+  call void @octo_drop_Str(%T.Str %t47)
   br label %drop_done17
 drop_done17:
-  store %T.S_Box %t45, ptr %l2
-  store i1 true, ptr %d2
-  %t48 = load i1, ptr %d1
-  br i1 %t48, label %drop18, label %drop_done19
-drop18:
-  store i1 false, ptr %d1
-  %t49 = load %T.S_Box, ptr %l1
-  call void @octo_drop_S_Box(%T.S_Box %t49)
-  br label %drop_done19
-drop_done19:
-  %t50 = load i1, ptr %d0
-  br i1 %t50, label %drop20, label %drop_done21
-drop20:
-  store i1 false, ptr %d0
-  %t51 = load %T.Str, ptr %l0
-  call void @octo_drop_Str(%T.Str %t51)
-  br label %drop_done21
-drop_done21:
-  %t52 = load %T.S_Box, ptr %l2
-  ret %T.S_Box %t52
+  %t48 = load %T.S_Box, ptr %l2
+  ret %T.S_Box %t48
 }
 define void @octo_fn_main() {
 entry:
@@ -353,276 +337,276 @@ entry:
   store i1 false, ptr %d14
   %d17 = alloca i1
   store i1 false, ptr %d17
-  %t53 = load %T.Str, ptr @.str.val.0
-  %t54 = insertvalue %T.S_Box undef, %T.Str %t53, 0
-  %t55 = load i1, ptr %d5
-  br i1 %t55, label %drop22, label %drop_done23
-drop22:
+  %t49 = load %T.Str, ptr @.str.val.0
+  %t50 = insertvalue %T.S_Box undef, %T.Str %t49, 0
+  %t51 = load i1, ptr %d5
+  br i1 %t51, label %drop18, label %drop_done19
+drop18:
   store i1 false, ptr %d5
-  %t56 = load %T.S_Box, ptr %l5
-  call void @octo_drop_S_Box(%T.S_Box %t56)
+  %t52 = load %T.S_Box, ptr %l5
+  call void @octo_drop_S_Box(%T.S_Box %t52)
+  br label %drop_done19
+drop_done19:
+  store %T.S_Box %t50, ptr %l5
+  store i1 true, ptr %d5
+  %t53 = load %T.S_Box, ptr %l5
+  store i1 false, ptr %d5
+  %t54 = load i1, ptr %d0
+  br i1 %t54, label %drop20, label %drop_done21
+drop20:
+  store i1 false, ptr %d0
+  %t55 = load %T.S_Box, ptr %l0
+  call void @octo_drop_S_Box(%T.S_Box %t55)
+  br label %drop_done21
+drop_done21:
+  store %T.S_Box %t53, ptr %l0
+  store i1 true, ptr %d0
+  %t56 = load %T.Str, ptr @.str.val.0
+  %t57 = insertvalue %T.S_Box undef, %T.Str %t56, 0
+  %t58 = load i1, ptr %d6
+  br i1 %t58, label %drop22, label %drop_done23
+drop22:
+  store i1 false, ptr %d6
+  %t59 = load %T.S_Box, ptr %l6
+  call void @octo_drop_S_Box(%T.S_Box %t59)
   br label %drop_done23
 drop_done23:
-  store %T.S_Box %t54, ptr %l5
-  store i1 true, ptr %d5
-  %t57 = load %T.S_Box, ptr %l5
-  store i1 false, ptr %d5
-  %t58 = load i1, ptr %d0
-  br i1 %t58, label %drop24, label %drop_done25
+  store %T.S_Box %t57, ptr %l6
+  store i1 true, ptr %d6
+  %t60 = load %T.S_Box, ptr %l6
+  store i1 false, ptr %d6
+  %t61 = load i1, ptr %d1
+  br i1 %t61, label %drop24, label %drop_done25
 drop24:
-  store i1 false, ptr %d0
-  %t59 = load %T.S_Box, ptr %l0
-  call void @octo_drop_S_Box(%T.S_Box %t59)
+  store i1 false, ptr %d1
+  %t62 = load %T.S_Box, ptr %l1
+  call void @octo_drop_S_Box(%T.S_Box %t62)
   br label %drop_done25
 drop_done25:
-  store %T.S_Box %t57, ptr %l0
-  store i1 true, ptr %d0
-  %t60 = load %T.Str, ptr @.str.val.0
-  %t61 = insertvalue %T.S_Box undef, %T.Str %t60, 0
-  %t62 = load i1, ptr %d6
-  br i1 %t62, label %drop26, label %drop_done27
-drop26:
-  store i1 false, ptr %d6
-  %t63 = load %T.S_Box, ptr %l6
-  call void @octo_drop_S_Box(%T.S_Box %t63)
-  br label %drop_done27
-drop_done27:
-  store %T.S_Box %t61, ptr %l6
-  store i1 true, ptr %d6
-  %t64 = load %T.S_Box, ptr %l6
-  store i1 false, ptr %d6
-  %t65 = load i1, ptr %d1
-  br i1 %t65, label %drop28, label %drop_done29
-drop28:
-  store i1 false, ptr %d1
-  %t66 = load %T.S_Box, ptr %l1
-  call void @octo_drop_S_Box(%T.S_Box %t66)
-  br label %drop_done29
-drop_done29:
-  store %T.S_Box %t64, ptr %l1
+  store %T.S_Box %t60, ptr %l1
   store i1 true, ptr %d1
   store i1 false, ptr %l7
   store i1 false, ptr %l8
-  %t67 = load i1, ptr %l8
-  br i1 %t67, label %if_then30, label %if_else31
-if_then30:
-  %t68 = load %T.S_Box, ptr %l0
+  %t63 = load i1, ptr %l8
+  br i1 %t63, label %if_then26, label %if_else27
+if_then26:
+  %t64 = load %T.S_Box, ptr %l0
   store i1 false, ptr %d0
-  %t69 = load i1, ptr %l8
-  %t70 = call i1 @octo_fn_Box.op_and(%T.S_Box %t68, i1 %t69)
-  store i1 %t70, ptr %l7
-  br label %if_end32
-if_else31:
-  br label %if_end32
-if_end32:
-  %t71 = load i1, ptr %l7
-  %t72 = zext i1 %t71 to i8
-  call void @octo_print_bool(i8 %t72)
+  %t65 = load i1, ptr %l8
+  %t66 = call i1 @octo_fn_Box.op_and(%T.S_Box %t64, i1 %t65)
+  store i1 %t66, ptr %l7
+  br label %if_end28
+if_else27:
+  br label %if_end28
+if_end28:
+  %t67 = load i1, ptr %l7
+  %t68 = zext i1 %t67 to i8
+  call void @octo_print_bool(i8 %t68)
   store i1 true, ptr %l9
   store i1 true, ptr %l10
-  %t73 = load i1, ptr %l10
-  br i1 %t73, label %if_then33, label %if_else34
-if_then33:
-  br label %if_end35
-if_else34:
-  %t74 = load %T.S_Box, ptr %l1
+  %t69 = load i1, ptr %l10
+  br i1 %t69, label %if_then29, label %if_else30
+if_then29:
+  br label %if_end31
+if_else30:
+  %t70 = load %T.S_Box, ptr %l1
   store i1 false, ptr %d1
-  %t75 = load i1, ptr %l10
-  %t76 = call i1 @octo_fn_Box.op_or(%T.S_Box %t74, i1 %t75)
-  store i1 %t76, ptr %l9
-  br label %if_end35
-if_end35:
-  %t77 = load i1, ptr %l9
-  %t78 = zext i1 %t77 to i8
-  call void @octo_print_bool(i8 %t78)
+  %t71 = load i1, ptr %l10
+  %t72 = call i1 @octo_fn_Box.op_or(%T.S_Box %t70, i1 %t71)
+  store i1 %t72, ptr %l9
+  br label %if_end31
+if_end31:
+  %t73 = load i1, ptr %l9
+  %t74 = zext i1 %t73 to i8
+  call void @octo_print_bool(i8 %t74)
   store i1 false, ptr %l11
-  %t79 = load %T.Str, ptr @.str.val.1
-  %t80 = call %T.S_Box @octo_fn_make_box(%T.Str %t79)
-  %t81 = load i1, ptr %d12
-  br i1 %t81, label %drop36, label %drop_done37
-drop36:
+  %t75 = load %T.Str, ptr @.str.val.1
+  %t76 = call %T.S_Box @octo_fn_make_box(%T.Str %t75)
+  %t77 = load i1, ptr %d12
+  br i1 %t77, label %drop32, label %drop_done33
+drop32:
   store i1 false, ptr %d12
-  %t82 = load %T.S_Box, ptr %l12
-  call void @octo_drop_S_Box(%T.S_Box %t82)
-  br label %drop_done37
-drop_done37:
-  store %T.S_Box %t80, ptr %l12
+  %t78 = load %T.S_Box, ptr %l12
+  call void @octo_drop_S_Box(%T.S_Box %t78)
+  br label %drop_done33
+drop_done33:
+  store %T.S_Box %t76, ptr %l12
   store i1 true, ptr %d12
   store i1 true, ptr %l13
-  %t83 = load i1, ptr %l13
-  br i1 %t83, label %if_then38, label %if_else39
-if_then38:
-  %t84 = load %T.S_Box, ptr %l12
+  %t79 = load i1, ptr %l13
+  br i1 %t79, label %if_then34, label %if_else35
+if_then34:
+  %t80 = load %T.S_Box, ptr %l12
   store i1 false, ptr %d12
-  %t85 = load i1, ptr %l13
-  %t86 = call i1 @octo_fn_Box.op_and(%T.S_Box %t84, i1 %t85)
-  store i1 %t86, ptr %l11
-  br label %if_end40
-if_else39:
-  br label %if_end40
-if_end40:
-  %t87 = load i1, ptr %l11
-  %t88 = zext i1 %t87 to i8
-  call void @octo_print_bool(i8 %t88)
+  %t81 = load i1, ptr %l13
+  %t82 = call i1 @octo_fn_Box.op_and(%T.S_Box %t80, i1 %t81)
+  store i1 %t82, ptr %l11
+  br label %if_end36
+if_else35:
+  br label %if_end36
+if_end36:
+  %t83 = load i1, ptr %l11
+  %t84 = zext i1 %t83 to i8
+  call void @octo_print_bool(i8 %t84)
   store i1 false, ptr %l2
-  %t89 = load %T.Str, ptr @.str.val.2
-  %t90 = insertvalue %T.S_RefBox undef, %T.Str %t89, 0
-  %t91 = load i1, ptr %d14
-  br i1 %t91, label %drop41, label %drop_done42
-drop41:
+  %t85 = load %T.Str, ptr @.str.val.2
+  %t86 = insertvalue %T.S_RefBox undef, %T.Str %t85, 0
+  %t87 = load i1, ptr %d14
+  br i1 %t87, label %drop37, label %drop_done38
+drop37:
   store i1 false, ptr %d14
-  %t92 = load %T.S_RefBox, ptr %l14
-  call void @octo_drop_S_RefBox(%T.S_RefBox %t92)
-  br label %drop_done42
-drop_done42:
-  store %T.S_RefBox %t90, ptr %l14
+  %t88 = load %T.S_RefBox, ptr %l14
+  call void @octo_drop_S_RefBox(%T.S_RefBox %t88)
+  br label %drop_done38
+drop_done38:
+  store %T.S_RefBox %t86, ptr %l14
   store i1 true, ptr %d14
-  %t93 = load %T.S_RefBox, ptr %l14
+  %t89 = load %T.S_RefBox, ptr %l14
   store i1 false, ptr %d14
-  %t94 = load i1, ptr %d3
-  br i1 %t94, label %drop43, label %drop_done44
-drop43:
+  %t90 = load i1, ptr %d3
+  br i1 %t90, label %drop39, label %drop_done40
+drop39:
   store i1 false, ptr %d3
-  %t95 = load %T.S_RefBox, ptr %l3
-  call void @octo_drop_S_RefBox(%T.S_RefBox %t95)
-  br label %drop_done44
-drop_done44:
-  store %T.S_RefBox %t93, ptr %l3
+  %t91 = load %T.S_RefBox, ptr %l3
+  call void @octo_drop_S_RefBox(%T.S_RefBox %t91)
+  br label %drop_done40
+drop_done40:
+  store %T.S_RefBox %t89, ptr %l3
   store i1 true, ptr %d3
   store i1 false, ptr %l15
-  %t96 = load i1, ptr %l2
-  store i1 %t96, ptr %l16
-  %t97 = load i1, ptr %l16
-  br i1 %t97, label %if_then45, label %if_else46
-if_then45:
-  %t98 = call i1 @octo_fn_RefBox.op_and(ptr %l3, ptr %l2)
-  store i1 %t98, ptr %l15
-  br label %if_end47
-if_else46:
-  br label %if_end47
-if_end47:
-  %t99 = load i1, ptr %l15
-  %t100 = zext i1 %t99 to i8
-  call void @octo_print_bool(i8 %t100)
-  %t101 = load %T.Str, ptr @.str.val.3
-  %t102 = insertvalue %T.S_MutBox undef, %T.Str %t101, 0
-  %t103 = load i1, ptr %d17
-  br i1 %t103, label %drop48, label %drop_done49
-drop48:
+  %t92 = load i1, ptr %l2
+  store i1 %t92, ptr %l16
+  %t93 = load i1, ptr %l16
+  br i1 %t93, label %if_then41, label %if_else42
+if_then41:
+  %t94 = call i1 @octo_fn_RefBox.op_and(ptr %l3, ptr %l2)
+  store i1 %t94, ptr %l15
+  br label %if_end43
+if_else42:
+  br label %if_end43
+if_end43:
+  %t95 = load i1, ptr %l15
+  %t96 = zext i1 %t95 to i8
+  call void @octo_print_bool(i8 %t96)
+  %t97 = load %T.Str, ptr @.str.val.3
+  %t98 = insertvalue %T.S_MutBox undef, %T.Str %t97, 0
+  %t99 = load i1, ptr %d17
+  br i1 %t99, label %drop44, label %drop_done45
+drop44:
   store i1 false, ptr %d17
-  %t104 = load %T.S_MutBox, ptr %l17
-  call void @octo_drop_S_MutBox(%T.S_MutBox %t104)
-  br label %drop_done49
-drop_done49:
-  store %T.S_MutBox %t102, ptr %l17
+  %t100 = load %T.S_MutBox, ptr %l17
+  call void @octo_drop_S_MutBox(%T.S_MutBox %t100)
+  br label %drop_done45
+drop_done45:
+  store %T.S_MutBox %t98, ptr %l17
   store i1 true, ptr %d17
-  %t105 = load %T.S_MutBox, ptr %l17
+  %t101 = load %T.S_MutBox, ptr %l17
   store i1 false, ptr %d17
-  %t106 = load i1, ptr %d4
-  br i1 %t106, label %drop50, label %drop_done51
-drop50:
+  %t102 = load i1, ptr %d4
+  br i1 %t102, label %drop46, label %drop_done47
+drop46:
   store i1 false, ptr %d4
-  %t107 = load %T.S_MutBox, ptr %l4
-  call void @octo_drop_S_MutBox(%T.S_MutBox %t107)
-  br label %drop_done51
-drop_done51:
-  store %T.S_MutBox %t105, ptr %l4
+  %t103 = load %T.S_MutBox, ptr %l4
+  call void @octo_drop_S_MutBox(%T.S_MutBox %t103)
+  br label %drop_done47
+drop_done47:
+  store %T.S_MutBox %t101, ptr %l4
   store i1 true, ptr %d4
   store i1 true, ptr %l18
-  %t108 = load i1, ptr %l2
-  store i1 %t108, ptr %l19
-  %t109 = load i1, ptr %l19
-  br i1 %t109, label %if_then52, label %if_else53
-if_then52:
-  br label %if_end54
-if_else53:
-  %t110 = call i1 @octo_fn_MutBox.op_or(ptr %l4, ptr %l2)
-  store i1 %t110, ptr %l18
-  br label %if_end54
-if_end54:
-  %t111 = load i1, ptr %l18
-  %t112 = zext i1 %t111 to i8
-  call void @octo_print_bool(i8 %t112)
-  %t113 = insertvalue %T.S_Num undef, i64 3, 0
-  store %T.S_Num %t113, ptr %l20
-  %t114 = load %T.S_Num, ptr %l20
-  %t115 = call i1 @octo_fn_Num.op_and(%T.S_Num %t114, i64 1)
-  store i1 %t115, ptr %l21
-  %t116 = load i1, ptr %l21
-  %t117 = zext i1 %t116 to i8
-  call void @octo_print_bool(i8 %t117)
-  %t118 = load i1, ptr %d17
+  %t104 = load i1, ptr %l2
+  store i1 %t104, ptr %l19
+  %t105 = load i1, ptr %l19
+  br i1 %t105, label %if_then48, label %if_else49
+if_then48:
+  br label %if_end50
+if_else49:
+  %t106 = call i1 @octo_fn_MutBox.op_or(ptr %l4, ptr %l2)
+  store i1 %t106, ptr %l18
+  br label %if_end50
+if_end50:
+  %t107 = load i1, ptr %l18
+  %t108 = zext i1 %t107 to i8
+  call void @octo_print_bool(i8 %t108)
+  %t109 = insertvalue %T.S_Num undef, i64 3, 0
+  store %T.S_Num %t109, ptr %l20
+  %t110 = load %T.S_Num, ptr %l20
+  %t111 = call i1 @octo_fn_Num.op_and(%T.S_Num %t110, i64 1)
+  store i1 %t111, ptr %l21
+  %t112 = load i1, ptr %l21
+  %t113 = zext i1 %t112 to i8
+  call void @octo_print_bool(i8 %t113)
+  %t114 = load i1, ptr %d17
+  br i1 %t114, label %drop51, label %drop_done52
+drop51:
+  store i1 false, ptr %d17
+  %t115 = load %T.S_MutBox, ptr %l17
+  call void @octo_drop_S_MutBox(%T.S_MutBox %t115)
+  br label %drop_done52
+drop_done52:
+  %t116 = load i1, ptr %d14
+  br i1 %t116, label %drop53, label %drop_done54
+drop53:
+  store i1 false, ptr %d14
+  %t117 = load %T.S_RefBox, ptr %l14
+  call void @octo_drop_S_RefBox(%T.S_RefBox %t117)
+  br label %drop_done54
+drop_done54:
+  %t118 = load i1, ptr %d12
   br i1 %t118, label %drop55, label %drop_done56
 drop55:
-  store i1 false, ptr %d17
-  %t119 = load %T.S_MutBox, ptr %l17
-  call void @octo_drop_S_MutBox(%T.S_MutBox %t119)
+  store i1 false, ptr %d12
+  %t119 = load %T.S_Box, ptr %l12
+  call void @octo_drop_S_Box(%T.S_Box %t119)
   br label %drop_done56
 drop_done56:
-  %t120 = load i1, ptr %d14
+  %t120 = load i1, ptr %d6
   br i1 %t120, label %drop57, label %drop_done58
 drop57:
-  store i1 false, ptr %d14
-  %t121 = load %T.S_RefBox, ptr %l14
-  call void @octo_drop_S_RefBox(%T.S_RefBox %t121)
+  store i1 false, ptr %d6
+  %t121 = load %T.S_Box, ptr %l6
+  call void @octo_drop_S_Box(%T.S_Box %t121)
   br label %drop_done58
 drop_done58:
-  %t122 = load i1, ptr %d12
+  %t122 = load i1, ptr %d5
   br i1 %t122, label %drop59, label %drop_done60
 drop59:
-  store i1 false, ptr %d12
-  %t123 = load %T.S_Box, ptr %l12
+  store i1 false, ptr %d5
+  %t123 = load %T.S_Box, ptr %l5
   call void @octo_drop_S_Box(%T.S_Box %t123)
   br label %drop_done60
 drop_done60:
-  %t124 = load i1, ptr %d6
+  %t124 = load i1, ptr %d4
   br i1 %t124, label %drop61, label %drop_done62
 drop61:
-  store i1 false, ptr %d6
-  %t125 = load %T.S_Box, ptr %l6
-  call void @octo_drop_S_Box(%T.S_Box %t125)
+  store i1 false, ptr %d4
+  %t125 = load %T.S_MutBox, ptr %l4
+  call void @octo_drop_S_MutBox(%T.S_MutBox %t125)
   br label %drop_done62
 drop_done62:
-  %t126 = load i1, ptr %d5
+  %t126 = load i1, ptr %d3
   br i1 %t126, label %drop63, label %drop_done64
 drop63:
-  store i1 false, ptr %d5
-  %t127 = load %T.S_Box, ptr %l5
-  call void @octo_drop_S_Box(%T.S_Box %t127)
+  store i1 false, ptr %d3
+  %t127 = load %T.S_RefBox, ptr %l3
+  call void @octo_drop_S_RefBox(%T.S_RefBox %t127)
   br label %drop_done64
 drop_done64:
-  %t128 = load i1, ptr %d4
+  %t128 = load i1, ptr %d1
   br i1 %t128, label %drop65, label %drop_done66
 drop65:
-  store i1 false, ptr %d4
-  %t129 = load %T.S_MutBox, ptr %l4
-  call void @octo_drop_S_MutBox(%T.S_MutBox %t129)
+  store i1 false, ptr %d1
+  %t129 = load %T.S_Box, ptr %l1
+  call void @octo_drop_S_Box(%T.S_Box %t129)
   br label %drop_done66
 drop_done66:
-  %t130 = load i1, ptr %d3
+  %t130 = load i1, ptr %d0
   br i1 %t130, label %drop67, label %drop_done68
 drop67:
-  store i1 false, ptr %d3
-  %t131 = load %T.S_RefBox, ptr %l3
-  call void @octo_drop_S_RefBox(%T.S_RefBox %t131)
+  store i1 false, ptr %d0
+  %t131 = load %T.S_Box, ptr %l0
+  call void @octo_drop_S_Box(%T.S_Box %t131)
   br label %drop_done68
 drop_done68:
-  %t132 = load i1, ptr %d1
-  br i1 %t132, label %drop69, label %drop_done70
-drop69:
-  store i1 false, ptr %d1
-  %t133 = load %T.S_Box, ptr %l1
-  call void @octo_drop_S_Box(%T.S_Box %t133)
-  br label %drop_done70
-drop_done70:
-  %t134 = load i1, ptr %d0
-  br i1 %t134, label %drop71, label %drop_done72
-drop71:
-  store i1 false, ptr %d0
-  %t135 = load %T.S_Box, ptr %l0
-  call void @octo_drop_S_Box(%T.S_Box %t135)
-  br label %drop_done72
-drop_done72:
   ret void
 }
 

@@ -1,0 +1,85 @@
+enum VWrap:
+    Empty
+    V(Vector[Int, 4])
+    VB(Vector[Bool, 2])
+    Mix(Str, Vector[Int, 2])
+
+struct Box:
+    label: Str
+    w: VWrap
+
+def show(w: VWrap) -> Int:
+    match w.clone():
+        case VWrap.Empty:
+            return 0
+        case VWrap.V(v):
+            return v[0] + v[1] + v[2] + v[3]
+        case VWrap.VB(v):
+            return 0
+        case VWrap.Mix(s, v):
+            return len(s) + v[0] + v[1]
+
+def show_bool(w: VWrap) -> Bool:
+    match w.clone():
+        case VWrap.VB(v):
+            return v[0]
+        case VWrap.Empty:
+            return False
+        case VWrap.V(v):
+            return False
+        case VWrap.Mix(s, v):
+            return False
+
+def echo(w: VWrap) -> VWrap:
+    return w.clone()
+
+def main():
+    w = VWrap.V([1, 2, 3, 4])
+    print(show(w.clone()))
+    print(show(echo(w.clone())))
+    w2 = VWrap.VB([True, False])
+    print(show(w2.clone()))
+    m = VWrap.Mix("ab" + "!", [7, 8])
+    mc = m.clone()
+    print(show(m.clone()))
+    print(show(mc.clone()))
+    mc = VWrap.Mix("z" + "!", [9, 5])
+    print(show(m.clone()))
+    print(show(mc.clone()))
+    xs: List[VWrap] = [VWrap.V([1, 1, 2, 2]), VWrap.Empty, VWrap.VB([True, True])]
+    xc = xs.clone()
+    print(len(xc))
+    print(show(xs[0].clone()))
+    print(show(xc[2].clone()))
+    xc[0] = VWrap.V([5, 5, 5, 5])
+    print(show(xs[0].clone()))
+    print(show(xc[0].clone()))
+    b = Box("b" + "1", VWrap.Mix("q" + "r", [3, 4]))
+    bc = b.clone()
+    print(b.label)
+    print(show(bc.w.clone()))
+    bc.w = VWrap.V([4, 3, 2, 1])
+    print(show(b.w.clone()))
+    print(show(bc.w.clone()))
+    print(show(b.w.clone()))
+    t: (VWrap, Int) = (VWrap.V([2, 4, 6, 8]), 1)
+    tc = t.clone()
+    print(show(tc.0.clone()))
+    o: Option[VWrap] = Some(VWrap.Mix("o" + "k", [1, 2]))
+    oc = o.clone()
+    match oc:
+        case Some(wv):
+            print(show(wv.clone()))
+        case None:
+            print(-1)
+    print(show_bool(w2.clone()))
+    for i in 0..3:
+        if i == 0:
+            wv0 = VWrap.V([1, 0, 1, 0])
+            print(show(wv0.clone()))
+        if i == 1:
+            wv1 = VWrap.Mix("x" + "y", [2, 2])
+            print(show(wv1.clone()))
+        if i == 2:
+            wv2 = VWrap.Empty
+            print(show(wv2.clone()))

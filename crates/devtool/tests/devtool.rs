@@ -64,13 +64,13 @@ fn counts_prints_derived_facts() {
     assert!(output.stderr.is_empty());
     let stdout = String::from_utf8_lossy(&output.stdout);
     for line in [
-        "compiler unit tests: 260",
+        "compiler unit tests: 444",
         "UI cases: 183",
-        "run cases: 59",
+        "run cases: 72",
         "oracle cases: 73",
         "trace cases: 41",
         "prove cases: 229",
-        "wasm C exports: 32",
+        "wasm C exports: 177",
     ] {
         assert!(
             stdout.lines().any(|got| got == line),
@@ -222,4 +222,204 @@ fn usage_errors_exit_two() {
     assert!(stdout.contains("octo-dev counts"));
     assert!(stdout.contains("octo-dev audit"));
     assert!(stdout.contains("octo-dev outline"));
+    assert!(stdout.contains("octo-dev differential-fuzz"));
+}
+
+#[test]
+fn legality_and_plans_commands_print_deterministic_reports() {
+    let first = dev()
+        .args(["legality", "tests/run/vector_run/input.octo"])
+        .output()
+        .expect("legality starts");
+    assert_success_no_stderr(&first, "legality");
+    let second = dev()
+        .args(["legality", "tests/run/vector_run/input.octo"])
+        .output()
+        .expect("legality starts");
+    assert_eq!(first.stdout, second.stdout);
+    let text = String::from_utf8_lossy(&first.stdout);
+    assert!(!text.is_empty());
+    assert!(
+        text.lines()
+            .all(|line| line.contains(" vector legal causes=none @"))
+    );
+
+    let first = dev()
+        .args(["plans", "tests/run/vector_run/input.octo"])
+        .output()
+        .expect("plans starts");
+    assert_success_no_stderr(&first, "plans");
+    let second = dev()
+        .args(["plans", "tests/run/vector_run/input.octo"])
+        .output()
+        .expect("plans starts");
+    assert_eq!(first.stdout, second.stdout);
+    let text = String::from_utf8_lossy(&first.stdout);
+    assert!(text.contains("plan octo_fn_main vector vector:"));
+    assert!(text.contains("chosen=none"));
+    assert!(text.contains("recipe llvm-vector alt=llvm-vector"));
+    assert!(text.contains("recipe interpreter-lanes alt=interpreter-lanes"));
+
+    let error = dev()
+        .args(["legality", "tests/run/does_not_exist/input.octo"])
+        .output()
+        .expect("legality starts");
+    assert!(!error.status.success());
+    assert!(String::from_utf8_lossy(&error.stderr).contains("cannot read"));
+
+    let error = dev().args(["plans"]).output().expect("plans starts");
+    assert_eq!(error.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&error.stderr).contains("expects exactly one"));
+}
+
+#[test]
+fn legality_evidence_command_prints_deterministic_provenance() {
+    let path = std::env::temp_dir().join(format!(
+        "octo_dev_legality_evidence_{}.octo",
+        std::process::id()
+    ));
+    std::fs::write(
+        &path,
+        "def proved(x: Int) -> Int:\n    ensures result == x\n    v: Vector[Int, 4] = [x, x, x, x]\n    return x\n\ndef main():\n    print(proved(1))\n",
+    )
+    .expect("write temporary source");
+    let arg = path.to_string_lossy().to_string();
+    let first = dev()
+        .args(["legality-evidence", &arg])
+        .output()
+        .expect("legality-evidence starts");
+    let second = dev()
+        .args(["legality-evidence", &arg])
+        .output()
+        .expect("legality-evidence starts");
+    std::fs::remove_file(&path).ok();
+    assert_success_no_stderr(&first, "legality-evidence");
+    assert_eq!(first.stdout, second.stdout);
+    let text = String::from_utf8_lossy(&first.stdout);
+    assert!(text.contains("octo_fn_proved vector legal causes=none @0:"));
+    assert!(
+        text.contains("  evidence octo_fn_proved ensures `result == x` verdict=proved span=0:")
+    );
+    assert!(text.contains("rules=linear-int-bool-solver unknown=none"));
+
+    let error = dev()
+        .args(["legality-evidence"])
+        .output()
+        .expect("legality-evidence starts");
+    assert_eq!(error.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&error.stderr).contains("expects exactly one"));
+}
+
+#[test]
+fn x86_64_and_differential_commands_compare_scalar_execution() {
+    let path = std::env::temp_dir().join(format!("octo_dev_x86_64_{}.octo", std::process::id()));
+    std::fs::write(
+        &path,
+        "def mix(a: Int, b: Int) -> Int:\n    return a / b * 10 + a % b\n\ndef main():\n    s: Int = 0\n    i: Int = 0\n    while i < 5:\n        s = s + i\n        i = i + 1\n    print(s)\n    print(mix(17, 5))\n    print(True != False)\n",
+    )
+    .expect("write temporary source");
+    let arg = path.to_string_lossy().to_string();
+
+    let first = dev()
+        .args(["x86-64", &arg])
+        .output()
+        .expect("x86-64 starts");
+    let second = dev()
+        .args(["x86-64", &arg])
+        .output()
+        .expect("x86-64 starts");
+    assert_success_no_stderr(&first, "x86-64");
+    assert_eq!(first.stdout, second.stdout);
+    let asm = String::from_utf8_lossy(&first.stdout);
+    assert!(asm.contains(".intel_syntax noprefix"));
+    assert!(asm.contains("call octo_print_int@PLT"));
+    assert!(asm.contains("call octo_runtime_finish@PLT"));
+
+    let differential = dev()
+        .args(["differential", &arg])
+        .output()
+        .expect("differential starts");
+    assert_success_no_stderr(&differential, "differential");
+    let report = String::from_utf8_lossy(&differential.stdout);
+    assert!(report.contains("interpreter: ok stdout=\"10\\n32\\ntrue\\n\""));
+    assert!(report.contains("llvm: ok exit=0 stdout=\"10\\n32\\ntrue\\n\""));
+    assert!(report.contains("owned-x86-64: ok exit=0 stdout=\"10\\n32\\ntrue\\n\""));
+    assert!(report.contains("match: llvm-interpreter=true owned=true"));
+
+    std::fs::write(
+        &path,
+        "def main():\n    a: Int = 1\n    b: Int = 0\n    print(a / b)\n",
+    )
+    .expect("write trap source");
+    let trap = dev()
+        .args(["differential", &arg])
+        .output()
+        .expect("differential starts");
+    assert_success_no_stderr(&trap, "differential trap");
+    let report = String::from_utf8_lossy(&trap.stdout);
+    assert!(report.contains("interpreter: trap"));
+    assert!(report.contains("runtime error: division by zero"));
+    assert!(report.contains("match: llvm-interpreter=true owned=true"));
+
+    std::fs::write(
+        &path,
+        "def main():\n    xs: List[(Vector[Int, 16], Vector[Int, 16], Vector[Int, 16])] = []\n    print(1)\n",
+    )
+    .expect("write list source");
+    let unsupported = dev()
+        .args(["differential", &arg])
+        .output()
+        .expect("differential starts");
+    assert_success_no_stderr(&unsupported, "differential unsupported");
+    let report = String::from_utf8_lossy(&unsupported.stdout);
+    assert!(report.contains("owned-x86-64: unsupported"));
+    assert!(report.contains("unsupported:"));
+    assert!(report.contains("match: llvm-interpreter=true owned=false"));
+    std::fs::remove_file(&path).ok();
+
+    let error = dev().args(["x86-64"]).output().expect("x86-64 starts");
+    assert_eq!(error.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&error.stderr).contains("expects exactly one"));
+    let error = dev()
+        .args(["differential"])
+        .output()
+        .expect("differential starts");
+    assert_eq!(error.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&error.stderr).contains("expects exactly one"));
+}
+
+#[test]
+fn differential_fuzz_command_is_deterministic_and_matches_oracles() {
+    let first = dev()
+        .args(["differential-fuzz", "19", "2"])
+        .output()
+        .expect("differential-fuzz starts");
+    assert_success_no_stderr(&first, "differential-fuzz");
+    let second = dev()
+        .args(["differential-fuzz", "19", "2"])
+        .output()
+        .expect("differential-fuzz starts");
+    assert_eq!(first.stdout, second.stdout);
+    let report = String::from_utf8_lossy(&first.stdout);
+    assert!(report.contains("fuzz seed=19 cases=2"));
+    assert!(report.contains("case 0: ok"));
+    assert!(report.contains("case 1: ok"));
+    assert!(report.contains("summary: matched=2 failed=0"));
+
+    for args in [
+        vec!["differential-fuzz"],
+        vec!["differential-fuzz", "x", "2"],
+        vec!["differential-fuzz", "7", "0"],
+        vec!["differential-fuzz", "-1", "2"],
+    ] {
+        let error = dev()
+            .args(&args)
+            .output()
+            .expect("differential-fuzz starts");
+        assert_eq!(error.status.code(), Some(2), "args: {args:?}");
+        assert!(
+            String::from_utf8_lossy(&error.stderr).contains("differential-fuzz")
+                || String::from_utf8_lossy(&error.stderr).contains("invalid")
+        );
+    }
 }

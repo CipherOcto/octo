@@ -13,6 +13,7 @@
 
 mod abi;
 pub mod ast;
+pub mod backend;
 pub mod borrow;
 pub mod cfg;
 pub mod diag;
@@ -21,18 +22,23 @@ pub mod formatter;
 pub mod hir;
 pub mod interface;
 pub mod interp;
+pub mod legality;
 pub mod lexer;
 pub mod llvm_ir;
 mod llvm_version;
 pub mod lower;
+pub mod machine_ir;
 pub mod mir;
 mod mono;
+pub mod optimizer;
 pub mod parser;
+pub mod plan;
 pub mod prove;
 pub mod resolve;
 pub mod rust_crate;
 pub mod target;
 pub mod trap;
+pub mod x86_64;
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};

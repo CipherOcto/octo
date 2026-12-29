@@ -20103,3 +20103,61 @@ Solution implemented in the driver/compiler:
   `docs/forward-design.md` §13 P9, `docs/handover.md` immediate next slice,
   `docs/plan.md` item 7, `docs/ci-matrix.md` workspace marker, and
   `README.md` decision range.
+
+## D382 — Differential/fuzz corpus expansion and deterministic replay tooling — 2026-12-29 — accepted
+
+- **Context:** C10.3 of the master remaining-work plan called for extending
+  `octo-dev differential`/`differential-fuzz` coverage beyond the original
+  scalar/vector/tuple/list-int generator, adding deterministic replay tokens,
+  seed-range runs, and failure minimization, and adding a fixture directive
+  convention so one fixture can express multi-backend or negative
+  expectations without duplication. The original fuzzer generated one fixed
+  program shape per RNG draw, reported no reproducible case identity, and the
+  M0 run fixture harness always exercised only the default LLVM path.
+- **Decision:** keep the existing seeded three-way interpreter/LLVM/owned
+  differential semantics and `octo-dev differential-fuzz <seed> <cases>`
+  output prefix, and extend it with five deterministic feature families
+  (`scalar`, `structs`, `enums`, `generics`, `contracts`) and four complexity
+  levels. Each case is identified by a versioned replay token
+  `octo-fuzz-v1:<seed>:<index>:<family>:<level>`; `--replay <token>` runs
+  exactly that case, `differential-fuzz <first>-<last> <cases>` runs an
+  inclusive seed range, and failures report a minimized replay token/source
+  found by searching the lowest failing complexity level for the same
+  seed/index/family. The M0 run fixture harness accepts an optional
+  `tests/run/<name>/backends` directive file with `owned` (run
+  `OCTO_BACKEND=owned` and require identical stdout/stderr/exit against the
+  existing expected files) or `owned-unsupported` (require a nonzero owned
+  run with an `unsupported:` diagnostic); `octo-dev audit` validates the
+  directive vocabulary, duplicates, and combinations. Generated programs use
+  no cache (the differential harness compiles through the compiler library
+  directly), so parity runs remain `OCTO_CACHE` independent.
+- **Implementation:** `crates/devtool/src/lib.rs` adds `FuzzFamily`/`FuzzCase`
+  token parsing and rendering, `plan_fuzz_case`, `generate_case_source` with
+  per-family level generators, `minimize_failing_case`,
+  `differential_fuzz_range`, `differential_fuzz_replay`, and audit checks for
+  `tests/run/*/backends`. `crates/devtool/src/main.rs` adds `--replay` and
+  `seed-range` CLI forms with usage diagnostics and updates help text.
+  `crates/cli/tests/m0.rs` applies `backends` directives after the default
+  LLVM run comparison. Fifteen existing run fixtures carry `owned` directives,
+  and `tests/run/owned_unsupported_export` is a negative `owned-unsupported`
+  fixture for the existing `export-signature` rejection. Unit tests cover
+  token roundtrip/rejection, level minimization, and deterministic/level-
+  scoped generation; integration tests cover seed ranges, replay, malformed
+  arguments, and updated fixture counts.
+- **Tests and measured evidence (2026-12-29):**
+  - `cargo test -q -p octo-dev` (9 unit + 11 integration tests), including
+    replay/range and minimization coverage; fuzz smoke runs across all five
+    families and levels 0–3 matched on interpreter, LLVM, and owned.
+  - `cargo test -q -p octo-cli --test m0` (7/7, run count 73 with owned and
+    negative directives).
+  - Full workspace counts and the Clang 19/20/23 matrix are recorded in
+    `docs/ci-matrix.md` after this chunk's gate run.
+- **Non-goals kept:** no language/parser/resolver change, no new `octo`
+  public CLI flag, no cache behavior change, no fallback to LLVM for
+  unsupported owned constructs, no external dependencies, no changes to
+  `tests/ui`/`tests/oracle`/`tests/prove` expectations, and no default-backend
+  flip.
+- **Canonical docs:** `docs/forward-design.md` §14 C10.3,
+  `docs/handover.md` immediate next slice, `docs/plan.md` roadmap/testing
+  rules, `docs/ci-matrix.md` workspace marker, and `README.md` decision
+  range.

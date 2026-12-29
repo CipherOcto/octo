@@ -81,6 +81,63 @@ fn run_suite_compiles_natively_and_matches_expected_output() {
             Some(expected_exit),
             "exit code mismatch for run case `{name}`"
         );
+
+        let backends_path = dir.join("backends");
+        if backends_path.is_file() {
+            let directives = fs::read_to_string(&backends_path).unwrap_or_else(|error| {
+                panic!("cannot read `{}`: {error}", backends_path.display())
+            });
+            for (line_index, line) in directives.lines().enumerate() {
+                let directive = line.split('#').next().unwrap_or("").trim();
+                if directive.is_empty() {
+                    continue;
+                }
+                match directive {
+                    "owned" => {
+                        let owned = octo()
+                            .env("OCTO_BACKEND", "owned")
+                            .args(["run", &input])
+                            .output()
+                            .expect("owned octo run starts");
+                        assert_eq!(
+                            String::from_utf8_lossy(&owned.stdout),
+                            expected_stdout,
+                            "owned stdout mismatch for run case `{name}`"
+                        );
+                        assert_eq!(
+                            String::from_utf8_lossy(&owned.stderr),
+                            expected_stderr,
+                            "owned stderr mismatch for run case `{name}`"
+                        );
+                        assert_eq!(
+                            owned.status.code(),
+                            Some(expected_exit),
+                            "owned exit code mismatch for run case `{name}`"
+                        );
+                    }
+                    "owned-unsupported" => {
+                        let owned = octo()
+                            .env("OCTO_BACKEND", "owned")
+                            .args(["run", &input])
+                            .output()
+                            .expect("owned octo run starts");
+                        assert!(
+                            !owned.status.success(),
+                            "owned run unexpectedly accepted `{name}`"
+                        );
+                        let stderr = String::from_utf8_lossy(&owned.stderr);
+                        assert!(
+                            stderr.contains("unsupported:"),
+                            "owned run for `{name}` did not report an unsupported diagnostic: {stderr}"
+                        );
+                    }
+                    other => panic!(
+                        "unknown backends directive `{other}` in tests/run/{name}/backends line {}",
+                        line_index + 1
+                    ),
+                }
+            }
+        }
     }
 }
 

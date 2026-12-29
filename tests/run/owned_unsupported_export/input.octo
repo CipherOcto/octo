@@ -1,0 +1,5 @@
+export "C" def heavy(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int) -> List[List[Int]]:
+    return [[a + b + c + d + e + f]]
+
+def main():
+    print(1)

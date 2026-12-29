@@ -394,36 +394,256 @@ pub fn differential_file(root: &Path, target: &str) -> Result<String, String> {
 }
 
 /// Deterministic seeded differential fuzzing over the supported owned subset
-/// (D308). Each generated program is compiled through the canonical front end
-/// and compared across interpreter, LLVM, and owned x86-64 execution.
+/// (D308, D382). Each generated program is compiled through the canonical
+/// front end and compared across interpreter, LLVM, and owned x86-64
+/// execution. Cases are grouped into deterministic feature families and
+/// complexity levels with versioned replay tokens (`octo-fuzz-v1:...`).
 pub struct DifferentialFuzz {
     pub report: String,
     pub failures: usize,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FuzzFamily {
+    Scalar,
+    Structs,
+    Enums,
+    Generics,
+    Contracts,
+}
+
+impl FuzzFamily {
+    const ALL: [FuzzFamily; 5] = [
+        FuzzFamily::Scalar,
+        FuzzFamily::Structs,
+        FuzzFamily::Enums,
+        FuzzFamily::Generics,
+        FuzzFamily::Contracts,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            FuzzFamily::Scalar => "scalar",
+            FuzzFamily::Structs => "structs",
+            FuzzFamily::Enums => "enums",
+            FuzzFamily::Generics => "generics",
+            FuzzFamily::Contracts => "contracts",
+        }
+    }
+
+    fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|family| family.name() == name)
+    }
+
+    fn salt(self) -> u64 {
+        match self {
+            FuzzFamily::Scalar => 0x1111_1111_1111_1111,
+            FuzzFamily::Structs => 0x2222_2222_2222_2222,
+            FuzzFamily::Enums => 0x3333_3333_3333_3333,
+            FuzzFamily::Generics => 0x4444_4444_4444_4444,
+            FuzzFamily::Contracts => 0x5555_5555_5555_5555,
+        }
+    }
+}
+
+const FUZZ_TOKEN_PREFIX: &str = "octo-fuzz-v1";
+const FUZZ_MAX_LEVEL: u32 = 3;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FuzzCase {
+    seed: u64,
+    index: u32,
+    family: FuzzFamily,
+    level: u32,
+}
+
+impl FuzzCase {
+    fn token(self) -> String {
+        format!(
+            "{FUZZ_TOKEN_PREFIX}:{}:{}:{}:{}",
+            self.seed,
+            self.index,
+            self.family.name(),
+            self.level
+        )
+    }
+
+    fn parse(token: &str) -> Result<Self, String> {
+        let parts: Vec<&str> = token.split(':').collect();
+        let expected = format!("{FUZZ_TOKEN_PREFIX}:<seed>:<index>:<family>:<level>");
+        if parts.len() != 5 || parts[0] != FUZZ_TOKEN_PREFIX {
+            return Err(format!(
+                "invalid fuzz replay token `{token}` (expected `{expected}`)"
+            ));
+        }
+        let seed = parts[1]
+            .parse::<u64>()
+            .map_err(|_| format!("invalid fuzz replay seed `{}` in `{token}`", parts[1]))?;
+        let index = parts[2]
+            .parse::<u32>()
+            .map_err(|_| format!("invalid fuzz replay index `{}` in `{token}`", parts[2]))?;
+        let family = FuzzFamily::parse(parts[3]).ok_or_else(|| {
+            format!(
+                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts)",
+                parts[3]
+            )
+        })?;
+        let level = parts[4]
+            .parse::<u32>()
+            .map_err(|_| format!("invalid fuzz replay level `{}` in `{token}`", parts[4]))?;
+        if level > FUZZ_MAX_LEVEL {
+            return Err(format!(
+                "fuzz replay level {level} exceeds maximum {FUZZ_MAX_LEVEL} in `{token}`"
+            ));
+        }
+        Ok(FuzzCase {
+            seed,
+            index,
+            family,
+            level,
+        })
+    }
+}
+
+fn plan_fuzz_case(seed: u64, index: u32) -> FuzzCase {
+    let mut rng = FuzzRng::new(seed ^ (index as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+    let family = FuzzFamily::ALL[rng.below(FuzzFamily::ALL.len() as u64) as usize];
+    let level = rng.below(FUZZ_MAX_LEVEL as u64 + 1) as u32;
+    FuzzCase {
+        seed,
+        index,
+        family,
+        level,
+    }
+}
+
+fn run_fuzz_case(case: &FuzzCase) -> Result<(String, bool), String> {
+    let source = generate_case_source(case);
+    let target = format!("fuzz_{}_{}.octo", case.seed, case.index);
+    compile_to_mir(&source, &target)
+        .map_err(|error| {
+            format!(
+                "fuzz replay={} compile error:\n{}\nsource:\n{}",
+                case.token(),
+                error.render(),
+                source
+            )
+        })
+        .and_then(|program| run_differential(&program, &target))
+}
+
+fn minimize_failing_case<F>(case: &FuzzCase, mut is_failure: F) -> Result<FuzzCase, String>
+where
+    F: FnMut(&FuzzCase) -> Result<bool, String>,
+{
+    for level in 0..case.level {
+        let candidate = FuzzCase { level, ..*case };
+        if is_failure(&candidate)? {
+            return Ok(candidate);
+        }
+    }
+    Ok(*case)
+}
+
+fn record_fuzz_case(
+    report: &mut String,
+    case: &FuzzCase,
+    seed_prefix: Option<u64>,
+    minimize: bool,
+) -> Result<(u32, usize), String> {
+    let (case_report, ok) = run_fuzz_case(case)?;
+    let prefix = match seed_prefix {
+        Some(seed) => format!("seed {seed} "),
+        None => String::new(),
+    };
+    if ok {
+        let _ = writeln!(
+            report,
+            "{prefix}case {}: ok replay={}",
+            case.index,
+            case.token()
+        );
+        Ok((1, 0))
+    } else {
+        let _ = writeln!(
+            report,
+            "{prefix}case {}: mismatch replay={}",
+            case.index,
+            case.token()
+        );
+        for line in case_report.lines() {
+            let _ = writeln!(report, "  {line}");
+        }
+        if minimize {
+            let minimized = minimize_failing_case(case, |candidate| {
+                let (_, ok) = run_fuzz_case(candidate)?;
+                Ok(!ok)
+            })?;
+            let _ = writeln!(report, "  minimized replay={}", minimized.token());
+            if minimized != *case {
+                let source = generate_case_source(&minimized);
+                let _ = writeln!(report, "  minimized source:");
+                for line in source.lines() {
+                    let _ = writeln!(report, "    {line}");
+                }
+            }
+        }
+        Ok((0, 1))
+    }
+}
+
 pub fn differential_fuzz(seed: u64, cases: u32) -> Result<DifferentialFuzz, String> {
-    let mut rng = FuzzRng::new(seed);
+    if cases == 0 {
+        return Err("fuzz run requires at least one case".to_string());
+    }
     let mut report = String::new();
     let _ = writeln!(report, "fuzz seed={seed} cases={cases}");
     let mut matched = 0u32;
     let mut failures = 0usize;
     for index in 0..cases {
-        let source = generate_fuzz_program(&mut rng);
-        let target = format!("fuzz_{seed}_{index}.octo");
-        let (case_report, ok) = compile_to_mir(&source, &target)
-            .map_err(|error| format!("fuzz case {index} compile error: {}", error.render()))
-            .and_then(|program| run_differential(&program, &target))?;
-        if ok {
-            matched += 1;
-            let _ = writeln!(report, "case {index}: ok");
-        } else {
-            failures += 1;
-            let _ = writeln!(report, "case {index}: mismatch");
-            for line in case_report.lines() {
-                let _ = writeln!(report, "  {line}");
-            }
+        let case = plan_fuzz_case(seed, index);
+        let (ok, failed) = record_fuzz_case(&mut report, &case, None, true)?;
+        matched += ok;
+        failures += failed;
+    }
+    let _ = writeln!(report, "summary: matched={matched} failed={failures}");
+    Ok(DifferentialFuzz { report, failures })
+}
+
+pub fn differential_fuzz_range(
+    first_seed: u64,
+    last_seed: u64,
+    cases: u32,
+) -> Result<DifferentialFuzz, String> {
+    if first_seed > last_seed {
+        return Err(format!(
+            "fuzz seed range `{first_seed}-{last_seed}` starts after it ends"
+        ));
+    }
+    if cases == 0 {
+        return Err("fuzz run requires at least one case".to_string());
+    }
+    let mut report = String::new();
+    let _ = writeln!(report, "fuzz seeds={first_seed}-{last_seed} cases={cases}");
+    let mut matched = 0u32;
+    let mut failures = 0usize;
+    for seed in first_seed..=last_seed {
+        for index in 0..cases {
+            let case = plan_fuzz_case(seed, index);
+            let (ok, failed) = record_fuzz_case(&mut report, &case, Some(seed), true)?;
+            matched += ok;
+            failures += failed;
         }
     }
+    let _ = writeln!(report, "summary: matched={matched} failed={failures}");
+    Ok(DifferentialFuzz { report, failures })
+}
+
+pub fn differential_fuzz_replay(token: &str) -> Result<DifferentialFuzz, String> {
+    let case = FuzzCase::parse(token)?;
+    let mut report = String::new();
+    let _ = writeln!(report, "fuzz replay={}", case.token());
+    let (matched, failures) = record_fuzz_case(&mut report, &case, None, true)?;
     let _ = writeln!(report, "summary: matched={matched} failed={failures}");
     Ok(DifferentialFuzz { report, failures })
 }
@@ -588,7 +808,23 @@ fn fuzz_bool_expr(rng: &mut FuzzRng, vars: &[&str], depth: u32) -> String {
     }
 }
 
-fn generate_fuzz_program(rng: &mut FuzzRng) -> String {
+fn generate_case_source(case: &FuzzCase) -> String {
+    let seed = case
+        .seed
+        .wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        .wrapping_add(case.index as u64)
+        .wrapping_add(case.family.salt());
+    let mut rng = FuzzRng::new(seed);
+    match case.family {
+        FuzzFamily::Scalar => generate_scalar_family(&mut rng, case.level),
+        FuzzFamily::Structs => generate_struct_family(&mut rng, case.level),
+        FuzzFamily::Enums => generate_enum_family(&mut rng, case.level),
+        FuzzFamily::Generics => generate_generic_family(&mut rng, case.level),
+        FuzzFamily::Contracts => generate_contract_family(&mut rng, case.level),
+    }
+}
+
+fn generate_scalar_family(rng: &mut FuzzRng, level: u32) -> String {
     let x = rng.below(9) + 1;
     let y = rng.below(9) + 1;
     let lane = rng.below(4);
@@ -601,9 +837,186 @@ fn generate_fuzz_program(rng: &mut FuzzRng) -> String {
     let branch_expr = fuzz_int_expr(rng, &["x", "y"], 2);
     let cond = fuzz_bool_expr(rng, &["x", "y"], 2);
     let field_bool = fuzz_bool_expr(rng, &["x", "y"], 1);
-    format!(
-        "def calc(a: Int, b: Int) -> Int:\n    return {calc_expr}\n\nstruct Pair:\n    left: Int\n    right: Bool\n\ndef main():\n    x: Int = {x}\n    y: Int = {y}\n    v: Vector[Int, 4] = [x, y, {c0}, {c1}]\n    w: Vector[Int, 4] = Vector.splat({c2})\n    s: Vector[Int, 4] = v + w\n    z: Vector[Int, 4] = s\n    z += [{c0}, {c1}, {c2}, {c3}]\n    if {cond}:\n        print({branch_expr})\n    else:\n        print(calc(x, y))\n    print(calc(x, y))\n    print({main_expr})\n    print(v.lane({lane}))\n    print(s.reduce_add())\n    print(z.reduce_add())\n    t: (Int, Bool) = (x + y, {field_bool})\n    print(t.0)\n    print(t.1)\n    p = Pair(calc(x, y), {field_bool})\n    print(p.left)\n    print(p.right)\n    xs: List[Int] = [x, y, {c3}]\n    print(xs[2])\n"
-    )
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "def calc(a: Int, b: Int) -> Int:\n    return {calc_expr}\n"
+    );
+    if level >= 2 {
+        out.push_str("struct Pair:\n    left: Int\n    right: Bool\n\n");
+    }
+    let _ = writeln!(
+        out,
+        "def main():\n    x: Int = {x}\n    y: Int = {y}\n    print({main_expr})"
+    );
+    if level >= 1 {
+        let _ = writeln!(
+            out,
+            "    if {cond}:\n        print({branch_expr})\n    else:\n        print(calc(x, y))\n    print(calc(x, y))\n    v: Vector[Int, 4] = [x, y, {c0}, {c1}]\n    print(v.lane({lane}))\n    s: Vector[Int, 4] = v + Vector.splat({c2})\n    print(s.reduce_add())"
+        );
+    } else {
+        out.push_str("    print(calc(x, y))\n");
+    }
+    if level >= 2 {
+        let _ = writeln!(
+            out,
+            "    z: Vector[Int, 4] = s\n    z += [{c0}, {c1}, {c2}, {c3}]\n    print(z.reduce_add())\n    t: (Int, Bool) = (x + y, {field_bool})\n    print(t.0)\n    print(t.1)\n    p = Pair(calc(x, y), {field_bool})\n    print(p.left)\n    print(p.right)"
+        );
+    }
+    if level >= 3 {
+        let _ = writeln!(out, "    xs: List[Int] = [x, y, {c3}]\n    print(xs[2])");
+    }
+    out
+}
+
+fn generate_struct_family(rng: &mut FuzzRng, level: u32) -> String {
+    let x = rng.below(9) + 1;
+    let y = rng.below(9) + 1;
+    let c0 = rng.below(9) + 1;
+    let c1 = rng.below(9) + 1;
+    let c2 = rng.below(9) + 1;
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "struct Vec2:\n    x: Int\n    y: Int\n\ndef Vec2.magnitude(self: ref Vec2) -> Int:\n    return self.x * self.x + self.y + self.y\n\ndef Vec2.op_add(self: ref Vec2, other: ref Vec2) -> Vec2:\n    return Vec2(self.x + other.x, self.y + other.y)\n\ndef Vec2.op_eq(self: ref Vec2, other: ref Vec2) -> Bool:\n    return self.x == other.x and self.y == other.y\n\ndef Vec2.bump(self: mut ref Vec2, dx: Int):\n    self.x = self.x + dx\n\ndef main():\n    a = Vec2({x}, {y})\n    b = Vec2({c0}, {c1})\n    print(a.magnitude())\n    print(a.x + b.y)"
+    );
+    if level >= 1 {
+        out.push_str(
+            "    c = a + b\n    print(c.x)\n    print(c.y)\n    print(c == b)\n    d = a + b\n    print(c == d)\n",
+        );
+    }
+    if level >= 2 {
+        let _ = writeln!(
+            out,
+            "    a.bump({c2})\n    print(a.x)\n    a.x = a.x + 1\n    print(a.magnitude())"
+        );
+    }
+    if level >= 3 {
+        out.push_str("    p = a + b\n    q = p + a\n    print(q.x + q.y)\n    print(q == b)\n");
+    }
+    out
+}
+
+fn generate_enum_family(rng: &mut FuzzRng, level: u32) -> String {
+    let x = rng.below(9) + 1;
+    let y = rng.below(9) + 1;
+    let branch_expr = fuzz_int_expr(rng, &[], 2);
+    let cond = fuzz_bool_expr(rng, &[], 2);
+    let field_bool = fuzz_bool_expr(rng, &["x", "y"], 1);
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "enum Kind:\n    Zero\n    Single(Int)\n    Pair(Int, Int)\n\ndef score(k: Kind) -> Int:\n    match k:\n        case Kind.Zero:\n            return 0\n        case Kind.Single(a):\n            return a\n        case Kind.Pair(a, b):\n            return a + b\n\ndef opt_score(o: Option[Int]) -> Int:\n    match o:\n        case Some(v):\n            return v\n        case None:\n            return -1\n\ndef tuple_score(p: (Int, Bool)) -> Int:\n    match p:\n        case (0, True) if {cond}:\n            return {branch_expr}\n        case (a, b) if b:\n            return a + {x}\n        case (a, _):\n            return a\n"
+    );
+    if level >= 1 {
+        out.push_str(
+            "\ndef result_score(r: Result[Int, Str]) -> Int:\n    match r:\n        case Ok(v):\n            return v\n        case Err(s):\n            return len(s)\n",
+        );
+    }
+    if level >= 2 {
+        out.push_str(
+            "\nenum Token:\n    Word(Str)\n    End\n\ndef token_len(t: Token) -> Int:\n    match t:\n        case Token.Word(s):\n            return len(s)\n        case Token.End:\n            return 0\n",
+        );
+    }
+    if level >= 3 {
+        out.push_str(
+            "\ndef nested_opt(o: Option[(Int, Bool)]) -> Int:\n    match o:\n        case Some((a, b)):\n            if b:\n                return a + 1\n            return a\n        case None:\n            return 0\n",
+        );
+    }
+    let _ = writeln!(
+        out,
+        "\ndef main():\n    x: Int = {x}\n    y: Int = {y}\n    print(score(Kind.Zero))\n    print(score(Kind.Single({x})))\n    print(score(Kind.Pair({x}, {y})))\n    print(opt_score(Some({x} + {y})))\n    none_val: Option[Int] = None\n    print(opt_score(none_val))\n    print(tuple_score((0, True)))\n    print(tuple_score(({x}, {field_bool})))"
+    );
+    if level >= 1 {
+        let _ = writeln!(
+            out,
+            "    ok_val: Result[Int, Str] = Ok({x} + {y})\n    err_val: Result[Int, Str] = Err(\"e\" + \"\")\n    print(result_score(ok_val))\n    print(result_score(err_val))"
+        );
+    }
+    if level >= 2 {
+        let _ = writeln!(
+            out,
+            "    print(token_len(Token.Word(\"ab\" + \"\")))\n    print(token_len(Token.End))"
+        );
+    }
+    if level >= 3 {
+        let _ = writeln!(
+            out,
+            "    nested_hit: Option[(Int, Bool)] = Some(({x}, {field_bool}))\n    nested_miss: Option[(Int, Bool)] = None\n    print(nested_opt(nested_hit))\n    print(nested_opt(nested_miss))"
+        );
+    }
+    out
+}
+
+fn generate_generic_family(rng: &mut FuzzRng, level: u32) -> String {
+    let x = rng.below(9) + 1;
+    let y = rng.below(9) + 1;
+    let field_bool = fuzz_bool_expr(rng, &[], 1);
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "struct Box[T]:\n    value: T\n\nenum Maybe[T]:\n    Some(T)\n    Empty\n\ndef Box.get[T](self: ref Box[T]) -> T:\n    return self.value.clone()\n\ndef Box.replace[T](self: mut ref Box[T], value: T):\n    self.value = value\n\ndef id[T](x: T) -> T:\n    return x\n\ndef maybe_or[T](m: ref Maybe[T], fallback: T) -> T:\n    match m.clone():\n        case Maybe.Some(v):\n            return v\n        case Maybe.Empty:\n            return fallback\n\ndef swap_pair[A, B](a: A, b: B) -> (B, A):\n    return (b, a)\n\ndef main():\n    b = Box({x})\n    print(b.get())\n    print(id({x} + {y}))"
+    );
+    if level >= 1 {
+        let _ = writeln!(
+            out,
+            "    c = Box({y})\n    print(c.get())\n    s = Box(\"a\" + \"\")\n    print(s.get())"
+        );
+    }
+    if level >= 2 {
+        let _ = writeln!(
+            out,
+            "    b.replace({x} + {y})\n    print(b.get())\n    s.replace(\"b\" + \"\")\n    print(s.get())\n    m = Maybe.Some({x})\n    print(maybe_or(m, {y}))\n    e: Maybe[Int] = Maybe.Empty[Int]()\n    print(maybe_or(e, {y}))"
+        );
+    }
+    if level >= 3 {
+        let _ = writeln!(
+            out,
+            "    swapped = swap_pair({x}, {field_bool})\n    print(swapped.0)\n    print(swapped.1)\n    nested: Box[Box[Int]] = Box(Box({x} + {y}))\n    print(nested.value.value)\n    ms: Maybe[Str] = Maybe.Some(\"q\" + \"\")\n    print(maybe_or(ms, \"f\" + \"\"))"
+        );
+    }
+    out
+}
+
+fn generate_contract_family(rng: &mut FuzzRng, level: u32) -> String {
+    let x = rng.below(9) + 1;
+    let y = rng.below(9) + 1;
+    let hi = rng.below(9) + 1;
+    let n = rng.below(8) + 1;
+    let c0 = rng.below(9) + 1;
+    let mut out = String::new();
+    out.push_str(
+        "def clamp(x: Int, lo: Int, hi: Int) -> Int:\n    requires lo <= hi\n    ensures lo <= result and result <= hi\n    if x < lo:\n        return lo\n    elif x > hi:\n        return hi\n    else:\n        return x\n",
+    );
+    if level >= 1 {
+        out.push_str(
+            "\ndef sum_to(n: Int) -> Int:\n    requires n >= 0\n    ensures result >= 0\n    total = 0\n    i = 0\n    while i < n:\n        invariant i <= n\n        total = total + i\n        i = i + 1\n    return total\n",
+        );
+    }
+    if level >= 2 {
+        out.push_str(
+            "\ndef sum_list(xs: ref List[Int]) -> Int:\n    total = 0\n    for i in 0..len(xs):\n        total = total + xs[i]\n    return total\n",
+        );
+    }
+    let _ = writeln!(
+        out,
+        "\ndef main():\n    print(clamp({x}, 0, {hi}))\n    assert clamp({x}, 0, {hi}) == clamp({x}, 0, {hi})"
+    );
+    if level >= 1 {
+        let _ = writeln!(out, "    print(sum_to({n}))");
+    }
+    if level >= 2 {
+        let _ = writeln!(
+            out,
+            "    xs: List[Int] = [{x}, {y}, {c0}]\n    print(sum_list(xs))"
+        );
+    }
+    if level >= 3 {
+        out.push_str(
+            "    for v in xs:\n        print(v)\n    label = \"a\" + \"b\" + \"\"\n    print(len(label))\n",
+        );
+    }
+    out
 }
 
 static TEMP_DIFF_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -1487,6 +1900,59 @@ fn audit_fixtures(root: &Path, findings: &mut Vec<String>) {
                 if !dir.join("expected.exit").is_file() {
                     findings.push(format!("{rel}/{name} is missing expected.exit"));
                 }
+                if rel == "tests/run" {
+                    let path = dir.join("backends");
+                    if path.is_file() {
+                        match fs::read_to_string(&path) {
+                            Ok(text) => {
+                                let mut seen_owned = false;
+                                let mut seen_unsupported = false;
+                                for (line_index, line) in text.lines().enumerate() {
+                                    let directive = line.split('#').next().unwrap_or("").trim();
+                                    if directive.is_empty() {
+                                        continue;
+                                    }
+                                    match directive {
+                                        "owned" => {
+                                            if seen_owned {
+                                                findings.push(format!(
+                                                    "tests/run/{name}/backends repeats `owned` on line {}",
+                                                    line_index + 1
+                                                ));
+                                            }
+                                            seen_owned = true;
+                                        }
+                                        "owned-unsupported" => {
+                                            if seen_unsupported {
+                                                findings.push(format!(
+                                                    "tests/run/{name}/backends repeats `owned-unsupported` on line {}",
+                                                    line_index + 1
+                                                ));
+                                            }
+                                            seen_unsupported = true;
+                                        }
+                                        other => findings.push(format!(
+                                            "tests/run/{name}/backends has unknown directive `{other}` on line {}",
+                                            line_index + 1
+                                        )),
+                                    }
+                                }
+                                if seen_owned && seen_unsupported {
+                                    findings.push(format!(
+                                        "tests/run/{name}/backends cannot combine `owned` and `owned-unsupported`"
+                                    ));
+                                }
+                                if !seen_owned && !seen_unsupported {
+                                    findings.push(format!(
+                                        "tests/run/{name}/backends has no directives"
+                                    ));
+                                }
+                            }
+                            Err(error) => findings
+                                .push(format!("cannot read `tests/run/{name}/backends`: {error}")),
+                        }
+                    }
+                }
             }
         }
     }
@@ -1746,6 +2212,87 @@ mod tests {
         );
         check_doc_role_text("docs/forward-design.md", &text, &mut findings);
         assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
+    fn fuzz_tokens_roundtrip_and_reject_malformed() {
+        let case = FuzzCase {
+            seed: 17,
+            index: 3,
+            family: FuzzFamily::Enums,
+            level: 2,
+        };
+        let token = case.token();
+        assert_eq!(token, "octo-fuzz-v1:17:3:enums:2");
+        assert_eq!(FuzzCase::parse(&token).unwrap(), case);
+        for bad in [
+            "",
+            "octo-fuzz-v1:17:3:enums",
+            "octo-fuzz-v2:17:3:enums:2",
+            "octo-fuzz-v1:x:3:enums:2",
+            "octo-fuzz-v1:17:x:enums:2",
+            "octo-fuzz-v1:17:3:unknown:2",
+            "octo-fuzz-v1:17:3:enums:4",
+        ] {
+            assert!(FuzzCase::parse(bad).is_err(), "accepted `{bad}`");
+        }
+    }
+
+    #[test]
+    fn fuzz_minimization_finds_smallest_failing_level() {
+        let case = FuzzCase {
+            seed: 9,
+            index: 5,
+            family: FuzzFamily::Contracts,
+            level: 3,
+        };
+        let minimized = minimize_failing_case(&case, |candidate| Ok(candidate.level >= 2)).unwrap();
+        assert_eq!(minimized.level, 2);
+        assert_eq!(minimized.seed, case.seed);
+        assert_eq!(minimized.index, case.index);
+        assert_eq!(minimized.family, case.family);
+
+        let unchanged = minimize_failing_case(&case, |_| Ok(false)).unwrap();
+        assert_eq!(unchanged, case);
+    }
+
+    #[test]
+    fn fuzz_family_generation_is_deterministic_and_level_scoped() {
+        for family in FuzzFamily::ALL {
+            let low = generate_case_source(&FuzzCase {
+                seed: 11,
+                index: 2,
+                family,
+                level: 0,
+            });
+            let repeat = generate_case_source(&FuzzCase {
+                seed: 11,
+                index: 2,
+                family,
+                level: 0,
+            });
+            let high = generate_case_source(&FuzzCase {
+                seed: 11,
+                index: 2,
+                family,
+                level: FUZZ_MAX_LEVEL,
+            });
+            assert_eq!(
+                low,
+                repeat,
+                "{} generation not deterministic",
+                family.name()
+            );
+            assert!(
+                high.len() > low.len(),
+                "{} level {FUZZ_MAX_LEVEL} did not add work",
+                family.name()
+            );
+            assert!(
+                plan_fuzz_case(42, 0).token() != plan_fuzz_case(42, 1).token(),
+                "case planning not index-dependent"
+            );
+        }
     }
 
     #[test]

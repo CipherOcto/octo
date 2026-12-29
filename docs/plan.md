@@ -957,7 +957,11 @@ semantics, tests, and measurements.
      executable/library caches, and owned/LLVM multi-module differential and
      cache-reuse tests, and D381 closes reachable owned nested list-index and
      vector-lane place-chain gaps for assignment, compound assignment, and
-     swaps with recursive chain validation and differential fixtures. The complete
+     swaps with recursive chain validation and differential fixtures, and D382
+     expands deterministic differential fuzzing to scalar/struct/enum/generic/
+     contract feature families with replay tokens, seed ranges, level-based
+     failure minimization, and optional run-fixture `backends` directives for
+     owned parity and unsupported-construct expectations. The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module
      separate compilation, native tests, language-lowering edges, observability,
@@ -1065,6 +1069,8 @@ added to normal language features. Repository automation stays in
 - **UI tests:** each case directory has one source file plus expected
   diagnostics/IR snapshot; expected records carry a stable diagnostic code.
 - **Run tests:** compile natively, execute, compare stdout, stderr, exit code.
+  Optional `backends` directive lines add `owned` parity runs or
+  `owned-unsupported` negative expectations without duplicating fixtures.
 - **Oracle tests:** run interpreter and native, compare observable behavior
   including error kind and source line.
 - **Fuzz/no-panic:** parser/checker takes arbitrary bytes without panicking.

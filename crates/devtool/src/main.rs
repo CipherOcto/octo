@@ -4,9 +4,9 @@
 use std::process::ExitCode;
 
 use octo_dev::{
-    audit, check_counts, derive_facts, differential_file, differential_fuzz, find_root,
-    legality_evidence_file, legality_file, outline_file, plans_file, refresh, write_counts,
-    x86_64_file,
+    audit, check_counts, derive_facts, differential_file, differential_fuzz,
+    differential_fuzz_range, differential_fuzz_replay, find_root, legality_evidence_file,
+    legality_file, outline_file, plans_file, refresh, write_counts, x86_64_file,
 };
 
 const HELP: &str = "\
@@ -22,7 +22,8 @@ Usage:
   octo-dev plans <file>          Print deterministic V2 plan recipes (default native profile)
   octo-dev x86-64 <file>         Print deterministic S3a owned x86-64 assembly for a scalar subset
   octo-dev differential <file>   Compare interpreter, LLVM, and owned x86-64 execution
-  octo-dev differential-fuzz <seed> <cases>  Run deterministic seeded three-way differential cases
+  octo-dev differential-fuzz <seed|first-last> <cases>  Run deterministic seeded three-way differential cases
+  octo-dev differential-fuzz --replay <token>  Replay one deterministic fuzz case by token
   octo-dev -h, --help            Show this help
 
 Commands read the compiler library directly and write only inside this repository.
@@ -224,25 +225,44 @@ fn cmd_differential(args: &[String]) -> ExitCode {
 }
 
 fn cmd_differential_fuzz(args: &[String]) -> ExitCode {
-    if args.len() != 2 || args[0].starts_with('-') || args[1].starts_with('-') {
-        eprintln!("error: `differential-fuzz` expects a seed and a case count");
+    let result = if args.len() == 2 && args[0] == "--replay" && !args[1].starts_with('-') {
+        differential_fuzz_replay(&args[1])
+    } else if args.len() == 2 && !args[0].starts_with('-') && !args[1].starts_with('-') {
+        let cases = match args[1].parse::<u32>() {
+            Ok(cases) if cases > 0 => cases,
+            _ => {
+                eprintln!("error: invalid case count `{}`", args[1]);
+                return ExitCode::from(2);
+            }
+        };
+        match args[0].split_once('-') {
+            Some((first, last)) => match (first.parse::<u64>(), last.parse::<u64>()) {
+                (Ok(first_seed), Ok(last_seed)) if first_seed <= last_seed => {
+                    differential_fuzz_range(first_seed, last_seed, cases)
+                }
+                _ => {
+                    eprintln!(
+                        "error: invalid seed range `{}` (expected `first-last` with first <= last)",
+                        args[0]
+                    );
+                    return ExitCode::from(2);
+                }
+            },
+            None => match args[0].parse::<u64>() {
+                Ok(seed) => differential_fuzz(seed, cases),
+                Err(_) => {
+                    eprintln!("error: invalid seed `{}`", args[0]);
+                    return ExitCode::from(2);
+                }
+            },
+        }
+    } else {
+        eprintln!(
+            "error: `differential-fuzz` expects `<seed|first-last> <cases>` or `--replay <token>`"
+        );
         return ExitCode::from(2);
-    }
-    let seed = match args[0].parse::<u64>() {
-        Ok(seed) => seed,
-        Err(_) => {
-            eprintln!("error: invalid seed `{}`", args[0]);
-            return ExitCode::from(2);
-        }
     };
-    let cases = match args[1].parse::<u32>() {
-        Ok(cases) if cases > 0 => cases,
-        _ => {
-            eprintln!("error: invalid case count `{}`", args[1]);
-            return ExitCode::from(2);
-        }
-    };
-    match differential_fuzz(seed, cases) {
+    match result {
         Ok(result) => {
             print!("{}", result.report);
             if result.failures == 0 {

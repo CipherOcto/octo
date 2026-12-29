@@ -3611,7 +3611,12 @@ stabilizes.
    directive/revision conventions so one fixture can express multi-backend or
    negative expectations without duplication (Rust test-best-practice and
    Blood replay-token patterns); every discovered failure becomes a regression
-   fixture.
+   fixture. Implemented in D382: deterministic `octo-fuzz-v1` replay tokens,
+   inclusive seed-range runs, level-based failure minimization, five generated
+   feature families (scalar/vector, structs/methods/operators, enums/patterns/
+   match, generics, contracts/loops), and optional `tests/run/*/backends`
+   directives (`owned`, `owned-unsupported`) with audit validation and
+   regression fixtures.
 4. **C10.4 benchmark and gate discipline.** Keep baseline harness timings in
    `docs/benchmarks.md`; add measured comparisons before any optimizer/profile
    claim; keep Clang 19/20/23 matrix marker and generated counts refreshed

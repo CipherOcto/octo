@@ -184,7 +184,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 |---|---|
 | compiler unit tests | 467 |
 | UI cases | 183 |
-| run cases | 72 |
+| run cases | 73 |
 | oracle cases | 73 |
 | trace cases | 41 |
 | prove cases | 229 |
@@ -2225,7 +2225,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D381 is the latest recorded slice (owned x86-64 nested place-chain validation
+D382 is the latest recorded slice (differential/fuzz corpus expansion:
+five deterministic scalar/struct/enum/generic/contract fuzz families with
+complexity levels, versioned `octo-fuzz-v1` replay tokens, inclusive seed-range
+runs, failure minimization, and optional `tests/run/*/backends` directives for
+owned parity and `owned-unsupported` negative fixtures with audit validation),
+following D381 (owned x86-64 nested place-chain validation
 closure for P9: recursive nested list-index and vector-lane place validation
 for assignment, compound assignment, and swaps, with deterministic lowering
 and owned/LLVM differential fixtures), following D380 (owned x86-64

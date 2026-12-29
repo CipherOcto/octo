@@ -66,7 +66,7 @@ fn counts_prints_derived_facts() {
     for line in [
         "compiler unit tests: 467",
         "UI cases: 183",
-        "run cases: 72",
+        "run cases: 73",
         "oracle cases: 73",
         "trace cases: 41",
         "prove cases: 229",
@@ -411,15 +411,57 @@ fn differential_fuzz_command_is_deterministic_and_matches_oracles() {
         vec!["differential-fuzz", "x", "2"],
         vec!["differential-fuzz", "7", "0"],
         vec!["differential-fuzz", "-1", "2"],
+        vec!["differential-fuzz", "9-8", "1"],
+        vec!["differential-fuzz", "--replay"],
+        vec!["differential-fuzz", "--replay", "bad-token"],
     ] {
         let error = dev()
             .args(&args)
             .output()
             .expect("differential-fuzz starts");
-        assert_eq!(error.status.code(), Some(2), "args: {args:?}");
+        if args == ["differential-fuzz", "--replay", "bad-token"] {
+            assert_eq!(error.status.code(), Some(1), "args: {args:?}");
+        } else {
+            assert_eq!(error.status.code(), Some(2), "args: {args:?}");
+        }
         assert!(
             String::from_utf8_lossy(&error.stderr).contains("differential-fuzz")
                 || String::from_utf8_lossy(&error.stderr).contains("invalid")
         );
     }
+}
+
+#[test]
+fn differential_fuzz_replay_and_seed_range_are_deterministic() {
+    let range = dev()
+        .args(["differential-fuzz", "19-20", "1"])
+        .output()
+        .expect("differential-fuzz starts");
+    assert_success_no_stderr(&range, "differential-fuzz range");
+    let report = String::from_utf8_lossy(&range.stdout);
+    assert!(report.contains("fuzz seeds=19-20 cases=1"));
+    assert!(report.contains("seed 19 case 0: ok replay=octo-fuzz-v1:19:0:"));
+    assert!(report.contains("seed 20 case 0: ok replay=octo-fuzz-v1:20:0:"));
+    assert!(report.contains("summary: matched=2 failed=0"));
+
+    let token = report
+        .lines()
+        .find_map(|line| line.split("replay=").nth(1))
+        .expect("range report includes a replay token")
+        .to_string();
+    let replay = dev()
+        .args(["differential-fuzz", "--replay", &token])
+        .output()
+        .expect("differential-fuzz replay starts");
+    assert_success_no_stderr(&replay, "differential-fuzz replay");
+    let replay_report = String::from_utf8_lossy(&replay.stdout);
+    assert!(replay_report.contains(&format!("fuzz replay={token}")));
+    assert!(replay_report.contains("case 0: ok replay="));
+    assert!(replay_report.contains("summary: matched=1 failed=0"));
+
+    let repeat = dev()
+        .args(["differential-fuzz", "--replay", &token])
+        .output()
+        .expect("differential-fuzz replay starts");
+    assert_eq!(replay.stdout, repeat.stdout);
 }

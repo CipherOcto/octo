@@ -666,17 +666,8 @@ fn cmd_build(args: &[String]) -> ExitCode {
         Ok(backend) => backend,
         Err(code) => return code,
     };
-    if backend == BackendKind::OwnedX86_64 {
-        let unsupported = if target == Some(BuildTarget::Wasm32) {
-            Some("wasm32 targets")
-        } else if profile != TargetProfile::native() {
-            Some("non-default `--opt`/`--cpu` profiles")
-        } else {
-            None
-        };
-        if let Some(what) = unsupported {
-            return reject_owned_unsupported(what);
-        }
+    if backend == BackendKind::OwnedX86_64 && target == Some(BuildTarget::Wasm32) {
+        return reject_owned_unsupported("wasm32 targets");
     }
     let (path, manifest) = match resolve_source_file("build", file) {
         Ok(resolved) => resolved,
@@ -755,7 +746,7 @@ fn cmd_build(args: &[String]) -> ExitCode {
         } else if links.is_empty() {
             driver::compile_owned_asm_to_exe_with_profile(&assembly, &output, profile)
         } else {
-            driver::compile_asm_to_exe_with_links(&assembly, &output, &links)
+            driver::compile_asm_to_exe_with_links_profile(&assembly, &output, &links, profile)
         };
         return match result {
             Ok(()) => ExitCode::SUCCESS,
@@ -891,16 +882,6 @@ fn cmd_run(args: &[String]) -> ExitCode {
         Ok(backend) => backend,
         Err(code) => return code,
     };
-    if backend == BackendKind::OwnedX86_64 {
-        let unsupported = if profile != TargetProfile::native() {
-            Some("non-default `--opt`/`--cpu` profiles")
-        } else {
-            None
-        };
-        if let Some(what) = unsupported {
-            return reject_owned_unsupported(what);
-        }
-    }
     let (path, _) = match resolve_source_file("run", file) {
         Ok(resolved) => resolved,
         Err(code) => return code,
@@ -917,7 +898,9 @@ fn cmd_run(args: &[String]) -> ExitCode {
         };
         let (exe, temporary) = if !links.is_empty() {
             let exe = temp_exe_path();
-            if let Err(message) = driver::compile_asm_to_exe_with_links(&assembly, &exe, &links) {
+            if let Err(message) =
+                driver::compile_asm_to_exe_with_links_profile(&assembly, &exe, &links, profile)
+            {
                 eprintln!("error: {message}");
                 let _ = std::fs::remove_file(&exe);
                 return ExitCode::from(1);
@@ -935,7 +918,10 @@ fn cmd_run(args: &[String]) -> ExitCode {
                 Some(path) => (path, false),
                 None => (temp_exe_path(), true),
             };
-            if temporary && let Err(message) = driver::compile_asm_to_exe(&assembly, &exe) {
+            if temporary
+                && let Err(message) =
+                    driver::compile_asm_to_exe_with_profile(&assembly, &exe, profile)
+            {
                 eprintln!("error: {message}");
                 let _ = std::fs::remove_file(&exe);
                 return ExitCode::from(1);

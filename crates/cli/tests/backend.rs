@@ -461,45 +461,261 @@ fn owned_reports_unsupported_constructs_and_flags_without_fallback() {
     assert_eq!(invalid.status.code(), Some(2));
     assert!(stderr(&invalid).contains("invalid OCTO_BACKEND value `gpu`"));
 
-    for (args, expected) in [
-        (
-            &[
-                "build",
-                "--library",
-                "--target",
-                "wasm32-unknown-unknown",
-                "tests/run/hello/input.octo",
-            ][..],
-            "wasm32 targets",
-        ),
-        (
-            &["run", "--opt", "2", "tests/run/hello/input.octo"][..],
-            "non-default `--opt`/`--cpu` profiles",
-        ),
-        (
-            &[
-                "build",
-                "--rust-crate",
-                "crate",
-                "--opt",
-                "2",
-                "tests/rust_native/library.octo",
-            ][..],
-            "non-default `--opt`/`--cpu` profiles",
-        ),
-    ] {
-        let rejected = octo(Some("owned"))
-            .args(args)
+    let rejected = octo(Some("owned"))
+        .args([
+            "build",
+            "--library",
+            "--target",
+            "wasm32-unknown-unknown",
+            "tests/run/hello/input.octo",
+        ])
+        .output()
+        .expect("octo starts");
+    assert_eq!(rejected.status.code(), Some(2));
+    let err = stderr(&rejected);
+    assert!(
+        err.contains("OCTO_BACKEND=owned (S3 x86-64 slice) does not support"),
+        "stderr: {err}"
+    );
+    assert!(err.contains("wasm32 targets"), "stderr: {err}");
+}
+
+#[test]
+fn owned_accepts_native_profiles_across_build_run_library_crate_and_link() {
+    let temp = TempDir::new("profiles");
+    let source = temp.path().join("profiles.octo");
+    fs::write(
+        &source,
+        "struct Pair:\n    a: Int\n    b: Int\n\nexport \"C\" def profile_add(a: Int, b: Int) -> Int:\n    return a + b\n\nexport \"Rust\" def profile_rust_add(a: Int, b: Int) -> Int:\n    return a + b\n\ndef main():\n    p = Pair(20, 22)\n    print(p.a + p.b)\n",
+    )
+    .expect("write profile fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+
+    for (opt, cpu) in [("2", "generic"), ("0", "x86-64-v2")] {
+        let llvm_run = octo(None)
+            .args(["run", "--opt", opt, "--cpu", cpu, source_str])
             .output()
-            .expect("octo starts");
-        assert_eq!(rejected.status.code(), Some(2), "args: {args:?}");
-        let err = stderr(&rejected);
-        assert!(
-            err.contains("OCTO_BACKEND=owned (S3 x86-64 slice) does not support"),
-            "args: {args:?}, stderr: {err}"
+            .expect("llvm run starts");
+        let owned_run = octo(Some("owned"))
+            .args(["run", "--opt", opt, "--cpu", cpu, source_str])
+            .output()
+            .expect("owned run starts");
+        assert_eq!(
+            owned_run.status.code(),
+            Some(0),
+            "owned --opt {opt} --cpu {cpu}: {}",
+            stderr(&owned_run)
         );
-        assert!(err.contains(expected), "args: {args:?}, stderr: {err}");
+        assert_eq!(
+            stdout(&owned_run),
+            stdout(&llvm_run),
+            "stdout mismatch for --opt {opt} --cpu {cpu}"
+        );
+        assert_eq!(
+            stderr(&owned_run),
+            stderr(&llvm_run),
+            "stderr mismatch for --opt {opt} --cpu {cpu}"
+        );
+
+        let exe = temp.path().join(format!("out-{opt}-{cpu}"));
+        let build = octo(Some("owned"))
+            .args([
+                "build",
+                "--opt",
+                opt,
+                "--cpu",
+                cpu,
+                source_str,
+                "-o",
+                exe.to_str().unwrap(),
+            ])
+            .output()
+            .expect("owned build starts");
+        assert!(
+            build.status.success(),
+            "owned build --opt {opt} --cpu {cpu}: {}",
+            stderr(&build)
+        );
+        let built = Command::new(&exe).output().expect("built exe runs");
+        assert_eq!(built.status.code(), Some(0));
+        assert_eq!(stdout(&built), "42\n");
     }
+
+    let archive = temp.path().join("libprofiles.a");
+    let library = octo(Some("owned"))
+        .args([
+            "build",
+            "--opt",
+            "2",
+            "--cpu",
+            "x86-64-v2",
+            source_str,
+            "--library",
+            "-o",
+            archive.to_str().unwrap(),
+        ])
+        .output()
+        .expect("owned library build starts");
+    assert!(
+        library.status.success(),
+        "owned library profile build: {}",
+        stderr(&library)
+    );
+    assert!(archive.is_file());
+
+    let crate_dir = temp.path().join("crate");
+    let crate_build = octo(Some("owned"))
+        .args([
+            "build",
+            "--opt",
+            "2",
+            "--cpu",
+            "x86-64-v2",
+            "--rust-crate",
+            crate_dir.to_str().unwrap(),
+            source_str,
+        ])
+        .output()
+        .expect("owned rust crate build starts");
+    assert!(
+        crate_build.status.success(),
+        "owned rust crate profile build: {}",
+        stderr(&crate_build)
+    );
+    assert!(crate_dir.join("lib").is_dir());
+
+    let bridge_source = repo_root().join("examples/rust_bridge/src/lib.rs");
+    let bridge = temp.path().join("libocto_profile_bridge.so");
+    compile_bridge_cdylib(&bridge_source, &bridge);
+    let linked_source = temp.path().join("linked.octo");
+    fs::write(
+        &linked_source,
+        "extern \"C\":\n    def rs_add(a: Int, b: Int) -> Int\n\ndef main():\n    print(rs_add(20, 22))\n",
+    )
+    .expect("write linked fixture");
+    let linked_run = octo(Some("owned"))
+        .args([
+            "run",
+            "--opt",
+            "2",
+            "--cpu",
+            "x86-64-v2",
+            linked_source.to_str().unwrap(),
+            "--link",
+            bridge.to_str().unwrap(),
+        ])
+        .output()
+        .expect("owned linked run starts");
+    assert_eq!(
+        linked_run.status.code(),
+        Some(0),
+        "owned linked profile run: {}",
+        stderr(&linked_run)
+    );
+    assert_eq!(stdout(&linked_run), "42\n");
+
+    let linked_exe = temp.path().join("linked-profile");
+    let linked_build = octo(Some("owned"))
+        .args([
+            "build",
+            "--opt",
+            "2",
+            "--cpu",
+            "x86-64-v2",
+            linked_source.to_str().unwrap(),
+            "--link",
+            bridge.to_str().unwrap(),
+            "-o",
+            linked_exe.to_str().unwrap(),
+        ])
+        .output()
+        .expect("owned linked build starts");
+    assert!(
+        linked_build.status.success(),
+        "owned linked profile build: {}",
+        stderr(&linked_build)
+    );
+    let linked_ran = Command::new(&linked_exe).output().expect("linked exe runs");
+    assert_eq!(linked_ran.status.code(), Some(0));
+    assert_eq!(stdout(&linked_ran), "42\n");
+}
+
+#[test]
+fn owned_profile_cache_entries_are_isolated_and_reused() {
+    let temp = TempDir::new("profile-cache");
+    let cache = temp.path().join("cache");
+    let log = temp.path().join("clang.log");
+    let wrapper = write_clang_wrapper(temp.path());
+    let out = temp.path().join("out");
+    let out_str = out.to_str().expect("utf-8 path");
+
+    let build = |output: &str, opt: &str, cpu: &str| {
+        let result = Command::new(env!("CARGO_BIN_EXE_octo"))
+            .current_dir(repo_root())
+            .env_remove("OCTO_RUNTIME")
+            .env_remove("OCTO_CACHE")
+            .env("OCTO_CACHE_DIR", &cache)
+            .env("OCTO_CLANG", &wrapper)
+            .env("OCTO_CLANG_LOG", &log)
+            .env("OCTO_BACKEND", "owned")
+            .args([
+                "build",
+                "--opt",
+                opt,
+                "--cpu",
+                cpu,
+                "tests/run/hello/input.octo",
+                "-o",
+                output,
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            result.status.success(),
+            "owned profile build --opt {opt} --cpu {cpu}: {}",
+            stderr(&result)
+        );
+    };
+    let compile_count = || {
+        fs::read_to_string(&log)
+            .expect("read clang log")
+            .lines()
+            .filter(|line| !line.contains("--version"))
+            .count()
+    };
+
+    build(out_str, "0", "generic");
+    assert_eq!(compile_count(), 1);
+    build(out_str, "2", "generic");
+    assert_eq!(compile_count(), 2, "different --opt must miss the cache");
+    let log_text = fs::read_to_string(&log).expect("read clang log");
+    assert!(
+        log_text.lines().any(|line| line.contains("-O2")),
+        "profile flags must reach clang: {log_text}"
+    );
+    build(out_str, "2", "x86-64-v2");
+    assert_eq!(compile_count(), 3, "different --cpu must miss the cache");
+    build(out_str, "2", "x86-64-v2");
+    assert_eq!(
+        compile_count(),
+        3,
+        "identical profile must reuse the cache entry"
+    );
+    let entries: Vec<String> = fs::read_dir(&cache)
+        .expect("cache dir exists")
+        .map(|entry| {
+            entry
+                .expect("cache entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    let exe_entries = entries
+        .iter()
+        .filter(|name| name.starts_with("exe-"))
+        .count();
+    assert_eq!(exe_entries, 3, "cache entries: {entries:?}");
 }
 
 #[test]

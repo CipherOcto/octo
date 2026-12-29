@@ -943,7 +943,10 @@ semantics, tests, and measurements.
      liveness and move/drop-state analyses migrated onto it, shared
      layout/`FnAbi` descriptors extracted from the owned backend, a versioned
      canonical schema/wire codec and shared interface digest, and a bounded
-     deterministic obligation engine, all with unchanged behavior. The complete
+     deterministic obligation engine, all with unchanged behavior, and D378
+     forwards native `--opt`/`--cpu` profiles through owned
+     build/run/library/rust-crate/link paths with profile-tagged executable and
+     library caches and profile acceptance/cache-isolation/differential tests. The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module
      separate compilation, native tests, language-lowering edges, observability,

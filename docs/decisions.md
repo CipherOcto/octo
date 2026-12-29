@@ -19901,3 +19901,53 @@ Solution implemented in the driver/compiler:
 - **Canonical docs:** `docs/design.md` CFG/interface paragraphs,
   `docs/handover.md` immediate next slice/counts block, `docs/plan.md` item 7,
   `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D378 — Native profile support under owned x86-64 — 2026-12-29 — accepted
+
+- **Context:** the owned x86-64 backend (opt-in via `OCTO_BACKEND=owned`)
+  rejected non-default `--opt`/`--cpu` profiles in both the CLI gates and the
+  driver helpers, even though owned code generation is assembled and linked by
+  the same external Clang driver used for the LLVM path and already had
+  profile-tagged owned executable/library cache keys. `--link` builds also
+  silently used the default native profile.
+- **Decision:** forward `TargetProfile::clang_flags()` through every owned
+  native path — `build`, `run`, `--library`, `--rust-crate`, and `--link` —
+  remove the owned profile rejection gates, and keep profile flags in the
+  owned executable and library cache keys. Owned code generation itself stays
+  baseline x86-64; profiles currently affect the external assembler/linker
+  invocation only. Wasm32 remains explicitly rejected under owned with no
+  fallback.
+- **Implementation:** `driver.rs` adds
+  `compile_asm_to_exe_with_profile` and
+  `compile_asm_to_exe_with_links_profile` (with the existing profile-less
+  functions delegating to the native default), threads `profile` through
+  `cached_owned_exe_with_profile` cache misses and
+  `compile_owned_asm_to_exe_with_profile`, and removes the non-default-profile
+  rejections from `cached_owned_exe_with_profile`,
+  `compile_owned_asm_to_exe_with_profile`, and
+  `compile_owned_asm_to_library_with_profile` while keeping target validation.
+  `crates/cli/src/main.rs` keeps only the wasm32 owned gate, passes `profile`
+  to owned linked build/run paths and the uncached run fallback, and lets
+  `--rust-crate` reuse the profile-aware owned library path.
+  `crates/cli/tests/backend.rs` updates the unsupported-flag test (wasm32
+  only) and adds `owned_accepts_native_profiles_across_build_run_library_crate_and_link`
+  (owned/LLVM differential run and build parity at `--opt 2 --cpu generic` and
+  `--opt 0 --cpu x86-64-v2`, plus library, rust-crate, linked run, and linked
+  build with non-default profiles) and
+  `owned_profile_cache_entries_are_isolated_and_reused` (separate `-opt`/`-cpu`
+  cache entries, flags reaching Clang, and warm reuse).
+- **Tests and measured evidence (2026-12-29):**
+  - `cargo test -q -p octo-compiler --lib` (462/462).
+  - `cargo test -q -p octo-cli --test backend` (99/99), including the two new
+    owned profile tests.
+  - `cargo test -q -p octo-dev --test devtool` (10/10).
+  - Full workspace counts and the Clang 19/20/23 matrix are recorded in
+    `docs/ci-matrix.md` after this chunk's gate run.
+- **Non-goals kept:** no owned code generation for profile-specific target
+  features, no LTO/PGO, no owned wasm32 support, no change to LLVM/default
+  profiles, no change to owned crate/link symbol rules, and no default-backend
+  flip.
+- **Canonical docs:** `docs/design.md` target-profile paragraph,
+  `docs/forward-design.md` §13 P5, `docs/handover.md` immediate next slice,
+  `docs/plan.md` item 7, `docs/ci-matrix.md` workspace marker, and
+  `README.md` decision range.

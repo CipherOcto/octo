@@ -2225,7 +2225,11 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D377 is the latest recorded slice (W0 shared foundations: generic deterministic
+D378 is the latest recorded slice (native `--opt`/`--cpu` profile support for
+the owned x86-64 backend: profile flags forwarded through owned
+build/run/library/rust-crate/link paths, profile-tagged owned caches preserved,
+wasm32 rejection unchanged, and profile acceptance/cache-isolation/differential
+tests), following D377 (W0 shared foundations: generic deterministic
 fixed-point dataflow in `dataflow.rs` with CFG liveness and move/drop-state
 analyses migrated onto it; shared layout/`FnAbi` descriptors extracted from
 the owned backend into `layout.rs`; versioned canonical schema/wire codec and

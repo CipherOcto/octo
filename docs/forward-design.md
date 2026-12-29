@@ -2848,15 +2848,14 @@ changes them.
    `export_rust_abi_signature_ok`, wrapper generation, generated crate
    scaffolding, and host tests. Exit: Rust-host fixtures cover all accepted
    shapes with ownership and normalization parity on LLVM and owned.
-5. **P5 — Native profile support under owned (OW3).** Owned native
-   `build`/`run`/`--library`/`--rust-crate` and `--link` reject non-default
-   `--opt`/`--cpu` profiles in `driver.rs` and the CLI gates. Direction:
-   forward `TargetProfile::clang_flags()` to the external assembler/linker for
-   owned assembly compilation, thread the profile through linked and host
-   paths, and retain profile-tagged cache keys; document that owned codegen
-   itself is currently baseline x86-64 unless target-specific lowering is
-   added. Exit: profile acceptance tests for build/run/library/crate/link,
-   cache-isolation tests, and differential parity across profiles.
+5. **P5 — Native profile support under owned (OW3).** Implemented in D378:
+   owned native `build`/`run`/`--library`/`--rust-crate`/`--link` forward
+   `TargetProfile::clang_flags()` to the external assembler/linker, retain
+   profile-tagged owned executable/library cache keys, and keep owned codegen
+   baseline x86-64 with wasm32 rejection unchanged. Exit evidence is the
+   profile acceptance, cache-isolation, and owned/LLVM differential parity
+   tests in `crates/cli/tests/backend.rs`; future target-specific owned
+   lowering remains separate.
 6. **P6 — Wasm32 and target coverage under owned (OW3).** Owned selection
    rejects `--target wasm32-unknown-unknown` and only emits x86-64 Linux SysV
    assembly; any other target is also outside the owned emitter. Direction:

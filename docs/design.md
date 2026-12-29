@@ -1992,7 +1992,11 @@ source(s) + imports/prelude
   cache-isolated. Optimized wasm
   builds compile IR to an object with the selected flags and link at `-O0` to
   avoid the host Clang driver's external old `wasm-opt` post-link step; the
-  default `-O0` wasm path is a single invocation. No LTO/PGO or
+  default `-O0` wasm path is a single invocation. D378 extends `--opt`/`--cpu`
+  profiles to the owned x86-64 backend for native `build`/`run`/`--library`/
+  `--rust-crate`/`--link`: profile flags are forwarded to the external Clang
+  assembler/linker and participate in owned executable and library cache keys,
+  while owned code generation itself remains baseline x86-64. No LTO/PGO or
   environment-variable profile overrides are implemented.
 - Warm native executable cache (D030): native `build`/`run` without `--link`
   look up a content-addressed executable keyed by a 128-bit local digest over

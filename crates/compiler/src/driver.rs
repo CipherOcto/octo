@@ -621,12 +621,6 @@ pub fn cached_owned_exe_with_profile(
 ) -> Result<Option<PathBuf>, String> {
     require_target(profile, TargetKind::Native, "owned native executable cache")?;
     profile.validate()?;
-    if profile != TargetProfile::native() {
-        return Err(
-            "owned x86-64 backend supports only the default native profile (--opt 0 --cpu generic)"
-                .to_string(),
-        );
-    }
     let Some(root) = exe_cache_root()? else {
         return Ok(None);
     };
@@ -645,7 +639,7 @@ pub fn cached_owned_exe_with_profile(
     }
     let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let temporary = root.join(format!(".tmp-{}-{key}-{counter}", std::process::id()));
-    if let Err(error) = compile_asm_to_exe(assembly, &temporary) {
+    if let Err(error) = compile_asm_to_exe_with_profile(assembly, &temporary, profile) {
         let _ = std::fs::remove_file(&temporary);
         return Err(error);
     }
@@ -667,7 +661,7 @@ pub fn cached_owned_exe_with_profile(
 
 /// Assemble owned textual assembly and install the resulting executable at
 /// `output`, reusing the backend-tagged owned executable cache when enabled
-/// (D283). Only the default native profile is supported.
+/// (D283/D378).
 pub fn compile_owned_asm_to_exe_with_profile(
     assembly: &str,
     output: &Path,
@@ -675,16 +669,10 @@ pub fn compile_owned_asm_to_exe_with_profile(
 ) -> Result<(), String> {
     require_target(profile, TargetKind::Native, "owned native executable")?;
     profile.validate()?;
-    if profile != TargetProfile::native() {
-        return Err(
-            "owned x86-64 backend supports only the default native profile (--opt 0 --cpu generic)"
-                .to_string(),
-        );
-    }
     if let Some(cached) = cached_owned_exe_with_profile(assembly, profile)? {
         return install_cached_exe(&cached, output);
     }
-    compile_asm_to_exe(assembly, output)
+    compile_asm_to_exe_with_profile(assembly, output, profile)
 }
 
 /// Assemble owned textual assembly into a native static archive at `output`
@@ -699,12 +687,6 @@ pub fn compile_owned_asm_to_library_with_profile(
 ) -> Result<(), String> {
     require_target(profile, TargetKind::Native, "owned native library")?;
     profile.validate()?;
-    if profile != TargetProfile::native() {
-        return Err(
-            "owned x86-64 backend supports only the default native profile (--opt 0 --cpu generic)"
-                .to_string(),
-        );
-    }
     ensure_output_parent(output)?;
     let Some(root) = exe_cache_root()? else {
         let clang = resolve_clang()?;
@@ -817,6 +799,19 @@ fn compile_owned_asm_to_library_at(
 /// external-assembler/linker path for the S3 owned x86-64 slice; it does not
 /// change the default LLVM pipeline and performs no caching.
 pub fn compile_asm_to_exe(assembly: &str, output: &Path) -> Result<(), String> {
+    compile_asm_to_exe_with_profile(assembly, output, TargetProfile::native())
+}
+
+/// Like [`compile_asm_to_exe`] with an explicit native profile (D378). The
+/// profile's Clang flags are forwarded to the external assembler/linker;
+/// owned code generation itself remains baseline x86-64.
+pub fn compile_asm_to_exe_with_profile(
+    assembly: &str,
+    output: &Path,
+    profile: TargetProfile,
+) -> Result<(), String> {
+    require_target(profile, TargetKind::Native, "owned native executable")?;
+    profile.validate()?;
     let clang = resolve_clang()?;
     let runtime = resolve_runtime()?;
     let asm_path = temp_path("s");
@@ -829,7 +824,7 @@ pub fn compile_asm_to_exe(assembly: &str, output: &Path) -> Result<(), String> {
         })?;
         let mut command = Command::new(&clang);
         command
-            .args(TargetProfile::native().clang_flags())
+            .args(profile.clang_flags())
             .arg(&asm_path)
             .arg(runtime.path())
             .arg("-lpthread")
@@ -857,13 +852,29 @@ pub fn compile_asm_to_exe(assembly: &str, output: &Path) -> Result<(), String> {
 /// (D310). Mirrors the LLVM linked-build rules: canonicalized link paths,
 /// shared-library rpaths, and a runtime-ABI-only dynamic export list when a
 /// shared library may call back into `octo_*`. Linked builds bypass the owned
-/// executable cache and accept only the default native profile.
+/// executable cache.
 pub fn compile_asm_to_exe_with_links(
     assembly: &str,
     output: &Path,
     links: &[PathBuf],
 ) -> Result<(), String> {
-    let profile = TargetProfile::native();
+    compile_asm_to_exe_with_links_profile(assembly, output, links, TargetProfile::native())
+}
+
+/// Like [`compile_asm_to_exe_with_links`] with an explicit native profile
+/// (D378), forwarding the profile's Clang flags to the linker driver.
+pub fn compile_asm_to_exe_with_links_profile(
+    assembly: &str,
+    output: &Path,
+    links: &[PathBuf],
+    profile: TargetProfile,
+) -> Result<(), String> {
+    require_target(
+        profile,
+        TargetKind::Native,
+        "owned linked native executable",
+    )?;
+    profile.validate()?;
     let resolved_links = resolve_link_libraries(links)?;
     let has_shared = resolved_links.iter().any(|path| is_shared_library(path));
     let clang = resolve_clang()?;

@@ -819,7 +819,12 @@ the handover counts block.
   appropriate (D386). Unknown clauses map each recorded cause to a
   deterministic deduplicated prover-idiom hint via `ClauseProvenance::hints()`
   and `ClauseReport::hints()` (proved/failed clauses have none), and legality
-  evidence appends ` hints=...` only for unknown clauses (D387).
+  evidence appends ` hints=...` only for unknown clauses (D387). Constant
+  divisor `/` and `%` share quotient/remainder pairs per dividend/divisor and
+  add a bounded carry relation for linear combinations of pair terms only for
+  divisors with `2 <= |c| <= 64` and at most 16 variable terms, preserving
+  truncation-toward-zero sign bounds and failing wrong parity/remainder
+  claims (D388).
 - **No exceptions or unwinding.** Bugs, bounds failures, and failed contracts
   abort with a source-located message. No proof assistant, no dependent types,
   no verified backend, no self-hosting in the prototype.

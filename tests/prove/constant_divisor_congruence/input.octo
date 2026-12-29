@@ -1,0 +1,47 @@
+def even_identity(x: Int) -> Bool:
+    requires x % 2 == 0
+    ensures result == True
+    return (x / 2) * 2 == x
+
+def even_sum(x: Int, y: Int) -> Int:
+    requires x % 2 == 0 and y % 2 == 0
+    ensures result % 2 == 0
+    return x + y
+
+def odd_sum_pos(x: Int, y: Int) -> Int:
+    requires x >= 0 and y >= 0 and x % 2 == 0 and y % 2 == 1
+    ensures result % 2 == 1
+    return x + y
+
+def mod_four_sum(x: Int, y: Int) -> Int:
+    requires x % 4 == 0 and y % 4 == 0
+    ensures result % 4 == 0
+    return x + y
+
+def scaled_even(x: Int) -> Int:
+    requires x % 2 == 0
+    ensures result % 2 == 0
+    return 3 * x
+
+def offset_odd(x: Int) -> Int:
+    requires x % 2 == 0
+    ensures (x + 1) % 2 != 0
+    return x + 1
+
+def sum_mod3(x: Int, y: Int) -> Int:
+    requires x >= 0 and y >= 0 and x % 3 == 2 and y % 3 == 2
+    ensures result % 3 == 1
+    return x + y
+
+def sum_negative_mod3(x: Int, y: Int) -> Int:
+    requires x <= 0 and y <= 0 and x % 3 == -2 and y % 3 == -2
+    ensures result % 3 == -1
+    return x + y
+
+def quotient_sum(x: Int, y: Int) -> Int:
+    requires x % 2 == 0 and y % 2 == 0
+    ensures result == x / 2 + y / 2
+    return (x + y) / 2
+
+def main():
+    return

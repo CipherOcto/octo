@@ -3429,7 +3429,12 @@ metadata, `interface.rs` (C4), `tests/prove/`, `octo-dev` legality evidence.
    false-proved shortcuts; never expand into an unbounded SMT substitute. Any
    external SMT differential check stays an offline transfer-function oracle
    in scratch, never a CI or compiler dependency; BIR/proof-lite has no
-   `assume`/bypass flag.
+   `assume`/bypass flag. Implemented in D388: constant-divisor `/` and `%`
+   share quotient/remainder pairs and add a bounded carry decomposition for
+   linear combinations of pair terms (divisor magnitude `2..=64`, up to 16
+   terms), proving parity/divisibility/quotient-sum congruence while keeping
+   wrong parity/remainder claims `failed` and leaving larger shapes on the
+   existing model.
 6. **C6.6 proof/optimizer check integration.** Expose proved-check facts to
    C7 transaction passes; stripping still requires explicit D032 mode and must
    remove only `proved` checks; add differential tests that stripped and

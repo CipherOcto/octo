@@ -977,7 +977,9 @@ semantics, tests, and measurements.
      save|compare` host/toolchain baseline and tolerance-ratchet tooling, and
      D387 adds proof-lite prover-idiom hints on unknown verdicts (rendered on
      legality evidence) and repository-only `octo-dev map`/`show`/`deps`
-     single-file inspection queries. The complete
+     single-file inspection queries, and D388 adds proof-lite constant-divisor
+     quotient/remainder sharing and bounded congruence decomposition for
+     parity/divisibility/quotient-sum obligations. The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module
      separate compilation, native tests, language-lowering edges, observability,

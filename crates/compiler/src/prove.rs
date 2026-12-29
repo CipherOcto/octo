@@ -6239,6 +6239,55 @@ fn divisible_multiple(dividend: &Lin, divisor: &Lin) -> Option<i128> {
     Some(factor)
 }
 
+/// Relate a constant-divisor quotient/remainder pair to the shared pairs of
+/// its linear variable terms (D388). When every variable in `dividend` already
+/// has a shared pair for the same constant divisor, `dividend = c * Q + R`
+/// where `Q` and `R` are linear combinations of those pairs' quotient and
+/// remainder symbols. The carry equation `R - r == c * h` and its magnitude
+/// bounds tie the new pair's remainder to the terms so parity/divisibility
+/// obligations resolve without unbounded branch-and-bound search.
+fn add_constant_divisor_decomposition(
+    dividend: &Lin,
+    divisor_const: i128,
+    r: &Lin,
+    bounds: &mut Vec<BF>,
+    fresh: &mut Fresh,
+) -> Option<()> {
+    let magnitude = divisor_const.abs();
+    if magnitude <= 1 || magnitude > 64 || dividend.coeffs.len() > 16 {
+        return None;
+    }
+    if dividend.constant == 0
+        && dividend.coeffs.len() == 1
+        && dividend.coeffs.values().next().copied() == Some(1)
+    {
+        return None;
+    }
+    let max_rem = magnitude - 1;
+    let mut q_expr = Lin::constant(0);
+    let mut r_expr = Lin::constant(dividend.constant);
+    let mut remainder_bound = dividend.constant.abs();
+    for (&var, &coef) in &dividend.coeffs {
+        let key = (Lin::var(var), Lin::constant(divisor_const));
+        let &(q_var, r_var) = fresh.divmod_pairs.get(&key)?;
+        let q_var_lin = Lin::var(q_var);
+        let r_var_lin = Lin::var(r_var);
+        q_expr = q_expr.add(&q_var_lin.scale(coef)?)?;
+        r_expr = r_expr.add(&r_var_lin.scale(coef)?)?;
+        remainder_bound = remainder_bound.checked_add(coef.abs().checked_mul(max_rem)?)?;
+    }
+    let carry_var = fresh.next_id();
+    let carry = Lin::var(carry_var);
+    let right = r.add(&carry.scale(divisor_const)?)?;
+    let equation = lin_equality_bf(&r_expr, &right)?;
+    bounds.push(equation);
+    let total_bound = remainder_bound.checked_add(max_rem)?;
+    let carry_limit = total_bound / magnitude;
+    bounds.push(bf_le(carry.add_const(-carry_limit)?));
+    bounds.push(bf_le(carry.neg()?.add_const(-carry_limit)?));
+    Some(())
+}
+
 fn eval_divmod(
     dividend: Lin,
     divisor: Lin,
@@ -6280,8 +6329,20 @@ fn eval_divmod(
         };
         return Some(Lin::constant(result));
     }
-    let q = Lin::var(fresh.next_id());
-    let r = Lin::var(fresh.next_id());
+    // Share the quotient/remainder pair across occurrences of the same
+    // constant-divisor expression so `x / 2` and `x % 2` constrain one
+    // another, matching the variable-divisor shared-pair rule (D388).
+    let key = (dividend.clone(), Lin::constant(divisor_const));
+    let (q_var, r_var) = if let Some(&(q_var, r_var)) = fresh.divmod_pairs.get(&key) {
+        (q_var, r_var)
+    } else {
+        let q_var = fresh.next_id();
+        let r_var = fresh.next_id();
+        fresh.divmod_pairs.insert(key, (q_var, r_var));
+        (q_var, r_var)
+    };
+    let q = Lin::var(q_var);
+    let r = Lin::var(r_var);
     let scaled = q.scale(divisor_const)?;
     let diff = r.clone().sub(&dividend)?.add(&scaled)?;
     bounds.push(bf_le(diff.clone()));
@@ -6295,6 +6356,7 @@ fn eval_divmod(
     let dividend_positive = bf_not(bf_le(dividend.clone()));
     let remainder_nonpositive = bf_le(r.clone());
     bounds.push(bf_or(vec![dividend_positive, remainder_nonpositive]));
+    let _ = add_constant_divisor_decomposition(&dividend, divisor_const, &r, bounds, fresh);
     Some(if quotient { q } else { r })
 }
 
@@ -14939,5 +15001,34 @@ def main():
         };
         assert_eq!(budget.hints().len(), 1);
         assert!(budget.hints()[0].contains("split the obligation"));
+    }
+
+    #[test]
+    fn models_constant_divisor_congruence_and_rejects_false_claims() {
+        let report = report_for(
+            "def even_identity(x: Int) -> Bool:\n    requires x % 2 == 0\n    ensures result == True\n    return (x / 2) * 2 == x\n\ndef even_sum(x: Int, y: Int) -> Int:\n    requires x % 2 == 0 and y % 2 == 0\n    ensures result % 2 == 0\n    return x + y\n\ndef odd_sum_pos(x: Int, y: Int) -> Int:\n    requires x >= 0 and y >= 0 and x % 2 == 0 and y % 2 == 1\n    ensures result % 2 == 1\n    return x + y\n\ndef mod_four_sum(x: Int, y: Int) -> Int:\n    requires x % 4 == 0 and y % 4 == 0\n    ensures result % 4 == 0\n    return x + y\n\ndef scaled_even(x: Int) -> Int:\n    requires x % 2 == 0\n    ensures result % 2 == 0\n    return 3 * x\n\ndef offset_odd(x: Int) -> Int:\n    requires x % 2 == 0\n    ensures (x + 1) % 2 != 0\n    return x + 1\n\ndef sum_mod3(x: Int, y: Int) -> Int:\n    requires x >= 0 and y >= 0 and x % 3 == 2 and y % 3 == 2\n    ensures result % 3 == 1\n    return x + y\n\ndef sum_negative_mod3(x: Int, y: Int) -> Int:\n    requires x <= 0 and y <= 0 and x % 3 == -2 and y % 3 == -2\n    ensures result % 3 == -1\n    return x + y\n\ndef quotient_sum(x: Int, y: Int) -> Int:\n    requires x % 2 == 0 and y % 2 == 0\n    ensures result == x / 2 + y / 2\n    return (x + y) / 2\n\ndef wrong_even_sum(x: Int, y: Int) -> Int:\n    requires x % 2 == 0 and y % 2 == 0\n    ensures result % 2 == 1\n    return x + y\n\ndef wrong_offset_odd(x: Int) -> Bool:\n    requires x % 2 == 0\n    ensures (x + 1) % 2 == 1\n    return (x + 1) % 2 == 1\n\ndef odd_sum_unsigned_wrong(x: Int, y: Int) -> Int:\n    requires x % 2 == 0 and y % 2 == 1\n    ensures result % 2 == 1\n    return x + y\n\ndef main():\n    return\n",
+        );
+        for name in [
+            "even_identity",
+            "even_sum",
+            "odd_sum_pos",
+            "mod_four_sum",
+            "scaled_even",
+            "offset_odd",
+            "sum_mod3",
+            "sum_negative_mod3",
+            "quotient_sum",
+        ] {
+            let got = clause(&report, name);
+            assert_eq!(got.verdict, Verdict::Proved, "{name}: {}", got.text);
+        }
+        for name in [
+            "wrong_even_sum",
+            "wrong_offset_odd",
+            "odd_sum_unsigned_wrong",
+        ] {
+            let got = clause(&report, name);
+            assert_eq!(got.verdict, Verdict::Failed, "{name}: {}", got.text);
+        }
     }
 }

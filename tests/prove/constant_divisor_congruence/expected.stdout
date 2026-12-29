@@ -1,0 +1,10 @@
+even_identity: ensures `result == true`: proved
+even_sum: ensures `result % 2 == 0`: proved
+odd_sum_pos: ensures `result % 2 == 1`: proved
+mod_four_sum: ensures `result % 4 == 0`: proved
+scaled_even: ensures `result % 2 == 0`: proved
+offset_odd: ensures `(x + 1) % 2 != 0`: proved
+sum_mod3: ensures `result % 3 == 1`: proved
+sum_negative_mod3: ensures `result % 3 == -1`: proved
+quotient_sum: ensures `result == x / 2 + y / 2`: proved
+summary: 9 proved, 0 failed, 0 unknown

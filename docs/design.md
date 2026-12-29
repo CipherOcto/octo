@@ -716,7 +716,12 @@ def main():
   locals and parameters, literals, unary `-`/`not`, linear `+`/`-`,
   multiplication by a constant, division/modulo by constant `±1` (D066) or
   other non-zero constant divisors via linear quotient/remainder constraints
-  with truncation-toward-zero sign rules (D077),
+  with truncation-toward-zero sign rules (D077); constant-divisor `/` and `%`
+  share quotient/remainder symbols per dividend and divisor, and when every
+  dividend variable already has a shared pair for the same divisor (integer
+  divisors with `2 <= |c| <= 64`, up to 16 terms) a bounded carry relation
+  links the result remainder to the pair remainders so parity, divisibility,
+  and quotient-sum obligations prove without unbounded search (D388),
   comparisons (including `Bool ==`/`!=`), `and`/`or`, and path conditions
   from `if`/`return`. `while`,
   range-`for`, and `for ... in list` loops are analyzed only with explicit

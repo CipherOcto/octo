@@ -20454,3 +20454,51 @@ Solution implemented in the driver/compiler:
   pitfalls, and immediate next slice, `docs/plan.md` milestone history,
   `docs/ci-matrix.md` workspace marker, `AGENTS.md` proof/tooling summaries,
   and `README.md` decision range and layout.
+
+## D388 — Proof-lite constant-divisor congruence and quotient/remainder sharing — 2026-12-29 — accepted
+
+- **Context:** C6.5 asks for bounded interval/divisibility facts before any
+  unbounded solver expansion. Constant-divisor `/` and `%` allocated fresh
+  quotient/remainder symbols per occurrence, so parity and quotient/remainder
+  consequences such as `requires x % 2 == 0` proving `(x / 2) * 2 == x`,
+  `(x + y) % 2 == 0` from even operands, or `(x + y) / 2 == x / 2 + y / 2`
+  stayed `unknown` or hit the integer solver limit.
+- **Decision:**
+  - Constant-divisor quotient/remainder symbols are shared per
+    `(dividend, constant divisor)` key, matching the variable-divisor shared
+    pair rule (D223), so repeated `/` and `%` on the same expression constrain
+    one another.
+  - When every variable in a constant-divisor dividend already has a shared
+    pair for the same divisor, add the sound carry relation
+    `R_expr - r == c * h` between the new remainder and the linear combination
+    `R_expr` of those pair remainders, with deterministic carry bounds derived
+    from the term remainder magnitudes. The rule applies only for
+    `2 <= |c| <= 64`, at most 16 variable terms, and checked arithmetic;
+    larger shapes keep the prior model. Truncation-toward-zero sign and
+    magnitude bounds remain unchanged, so negative-dividend remainder claims
+    still fail when a negative counterexample exists.
+  - The extension proves modular parity/divisibility sums, scaled even values,
+    non-zero residue sums under sign bounds, constant-offset parity, and
+    quotient-sum identities, while wrong parity/remainder claims remain
+    `failed` and no overflow or unbounded SMT behavior is added.
+- **Implementation:** `crates/compiler/src/prove.rs` stores constant-divisor
+  pairs in `Fresh::divmod_pairs` and adds
+  `add_constant_divisor_decomposition` for the carry relation and bounds; a
+  new unit test `models_constant_divisor_congruence_and_rejects_false_claims`
+  checks nine proved and three failed clauses. New prove fixture
+  `tests/prove/constant_divisor_congruence` records nine proved idiomatic
+  parity/divisibility/quotient cases.
+- **Tests and measured evidence (2026-12-29):**
+  - `cargo test -q -p octo-compiler --lib` (481/481).
+  - `cargo test -q -p octo-cli --test prove` (233 prove cases).
+  - Full workspace counts and the Clang 19/20/23 matrix are recorded in
+    `docs/ci-matrix.md` after this chunk's gate run.
+- **Non-goals kept:** no general SMT arithmetic, no unbounded branch-and-bound
+  search, no decomposition for divisors above 64 or more than 16 terms, no
+  change to truncation sign semantics or existing fixture verdicts, and no
+  optimizer/stripping change.
+- **Canonical docs:** `docs/design.md` constant-divisor proof semantics,
+  `docs/forward-design.md` §14 C6.5, `docs/handover.md` current state,
+  pitfalls, and immediate next slice, `docs/plan.md` milestone history,
+  `docs/ci-matrix.md` workspace marker, `AGENTS.md` proof summary, and
+  `README.md` decision range.

@@ -150,9 +150,10 @@ refinement slice (D271), and the V2 richer cost-input/measurement baseline
 slice (D272), the transactional apply/revert design decision (D273), and the S2
 prototype scope closure/S3-S4 gating decision (D274), D386 adds proof-lite
 enum equality/discriminant refinement and compiler self-profile/benchmark
-tooling, and D387 adds proof-lite prover-idiom hints on unknown verdicts and
-repository-only `octo-dev map`/`show`/`deps` inspection queries (see the
-latest decision entries).
+tooling, D387 adds proof-lite prover-idiom hints on unknown verdicts and
+repository-only `octo-dev map`/`show`/`deps` inspection queries, and D388 adds
+constant-divisor quotient/remainder pair sharing and bounded congruence
+decomposition in proof-lite (see the latest decision entries).
 
 The canonical pipeline is:
 
@@ -166,7 +167,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-29, current D387 suite):
+Measured on the current host (2026-12-29, current D388 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -186,12 +187,12 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 480 |
+| compiler unit tests | 481 |
 | UI cases | 186 |
 | run cases | 77 |
 | oracle cases | 77 |
 | trace cases | 45 |
-| prove cases | 232 |
+| prove cases | 233 |
 | wasm C exports | 192 |
 <!-- octo-dev counts end -->
 
@@ -2249,6 +2250,15 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   unknown declaration name, and `deps` prints repository-relative paths in
   post-order (dependencies before importers) and fails on import cycles.
   Keep hint text and query output formatting deterministic and test-pinned.
+- **Constant-divisor congruence pitfalls (D388):** proof-lite shares `/` and
+  `%` quotient/remainder symbols per `(dividend, constant divisor)` and adds a
+  bounded carry relation linking a constant-divisor remainder to linear
+  combinations of already-modeled pair remainders only when `2 <= |c| <= 64`
+  and at most 16 variable terms; larger divisors or expressions keep the
+  prior model. Remainders stay truncation-toward-zero signed, so unsigned odd
+  sums or negative-dividend remainder claims must stay failed/unknown when a
+  counterexample exists. Do not widen these bounds or add general modular
+  arithmetic without a new decision and soundness tests.
 - **Measured vs target:** counts above are measured; timing results are
   measured in `docs/benchmarks.md` (no timing budgets are asserted), and
   matrix results are measured in `docs/ci-matrix.md`. Do not state unmeasured
@@ -2256,8 +2266,11 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D387 is the latest recorded slice (proof-lite prover-idiom hints mapped from
-unknown causes and rendered on unknown legality evidence, plus repository-only
+D388 is the latest recorded slice (proof-lite constant-divisor
+quotient/remainder pair sharing and a bounded sound carry decomposition for
+parity/divisibility/quotient-sum congruence, with negative claims kept
+failed), following D387 (proof-lite prover-idiom hints mapped from unknown
+causes and rendered on unknown legality evidence, plus repository-only
 `octo-dev map`/`show`/`deps` single-file inspection queries), following D386
 (proof-lite enum equality/discriminant refinement with `requires`-seeded
 branch paths, unique feasible variant-arm selection under the current path,

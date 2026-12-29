@@ -903,7 +903,14 @@ def main():
   discriminant) reuse deterministic payload symbols keyed by discriminant,
   variant, and field index, so repeated bindings alias while unsupported
   payload types remain unmodeled (D145); out-of-fragment scrutinees yield
-  `unknown`. Struct
+  `unknown`. Branch paths start from the function's `requires` assumptions,
+  and an unknown-variant match runs only the arm of the unique variant that is
+  positively feasible under the current path (otherwise it keeps the per-arm
+  split), so contradictory or `requires`-disjoint branches refine correctly
+  (D386). Concrete enum equality/inequality refines payload facts only for
+  same-variant payload-exact comparisons; tag-only equality does not imply
+  payload equality, arbitrary equality does not imply a variant tag, and
+  opaque payload equality stays `unknown` (D386). Struct
   literals, field reads, and field-chain place
   assignment/compound/swap/parallel targets on modeled fields are modeled
   with field-symbol structs (D055/D056); out-of-fragment fields and places

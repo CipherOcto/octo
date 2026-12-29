@@ -969,7 +969,12 @@ semantics, tests, and measurements.
      regular-function tuple parameter patterns via hidden parameters plus
      body-prologue `Destructure`, and D385 adds enum/Option/Result or-patterns
      with per-variant expansion and records the C5.4 policy keeping
-     custom-index projections/compound/swap/parallel targets rejected. The complete
+     custom-index projections/compound/swap/parallel targets rejected, and
+     D386 extends proof-lite enum equality/discriminant refinement with
+     `requires`-seeded branch paths, unique feasible variant-arm selection,
+     and no-injectivity-preserving negatives, plus compiler self-profile
+     phase timings (`octo check`/`emit --self-profile`) and `octo-dev bench
+     save|compare` host/toolchain baseline and tolerance-ratchet tooling. The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module
      separate compilation, native tests, language-lowering edges, observability,

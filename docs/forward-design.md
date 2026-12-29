@@ -3410,6 +3410,11 @@ metadata, `interface.rs` (C4), `tests/prove/`, `octo-dev` legality evidence.
    discriminant/tag reasoning and equality implications beyond current
    payload-cache cases, preserving no-injectivity assumptions beyond runtime
    representation; add negative tests that must stay `unknown`/`failed`.
+   Implemented in D386: branch paths seed the function's `requires`
+   assumptions, unknown-variant matches execute the unique feasible variant
+   arm under the current path (falling back to per-arm splits otherwise), and
+   payload-exact same-variant equality refines payloads while tag-only,
+   arbitrary, and opaque comparisons keep no-injectivity.
 4. **C6.4 cross-module summaries.** Consume C4 interface contract/summary
    entries with provenance and cycle detection; only proved or recorded
    interface summaries become assumptions; add cross-module fixtures for
@@ -3641,6 +3646,10 @@ stabilizes.
    timings alongside program timings and support baseline save/compare (Blood
    `--self-profile`/`bench --compare` shape) with host/toolchain context on
    every number; keep a lint/audit ratchet style check for new regressions.
+   Implemented in D386: `octo check`/`octo emit --self-profile` reports
+   in-process compiler phase timings to stderr, and `octo-dev bench
+   save|compare` stores host/toolchain/fixture/sample context with median
+   timings and exits 1 on tolerance-ratchet regressions.
 5. **C10.5 S6/S7 rollout.** After C8/C9 parity and C7 measurements record an
    S6 default-backend decision (LLVM remains maintained optional/comparison
    path; CI differential both ways) and S7 self-hosting plan (runtime first,

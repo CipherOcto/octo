@@ -7759,12 +7759,34 @@ impl<'a> ExecCtx<'a> {
                         normal.push(state.unknown());
                         continue;
                     };
+                    // D386: refine concrete discriminant/tag reasoning from
+                    // the current path and requires assumptions. When the
+                    // constraints leave exactly one feasible variant, execute
+                    // that arm directly instead of splitting impossible arms.
+                    let context =
+                        bf_and(vec![self.requires_assumptions.clone(), state.path.clone()]);
+                    let mut feasible = Vec::new();
+                    let mut concrete_failed = false;
                     for arm in arms {
                         let Some(eq) = disc_eq(&disc, arm.variant) else {
-                            normal.push(state.clone().unknown());
+                            concrete_failed = true;
+                            break;
+                        };
+                        let possible = !matches!(
+                            sat_bf(&bf_and(vec![context.clone(), eq.clone()])),
+                            SatResult::Unsat
+                        );
+                        if possible {
+                            feasible.push(arm);
+                        }
+                    }
+                    if !concrete_failed && feasible.len() == 1 {
+                        let arm = feasible[0];
+                        let Some(eq) = disc_eq(&disc, arm.variant) else {
+                            normal.push(state.unknown());
                             continue;
                         };
-                        let mut arm_state = state.clone();
+                        let mut arm_state = state;
                         arm_state.path = bf_and(vec![arm_state.path, eq.clone()]);
                         arm_state.summary_path = bf_and(vec![arm_state.summary_path, eq]);
                         self.bind_match_arm(&mut arm_state, arm, None, Some(&disc));
@@ -7772,6 +7794,21 @@ impl<'a> ExecCtx<'a> {
                         normal.extend(flow.normal);
                         breaks.extend(flow.breaks);
                         continues.extend(flow.continues);
+                    } else {
+                        for arm in arms {
+                            let Some(eq) = disc_eq(&disc, arm.variant) else {
+                                normal.push(state.clone().unknown());
+                                continue;
+                            };
+                            let mut arm_state = state.clone();
+                            arm_state.path = bf_and(vec![arm_state.path, eq.clone()]);
+                            arm_state.summary_path = bf_and(vec![arm_state.summary_path, eq]);
+                            self.bind_match_arm(&mut arm_state, arm, None, Some(&disc));
+                            let flow = self.exec_stmts(&arm.body, vec![arm_state]);
+                            normal.extend(flow.normal);
+                            breaks.extend(flow.breaks);
+                            continues.extend(flow.continues);
+                        }
                     }
                 }
             }
@@ -9828,9 +9865,11 @@ fn analyze_function<'a>(
     let mut initial_states = Vec::new();
     // Initialize any directly declared root locals? They are unset until
     // assigned; symbolic reads of unset locals are out of fragment.
+    // D386: seed the branch path with requires assumptions so equality
+    // refinements stay consistent with the assumptions passed to the solver.
     let mut initial_state = State {
         env: initial_env,
-        path: BF::Const(true),
+        path: assumptions,
         summary_path: BF::Const(true),
         ok: true,
         unknown_causes: Vec::new(),
@@ -12353,7 +12392,8 @@ def main():
         }
         assert_eq!(
             clause(&report, "direct_known_alias_branch").verdict,
-            Verdict::Failed
+            Verdict::Proved,
+            "requires i < j makes the i == j alias branch unreachable (D386)"
         );
         let unknown = clause(&report, "direct_maybe_alias_conflict");
         assert_eq!(unknown.verdict, Verdict::Unknown);
@@ -13012,6 +13052,35 @@ def main():
         assert_eq!(
             branch.provenance.rules,
             vec![ProofRule::LinearIntBoolSolver]
+        );
+    }
+
+    #[test]
+    fn models_enum_equality_and_concrete_discriminant_refinement() {
+        let report = report_for(
+            "import prelude\n\nenum Mode:\n    A(Int)\n    B\n\ndef Mode.op_eq(self: ref Mode, other: ref Mode) -> Bool:\n    match self:\n        case Mode.A(x):\n            match other:\n                case Mode.A(y):\n                    return x == y\n                case Mode.B:\n                    return False\n        case Mode.B:\n            match other:\n                case Mode.A(y):\n                    return False\n                case Mode.B:\n                    return True\n\ndef eq_payload_exact(a: Mode, b: Mode) -> Int:\n    requires a == b\n    ensures result == 0\n    match a:\n        case Mode.A(x):\n            match b:\n                case Mode.A(y):\n                    if x != y:\n                        return 1\n                    return 0\n                case Mode.B:\n                    return 1\n        case Mode.B:\n            return 0\n\ndef neq_tag_branch(a: Mode, b: Mode) -> Int:\n    requires not (a == b)\n    ensures result == 0\n    match a:\n        case Mode.A(x):\n            return 0\n        case Mode.B:\n            match b:\n                case Mode.A(y):\n                    return 0\n                case Mode.B:\n                    return 1\n\ndef concrete_tag_after_match(m: Mode) -> Int:\n    ensures result == 0\n    match m:\n        case Mode.A(x):\n            match m:\n                case Mode.B:\n                    return 1\n                case Mode.A(y):\n                    return 0\n        case Mode.B:\n            return 0\n\nenum TagMode:\n    A(Int)\n    B\n\ndef TagMode.op_eq(self: ref TagMode, other: ref TagMode) -> Bool:\n    match self:\n        case TagMode.A(x):\n            match other:\n                case TagMode.A(y):\n                    return True\n                case TagMode.B:\n                    return False\n        case TagMode.B:\n            match other:\n                case TagMode.A(y):\n                    return False\n                case TagMode.B:\n                    return True\n\ndef tag_only_payload_unknown(a: TagMode, b: TagMode) -> Int:\n    requires a == b\n    ensures result == 0\n    match a:\n        case TagMode.A(x):\n            match b:\n                case TagMode.A(y):\n                    return x - y\n                case TagMode.B:\n                    return 0\n        case TagMode.B:\n            return 0\n\nenum Holder:\n    Has(Vector[Int, 4])\n    Empty\n\ndef Holder.op_eq(self: ref Holder, other: ref Holder) -> Bool:\n    match self:\n        case Holder.Has(v):\n            match other:\n                case Holder.Has(w):\n                    return (v == w).all()\n                case Holder.Empty:\n                    return False\n        case Holder.Empty:\n            match other:\n                case Holder.Has(w):\n                    return False\n                case Holder.Empty:\n                    return True\n\ndef opaque_payload_unknown(a: Holder, b: Holder) -> Bool:\n    requires a == b\n    ensures result == True\n    return a == b\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "eq_payload_exact",
+            "neq_tag_branch",
+            "concrete_tag_after_match",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(
+            clause(&report, "tag_only_payload_unknown").verdict,
+            Verdict::Failed,
+            "tag-only equality must not inject payload equality"
+        );
+        let opaque = clause(&report, "opaque_payload_unknown");
+        assert_eq!(opaque.verdict, Verdict::Unknown);
+        assert_eq!(
+            opaque.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
         );
     }
 

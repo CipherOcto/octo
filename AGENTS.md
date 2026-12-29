@@ -810,7 +810,13 @@ the handover counts block.
   methods with contracts or `mut ref` parameters stay out of fragment (D171);
   loop-invariant analysis havocs every local mutated by direct statements or
   by calls/operators with `mut ref` arguments in loop conditions, invariants,
-  and bodies (D172).
+  and bodies (D172). Branch paths seed the function's `requires` assumptions;
+  an unknown-variant enum match executes only the arm of the unique variant
+  positively feasible under the current path (otherwise it keeps per-variant
+  splits), and concrete enum equality/inequality refines payloads only for
+  same-variant payload-exact comparisons while tag-only, arbitrary, and opaque
+  comparisons preserve no-injectivity and stay `unknown`/`failed` as
+  appropriate (D386).
 - **No exceptions or unwinding.** Bugs, bounds failures, and failed contracts
   abort with a source-located message. No proof assistant, no dependent types,
   no verified backend, no self-hosting in the prototype.
@@ -1016,7 +1022,11 @@ the handover counts block.
   `docs/handover.md` fresh; `audit` checks decision headings/unique contiguous
   ids/references, `D001–DNNN` and `current DNNN suite` markers, diagnostic
   codes, fixture layout, snapshot presence, counts freshness, and the
-  canonical document roles/duplication guard (D124/D125). Regenerate snapshots
+  canonical document roles/duplication guard (D124/D125). `bench save
+  <baseline> [fixture] [samples]` and `bench compare <baseline> [fixture]
+  [samples] [tolerance-pct]` measure compiler self-profile medians through the
+  library, record host/Rust/Clang/fixture/sample context, and exit 1 when a
+  saved-baseline tolerance ratchet regresses (D386). Regenerate snapshots
   with `octo-dev refresh` and the counts block with `octo-dev counts
   --write`; `octo-dev audit` must pass. Decision file order is not enforced
   because backfilled decisions (D051/D052 after D053) may be out of order.
@@ -1072,7 +1082,10 @@ the handover counts block.
 - Record development-loop timings with
   `cargo test -p octo-cli --test baseline -- --ignored --nocapture` and
   append dated results to `docs/benchmarks.md`; the harness makes no timing
-  assertions and no performance budgets are enforced.
+  assertions and no performance budgets are enforced. Compiler phase timings
+  are printed to stderr by `octo check|emit --self-profile` and can be saved
+  and compared with `octo-dev bench save|compare` (host/toolchain context is
+  always recorded; no test asserts timings) (D386).
 - `octo test <file> [-k <text>] [--list]` (D031): `-k` is a case-sensitive
   substring filter on test names applied to both running and listing;
   `--list` prints matching names one per line in declaration order with no

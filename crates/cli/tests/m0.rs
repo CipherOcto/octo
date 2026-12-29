@@ -283,6 +283,7 @@ fn help_lists_only_implemented_options() {
         "fmt [--check] [<file>]",
         "--emit=ll",
         "--strip-checks <mode>",
+        "--self-profile",
         "-o",
         "--link <library>",
         "--library",
@@ -307,6 +308,64 @@ fn help_lists_only_implemented_options() {
             "help advertises unimplemented `{unimplemented}`:\n{help}"
         );
     }
+}
+
+#[test]
+fn self_profile_reports_compiler_phases_for_check_and_emit() {
+    let check = octo()
+        .args(["check", "examples/fib.octo", "--self-profile"])
+        .output()
+        .expect("octo check starts");
+    assert!(
+        check.status.success(),
+        "check failed: {}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&check.stderr);
+    assert!(
+        stderr.contains("self-profile: front_resolve="),
+        "stderr: {stderr}"
+    );
+    for field in ["borrow=", "lower=", "strip=", "emit_ll=", "total="] {
+        assert!(stderr.contains(field), "missing `{field}` in: {stderr}");
+    }
+
+    let emit = octo()
+        .args([
+            "emit",
+            "examples/fib.octo",
+            "--emit=ll",
+            "--strip-checks",
+            "proved",
+            "--self-profile",
+        ])
+        .output()
+        .expect("octo emit starts");
+    assert!(
+        emit.status.success(),
+        "emit failed: {}",
+        String::from_utf8_lossy(&emit.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&emit.stdout);
+    assert!(stdout.contains("ModuleID"), "stdout: {stdout}");
+    let stderr = String::from_utf8_lossy(&emit.stderr);
+    assert!(
+        stderr.contains("self-profile: front_resolve="),
+        "stderr: {stderr}"
+    );
+    assert!(stderr.contains("emit_ll="), "stderr: {stderr}");
+
+    let duplicate = octo()
+        .args([
+            "check",
+            "examples/fib.octo",
+            "--self-profile",
+            "--self-profile",
+        ])
+        .output()
+        .expect("octo check starts");
+    assert_eq!(duplicate.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&duplicate.stderr).contains("more than once"));
 }
 
 #[test]

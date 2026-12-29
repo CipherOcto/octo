@@ -47,6 +47,7 @@ pub mod x86_64;
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use diag::{Code, Diagnostic, Span};
 
@@ -86,16 +87,64 @@ pub fn compile_to_hir(source: &str, source_name: &str) -> Result<hir::Program, C
     })
 }
 
+/// Wall-clock phase timings for one compiler invocation (D386).
+///
+/// Phases mirror the canonical pipeline and are always measured on the local
+/// process; no global state or profiling dependency is involved.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CompileProfile {
+    /// Lex/parse/import loading plus resolve/type checking to typed HIR.
+    pub front_resolve: Duration,
+    /// Borrow checking over typed HIR.
+    pub borrow: Duration,
+    /// Owner lowering into structured MIR.
+    pub lower: Duration,
+    /// Explicit proof-lite check stripping (`--strip-checks`).
+    pub strip: Duration,
+    /// MIR to textual LLVM IR emission.
+    pub emit_ll: Duration,
+}
+
+impl CompileProfile {
+    pub fn total(&self) -> Duration {
+        self.front_resolve + self.borrow + self.lower + self.strip + self.emit_ll
+    }
+}
+
 /// Run type checking, borrow checking, and ownership lowering, producing MIR.
 pub fn compile_to_mir(source: &str, source_name: &str) -> Result<mir::Program, CompileError> {
+    compile_to_mir_profiled(source, source_name).map(|(program, _)| program)
+}
+
+/// Profiled variant of [`compile_to_mir`] (D386): returns the MIR and the
+/// measured front-end/borrow/lowering phases.
+pub fn compile_to_mir_profiled(
+    source: &str,
+    source_name: &str,
+) -> Result<(mir::Program, CompileProfile), CompileError> {
+    let started = Instant::now();
     let hir = compile_to_hir(source, source_name)?;
+    let front_resolve = started.elapsed();
+    let started = Instant::now();
     if let Err(diagnostics) = borrow::check(&hir) {
         return Err(CompileError {
             sources: hir.sources.clone(),
             diagnostics,
         });
     }
-    Ok(lower::lower(&hir))
+    let borrow = started.elapsed();
+    let started = Instant::now();
+    let program = lower::lower(&hir);
+    let lower = started.elapsed();
+    Ok((
+        program,
+        CompileProfile {
+            front_resolve,
+            borrow,
+            lower,
+            ..CompileProfile::default()
+        },
+    ))
 }
 
 /// How `--strip-checks` removes lowered runtime checks (D032).
@@ -126,19 +175,47 @@ pub fn compile_to_mir_stripping(
     source_name: &str,
     mode: StripChecksMode,
 ) -> Result<(mir::Program, usize), CompileError> {
+    compile_to_mir_stripping_profiled(source, source_name, mode)
+        .map(|(program, removed, _)| (program, removed))
+}
+
+/// Profiled variant of [`compile_to_mir_stripping`] (D386).
+pub fn compile_to_mir_stripping_profiled(
+    source: &str,
+    source_name: &str,
+    mode: StripChecksMode,
+) -> Result<(mir::Program, usize, CompileProfile), CompileError> {
+    let started = Instant::now();
     let hir = compile_to_hir(source, source_name)?;
+    let front_resolve = started.elapsed();
+    let started = Instant::now();
     if let Err(diagnostics) = borrow::check(&hir) {
         return Err(CompileError {
             sources: hir.sources.clone(),
             diagnostics,
         });
     }
+    let borrow = started.elapsed();
+    let started = Instant::now();
     let mut program = lower::lower(&hir);
+    let lower = started.elapsed();
+    let started = Instant::now();
     let removed = match mode {
         StripChecksMode::Proved => prove::strip_proved_checks(&hir, &mut program),
         StripChecksMode::All => strip_all_checks(&mut program),
     };
-    Ok((program, removed))
+    let strip = started.elapsed();
+    Ok((
+        program,
+        removed,
+        CompileProfile {
+            front_resolve,
+            borrow,
+            lower,
+            strip,
+            emit_ll: Duration::ZERO,
+        },
+    ))
 }
 
 /// Remove every lowered `Stmt::Check` (contracts, invariants, asserts).
@@ -261,7 +338,20 @@ pub fn generate_rust_crate(
 
 /// Convenience: source text straight to LLVM IR text.
 pub fn compile_source_to_ll(source: &str, source_name: &str) -> Result<String, CompileError> {
-    compile_to_mir(source, source_name).map(|mir| emit_ll(&mir))
+    compile_source_to_ll_profiled(source, source_name).map(|(ir, _)| ir)
+}
+
+/// Profiled source-to-LLVM-IR compile (D386), including the LLVM IR emission
+/// phase.
+pub fn compile_source_to_ll_profiled(
+    source: &str,
+    source_name: &str,
+) -> Result<(String, CompileProfile), CompileError> {
+    let (mir, mut profile) = compile_to_mir_profiled(source, source_name)?;
+    let started = Instant::now();
+    let ir = emit_ll(&mir);
+    profile.emit_ll = started.elapsed();
+    Ok((ir, profile))
 }
 
 fn lex_parse(source: &str, source_id: u32) -> Result<ast::Program, Diagnostic> {

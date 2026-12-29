@@ -1,5 +1,6 @@
 //! Integration tests for the `octo-dev` repository tool (D105).
 
+use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
@@ -64,12 +65,12 @@ fn counts_prints_derived_facts() {
     assert!(output.stderr.is_empty());
     let stdout = String::from_utf8_lossy(&output.stdout);
     for line in [
-        "compiler unit tests: 478",
+        "compiler unit tests: 479",
         "UI cases: 186",
         "run cases: 77",
         "oracle cases: 77",
         "trace cases: 45",
-        "prove cases: 229",
+        "prove cases: 231",
         "wasm C exports: 192",
     ] {
         assert!(
@@ -223,6 +224,83 @@ fn usage_errors_exit_two() {
     assert!(stdout.contains("octo-dev audit"));
     assert!(stdout.contains("octo-dev outline"));
     assert!(stdout.contains("octo-dev differential-fuzz"));
+    assert!(stdout.contains("octo-dev bench save"));
+    assert!(stdout.contains("octo-dev bench compare"));
+}
+
+#[test]
+fn bench_save_compare_roundtrip_and_ratchet() {
+    let root = repo_root();
+    let scratch = root.join("scratch");
+    fs::create_dir_all(&scratch).expect("scratch dir");
+    let baseline = format!("scratch/devtool-bench-{}.txt", std::process::id());
+    let baseline_path = root.join(&baseline);
+    let _ = fs::remove_file(&baseline_path);
+
+    let save = dev()
+        .args(["bench", "save", &baseline, "examples/fib.octo", "1"])
+        .output()
+        .expect("bench save starts");
+    assert_success_no_stderr(&save, "bench save");
+    let save_text = String::from_utf8_lossy(&save.stdout);
+    assert!(save_text.contains(&format!("bench save: path={baseline}")));
+    assert!(save_text.contains("fixture=examples/fib.octo samples=1"));
+    let baseline_text = fs::read_to_string(&baseline_path).expect("baseline written");
+    let run = octo_dev::parse_bench_baseline(&baseline_text).expect("baseline parses");
+    assert_eq!(run.context.fixture, "examples/fib.octo");
+    assert_eq!(run.context.samples, 1);
+    assert_eq!(run.metrics.len(), 6);
+    assert!(baseline_text.contains("# octo bench baseline v1"));
+
+    let compare = dev()
+        .args([
+            "bench",
+            "compare",
+            &baseline,
+            "examples/fib.octo",
+            "1",
+            "100000",
+        ])
+        .output()
+        .expect("bench compare starts");
+    assert_success_no_stderr(&compare, "bench compare");
+    let compare_text = String::from_utf8_lossy(&compare.stdout);
+    assert!(compare_text.contains("summary: metrics=6 regressed=0"));
+    assert!(compare_text.contains("front_resolve_ms: baseline="));
+
+    // A zero baseline makes every positive measured median a deterministic
+    // ratchet regression.
+    let metrics = [
+        "front_resolve_ms",
+        "borrow_ms",
+        "lower_ms",
+        "strip_ms",
+        "emit_ll_ms",
+        "total_ms",
+    ];
+    let mut zeroed = baseline_text
+        .lines()
+        .map(|line| {
+            metrics
+                .iter()
+                .find(|name| line.starts_with(&format!("{name}=")))
+                .map(|name| format!("{name}=0.000"))
+                .unwrap_or_else(|| line.to_string())
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    zeroed.push('\n');
+    fs::write(&baseline_path, &zeroed).expect("zeroed baseline written");
+    let regressed = dev()
+        .args(["bench", "compare", &baseline, "examples/fib.octo", "1", "0"])
+        .output()
+        .expect("bench compare starts");
+    assert_eq!(regressed.status.code(), Some(1));
+    let regressed_text = String::from_utf8_lossy(&regressed.stdout);
+    assert!(regressed_text.contains("summary: metrics=6 regressed=6"));
+    assert!(regressed_text.contains("status=regressed"));
+
+    let _ = fs::remove_file(&baseline_path);
 }
 
 #[test]

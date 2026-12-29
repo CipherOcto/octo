@@ -5,14 +5,16 @@
 //! fixture counts, and audits documentation/fixture invariants. All logic is
 //! std + `octo-compiler`; no third-party dependencies are added.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
 
 use octo_compiler::ast::{self, BinOp, Expr, TypeAnn, TypeAnnKind, UnaryOp};
 use octo_compiler::{
-    compile_to_mir, emit_library_ll, emit_ll, emit_wasm_library_ll, lexer, parser,
+    StripChecksMode, compile_to_mir, emit_library_ll, emit_ll, emit_wasm_library_ll, lexer, parser,
 };
 
 /// Marker that opens the generated counts block in `docs/handover.md`.
@@ -306,6 +308,308 @@ fn compile_file_to_mir(root: &Path, target: &str) -> Result<octo_compiler::mir::
     };
     let source = fs::read_to_string(&path).map_err(|e| format!("cannot read `{target}`: {e}"))?;
     compile_to_mir(&source, target).map_err(|error| error.render())
+}
+
+pub const BENCH_HEADER: &str = "# octo bench baseline v1";
+
+/// Host/toolchain context recorded with every compiler benchmark number (D386).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BenchContext {
+    pub host: String,
+    pub rustc: String,
+    pub clang: String,
+    pub fixture: String,
+    pub samples: usize,
+}
+
+/// Median compiler self-profile timings in milliseconds (D386).
+#[derive(Clone, Debug, PartialEq)]
+pub struct BenchRun {
+    pub context: BenchContext,
+    pub metrics: BTreeMap<String, f64>,
+}
+
+const BENCH_METRICS: &[&str] = &[
+    "front_resolve_ms",
+    "borrow_ms",
+    "lower_ms",
+    "strip_ms",
+    "emit_ll_ms",
+    "total_ms",
+];
+
+fn command_version(program: &str) -> String {
+    match Command::new(program).arg("--version").output() {
+        Ok(output) if output.status.success() => String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_string(),
+        _ => "unknown".to_string(),
+    }
+}
+
+fn median_ms(samples: &mut [Duration]) -> f64 {
+    samples.sort();
+    samples[samples.len() / 2].as_secs_f64() * 1000.0
+}
+
+/// Measure compiler phase medians for `fixture` (D386). No timeout or budget
+/// is enforced; these are development-loop observations only.
+pub fn measure_bench(root: &Path, fixture: &str, samples: usize) -> Result<BenchRun, String> {
+    if samples == 0 {
+        return Err("benchmark samples must be at least 1".to_string());
+    }
+    let path = root.join(fixture);
+    let source = fs::read_to_string(&path).map_err(|e| format!("cannot read `{fixture}`: {e}"))?;
+    let mut front = Vec::with_capacity(samples);
+    let mut borrow = Vec::with_capacity(samples);
+    let mut lower = Vec::with_capacity(samples);
+    let mut strip = Vec::with_capacity(samples);
+    let mut emit = Vec::with_capacity(samples);
+    let mut total = Vec::with_capacity(samples);
+    for sample in 0..samples {
+        let (mir, _removed, mut profile) = octo_compiler::compile_to_mir_stripping_profiled(
+            &source,
+            fixture,
+            StripChecksMode::Proved,
+        )
+        .map_err(|error| error.render())?;
+        let started = Instant::now();
+        let _ir = emit_ll(&mir);
+        profile.emit_ll = started.elapsed();
+        let _ = sample;
+        front.push(profile.front_resolve);
+        borrow.push(profile.borrow);
+        lower.push(profile.lower);
+        strip.push(profile.strip);
+        emit.push(profile.emit_ll);
+        total.push(profile.total());
+    }
+    let clang = std::env::var("OCTO_CLANG")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "clang-19".to_string());
+    let context = BenchContext {
+        host: format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
+        rustc: command_version("rustc"),
+        clang: command_version(&clang),
+        fixture: fixture.to_string(),
+        samples,
+    };
+    let mut metrics = BTreeMap::new();
+    metrics.insert("front_resolve_ms".to_string(), median_ms(&mut front));
+    metrics.insert("borrow_ms".to_string(), median_ms(&mut borrow));
+    metrics.insert("lower_ms".to_string(), median_ms(&mut lower));
+    metrics.insert("strip_ms".to_string(), median_ms(&mut strip));
+    metrics.insert("emit_ll_ms".to_string(), median_ms(&mut emit));
+    metrics.insert("total_ms".to_string(), median_ms(&mut total));
+    Ok(BenchRun { context, metrics })
+}
+
+/// Render a saved baseline with host/toolchain context on the numbers (D386).
+pub fn render_bench_baseline(run: &BenchRun) -> String {
+    let mut out = String::new();
+    writeln!(out, "{BENCH_HEADER}").expect("write to string");
+    writeln!(out, "host={}", run.context.host).expect("write to string");
+    writeln!(out, "rustc={}", run.context.rustc).expect("write to string");
+    writeln!(out, "clang={}", run.context.clang).expect("write to string");
+    writeln!(out, "fixture={}", run.context.fixture).expect("write to string");
+    writeln!(out, "samples={}", run.context.samples).expect("write to string");
+    for name in BENCH_METRICS {
+        let value = run.metrics.get(*name).copied().unwrap_or(0.0);
+        writeln!(out, "{name}={value:.3}").expect("write to string");
+    }
+    out
+}
+
+/// Parse a saved benchmark baseline, rejecting malformed headers/metrics.
+pub fn parse_bench_baseline(text: &str) -> Result<BenchRun, String> {
+    let mut lines = text.lines();
+    let header = lines
+        .next()
+        .ok_or_else(|| "benchmark baseline is empty".to_string())?;
+    if header.trim() != BENCH_HEADER {
+        return Err(format!(
+            "unsupported benchmark baseline header `{}` (expected `{BENCH_HEADER}`)",
+            header.trim()
+        ));
+    }
+    let mut host = None;
+    let mut rustc = None;
+    let mut clang = None;
+    let mut fixture = None;
+    let mut samples = None;
+    let mut metrics = BTreeMap::new();
+    for (index, line) in lines.enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (key, value) = line
+            .split_once('=')
+            .ok_or_else(|| format!("malformed baseline line {}: `{line}`", index + 2))?;
+        match key {
+            "host" => host = Some(value.to_string()),
+            "rustc" => rustc = Some(value.to_string()),
+            "clang" => clang = Some(value.to_string()),
+            "fixture" => fixture = Some(value.to_string()),
+            "samples" => {
+                samples = Some(
+                    value
+                        .parse::<usize>()
+                        .map_err(|_| format!("invalid sample count `{value}`"))?,
+                )
+            }
+            name if BENCH_METRICS.contains(&name) => {
+                let parsed = value
+                    .parse::<f64>()
+                    .map_err(|_| format!("invalid metric value `{value}` for `{name}`"))?;
+                if !parsed.is_finite() || parsed < 0.0 {
+                    return Err(format!("metric `{name}` must be finite and non-negative"));
+                }
+                metrics.insert(name.to_string(), parsed);
+            }
+            other => return Err(format!("unknown benchmark baseline key `{other}`")),
+        }
+    }
+    for name in BENCH_METRICS {
+        if !metrics.contains_key(*name) {
+            return Err(format!("benchmark baseline is missing metric `{name}`"));
+        }
+    }
+    Ok(BenchRun {
+        context: BenchContext {
+            host: host.ok_or_else(|| "benchmark baseline is missing `host`".to_string())?,
+            rustc: rustc.ok_or_else(|| "benchmark baseline is missing `rustc`".to_string())?,
+            clang: clang.ok_or_else(|| "benchmark baseline is missing `clang`".to_string())?,
+            fixture: fixture
+                .ok_or_else(|| "benchmark baseline is missing `fixture`".to_string())?,
+            samples: samples
+                .ok_or_else(|| "benchmark baseline is missing `samples`".to_string())?,
+        },
+        metrics,
+    })
+}
+
+/// Compare current self-profile medians against a saved baseline. Returns the
+/// deterministic report and whether any metric exceeded `tolerance_pct`
+/// (D386 ratchet).
+pub fn compare_bench_runs(
+    baseline: &BenchRun,
+    current: &BenchRun,
+    tolerance_pct: f64,
+) -> Result<(String, bool), String> {
+    if !tolerance_pct.is_finite() || tolerance_pct < 0.0 {
+        return Err("tolerance must be a finite non-negative percentage".to_string());
+    }
+    let mut out = String::new();
+    writeln!(out, "tolerance={tolerance_pct:.1}%").expect("write to string");
+    writeln!(
+        out,
+        "baseline_context: host={} rustc=\"{}\" clang=\"{}\" fixture={} samples={}",
+        baseline.context.host,
+        baseline.context.rustc,
+        baseline.context.clang,
+        baseline.context.fixture,
+        baseline.context.samples
+    )
+    .expect("write to string");
+    writeln!(
+        out,
+        "current_context: host={} rustc=\"{}\" clang=\"{}\" fixture={} samples={}",
+        current.context.host,
+        current.context.rustc,
+        current.context.clang,
+        current.context.fixture,
+        current.context.samples
+    )
+    .expect("write to string");
+    let mut regressed = 0usize;
+    for name in BENCH_METRICS {
+        let base = *baseline
+            .metrics
+            .get(*name)
+            .ok_or_else(|| format!("baseline is missing metric `{name}`"))?;
+        let now = *current
+            .metrics
+            .get(*name)
+            .ok_or_else(|| format!("current run is missing metric `{name}`"))?;
+        let delta = if base > 0.0 {
+            (now - base) / base * 100.0
+        } else if now > 0.0 {
+            f64::INFINITY
+        } else {
+            0.0
+        };
+        let is_regressed = if base > 0.0 {
+            delta > tolerance_pct
+        } else {
+            now > 0.0
+        };
+        if is_regressed {
+            regressed += 1;
+        }
+        let delta_text = if delta.is_finite() {
+            format!("{delta:+.1}%")
+        } else {
+            "+inf%".to_string()
+        };
+        writeln!(
+            out,
+            "{name}: baseline={base:.3}ms current={now:.3}ms delta={delta_text} status={}",
+            if is_regressed { "regressed" } else { "ok" }
+        )
+        .expect("write to string");
+    }
+    writeln!(
+        out,
+        "summary: metrics={} regressed={regressed}",
+        BENCH_METRICS.len()
+    )
+    .expect("write to string");
+    Ok((out, regressed > 0))
+}
+
+/// Save a measured compiler self-profile baseline to `path` (D386).
+pub fn bench_save(
+    root: &Path,
+    path: &str,
+    fixture: &str,
+    samples: usize,
+) -> Result<String, String> {
+    let run = measure_bench(root, fixture, samples)?;
+    let text = render_bench_baseline(&run);
+    fs::write(path, text).map_err(|e| format!("cannot write `{path}`: {e}"))?;
+    Ok(format!(
+        "bench save: path={path}\nhost={}\nrustc={}\nclang={}\nfixture={} samples={}\n",
+        run.context.host,
+        run.context.rustc,
+        run.context.clang,
+        run.context.fixture,
+        run.context.samples
+    ))
+}
+
+/// Compare a fresh compiler self-profile run against saved baseline `path`
+/// (D386). Returns the report and whether the ratchet regressed.
+pub fn bench_compare(
+    root: &Path,
+    path: &str,
+    fixture: &str,
+    samples: usize,
+    tolerance_pct: f64,
+) -> Result<(String, bool), String> {
+    let baseline_text =
+        fs::read_to_string(path).map_err(|e| format!("cannot read `{path}`: {e}"))?;
+    let baseline = parse_bench_baseline(&baseline_text)?;
+    let current = measure_bench(root, fixture, samples)?;
+    let (mut report, regressed) = compare_bench_runs(&baseline, &current, tolerance_pct)?;
+    let mut prefixed = format!("bench compare: baseline={path}\n");
+    prefixed.push_str(&report);
+    report = prefixed;
+    Ok((report, regressed))
 }
 
 /// Render deterministic V1 legality findings for `target` (D267). One finding

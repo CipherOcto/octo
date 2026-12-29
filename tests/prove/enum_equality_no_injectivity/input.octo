@@ -1,0 +1,84 @@
+import prelude
+
+enum TagMode:
+    A(Int)
+    B
+
+def TagMode.op_eq(self: ref TagMode, other: ref TagMode) -> Bool:
+    match self:
+        case TagMode.A(x):
+            match other:
+                case TagMode.A(y):
+                    return True
+                case TagMode.B:
+                    return False
+        case TagMode.B:
+            match other:
+                case TagMode.A(y):
+                    return False
+                case TagMode.B:
+                    return True
+
+def tag_only_payload_unknown(a: TagMode, b: TagMode) -> Int:
+    requires a == b
+    ensures result == 0
+    match a:
+        case TagMode.A(x):
+            match b:
+                case TagMode.A(y):
+                    return x - y
+                case TagMode.B:
+                    return 0
+        case TagMode.B:
+            return 0
+
+enum AnyMode:
+    A(Int)
+    B
+
+def AnyMode.op_eq(self: ref AnyMode, other: ref AnyMode) -> Bool:
+    return True
+
+def arbitrary_eq_not_tag(a: AnyMode, b: AnyMode) -> Int:
+    requires a == b
+    ensures result == 1
+    match a:
+        case AnyMode.A(x):
+            match b:
+                case AnyMode.A(y):
+                    return 1
+                case AnyMode.B:
+                    return 0
+        case AnyMode.B:
+            match b:
+                case AnyMode.A(y):
+                    return 0
+                case AnyMode.B:
+                    return 1
+
+enum Holder:
+    Has(Vector[Int, 4])
+    Empty
+
+def Holder.op_eq(self: ref Holder, other: ref Holder) -> Bool:
+    match self:
+        case Holder.Has(v):
+            match other:
+                case Holder.Has(w):
+                    return (v == w).all()
+                case Holder.Empty:
+                    return False
+        case Holder.Empty:
+            match other:
+                case Holder.Has(w):
+                    return False
+                case Holder.Empty:
+                    return True
+
+def opaque_payload_unknown(a: Holder, b: Holder) -> Bool:
+    requires a == b
+    ensures result == True
+    return a == b
+
+def main():
+    return

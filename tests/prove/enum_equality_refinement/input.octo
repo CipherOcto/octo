@@ -1,0 +1,118 @@
+import prelude
+
+enum Mode:
+    A(Int)
+    B
+
+def Mode.op_eq(self: ref Mode, other: ref Mode) -> Bool:
+    match self:
+        case Mode.A(x):
+            match other:
+                case Mode.A(y):
+                    return x == y
+                case Mode.B:
+                    return False
+        case Mode.B:
+            match other:
+                case Mode.A(y):
+                    return False
+                case Mode.B:
+                    return True
+
+def eq_payload_exact(a: Mode, b: Mode) -> Int:
+    requires a == b
+    ensures result == 0
+    match a:
+        case Mode.A(x):
+            match b:
+                case Mode.A(y):
+                    if x != y:
+                        return 1
+                    return 0
+                case Mode.B:
+                    return 1
+        case Mode.B:
+            match b:
+                case Mode.A(y):
+                    return 1
+                case Mode.B:
+                    return 0
+
+def neq_payload_exact(a: Mode, b: Mode) -> Int:
+    requires not (a == b)
+    ensures result == 1
+    match a:
+        case Mode.A(x):
+            match b:
+                case Mode.A(y):
+                    if x == y:
+                        return 0
+                    return 1
+                case Mode.B:
+                    return 1
+        case Mode.B:
+            match b:
+                case Mode.A(y):
+                    return 1
+                case Mode.B:
+                    return 0
+
+def eq_tag_branch(a: Mode, b: Mode) -> Int:
+    requires a == b
+    ensures result == 0
+    match a:
+        case Mode.B:
+            match b:
+                case Mode.A(y):
+                    return 1
+                case Mode.B:
+                    return 0
+        case Mode.A(x):
+            return 0
+
+def neq_tag_branch(a: Mode, b: Mode) -> Int:
+    requires not (a == b)
+    ensures result == 0
+    match a:
+        case Mode.A(x):
+            return 0
+        case Mode.B:
+            match b:
+                case Mode.A(y):
+                    return 0
+                case Mode.B:
+                    return 1
+
+def eq_symmetric(a: Mode, b: Mode) -> Bool:
+    requires a == b
+    ensures result == True
+    return b == a
+
+def neq_symmetric(a: Mode, b: Mode) -> Bool:
+    requires not (a == b)
+    ensures result == False
+    return b == a
+
+def eq_transitive(a: Mode, b: Mode, c: Mode) -> Bool:
+    requires a == b and b == c
+    ensures result == True
+    return a == c
+
+def concrete_tag_after_match(m: Mode) -> Int:
+    ensures result == 0
+    match m:
+        case Mode.A(x):
+            match m:
+                case Mode.B:
+                    return 1
+                case Mode.A(y):
+                    return 0
+        case Mode.B:
+            match m:
+                case Mode.A(y):
+                    return 1
+                case Mode.B:
+                    return 0
+
+def main():
+    return

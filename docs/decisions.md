@@ -20325,3 +20325,69 @@ Solution implemented in the driver/compiler:
   `docs/forward-design.md` §14 C5.3/C5.4, `docs/handover.md` immediate next
   slice and pitfalls, `docs/plan.md` milestone history, `docs/ci-matrix.md`
   workspace marker, `AGENTS.md` tuple summary, and `README.md` decision range.
+
+## D386 — Proof-lite enum discriminant refinement and benchmark self-profile tooling — 2026-12-29 — accepted
+
+- **Context:** C6.3 required broader concrete discriminant/tag reasoning and
+  equality implications in proof-lite while preserving no-injectivity
+  assumptions beyond runtime representation. C10.4 required recording
+  compiler self-profile timings alongside program timings with baseline
+  save/compare, host/toolchain context on every number, and a regression
+  ratchet.
+- **Decision:**
+  - Proof-lite branch paths seed their initial path condition from the
+    function's `requires` assumptions instead of constant `true`, so path
+    refinements and solver assumptions agree and contradictory branches under
+    `requires a != b` or `requires i < j` are recognized.
+  - When an unknown-variant enum match is analyzed under the current path
+    context (`requires` assumptions plus branch path), each arm's variant
+    equality is tested for positive feasibility; if exactly one variant is
+    feasible, only that arm is executed. Otherwise the existing per-arm split
+    with discriminant equalities is preserved.
+  - Concrete enum equality is injective only where runtime representation
+    guarantees it: payload-exact `Enum.Variant(payload)` equality/inequality
+    and same-variant payload equality refine payload facts, while tag-only
+    equality does not imply payload equality and arbitrary equality does not
+    imply a tag. Opaque payloads such as `Vector` stay `unknown`.
+  - Compiler self-profile reports in-process phase timings
+    (`front_resolve`, `borrow`, `lower`, `strip`, `emit_ll`, `total`) to
+    stderr via `octo check --self-profile` and `octo emit --emit=ll
+    --self-profile`; repeated flags are usage errors (exit 2).
+  - `octo-dev bench save <baseline> [fixture] [samples]` measures median phase
+    timings through the compiler library and writes a versioned baseline that
+    records host, Rust version, Clang version, fixture, and sample count.
+    `octo-dev bench compare <baseline> [fixture] [samples] [tolerance-pct]`
+    re-measures, prints per-metric baseline/current/delta/status and context,
+    and exits 1 when any metric exceeds the percentage tolerance (default
+    10%). These are development-loop observations; no timing budget is
+    enforced by tests.
+- **Implementation:** `crates/compiler/src/prove.rs` seeds the initial
+  function state path from `requires`, and `ExecCtx::exec_match` selects a
+  unique feasible enum variant arm using the current path context.
+  `crates/compiler/src/lib.rs` adds `CompileProfile` and profiled
+  compile/MIR/strip/LLVM entry points; `crates/cli/src/main.rs` wires
+  `--self-profile` for `check` and `emit` and prints a stable single-line
+  report; `crates/devtool/src/lib.rs`/`main.rs` add the `bench` library
+  helpers and CLI subcommands. New prove fixtures:
+  `tests/prove/enum_equality_refinement` (payload-exact equality/inequality,
+  tag branches, symmetry, transitivity, concrete tag after match) and
+  `tests/prove/enum_equality_no_injectivity` (tag-only and arbitrary equality
+  do not imply payloads; opaque `Vector` payload stays `unknown`). The
+  `tests/prove/path_disjoint_list_writes` expectation changes to prove the
+  required-disjoint alias branch.
+- **Tests and measured evidence (2026-12-29):**
+  - `cargo test -q -p octo-compiler --lib` (479/479).
+  - `cargo test -q -p octo-cli --test m0` (new self-profile test and help
+    update).
+  - `cargo test -q -p octo-dev` (new bench roundtrip/ratchet and updated
+    counts).
+  - Full workspace counts and the Clang 19/20/23 matrix are recorded in
+    `docs/ci-matrix.md` after this chunk's gate run.
+- **Non-goals kept:** no new SMT solver or unbounded arithmetic, no
+  injectivity of tag-only or user-defined equality, no optimizer/profile
+  claims, no timing budget enforcement, and no new backend/codegen changes.
+- **Canonical docs:** `docs/design.md` proof-lite enum semantics,
+  `docs/forward-design.md` §14 C6.3/C10.4, `docs/handover.md` current state
+  and pitfalls, `docs/plan.md` milestone history, `docs/ci-matrix.md`
+  workspace marker, `docs/benchmarks.md` self-profile baseline,
+  `AGENTS.md` proof/tooling summaries, and `README.md` decision range.

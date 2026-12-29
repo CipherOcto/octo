@@ -274,3 +274,42 @@ Observations:
   difference is link/ordering variance, not a code-size measurement.
 - Coverage is intentionally narrow (scalar MIR subset only); unsupported
   constructs are rejected with diagnostics and never fall back silently.
+
+## 2026-12-29 — compiler self-profile baseline (D386)
+
+Host: Ubuntu 20.04.6 x86-64 (kernel 5.15.0-139, Intel i9-9900K), Rust 1.96.0
+debug build (`target/debug/octo-dev`), Clang 19.1.7, fixture `examples/fib.octo`,
+9 samples with one warmup process per save. Phase medians are measured
+in-process through the compiler library (front end resolve/type, borrow,
+lowering, `--strip-checks proved`, and LLVM text emission); they exclude CLI
+process startup and `clang-19`. Reproduce:
+
+```sh
+target/debug/octo-dev bench save scratch/bench-baseline.txt examples/fib.octo 9
+target/debug/octo-dev bench compare scratch/bench-baseline.txt examples/fib.octo 9 10
+target/debug/octo check examples/fib.octo --self-profile
+target/debug/octo emit examples/fib.octo --emit=ll --strip-checks proved --self-profile
+```
+
+| phase | median (ms) |
+| --- | ---: |
+| front_resolve | 0.133 |
+| borrow | 0.012 |
+| lower | 0.017 |
+| strip | 0.131 |
+| emit_ll | 0.157 |
+| total | 0.452 |
+
+Observations:
+
+- The saved baseline records `host=linux-x86_64`, `rustc=rustc 1.96.0
+  (ac68faa20 2026-05-25)`, and `clang=Ubuntu clang version 19.1.7` with every
+  number; comparisons print both baseline and current context and per-metric
+  deltas.
+- `octo check --self-profile` reports front/borrow/lower phases (strip and
+  emit are `0.000ms` for `check`); `octo emit --self-profile` adds strip and
+  LLVM text emission. Both write the profile line to stderr so `emit` stdout
+  stays pure IR.
+- `bench compare` exits 1 when any metric exceeds the tolerance percentage
+  (default 10%); no test asserts timings or enforces a performance budget, and
+  these are development-loop observations only.

@@ -5,6 +5,7 @@ mod manifest;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
 use octo_compiler::backend::BackendKind;
 use octo_compiler::borrow;
@@ -16,9 +17,10 @@ use octo_compiler::prove;
 use octo_compiler::target::{CpuProfile, OptLevel, TargetKind, TargetProfile};
 use octo_compiler::x86_64;
 use octo_compiler::{
-    StripChecksMode, code_module_names, compile_to_hir, compile_to_mir, compile_to_mir_stripping,
-    emit_library_ll, emit_library_modules_ll, emit_library_modules_owned, emit_ll, emit_modules_ll,
-    emit_modules_owned, emit_wasm_library_ll, emit_wasm_library_modules_ll, generate_rust_crate,
+    CompileProfile, StripChecksMode, code_module_names, compile_to_hir, compile_to_mir_profiled,
+    compile_to_mir_stripping_profiled, emit_library_ll, emit_library_modules_ll,
+    emit_library_modules_owned, emit_ll, emit_modules_ll, emit_modules_owned, emit_wasm_library_ll,
+    emit_wasm_library_modules_ll, generate_rust_crate,
 };
 
 const HELP: &str = "\
@@ -54,6 +56,7 @@ Options:
                   `native`, `x86-64-v2`, `x86-64-v3`, `x86-64-v4` (native), or
                   `wasm-simd128` (`--target wasm32-unknown-unknown`)
   --emit=ll       Stage to emit for `emit` (only `ll` is supported)
+  --self-profile  With `check`/`emit`: print compiler phase timings to stderr
   --strip-checks <mode>  With `build`/`run`/`emit`: explicitly remove runtime
                   contract/assert checks; `proved` strips only proof-lite-proved
                   `ensures` checks, `all` strips every contract/assert/invariant
@@ -114,17 +117,27 @@ fn main() -> ExitCode {
 }
 
 fn cmd_check(args: &[String]) -> ExitCode {
-    let file = match single_optional_file_arg("check", args) {
-        Ok(file) => file,
+    let (file, self_profile) = match parse_optional_file_with_profile("check", args) {
+        Ok(parsed) => parsed,
         Err(code) => return code,
     };
     let (path, _) = match resolve_source_file("check", file) {
         Ok(resolved) => resolved,
         Err(code) => return code,
     };
-    match load_and_check(&path) {
-        Ok(_) => ExitCode::SUCCESS,
-        Err(code) => code,
+    if self_profile {
+        match load_and_check_profiled(&path) {
+            Ok((_, profile)) => {
+                report_self_profile(&profile);
+                ExitCode::SUCCESS
+            }
+            Err(code) => code,
+        }
+    } else {
+        match load_and_check(&path) {
+            Ok(_) => ExitCode::SUCCESS,
+            Err(code) => code,
+        }
     }
 }
 
@@ -182,11 +195,18 @@ fn cmd_emit(args: &[String]) -> ExitCode {
     let mut library = false;
     let mut target: Option<BuildTarget> = None;
     let mut strip_checks: Option<StripChecksMode> = None;
+    let mut self_profile = false;
     let mut index = 0;
     while index < args.len() {
         let arg = args[index].as_str();
         if arg == "--emit=ll" {
             emit_ll_flag = true;
+        } else if arg == "--self-profile" {
+            if self_profile {
+                eprintln!("error: `--self-profile` specified more than once");
+                return ExitCode::from(2);
+            }
+            self_profile = true;
         } else if arg == "--library" {
             library = true;
         } else if arg == "--strip-checks" {
@@ -253,20 +273,28 @@ fn cmd_emit(args: &[String]) -> ExitCode {
         return ExitCode::from(2);
     }
 
-    match load_and_check_stripping(&path, strip_checks) {
-        Ok((program, removed)) => {
+    match load_and_check_stripping_profiled(&path, strip_checks) {
+        Ok((program, removed, mut profile)) => {
             report_strip(strip_checks, removed);
             if target == Some(BuildTarget::Wasm32) {
                 if let Err(message) = validate_wasm_program(&program) {
                     eprintln!("error: {message}");
                     return ExitCode::from(1);
                 }
-                print!("{}", emit_wasm_library_ll(&program));
-            } else if library {
-                print!("{}", emit_library_ll(&program));
-            } else {
-                print!("{}", emit_ll(&program));
             }
+            let started = Instant::now();
+            let output = if target == Some(BuildTarget::Wasm32) {
+                emit_wasm_library_ll(&program)
+            } else if library {
+                emit_library_ll(&program)
+            } else {
+                emit_ll(&program)
+            };
+            profile.emit_ll = started.elapsed();
+            if self_profile {
+                report_self_profile(&profile);
+            }
+            print!("{output}");
             ExitCode::SUCCESS
         }
         Err(code) => code,
@@ -1236,6 +1264,48 @@ fn report_strip(mode: Option<StripChecksMode>, removed: usize) {
     }
 }
 
+/// Print measured compiler self-profile phase timings in a stable format
+/// (D386). Timings are observations only and are not asserted by tests.
+fn report_self_profile(profile: &CompileProfile) {
+    eprintln!(
+        "self-profile: front_resolve={:.3}ms borrow={:.3}ms lower={:.3}ms strip={:.3}ms emit_ll={:.3}ms total={:.3}ms",
+        profile.front_resolve.as_secs_f64() * 1000.0,
+        profile.borrow.as_secs_f64() * 1000.0,
+        profile.lower.as_secs_f64() * 1000.0,
+        profile.strip.as_secs_f64() * 1000.0,
+        profile.emit_ll.as_secs_f64() * 1000.0,
+        profile.total().as_secs_f64() * 1000.0,
+    );
+}
+
+/// Parse an optional source file plus the implemented `--self-profile` flag.
+fn parse_optional_file_with_profile<'a>(
+    command: &str,
+    args: &'a [String],
+) -> Result<(Option<&'a str>, bool), ExitCode> {
+    let mut file = None;
+    let mut self_profile = false;
+    for arg in args {
+        let arg = arg.as_str();
+        if arg == "--self-profile" {
+            if self_profile {
+                eprintln!("error: `--self-profile` specified more than once");
+                return Err(ExitCode::from(2));
+            }
+            self_profile = true;
+        } else if arg.starts_with('-') {
+            eprintln!("error: unknown option `{arg}` for `{command}`");
+            return Err(ExitCode::from(2));
+        } else if file.is_some() {
+            eprintln!("error: unexpected extra argument `{arg}`");
+            return Err(ExitCode::from(2));
+        } else {
+            file = Some(arg);
+        }
+    }
+    Ok((file, self_profile))
+}
+
 /// Parse a command that takes at most one source file and no other options.
 fn single_optional_file_arg<'a>(
     _command: &str,
@@ -1295,16 +1365,33 @@ fn load_and_check(path: &str) -> Result<Program, ExitCode> {
     load_and_check_stripping(path, None).map(|(program, _)| program)
 }
 
+fn load_and_check_profiled(path: &str) -> Result<(Program, CompileProfile), ExitCode> {
+    let source = read_source(path)?;
+    compile_to_mir_profiled(&source, path).map_err(|error| {
+        eprint!("{}", error.render());
+        ExitCode::from(1)
+    })
+}
+
 fn load_and_check_stripping(
     path: &str,
     strip: Option<StripChecksMode>,
 ) -> Result<(Program, usize), ExitCode> {
+    load_and_check_stripping_profiled(path, strip).map(|(program, removed, _)| (program, removed))
+}
+
+fn load_and_check_stripping_profiled(
+    path: &str,
+    strip: Option<StripChecksMode>,
+) -> Result<(Program, usize, CompileProfile), ExitCode> {
     let source = read_source(path)?;
-    let result = match strip {
-        Some(mode) => compile_to_mir_stripping(&source, path, mode),
-        None => compile_to_mir(&source, path).map(|program| (program, 0)),
-    };
-    result.map_err(|error| {
+    match strip {
+        Some(mode) => compile_to_mir_stripping_profiled(&source, path, mode),
+        None => {
+            compile_to_mir_profiled(&source, path).map(|(program, profile)| (program, 0, profile))
+        }
+    }
+    .map_err(|error| {
         eprint!("{}", error.render());
         ExitCode::from(1)
     })

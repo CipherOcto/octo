@@ -4,9 +4,10 @@
 use std::process::ExitCode;
 
 use octo_dev::{
-    audit, check_counts, derive_facts, differential_file, differential_fuzz,
-    differential_fuzz_range, differential_fuzz_replay, find_root, legality_evidence_file,
-    legality_file, outline_file, plans_file, refresh, write_counts, x86_64_file,
+    audit, bench_compare, bench_save, check_counts, derive_facts, differential_file,
+    differential_fuzz, differential_fuzz_range, differential_fuzz_replay, find_root,
+    legality_evidence_file, legality_file, outline_file, plans_file, refresh, write_counts,
+    x86_64_file,
 };
 
 const HELP: &str = "\
@@ -24,6 +25,8 @@ Usage:
   octo-dev differential <file>   Compare interpreter, LLVM, and owned x86-64 execution
   octo-dev differential-fuzz <seed|first-last> <cases>  Run deterministic seeded three-way differential cases
   octo-dev differential-fuzz --replay <token>  Replay one deterministic fuzz case by token
+  octo-dev bench save <baseline> [fixture] [samples]  Measure and save a compiler self-profile baseline
+  octo-dev bench compare <baseline> [fixture] [samples] [tolerance-pct]  Compare against a saved baseline (ratchet)
   octo-dev -h, --help            Show this help
 
 Commands read the compiler library directly and write only inside this repository.
@@ -49,6 +52,7 @@ fn main() -> ExitCode {
         "x86-64" => cmd_x86_64(&args[1..]),
         "differential" => cmd_differential(&args[1..]),
         "differential-fuzz" => cmd_differential_fuzz(&args[1..]),
+        "bench" => cmd_bench(&args[1..]),
         "audit" => {
             if args.len() > 1 {
                 eprintln!("error: `audit` takes no arguments");
@@ -274,6 +278,111 @@ fn cmd_differential_fuzz(args: &[String]) -> ExitCode {
         Err(error) => {
             eprintln!("error: {error}");
             ExitCode::from(1)
+        }
+    }
+}
+
+fn cmd_bench(args: &[String]) -> ExitCode {
+    const DEFAULT_FIXTURE: &str = "examples/fib.octo";
+    const DEFAULT_SAMPLES: usize = 9;
+    const DEFAULT_TOLERANCE: f64 = 10.0;
+    let Some(sub) = args.first() else {
+        eprintln!(
+            "error: `bench` expects `save <baseline> [fixture] [samples]` or `compare <baseline> [fixture] [samples] [tolerance-pct]`"
+        );
+        return ExitCode::from(2);
+    };
+    let root = match find_root() {
+        Ok(root) => root,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::from(1);
+        }
+    };
+    match sub.as_str() {
+        "save" => {
+            if args.len() < 2 || args.len() > 4 || args[1].starts_with('-') {
+                eprintln!("error: `bench save` expects `<baseline> [fixture] [samples]`");
+                return ExitCode::from(2);
+            }
+            let baseline = &args[1];
+            let fixture = args.get(2).map(String::as_str).unwrap_or(DEFAULT_FIXTURE);
+            if fixture.starts_with('-') {
+                eprintln!("error: invalid fixture `{fixture}`");
+                return ExitCode::from(2);
+            }
+            let samples = match args.get(3) {
+                Some(raw) => match raw.parse::<usize>() {
+                    Ok(value) if value > 0 => value,
+                    _ => {
+                        eprintln!("error: invalid sample count `{raw}`");
+                        return ExitCode::from(2);
+                    }
+                },
+                None => DEFAULT_SAMPLES,
+            };
+            match bench_save(&root, baseline, fixture, samples) {
+                Ok(report) => {
+                    print!("{report}");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    ExitCode::from(1)
+                }
+            }
+        }
+        "compare" => {
+            if args.len() < 2 || args.len() > 5 || args[1].starts_with('-') {
+                eprintln!(
+                    "error: `bench compare` expects `<baseline> [fixture] [samples] [tolerance-pct]`"
+                );
+                return ExitCode::from(2);
+            }
+            let baseline = &args[1];
+            let fixture = args.get(2).map(String::as_str).unwrap_or(DEFAULT_FIXTURE);
+            if fixture.starts_with('-') {
+                eprintln!("error: invalid fixture `{fixture}`");
+                return ExitCode::from(2);
+            }
+            let samples = match args.get(3) {
+                Some(raw) => match raw.parse::<usize>() {
+                    Ok(value) if value > 0 => value,
+                    _ => {
+                        eprintln!("error: invalid sample count `{raw}`");
+                        return ExitCode::from(2);
+                    }
+                },
+                None => DEFAULT_SAMPLES,
+            };
+            let tolerance = match args.get(4) {
+                Some(raw) => match raw.parse::<f64>() {
+                    Ok(value) if value.is_finite() && value >= 0.0 => value,
+                    _ => {
+                        eprintln!("error: invalid tolerance `{raw}`");
+                        return ExitCode::from(2);
+                    }
+                },
+                None => DEFAULT_TOLERANCE,
+            };
+            match bench_compare(&root, baseline, fixture, samples, tolerance) {
+                Ok((report, regressed)) => {
+                    print!("{report}");
+                    if regressed {
+                        ExitCode::from(1)
+                    } else {
+                        ExitCode::SUCCESS
+                    }
+                }
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    ExitCode::from(1)
+                }
+            }
+        }
+        other => {
+            eprintln!("error: unknown bench subcommand `{other}`");
+            ExitCode::from(2)
         }
     }
 }

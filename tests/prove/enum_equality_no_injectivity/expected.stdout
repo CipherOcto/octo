@@ -1,0 +1,4 @@
+tag_only_payload_unknown: ensures `result == 0`: failed
+arbitrary_eq_not_tag: ensures `result == 1`: failed
+opaque_payload_unknown: ensures `result == true`: unknown
+summary: 0 proved, 2 failed, 1 unknown

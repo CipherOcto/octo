@@ -1,0 +1,9 @@
+eq_payload_exact: ensures `result == 0`: proved
+neq_payload_exact: ensures `result == 1`: proved
+eq_tag_branch: ensures `result == 0`: proved
+neq_tag_branch: ensures `result == 0`: proved
+eq_symmetric: ensures `result == true`: proved
+neq_symmetric: ensures `result == false`: proved
+eq_transitive: ensures `result == true`: proved
+concrete_tag_after_match: ensures `result == 0`: proved
+summary: 8 proved, 0 failed, 0 unknown

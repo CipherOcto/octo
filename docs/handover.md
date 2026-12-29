@@ -148,7 +148,9 @@ the CFG-derived natural loop-region slice (D269), the proof-lite
 evidence-with-provenance slice (D270), and the loop-predicate/trip-count
 refinement slice (D271), and the V2 richer cost-input/measurement baseline
 slice (D272), the transactional apply/revert design decision (D273), and the S2
-prototype scope closure/S3-S4 gating decision (D274).
+prototype scope closure/S3-S4 gating decision (D274), and D386 adds proof-lite
+enum equality/discriminant refinement and compiler self-profile/benchmark
+tooling (see the latest decision entries).
 
 The canonical pipeline is:
 
@@ -162,7 +164,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-28, current D314 suite):
+Measured on the current host (2026-12-29, current D386 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -182,12 +184,12 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 478 |
+| compiler unit tests | 479 |
 | UI cases | 186 |
 | run cases | 77 |
 | oracle cases | 77 |
 | trace cases | 45 |
-| prove cases | 229 |
+| prove cases | 231 |
 | wasm C exports | 192 |
 <!-- octo-dev counts end -->
 
@@ -2224,6 +2226,18 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   stay rejected (`E0009` for ABI payloads, existing generic-export
   diagnostics); do not widen the C/native/wasm classifier for concrete
   generic instances without an ABI decision.
+- **Proof path/enum refinement and self-profile pitfalls (D386):** proof-lite
+  function paths start from the enclosing `requires` assumptions, so a branch
+  path and solver assumptions agree; an unknown-variant enum match executes
+  only the arm of the unique variant positively feasible under the current
+  path and otherwise keeps the per-arm split. Concrete enum equality refines
+  payloads only for same-variant payload-exact comparisons: tag-only equality
+  must not imply payload equality, arbitrary equality must not imply a tag,
+  and opaque payload equality stays `unknown`. `octo check`/`emit
+  --self-profile` is in-process phase timing written to stderr (never stdout);
+  `octo-dev bench save|compare` always embeds host/Rust/Clang/fixture/sample
+  context with median timings and exits 1 when a metric exceeds the tolerance
+  percentage, but no test asserts timings or enforces a budget.
 - **Measured vs target:** counts above are measured; timing results are
   measured in `docs/benchmarks.md` (no timing budgets are asserted), and
   matrix results are measured in `docs/ci-matrix.md`. Do not state unmeasured
@@ -2231,7 +2245,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D385 is the latest recorded slice (enum/Option/Result `|` or-patterns via
+D386 is the latest recorded slice (proof-lite enum equality/discriminant
+refinement with `requires`-seeded branch paths, unique feasible variant-arm
+selection under the current path, and no-injectivity-preserving negatives,
+plus `octo check`/`emit --self-profile` phase timings and `octo-dev bench
+save|compare` host/toolchain baseline and tolerance-ratchet tooling), following
+D385 (enum/Option/Result `|` or-patterns via
 per-variant expansion with name/position/type compatibility, explicit parser
 rejection of reference patterns, and the C5.4 decision keeping custom-index
 projections/compound/swap/parallel targets rejected), following D384

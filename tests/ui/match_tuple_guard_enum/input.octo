@@ -1,6 +1,6 @@
 def f(e: Option[Int]) -> Int:
     match e:
-        case Some(v) if v > 0:
+        case Some(v) if v:
             return v
         case Some(v):
             return 0

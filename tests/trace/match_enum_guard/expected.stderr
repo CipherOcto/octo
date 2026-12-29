@@ -1,0 +1,54 @@
+call main() | locals: (none)
+  call score(Some(5)) | locals: e=Some(5)
+  assign v = 5 | locals: e=Some(5), v=5
+  assign v = 5 | locals: e=Some(5), v=5, v=5
+  assign v = 5 | locals: e=Some(5), v=5, v=5, v=5
+  return 5 | locals: e=Some(5), v=5, v=5, v=5
+print 5
+  call score(Some(12)) | locals: e=Some(12)
+  assign v = 12 | locals: e=Some(12), v=12
+  assign v = 12 | locals: e=Some(12), v=12, v=12
+  return 112 | locals: e=Some(12), v=12, v=12
+print 112
+  call score(Some(-3)) | locals: e=Some(-3)
+  assign v = -3 | locals: e=Some(-3), v=-3
+  assign v = -3 | locals: e=Some(-3), v=-3, v=-3
+  assign v = -3 | locals: e=Some(-3), v=-3, v=-3, v=-3
+  return 3 | locals: e=Some(-3), v=-3, v=-3, v=-3
+print 3
+  call score(None) | locals: e=None
+  return 0 | locals: e=None
+print 0
+  call shape(Shape.Circle((4, 4))) | locals: s=Shape.Circle((4, 4))
+  assign a = 4 | locals: s=Shape.Circle((4, 4)), a=4
+  assign b = 4 | locals: s=Shape.Circle((4, 4)), a=4, b=4
+  assign a = 4 | locals: s=Shape.Circle((4, 4)), a=4, a=4, b=4
+  assign b = 4 | locals: s=Shape.Circle((4, 4)), a=4, b=4, a=4, b=4
+  return 16 | locals: s=Shape.Circle((4, 4)), a=4, b=4, a=4, b=4
+print 16
+  call shape(Shape.Circle((4, 2))) | locals: s=Shape.Circle((4, 2))
+  assign a = 4 | locals: s=Shape.Circle((4, 2)), a=4
+  assign b = 2 | locals: s=Shape.Circle((4, 2)), a=4, b=2
+  assign a = 4 | locals: s=Shape.Circle((4, 2)), a=4, a=4, b=2
+  assign b = 2 | locals: s=Shape.Circle((4, 2)), a=4, b=2, a=4, b=2
+  return 6 | locals: s=Shape.Circle((4, 2)), a=4, b=2, a=4, b=2
+print 6
+  call shape(Shape.Empty) | locals: s=Shape.Empty
+  return -1 | locals: s=Shape.Empty
+print -1
+  call affine(Some("yes")) | locals: o=Some("yes")
+  assign s = "yes" | locals: s="yes"
+  assign s = "yes" | locals: s="yes", s="yes"
+  print "yes"
+  return 1 | locals: (none)
+print 1
+  call affine(Some("no")) | locals: o=Some("no")
+  assign s = "no" | locals: s="no"
+  assign s = "no" | locals: s="no", s="no"
+  print "no"
+  return 2 | locals: (none)
+print 2
+  call affine(None) | locals: o=None
+  return 0 | locals: (none)
+print 0
+return | locals: (none)

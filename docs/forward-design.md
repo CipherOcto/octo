@@ -3344,9 +3344,13 @@ available.
    explicitly decided; add UI matrix diagnostics and run/oracle/trace fixtures
    for each form. Implemented in D383: standalone `pattern.rs` usefulness
    matrix with `PatternTypes`, deterministic witness diagnostics, and tuple
-   `|` or-patterns with identical-binding validation and coverage; enum guards,
-   tuple parameter/`let` patterns, enum-in-tuple patterns, reference patterns,
-   partial affine moves, and enum or-patterns remain gated.
+   `|` or-patterns with identical-binding validation and coverage.
+   Implemented in D384: enum/Option/Result match guards through cloned field
+   locals and scoped `If` chains, and regular-function tuple parameter
+   patterns through hidden parameter locals plus body-prologue `Destructure`
+   (clauses and ABI signatures reject them). Enum-in-tuple patterns, reference
+   patterns, partial affine moves, enum or-patterns, and `let` syntax remain
+   gated; D206 destructuring stays the local binding form.
 4. **C5.4 custom-index extension decision.** Keep projections/compound/swap/
    parallel targets rejected unless a place-returning protocol decision exists;
    if adopted, define a non-escaping method protocol (`op_index_get_ref` with

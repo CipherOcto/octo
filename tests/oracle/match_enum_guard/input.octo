@@ -1,0 +1,46 @@
+enum Shape:
+    Circle((Int, Int))
+    Empty
+
+def score(e: Option[Int]) -> Int:
+    match e:
+        case Some(v) if v > 10:
+            return 100 + v
+        case Some(v) if v < 0:
+            return -v
+        case Some(v):
+            return v
+        case None:
+            return 0
+
+def shape(s: Shape) -> Int:
+    match s:
+        case Shape.Circle((a, b)) if a == b:
+            return a * b
+        case Shape.Circle((a, b)):
+            return a + b
+        case Shape.Empty:
+            return -1
+
+def affine(o: Option[Str]) -> Int:
+    match o:
+        case Some(s) if s == "yes":
+            print(s)
+            return 1
+        case Some(s):
+            print(s)
+            return 2
+        case None:
+            return 0
+
+def main():
+    print(score(Some(5)))
+    print(score(Some(12)))
+    print(score(Some(-3)))
+    print(score(None))
+    print(shape(Shape.Circle((4, 4))))
+    print(shape(Shape.Circle((4, 2))))
+    print(shape(Shape.Empty))
+    print(affine(Some("yes" + "")))
+    print(affine(Some("no" + "")))
+    print(affine(None))

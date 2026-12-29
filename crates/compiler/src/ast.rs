@@ -169,6 +169,9 @@ pub struct Param {
     pub name: String,
     pub name_span: Span,
     pub ty: TypeAnn,
+    /// Parenthesized tuple pattern parameter (D384). Simple parameters
+    /// keep `name` and leave this `None`.
+    pub pattern: Option<DestructurePattern>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

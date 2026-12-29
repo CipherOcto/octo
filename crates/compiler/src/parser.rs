@@ -551,16 +551,27 @@ impl<'a> Parser<'a> {
     fn parse_params(&mut self) -> Result<Vec<Param>, Diagnostic> {
         let mut params = Vec::new();
         while !self.at(&TokenKind::RParen) {
-            let (param_name, param_span) = self
-                .expect_ident("parameter name")
-                .map_err(|d| d.with_hint("parameters are written `name: Type`"))?;
-            self.expect_kind(TokenKind::Colon, "`:` after parameter name")
-                .map_err(|d| d.with_hint("annotate parameters as `name: Type`"))?;
+            let (param_name, param_span, pattern) = if self.at(&TokenKind::LParen) {
+                let pattern = self.parse_destructure_pattern()?;
+                let span = pattern.span();
+                self.expect_kind(TokenKind::Colon, "`:` after parameter pattern")
+                    .map_err(|d| d.with_hint("annotate parameters as `(a, b): (T1, T2)`"))?;
+                let name = format!("__param{}", params.len());
+                (name, span, Some(pattern))
+            } else {
+                let (param_name, param_span) = self
+                    .expect_ident("parameter name")
+                    .map_err(|d| d.with_hint("parameters are written `name: Type`"))?;
+                self.expect_kind(TokenKind::Colon, "`:` after parameter name")
+                    .map_err(|d| d.with_hint("annotate parameters as `name: Type`"))?;
+                (param_name, param_span, None)
+            };
             let ty = self.parse_type()?;
             params.push(Param {
                 name: param_name,
                 name_span: param_span,
                 ty,
+                pattern,
             });
             if self.at(&TokenKind::Comma) {
                 self.bump();
@@ -2691,6 +2702,28 @@ mod tests {
             }
             other => panic!("expected explicit associated call, found {other:?}"),
         }
+    }
+    #[test]
+    fn parses_tuple_parameter_patterns() {
+        let program = parse_str(
+            "def sum_pair((a, b): (Int, Int)) -> Int:\n    return a + b\n\ndef main():\n    print(sum_pair((1, 2)))\n",
+        )
+        .unwrap();
+        let f = &program.functions[0];
+        assert_eq!(f.params.len(), 1);
+        assert_eq!(f.params[0].name, "__param0");
+        assert!(f.params[0].pattern.is_some());
+        assert!(matches!(
+            f.params[0].pattern,
+            Some(DestructurePattern::Tuple { .. })
+        ));
+        assert!(matches!(
+            &f.params[0].ty.kind,
+            TypeAnnKind::Tuple { elems } if elems.len() == 2
+        ));
+
+        let diag = parse_str("def f((a): Int):\n    return\n").unwrap_err();
+        assert!(diag.message.contains("at least two elements"));
     }
 }
 

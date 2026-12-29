@@ -252,19 +252,21 @@ the handover counts block.
   D217 adds guarded tuple arms `case Pattern if expr:` whose guards may use
   pattern bindings, evaluate via a cloned scrutinee so failed guards fall
   through without consuming affine values, exclude guarded arms from arm
-  reachability coverage/exhaustiveness, and reject non-Bool guards and
-  guards on enum/Option/Result matches (`E0004`); enum/Option/Result matches
-  stay variant-based and reject wildcard/literal/tuple patterns as variant
-  patterns. D213 allows
+  reachability coverage/exhaustiveness, and reject non-Bool guards (`E0004`);
+  D384 adds enum/Option/Result match guards through cloned field locals and
+  scoped `If` chains, and regular-function tuple parameter patterns
+  `(a, b): (T1, T2)` through hidden parameter locals plus body-prologue
+  `Destructure` (rejected on exported/extern parameters and functions with
+  clauses); enum/Option/Result matches stay variant-based and reject
+  wildcard/literal/tuple patterns as variant patterns. D213 allows
   irrefutable tuple patterns (nested tuples and `_`) in enum/Option/Result
   variant fields such as `case Pair.P((a, b)):`, lowering each tuple field to
   a hidden field local plus an arm-prefix `Destructure` with `E0004` shape/
   arity diagnostics and `E0003` duplicate names. Do not add tuple ordering for
-  non-integer tuples, `print`/`len`, tuple `ref` elements, tuple/pattern
-  parameter or `let` patterns, enum-scrutinee or-patterns, reference patterns,
-  enum patterns nested inside tuple patterns, tuple/pattern destructuring with
-  partial moves, or tuple const/ABI/extern/export forms without a new recorded
-  decision and tests.
+  non-integer tuples, `print`/`len`, tuple `ref` elements, `let` patterns,
+  enum-scrutinee or-patterns, reference patterns, enum patterns nested inside
+  tuple patterns, tuple/pattern destructuring with partial moves, or tuple
+  const/ABI/extern/export forms without a new recorded decision and tests.
 - **Compound assignment (D039):** `target op= value` supports `+=`, `-=`,
   `*=`, `/=`, `%=` on locals and D038 place chains (`Int` all five, `Str`
   `+=` only). RHS is evaluated before target index expressions, target

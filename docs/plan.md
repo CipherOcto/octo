@@ -964,7 +964,10 @@ semantics, tests, and measurements.
      owned parity and unsupported-construct expectations, and D383 factors
      tuple-match usefulness/exhaustiveness into the standalone `pattern.rs`
      matrix with deterministic witness diagnostics and adds tuple-scrutinee
-     `|` or-patterns with identical-binding validation and coverage. The complete
+     `|` or-patterns with identical-binding validation and coverage, and D384
+     adds enum/Option/Result match guards via cloned field locals and
+     regular-function tuple parameter patterns via hidden parameters plus
+     body-prologue `Destructure`. The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module
      separate compilation, native tests, language-lowering edges, observability,

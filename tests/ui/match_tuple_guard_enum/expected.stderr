@@ -1,6 +1,3 @@
-error[E0004]: match guards are only supported for tuple matches
-  --> tests/ui/match_tuple_guard_enum/input.octo:3:27
-  help: remove the guard or match a tuple value
-error[E0007]: duplicate match arm for variant `Some`
-  --> tests/ui/match_tuple_guard_enum/input.octo:5:14
-  help: remove the duplicate case
+error[E0004]: match guard requires Bool, found `Int`
+  --> tests/ui/match_tuple_guard_enum/input.octo:3:25
+  help: match guards are boolean expressions

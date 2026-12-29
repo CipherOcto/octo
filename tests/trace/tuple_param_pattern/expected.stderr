@@ -1,0 +1,28 @@
+call main() | locals: (none)
+  call sum_pair((2, 3)) | locals: (none)
+  assign a = 2 | locals: a=2
+  assign b = 3 | locals: a=2, b=3
+  return 5 | locals: a=2, b=3
+print 5
+  call nested(((4, 5), 6)) | locals: (none)
+  assign x = 4 | locals: x=4
+  assign y = 5 | locals: x=4, y=5
+  assign z = 6 | locals: x=4, y=5, z=6
+  return 456 | locals: x=4, y=5, z=6
+print 456
+  call affine(("hi", 7)) | locals: (none)
+  assign s = "hi" | locals: s="hi"
+  assign n = 7 | locals: s="hi", n=7
+  print "hi"
+  return 7 | locals: n=7
+print 7
+  call shape_area((Shape.Circle((4, 3)), 2)) | locals: (none)
+  assign kind = Shape.Circle((4, 3)) | locals: kind=Shape.Circle((4, 3))
+  assign width = 2 | locals: kind=Shape.Circle((4, 3)), width=2
+  assign a = 4 | locals: kind=Shape.Circle((4, 3)), width=2, a=4
+  assign b = 3 | locals: kind=Shape.Circle((4, 3)), width=2, a=4, b=3
+  assign a = 4 | locals: kind=Shape.Circle((4, 3)), width=2, a=4, a=4, b=3
+  assign b = 3 | locals: kind=Shape.Circle((4, 3)), width=2, a=4, b=3, a=4, b=3
+  return 12 | locals: kind=Shape.Circle((4, 3)), width=2, a=4, b=3, a=4, b=3
+print 12
+return | locals: (none)

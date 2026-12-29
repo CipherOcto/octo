@@ -301,8 +301,16 @@ def main():
   guards (`case Pattern if expr:`), which resolve in a scope containing the
   arm's pattern bindings, evaluate through a cloned scrutinee so a false guard
   falls through without consuming affine values, and exclude guarded arms
-  from reachability coverage and exhaustiveness; non-Bool guards and guards on
-  enum/Option/Result matches are `E0004`. D383 factors the usefulness matrix
+  from reachability coverage and exhaustiveness; non-Bool guards are `E0004`.
+  D384 supports enum/Option/Result match guards too: each variant lowers once
+  into hidden field locals, guarded arms clone the fields into scoped guard
+  locals and chain `If`/`Block` lowering so a false guard keeps the original
+  fields for the next arm of that variant, and guarded arms are excluded from
+  duplicate/exhaustiveness coverage. D384 also adds tuple parameter patterns
+  `(a, b): (T1, T2)` with a hidden parameter local plus body-prologue
+  `Destructure`, fresh binding locals, duplicate/shape diagnostics, and
+  rejection on exported/extern parameters and functions with clauses; local
+  pattern bindings remain D206 destructuring (no `let` keyword). D383 factors the usefulness matrix
   into the standalone `pattern.rs` module and adds `|` or-patterns inside tuple
   match patterns: alternatives must bind the same names at the same tuple
   positions (`E0004` otherwise), alternatives contribute to reachability and
@@ -407,7 +415,7 @@ def main():
   syntax errors. `.clone()` clones affine elements; parenthesized tuple
   destructuring statements are D206, tuple match patterns with
   pattern-matrix reachability/exhaustiveness are D207, tuple match guards are
-  D217, tuple or-patterns are D383, and D211 adds
+  D217, tuple or-patterns are D383, tuple parameter patterns are D384, and D211 adds
   `==`/`!=` over tuples whose elements are recursively `Int`, `Bool`, `Str`,
   or tuples (evaluating both tuple operands once, reading fields and comparing
   elements left-to-right; mismatched or unsupported element types are
@@ -2346,10 +2354,11 @@ path in trap strings) and snapshotted exactly.
   implements bounded structural tuples and numeric field access, D206 adds
   parenthesized tuple destructuring statements, D207 adds tuple match
   patterns with matrix reachability/exhaustiveness, D211 adds structural
-  tuple equality/inequality, D212 adds integer-tuple ordering, and D217 adds
-  guarded tuple match arms, and D383 adds tuple or-patterns and the standalone
-  pattern matrix). Tuple `ref` elements, enum match guards, reference
-  patterns, and mixed enum/tuple nested patterns remain deferred.
+  tuple equality/inequality, D212 adds integer-tuple ordering, D217 adds
+  guarded tuple match arms, D383 adds tuple or-patterns and the standalone
+  pattern matrix, and D384 adds enum match guards and tuple parameter
+  patterns). Tuple `ref` elements, reference patterns, and mixed
+  enum/tuple nested patterns remain deferred.
   Language-level floats,
   tensors, threads/parallel runtime APIs beyond D115's structured
   `parallel_map`, shared mutable state/atomics, and GPU/AI features remain out

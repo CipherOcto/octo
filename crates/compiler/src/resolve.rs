@@ -1831,6 +1831,16 @@ pub fn resolve_modules(
                 &type_params_map,
                 &mut diags,
             );
+            if exported && param.pattern.is_some() {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Extern,
+                        param.name_span,
+                        "exported parameter patterns are not supported",
+                    )
+                    .with_hint("bind tuple parameters in a regular function before exporting"),
+                );
+            }
             if exported {
                 if mode != ParamMode::Value {
                     let hint = if rust_export {
@@ -2064,6 +2074,16 @@ pub fn resolve_modules(
                 &empty_type_params,
                 &mut diags,
             );
+            if param.pattern.is_some() {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Extern,
+                        param.name_span,
+                        "extern parameter patterns are not supported",
+                    )
+                    .with_hint("extern declarations require plain `name: Type` parameters"),
+                );
+            }
             if mode != ParamMode::Value {
                 let hint = if rust_extern {
                     "native Rust ABI passes values by value; copy or pass an owned aggregate"
@@ -2302,7 +2322,73 @@ pub fn resolve_modules(
 
         let mut param_ids = Vec::new();
         let mut seen_params = HashSet::new();
+        let mut param_prologue: Vec<hir::Stmt> = Vec::new();
         for (param_ast, param_sig) in function.params.iter().zip(&sig.params) {
+            let kind = match param_sig.mode {
+                ParamMode::Value => LocalKind::ParamValue,
+                ParamMode::Ref => LocalKind::ParamRef { mutable: false },
+                ParamMode::MutRef => LocalKind::ParamRef { mutable: true },
+            };
+            if let Some(pattern) = &param_ast.pattern {
+                if !function.requires.is_empty() || !function.ensures.is_empty() {
+                    ctx.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            param_ast.name_span,
+                            "tuple parameter patterns are not supported on functions with requires/ensures clauses",
+                        )
+                        .with_hint("use a plain parameter and destructure it in the body"),
+                    );
+                }
+                let id = ctx.declare(
+                    &param_ast.name,
+                    param_sig.ty.clone(),
+                    param_ast.name_span,
+                    kind,
+                    true,
+                );
+                param_ids.push(id);
+                let mut entries = Vec::new();
+                let mut path = Vec::new();
+                let ok = ctx.collect_destructure_pattern(
+                    pattern,
+                    &param_sig.ty,
+                    &mut path,
+                    &mut entries,
+                );
+                if ok {
+                    let mut targets = Vec::with_capacity(entries.len());
+                    for (path, binding, ty) in entries {
+                        let local = match binding {
+                            None => None,
+                            Some((name, span)) => {
+                                let duplicate = !seen_params.insert(name.clone());
+                                if duplicate {
+                                    ctx.diags.push(
+                                        Diagnostic::new(
+                                            Code::Name,
+                                            span,
+                                            format!("duplicate pattern binding `{name}`"),
+                                        )
+                                        .with_hint("use distinct binding names"),
+                                    );
+                                }
+                                Some(ctx.declare(&name, ty, span, LocalKind::Local, duplicate))
+                            }
+                        };
+                        targets.push(hir::DestructureTarget { path, local });
+                    }
+                    param_prologue.push(hir::Stmt::Destructure {
+                        value: hir::Expr {
+                            kind: hir::ExprKind::Local(id),
+                            ty: param_sig.ty.clone(),
+                            span: param_ast.name_span,
+                        },
+                        targets,
+                    });
+                }
+                continue;
+            }
             let duplicate = !seen_params.insert(param_ast.name.clone());
             if duplicate {
                 ctx.diags.push(
@@ -2314,11 +2400,6 @@ pub fn resolve_modules(
                     .with_hint("parameter names must be unique"),
                 );
             }
-            let kind = match param_sig.mode {
-                ParamMode::Value => LocalKind::ParamValue,
-                ParamMode::Ref => LocalKind::ParamRef { mutable: false },
-                ParamMode::MutRef => LocalKind::ParamRef { mutable: true },
-            };
             let id = ctx.declare(
                 &param_ast.name,
                 param_sig.ty.clone(),
@@ -2368,9 +2449,11 @@ pub fn resolve_modules(
         let loop_counter = ctx.loop_counter;
         let _ = loop_counter;
 
+        let mut body_stmts = param_prologue;
+        body_stmts.extend(body);
         let body = vec![hir::Stmt::Block {
             locals: root_locals,
-            body,
+            body: body_stmts,
         }];
 
         if sig.ret_ty != Ty::None && ctx.diags.len() == diagnostics_before && !always_returns(&body)
@@ -3915,7 +3998,464 @@ impl<'a> FnCtx<'a> {
         })
     }
 
+    fn lower_enum_bindings(
+        &mut self,
+        plan: &EnumArmPlan,
+        sources: &[LocalId],
+        span: Span,
+    ) -> Vec<hir::Stmt> {
+        let mut out = Vec::new();
+        for (field_index, entries) in plan.fields.iter().enumerate() {
+            if entries.is_empty() {
+                continue;
+            }
+            let Some(&source) = sources.get(field_index) else {
+                continue;
+            };
+            let ty = self
+                .locals
+                .get(source as usize)
+                .map(|local| local.ty.clone())
+                .unwrap_or(Ty::Int);
+            let source_expr = hir::Expr {
+                kind: hir::ExprKind::Local(source),
+                ty: ty.clone(),
+                span,
+            };
+            if entries.len() == 1 && entries[0].path.is_empty() {
+                if let Some((name, binding_span)) = &entries[0].binding {
+                    let local = self.declare(
+                        name,
+                        entries[0].ty.clone(),
+                        *binding_span,
+                        LocalKind::Local,
+                        entries[0].hidden,
+                    );
+                    out.push(hir::Stmt::Assign {
+                        local,
+                        expr: source_expr,
+                        span,
+                    });
+                }
+                continue;
+            }
+            let mut targets = Vec::with_capacity(entries.len());
+            for entry in entries {
+                let local = match &entry.binding {
+                    None => None,
+                    Some((name, binding_span)) => Some(self.declare(
+                        name,
+                        entry.ty.clone(),
+                        *binding_span,
+                        LocalKind::Local,
+                        entry.hidden,
+                    )),
+                };
+                targets.push(hir::DestructureTarget {
+                    path: entry.path.clone(),
+                    local,
+                });
+            }
+            out.push(hir::Stmt::Destructure {
+                value: source_expr,
+                targets,
+            });
+        }
+        out
+    }
+
     fn resolve_match(
+        &mut self,
+        scrutinee: &Expr,
+        arms: &[ast::MatchArm],
+        span: Span,
+    ) -> Option<hir::Stmt> {
+        if arms.iter().any(|arm| arm.guard.is_some()) {
+            return self.resolve_guarded_enum_match(scrutinee, arms, span);
+        }
+        self.resolve_unguarded_enum_match(scrutinee, arms, span)
+    }
+
+    fn resolve_guarded_enum_match(
+        &mut self,
+        scrutinee: &Expr,
+        arms: &[ast::MatchArm],
+        span: Span,
+    ) -> Option<hir::Stmt> {
+        let scrutinee = self.resolve_expr(scrutinee, None)?;
+        if matches!(scrutinee.ty, Ty::Tuple(_)) {
+            return self.resolve_tuple_match(scrutinee, arms, span);
+        }
+        let Some(variants) = self.defs.variants(&scrutinee.ty) else {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    scrutinee.span,
+                    format!(
+                        "`match` requires an enum or tuple value, found `{}`",
+                        scrutinee.ty.display()
+                    ),
+                )
+                .with_hint("match works on tuples and enum, Option, and Result values"),
+            );
+            return None;
+        };
+        let variant_fields: Vec<Vec<Ty>> =
+            variants.iter().map(|(_, fields)| fields.clone()).collect();
+        let mut covered = vec![false; variants.len()];
+        let mut per_variant: Vec<Vec<usize>> = vec![Vec::new(); variants.len()];
+        let mut arm_plans: Vec<Option<EnumArmPlan>> = Vec::with_capacity(arms.len());
+        for arm in arms {
+            let pattern = &arm.pattern;
+            let (qualifier, name, name_span, bindings) = match pattern {
+                ast::Pattern::Variant {
+                    qualifier,
+                    name,
+                    name_span,
+                    bindings,
+                    ..
+                } => (
+                    qualifier.as_deref(),
+                    name.as_str(),
+                    *name_span,
+                    bindings.as_slice(),
+                ),
+                ast::Pattern::Ident { name, span } => (None, name.as_str(), *span, &[][..]),
+                ast::Pattern::Wildcard { span } => {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            *span,
+                            "wildcard patterns are only supported for tuple matches",
+                        )
+                        .with_hint("list every enum variant explicitly"),
+                    );
+                    let _ = self.resolve_block(&arm.body);
+                    arm_plans.push(None);
+                    continue;
+                }
+                ast::Pattern::Int { span, .. }
+                | ast::Pattern::Bool { span, .. }
+                | ast::Pattern::Str { span, .. } => {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            *span,
+                            "literal patterns are only supported for tuple matches",
+                        )
+                        .with_hint("enum patterns name a variant, e.g. `Some(v)`"),
+                    );
+                    let _ = self.resolve_block(&arm.body);
+                    arm_plans.push(None);
+                    continue;
+                }
+                ast::Pattern::Tuple { span, .. } => {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            *span,
+                            format!(
+                                "tuple patterns require a tuple scrutinee, found `{}`",
+                                scrutinee.ty.display()
+                            ),
+                        )
+                        .with_hint("match a tuple value with parenthesized patterns"),
+                    );
+                    let _ = self.resolve_block(&arm.body);
+                    arm_plans.push(None);
+                    continue;
+                }
+                ast::Pattern::Or { span, .. } => {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            *span,
+                            "or-patterns are only supported for tuple matches",
+                        )
+                        .with_hint("match a tuple value with `case (p1 | p2, ...):`"),
+                    );
+                    let _ = self.resolve_block(&arm.body);
+                    arm_plans.push(None);
+                    continue;
+                }
+            };
+            let mut variant_index: Option<usize> = None;
+            if let Some(qualifier) = qualifier {
+                match &scrutinee.ty {
+                    Ty::Enum(enum_name) if qualifier == enum_name => {
+                        variant_index = variants.iter().position(|(vname, _)| vname == name);
+                    }
+                    Ty::Generic(enum_name, _) if qualifier == enum_name => {
+                        variant_index = variants.iter().position(|(vname, _)| vname == name);
+                    }
+                    _ => {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                name_span,
+                                format!(
+                                    "pattern `{}.{}` does not match scrutinee type `{}`",
+                                    qualifier,
+                                    name,
+                                    scrutinee.ty.display()
+                                ),
+                            )
+                            .with_hint(format!("match a variant of `{}`", scrutinee.ty.display())),
+                        );
+                    }
+                }
+            } else {
+                match &scrutinee.ty {
+                    Ty::Option(_) | Ty::Result(_, _) => {
+                        variant_index = variants.iter().position(|(vname, _)| vname == name);
+                    }
+                    Ty::Enum(enum_name) | Ty::Generic(enum_name, _) => {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                name_span,
+                                format!(
+                                    "qualify pattern variant `{}` as `{enum_name}.{}`",
+                                    name, name
+                                ),
+                            )
+                            .with_hint("user enum patterns are written `Enum.Variant(...)`"),
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            let Some(index) = variant_index else {
+                if qualifier.is_none() && matches!(scrutinee.ty, Ty::Option(_) | Ty::Result(_, _)) {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            name_span,
+                            format!(
+                                "type `{}` has no variant `{}`",
+                                scrutinee.ty.display(),
+                                name
+                            ),
+                        )
+                        .with_hint("check the variant name"),
+                    );
+                }
+                // Still resolve the arm body with a fresh scope to collect
+                // further diagnostics.
+                self.push_scope();
+                let _ = self.resolve_block(&arm.body);
+                self.pop_scope();
+                arm_plans.push(None);
+                continue;
+            };
+            if covered[index] {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Match,
+                        name_span,
+                        format!("duplicate match arm for variant `{name}`"),
+                    )
+                    .with_hint("remove the duplicate case"),
+                );
+            }
+            if arm.guard.is_none() {
+                covered[index] = true;
+            }
+            let field_tys = &variant_fields[index];
+            if bindings.len() != field_tys.len() {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        name_span,
+                        format!(
+                            "variant `{name}` has {} fields, pattern binds {}",
+                            field_tys.len(),
+                            bindings.len()
+                        ),
+                    )
+                    .with_hint(format!(
+                        "bind {} value(s), e.g. `{}(v1, ...)`",
+                        field_tys.len(),
+                        name
+                    )),
+                );
+            }
+            let mut seen_names = HashSet::new();
+            let mut plan_fields = Vec::with_capacity(bindings.len());
+            for (binding_index, binding) in bindings.iter().enumerate() {
+                let ty = field_tys.get(binding_index).cloned().unwrap_or(Ty::Int);
+                let mut entries = Vec::new();
+                let mut path = Vec::new();
+                let _ = self.collect_destructure_pattern(binding, &ty, &mut path, &mut entries);
+                let mut planned = Vec::with_capacity(entries.len());
+                for (path, binding, entry_ty) in entries {
+                    let hidden = match &binding {
+                        None => true,
+                        Some((binding_name, binding_span)) => {
+                            let duplicate = !seen_names.insert(binding_name.clone());
+                            if duplicate {
+                                self.diags.push(
+                                    Diagnostic::new(
+                                        Code::Name,
+                                        *binding_span,
+                                        format!("duplicate pattern binding `{binding_name}`"),
+                                    )
+                                    .with_hint("use distinct binding names"),
+                                );
+                            }
+                            duplicate
+                        }
+                    };
+                    planned.push(EnumBindingEntry {
+                        path,
+                        binding,
+                        ty: entry_ty,
+                        hidden,
+                    });
+                }
+                plan_fields.push(planned);
+            }
+            per_variant[index].push(arm_plans.len());
+            arm_plans.push(Some(EnumArmPlan {
+                fields: plan_fields,
+            }));
+        }
+        let mut lowered_arms = Vec::new();
+        for (variant_index, arm_indices) in per_variant.iter().enumerate() {
+            if arm_indices.is_empty() {
+                continue;
+            }
+            let field_tys = &variant_fields[variant_index];
+            self.push_scope();
+            let field_locals: Vec<LocalId> = field_tys
+                .iter()
+                .map(|ty| self.declare("__match_field", ty.clone(), span, LocalKind::Local, true))
+                .collect();
+            let mut chain: Vec<hir::Stmt> = Vec::new();
+            for &arm_index in arm_indices.iter().rev() {
+                let arm = &arms[arm_index];
+                let Some(plan) = arm_plans[arm_index].as_ref() else {
+                    continue;
+                };
+                self.push_scope();
+                let destructures = self.lower_enum_bindings(plan, &field_locals, arm.span);
+                let body = self.resolve_block(&arm.body);
+                let arm_locals = self.pop_scope();
+                let mut wrapped = destructures;
+                wrapped.extend(body);
+                let then_body = vec![hir::Stmt::Block {
+                    locals: arm_locals,
+                    body: wrapped,
+                }];
+                if let Some(guard_ast) = &arm.guard {
+                    self.push_scope();
+                    let mut assigns = Vec::with_capacity(field_tys.len());
+                    let mut sources = Vec::with_capacity(field_tys.len());
+                    for (field_local, field_ty) in field_locals.iter().zip(field_tys.iter()) {
+                        let src = self.declare(
+                            "__guard_src",
+                            field_ty.clone(),
+                            arm.span,
+                            LocalKind::Local,
+                            true,
+                        );
+                        let field_expr = hir::Expr {
+                            kind: hir::ExprKind::Local(*field_local),
+                            ty: field_ty.clone(),
+                            span: arm.span,
+                        };
+                        let clone = hir::Expr {
+                            kind: hir::ExprKind::Clone {
+                                expr: Box::new(field_expr),
+                            },
+                            ty: field_ty.clone(),
+                            span: arm.span,
+                        };
+                        assigns.push(hir::Stmt::Assign {
+                            local: src,
+                            expr: clone,
+                            span: arm.span,
+                        });
+                        sources.push(src);
+                    }
+                    let guard_destructures = self.lower_enum_bindings(plan, &sources, arm.span);
+                    let cond = match self.resolve_expr(guard_ast, Some(&Ty::Bool)) {
+                        Some(expr) if expr.ty == Ty::Bool => expr,
+                        Some(expr) => {
+                            self.diags.push(
+                                Diagnostic::new(
+                                    Code::Type,
+                                    expr.span,
+                                    format!(
+                                        "match guard requires Bool, found `{}`",
+                                        expr.ty.display()
+                                    ),
+                                )
+                                .with_hint("match guards are boolean expressions"),
+                            );
+                            hir::Expr {
+                                kind: hir::ExprKind::Bool(false),
+                                ty: Ty::Bool,
+                                span: expr.span,
+                            }
+                        }
+                        None => hir::Expr {
+                            kind: hir::ExprKind::Bool(false),
+                            ty: Ty::Bool,
+                            span: guard_ast.span(),
+                        },
+                    };
+                    let guard_locals = self.pop_scope();
+                    let mut guard_body = assigns;
+                    guard_body.extend(guard_destructures);
+                    guard_body.push(hir::Stmt::If {
+                        cond,
+                        then_body,
+                        else_body: if chain.is_empty() { None } else { Some(chain) },
+                    });
+                    chain = vec![hir::Stmt::Block {
+                        locals: guard_locals,
+                        body: guard_body,
+                    }];
+                } else {
+                    chain = then_body;
+                }
+            }
+            self.pop_scope();
+            lowered_arms.push(hir::MatchArm {
+                variant: variant_index as u32,
+                bindings: field_locals,
+                body: chain,
+                span: arms[arm_indices[0]].span,
+            });
+        }
+        // Exhaustiveness.
+        if let Some((_, missing)) = variants
+            .iter()
+            .enumerate()
+            .find(|(index, _)| !covered[*index])
+        {
+            let pattern = match &scrutinee.ty {
+                Ty::Enum(name) | Ty::Generic(name, _) => format!("{name}.{}", missing.0),
+                _ => missing.0.clone(),
+            };
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Match,
+                    span,
+                    format!("non-exhaustive match: missing variant `{}`", missing.0),
+                )
+                .with_hint(format!("add a `case {pattern}:` arm")),
+            );
+        }
+        Some(hir::Stmt::Match {
+            scrutinee,
+            arms: lowered_arms,
+            span,
+        })
+    }
+
+    fn resolve_unguarded_enum_match(
         &mut self,
         scrutinee: &Expr,
         arms: &[ast::MatchArm],
@@ -11211,6 +11751,17 @@ struct TupleMatchArmPlan {
     tests: Vec<Vec<TupleMatchTest>>,
 }
 
+struct EnumBindingEntry {
+    path: Vec<usize>,
+    binding: Option<(String, Span)>,
+    ty: Ty,
+    hidden: bool,
+}
+
+struct EnumArmPlan {
+    fields: Vec<Vec<EnumBindingEntry>>,
+}
+
 struct TupleGuardParts {
     locals: Vec<LocalId>,
     src: LocalId,
@@ -16486,12 +17037,7 @@ def main():
         let later_reachable = "def f(p: (Int, Int)) -> Int:\n    match p:\n        case (x, y) if x > 0:\n            return x\n        case (x, y):\n            return y\n\ndef main():\n    print(f((1, 2)))\n";
         resolve_str(later_reachable).expect("guarded arm does not cover later arms");
 
-        let cases: [(&str, Code, &str); 3] = [
-            (
-                "def f(e: Option[Int]) -> Int:\n    match e:\n        case Some(v) if v > 0:\n            return v\n        case Some(v):\n            return 0\n        case None:\n            return 0\n\ndef main():\n    print(f(Some(1)))\n",
-                Code::Type,
-                "match guards are only supported for tuple matches",
-            ),
+        let cases: [(&str, Code, &str); 2] = [
             (
                 "def f(p: (Int, Int)) -> Int:\n    match p:\n        case (x, y) if x:\n            return x\n        case (x, y):\n            return y\n\ndef main():\n    print(f((1, 2)))\n",
                 Code::Type,
@@ -16501,6 +17047,146 @@ def main():
                 "def f(p: (Int, Int)):\n    match p:\n        case (x, y) if x > 0:\n            print(x)\n\ndef main():\n    f((1, 2))\n",
                 Code::Match,
                 "non-exhaustive match: missing pattern",
+            ),
+        ];
+        for (source, code, message) in cases {
+            let diags = resolve_str(source).unwrap_err();
+            assert!(
+                diags
+                    .iter()
+                    .any(|diag| diag.code == code && diag.message.contains(message)),
+                "missing {code:?} containing `{message}` in {diags:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn resolves_enum_match_guards_and_tuple_parameter_patterns() {
+        let guarded = r#"enum Shape:
+    Circle((Int, Int))
+    Empty
+
+def score(e: Option[Int]) -> Int:
+    match e:
+        case Some(v) if v > 10:
+            return 100 + v
+        case Some(v):
+            return v
+        case None:
+            return 0
+
+def shape(s: Shape) -> Int:
+    match s:
+        case Shape.Circle((a, b)) if a == b:
+            return a * b
+        case Shape.Circle((a, b)):
+            return a + b
+        case Shape.Empty:
+            return -1
+
+def main():
+    print(score(Some(12)))
+    print(shape(Shape.Circle((3, 3))))
+"#;
+        let hir = resolve_str(guarded).expect("enum guards resolve");
+        let score = hir
+            .functions
+            .iter()
+            .find(|function| function.name == "score")
+            .unwrap();
+        assert!(
+            score
+                .locals
+                .iter()
+                .any(|local| local.hidden && local.name == "__match_field")
+        );
+        assert!(
+            score
+                .locals
+                .iter()
+                .any(|local| local.hidden && local.name == "__guard_src")
+        );
+        assert!(
+            format!("{:?}", score.body).contains("Match {"),
+            "enum guards stay inside Match lowering"
+        );
+        assert!(
+            format!("{:?}", score.body).contains("Clone {"),
+            "enum guards clone field locals before testing guards"
+        );
+
+        let tuple_params = r#"def sum_pair((a, b): (Int, Int)) -> Int:
+    return a + b
+
+def nested(((x, y), z): ((Int, Int), Int)) -> Int:
+    return x * 100 + y * 10 + z
+
+def affine((s, n): (Str, Int)) -> Int:
+    print(s)
+    return n
+
+def main():
+    print(sum_pair((2, 3)))
+    print(nested(((4, 5), 6)))
+    print(affine(("hi" + "", 7)))
+"#;
+        let hir = resolve_str(tuple_params).expect("tuple parameter patterns resolve");
+        let sum_pair = hir
+            .functions
+            .iter()
+            .find(|function| function.name == "sum_pair")
+            .unwrap();
+        assert_eq!(sum_pair.params.len(), 1);
+        let param = &sum_pair.locals[sum_pair.params[0] as usize];
+        assert!(param.hidden);
+        assert_eq!(param.ty, Ty::Tuple(vec![Ty::Int, Ty::Int]));
+        assert!(
+            sum_pair
+                .locals
+                .iter()
+                .any(|local| local.name == "a" && local.ty == Ty::Int)
+        );
+        assert!(
+            sum_pair
+                .locals
+                .iter()
+                .any(|local| local.name == "b" && local.ty == Ty::Int)
+        );
+        assert!(
+            format!("{:?}", sum_pair.body).contains("Destructure {"),
+            "tuple parameter patterns lower through a body-prologue Destructure"
+        );
+
+        let cases: [(&str, Code, &str); 6] = [
+            (
+                "def f(e: Option[Int]) -> Int:\n    match e:\n        case Some(v) if v:\n            return v\n        case Some(v):\n            return 0\n        case None:\n            return 0\n\ndef main():\n    print(f(Some(1)))\n",
+                Code::Type,
+                "match guard requires Bool, found `Int`",
+            ),
+            (
+                "def f(e: Option[Int]) -> Int:\n    match e:\n        case Some(v) if v > 0:\n            return v\n        case None:\n            return 0\n\ndef main():\n    print(f(Some(1)))\n",
+                Code::Match,
+                "non-exhaustive match: missing variant `Some`",
+            ),
+            (
+                "def f(e: Option[Int]) -> Int:\n    match e:\n        case Some(v):\n            return v\n        case Some(v):\n            return 0\n        case None:\n            return 0\n\ndef main():\n    print(f(Some(1)))\n",
+                Code::Match,
+                "duplicate match arm for variant `Some`",
+            ),
+            (
+                "def f((a, b): (Int, Int)) -> Int:\n    requires a >= 0\n    return a + b\n\ndef main():\n    print(f((1, 2)))\n",
+                Code::Type,
+                "tuple parameter patterns are not supported on functions with requires/ensures clauses",
+            ),
+            (
+                "export \"C\" def f((a, b): (Int, Int)) -> Int:\n    return a + b\n\ndef main():\n    print(f((1, 2)))\n",
+                Code::Extern,
+                "exported parameter patterns are not supported",
+            ),
+            (
+                "def f((a, b): (Int, Int, Int)) -> Int:\n    return a + b\n\ndef main():\n    print(f((1, 2, 3)))\n",
+                Code::Type,
+                "tuple pattern expects 3 element(s), found 2",
             ),
         ];
         for (source, code, message) in cases {

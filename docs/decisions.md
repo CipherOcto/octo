@@ -20212,3 +20212,64 @@ Solution implemented in the driver/compiler:
   `docs/forward-design.md` §14 C5.3, `docs/handover.md` immediate next slice
   and pitfalls, `docs/plan.md` milestone history, `docs/ci-matrix.md`
   workspace marker, `AGENTS.md` tuple summary, and `README.md` decision range.
+
+## D384 — Enum match guards and tuple parameter patterns — 2026-12-29 — accepted
+
+- **Context:** C5.3's remaining pattern-completeness forms included enum
+  match guards (reusing the cloned-scrutinee guard discipline from D217) and
+  tuple parameter patterns with fresh-local/whole-tuple ownership rules.
+  Enum/Option/Result matches rejected every guard, and function parameter
+  declarations accepted only `name: Type`. Local pattern bindings already use
+  D206 parenthesized destructuring statements; Octo has no `let` keyword.
+- **Decision:** support `case Pattern if expr:` guards on enum/Option/Result
+  matches. Each variant lowers once into an outer `Match` over hidden field
+  locals; guarded arms clone those fields into scoped guard locals, bind the
+  arm's pattern bindings for guard evaluation, and lower through an
+  `If`/block chain so a false guard leaves the original fields intact for the
+  next arm of the same variant. Multiple guarded arms per variant are allowed
+  before an unguarded arm; guarded arms do not cover their variant for
+  duplicate/exhaustiveness diagnostics, non-Bool guards are `E0004`, and a
+  variant with no unguarded arm reports `E0007` missing variant. Matches with
+  no guards keep the existing lowering and IR unchanged.
+  Add tuple parameter patterns `(a, b): (T1, T2)` (including nested tuple
+  patterns and `_`) for regular functions and methods: each pattern parameter
+  has a hidden ABI parameter local and a body-prologue `Destructure` that
+  moves (or copies) the whole tuple into fresh locals, with duplicate binding
+  diagnostics (`E0003`) and shape/arity errors (`E0004`). Tuple parameter
+  patterns are rejected on exported/extern parameters (ABI names stay plain)
+  and on functions with `requires`/`ensures` clauses (prologue ordering and
+  proof summarization stay gated). Local pattern bindings remain D206
+  destructuring statements; reference patterns, enum patterns nested inside
+  tuple patterns, enum-scrutinee or-patterns, and partial affine moves remain
+  deferred.
+- **Implementation:** `ast.rs` adds `Param::pattern`; `parser.rs` parses
+  parenthesized tuple patterns in `parse_params` with a synthetic hidden
+  parameter name and rejects one-element patterns. `resolve.rs` adds a
+  guarded-enum lowering path (`resolve_guarded_enum_match` and
+  `lower_enum_bindings`) while routing unguarded matches through the unchanged
+  `resolve_unguarded_enum_match`; parameter patterns declare hidden parameter
+  locals and prepend `Destructure` statements to the function body block.
+  New fixtures: `tests/run/match_enum_guard` (owned parity),
+  `tests/oracle/match_enum_guard`, `tests/trace/match_enum_guard`,
+  `tests/run/tuple_param_pattern` (owned parity),
+  `tests/oracle/tuple_param_pattern`, `tests/trace/tuple_param_pattern`,
+  and `tests/ui/tuple_param_pattern_clauses`; the existing
+  `tests/ui/match_tuple_guard_enum` now checks a non-Bool enum guard
+  diagnostic. Unit tests cover enum guard lowering/coverage/duplicate/
+  non-Bool/non-exhaustive diagnostics, tuple parameter resolution and
+  prologue lowering, parser shape errors, and export/clause rejections.
+- **Tests and measured evidence (2026-12-29):**
+  - `cargo test -q -p octo-compiler --lib` (476/476).
+  - `cargo test -q -p octo-cli --test m0 --test oracle --test trace --test fmt`
+    (all green; owned parity for the new run fixtures).
+  - `cargo test -q -p octo-dev` (9 unit + 11 integration).
+  - Full workspace counts and the Clang 19/20/23 matrix are recorded in
+    `docs/ci-matrix.md` after this chunk's gate run.
+- **Non-goals kept:** no changes for unguarded enum IR, no new MIR/interpreter/
+  LLVM/owned constructs, no contract/ABI tuple parameter patterns, no enum
+  patterns nested in tuple patterns, no reference patterns or enum
+  or-patterns, no partial affine moves, and no external dependencies.
+- **Canonical docs:** `docs/design.md` tuple/pattern semantics,
+  `docs/forward-design.md` §14 C5.3, `docs/handover.md` immediate next slice
+  and pitfalls, `docs/plan.md` milestone history, `docs/ci-matrix.md`
+  workspace marker, `AGENTS.md` tuple summary, and `README.md` decision range.

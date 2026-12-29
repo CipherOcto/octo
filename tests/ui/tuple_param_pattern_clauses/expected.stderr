@@ -1,0 +1,3 @@
+error[E0004]: tuple parameter patterns are not supported on functions with requires/ensures clauses
+  --> tests/ui/tuple_param_pattern_clauses/input.octo:1:7
+  help: use a plain parameter and destructure it in the body

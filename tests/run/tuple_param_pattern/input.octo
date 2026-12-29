@@ -1,0 +1,28 @@
+enum Shape:
+    Circle((Int, Int))
+    Empty
+
+def sum_pair((a, b): (Int, Int)) -> Int:
+    return a + b
+
+def nested(((x, y), z): ((Int, Int), Int)) -> Int:
+    return x * 100 + y * 10 + z
+
+def affine((s, n): (Str, Int)) -> Int:
+    print(s)
+    return n
+
+def shape_area((kind, width): (Shape, Int)) -> Int:
+    match kind:
+        case Shape.Circle((a, b)) if a > width:
+            return a * b
+        case Shape.Circle((a, b)):
+            return a + b + width
+        case Shape.Empty:
+            return 0
+
+def main():
+    print(sum_pair((2, 3)))
+    print(nested(((4, 5), 6)))
+    print(affine(("hi" + "", 7)))
+    print(shape_area((Shape.Circle((4, 3)), 2)))

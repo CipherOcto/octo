@@ -2419,3 +2419,88 @@ workload (very large generated modules/batches) changes the size regime, any
 GPU toolchain/runtime decision is made explicitly, and real per-pass profiling
 shows a hotspot. Recorded here so the negative result is not rediscovered as a
 promising shortcut.
+
+## Plan review against Rust and Blood patterns (2026-12-29)
+
+This review checked the remaining-work clusters in `docs/forward-design.md`
+§13–§14 against the sibling `rust` and `blood` checkouts and the existing
+ontology extracts in git-ignored `scratch/ontology/`. It records transferable
+engineering patterns only; no sibling source was copied and no sibling
+repository was modified.
+
+### Ontology observations and coverage
+
+- `scratch/ontology/rustc_codegen_ssa.json` (2,139 entities, 3,721 relations,
+  35 `IMPLEMENTS`) is dominated by `src/back` (816), `src/mir` (478), `src`
+  (376), and `src/traits` (361); `rustc_codegen_llvm.json` (2,345 entities,
+  93 `IMPLEMENTS`) is dominated by `src/llvm` (644), `src/back` (286), and
+  `src/debuginfo` (164). The relation shape confirms the Rust backend split:
+  backend-agnostic MIR lowering, layout/ABI, and driver/linker interface live
+  outside backend-specific emission, with typed traits bridging the two.
+- `snake-crates.json` (1,150 entities, 3,447 relations, 7 `IMPLEMENTS`) is the
+  baseline graph of this repository; the comparison motivated the shared
+  backend-contract, verifier-token, and dataflow patterns below.
+- `blood-pkg.json` (4,001 entities) covers Blood's packages (UI/JS/Rust host
+  code), not its compiler: `.blood` sources are skipped by the offline parser.
+  Blood compiler observations therefore come from its source tree and docs,
+  not from that graph. The ontology extractor can be rerun on specific Rust
+  crates (for example `rustc_abi`, `rustc_borrowck`, `rustc_pattern_analysis`)
+  when planning those clusters, with outputs kept in `scratch/ontology/`.
+
+### Adoptable patterns mapped to the plan
+
+| # | Pattern | Sibling evidence | Plan effect |
+| --- | --- | --- | --- |
+| 1 | One layout/ABI source and a typed backend-agnostic codegen boundary; emitted bytes preserved during refactors | Blood `compiler/codegen/{layout,abi,frame_layout}.blood` and `compiler/llvm/AGENTS.md` (layout decided once, `FnAbi` rendering, typed policies not boolean modes); Rust `rustc_abi` plus `rustc_codegen_ssa/src/traits` and `src/mir` split shown by the ontology | Add a shared `layout`/`FnAbi` prerequisite before C8.1/C9.1; derive owned frame/scratch budgets from layout; split `x86_64.rs` into layout/frame/ABI/emitter modules; add golden emitted-byte preservation tests |
+| 2 | Generic fixed-point dataflow framework with forward/backward, per-edge effects, and result cursors; borrow/move checking over the CFG rather than source-shaped HIR | Rust `rustc_mir_dataflow/src/framework`, `rustc_borrowck` on MIR (`src/doc/rustc-dev-guide/src/borrow-check.md`, `mir/dataflow.md`); Blood `compiler/own/flow.blood` and `compiler/cfg` | Add a reusable dataflow module and move the CFG borrow/move/drop migration ahead of closures and structured regions so C3, C5, C6 loop invariants, and C7 share one flow engine |
+| 3 | Deterministic obligation/solver core with normalization, selection, overlap checks, canonical cache keys, and depth budgets | Rust `rustc_next_trait_solver`, `solve/trait-solving.md`, `coherence.md`; Blood traits/default tests and `effects.md` bounds | Factor one obligation engine before trait resolution; reuse it for C1 bounds, C3 shareability/discard classes, and C5 closure capture modes instead of three ad-hoc checks |
+| 4 | One canonical wire/schema codec with tag/field ordering and content hashes; one schema projection for reflection, serialization, and tooling | Blood `compiler/syntax/README.md` (`canon.blood`, canonical tag order, `DefHash`) and `compiler/derive`; Rust metadata-driven `rustc_metadata` | Use one canonical codec module for C4 interface artifacts, cache keys, C2 expansion manifests/schema, and C10 outline dumps; add golden digest and version-bump tests |
+| 5 | Fail-closed verifier tokens, no bypass flags, zero-search witness replay, offline-only SMT oracle | Blood `compiler/prove/README.md` (`VerifiedUnit`, fail-closed gate, zero-search replay, no SMT in CI) and `compiler/llvm/AGENTS.md` | Require verification tokens for optimizer/pass/interface consumption in C7/C8/C9; add witness replay and structured `unknown` reasons/hints in C6; keep any SMT differential check offline-only |
+| 6 | Demand-driven memoization plus red-green ordered dependency traces and hash comparison | Rust `src/doc/rustc-dev-guide/src/query.md` and `queries/incremental-compilation.md` (ordered reads, try-mark-green); Blood warm store (`blood load`, `compiler/store_v2`, `compiler/query`) | Add per-module query keys, ordered dependency traces, and red-green reuse checks in C4/C7/C10; test ordering and tampered-interface cases without adding workspace dependencies |
+| 7 | Pass-manager contract with validate-after-pass, deterministic before/after dumps, and generic-IR optimization before monomorphization | Rust `mir/passes.md`, `mir/optimizations.md` (`MirPass`, `run_optimization_passes`, mir-opt bless workflow); Blood `Emit`/`FnEmit` separation | Define the pass framework and validation hook before C7 transactions; add before/after snapshot tooling and a pre-monomorphization optimization boundary; keep default snapshots unchanged |
+| 8 | Closure capture-mode inference and environment/function desugaring | Rust `closure.md` (shared/mut/move capture and call-trait inference); Blood second-class closure rule and `compiler/own/closure_remap_tests.blood` | Add a shared capture-mode lattice module used by C5 closures and C3 workers; desugar to an environment struct plus ordinary function; reject escaping closures and dynamic dispatch |
+| 9 | Pattern usefulness/exhaustiveness matrix as a standalone analysis with witnesses, separate from lowering | Rust `rustc_pattern_analysis/src/{pat_column,usefulness,constructor,checks}.rs`; Blood guarded `catch` arms and `|` alternatives (`docs/guide/effects.md`) | Factor pattern matrix diagnostics out of resolve/lower before adding C5 pattern forms; reuse witnesses for diagnostics and keep guarded arms out of coverage |
+| 10 | Sealed meta/comptime pipeline with staging, validation, cache dedupe, expansion inspection, and optional native-vs-interpreter differential mode | Blood `compiler/comptime/{pipeline,prep,wire,validate,worker,fold,emit_lib_cache}.blood`, `BLOOD_COMPTIME_NATIVE`/`BLOOD_COMPTIME_DIFF`, `blood show --expanded`; Rust expansion hygiene/provenance | Make expansion staging and `octo-dev` expanded inspection explicit in C2; plan a differential meta-engine mode only if native meta is later added; keep declaration schema single-sourced |
+| 11 | Concrete structured-concurrency ownership rules: lexical scope/join, linear task handles, cancellation joins, value-returning failed channel sends, lexical mutex leases, deterministic interpreter VM, explicit wasm turn semantics | Blood `docs/guide/concurrency.md` (`scope`/`fork`/`all`/`race`, `Channel.try_send` returning `Full { item }`/`Closed { item }`, `Mutex.with`, deterministic fibers/virtual time, wasm single-turn, linear types) | Fix C3 semantics around moved-item returns, guard scopes, deterministic VM time, and wasm rejection; allow C3.1 to start with existing named worker functions so closures are not a hard prerequisite |
+| 12 | Single target-profile table and strict accepted-spelling/refusal tests; no hidden fallback | Blood `compiler/codegen/target_profile.blood`, `docs/targets.md`, CLI verb specs; Rust target/feature-gate tables | Keep C8.3/C9.5/C3 target facts in one table with explicit alias/refusal tests; encode unsupported feature/target combinations as typed errors |
+| 13 | Fast developer/agent loop: warm query store, map/show queries, filtered/seeded/replay tests and traces, compiler self-profile, baseline save/compare, lint ratchet, package-local short guides | Blood `docs/compiler-workflow.md` (`blood load`, `test -k/--list/--trace/--failed/--slowest`, replay tokens, `--seeds`/`--fuzz`, `--self-profile`, `bench --compare/--save`, `tools/lint-ratchet.sh`, package-local guides); Rust `tests/best-practices.md` and fixture directives | Add replay tokens/seeds/minimization and fixture directive/revision conventions in C10.3; add compiler self-profile/baseline compare in C10.4; split the oversized root guide into package-local worker guides now; add query helpers before token-compression work |
+| 14 | Prover-friendly idiom guidance and structured out-of-fragment reasons | Blood `compiler/prove/README.md` ("Code the prover can follow": ordered `requires`, early bounds, `&&` short-circuit) | Add proof-friendly idiom docs and hints for `unknown` in C6; keep negative fixtures asserting unsound shortcuts stay rejected |
+
+### Plan corrections applied
+
+- Add a shared-foundations wave before independent cluster work: canonical
+  schema/codec, shared layout/`FnAbi` plus backend contract, generic dataflow
+  framework with CFG borrow/move-drop migration, and the obligation engine.
+- Move CFG/dataflow migration ahead of closures and patterns, and make
+  structured concurrency's first slice usable with named worker functions so
+  C3 does not wait for C5 closures.
+- Make C8.1 frame/layout capacity and C9.1 aggregate ABI work consume the shared
+  layout/`FnAbi` descriptors instead of growing `x86_64.rs` local rules.
+- Add weak/linkonce symbol support and canonical interface codec/dependency
+  trace acceptance to C4, and verification-token/pass-manager/pre-mono
+  optimization boundaries to C7.
+- Split the root agent guide into package-local worker guides and add
+  replay/seed/self-profile workflow items to C10 without adding public CLI
+  flags ahead of implementation.
+- Retain the plan's deferrals and non-goals: no SMT solver in CI, no closure
+  escape or dynamic dispatch, no custom-index place chains, no wasm threading
+  without a decision, and no default-backend flip before measured parity.
+
+### Sources read for this review
+
+- Sibling docs/source: Blood `AGENTS.md`, `docs/compiler-workflow.md`,
+  `docs/guide/{concurrency,ownership,effects}.md`, `docs/targets.md`,
+  `compiler/README.md`, `compiler/syntax/README.md`,
+  `compiler/prove/README.md`, `compiler/llvm/AGENTS.md`, and directory listings
+  under `compiler/{codegen,cfg,own,comptime,derive,store_v2,drive}`.
+- Sibling docs/source: Rust `src/doc/rustc-dev-guide/src/{query.md,
+  queries/incremental-compilation.md,borrow-check.md,backend/backend-agnostic.md,
+  backend/lowering-mir.md,backend/monomorph.md,mir/dataflow.md,mir/passes.md,
+  mir/optimizations.md,closure.md,coherence.md,debuginfo/llvm-codegen.md,
+  tests/best-practices.md,fuzzing.md}` plus listings of
+  `compiler/rustc_pattern_analysis/src`, `rustc_mir_dataflow/src`,
+  `rustc_codegen_ssa/src/traits`, and `rustc_abi/src`.
+- Ontology outputs in `scratch/ontology/` (`README.md`,
+  `rustc_codegen_ssa.json`, `rustc_codegen_llvm.json`,
+  `rust-rustc-hir.json`, `rust-core-num.json`, `blood-pkg.json`,
+  `snake-crates.json`).

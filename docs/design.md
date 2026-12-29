@@ -302,8 +302,14 @@ def main():
   arm's pattern bindings, evaluate through a cloned scrutinee so a false guard
   falls through without consuming affine values, and exclude guarded arms
   from reachability coverage and exhaustiveness; non-Bool guards and guards on
-  enum/Option/Result matches are `E0004`. Or-patterns, reference patterns, and
-  enum patterns nested inside tuple patterns remain deferred.
+  enum/Option/Result matches are `E0004`. D383 factors the usefulness matrix
+  into the standalone `pattern.rs` module and adds `|` or-patterns inside tuple
+  match patterns: alternatives must bind the same names at the same tuple
+  positions (`E0004` otherwise), alternatives contribute to reachability and
+  exhaustiveness coverage, non-exhaustive diagnostics report a deterministic
+  missing witness pattern, and or-patterns on enum/Option/Result scrutinees
+  remain `E0004`. Reference patterns and enum patterns nested inside tuple
+  patterns remain deferred.
   Structural tuple
   values and numeric field places exist (D204), and D211 adds structural
   tuple equality (`==`/`!=`) for tuples whose elements are recursively
@@ -401,7 +407,7 @@ def main():
   syntax errors. `.clone()` clones affine elements; parenthesized tuple
   destructuring statements are D206, tuple match patterns with
   pattern-matrix reachability/exhaustiveness are D207, tuple match guards are
-  D217, and D211 adds
+  D217, tuple or-patterns are D383, and D211 adds
   `==`/`!=` over tuples whose elements are recursively `Int`, `Bool`, `Str`,
   or tuples (evaluating both tuple operands once, reading fields and comparing
   elements left-to-right; mismatched or unsupported element types are
@@ -2341,9 +2347,9 @@ path in trap strings) and snapshotted exactly.
   parenthesized tuple destructuring statements, D207 adds tuple match
   patterns with matrix reachability/exhaustiveness, D211 adds structural
   tuple equality/inequality, D212 adds integer-tuple ordering, and D217 adds
-  guarded tuple match arms). Tuple `ref` elements, or-patterns, enum match
-  guards, reference patterns, and mixed enum/tuple nested patterns remain
-  deferred.
+  guarded tuple match arms, and D383 adds tuple or-patterns and the standalone
+  pattern matrix). Tuple `ref` elements, enum match guards, reference
+  patterns, and mixed enum/tuple nested patterns remain deferred.
   Language-level floats,
   tensors, threads/parallel runtime APIs beyond D115's structured
   `parallel_map`, shared mutable state/atomics, and GPU/AI features remain out

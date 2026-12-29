@@ -74,6 +74,7 @@ pub enum TokenKind {
     Percent,
     Arrow,
     DotDot,
+    Pipe,
     // Layout
     Newline,
     Indent,
@@ -144,6 +145,7 @@ impl TokenKind {
             TokenKind::Percent => "`%`".to_string(),
             TokenKind::Arrow => "`->`".to_string(),
             TokenKind::DotDot => "`..`".to_string(),
+            TokenKind::Pipe => "`|`".to_string(),
             TokenKind::Newline => "newline".to_string(),
             TokenKind::Indent => "indent".to_string(),
             TokenKind::Dedent => "dedent".to_string(),
@@ -364,6 +366,13 @@ fn lex_content(
             ',' => {
                 tokens.push(Token {
                     kind: TokenKind::Comma,
+                    span: span_at(line_no, col_offset, i, source_id),
+                });
+                i += 1;
+            }
+            '|' => {
+                tokens.push(Token {
+                    kind: TokenKind::Pipe,
                     span: span_at(line_no, col_offset, i, source_id),
                 });
                 i += 1;
@@ -735,6 +744,13 @@ mod tests {
         assert!(tokens.contains(&TokenKind::In));
         assert!(tokens.contains(&TokenKind::DotDot));
         assert!(tokens.contains(&TokenKind::True));
+    }
+
+    #[test]
+    fn lexes_pipe_for_or_patterns() {
+        let tokens = kinds("x = 1 | 2\n");
+        assert!(tokens.contains(&TokenKind::Pipe));
+        assert_eq!(TokenKind::Pipe.describe(), "`|`");
     }
 
     #[test]

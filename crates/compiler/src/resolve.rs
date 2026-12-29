@@ -33,6 +33,7 @@ use crate::hir::{
     self, BinOp, Callee, ExternId, FunctionId, LocalId, LocalKind, Ty, TypeDefs, UnaryOp,
 };
 use crate::mono::{monomorphize, unify_pattern};
+use crate::pattern::{self, Ctor as PatCtor, Pat, PatternTypes};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParamMode {
@@ -4007,6 +4008,18 @@ impl<'a> FnCtx<'a> {
                     let _ = self.resolve_block(&arm.body);
                     continue;
                 }
+                ast::Pattern::Or { span, .. } => {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            *span,
+                            "or-patterns are only supported for tuple matches",
+                        )
+                        .with_hint("match a tuple value with `case (p1 | p2, ...):`"),
+                    );
+                    let _ = self.resolve_block(&arm.body);
+                    continue;
+                }
             };
             let mut variant_index: Option<usize> = None;
             if let Some(qualifier) = qualifier {
@@ -4247,25 +4260,48 @@ impl<'a> FnCtx<'a> {
     ) -> Option<hir::Stmt> {
         let scrutinee_ty = scrutinee.ty.clone();
         let mut patterns_ok = true;
+        let checker = TyPatterns;
+        let types = std::slice::from_ref(&scrutinee_ty);
         let mut plans = Vec::with_capacity(arms.len());
         for arm in arms {
-            let mut targets = Vec::new();
-            let mut tests = Vec::new();
-            let mut seen = HashSet::new();
             let mut path = Vec::new();
-            let pat = self.plan_tuple_match_pattern(
+            let planned = self.plan_tuple_match_pattern(
                 &arm.pattern,
                 &scrutinee_ty,
                 &mut path,
-                &mut targets,
-                &mut tests,
-                &mut seen,
                 &mut patterns_ok,
             );
+            let mut seen = HashSet::new();
+            let mut targets = Vec::with_capacity(planned.targets.len());
+            for target in planned.targets {
+                let binding = match target.binding {
+                    None => None,
+                    Some((name, binding_span)) => {
+                        let duplicate = !seen.insert(name.clone());
+                        if duplicate {
+                            self.diags.push(
+                                Diagnostic::new(
+                                    Code::Name,
+                                    binding_span,
+                                    format!("duplicate pattern binding `{name}`"),
+                                )
+                                .with_hint("use distinct binding names or `_`"),
+                            );
+                            patterns_ok = false;
+                        }
+                        Some((name, binding_span, duplicate))
+                    }
+                };
+                targets.push(PlannedTupleTarget {
+                    path: target.path,
+                    binding,
+                    ty: target.ty,
+                });
+            }
             plans.push(TupleMatchArmPlan {
-                pat,
+                pats: planned.pats,
                 targets,
-                tests,
+                tests: planned.tests,
             });
         }
         if patterns_ok && !plans.is_empty() {
@@ -4275,33 +4311,38 @@ impl<'a> FnCtx<'a> {
                 .iter()
                 .zip(plans.iter())
                 .filter(|(arm, _)| arm.guard.is_none())
-                .map(|(_, plan)| vec![plan.pat.clone()])
+                .flat_map(|(_, plan)| plan.pats.iter().map(|pat| vec![pat.clone()]))
                 .collect();
             for (index, arm) in arms.iter().enumerate() {
                 let prior_rows: Vec<Vec<Pat>> = arms[..index]
                     .iter()
                     .zip(plans[..index].iter())
                     .filter(|(arm, _)| arm.guard.is_none())
-                    .map(|(_, plan)| vec![plan.pat.clone()])
+                    .flat_map(|(_, plan)| plan.pats.iter().map(|pat| vec![pat.clone()]))
                     .collect();
-                if !tuple_match_useful(
-                    &prior_rows,
-                    std::slice::from_ref(&plans[index].pat),
-                    std::slice::from_ref(&scrutinee_ty),
-                ) {
+                let reachable = plans[index].pats.iter().any(|pat| {
+                    pattern::is_useful(&checker, &prior_rows, std::slice::from_ref(pat), types)
+                });
+                if !reachable {
                     self.diags.push(
                         Diagnostic::new(Code::Match, arm.span, "unreachable match arm")
                             .with_hint("remove this arm or reorder earlier patterns"),
                     );
                 }
             }
-            if tuple_match_useful(
-                &coverage_rows,
-                &[Pat::Wild],
-                std::slice::from_ref(&scrutinee_ty),
-            ) {
+            if pattern::is_useful(&checker, &coverage_rows, &[Pat::Wild], types) {
+                let message = match pattern::witness(&checker, &coverage_rows, types) {
+                    Some(witness) => format!(
+                        "non-exhaustive match: missing pattern `{}`",
+                        witness
+                            .first()
+                            .map(|pat| render_pattern_witness(pat, &scrutinee_ty))
+                            .unwrap_or_else(|| "_".to_string())
+                    ),
+                    None => "non-exhaustive match: missing pattern".to_string(),
+                };
                 self.diags.push(
-                    Diagnostic::new(Code::Match, span, "non-exhaustive match: missing pattern")
+                    Diagnostic::new(Code::Match, span, message)
                         .with_hint("cover every tuple element case or add a `case _:` arm"),
                 );
             }
@@ -4405,37 +4446,8 @@ impl<'a> FnCtx<'a> {
                 value: hidden_expr.clone(),
                 targets,
             };
-            let mut tests = Vec::with_capacity(plan.tests.len());
-            for test in &plan.tests {
-                let lhs =
-                    tuple_match_field_expr(&hidden_expr, &scrutinee_ty, &test.path, test.span);
-                let rhs = match &test.literal {
-                    TupleMatchLiteral::Int(value) => hir::Expr {
-                        kind: hir::ExprKind::Int(*value),
-                        ty: Ty::Int,
-                        span: test.span,
-                    },
-                    TupleMatchLiteral::Bool(value) => hir::Expr {
-                        kind: hir::ExprKind::Bool(*value),
-                        ty: Ty::Bool,
-                        span: test.span,
-                    },
-                    TupleMatchLiteral::Str(value) => hir::Expr {
-                        kind: hir::ExprKind::Str(value.clone()),
-                        ty: Ty::Str,
-                        span: test.span,
-                    },
-                };
-                tests.push(hir::Expr {
-                    kind: hir::ExprKind::Binary {
-                        op: BinOp::Eq,
-                        lhs: Box::new(lhs),
-                        rhs: Box::new(rhs),
-                    },
-                    ty: Ty::Bool,
-                    span: test.span,
-                });
-            }
+            let condition =
+                build_tuple_match_condition(&plan.tests, &hidden_expr, &scrutinee_ty, span);
             let body = self.resolve_block(&arm.body);
             let binding_locals = self.pop_scope();
             let then_body = vec![
@@ -4446,7 +4458,7 @@ impl<'a> FnCtx<'a> {
                 },
             ];
             lowered_arms.push(LoweredTupleArm {
-                tests,
+                condition,
                 then_body,
                 guard: guard_parts,
             });
@@ -4464,7 +4476,7 @@ impl<'a> FnCtx<'a> {
         let total = lowered_arms.len();
         for (index, arm) in lowered_arms.into_iter().enumerate().rev() {
             let is_last = index + 1 == total;
-            let tests = combine_tuple_match_tests(arm.tests, span);
+            let tests = arm.condition;
             if let Some(guard_parts) = arm.guard {
                 let cond = match tests {
                     Some(tests) => hir::Expr {
@@ -4530,46 +4542,24 @@ impl<'a> FnCtx<'a> {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn plan_tuple_match_pattern(
         &mut self,
         pattern: &ast::Pattern,
         expected: &Ty,
         path: &mut Vec<usize>,
-        targets: &mut Vec<PlannedTupleTarget>,
-        tests: &mut Vec<TupleMatchTest>,
-        seen: &mut HashSet<String>,
         ok: &mut bool,
-    ) -> Pat {
+    ) -> PlannedPattern {
         match pattern {
-            ast::Pattern::Wildcard { .. } => {
-                targets.push(PlannedTupleTarget {
+            ast::Pattern::Wildcard { .. } => wildcard_pattern(path, expected),
+            ast::Pattern::Ident { name, span } => PlannedPattern {
+                pats: vec![Pat::Wild],
+                tests: vec![vec![]],
+                targets: vec![RawPatternTarget {
                     path: path.clone(),
-                    binding: None,
+                    binding: Some((name.clone(), *span)),
                     ty: expected.clone(),
-                });
-                Pat::Wild
-            }
-            ast::Pattern::Ident { name, span } => {
-                let duplicate = !seen.insert(name.clone());
-                if duplicate {
-                    self.diags.push(
-                        Diagnostic::new(
-                            Code::Name,
-                            *span,
-                            format!("duplicate pattern binding `{name}`"),
-                        )
-                        .with_hint("use distinct binding names or `_`"),
-                    );
-                    *ok = false;
-                }
-                targets.push(PlannedTupleTarget {
-                    path: path.clone(),
-                    binding: Some((name.clone(), *span, duplicate)),
-                    ty: expected.clone(),
-                });
-                Pat::Wild
-            }
+                }],
+            },
             ast::Pattern::Int { value, span } => {
                 if *expected != Ty::Int {
                     self.diags.push(
@@ -4584,24 +4574,21 @@ impl<'a> FnCtx<'a> {
                         .with_hint("tuple patterns must match the element type"),
                     );
                     *ok = false;
-                    targets.push(PlannedTupleTarget {
+                    return wildcard_pattern(path, expected);
+                }
+                PlannedPattern {
+                    pats: vec![Pat::Ctor(PatCtor::Int(*value), Vec::new())],
+                    tests: vec![vec![TupleMatchTest {
+                        path: path.clone(),
+                        literal: TupleMatchLiteral::Int(*value),
+                        span: *span,
+                    }]],
+                    targets: vec![RawPatternTarget {
                         path: path.clone(),
                         binding: None,
                         ty: expected.clone(),
-                    });
-                    return Pat::Wild;
+                    }],
                 }
-                targets.push(PlannedTupleTarget {
-                    path: path.clone(),
-                    binding: None,
-                    ty: expected.clone(),
-                });
-                tests.push(TupleMatchTest {
-                    path: path.clone(),
-                    literal: TupleMatchLiteral::Int(*value),
-                    span: *span,
-                });
-                Pat::Ctor(PatCtor::Int(*value), Vec::new())
             }
             ast::Pattern::Bool { value, span } => {
                 if *expected != Ty::Bool {
@@ -4617,24 +4604,21 @@ impl<'a> FnCtx<'a> {
                         .with_hint("tuple patterns must match the element type"),
                     );
                     *ok = false;
-                    targets.push(PlannedTupleTarget {
+                    return wildcard_pattern(path, expected);
+                }
+                PlannedPattern {
+                    pats: vec![Pat::Ctor(PatCtor::Bool(*value), Vec::new())],
+                    tests: vec![vec![TupleMatchTest {
+                        path: path.clone(),
+                        literal: TupleMatchLiteral::Bool(*value),
+                        span: *span,
+                    }]],
+                    targets: vec![RawPatternTarget {
                         path: path.clone(),
                         binding: None,
                         ty: expected.clone(),
-                    });
-                    return Pat::Wild;
+                    }],
                 }
-                targets.push(PlannedTupleTarget {
-                    path: path.clone(),
-                    binding: None,
-                    ty: expected.clone(),
-                });
-                tests.push(TupleMatchTest {
-                    path: path.clone(),
-                    literal: TupleMatchLiteral::Bool(*value),
-                    span: *span,
-                });
-                Pat::Ctor(PatCtor::Bool(*value), Vec::new())
             }
             ast::Pattern::Str { value, span } => {
                 if *expected != Ty::Str {
@@ -4650,24 +4634,21 @@ impl<'a> FnCtx<'a> {
                         .with_hint("tuple patterns must match the element type"),
                     );
                     *ok = false;
-                    targets.push(PlannedTupleTarget {
+                    return wildcard_pattern(path, expected);
+                }
+                PlannedPattern {
+                    pats: vec![Pat::Ctor(PatCtor::Str(value.clone()), Vec::new())],
+                    tests: vec![vec![TupleMatchTest {
+                        path: path.clone(),
+                        literal: TupleMatchLiteral::Str(value.clone()),
+                        span: *span,
+                    }]],
+                    targets: vec![RawPatternTarget {
                         path: path.clone(),
                         binding: None,
                         ty: expected.clone(),
-                    });
-                    return Pat::Wild;
+                    }],
                 }
-                targets.push(PlannedTupleTarget {
-                    path: path.clone(),
-                    binding: None,
-                    ty: expected.clone(),
-                });
-                tests.push(TupleMatchTest {
-                    path: path.clone(),
-                    literal: TupleMatchLiteral::Str(value.clone()),
-                    span: *span,
-                });
-                Pat::Ctor(PatCtor::Str(value.clone()), Vec::new())
             }
             ast::Pattern::Tuple { elems, span } => {
                 let Ty::Tuple(elem_tys) = expected else {
@@ -4683,12 +4664,7 @@ impl<'a> FnCtx<'a> {
                         .with_hint("match the tuple shape of the value"),
                     );
                     *ok = false;
-                    targets.push(PlannedTupleTarget {
-                        path: path.clone(),
-                        binding: None,
-                        ty: expected.clone(),
-                    });
-                    return Pat::Wild;
+                    return wildcard_pattern(path, expected);
                 };
                 if elems.len() != elem_tys.len() {
                     self.diags.push(
@@ -4707,24 +4683,41 @@ impl<'a> FnCtx<'a> {
                         )),
                     );
                     *ok = false;
-                    targets.push(PlannedTupleTarget {
-                        path: path.clone(),
-                        binding: None,
-                        ty: expected.clone(),
-                    });
-                    return Pat::Wild;
+                    return wildcard_pattern(path, expected);
                 }
-                let mut subpats = Vec::with_capacity(elems.len());
+                let mut targets = Vec::new();
+                let mut combinations: Vec<(Vec<Pat>, Vec<TupleMatchTest>)> =
+                    vec![(Vec::new(), Vec::new())];
                 for (index, (elem, elem_ty)) in elems.iter().zip(elem_tys.iter()).enumerate() {
                     path.push(index);
-                    subpats.push(
-                        self.plan_tuple_match_pattern(
-                            elem, elem_ty, path, targets, tests, seen, ok,
-                        ),
-                    );
+                    let child = self.plan_tuple_match_pattern(elem, elem_ty, path, ok);
                     path.pop();
+                    targets.extend(child.targets);
+                    let child_alts: Vec<(Pat, Vec<TupleMatchTest>)> =
+                        child.pats.into_iter().zip(child.tests).collect();
+                    let mut next = Vec::new();
+                    for (base_pats, base_tests) in combinations {
+                        for (child_pat, child_tests) in &child_alts {
+                            let mut pats = base_pats.clone();
+                            pats.push(child_pat.clone());
+                            let mut tests = base_tests.clone();
+                            tests.extend(child_tests.clone());
+                            next.push((pats, tests));
+                        }
+                    }
+                    combinations = next;
                 }
-                Pat::Ctor(PatCtor::Tuple(elems.len()), subpats)
+                let mut pats = Vec::with_capacity(combinations.len());
+                let mut tests = Vec::with_capacity(combinations.len());
+                for (subs, group) in combinations {
+                    pats.push(Pat::Ctor(PatCtor::Tuple(elems.len()), subs));
+                    tests.push(group);
+                }
+                PlannedPattern {
+                    pats,
+                    tests,
+                    targets,
+                }
             }
             ast::Pattern::Variant { span, .. } => {
                 self.diags.push(
@@ -4736,12 +4729,48 @@ impl<'a> FnCtx<'a> {
                     .with_hint("tuple patterns use bindings, `_`, literals, and nested tuples"),
                 );
                 *ok = false;
-                targets.push(PlannedTupleTarget {
-                    path: path.clone(),
-                    binding: None,
-                    ty: expected.clone(),
-                });
-                Pat::Wild
+                wildcard_pattern(path, expected)
+            }
+            ast::Pattern::Or { alternatives, span } => {
+                let mut first_targets: Option<Vec<RawPatternTarget>> = None;
+                let mut consistent = true;
+                let mut pats = Vec::new();
+                let mut tests = Vec::new();
+                for alt in alternatives {
+                    let planned = self.plan_tuple_match_pattern(alt, expected, path, ok);
+                    match &first_targets {
+                        None => first_targets = Some(planned.targets.clone()),
+                        Some(first) => {
+                            if !raw_targets_compatible(first, &planned.targets) {
+                                consistent = false;
+                            }
+                        }
+                    }
+                    pats.extend(planned.pats);
+                    tests.extend(planned.tests);
+                }
+                if !consistent {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            *span,
+                            "or-pattern alternatives must bind the same names at the same positions",
+                        )
+                        .with_hint(
+                            "use identical binding names and tuple positions in every alternative, or `_`",
+                        ),
+                    );
+                    *ok = false;
+                }
+                if pats.is_empty() {
+                    return wildcard_pattern(path, expected);
+                }
+                PlannedPattern {
+                    pats,
+                    tests,
+                    targets: first_targets
+                        .unwrap_or_else(|| wildcard_pattern(path, expected).targets),
+                }
             }
         }
     }
@@ -11119,32 +11148,55 @@ fn stmt_returns(stmt: &hir::Stmt) -> bool {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum PatCtor {
-    Tuple(usize),
-    Bool(bool),
-    Int(i64),
-    Str(String),
+struct TyPatterns;
+
+impl PatternTypes for TyPatterns {
+    type Ty = Ty;
+
+    fn all_ctors(&self, ty: &Ty) -> Option<Vec<PatCtor>> {
+        match ty {
+            Ty::Bool => Some(vec![PatCtor::Bool(true), PatCtor::Bool(false)]),
+            Ty::Tuple(elems) => Some(vec![PatCtor::Tuple(elems.len())]),
+            _ => None,
+        }
+    }
+
+    fn field_types(&self, ctor: &PatCtor, ty: &Ty) -> Vec<Ty> {
+        match ctor {
+            PatCtor::Tuple(arity) => match ty {
+                Ty::Tuple(elems) => elems.clone(),
+                _ => vec![Ty::Int; *arity],
+            },
+            _ => Vec::new(),
+        }
+    }
 }
 
-/// Normalized tuple-match pattern used for matrix reachability and
-/// exhaustiveness analysis (D207).
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Pat {
-    Wild,
-    Ctor(PatCtor, Vec<Pat>),
-}
-
+#[derive(Clone)]
 enum TupleMatchLiteral {
     Int(i64),
     Bool(bool),
     Str(String),
 }
 
+#[derive(Clone)]
 struct TupleMatchTest {
     path: Vec<usize>,
     literal: TupleMatchLiteral,
     span: Span,
+}
+
+#[derive(Clone)]
+struct RawPatternTarget {
+    path: Vec<usize>,
+    binding: Option<(String, Span)>,
+    ty: Ty,
+}
+
+struct PlannedPattern {
+    pats: Vec<Pat>,
+    tests: Vec<Vec<TupleMatchTest>>,
+    targets: Vec<RawPatternTarget>,
 }
 
 struct PlannedTupleTarget {
@@ -11154,9 +11206,9 @@ struct PlannedTupleTarget {
 }
 
 struct TupleMatchArmPlan {
-    pat: Pat,
+    pats: Vec<Pat>,
     targets: Vec<PlannedTupleTarget>,
-    tests: Vec<TupleMatchTest>,
+    tests: Vec<Vec<TupleMatchTest>>,
 }
 
 struct TupleGuardParts {
@@ -11167,23 +11219,69 @@ struct TupleGuardParts {
 }
 
 struct LoweredTupleArm {
-    tests: Vec<hir::Expr>,
+    condition: Option<hir::Expr>,
     then_body: Vec<hir::Stmt>,
     guard: Option<TupleGuardParts>,
 }
 
-fn combine_tuple_match_tests(tests: Vec<hir::Expr>, span: Span) -> Option<hir::Expr> {
+fn combine_bool_tests(tests: Vec<hir::Expr>, op: BinOp, span: Span) -> Option<hir::Expr> {
     let mut iter = tests.into_iter();
     let first = iter.next()?;
     Some(iter.fold(first, |lhs, rhs| hir::Expr {
         kind: hir::ExprKind::Binary {
-            op: BinOp::And,
+            op,
             lhs: Box::new(lhs),
             rhs: Box::new(rhs),
         },
         ty: Ty::Bool,
         span,
     }))
+}
+
+fn build_tuple_match_condition(
+    alternatives: &[Vec<TupleMatchTest>],
+    hidden: &hir::Expr,
+    scrutinee_ty: &Ty,
+    span: Span,
+) -> Option<hir::Expr> {
+    if alternatives.is_empty() || alternatives.iter().any(|group| group.is_empty()) {
+        return None;
+    }
+    let mut conditions = Vec::with_capacity(alternatives.len());
+    for group in alternatives {
+        let mut tests = Vec::with_capacity(group.len());
+        for test in group {
+            let lhs = tuple_match_field_expr(hidden, scrutinee_ty, &test.path, test.span);
+            let rhs = match &test.literal {
+                TupleMatchLiteral::Int(value) => hir::Expr {
+                    kind: hir::ExprKind::Int(*value),
+                    ty: Ty::Int,
+                    span: test.span,
+                },
+                TupleMatchLiteral::Bool(value) => hir::Expr {
+                    kind: hir::ExprKind::Bool(*value),
+                    ty: Ty::Bool,
+                    span: test.span,
+                },
+                TupleMatchLiteral::Str(value) => hir::Expr {
+                    kind: hir::ExprKind::Str(value.clone()),
+                    ty: Ty::Str,
+                    span: test.span,
+                },
+            };
+            tests.push(hir::Expr {
+                kind: hir::ExprKind::Binary {
+                    op: BinOp::Eq,
+                    lhs: Box::new(lhs),
+                    rhs: Box::new(rhs),
+                },
+                ty: Ty::Bool,
+                span: test.span,
+            });
+        }
+        conditions.push(combine_bool_tests(tests, BinOp::And, span).expect("non-empty group"));
+    }
+    combine_bool_tests(conditions, BinOp::Or, span)
 }
 
 fn tuple_match_field_expr(base: &hir::Expr, ty: &Ty, path: &[usize], span: Span) -> hir::Expr {
@@ -11207,100 +11305,53 @@ fn tuple_match_field_expr(base: &hir::Expr, ty: &Ty, path: &[usize], span: Span)
     current
 }
 
-fn all_pat_ctors(ty: &Ty) -> Option<Vec<PatCtor>> {
-    match ty {
-        Ty::Bool => Some(vec![PatCtor::Bool(true), PatCtor::Bool(false)]),
-        Ty::Tuple(elems) => Some(vec![PatCtor::Tuple(elems.len())]),
-        _ => None,
+fn wildcard_pattern(path: &[usize], expected: &Ty) -> PlannedPattern {
+    PlannedPattern {
+        pats: vec![Pat::Wild],
+        tests: vec![vec![]],
+        targets: vec![RawPatternTarget {
+            path: path.to_vec(),
+            binding: None,
+            ty: expected.clone(),
+        }],
     }
 }
 
-fn pat_field_types(ctor: &PatCtor, ty: &Ty) -> Vec<Ty> {
-    match ctor {
-        PatCtor::Tuple(arity) => match ty {
-            Ty::Tuple(elems) => elems.clone(),
-            _ => vec![Ty::Int; *arity],
-        },
-        _ => Vec::new(),
-    }
+fn raw_targets_compatible(a: &[RawPatternTarget], b: &[RawPatternTarget]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b.iter()).all(|(left, right)| {
+            left.path == right.path
+                && left.ty == right.ty
+                && match (&left.binding, &right.binding) {
+                    (None, None) => true,
+                    (Some((left_name, _)), Some((right_name, _))) => left_name == right_name,
+                    _ => false,
+                }
+        })
 }
 
-fn pat_specialize(matrix: &[Vec<Pat>], ctor: &PatCtor, arity: usize) -> Vec<Vec<Pat>> {
-    let mut out = Vec::new();
-    for row in matrix {
-        match &row[0] {
-            Pat::Wild => {
-                let mut next = vec![Pat::Wild; arity];
-                next.extend_from_slice(&row[1..]);
-                out.push(next);
-            }
-            Pat::Ctor(head, subs) if head == ctor => {
-                let mut next = subs.clone();
-                next.extend_from_slice(&row[1..]);
-                out.push(next);
-            }
-            Pat::Ctor(..) => {}
-        }
-    }
-    out
-}
-
-/// Maranget-style usefulness test over the finite tuple/literal pattern
-/// matrix (D207). Returns true when `vector` matches at least one value not
-/// covered by any row of `matrix`.
-fn tuple_match_useful(matrix: &[Vec<Pat>], vector: &[Pat], types: &[Ty]) -> bool {
-    if vector.is_empty() {
-        return matrix.is_empty();
-    }
-    let ty = &types[0];
-    match &vector[0] {
-        Pat::Ctor(ctor, subs) => {
-            let fields = pat_field_types(ctor, ty);
-            let spec = pat_specialize(matrix, ctor, fields.len());
-            let mut next_types = fields;
-            next_types.extend_from_slice(&types[1..]);
-            let mut next_vec = subs.clone();
-            next_vec.extend_from_slice(&vector[1..]);
-            tuple_match_useful(&spec, &next_vec, &next_types)
-        }
-        Pat::Wild => {
-            let all = all_pat_ctors(ty);
-            let present: Vec<PatCtor> = matrix
+fn render_pattern_witness(pat: &Pat, ty: &Ty) -> String {
+    match pat {
+        Pat::Wild => "_".to_string(),
+        Pat::Ctor(PatCtor::Tuple(_), subs) => {
+            let elem_tys = match ty {
+                Ty::Tuple(elems) => elems.as_slice(),
+                _ => &[],
+            };
+            let parts: Vec<String> = subs
                 .iter()
-                .filter_map(|row| match &row[0] {
-                    Pat::Ctor(ctor, _) => Some(ctor.clone()),
-                    Pat::Wild => None,
+                .enumerate()
+                .map(|(index, sub)| {
+                    let sub_ty = elem_tys.get(index).unwrap_or(&Ty::Int);
+                    render_pattern_witness(sub, sub_ty)
                 })
                 .collect();
-            let complete = match &all {
-                Some(all) => all.iter().all(|ctor| present.iter().any(|p| p == ctor)),
-                None => false,
-            };
-            if complete {
-                for ctor in all.expect("complete signature has constructors") {
-                    let fields = pat_field_types(&ctor, ty);
-                    let arity = fields.len();
-                    let spec = pat_specialize(matrix, &ctor, arity);
-                    let mut next_types = fields;
-                    next_types.extend_from_slice(&types[1..]);
-                    let mut next_vec = vec![Pat::Wild; arity];
-                    next_vec.extend_from_slice(&vector[1..]);
-                    if tuple_match_useful(&spec, &next_vec, &next_types) {
-                        return true;
-                    }
-                }
-                false
-            } else {
-                let default: Vec<Vec<Pat>> = matrix
-                    .iter()
-                    .filter_map(|row| match &row[0] {
-                        Pat::Wild => Some(row[1..].to_vec()),
-                        Pat::Ctor(..) => None,
-                    })
-                    .collect();
-                tuple_match_useful(&default, &vector[1..], &types[1..])
-            }
+            format!("({})", parts.join(", "))
         }
+        Pat::Ctor(PatCtor::Bool(value), _) => if *value { "True" } else { "False" }.to_string(),
+        Pat::Ctor(PatCtor::Int(value), _) => value.to_string(),
+        Pat::Ctor(PatCtor::Str(value), _) => format!("{value:?}"),
+        Pat::Ctor(PatCtor::Enum(index), _) => format!("variant#{index}"),
     }
 }
 
@@ -16339,6 +16390,51 @@ def secret() -> Int:
                 "def f(p: (Int, Int)) -> Int:\n    match p:\n        case (x, x):\n            return x\n\ndef main():\n    return\n",
                 Code::Name,
                 "duplicate pattern binding `x`",
+            ),
+        ];
+        for (source, code, message) in cases {
+            let diags = resolve_str(source).unwrap_err();
+            assert!(
+                diags
+                    .iter()
+                    .any(|diag| diag.code == code && diag.message.contains(message)),
+                "missing {code:?} containing `{message}` in {diags:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn resolves_or_patterns_with_matrix_diagnostics() {
+        let hir = resolve_str(
+            "def f(p: (Int, Int)) -> Int:\n    match p:\n        case (1, x) | (2, x):\n            return x\n        case (y, _):\n            return y\n\ndef main():\n    print(f((1, 9)))\n",
+        )
+        .unwrap();
+        let f = hir.functions.iter().find(|f| f.name == "f").unwrap();
+        assert!(
+            format!("{:?}", f.body).contains("Or"),
+            "or-pattern condition should lower to an Or test"
+        );
+
+        let cases: [(&str, Code, &str); 4] = [
+            (
+                "def f(p: (Int, Int)) -> Int:\n    match p:\n        case (1, x) | (2, y):\n            return x\n        case (_, _):\n            return 0\n\ndef main():\n    print(f((1, 2)))\n",
+                Code::Type,
+                "or-pattern alternatives must bind the same names at the same positions",
+            ),
+            (
+                "def f(p: (Int, Bool)) -> Int:\n    match p:\n        case (_, True):\n            return 1\n        case (1 | 2, True):\n            return 2\n        case (_, False):\n            return 3\n\ndef main():\n    print(f((1, True)))\n",
+                Code::Match,
+                "unreachable match arm",
+            ),
+            (
+                "def f(x: Int) -> Int:\n    match (x, True):\n        case (1, True):\n            return 1\n        case (_, False):\n            return 2\n    return 0\n\ndef main():\n    print(f(1))\n",
+                Code::Match,
+                "missing pattern `(_, True)`",
+            ),
+            (
+                "def f(o: Option[Int]) -> Int:\n    match o:\n        case Some(v) | None:\n            return 0\n\ndef main():\n    print(f(Some(1)))\n",
+                Code::Type,
+                "or-patterns are only supported for tuple matches",
             ),
         ];
         for (source, code, message) in cases {

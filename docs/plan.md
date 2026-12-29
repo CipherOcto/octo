@@ -961,7 +961,10 @@ semantics, tests, and measurements.
      expands deterministic differential fuzzing to scalar/struct/enum/generic/
      contract feature families with replay tokens, seed ranges, level-based
      failure minimization, and optional run-fixture `backends` directives for
-     owned parity and unsupported-construct expectations. The complete
+     owned parity and unsupported-construct expectations, and D383 factors
+     tuple-match usefulness/exhaustiveness into the standalone `pattern.rs`
+     matrix with deterministic witness diagnostics and adds tuple-scrutinee
+     `|` or-patterns with identical-binding validation and coverage. The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module
      separate compilation, native tests, language-lowering edges, observability,

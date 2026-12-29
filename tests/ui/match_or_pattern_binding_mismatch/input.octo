@@ -1,0 +1,9 @@
+def f(p: (Int, Int)) -> Int:
+    match p:
+        case (1, x) | (2, y):
+            return x
+        case (_, _):
+            return 0
+
+def main():
+    print(f((1, 2)))

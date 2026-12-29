@@ -35,6 +35,7 @@ mod mono;
 pub mod obligation;
 pub mod optimizer;
 pub mod parser;
+pub mod pattern;
 pub mod plan;
 pub mod prove;
 pub mod resolve;

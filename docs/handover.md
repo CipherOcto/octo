@@ -182,11 +182,11 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 467 |
-| UI cases | 183 |
-| run cases | 73 |
-| oracle cases | 73 |
-| trace cases | 41 |
+| compiler unit tests | 474 |
+| UI cases | 184 |
+| run cases | 74 |
+| oracle cases | 74 |
+| trace cases | 42 |
 | prove cases | 229 |
 | wasm C exports | 192 |
 <!-- octo-dev counts end -->
@@ -244,9 +244,12 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   without consuming affine values, are excluded from reachability coverage
   and exhaustiveness, and reject non-Bool/enum guards (`E0004`). Partial
   moves out of place chains, `print`/`len`, tuple `ref` elements,
-  tuple/pattern parameter or `let` syntax, or-patterns, reference patterns,
-  enum patterns nested inside tuple patterns, and tuple
-  const/ABI/extern/export forms remain rejected. Proof-lite (D208) models
+  tuple/pattern parameter or `let` syntax, enum match guards, reference
+  patterns, enum patterns nested inside tuple patterns, enum-scrutinee
+  or-patterns, and tuple const/ABI/extern/export forms remain rejected; D383
+  allows tuple-scrutinee `|` or-patterns with identical bindings and reports
+  deterministic missing-witness diagnostics from the standalone `pattern.rs`
+  matrix. Proof-lite (D208) models
   structural tuples through the shared symbolic field/path machinery
   (parameters, literals, numeric fields, nested tuple/struct/list shapes,
   destructuring bindings, tuple return summaries, D207 tuple match guards,
@@ -2225,7 +2228,10 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D382 is the latest recorded slice (differential/fuzz corpus expansion:
+D383 is the latest recorded slice (standalone usefulness pattern matrix in
+`pattern.rs` with deterministic witness diagnostics, plus `|` tuple
+or-patterns with identical-binding validation and reachability/exhaustiveness
+coverage), following D382 (differential/fuzz corpus expansion:
 five deterministic scalar/struct/enum/generic/contract fuzz families with
 complexity levels, versioned `octo-fuzz-v1` replay tokens, inclusive seed-range
 runs, failure minimization, and optional `tests/run/*/backends` directives for

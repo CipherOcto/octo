@@ -241,7 +241,10 @@ the handover counts block.
   D042/D043 forms unchanged; partial place-chain moves stay rejected. Tuple
   `match` patterns (D207) accept tuple scrutinees with
   parenthesized patterns (at least two entries), `_` wildcards, identifier
-  bindings, `Int`/`Bool`/`Str` literals, and nested tuple patterns; the
+  bindings, `Int`/`Bool`/`Str` literals, nested tuple patterns, and `|`
+  or-patterns (D383, alternatives must bind the same names at the same tuple
+  positions and coverage/witness diagnostics come from standalone
+  `pattern.rs`); the
   scrutinee evaluates once into a hidden local, matrix-style reachability and
   exhaustiveness diagnostics (`E0007`) run before lowering, shape/literal
   type errors are `E0004`, and lowering reuses `Block`/`Assign`/`If`/
@@ -258,8 +261,8 @@ the handover counts block.
   a hidden field local plus an arm-prefix `Destructure` with `E0004` shape/
   arity diagnostics and `E0003` duplicate names. Do not add tuple ordering for
   non-integer tuples, `print`/`len`, tuple `ref` elements, tuple/pattern
-  parameter or `let` patterns, or-patterns, reference patterns, enum
-  patterns nested inside tuple patterns, tuple/pattern destructuring with
+  parameter or `let` patterns, enum-scrutinee or-patterns, reference patterns,
+  enum patterns nested inside tuple patterns, tuple/pattern destructuring with
   partial moves, or tuple const/ABI/extern/export forms without a new recorded
   decision and tests.
 - **Compound assignment (D039):** `target op= value` supports `+=`, `-=`,

@@ -321,6 +321,12 @@ pub enum Pattern {
     Str { value: String, span: Span },
     /// Parenthesized tuple pattern with at least two elements (D207).
     Tuple { elems: Vec<Pattern>, span: Span },
+    /// Or-pattern `p1 | p2 | ...` (D383); alternatives must bind the same
+    /// names at the same tuple positions.
+    Or {
+        alternatives: Vec<Pattern>,
+        span: Span,
+    },
 }
 
 impl Pattern {
@@ -332,7 +338,8 @@ impl Pattern {
             | Pattern::Int { span, .. }
             | Pattern::Bool { span, .. }
             | Pattern::Str { span, .. }
-            | Pattern::Tuple { span, .. } => *span,
+            | Pattern::Tuple { span, .. }
+            | Pattern::Or { span, .. } => *span,
         }
     }
 }

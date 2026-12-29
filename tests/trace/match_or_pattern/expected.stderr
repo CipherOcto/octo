@@ -1,0 +1,38 @@
+call main() | locals: (none)
+  call classify((1, true)) | locals: p=(1, true)
+  return 10 | locals: p=(1, true)
+print 10
+  call classify((2, true)) | locals: p=(2, true)
+  return 10 | locals: p=(2, true)
+print 10
+  call classify((3, false)) | locals: p=(3, false)
+  return 20 | locals: p=(3, false)
+print 20
+  call classify((7, true)) | locals: p=(7, true)
+  assign x = 7 | locals: p=(7, true), x=7
+  assign b = true | locals: p=(7, true), x=7, b=true
+  assign x = 7 | locals: p=(7, true), x=7, b=true, x=7
+  assign b = true | locals: p=(7, true), x=7, b=true, x=7, b=true
+  return 7 | locals: p=(7, true), x=7, b=true, x=7, b=true
+print 7
+  call bind((1, 9)) | locals: p=(1, 9)
+  assign x = 9 | locals: p=(1, 9), x=9
+  return 9 | locals: p=(1, 9), x=9
+print 9
+  call bind((2, 9)) | locals: p=(2, 9)
+  assign x = 9 | locals: p=(2, 9), x=9
+  return 9 | locals: p=(2, 9), x=9
+print 9
+  call bind((5, 9)) | locals: p=(5, 9)
+  assign y = 5 | locals: p=(5, 9), y=5
+  return 5 | locals: p=(5, 9), y=5
+print 5
+  call nested(((3, false), 4)) | locals: p=((3, false), 4)
+  assign n = 4 | locals: p=((3, false), 4), n=4
+  return 5 | locals: p=((3, false), 4), n=4
+print 5
+  call nested(((2, true), 4)) | locals: p=((2, true), 4)
+  assign n = 4 | locals: p=((2, true), 4), n=4
+  return 4 | locals: p=((2, true), 4), n=4
+print 4
+return | locals: (none)

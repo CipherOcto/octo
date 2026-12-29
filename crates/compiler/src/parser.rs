@@ -1388,6 +1388,20 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_pattern(&mut self) -> Result<Pattern, Diagnostic> {
+        let first = self.parse_pattern_atom()?;
+        if !self.at(&TokenKind::Pipe) {
+            return Ok(first);
+        }
+        let span = first.span();
+        let mut alternatives = vec![first];
+        while self.at(&TokenKind::Pipe) {
+            self.bump();
+            alternatives.push(self.parse_pattern_atom()?);
+        }
+        Ok(Pattern::Or { alternatives, span })
+    }
+
+    fn parse_pattern_atom(&mut self) -> Result<Pattern, Diagnostic> {
         match &self.peek().kind {
             TokenKind::LParen => self.parse_tuple_match_pattern(),
             TokenKind::Minus => {
@@ -2511,6 +2525,33 @@ mod tests {
         assert_eq!(err.code, Code::Syntax);
         assert!(err.message.contains("expected `:` after constant name"));
         let err = parse_str("pub const\ndef main():\n    return\n").unwrap_err();
+        assert_eq!(err.code, Code::Syntax);
+    }
+
+    #[test]
+    fn parses_or_patterns_in_tuple_matches() {
+        let program = parse_str(
+            "def main():\n    p = (1, True)\n    match p:\n        case (1 | 2, True | False):\n            print(1)\n",
+        )
+        .unwrap();
+        let Stmt::Match { arms, .. } = &program.functions[0].body[1] else {
+            panic!("expected match statement");
+        };
+        let Pattern::Tuple { elems, .. } = &arms[0].pattern else {
+            panic!("expected tuple pattern");
+        };
+        let Pattern::Or { alternatives, .. } = &elems[0] else {
+            panic!("expected or-pattern");
+        };
+        assert_eq!(alternatives.len(), 2);
+        assert!(matches!(alternatives[0], Pattern::Int { value: 1, .. }));
+        assert!(matches!(alternatives[1], Pattern::Int { value: 2, .. }));
+        assert!(matches!(elems[1], Pattern::Or { .. }));
+
+        let err = parse_str(
+            "def main():\n    p = (1, 2)\n    match p:\n        case (1 |, 2):\n            print(1)\n",
+        )
+        .unwrap_err();
         assert_eq!(err.code, Code::Syntax);
     }
 

@@ -20161,3 +20161,54 @@ Solution implemented in the driver/compiler:
   `docs/handover.md` immediate next slice, `docs/plan.md` roadmap/testing
   rules, `docs/ci-matrix.md` workspace marker, and `README.md` decision
   range.
+
+## D383 — Standalone pattern matrix and tuple or-patterns — 2026-12-29 — accepted
+
+- **Context:** C5.3 of the master remaining-work plan called for factoring
+  pattern reachability, exhaustiveness, and usefulness into a standalone
+  matrix analysis module with witness-producing diagnostics, independent of
+  resolver lowering, and then adding or-patterns over existing
+  literal/tuple patterns. Tuple match diagnostics previously lived inline in
+  `resolve.rs`, non-exhaustive errors named no concrete missing pattern, and
+  the parser/lexer had no `|` pattern syntax.
+- **Decision:** add `crates/compiler/src/pattern.rs` as the standalone
+  usefulness matrix. It defines `Ctor` (`Tuple`, `Bool`, `Int`, `Str` scalar,
+  `Enum`), `Pat` (`Wild`, `Ctor`), the `PatternTypes` trait (type, complete
+  constructor set, field types), and deterministic `is_useful`/`witness`
+  queries. Tuple `match` patterns accept `|`-separated alternatives at the
+  pattern-atom level (including inside nested tuple patterns). Every
+  alternative must bind the same names at the same tuple positions; otherwise
+  the diagnostic is `E0004`. Alternatives participate in matrix reachability
+  and exhaustiveness coverage, guarded arms remain excluded from coverage as
+  in D217, and non-exhaustive tuple matches now report a deterministic missing
+  witness pattern (for example ``missing pattern `(_, True)` ``). Or-patterns
+  on enum/Option/Result scrutinees remain rejected with `E0004`.
+- **Implementation:** `pattern.rs` is exported from `crates/compiler/src/lib.rs`;
+  `resolve.rs` uses it for tuple coverage/exhaustiveness with witness rendering
+  and rewrites tuple-match planning to flatten or-pattern alternatives into
+  condition groups while validating identical bindings. `lexer.rs` adds the
+  `Pipe` token, `formatter.rs` formats it as a spaced binary operator, `ast.rs`
+  adds `Pattern::Or`, and `parser.rs` parses `atom (| atom)*` as
+  `Pattern::Or`. New fixtures: `tests/run/match_or_pattern` (with `owned`
+  parity directive), `tests/oracle/match_or_pattern`,
+  `tests/trace/match_or_pattern`, and negative
+  `tests/ui/match_or_pattern_binding_mismatch`; the existing
+  `tests/ui/match_tuple_non_exhaustive` snapshot records the witness.
+  Unit tests cover the matrix on Bool/tuple/enum/infinite scalar domains,
+  `Pipe` lexing, parser or-pattern shape, and resolver binding-mismatch/
+  unreachable/guard/witness diagnostics.
+- **Tests and measured evidence (2026-12-29):**
+  - `cargo test -q -p octo-compiler --lib` (474/474).
+  - `cargo test -q -p octo-cli --test m0 --test oracle --test trace --test fmt`
+    (7/7 each), with the new run/oracle/trace cases and owned parity.
+  - `cargo test -q -p octo-dev` (updated fixture/count expectations).
+  - Full workspace counts and the Clang 19/20/23 matrix are recorded in
+    `docs/ci-matrix.md` after this chunk's gate run.
+- **Deferred under C5.3:** enum match guards, tuple parameter/`let` patterns,
+  enum patterns nested inside tuple patterns, reference patterns, partial
+  affine moves, and or-patterns on enum scrutinees remain explicitly rejected
+  until a separate decision specifies their semantics.
+- **Canonical docs:** `docs/design.md` tuple/pattern semantics,
+  `docs/forward-design.md` §14 C5.3, `docs/handover.md` immediate next slice
+  and pitfalls, `docs/plan.md` milestone history, `docs/ci-matrix.md`
+  workspace marker, `AGENTS.md` tuple summary, and `README.md` decision range.

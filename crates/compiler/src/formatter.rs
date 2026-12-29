@@ -230,6 +230,7 @@ fn token_text(kind: &TokenKind) -> String {
         TokenKind::Percent => "%".to_string(),
         TokenKind::Arrow => "->".to_string(),
         TokenKind::DotDot => "..".to_string(),
+        TokenKind::Pipe => "|".to_string(),
         TokenKind::Newline | TokenKind::Indent | TokenKind::Dedent | TokenKind::Eof => {
             String::new()
         }
@@ -309,6 +310,7 @@ fn is_binary_operator(kind: &TokenKind) -> bool {
             | TokenKind::Slash
             | TokenKind::Percent
             | TokenKind::Arrow
+            | TokenKind::Pipe
             | TokenKind::And
             | TokenKind::Or
     )

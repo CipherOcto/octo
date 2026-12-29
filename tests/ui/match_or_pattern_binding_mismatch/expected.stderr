@@ -1,0 +1,3 @@
+error[E0004]: or-pattern alternatives must bind the same names at the same positions
+  --> tests/ui/match_or_pattern_binding_mismatch/input.octo:3:14
+  help: use identical binding names and tuple positions in every alternative, or `_`

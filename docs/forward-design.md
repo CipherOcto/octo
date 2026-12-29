@@ -2796,6 +2796,128 @@ label.
   measured parity and recorded decisions; no default snapshot changes follow
   from OW1.
 
+### Pending for completeness
+
+This is the complete remaining owned-backend completeness inventory. Each item
+names the current rejection or gap, the implementation direction, and the exit
+evidence required before a recorded decision closes it. Genuine invariants
+(invalid place/type combinations, resolver-rejected ownership shapes such as
+affine by-value `ForList`, copy of affine values, missing entry points, and
+internal consistency labels) stay rejected unless a separate language decision
+changes them.
+
+1. **P1 — Decouple fixed frame scratch from aggregate width (OW2).** Owned
+   layout and frame allocation currently use one 34-qword `SCRATCH_STRIDE` for
+   struct/enum/tuple/vector payloads, scratch blocks, list conversion
+   temporaries, and C-ABI staging. Rejections (`struct-definition`,
+   `enum-definition`, `local-type`, `rvalue-vector`, `parameter-mode`,
+   `return-type`, `call-return-type`, `assign-place`, `compound-place`,
+   `rvalue-list`, and related labels) should be driven by computed sizes rather
+   than the fixed stride. Direction: compute per-function scratch/staging
+   regions from the actual types and temporary needs, separate layout qword
+   counts from block sizes, and keep frame offsets within addressing limits
+   with documented stack-size measurements. Exit: wide structs/enums/tuples/
+   vectors above the old bound compile and match LLVM on owned, with
+   deterministic frame/scratch sizing tests and measured stack usage.
+2. **P2 — Widen parameter and return ABI slot budgets (OW2).** Owned function
+   and call signatures accept at most six SysV GP argument slots, reduced to
+   five when a hidden aggregate/vector/list `sret` pointer is needed; wider
+   shapes report `parameter-count`, `return-type`, `call-arity`, or
+   `call-return-type`. Direction: implement SysV stack-argument passing and
+   stack returns for internal calls, then raise slot limits deterministically
+   and keep C/Rust wrapper signatures explicit. Exit: fixtures with more
+   parameters and mixed stack/sret shapes pass on owned and LLVM.
+3. **P3 — General aggregate and vector C ABI (OW5).** Owned C-ABI wrappers for
+   exports and `extern "C"` calls cover the classified scalar/string/list/
+   option/result/struct/enum/tuple shapes but still reject (`extern-signature`,
+   `export-signature`, `call-arg-mode`) general aggregates: structs with three
+   or more fields or affine fields, multi-field user enum variants, arbitrary
+   structural tuples, vector standalone/parameters/returns, lists of those
+   shapes, and remaining nested option/result compositions (including nested
+   affine string options beyond the depth limit). Direction: extend the
+   centralized `abi.rs` descriptors and parameter/return classification, share
+   layout/normalization helpers in `x86_64.rs`, and add LLVM/owned (and wasm
+   where applicable) differential fixtures per shape family. Exit: each newly
+   classified family has round-trip export/extern fixtures, tag/`Bool`
+   normalization, ownership-transfer tests, and no shape silently widens.
+4. **P4 — Pinned Rust ABI profile expansion (OW5).** Owned `export "Rust"`
+   wrappers cover only `Int`/`Bool`/borrowed-`Str` parameters and
+   `None`/`Int`/`Bool` returns within six slots; other language-permitted Rust
+   ABI shapes fail `export-signature`. Direction: only after a recorded Rust
+   ABI profile decision, add list/aggregate/owned-string/return handling to
+   `export_rust_abi_signature_ok`, wrapper generation, generated crate
+   scaffolding, and host tests. Exit: Rust-host fixtures cover all accepted
+   shapes with ownership and normalization parity on LLVM and owned.
+5. **P5 — Native profile support under owned (OW3).** Owned native
+   `build`/`run`/`--library`/`--rust-crate` and `--link` reject non-default
+   `--opt`/`--cpu` profiles in `driver.rs` and the CLI gates. Direction:
+   forward `TargetProfile::clang_flags()` to the external assembler/linker for
+   owned assembly compilation, thread the profile through linked and host
+   paths, and retain profile-tagged cache keys; document that owned codegen
+   itself is currently baseline x86-64 unless target-specific lowering is
+   added. Exit: profile acceptance tests for build/run/library/crate/link,
+   cache-isolation tests, and differential parity across profiles.
+6. **P6 — Wasm32 and target coverage under owned (OW3).** Owned selection
+   rejects `--target wasm32-unknown-unknown` and only emits x86-64 Linux SysV
+   assembly; any other target is also outside the owned emitter. Direction:
+   a recorded target-architecture decision before adding a wasm32 owned
+   emitter or reusing the textual path; keep the LLVM/wasm path canonical
+   until then and keep rejection explicit with no fallback. Exit: only after
+   a decision; otherwise this item stays closed as an explicit target
+   boundary.
+7. **P7 — Owned per-module separate compilation and module artifacts (OW3).**
+   Owned native builds lower the whole program through `owned_assembly`,
+   while LLVM separate compilation caches per-module objects and executables
+   keyed by module interfaces. Direction: emit owned per-module assembly/
+   object artifacts, reuse module semantic identities and backend-tagged cache
+   keys, and preserve symbol/visibility/collision rules. Exit: multi-module
+   owned builds match LLVM behavior and cache isolation; whole-program
+   single-module behavior remains unchanged.
+8. **P8 — Native test execution under owned (OW4).** Programs carrying test
+   definitions are accepted for native `run`/`build` like LLVM, but
+   `octo test` remains interpreter-only and there is no owned test runner or
+   native test-filter/list/exit-reporting contract. Direction: decide a test
+   runner entry/ABI and deterministic pass/fail output, emit test functions
+   and runner dispatch for owned, and verify trap/exit parity with the
+   interpreter. Exit: `octo test` (or an explicit native test command) matches
+   interpreter selection/output on owned with differential fixtures.
+9. **P9 — Remaining owned language-lowering edge coverage (OW1).**
+   Validation still has narrow labels that can surface for language-legal MIR:
+   `rvalue-move`, `rvalue-clone`, `rvalue-len`, `rvalue-parallel-map`,
+   `destructure`, `match`, `compound-operator`/`compound-place` shapes,
+   `assign-place`, `for-list`, `expr-str-value`/`expr-struct-value`/
+   `expr-vector-value`, `check-condition`, `callee`/`call-target`, and
+   `print-type`. Direction: run systematic differential corpus generation over
+   all type/operator/place combinations to distinguish unreachable invariants
+   from deferred lowering gaps, then close real gaps in bulk with shared
+   fixtures. Exit: every reachable label is either covered by parity tests or
+   documented as a language/invariant rejection with a negative test.
+10. **P10 — Owned optimizer and check optimization (S5).** The standalone
+    transactional optimizer prototype exists with selection disabled; owned
+    emission uses no simplification, dead-code elimination, inlining,
+    proof-lite-guided check stripping in codegen, or vector/parallel plan
+    selection. Direction: activate passes only under the §12 legality/plan/
+    transactional discipline with measured cost inputs, deterministic
+    snapshots, and revert on validation/budget failure; compare against the
+    LLVM path before any claim. Exit: measured benchmark table, pass-level
+    tests, no unmeasured thresholds, and selection remains opt-in until a
+    recorded decision.
+11. **P11 — Debug info, trace, and observability parity (completeness).**
+    Owned assembly does not emit DWARF/line tables or `.loc` debug records,
+    and `octo trace` stays interpreter-only; trap messages carry source spans
+    through interned messages. Direction: decide whether S6 requires debug
+    line tables, trace parity, or diagnostic provenance from owned artifacts;
+    implement only if required by the flip decision. Exit: documented
+    observability contract and tests if adopted.
+12. **P12 — Verification, benchmarks, and rollout gates (S5–S7).** Full
+    three-way differential fuzzing over the widened corpus, per-backend
+    performance comparison against LLVM, S6 default-backend flip decision, and
+    S7 self-hosting (runtime then compiler components with stage0/stage1/
+    stage2 artifacts) remain gated on the above work and on recorded
+    measurements. Exit: measured parity/superiority evidence, zero
+    crash/fallback on the corpus, and recorded S6/S7 decisions; LLVM remains
+    the default until then.
+
 ### Acceptance criteria for bulk workstreams
 
 Each bulk decision records: the grouped rejection labels covered, the shared

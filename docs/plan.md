@@ -938,7 +938,12 @@ semantics, tests, and measurements.
      language parity for arbitrary-width enum variant fields (within the
      layout stride), copy-aggregate `ForList` iteration, aggregate/list
      `Swap`, and native `run`/`build` acceptance of programs carrying test
-     definitions, with owned/LLVM differential fixtures.
+     definitions, with owned/LLVM differential fixtures. The complete
+     remaining owned-backend completeness inventory (structural capacity,
+     ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module
+     separate compilation, native tests, language-lowering edges, observability,
+     optimizer, and S5–S7 rollout gates) is tracked under "Pending for
+     completeness" in `docs/forward-design.md` §13.
    - S0 boundary freeze and three-way differential corpus convention first;
      S1 backend contract and invariant-amendment decision; S2 machine-IR
      verification prototype (scratch until promoted); S3 first x86-64 Linux

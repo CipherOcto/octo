@@ -2230,8 +2230,8 @@ workstream: arbitrary enum variant field counts within the layout stride,
 copy-aggregate `ForList` elements, aggregate/list `Swap`, and acceptance of
 programs carrying test definitions on native `run`/`build`, with
 owned/LLVM differential fixtures and a deterministic lowering test; the
-remaining rejected-work bulk workstreams are planned in
-`docs/forward-design.md` §13), following D375 (shared
+complete remaining owned-backend completeness inventory is under "Pending for
+completeness" in `docs/forward-design.md` §13), following D375 (shared
 `CAbiOptionStrResultShape` descriptor and side-query helpers in `abi.rs`,
 `c_abi_class_predicates!` `macro_rules!` predicate wrappers, `x86_64.rs`
 predicate aliases to the shared classifier, and reusable

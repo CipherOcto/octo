@@ -3361,6 +3361,39 @@ fn owned_executable_cache_is_isolated_and_reused() {
 }
 
 #[test]
+fn owned_nested_place_chains_match_llvm() {
+    let temp = TempDir::new("nested-places");
+    let source = temp.path().join("nested_places.octo");
+    fs::write(
+        &source,
+        "struct Box:\n    s: Str\n    p: (Int, Bool)\n\ndef main():\n    g: List[List[List[Int]]] = [[[1, 2], [3, 4]]]\n    g[0][0][0] = 9\n    g[0][0][1] += 5\n    g[0][1][0], g[0][0][0] = g[0][0][0], g[0][1][0]\n    print(g[0][0][0])\n    print(g[0][0][1])\n    print(g[0][1][0])\n    v: Vector[Int, 2] = [1, 2]\n    gv: List[List[Vector[Int, 2]]] = [[v]]\n    gv[0][0][1] = 7\n    gv[0][0][0] += 4\n    gv[0][0][0], gv[0][0][1] = gv[0][0][1], gv[0][0][0]\n    print(gv[0][0][0])\n    print(gv[0][0][1])\n    boxes: List[List[Box]] = [[Box(\"a\", (1, True))]]\n    boxes[0][0].s += \"!\"\n    boxes[0][0].p.0 += 5\n    print(boxes[0][0].s)\n    print(boxes[0][0].p.0)\n    sg: List[List[Str]] = [[\"x\", \"y\"]]\n    sg[0][0] += \"z\"\n    print(sg[0][0])\n    a: List[List[Int]] = [[1, 2], [3, 4]]\n    a[0][0], a[0][1] = a[0][1] + 1, a[0][0] + 2\n    print(a[0][0])\n    print(a[0][1])\n",
+    )
+    .expect("write nested place fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+
+    let llvm = run(None, &["run", source_str]);
+    let owned = run(Some("owned"), &["run", source_str]);
+    assert_eq!(owned.status.code(), llvm.status.code(), "exit mismatch");
+    assert_eq!(stdout(&owned), stdout(&llvm), "stdout mismatch");
+    assert_eq!(stderr(&owned), stderr(&llvm), "stderr mismatch");
+    assert_eq!(stdout(&owned), "3\n7\n9\n7\n5\na!\n6\nxz\n3\n3\n");
+
+    let exe = temp.path().join("nested-places-owned");
+    let build = octo(Some("owned"))
+        .args(["build", source_str, "-o", exe.to_str().unwrap()])
+        .output()
+        .expect("owned build starts");
+    assert!(
+        build.status.success(),
+        "owned nested-place build failed: {}",
+        stderr(&build)
+    );
+    let ran = Command::new(&exe).output().expect("built exe runs");
+    assert_eq!(ran.status.code(), Some(0));
+    assert_eq!(stdout(&ran), "3\n7\n9\n7\n5\na!\n6\nxz\n3\n3\n");
+}
+
+#[test]
 fn owned_separate_compilation_matches_llvm_and_reuses_module_cache() {
     let temp = TempDir::new("owned-multi-module");
     let source_dir = temp.path().join("modular");

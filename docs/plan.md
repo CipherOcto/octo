@@ -955,7 +955,9 @@ semantics, tests, and measurements.
      x86-64 backend per-module separate compilation with scoped module
      assembly, cross-module global symbols, backend-tagged module object and
      executable/library caches, and owned/LLVM multi-module differential and
-     cache-reuse tests. The complete
+     cache-reuse tests, and D381 closes reachable owned nested list-index and
+     vector-lane place-chain gaps for assignment, compound assignment, and
+     swaps with recursive chain validation and differential fixtures. The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module
      separate compilation, native tests, language-lowering edges, observability,

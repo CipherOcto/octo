@@ -2003,8 +2003,11 @@ source(s) + imports/prelude
   function; internal function and call signatures pass arguments beyond the
   six SysV GP slots on 16-byte-aligned caller stack slots read at
   `[rbp + 16 + 8*slot]`, while C/Rust wrapper signature budgets stay
-  unchanged. No LTO/PGO or environment-variable profile overrides are
-  implemented.
+  unchanged. D381 extends owned place-chain validation to nested list-index
+  and nested vector-lane bases for assignment, compound assignment, and swaps,
+  validating every nested index operand and element type recursively while
+  reusing the existing recursive place-address lowering. No LTO/PGO or
+  environment-variable profile overrides are implemented.
 - Warm native executable cache (D030): native `build`/`run` without `--link`
   look up a content-addressed executable keyed by a 128-bit local digest over
   the cache format version, emitted textual IR, resolved Clang path and

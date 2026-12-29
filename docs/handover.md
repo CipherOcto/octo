@@ -182,7 +182,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 466 |
+| compiler unit tests | 467 |
 | UI cases | 183 |
 | run cases | 72 |
 | oracle cases | 73 |
@@ -2225,8 +2225,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D380 is the latest recorded slice (owned x86-64 per-module separate
-compilation and module artifacts: scoped per-module assembly emission with
+D381 is the latest recorded slice (owned x86-64 nested place-chain validation
+closure for P9: recursive nested list-index and vector-lane place validation
+for assignment, compound assignment, and swaps, with deterministic lowering
+and owned/LLVM differential fixtures), following D380 (owned x86-64
+per-module separate compilation and module artifacts: scoped per-module
+assembly emission with
 cross-module `.globl` symbols and entry-only `main`, backend-tagged
 `oobj-`/`olobj-` object caches with profile flags and validated interface
 artifacts, `oexe-`/`olib-` module executable/library caches, multi-module

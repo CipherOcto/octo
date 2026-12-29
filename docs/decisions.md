@@ -20060,3 +20060,46 @@ Solution implemented in the driver/compiler:
   `docs/forward-design.md` §13 P7, `docs/handover.md` immediate next slice,
   `docs/plan.md` item 7, `docs/ci-matrix.md` workspace marker, and
   `README.md` decision range.
+
+## D381 — Owned x86-64 nested place-chain validation closure — 2026-12-29 — accepted
+
+- **Context:** P9 of the owned-completeness inventory calls for systematic
+  differential coverage of residual language-lowering rejection labels. A run
+  corpus sweep (all 72 `tests/run` fixtures) matched LLVM under owned, while
+  targeted probes found reachable gaps for nested list-index place chains and
+  nested vector lanes: assignment (`grid[i][j][k] = ...`,
+  `gv[0][0][lane] = ...`) and compound assignment/swap (`grid[i][j] += ...`,
+  `grid[i][j], grid[k][l] = ...`, nested lane compound/swap) were rejected by
+  the owned validator (`assign-place`, `compound-place`, `swap`) even though
+  resolver/MIR and LLVM accepted them and the owned emitter already handled
+  recursive list-index and lane address lowering.
+- **Decision:** validate list-index place chains recursively from
+  local/field/index roots (including every nested index operand and element
+  type), and accept nested `Place::Index` bases for owned assignment, compound
+  assignment, swap, and vector-lane places. Keep existing place grammar,
+  evaluation order, bounds traps, custom-index restrictions, and ABI
+  signature rejections unchanged; no new MIR or codegen path is introduced.
+- **Implementation:** `crates/compiler/src/x86_64.rs` adds
+  `validate_place_index_chains`, replaces the previous local/field-only base
+  checks in `validate_vector_lane_place`, `AssignPlace`, `CompoundAssign`, and
+  `Swap`, and validates nested index chains for `RValue::Field`/`RValue::Index`
+  reads. Unit test
+  `x86_64::tests::lowers_nested_place_chains_for_assign_compound_and_swap`
+  pins deterministic lowering of triple nested list indices and nested vector
+  lanes. `crates/cli/tests/backend.rs` adds
+  `owned_nested_place_chains_match_llvm` covering nested list assignment/
+  compound/swap, nested vector lane assignment/compound/swap, nested struct
+  field string/tuple compounds, nested string compounds, and parallel nested
+  place assignment across owned and LLVM run/build paths.
+- **Tests and measured evidence (2026-12-29):**
+  - `cargo test -q -p octo-compiler --lib` (467/467).
+  - `cargo test -q -p octo-cli --test backend` (102/102).
+  - Full workspace counts and the Clang 19/20/23 matrix are recorded in
+    `docs/ci-matrix.md` after this chunk's gate run.
+- **Non-goals kept:** no resolver or language syntax change, no new place form
+  or custom-index place projection, no ABI expansion (P3/P4 remain explicit),
+  no backend codegen change, no fallback to LLVM, and no default-backend flip.
+- **Canonical docs:** `docs/design.md` owned place paragraph,
+  `docs/forward-design.md` §13 P9, `docs/handover.md` immediate next slice,
+  `docs/plan.md` item 7, `docs/ci-matrix.md` workspace marker, and
+  `README.md` decision range.

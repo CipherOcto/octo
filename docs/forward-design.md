@@ -2890,11 +2890,17 @@ changes them.
    `destructure`, `match`, `compound-operator`/`compound-place` shapes,
    `assign-place`, `for-list`, `expr-str-value`/`expr-struct-value`/
    `expr-vector-value`, `check-condition`, `callee`/`call-target`, and
-   `print-type`. Direction: run systematic differential corpus generation over
-   all type/operator/place combinations to distinguish unreachable invariants
-   from deferred lowering gaps, then close real gaps in bulk with shared
-   fixtures. Exit: every reachable label is either covered by parity tests or
-   documented as a language/invariant rejection with a negative test.
+   `print-type`. Partially implemented in D381: a full run-corpus sweep
+   matched LLVM, and owned validation now accepts nested list-index and
+   vector-lane place chains for assignment, compound assignment, and swap,
+   with recursive nested-index operand/type validation and differential
+   fixtures; residual labels stay explicit resolver/type, gated-ABI, or
+   representation-boundary rejections with no fallback. Direction: continue
+   systematic differential corpus generation over remaining type/operator/
+   place combinations to distinguish unreachable invariants from deferred
+   lowering gaps, then close real gaps in bulk with shared fixtures. Exit:
+   every reachable label is either covered by parity tests or documented as a
+   language/invariant rejection with a negative test.
 10. **P10 — Owned optimizer and check optimization (S5).** The standalone
     transactional optimizer prototype exists with selection disabled; owned
     emission uses no simplification, dead-code elimination, inlining,

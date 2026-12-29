@@ -1141,6 +1141,36 @@ fn validate_operand(
     ty
 }
 
+/// Validate every list-index place chain transitively rooted at a local or
+/// field place, checking nested index operands and element types (D381).
+fn validate_place_index_chains(
+    errors: &mut Vec<Unsupported>,
+    program: &mir::Program,
+    function: &mir::Function,
+    place: &Place,
+) -> bool {
+    match place {
+        Place::Local(_) => true,
+        Place::Field { base, .. } => validate_place_index_chains(errors, program, function, base),
+        Place::Index {
+            base,
+            base_ty,
+            index,
+            elem_ty,
+            span,
+        } => {
+            matches!(
+                base.as_ref(),
+                Place::Local(_) | Place::Field { .. } | Place::Index { .. }
+            ) && validate_place_index_chains(errors, program, function, base)
+                && place_ty(program, function, base).as_ref() == Some(base_ty)
+                && list_elem_ty(base_ty).as_ref() == Some(elem_ty)
+                && validate_operand(errors, function, index, *span) == Some(Ty::Int)
+        }
+        Place::Lane { .. } => false,
+    }
+}
+
 fn validate_owned_val(
     errors: &mut Vec<Unsupported>,
     function: &mir::Function,
@@ -2011,7 +2041,8 @@ fn validate_rvalue(
                 .as_ref()
                 .and_then(|base_ty| field_info(program, base_ty, *field))
                 .map(|(field_ty, _)| field_ty == *ty)
-                .unwrap_or(false);
+                .unwrap_or(false)
+                && validate_place_index_chains(errors, program, function, base);
             if !ok {
                 unsupported(errors, &function.symbol, span, "rvalue-field");
             }
@@ -2028,7 +2059,8 @@ fn validate_rvalue(
             let base_ok = matches!(
                 base,
                 Place::Local(_) | Place::Field { .. } | Place::Index { .. }
-            ) && base_elem.as_ref() == Some(elem_ty);
+            ) && validate_place_index_chains(errors, program, function, base)
+                && base_elem.as_ref() == Some(elem_ty);
             let index_ty = validate_operand(errors, function, index, *index_span);
             if !base_ok || index_ty != Some(Ty::Int) {
                 unsupported(errors, &function.symbol, *index_span, "rvalue-index");
@@ -2191,18 +2223,8 @@ fn validate_vector_lane_place(
 ) -> bool {
     let base_place_ok = match base {
         Place::Local(_) => true,
-        Place::Field { .. } => true,
-        Place::Index {
-            base: list_base,
-            base_ty: list_ty_,
-            index: list_index,
-            elem_ty: list_elem,
-            span: list_span,
-        } => {
-            matches!(list_base.as_ref(), Place::Local(_) | Place::Field { .. })
-                && place_ty(program, function, list_base).as_ref() == Some(list_ty_)
-                && list_elem_ty(list_ty_).as_ref() == Some(list_elem)
-                && validate_operand(errors, function, list_index, *list_span) == Some(Ty::Int)
+        Place::Field { .. } | Place::Index { .. } => {
+            validate_place_index_chains(errors, program, function, base)
         }
         Place::Lane { .. } => false,
     };
@@ -2307,7 +2329,8 @@ fn validate_stmt(
         Stmt::AssignPlace { place, ty, value } => {
             match place {
                 Place::Field { base, base_ty, .. } => {
-                    let base_ok = place_ty(program, function, base).as_ref() == Some(base_ty)
+                    let base_ok = validate_place_index_chains(errors, program, function, base)
+                        && place_ty(program, function, base).as_ref() == Some(base_ty)
                         && matches!(base_ty, Ty::Struct(_) | Ty::Tuple(_));
                     let place_matches =
                         place_ty(program, function, place).as_ref() == Some(ty) && base_ok;
@@ -2340,20 +2363,9 @@ fn validate_stmt(
                         unsupported(errors, &function.symbol, *span, "assign-place");
                     }
                 }
-                Place::Index {
-                    base,
-                    base_ty,
-                    index,
-                    elem_ty,
-                    span,
-                } => {
-                    let expected_elem = list_elem_ty(base_ty);
-                    let base_ok = matches!(
-                        base.as_ref(),
-                        Place::Local(_) | Place::Field { .. } | Place::Index { .. }
-                    ) && place_ty(program, function, base).as_ref() == Some(base_ty)
-                        && expected_elem.as_ref() == Some(elem_ty);
-                    let index_ty = validate_operand(errors, function, index, *span);
+                Place::Index { span, .. } => {
+                    let base_ok = validate_place_index_chains(errors, program, function, place)
+                        && place_ty(program, function, place).as_ref() == Some(ty);
                     let supported = scalar_ty(ty)
                         || *ty == Ty::Str
                         || vector_parts(ty).is_some()
@@ -2361,7 +2373,7 @@ fn validate_stmt(
                         || list_ty_value_ok(program, ty)
                         || enum_info_ty(program, ty).is_some()
                         || matches!(ty, Ty::Struct(name) if struct_layout(program, name).is_some());
-                    let ok = base_ok && *ty == *elem_ty && index_ty == Some(Ty::Int) && supported;
+                    let ok = base_ok && supported;
                     if !ok {
                         unsupported(errors, &function.symbol, *span, "assign-place");
                     }
@@ -2418,7 +2430,8 @@ fn validate_stmt(
                     }
                 }
                 Place::Field { base, base_ty, .. } => {
-                    let base_ok = place_ty(program, function, base).as_ref() == Some(base_ty)
+                    let base_ok = validate_place_index_chains(errors, program, function, base)
+                        && place_ty(program, function, base).as_ref() == Some(base_ty)
                         && matches!(base_ty, Ty::Struct(_) | Ty::Tuple(_));
                     if !base_ok {
                         unsupported(errors, &function.symbol, *span, "compound-place");
@@ -2426,25 +2439,12 @@ fn validate_stmt(
                         unsupported(errors, &function.symbol, *span, "compound-place-type");
                     }
                 }
-                Place::Index {
-                    base,
-                    base_ty,
-                    index,
-                    span: index_span,
-                    ..
-                } => {
-                    let base_ok = matches!(base.as_ref(), Place::Local(_) | Place::Field { .. })
-                        && place_ty(program, function, base).as_ref() == Some(base_ty)
-                        && list_ty(base_ty);
+                Place::Index { .. } => {
+                    let base_ok = validate_place_index_chains(errors, program, function, place);
                     if !base_ok {
                         unsupported(errors, &function.symbol, *span, "compound-place");
                     } else if place_ty(program, function, place).as_ref() != Some(ty) {
                         unsupported(errors, &function.symbol, *span, "compound-place-type");
-                    } else {
-                        let index_ty = validate_operand(errors, function, index, *index_span);
-                        if index_ty != Some(Ty::Int) {
-                            unsupported(errors, &function.symbol, *span, "compound-place");
-                        }
                     }
                 }
                 Place::Lane {
@@ -2481,19 +2481,11 @@ fn validate_stmt(
                     Place::Local(_) => true,
                     Place::Field { base, base_ty, .. } => {
                         matches!(base_ty, Ty::Struct(_) | Ty::Tuple(_))
+                            && validate_place_index_chains(errors, program, function, base)
                             && place_ty(program, function, base).as_ref() == Some(base_ty)
                     }
-                    Place::Index {
-                        base,
-                        base_ty,
-                        index,
-                        elem_ty,
-                        span,
-                    } => {
-                        matches!(base.as_ref(), Place::Local(_) | Place::Field { .. })
-                            && place_ty(program, function, base).as_ref() == Some(base_ty)
-                            && list_elem_ty(base_ty).as_ref() == Some(elem_ty)
-                            && validate_operand(errors, function, index, *span) == Some(Ty::Int)
+                    Place::Index { .. } => {
+                        validate_place_index_chains(errors, program, function, place)
                     }
                     Place::Lane {
                         base,
@@ -18630,6 +18622,17 @@ mod tests {
                 .iter()
                 .any(|error| error.construct == "extern-signature")
         );
+    }
+
+    #[test]
+    fn lowers_nested_place_chains_for_assign_compound_and_swap() {
+        let source = "def main():\n    g: List[List[List[Int]]] = [[[1, 2], [3, 4]]]\n    g[0][0][0] = 9\n    g[0][0][1] += 5\n    g[0][1][0], g[0][0][0] = g[0][0][0], g[0][1][0]\n    v: Vector[Int, 2] = [1, 2]\n    gv: List[List[Vector[Int, 2]]] = [[v]]\n    gv[0][0][1] = 7\n    gv[0][0][0] += 4\n    gv[0][0][0], gv[0][0][1] = gv[0][0][1], gv[0][0][0]\n    print(g[0][0][0] + g[0][0][1] + g[0][1][0] + gv[0][0][0] + gv[0][0][1])\n";
+        let program = compile(source);
+        let first = lower(&program).expect("nested place chains lower");
+        let second = lower(&program).expect("nested place chains lower twice");
+        assert_eq!(first, second);
+        assert!(first.contains(".Lbounds_ok_"));
+        assert!(first.contains("imul r9, rcx, 16"));
     }
 
     #[test]

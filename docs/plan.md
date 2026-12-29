@@ -980,7 +980,10 @@ semantics, tests, and measurements.
      single-file inspection queries, and D388 adds proof-lite constant-divisor
      quotient/remainder sharing and bounded congruence decomposition for
      parity/divisibility/quotient-sum obligations, and D389 adds explicit
-     `let` fresh-local bindings and `let` tuple destructuring. The complete
+     `let` fresh-local bindings and `let` tuple destructuring, and D390 adds
+     enum/Option/Result variant patterns nested inside tuple match patterns
+     (with a new `IsVariant` discriminant test across HIR/MIR/backends/proof-
+     lite). The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module
      separate compilation, native tests, language-lowering edges, observability,

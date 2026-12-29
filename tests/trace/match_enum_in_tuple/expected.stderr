@@ -1,0 +1,139 @@
+call main() | locals: (none)
+  call describe((Some(3), 0)) | locals: p=(Some(3), 0)
+  assign v = 3 | locals: p=(Some(3), 0), v=3
+  return 103 | locals: p=(Some(3), 0), v=3
+print 103
+  call describe((Some(3), 4)) | locals: p=(Some(3), 4)
+  assign n = 4 | locals: p=(Some(3), 4), n=4
+  assign v = 3 | locals: p=(Some(3), 4), v=3, n=4
+  assign n = 4 | locals: p=(Some(3), 4), v=3, n=4, n=4
+  assign v = 3 | locals: p=(Some(3), 4), v=3, n=4, v=3, n=4
+  return 7 | locals: p=(Some(3), 4), v=3, n=4, v=3, n=4
+print 7
+  call describe((Some(7), 4)) | locals: p=(Some(7), 4)
+  assign n = 4 | locals: p=(Some(7), 4), n=4
+  assign v = 7 | locals: p=(Some(7), 4), v=7, n=4
+  assign n = 4 | locals: p=(Some(7), 4), v=7, n=4, n=4
+  assign v = 7 | locals: p=(Some(7), 4), v=7, n=4, v=7, n=4
+  return 74 | locals: p=(Some(7), 4), v=7, n=4, v=7, n=4
+print 74
+  call describe((None, 4)) | locals: p=(None, 4)
+  assign n = 4 | locals: p=(None, 4), n=4
+  assign n = 4 | locals: p=(None, 4), n=4, n=4
+  return 4 | locals: p=(None, 4), n=4, n=4
+print 4
+  call shapes((Shape.Circle((3, 5)), true)) | locals: p=(Shape.Circle((3, 5)), true)
+  assign a = 3 | locals: p=(Shape.Circle((3, 5)), true), a=3
+  assign b = 5 | locals: p=(Shape.Circle((3, 5)), true), a=3, b=5
+  return 15 | locals: p=(Shape.Circle((3, 5)), true), a=3, b=5
+print 15
+  call shapes((Shape.Circle((3, 5)), false)) | locals: p=(Shape.Circle((3, 5)), false)
+  assign a = 3 | locals: p=(Shape.Circle((3, 5)), false), a=3
+  assign b = 5 | locals: p=(Shape.Circle((3, 5)), false), a=3, b=5
+  return 8 | locals: p=(Shape.Circle((3, 5)), false), a=3, b=5
+print 8
+  call shapes((Shape.Square(4), true)) | locals: p=(Shape.Square(4), true)
+  assign x = 4 | locals: p=(Shape.Square(4), true), x=4
+  return 16 | locals: p=(Shape.Square(4), true), x=4
+print 16
+  call shapes((Shape.Empty, false)) | locals: p=(Shape.Empty, false)
+  return 0 | locals: p=(Shape.Empty, false)
+print 0
+  call affine((Some("hi"), 0)) | locals: p=(Some("hi"), 0)
+  assign s = "hi" | locals: s="hi"
+  return "hi" | locals: (none)
+print "hi"
+  call affine((Some("hi"), 1)) | locals: p=(Some("hi"), 1)
+  assign s = "hi" | locals: s="hi"
+  return "hi!" | locals: (none)
+print "hi!"
+  call affine((None, 5)) | locals: p=(None, 5)
+  return "none" | locals: (none)
+print "none"
+  call guarded_affine((Some("a"), 1)) | locals: p=(Some("a"), 1)
+  assign s = "a" | locals: s="a"
+  assign s = "a" | locals: s="a", s="a"
+  return "a!" | locals: (none)
+print "a!"
+  call guarded_affine((Some("b"), 1)) | locals: p=(Some("b"), 1)
+  assign s = "b" | locals: s="b"
+  assign s = "b" | locals: s="b", s="b"
+  return "b?" | locals: (none)
+print "b?"
+  call guarded_affine((None, 1)) | locals: p=(None, 1)
+  return "none" | locals: (none)
+print "none"
+  call nested(((Some(2), 2), 9)) | locals: p=((Some(2), 2), 9)
+  assign a = 2 | locals: p=((Some(2), 2), 9), a=2
+  assign b = 9 | locals: p=((Some(2), 2), 9), a=2, b=9
+  assign v = 2 | locals: p=((Some(2), 2), 9), v=2, a=2, b=9
+  assign a = 2 | locals: p=((Some(2), 2), 9), v=2, a=2, b=9, a=2
+  assign b = 9 | locals: p=((Some(2), 2), 9), v=2, a=2, b=9, a=2, b=9
+  assign v = 2 | locals: p=((Some(2), 2), 9), v=2, a=2, b=9, v=2, a=2, b=9
+  return 11 | locals: p=((Some(2), 2), 9), v=2, a=2, b=9, v=2, a=2, b=9
+print 11
+  call nested(((Some(2), 3), 9)) | locals: p=((Some(2), 3), 9)
+  assign a = 3 | locals: p=((Some(2), 3), 9), a=3
+  assign b = 9 | locals: p=((Some(2), 3), 9), a=3, b=9
+  assign v = 2 | locals: p=((Some(2), 3), 9), v=2, a=3, b=9
+  assign a = 3 | locals: p=((Some(2), 3), 9), v=2, a=3, b=9, a=3
+  assign b = 9 | locals: p=((Some(2), 3), 9), v=2, a=3, b=9, a=3, b=9
+  assign v = 2 | locals: p=((Some(2), 3), 9), v=2, a=3, b=9, v=2, a=3, b=9
+  return 12 | locals: p=((Some(2), 3), 9), v=2, a=3, b=9, v=2, a=3, b=9
+print 12
+  call nested(((None, 3), 9)) | locals: p=((None, 3), 9)
+  assign a = 3 | locals: p=((None, 3), 9), a=3
+  assign b = 9 | locals: p=((None, 3), 9), a=3, b=9
+  assign a = 3 | locals: p=((None, 3), 9), a=3, b=9, a=3
+  assign b = 9 | locals: p=((None, 3), 9), a=3, b=9, a=3, b=9
+  return -6 | locals: p=((None, 3), 9), a=3, b=9, a=3, b=9
+print -6
+  call mode_value((Mode.Big(3), 10)) | locals: m=(Mode.Big(3), 10)
+  assign k = 10 | locals: m=(Mode.Big(3), 10), k=10
+  assign x = 3 | locals: m=(Mode.Big(3), 10), x=3, k=10
+  assign k = 10 | locals: m=(Mode.Big(3), 10), x=3, k=10, k=10
+  assign x = 3 | locals: m=(Mode.Big(3), 10), x=3, k=10, x=3, k=10
+  return 13 | locals: m=(Mode.Big(3), 10), x=3, k=10, x=3, k=10
+print 13
+  call mode_value((Mode.Small(-2), 10)) | locals: m=(Mode.Small(-2), 10)
+  assign k = 10 | locals: m=(Mode.Small(-2), 10), k=10
+  assign x = -2 | locals: m=(Mode.Small(-2), 10), x=-2, k=10
+  assign x = -2 | locals: m=(Mode.Small(-2), 10), x=-2, k=10, x=-2
+  return 2 | locals: m=(Mode.Small(-2), 10), x=-2, k=10, x=-2
+print 2
+  call mode_value((Mode.Zero, 7)) | locals: m=(Mode.Zero, 7)
+  assign k = 7 | locals: m=(Mode.Zero, 7), k=7
+  assign k = 7 | locals: m=(Mode.Zero, 7), k=7, k=7
+  return 7 | locals: m=(Mode.Zero, 7), k=7, k=7
+print 7
+  call pairs((Pair.Two(4, "hi"), true)) | locals: p=(Pair.Two(4, "hi"), true)
+  assign n = 4 | locals: n=4
+  assign s = "hi" | locals: n=4, s="hi"
+  return "hi" | locals: n=4
+print "hi"
+  call pairs((Pair.Two(4, "hi"), false)) | locals: p=(Pair.Two(4, "hi"), false)
+  assign n = 4 | locals: n=4
+  return "two" | locals: n=4
+print "two"
+  call pairs((Pair.Nested((1, "ell")), false)) | locals: p=(Pair.Nested((1, "ell")), false)
+  assign n = 1 | locals: n=1
+  assign s = "ell" | locals: n=1, s="ell"
+  return "ell" | locals: n=1
+print "ell"
+  call multi((Some(2), Ok(5))) | locals: p=(Some(2), Ok(5))
+  assign a = 2 | locals: a=2
+  assign b = 5 | locals: a=2, b=5
+  return 7 | locals: a=2, b=5
+print 7
+  call multi((Some(2), Err("e"))) | locals: p=(Some(2), Err("e"))
+  assign a = 2 | locals: a=2
+  return 2 | locals: a=2
+print 2
+  call multi((None, Ok(5))) | locals: p=(None, Ok(5))
+  assign b = 5 | locals: b=5
+  return 5 | locals: b=5
+print 5
+  call multi((None, Err("e"))) | locals: p=(None, Err("e"))
+  return -1 | locals: (none)
+print -1
+return | locals: (none)

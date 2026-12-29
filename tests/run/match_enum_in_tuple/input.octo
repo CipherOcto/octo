@@ -1,0 +1,122 @@
+enum Shape:
+    Circle((Int, Int))
+    Square(Int)
+    Empty
+
+enum Mode:
+    Big(Int)
+    Small(Int)
+    Zero
+
+enum Pair:
+    Two(Int, Str)
+    Nested((Int, Str))
+
+def describe(p: (Option[Int], Int)) -> Int:
+    match p:
+        case (Some(v), 0):
+            return v + 100
+        case (Some(v), n) if v > 5:
+            return v * 10 + n
+        case (Some(v), n):
+            return v + n
+        case (None, n):
+            return n
+
+def shapes(p: (Shape, Bool)) -> Int:
+    match p:
+        case (Shape.Circle((a, b)), True):
+            return a * b
+        case (Shape.Circle((a, b)), False):
+            return a + b
+        case (Shape.Square(x), _):
+            return x * x
+        case (Shape.Empty, True):
+            return 1
+        case (Shape.Empty, False):
+            return 0
+
+def affine(p: (Option[Str], Int)) -> Str:
+    match p:
+        case (Some(s), 0):
+            return s
+        case (Some(s), _):
+            return s + "!"
+        case (None, _):
+            return "none"
+
+def guarded_affine(p: (Option[Str], Int)) -> Str:
+    match p:
+        case (Some(s), _) if s == "a":
+            return s + "!"
+        case (Some(s), _):
+            return s + "?"
+        case (None, _):
+            return "none"
+
+def nested(p: ((Option[Int], Int), Int)) -> Int:
+    match p:
+        case ((Some(v), a), b) if v == a:
+            return v + b
+        case ((Some(v), a), b):
+            return a + b
+        case ((None, a), b):
+            return a - b
+
+def mode_value(m: (Mode, Int)) -> Int:
+    match m:
+        case (Mode.Big(x) | Mode.Small(x), k) if x > 0:
+            return x + k
+        case (Mode.Big(x) | Mode.Small(x), _):
+            return -x
+        case (Mode.Zero, k):
+            return k
+
+def pairs(p: (Pair, Bool)) -> Str:
+    match p:
+        case (Pair.Two(n, s), True):
+            return s
+        case (Pair.Two(n, _), False):
+            return "two"
+        case (Pair.Nested((n, s)), _):
+            return s
+
+def multi(p: (Option[Int], Result[Int, Str])) -> Int:
+    match p:
+        case (Some(a), Ok(b)):
+            return a + b
+        case (Some(a), Err(_)):
+            return a
+        case (None, Ok(b)):
+            return b
+        case (None, Err(_)):
+            return -1
+
+def main():
+    print(describe((Some(3), 0)))
+    print(describe((Some(3), 4)))
+    print(describe((Some(7), 4)))
+    print(describe((None, 4)))
+    print(shapes((Shape.Circle((3, 5)), True)))
+    print(shapes((Shape.Circle((3, 5)), False)))
+    print(shapes((Shape.Square(4), True)))
+    print(shapes((Shape.Empty, False)))
+    print(affine((Some("hi" + ""), 0)))
+    print(affine((Some("hi" + ""), 1)))
+    print(affine((None, 5)))
+    print(guarded_affine((Some("a" + ""), 1)))
+    print(guarded_affine((Some("b" + ""), 1)))
+    print(guarded_affine((None, 1)))
+    print(nested(((Some(2), 2), 9)))
+    print(nested(((Some(2), 3), 9)))
+    print(nested(((None, 3), 9)))
+    print(mode_value((Mode.Big(3), 10)))
+    print(mode_value((Mode.Small(-2), 10)))
+    print(mode_value((Mode.Zero, 7)))
+    print(pairs((Pair.Two(4, "hi" + ""), True)))
+    print(pairs((Pair.Two(4, "hi" + ""), False)))
+    print(pairs((Pair.Nested((1, "ell" + "")), False)))
+    print(multi((Some(2), Ok(5))))
+    print(multi((Some(2), Err("e" + ""))))
+    print(multi((None, Ok(5))))
+    print(multi((None, Err("e" + ""))))

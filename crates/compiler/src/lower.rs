@@ -360,6 +360,21 @@ impl<'a> Lowerer<'a> {
                 });
                 self.lowered_from_temp(temp, &ty)
             }
+            ExprKind::IsVariant { value, variant } => {
+                let inner = self.lower_expr(value, out);
+                let operand = self.as_operand(inner);
+                let ty = value.ty.clone();
+                let temp = self.scoped_temp(Ty::Bool, span);
+                out.push(Stmt::Assign {
+                    local: temp,
+                    value: RValue::IsVariant {
+                        value: operand,
+                        ty,
+                        variant: *variant,
+                    },
+                });
+                self.lowered_from_temp(temp, &Ty::Bool)
+            }
             ExprKind::Field { base, field } => {
                 let place = self.lower_place(base, out);
                 let ty = expr.ty.clone();

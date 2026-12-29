@@ -1,0 +1,3 @@
+error[E0004]: qualify pattern variant `Circle` as `Shape.Circle`
+  --> tests/ui/match_tuple_enum_qualify/input.octo:6:15
+  help: user enum patterns are written `Enum.Variant(...)`

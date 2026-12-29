@@ -264,16 +264,22 @@ the handover counts block.
   clauses); D385 adds enum/Option/Result top-level `|` or-patterns expanded
   per variant with identical binding names/positions/types, explicitly rejects
   reference patterns, and keeps custom-index projections/compound/swap/parallel
-  targets rejected; enum/Option/Result matches stay variant-based and reject
-  wildcard/literal/tuple patterns as variant patterns. D213 allows
+  targets rejected; D390 adds enum/Option/Result variant patterns nested inside
+  tuple match patterns (`None`, `Some(...)`, `Ok(...)`, `Err(...)` for
+  builtins; `Enum.Variant(...)`/`Enum.Variant` for user enums with a qualify
+  diagnostic for bare names), lowers tests through HIR/MIR `IsVariant`,
+  extracts payloads via a synthesized per-slot variant `Match` with hidden
+  field locals, renders variant names in `E0007` witnesses, and merges
+  compatible or-pattern alternatives; enum/Option/Result matches stay
+  variant-based outside tuple positions and reject wildcard/literal/tuple
+  patterns as variant patterns. D213 allows
   irrefutable tuple patterns (nested tuples and `_`) in enum/Option/Result
   variant fields such as `case Pair.P((a, b)):`, lowering each tuple field to
   a hidden field local plus an arm-prefix `Destructure` with `E0004` shape/
   arity diagnostics and `E0003` duplicate names. Do not add tuple ordering for
   non-integer tuples, `print`/`len`, tuple `ref` elements, reference
-  patterns, enum patterns nested inside tuple patterns, tuple/pattern
-  destructuring with partial moves, or tuple const/ABI/extern/export forms
-  without a new recorded decision and tests.
+  patterns, tuple/pattern destructuring with partial moves, or tuple
+  const/ABI/extern/export forms without a new recorded decision and tests.
 - **Compound assignment (D039):** `target op= value` supports `+=`, `-=`,
   `*=`, `/=`, `%=` on locals and D038 place chains (`Int` all five, `Str`
   `+=` only). RHS is evaluated before target index expressions, target

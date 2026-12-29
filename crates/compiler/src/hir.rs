@@ -701,6 +701,12 @@ pub enum ExprKind {
         base: Box<Expr>,
         index: Box<Expr>,
     },
+    /// Enum/Option/Result discriminant test (D390): true when `value`'s
+    /// runtime variant equals `variant`. Reads the value without moving it.
+    IsVariant {
+        value: Box<Expr>,
+        variant: u32,
+    },
     ListLit(Vec<Expr>),
     TupleLit(Vec<Expr>),
     StructLit {

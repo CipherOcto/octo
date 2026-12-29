@@ -4935,7 +4935,8 @@ impl<'a> FnCtx<'a> {
     ) -> Option<hir::Stmt> {
         let scrutinee_ty = scrutinee.ty.clone();
         let mut patterns_ok = true;
-        let checker = TyPatterns;
+        let defs = self.defs;
+        let checker = TyPatterns { defs };
         let types = std::slice::from_ref(&scrutinee_ty);
         let mut plans = Vec::with_capacity(arms.len());
         for arm in arms {
@@ -4947,36 +4948,48 @@ impl<'a> FnCtx<'a> {
                 &mut patterns_ok,
             );
             let mut seen = HashSet::new();
+            let mut duplicate_names = HashSet::new();
+            for entry in &planned.bindings {
+                if let Some((name, binding_span)) = &entry.binding
+                    && !seen.insert(name.clone())
+                {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Name,
+                            *binding_span,
+                            format!("duplicate pattern binding `{name}`"),
+                        )
+                        .with_hint("use distinct binding names or `_`"),
+                    );
+                    patterns_ok = false;
+                    duplicate_names.insert(name.clone());
+                }
+            }
             let mut targets = Vec::with_capacity(planned.targets.len());
             for target in planned.targets {
-                let binding = match target.binding {
-                    None => None,
-                    Some((name, binding_span)) => {
-                        let duplicate = !seen.insert(name.clone());
-                        if duplicate {
-                            self.diags.push(
-                                Diagnostic::new(
-                                    Code::Name,
-                                    binding_span,
-                                    format!("duplicate pattern binding `{name}`"),
-                                )
-                                .with_hint("use distinct binding names or `_`"),
-                            );
-                            patterns_ok = false;
-                        }
-                        Some((name, binding_span, duplicate))
+                let (binding, enum_slot) = match target.kind {
+                    RawTargetKind::Direct => {
+                        let binding = target.binding.map(|(name, binding_span)| {
+                            let duplicate = duplicate_names.contains(&name);
+                            (name, binding_span, duplicate)
+                        });
+                        (binding, false)
                     }
+                    RawTargetKind::EnumSlot => (None, true),
                 };
                 targets.push(PlannedTupleTarget {
                     path: target.path,
                     binding,
                     ty: target.ty,
+                    enum_slot,
                 });
             }
             plans.push(TupleMatchArmPlan {
                 pats: planned.pats,
                 targets,
                 tests: planned.tests,
+                enum_slots: planned.enum_slots,
+                duplicate_names,
             });
         }
         if patterns_ok && !plans.is_empty() {
@@ -5011,7 +5024,7 @@ impl<'a> FnCtx<'a> {
                         "non-exhaustive match: missing pattern `{}`",
                         witness
                             .first()
-                            .map(|pat| render_pattern_witness(pat, &scrutinee_ty))
+                            .map(|pat| render_pattern_witness(pat, &scrutinee_ty, defs))
                             .unwrap_or_else(|| "_".to_string())
                     ),
                     None => "non-exhaustive match: missing pattern".to_string(),
@@ -5048,23 +5061,18 @@ impl<'a> FnCtx<'a> {
                     LocalKind::Local,
                     true,
                 );
-                let mut guard_targets = Vec::with_capacity(plan.targets.len());
-                for target in &plan.targets {
-                    let local = match &target.binding {
-                        None => None,
-                        Some((name, binding_span, duplicate)) => Some(self.declare(
-                            name,
-                            target.ty.clone(),
-                            *binding_span,
-                            LocalKind::Local,
-                            *duplicate,
-                        )),
-                    };
-                    guard_targets.push(hir::DestructureTarget {
-                        path: target.path.clone(),
-                        local,
-                    });
-                }
+                let src_expr = hir::Expr {
+                    kind: hir::ExprKind::Local(src),
+                    ty: scrutinee_ty.clone(),
+                    span: arm.span,
+                };
+                let prep = self.build_tuple_arm_extraction(
+                    &src_expr,
+                    &plan.targets,
+                    &plan.enum_slots,
+                    &plan.duplicate_names,
+                    arm.span,
+                );
                 let guard_ast = arm.guard.as_ref().expect("guarded arm");
                 let cond = match self.resolve_expr(guard_ast, Some(&Ty::Bool)) {
                     Some(expr) if expr.ty == Ty::Bool => expr,
@@ -5093,45 +5101,29 @@ impl<'a> FnCtx<'a> {
                 Some(TupleGuardParts {
                     locals,
                     src,
-                    targets: guard_targets,
+                    prep,
                     cond,
                 })
             } else {
                 None
             };
             self.push_scope();
-            let mut targets = Vec::with_capacity(plan.targets.len());
-            for target in &plan.targets {
-                let local = match &target.binding {
-                    None => None,
-                    Some((name, binding_span, duplicate)) => Some(self.declare(
-                        name,
-                        target.ty.clone(),
-                        *binding_span,
-                        LocalKind::Local,
-                        *duplicate,
-                    )),
-                };
-                targets.push(hir::DestructureTarget {
-                    path: target.path.clone(),
-                    local,
-                });
-            }
-            let destructure = hir::Stmt::Destructure {
-                value: hidden_expr.clone(),
-                targets,
-            };
-            let condition =
-                build_tuple_match_condition(&plan.tests, &hidden_expr, &scrutinee_ty, span);
+            let prep = self.build_tuple_arm_extraction(
+                &hidden_expr,
+                &plan.targets,
+                &plan.enum_slots,
+                &plan.duplicate_names,
+                span,
+            );
             let body = self.resolve_block(&arm.body);
             let binding_locals = self.pop_scope();
-            let then_body = vec![
-                destructure,
-                hir::Stmt::Block {
-                    locals: binding_locals,
-                    body,
-                },
-            ];
+            let mut then_body = prep;
+            then_body.push(hir::Stmt::Block {
+                locals: binding_locals,
+                body,
+            });
+            let condition =
+                build_tuple_match_condition(&plan.tests, &hidden_expr, &scrutinee_ty, span);
             lowered_arms.push(LoweredTupleArm {
                 condition,
                 then_body,
@@ -5177,26 +5169,17 @@ impl<'a> FnCtx<'a> {
                     expr: clone,
                     span,
                 };
-                let destructure = hir::Stmt::Destructure {
-                    value: hir::Expr {
-                        kind: hir::ExprKind::Local(guard_parts.src),
-                        ty: scrutinee_ty.clone(),
-                        span,
-                    },
-                    targets: guard_parts.targets,
-                };
                 let else_body = if chain.is_empty() { None } else { Some(chain) };
+                let mut guarded_body = vec![assign_src];
+                guarded_body.extend(guard_parts.prep);
+                guarded_body.push(hir::Stmt::If {
+                    cond,
+                    then_body: arm.then_body,
+                    else_body,
+                });
                 let guarded = hir::Stmt::Block {
                     locals: guard_parts.locals,
-                    body: vec![
-                        assign_src,
-                        destructure,
-                        hir::Stmt::If {
-                            cond,
-                            then_body: arm.then_body,
-                            else_body,
-                        },
-                    ],
+                    body: guarded_body,
                 };
                 chain = vec![guarded];
             } else if is_last || tests.is_none() {
@@ -5217,6 +5200,197 @@ impl<'a> FnCtx<'a> {
         })
     }
 
+    fn build_tuple_arm_extraction(
+        &mut self,
+        source: &hir::Expr,
+        targets: &[PlannedTupleTarget],
+        enum_slots: &[EnumSlotPlan],
+        duplicate_names: &HashSet<String>,
+        span: Span,
+    ) -> Vec<hir::Stmt> {
+        let mut slot_locals: Vec<(Vec<usize>, Ty, LocalId)> = Vec::new();
+        for target in targets {
+            if target.enum_slot {
+                let local = self.declare(
+                    "__match_slot",
+                    target.ty.clone(),
+                    span,
+                    LocalKind::Local,
+                    true,
+                );
+                slot_locals.push((target.path.clone(), target.ty.clone(), local));
+            }
+        }
+        let mut user_locals: Vec<((usize, usize, Vec<usize>), LocalId)> = Vec::new();
+        for (slot_index, slot) in enum_slots.iter().enumerate() {
+            for variant in &slot.variants {
+                for (field_index, field) in variant.fields.iter().enumerate() {
+                    match field {
+                        EnumFieldRecipe::Bind {
+                            binding: Some((name, binding_span)),
+                            ty,
+                        } => {
+                            let key = (slot_index, field_index, Vec::new());
+                            if !user_locals.iter().any(|(item, _)| *item == key) {
+                                let duplicate = duplicate_names.contains(name);
+                                let local = self.declare(
+                                    name,
+                                    ty.clone(),
+                                    *binding_span,
+                                    LocalKind::Local,
+                                    duplicate,
+                                );
+                                user_locals.push((key, local));
+                            }
+                        }
+                        EnumFieldRecipe::Tuple { entries, .. } => {
+                            for entry in entries {
+                                if let Some((name, binding_span)) = &entry.binding {
+                                    let key = (slot_index, field_index, entry.path.clone());
+                                    if !user_locals.iter().any(|(item, _)| *item == key) {
+                                        let duplicate = duplicate_names.contains(name);
+                                        let local = self.declare(
+                                            name,
+                                            entry.ty.clone(),
+                                            *binding_span,
+                                            LocalKind::Local,
+                                            duplicate,
+                                        );
+                                        user_locals.push((key, local));
+                                    }
+                                }
+                            }
+                        }
+                        EnumFieldRecipe::Bind { binding: None, .. } => {}
+                    }
+                }
+            }
+        }
+        let mut dest_targets = Vec::with_capacity(targets.len());
+        for target in targets {
+            if target.enum_slot {
+                let local = slot_locals
+                    .iter()
+                    .find(|(path, _, _)| *path == target.path)
+                    .map(|(_, _, local)| *local);
+                dest_targets.push(hir::DestructureTarget {
+                    path: target.path.clone(),
+                    local,
+                });
+            } else {
+                let local = match &target.binding {
+                    None => None,
+                    Some((name, binding_span, duplicate)) => Some(self.declare(
+                        name,
+                        target.ty.clone(),
+                        *binding_span,
+                        LocalKind::Local,
+                        *duplicate,
+                    )),
+                };
+                dest_targets.push(hir::DestructureTarget {
+                    path: target.path.clone(),
+                    local,
+                });
+            }
+        }
+        let mut stmts = vec![hir::Stmt::Destructure {
+            value: source.clone(),
+            targets: dest_targets,
+        }];
+        for (slot_index, slot) in enum_slots.iter().enumerate() {
+            let Some(slot_local) = slot_locals
+                .iter()
+                .find(|(path, _, _)| *path == slot.path)
+                .map(|(_, _, local)| *local)
+            else {
+                continue;
+            };
+            let scrutinee = hir::Expr {
+                kind: hir::ExprKind::Local(slot_local),
+                ty: slot.ty.clone(),
+                span: slot.span,
+            };
+            let mut arms = Vec::with_capacity(slot.variants.len());
+            for variant in &slot.variants {
+                self.push_scope();
+                let mut bindings = Vec::with_capacity(variant.fields.len());
+                let mut body = Vec::new();
+                for (field_index, field) in variant.fields.iter().enumerate() {
+                    let field_ty = field.ty().clone();
+                    let binding_local = self.declare(
+                        "__match_field",
+                        field_ty.clone(),
+                        span,
+                        LocalKind::Local,
+                        true,
+                    );
+                    bindings.push(binding_local);
+                    let source_expr = hir::Expr {
+                        kind: hir::ExprKind::Local(binding_local),
+                        ty: field_ty,
+                        span,
+                    };
+                    match field {
+                        EnumFieldRecipe::Bind {
+                            binding: Some((_, binding_span)),
+                            ..
+                        } => {
+                            let key = (slot_index, field_index, Vec::new());
+                            if let Some((_, local)) =
+                                user_locals.iter().find(|(item, _)| *item == key)
+                            {
+                                body.push(hir::Stmt::Assign {
+                                    local: *local,
+                                    expr: source_expr,
+                                    span: *binding_span,
+                                });
+                            }
+                        }
+                        EnumFieldRecipe::Bind { binding: None, .. } => {}
+                        EnumFieldRecipe::Tuple { entries, .. } => {
+                            let mut destructure_targets = Vec::with_capacity(entries.len());
+                            for entry in entries {
+                                let local = if entry.binding.is_some() {
+                                    let key = (slot_index, field_index, entry.path.clone());
+                                    user_locals
+                                        .iter()
+                                        .find(|(item, _)| *item == key)
+                                        .map(|(_, local)| *local)
+                                } else {
+                                    None
+                                };
+                                destructure_targets.push(hir::DestructureTarget {
+                                    path: entry.path.clone(),
+                                    local,
+                                });
+                            }
+                            body.push(hir::Stmt::Destructure {
+                                value: source_expr,
+                                targets: destructure_targets,
+                            });
+                        }
+                    }
+                }
+                let _ = self.pop_scope();
+                arms.push(hir::MatchArm {
+                    variant: variant.variant,
+                    bindings,
+                    body,
+                    span: slot.span,
+                });
+            }
+            if !arms.is_empty() {
+                stmts.push(hir::Stmt::Match {
+                    scrutinee,
+                    arms,
+                    span,
+                });
+            }
+        }
+        stmts
+    }
+
     fn plan_tuple_match_pattern(
         &mut self,
         pattern: &ast::Pattern,
@@ -5226,15 +5400,80 @@ impl<'a> FnCtx<'a> {
     ) -> PlannedPattern {
         match pattern {
             ast::Pattern::Wildcard { .. } => wildcard_pattern(path, expected),
-            ast::Pattern::Ident { name, span } => PlannedPattern {
-                pats: vec![Pat::Wild],
-                tests: vec![vec![]],
-                targets: vec![RawPatternTarget {
-                    path: path.clone(),
-                    binding: Some((name.clone(), *span)),
-                    ty: expected.clone(),
-                }],
-            },
+            ast::Pattern::Ident { name, span } => {
+                let builtin_variant = match (expected, name.as_str()) {
+                    (Ty::Option(_), "Some") => Some(0u32),
+                    (Ty::Option(_), "None") => Some(1u32),
+                    (Ty::Result(_, _), "Ok") => Some(0u32),
+                    (Ty::Result(_, _), "Err") => Some(1u32),
+                    _ => None,
+                };
+                if let Some(variant) = builtin_variant {
+                    let defs = self.defs;
+                    let field_count = defs
+                        .variants(expected)
+                        .and_then(|variants| {
+                            variants
+                                .get(variant as usize)
+                                .map(|(variant_name, fields)| (variant_name.clone(), fields.len()))
+                        })
+                        .unwrap_or((name.clone(), 0));
+                    if field_count.1 != 0 {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                *span,
+                                format!(
+                                    "variant `{}` has {} fields, pattern binds 0",
+                                    field_count.0, field_count.1
+                                ),
+                            )
+                            .with_hint(format!(
+                                "bind {} value(s), e.g. `{}(...)`",
+                                field_count.1, field_count.0
+                            )),
+                        );
+                        *ok = false;
+                        return wildcard_pattern(path, expected);
+                    }
+                    return PlannedPattern {
+                        pats: vec![Pat::Ctor(PatCtor::Enum(variant), Vec::new())],
+                        tests: vec![vec![TupleMatchTest::Variant {
+                            path: path.clone(),
+                            variant,
+                            span: *span,
+                        }]],
+                        targets: vec![RawPatternTarget {
+                            path: path.clone(),
+                            binding: None,
+                            ty: expected.clone(),
+                            kind: RawTargetKind::Direct,
+                        }],
+                        bindings: vec![RawBindingEntry {
+                            location: tuple_location(path),
+                            binding: None,
+                            ty: expected.clone(),
+                        }],
+                        enum_slots: Vec::new(),
+                    };
+                }
+                PlannedPattern {
+                    pats: vec![Pat::Wild],
+                    tests: vec![vec![]],
+                    targets: vec![RawPatternTarget {
+                        path: path.clone(),
+                        binding: Some((name.clone(), *span)),
+                        ty: expected.clone(),
+                        kind: RawTargetKind::Direct,
+                    }],
+                    bindings: vec![RawBindingEntry {
+                        location: tuple_location(path),
+                        binding: Some((name.clone(), *span)),
+                        ty: expected.clone(),
+                    }],
+                    enum_slots: Vec::new(),
+                }
+            }
             ast::Pattern::Int { value, span } => {
                 if *expected != Ty::Int {
                     self.diags.push(
@@ -5253,7 +5492,7 @@ impl<'a> FnCtx<'a> {
                 }
                 PlannedPattern {
                     pats: vec![Pat::Ctor(PatCtor::Int(*value), Vec::new())],
-                    tests: vec![vec![TupleMatchTest {
+                    tests: vec![vec![TupleMatchTest::Literal {
                         path: path.clone(),
                         literal: TupleMatchLiteral::Int(*value),
                         span: *span,
@@ -5262,7 +5501,14 @@ impl<'a> FnCtx<'a> {
                         path: path.clone(),
                         binding: None,
                         ty: expected.clone(),
+                        kind: RawTargetKind::Direct,
                     }],
+                    bindings: vec![RawBindingEntry {
+                        location: tuple_location(path),
+                        binding: None,
+                        ty: expected.clone(),
+                    }],
+                    enum_slots: Vec::new(),
                 }
             }
             ast::Pattern::Bool { value, span } => {
@@ -5283,7 +5529,7 @@ impl<'a> FnCtx<'a> {
                 }
                 PlannedPattern {
                     pats: vec![Pat::Ctor(PatCtor::Bool(*value), Vec::new())],
-                    tests: vec![vec![TupleMatchTest {
+                    tests: vec![vec![TupleMatchTest::Literal {
                         path: path.clone(),
                         literal: TupleMatchLiteral::Bool(*value),
                         span: *span,
@@ -5292,7 +5538,14 @@ impl<'a> FnCtx<'a> {
                         path: path.clone(),
                         binding: None,
                         ty: expected.clone(),
+                        kind: RawTargetKind::Direct,
                     }],
+                    bindings: vec![RawBindingEntry {
+                        location: tuple_location(path),
+                        binding: None,
+                        ty: expected.clone(),
+                    }],
+                    enum_slots: Vec::new(),
                 }
             }
             ast::Pattern::Str { value, span } => {
@@ -5313,7 +5566,7 @@ impl<'a> FnCtx<'a> {
                 }
                 PlannedPattern {
                     pats: vec![Pat::Ctor(PatCtor::Str(value.clone()), Vec::new())],
-                    tests: vec![vec![TupleMatchTest {
+                    tests: vec![vec![TupleMatchTest::Literal {
                         path: path.clone(),
                         literal: TupleMatchLiteral::Str(value.clone()),
                         span: *span,
@@ -5322,7 +5575,14 @@ impl<'a> FnCtx<'a> {
                         path: path.clone(),
                         binding: None,
                         ty: expected.clone(),
+                        kind: RawTargetKind::Direct,
                     }],
+                    bindings: vec![RawBindingEntry {
+                        location: tuple_location(path),
+                        binding: None,
+                        ty: expected.clone(),
+                    }],
+                    enum_slots: Vec::new(),
                 }
             }
             ast::Pattern::Tuple { elems, span } => {
@@ -5361,6 +5621,8 @@ impl<'a> FnCtx<'a> {
                     return wildcard_pattern(path, expected);
                 }
                 let mut targets = Vec::new();
+                let mut bindings = Vec::new();
+                let mut enum_slots = Vec::new();
                 let mut combinations: Vec<(Vec<Pat>, Vec<TupleMatchTest>)> =
                     vec![(Vec::new(), Vec::new())];
                 for (index, (elem, elem_ty)) in elems.iter().zip(elem_tys.iter()).enumerate() {
@@ -5368,6 +5630,8 @@ impl<'a> FnCtx<'a> {
                     let child = self.plan_tuple_match_pattern(elem, elem_ty, path, ok);
                     path.pop();
                     targets.extend(child.targets);
+                    bindings.extend(child.bindings);
+                    enum_slots.extend(child.enum_slots);
                     let child_alts: Vec<(Pat, Vec<TupleMatchTest>)> =
                         child.pats.into_iter().zip(child.tests).collect();
                     let mut next = Vec::new();
@@ -5392,34 +5656,264 @@ impl<'a> FnCtx<'a> {
                     pats,
                     tests,
                     targets,
+                    bindings,
+                    enum_slots,
                 }
             }
-            ast::Pattern::Variant { span, .. } => {
-                self.diags.push(
-                    Diagnostic::new(
-                        Code::Type,
-                        *span,
-                        "variant patterns are only supported for enum matches",
-                    )
-                    .with_hint("tuple patterns use bindings, `_`, literals, and nested tuples"),
+            ast::Pattern::Variant {
+                qualifier,
+                name,
+                name_span,
+                bindings,
+                span,
+            } => {
+                let defs = self.defs;
+                let Some(variants) = defs.variants(expected) else {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            *span,
+                            format!(
+                                "variant pattern `{name}` requires an enum, Option, or Result value, found `{}`",
+                                expected.display()
+                            ),
+                        )
+                        .with_hint(
+                            "tuple patterns use variant patterns for enum, Option, and Result elements",
+                        ),
+                    );
+                    *ok = false;
+                    return wildcard_pattern(path, expected);
+                };
+                let mut variant_index: Option<usize> = None;
+                let mut qualified_mismatch = false;
+                if let Some(qualifier) = qualifier {
+                    match expected {
+                        Ty::Enum(enum_name) if qualifier == enum_name => {
+                            variant_index = variants.iter().position(|(vname, _)| vname == name);
+                        }
+                        Ty::Generic(enum_name, _) if qualifier == enum_name => {
+                            variant_index = variants.iter().position(|(vname, _)| vname == name);
+                        }
+                        _ => {
+                            self.diags.push(
+                                Diagnostic::new(
+                                    Code::Type,
+                                    *name_span,
+                                    format!(
+                                        "pattern `{qualifier}.{name}` does not match element type `{}`",
+                                        expected.display()
+                                    ),
+                                )
+                                .with_hint(format!("match a variant of `{}`", expected.display())),
+                            );
+                            qualified_mismatch = true;
+                        }
+                    }
+                } else {
+                    match expected {
+                        Ty::Option(_) | Ty::Result(_, _) => {
+                            variant_index = variants.iter().position(|(vname, _)| vname == name);
+                        }
+                        Ty::Enum(enum_name) | Ty::Generic(enum_name, _) => {
+                            self.diags.push(
+                                Diagnostic::new(
+                                    Code::Type,
+                                    *name_span,
+                                    format!(
+                                        "qualify pattern variant `{name}` as `{enum_name}.{name}`"
+                                    ),
+                                )
+                                .with_hint("user enum patterns are written `Enum.Variant(...)`"),
+                            );
+                            qualified_mismatch = true;
+                        }
+                        _ => {}
+                    }
+                }
+                let Some(index) = variant_index else {
+                    if !qualified_mismatch {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                *name_span,
+                                format!("type `{}` has no variant `{name}`", expected.display()),
+                            )
+                            .with_hint("check the variant name"),
+                        );
+                    }
+                    *ok = false;
+                    return wildcard_pattern(path, expected);
+                };
+                let (variant_name, field_tys) = &variants[index];
+                if bindings.len() != field_tys.len() {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            *name_span,
+                            format!(
+                                "variant `{variant_name}` has {} fields, pattern binds {}",
+                                field_tys.len(),
+                                bindings.len()
+                            ),
+                        )
+                        .with_hint(format!(
+                            "bind {} value(s), e.g. `{variant_name}(...)`",
+                            field_tys.len()
+                        )),
+                    );
+                    *ok = false;
+                    return wildcard_pattern(path, expected);
+                }
+                let mut field_recipes = Vec::with_capacity(bindings.len());
+                let mut binding_entries = vec![RawBindingEntry {
+                    location: tuple_location(path),
+                    binding: None,
+                    ty: expected.clone(),
+                }];
+                let mut has_named = false;
+                let mut fields_ok = true;
+                for (field_index, (binding, field_ty)) in
+                    bindings.iter().zip(field_tys.iter()).enumerate()
+                {
+                    let mut field_location = tuple_location(path);
+                    field_location.push(BindingStep::Field(field_index));
+                    match binding {
+                        ast::DestructurePattern::Bind {
+                            name: binding_name,
+                            span: binding_span,
+                        } => {
+                            let binding_opt = if binding_name == "_" {
+                                None
+                            } else {
+                                Some((binding_name.clone(), *binding_span))
+                            };
+                            if binding_opt.is_some() {
+                                has_named = true;
+                                binding_entries.push(RawBindingEntry {
+                                    location: field_location,
+                                    binding: binding_opt.clone(),
+                                    ty: field_ty.clone(),
+                                });
+                            }
+                            field_recipes.push(EnumFieldRecipe::Bind {
+                                binding: binding_opt,
+                                ty: field_ty.clone(),
+                            });
+                        }
+                        ast::DestructurePattern::Wildcard { .. } => {
+                            field_recipes.push(EnumFieldRecipe::Bind {
+                                binding: None,
+                                ty: field_ty.clone(),
+                            });
+                        }
+                        ast::DestructurePattern::Tuple { span: tspan, .. } => {
+                            let mut entries = Vec::new();
+                            let mut entry_path = Vec::new();
+                            let field_ok = self.collect_destructure_pattern(
+                                binding,
+                                field_ty,
+                                &mut entry_path,
+                                &mut entries,
+                            );
+                            if !field_ok {
+                                fields_ok = false;
+                                break;
+                            }
+                            for (entry_path, entry_binding, entry_ty) in &entries {
+                                if entry_binding.is_some() {
+                                    has_named = true;
+                                    let mut location = field_location.clone();
+                                    location.extend(tuple_location(entry_path));
+                                    binding_entries.push(RawBindingEntry {
+                                        location,
+                                        binding: entry_binding.clone(),
+                                        ty: entry_ty.clone(),
+                                    });
+                                }
+                            }
+                            let _ = tspan;
+                            field_recipes.push(EnumFieldRecipe::Tuple {
+                                entries: entries
+                                    .into_iter()
+                                    .map(|(path, binding, ty)| EnumTupleEntry { path, binding, ty })
+                                    .collect(),
+                                ty: field_ty.clone(),
+                            });
+                        }
+                    }
+                }
+                if !fields_ok {
+                    *ok = false;
+                    return wildcard_pattern(path, expected);
+                }
+                let pat = Pat::Ctor(
+                    PatCtor::Enum(index as u32),
+                    vec![Pat::Wild; field_tys.len()],
                 );
-                *ok = false;
-                wildcard_pattern(path, expected)
+                let tests = vec![vec![TupleMatchTest::Variant {
+                    path: path.clone(),
+                    variant: index as u32,
+                    span: *span,
+                }]];
+                let (targets, enum_slots) = if has_named {
+                    (
+                        vec![RawPatternTarget {
+                            path: path.clone(),
+                            binding: None,
+                            ty: expected.clone(),
+                            kind: RawTargetKind::EnumSlot,
+                        }],
+                        vec![EnumSlotPlan {
+                            path: path.clone(),
+                            ty: expected.clone(),
+                            span: *span,
+                            variants: vec![EnumVariantRecipe {
+                                variant: index as u32,
+                                fields: field_recipes,
+                            }],
+                        }],
+                    )
+                } else {
+                    (
+                        vec![RawPatternTarget {
+                            path: path.clone(),
+                            binding: None,
+                            ty: expected.clone(),
+                            kind: RawTargetKind::Direct,
+                        }],
+                        Vec::new(),
+                    )
+                };
+                PlannedPattern {
+                    pats: vec![pat],
+                    tests,
+                    targets,
+                    bindings: binding_entries,
+                    enum_slots,
+                }
             }
             ast::Pattern::Or { alternatives, span } => {
                 let mut first_targets: Option<Vec<RawPatternTarget>> = None;
+                let mut first_bindings: Option<Vec<RawBindingEntry>> = None;
+                let mut merged_slots: Vec<EnumSlotPlan> = Vec::new();
                 let mut consistent = true;
                 let mut pats = Vec::new();
                 let mut tests = Vec::new();
                 for alt in alternatives {
                     let planned = self.plan_tuple_match_pattern(alt, expected, path, ok);
-                    match &first_targets {
-                        None => first_targets = Some(planned.targets.clone()),
-                        Some(first) => {
-                            if !raw_targets_compatible(first, &planned.targets) {
-                                consistent = false;
-                            }
-                        }
+                    let compatible = match &first_bindings {
+                        None => true,
+                        Some(first) => raw_bindings_compatible(first, &planned.bindings),
+                    };
+                    if first_bindings.is_none() {
+                        first_bindings = Some(planned.bindings.clone());
+                        first_targets = Some(planned.targets.clone());
+                    } else if !compatible {
+                        consistent = false;
+                    }
+                    if compatible && first_bindings.is_some() {
+                        merge_enum_slots(&mut merged_slots, &planned.enum_slots);
                     }
                     pats.extend(planned.pats);
                     tests.extend(planned.tests);
@@ -5440,11 +5934,13 @@ impl<'a> FnCtx<'a> {
                 if pats.is_empty() {
                     return wildcard_pattern(path, expected);
                 }
+                let fallback = wildcard_pattern(path, expected);
                 PlannedPattern {
                     pats,
                     tests,
-                    targets: first_targets
-                        .unwrap_or_else(|| wildcard_pattern(path, expected).targets),
+                    targets: first_targets.unwrap_or(fallback.targets),
+                    bindings: first_bindings.unwrap_or(fallback.bindings),
+                    enum_slots: merged_slots,
                 }
             }
         }
@@ -11823,15 +12319,26 @@ fn stmt_returns(stmt: &hir::Stmt) -> bool {
     }
 }
 
-struct TyPatterns;
+struct TyPatterns<'a> {
+    defs: hir::TypeDefs<'a>,
+}
 
-impl PatternTypes for TyPatterns {
+impl PatternTypes for TyPatterns<'_> {
     type Ty = Ty;
 
     fn all_ctors(&self, ty: &Ty) -> Option<Vec<PatCtor>> {
         match ty {
             Ty::Bool => Some(vec![PatCtor::Bool(true), PatCtor::Bool(false)]),
             Ty::Tuple(elems) => Some(vec![PatCtor::Tuple(elems.len())]),
+            Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) | Ty::Generic(_, _) => {
+                self.defs.variants(ty).map(|variants| {
+                    variants
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, _)| PatCtor::Enum(index as u32))
+                        .collect()
+                })
+            }
             _ => None,
         }
     }
@@ -11842,6 +12349,15 @@ impl PatternTypes for TyPatterns {
                 Ty::Tuple(elems) => elems.clone(),
                 _ => vec![Ty::Int; *arity],
             },
+            PatCtor::Enum(index) => self
+                .defs
+                .variants(ty)
+                .and_then(|variants| {
+                    variants
+                        .get(*index as usize)
+                        .map(|(_, fields)| fields.clone())
+                })
+                .unwrap_or_default(),
             _ => Vec::new(),
         }
     }
@@ -11855,10 +12371,36 @@ enum TupleMatchLiteral {
 }
 
 #[derive(Clone)]
-struct TupleMatchTest {
-    path: Vec<usize>,
-    literal: TupleMatchLiteral,
-    span: Span,
+enum TupleMatchTest {
+    Literal {
+        path: Vec<usize>,
+        literal: TupleMatchLiteral,
+        span: Span,
+    },
+    Variant {
+        path: Vec<usize>,
+        variant: u32,
+        span: Span,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum BindingStep {
+    Tuple(usize),
+    Field(usize),
+}
+
+#[derive(Clone)]
+struct RawBindingEntry {
+    location: Vec<BindingStep>,
+    binding: Option<(String, Span)>,
+    ty: Ty,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RawTargetKind {
+    Direct,
+    EnumSlot,
 }
 
 #[derive(Clone)]
@@ -11866,24 +12408,71 @@ struct RawPatternTarget {
     path: Vec<usize>,
     binding: Option<(String, Span)>,
     ty: Ty,
+    kind: RawTargetKind,
+}
+
+#[derive(Clone)]
+struct EnumTupleEntry {
+    path: Vec<usize>,
+    binding: Option<(String, Span)>,
+    ty: Ty,
+}
+
+#[derive(Clone)]
+enum EnumFieldRecipe {
+    Bind {
+        binding: Option<(String, Span)>,
+        ty: Ty,
+    },
+    Tuple {
+        entries: Vec<EnumTupleEntry>,
+        ty: Ty,
+    },
+}
+
+impl EnumFieldRecipe {
+    fn ty(&self) -> &Ty {
+        match self {
+            EnumFieldRecipe::Bind { ty, .. } | EnumFieldRecipe::Tuple { ty, .. } => ty,
+        }
+    }
+}
+
+#[derive(Clone)]
+struct EnumVariantRecipe {
+    variant: u32,
+    fields: Vec<EnumFieldRecipe>,
+}
+
+#[derive(Clone)]
+struct EnumSlotPlan {
+    path: Vec<usize>,
+    ty: Ty,
+    span: Span,
+    variants: Vec<EnumVariantRecipe>,
 }
 
 struct PlannedPattern {
     pats: Vec<Pat>,
     tests: Vec<Vec<TupleMatchTest>>,
     targets: Vec<RawPatternTarget>,
+    bindings: Vec<RawBindingEntry>,
+    enum_slots: Vec<EnumSlotPlan>,
 }
 
 struct PlannedTupleTarget {
     path: Vec<usize>,
     binding: Option<(String, Span, bool)>,
     ty: Ty,
+    enum_slot: bool,
 }
 
 struct TupleMatchArmPlan {
     pats: Vec<Pat>,
     targets: Vec<PlannedTupleTarget>,
     tests: Vec<Vec<TupleMatchTest>>,
+    enum_slots: Vec<EnumSlotPlan>,
+    duplicate_names: HashSet<String>,
 }
 
 fn pattern_contains_or(pattern: &ast::Pattern) -> bool {
@@ -11935,7 +12524,7 @@ struct EnumArmPlan {
 struct TupleGuardParts {
     locals: Vec<LocalId>,
     src: LocalId,
-    targets: Vec<hir::DestructureTarget>,
+    prep: Vec<hir::Stmt>,
     cond: hir::Expr,
 }
 
@@ -11972,32 +12561,55 @@ fn build_tuple_match_condition(
     for group in alternatives {
         let mut tests = Vec::with_capacity(group.len());
         for test in group {
-            let lhs = tuple_match_field_expr(hidden, scrutinee_ty, &test.path, test.span);
-            let rhs = match &test.literal {
-                TupleMatchLiteral::Int(value) => hir::Expr {
-                    kind: hir::ExprKind::Int(*value),
-                    ty: Ty::Int,
-                    span: test.span,
-                },
-                TupleMatchLiteral::Bool(value) => hir::Expr {
-                    kind: hir::ExprKind::Bool(*value),
-                    ty: Ty::Bool,
-                    span: test.span,
-                },
-                TupleMatchLiteral::Str(value) => hir::Expr {
-                    kind: hir::ExprKind::Str(value.clone()),
-                    ty: Ty::Str,
-                    span: test.span,
-                },
-            };
-            tests.push(hir::Expr {
-                kind: hir::ExprKind::Binary {
-                    op: BinOp::Eq,
-                    lhs: Box::new(lhs),
-                    rhs: Box::new(rhs),
-                },
-                ty: Ty::Bool,
-                span: test.span,
+            tests.push(match test {
+                TupleMatchTest::Literal {
+                    path,
+                    literal,
+                    span: test_span,
+                } => {
+                    let lhs = tuple_match_field_expr(hidden, scrutinee_ty, path, *test_span);
+                    let rhs = match literal {
+                        TupleMatchLiteral::Int(value) => hir::Expr {
+                            kind: hir::ExprKind::Int(*value),
+                            ty: Ty::Int,
+                            span: *test_span,
+                        },
+                        TupleMatchLiteral::Bool(value) => hir::Expr {
+                            kind: hir::ExprKind::Bool(*value),
+                            ty: Ty::Bool,
+                            span: *test_span,
+                        },
+                        TupleMatchLiteral::Str(value) => hir::Expr {
+                            kind: hir::ExprKind::Str(value.clone()),
+                            ty: Ty::Str,
+                            span: *test_span,
+                        },
+                    };
+                    hir::Expr {
+                        kind: hir::ExprKind::Binary {
+                            op: BinOp::Eq,
+                            lhs: Box::new(lhs),
+                            rhs: Box::new(rhs),
+                        },
+                        ty: Ty::Bool,
+                        span: *test_span,
+                    }
+                }
+                TupleMatchTest::Variant {
+                    path,
+                    variant,
+                    span: test_span,
+                } => {
+                    let value = tuple_match_field_expr(hidden, scrutinee_ty, path, *test_span);
+                    hir::Expr {
+                        kind: hir::ExprKind::IsVariant {
+                            value: Box::new(value),
+                            variant: *variant,
+                        },
+                        ty: Ty::Bool,
+                        span: *test_span,
+                    }
+                }
             });
         }
         conditions.push(combine_bool_tests(tests, BinOp::And, span).expect("non-empty group"));
@@ -12026,6 +12638,12 @@ fn tuple_match_field_expr(base: &hir::Expr, ty: &Ty, path: &[usize], span: Span)
     current
 }
 
+fn tuple_location(path: &[usize]) -> Vec<BindingStep> {
+    path.iter()
+        .map(|&index| BindingStep::Tuple(index))
+        .collect()
+}
+
 fn wildcard_pattern(path: &[usize], expected: &Ty) -> PlannedPattern {
     PlannedPattern {
         pats: vec![Pat::Wild],
@@ -12034,14 +12652,21 @@ fn wildcard_pattern(path: &[usize], expected: &Ty) -> PlannedPattern {
             path: path.to_vec(),
             binding: None,
             ty: expected.clone(),
+            kind: RawTargetKind::Direct,
         }],
+        bindings: vec![RawBindingEntry {
+            location: tuple_location(path),
+            binding: None,
+            ty: expected.clone(),
+        }],
+        enum_slots: Vec::new(),
     }
 }
 
-fn raw_targets_compatible(a: &[RawPatternTarget], b: &[RawPatternTarget]) -> bool {
+fn raw_bindings_compatible(a: &[RawBindingEntry], b: &[RawBindingEntry]) -> bool {
     a.len() == b.len()
         && a.iter().zip(b.iter()).all(|(left, right)| {
-            left.path == right.path
+            left.location == right.location
                 && left.ty == right.ty
                 && match (&left.binding, &right.binding) {
                     (None, None) => true,
@@ -12051,7 +12676,25 @@ fn raw_targets_compatible(a: &[RawPatternTarget], b: &[RawPatternTarget]) -> boo
         })
 }
 
-fn render_pattern_witness(pat: &Pat, ty: &Ty) -> String {
+fn merge_enum_slots(acc: &mut Vec<EnumSlotPlan>, incoming: &[EnumSlotPlan]) {
+    for slot in incoming {
+        if let Some(existing) = acc.iter_mut().find(|item| item.path == slot.path) {
+            for variant in &slot.variants {
+                if !existing
+                    .variants
+                    .iter()
+                    .any(|item| item.variant == variant.variant)
+                {
+                    existing.variants.push(variant.clone());
+                }
+            }
+        } else {
+            acc.push(slot.clone());
+        }
+    }
+}
+
+fn render_pattern_witness(pat: &Pat, ty: &Ty, defs: hir::TypeDefs<'_>) -> String {
     match pat {
         Pat::Wild => "_".to_string(),
         Pat::Ctor(PatCtor::Tuple(_), subs) => {
@@ -12064,7 +12707,7 @@ fn render_pattern_witness(pat: &Pat, ty: &Ty) -> String {
                 .enumerate()
                 .map(|(index, sub)| {
                     let sub_ty = elem_tys.get(index).unwrap_or(&Ty::Int);
-                    render_pattern_witness(sub, sub_ty)
+                    render_pattern_witness(sub, sub_ty, defs)
                 })
                 .collect();
             format!("({})", parts.join(", "))
@@ -12072,7 +12715,33 @@ fn render_pattern_witness(pat: &Pat, ty: &Ty) -> String {
         Pat::Ctor(PatCtor::Bool(value), _) => if *value { "True" } else { "False" }.to_string(),
         Pat::Ctor(PatCtor::Int(value), _) => value.to_string(),
         Pat::Ctor(PatCtor::Str(value), _) => format!("{value:?}"),
-        Pat::Ctor(PatCtor::Enum(index), _) => format!("variant#{index}"),
+        Pat::Ctor(PatCtor::Enum(index), subs) => {
+            let Some(variants) = defs.variants(ty) else {
+                return format!("variant#{index}");
+            };
+            let Some((name, field_tys)) = variants.get(*index as usize) else {
+                return format!("variant#{index}");
+            };
+            let qualified = match ty {
+                Ty::Enum(enum_name) | Ty::Generic(enum_name, _) => {
+                    format!("{enum_name}.{name}")
+                }
+                _ => name.clone(),
+            };
+            if subs.is_empty() && field_tys.is_empty() {
+                qualified
+            } else {
+                let parts: Vec<String> = subs
+                    .iter()
+                    .enumerate()
+                    .map(|(field_index, sub)| {
+                        let sub_ty = field_tys.get(field_index).unwrap_or(&Ty::Int);
+                        render_pattern_witness(sub, sub_ty, defs)
+                    })
+                    .collect();
+                format!("{qualified}({})", parts.join(", "))
+            }
+        }
     }
 }
 
@@ -17562,6 +18231,84 @@ def main():
         ];
         for (source, code, message) in cases {
             let diags = resolve_str(source).unwrap_err();
+            assert!(
+                diags
+                    .iter()
+                    .any(|diag| diag.code == code && diag.message.contains(message)),
+                "missing {code:?} containing `{message}` in {diags:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn resolves_enum_patterns_nested_in_tuple_matches() {
+        let hir = resolve_str(
+            "enum Shape:\n    Circle((Int, Int))\n    Empty\n\ndef f(p: (Option[Int], Int)) -> Int:\n    match p:\n        case (Some(v), n) if v > 0:\n            return v + n\n        case (Some(v), n):\n            return v\n        case (None, n):\n            return n\n\ndef g(p: (Shape, Bool)) -> Int:\n    match p:\n        case (Shape.Circle((a, b)), True):\n            return a + b\n        case (Shape.Circle((a, b)), False):\n            return a * b\n        case (Shape.Empty, _):\n            return 0\n\ndef h(p: (Option[Int], Result[Int, Str])) -> Int:\n    match p:\n        case (Some(a), Ok(b)):\n            return a + b\n        case (Some(a), Err(_)):\n            return a\n        case (None, Ok(b)):\n            return b\n        case (None, Err(_)):\n            return -1\n\ndef main():\n    return\n",
+        )
+        .expect("enum patterns nested in tuple patterns resolve");
+        let f = hir.functions.iter().find(|f| f.name == "f").unwrap();
+        let f_debug = format!("{:?}", f.body);
+        assert!(f_debug.contains("IsVariant"));
+        assert!(f_debug.contains("Match {"), "payload extraction match");
+        let g = hir.functions.iter().find(|f| f.name == "g").unwrap();
+        let g_debug = format!("{:?}", g.body);
+        assert!(g_debug.contains("IsVariant"));
+        assert!(g_debug.contains("Match {"));
+        let h = hir.functions.iter().find(|f| f.name == "h").unwrap();
+        let h_debug = format!("{:?}", h.body);
+        assert!(h_debug.contains("IsVariant"));
+        assert!(h_debug.contains("Match {"));
+
+        let cases: [(&str, Code, &str); 9] = [
+            (
+                "def f(p: (Option[Int], Int)) -> Int:\n    match p:\n        case (Some(x), _):\n            return x\n",
+                Code::Match,
+                "missing pattern `(None, _)`",
+            ),
+            (
+                "def f(p: (Option[Int], Int)) -> Int:\n    match p:\n        case (None, _):\n            return 0\n",
+                Code::Match,
+                "missing pattern `(Some(_), _)`",
+            ),
+            (
+                "def f(p: (Option[Int], Int)) -> Int:\n    match p:\n        case (Some(x), _):\n            return x\n        case (None, _):\n            return 0\n        case (Some(y), _):\n            return y\n",
+                Code::Match,
+                "unreachable match arm",
+            ),
+            (
+                "def f(p: (Option[Int], Int)) -> Int:\n    match p:\n        case (Some(x), x):\n            return x\n        case (None, _):\n            return 0\n",
+                Code::Name,
+                "duplicate pattern binding `x`",
+            ),
+            (
+                "def f(p: (Option[Int], Int)) -> Int:\n    match p:\n        case (Some(x, y), _):\n            return x\n        case _:\n            return 0\n",
+                Code::Type,
+                "variant `Some` has 1 fields, pattern binds 2",
+            ),
+            (
+                "enum Shape:\n    Circle(Int)\n\ndef f(p: (Shape, Bool)) -> Int:\n    match p:\n        case (Circle(_), _):\n            return 0\n",
+                Code::Type,
+                "qualify pattern variant `Circle` as `Shape.Circle`",
+            ),
+            (
+                "def f(p: (Option[Int], Int)) -> Int:\n    match p:\n        case (Some(x) | None, _):\n            return x\n",
+                Code::Type,
+                "or-pattern alternatives must bind the same names at the same positions",
+            ),
+            (
+                "def f(p: (Int, Int)) -> Int:\n    match p:\n        case (Some(x), _):\n            return x\n        case _:\n            return 0\n",
+                Code::Type,
+                "variant pattern `Some` requires an enum, Option, or Result value, found `Int`",
+            ),
+            (
+                "enum Shape:\n    Circle(Int)\n    Empty\n\ndef f(p: (Shape, Bool)) -> Int:\n    match p:\n        case (Shape.Circle(_), _):\n            return 0\n",
+                Code::Match,
+                "missing pattern `(Shape.Empty, True)`",
+            ),
+        ];
+        for (source, code, message) in cases {
+            let source = format!("{source}\ndef main():\n    return\n");
+            let diags = resolve_str(&source).unwrap_err();
             assert!(
                 diags
                     .iter()

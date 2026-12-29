@@ -1214,6 +1214,12 @@ impl<'a> Interpreter<'a> {
                 self.trace_line(&line);
                 Ok(Value::None)
             }
+            RValue::IsVariant { value, variant, .. } => {
+                let inner = self.eval_operand(value, env)?;
+                Ok(Value::Bool(
+                    matches!(inner, Value::Enum { variant: v, .. } if v == *variant),
+                ))
+            }
             RValue::Len { operand } => {
                 let value = self.eval_operand(operand, env)?;
                 match value {

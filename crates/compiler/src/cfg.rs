@@ -1008,6 +1008,7 @@ fn collect_rvalue_traps(value: &RValue, traps: &mut Vec<Trap>) {
         | RValue::MoveLocal(_)
         | RValue::Print { .. }
         | RValue::Len { .. }
+        | RValue::IsVariant { .. }
         | RValue::ListLit { .. }
         | RValue::TupleLit { .. }
         | RValue::StructLit { .. }
@@ -1157,6 +1158,7 @@ impl LivenessEffects {
                 }
             }
             RValue::Print { arg } | RValue::Len { operand: arg } => self.read_operand(arg),
+            RValue::IsVariant { value, .. } => self.read_operand(value),
             RValue::ParallelMap { count, context, .. } => {
                 self.read_operand(count);
                 if let Some(context) = context {
@@ -1252,6 +1254,7 @@ fn transfer_move_rvalue(value: &RValue, state: &mut [LocalAvailability]) {
         | RValue::Binary { .. }
         | RValue::Print { .. }
         | RValue::Len { .. }
+        | RValue::IsVariant { .. }
         | RValue::ParallelMap { .. }
         | RValue::Field { .. }
         | RValue::Index { .. }

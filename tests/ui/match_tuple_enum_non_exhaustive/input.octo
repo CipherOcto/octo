@@ -1,0 +1,7 @@
+def f(p: (Option[Int], Int)) -> Int:
+    match p:
+        case (Some(x), _):
+            return x
+
+def main():
+    print(f((Some(1), 0)))

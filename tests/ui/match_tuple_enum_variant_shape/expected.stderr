@@ -1,0 +1,3 @@
+error[E0004]: variant `Two` has 2 fields, pattern binds 1
+  --> tests/ui/match_tuple_enum_variant_shape/input.octo:6:20
+  help: bind 2 value(s), e.g. `Two(...)`

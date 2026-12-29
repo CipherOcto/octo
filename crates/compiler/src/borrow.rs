@@ -660,6 +660,9 @@ impl Checker<'_> {
             ExprKind::Clone { expr } => {
                 self.check_expr(expr, state, false);
             }
+            ExprKind::IsVariant { value, .. } => {
+                self.check_expr(value, state, false);
+            }
             ExprKind::Field { base, .. } => {
                 self.check_expr(base, state, false);
                 if moving && !self.defs.is_copy(&expr.ty) {

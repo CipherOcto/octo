@@ -153,8 +153,10 @@ enum equality/discriminant refinement and compiler self-profile/benchmark
 tooling, D387 adds proof-lite prover-idiom hints on unknown verdicts and
 repository-only `octo-dev map`/`show`/`deps` inspection queries, and D388 adds
 constant-divisor quotient/remainder pair sharing and bounded congruence
-decomposition in proof-lite, and D389 adds explicit `let` bindings and `let`
-tuple destructuring (see the latest decision entries).
+decomposition in proof-lite, D389 adds explicit `let` bindings and `let`
+tuple destructuring, and D390 adds enum/Option/Result variant patterns nested
+inside tuple match patterns with an `IsVariant` discriminant test across HIR/
+MIR/backends/proof-lite (see the latest decision entries).
 
 The canonical pipeline is:
 
@@ -168,7 +170,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-29, current D389 suite):
+Measured on the current host (2026-12-29, current D390 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -188,12 +190,12 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 484 |
-| UI cases | 186 |
-| run cases | 78 |
-| oracle cases | 77 |
-| trace cases | 45 |
-| prove cases | 233 |
+| compiler unit tests | 486 |
+| UI cases | 189 |
+| run cases | 79 |
+| oracle cases | 78 |
+| trace cases | 46 |
+| prove cases | 234 |
 | wasm C exports | 192 |
 <!-- octo-dev counts end -->
 
@@ -2268,6 +2270,17 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   The resolver lowers both forms to existing HIR `Assign`/`Destructure`; do not
   add shadowing, expression-position `let`, or new backend/proof forms without
   a new decision and tests.
+- **Enum-in-tuple pattern pitfalls (D390):** builtin Option/Result variants
+  are written bare (`None`, `Some(...)`, `Ok(...)`, `Err(...)`) while user enum
+  variants require `Enum.Variant(...)` / `Enum.Variant` (bare names report
+  `E0004` with a qualify hint). Matching tests lower through the new HIR/MIR
+  `IsVariant` discriminant read; payload bindings are extracted via a
+  synthesized HIR `Match` per enum slot with hidden field locals, and guards
+  clone the scrutinee and extract before evaluating so failed guards never
+  consume affine payloads. Non-exhaustive witnesses render variant names;
+  token-based and owned backends must stay byte-for-byte parity on the same
+  fixtures. Do not add partial affine moves, reference patterns, or
+  custom-index place chains without a new decision and tests.
 - **Measured vs target:** counts above are measured; timing results are
   measured in `docs/benchmarks.md` (no timing budgets are asserted), and
   matrix results are measured in `docs/ci-matrix.md`. Do not state unmeasured
@@ -2275,9 +2288,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D389 is the latest recorded slice (explicit `let` fresh-local bindings and
-`let` tuple destructuring lowered to existing HIR with parser/formatter/
-resolver coverage and owned-parity run fixture), following D388 (proof-lite
+D390 is the latest recorded slice (enum/Option/Result variant patterns nested
+inside tuple match patterns, with a new HIR/MIR `IsVariant` discriminant test,
+synthesized per-slot payload extraction, variant-aware exhaustiveness
+witnesses, and run/oracle/trace/UI/prove coverage), following D389 (explicit
+`let` fresh-local bindings and `let` tuple destructuring lowered to existing
+HIR with parser/formatter/resolver coverage and owned-parity run fixture),
+following D388 (proof-lite
 constant-divisor quotient/remainder pair sharing and a bounded sound carry
 decomposition for parity/divisibility/quotient-sum congruence, with negative
 claims kept failed), following D387 (proof-lite prover-idiom hints mapped from unknown

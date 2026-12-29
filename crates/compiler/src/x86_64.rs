@@ -294,6 +294,7 @@ fn rvalue_type(program: &mir::Program, function: &mir::Function, value: &RValue)
         },
         RValue::Print { .. } => Some(Ty::None),
         RValue::Len { .. } => Some(Ty::Int),
+        RValue::IsVariant { .. } => Some(Ty::Bool),
         RValue::ParallelMap { .. } => Some(Ty::List(Box::new(Ty::Int))),
         RValue::ListLit { elem_ty, .. }
             if list_ty_value_ok(program, &Ty::List(Box::new(elem_ty.clone()))) =>
@@ -1701,6 +1702,17 @@ fn validate_rvalue(
                 unsupported(errors, &function.symbol, span, "rvalue-len");
             }
         }
+        RValue::IsVariant { value, ty, variant } => {
+            let operand_ty = validate_operand(errors, function, value, span);
+            let ok = matches!(value, Operand::Local(_))
+                && operand_ty.as_ref() == Some(ty)
+                && enum_info_ty(program, ty)
+                    .map(|info| (*variant as usize) < info.variants.len())
+                    .unwrap_or(false);
+            if !ok {
+                unsupported(errors, &function.symbol, span, "rvalue-is-variant");
+            }
+        }
         RValue::ParallelMap {
             worker,
             count,
@@ -2737,6 +2749,7 @@ fn max_vector_lanes(function: &mir::Function) -> usize {
             | RValue::ListLit { .. }
             | RValue::TupleLit { .. }
             | RValue::EnumLit { .. }
+            | RValue::IsVariant { .. }
             | RValue::Index { .. } => {}
         }
     }
@@ -10664,6 +10677,20 @@ impl<'a> Emitter<'a> {
                     _ => unreachable!("validated"),
                 }
                 let _ = function_index;
+            }
+            RValue::IsVariant {
+                value,
+                ty: _,
+                variant,
+            } => {
+                let Operand::Local(local) = value else {
+                    unreachable!("validated")
+                };
+                self.emit_enum_local_base(function, *local, "r11");
+                let _ = writeln!(self.out, "  mov rax, qword ptr [r11]");
+                let _ = writeln!(self.out, "  cmp rax, {variant}");
+                let _ = writeln!(self.out, "  sete al");
+                let _ = writeln!(self.out, "  movzx rax, al");
             }
             RValue::Len { operand } => {
                 let ty = operand_ty(function, operand).expect("validated");

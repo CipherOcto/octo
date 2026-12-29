@@ -937,6 +937,7 @@ impl LoopScan {
                 self.read_operand(arg);
             }
             RValue::Len { operand } => self.read_operand(operand),
+            RValue::IsVariant { value, .. } => self.read_operand(value),
             RValue::ParallelMap { count, context, .. } => {
                 self.effect = true;
                 self.read_operand(count);

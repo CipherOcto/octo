@@ -1,0 +1,41 @@
+enum Shape:
+    Circle((Int, Int))
+    Square(Int)
+    Empty
+
+def nonneg(p: (Option[Int], Int)) -> Int:
+    requires p.1 >= 0
+    ensures result >= 0
+    match p:
+        case (Some(x), n) if x > 0:
+            return x + n
+        case (Some(x), n):
+            return n
+        case (None, n):
+            return n
+
+def user_enum_nonneg(p: (Shape, Int)) -> Int:
+    requires p.1 >= 0
+    ensures result >= 0
+    match p:
+        case (Shape.Circle((a, b)), n) if a >= 0 and b >= 0:
+            return a + b + n
+        case (Shape.Circle((_, _)), n):
+            return n
+        case (Shape.Square(x), n) if x >= 0:
+            return x + n
+        case (Shape.Square(_), n):
+            return n
+        case (Shape.Empty, n):
+            return n
+
+def positive_bad(p: (Option[Int], Int)) -> Int:
+    ensures result > 0
+    match p:
+        case (Some(x), n):
+            return x + n
+        case (None, n):
+            return n
+
+def main():
+    return

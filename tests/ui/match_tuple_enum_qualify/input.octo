@@ -1,0 +1,10 @@
+enum Shape:
+    Circle(Int)
+
+def f(p: (Shape, Bool)) -> Int:
+    match p:
+        case (Circle(_), _):
+            return 0
+
+def main():
+    print(f((Shape.Circle(1), True)))

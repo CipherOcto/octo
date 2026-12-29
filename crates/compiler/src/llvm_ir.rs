@@ -11648,6 +11648,29 @@ impl Codegen<'_> {
                 }
                 None
             }
+            RValue::IsVariant { value, ty, variant } => {
+                let inner = self.emit_operand(value, function);
+                let ll = llvm_ty(ty);
+                let tag = self.new_temp();
+                self.ins(Instruction::extract_value(
+                    tag.clone(),
+                    Type::from(ll),
+                    Value::from(inner.value),
+                    0,
+                ));
+                let cmp = self.new_temp();
+                self.ins(Instruction::icmp(
+                    cmp.clone(),
+                    CmpPred::Eq,
+                    Type::I64,
+                    Value::from(tag),
+                    Value::from(variant.to_string()),
+                ));
+                Some(Val {
+                    ty: Ty::Bool,
+                    value: cmp,
+                })
+            }
             RValue::Len { operand } => {
                 let ty = self.operand_ty(operand, function);
                 let value = self.emit_operand(operand, function);

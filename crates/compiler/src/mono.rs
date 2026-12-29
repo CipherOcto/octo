@@ -716,6 +716,10 @@ impl Mono {
             hir::ExprKind::Clone { expr } => hir::ExprKind::Clone {
                 expr: Box::new(self.rewrite_expr(*expr, subst, depth)?),
             },
+            hir::ExprKind::IsVariant { value, variant } => hir::ExprKind::IsVariant {
+                value: Box::new(self.rewrite_expr(*value, subst, depth)?),
+                variant,
+            },
             hir::ExprKind::Field { base, field } => hir::ExprKind::Field {
                 base: Box::new(self.rewrite_expr(*base, subst, depth)?),
                 field,

@@ -2645,6 +2645,15 @@ fn eval_expr(
             origin: None,
         })),
         ExprKind::Clone { expr } => eval_expr(expr, env, bounds, fresh, context),
+        ExprKind::IsVariant { value, variant } => {
+            let Sym::Enum(inner) = eval_expr(value, env, bounds, fresh, context)? else {
+                return None;
+            };
+            match inner.variant {
+                Some(actual) => Some(Sym::Bool(BF::Const(actual == *variant))),
+                None => Some(Sym::Bool(disc_eq(inner.disc.as_ref()?, *variant)?)),
+            }
+        }
         ExprKind::ReverseCall {
             callee,
             receiver,
@@ -5288,7 +5297,9 @@ fn eval_statement_call(
 fn expr_mentions_local(expr: &Expr, id: u32) -> bool {
     match &expr.kind {
         ExprKind::Local(local) => *local == id,
-        ExprKind::Unary { expr, .. } | ExprKind::Clone { expr } => expr_mentions_local(expr, id),
+        ExprKind::Unary { expr, .. }
+        | ExprKind::Clone { expr }
+        | ExprKind::IsVariant { value: expr, .. } => expr_mentions_local(expr, id),
         ExprKind::Binary { lhs, rhs, .. } => {
             expr_mentions_local(lhs, id) || expr_mentions_local(rhs, id)
         }
@@ -9396,7 +9407,9 @@ fn collect_mutated_locals(expr: &Expr, sites: &BTreeMap<u32, Vec<usize>>, out: &
             collect_mutated_locals(receiver, sites, out);
             collect_mutated_locals(operand, sites, out);
         }
-        ExprKind::Unary { expr, .. } | ExprKind::Clone { expr } => {
+        ExprKind::Unary { expr, .. }
+        | ExprKind::Clone { expr }
+        | ExprKind::IsVariant { value: expr, .. } => {
             collect_mutated_locals(expr, sites, out);
         }
         ExprKind::Binary { lhs, rhs, .. } => {
@@ -9468,7 +9481,9 @@ fn refresh_deferred_local(
 fn expr_has_no_user_call(expr: &Expr) -> bool {
     match &expr.kind {
         ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Local(_) => true,
-        ExprKind::Unary { expr, .. } | ExprKind::Clone { expr } => expr_has_no_user_call(expr),
+        ExprKind::Unary { expr, .. }
+        | ExprKind::Clone { expr }
+        | ExprKind::IsVariant { value: expr, .. } => expr_has_no_user_call(expr),
         ExprKind::Binary { lhs, rhs, .. } => {
             expr_has_no_user_call(lhs) && expr_has_no_user_call(rhs)
         }
@@ -9568,7 +9583,9 @@ fn collect_mutated_expr(expr: &Expr, sites: &BTreeMap<u32, Vec<usize>>, out: &mu
             collect_mutated_expr(receiver, sites, out);
             collect_mutated_expr(operand, sites, out);
         }
-        ExprKind::Unary { expr, .. } | ExprKind::Clone { expr } => {
+        ExprKind::Unary { expr, .. }
+        | ExprKind::Clone { expr }
+        | ExprKind::IsVariant { value: expr, .. } => {
             collect_mutated_expr(expr, sites, out);
         }
         ExprKind::Binary { lhs, rhs, .. } => {
@@ -14736,6 +14753,27 @@ def main():
             clause.provenance.unknown_causes,
             vec![UnknownCause::OutOfFragment]
         );
+    }
+
+    #[test]
+    fn models_enum_variant_tests_in_tuple_matches() {
+        let report = report_for(
+            "enum Shape:\n    Circle((Int, Int))\n    Square(Int)\n    Empty\n\ndef nonneg(p: (Option[Int], Int)) -> Int:\n    requires p.1 >= 0\n    ensures result >= 0\n    match p:\n        case (Some(x), n) if x > 0:\n            return x + n\n        case (Some(x), n):\n            return n\n        case (None, n):\n            return n\n\ndef user_enum_nonneg(p: (Shape, Int)) -> Int:\n    requires p.1 >= 0\n    ensures result >= 0\n    match p:\n        case (Shape.Circle((a, b)), n) if a >= 0 and b >= 0:\n            return a + b + n\n        case (Shape.Circle((_, _)), n):\n            return n\n        case (Shape.Square(x), n) if x >= 0:\n            return x + n\n        case (Shape.Square(_), n):\n            return n\n        case (Shape.Empty, n):\n            return n\n\ndef positive_bad(p: (Option[Int], Int)) -> Int:\n    ensures result > 0\n    match p:\n        case (Some(x), n):\n            return x + n\n        case (None, n):\n            return n\n\ndef user_enum_bad(p: (Shape, Int)) -> Int:\n    ensures result > 0\n    match p:\n        case (Shape.Circle((a, b)), n):\n            return a + b + n\n        case (Shape.Square(x), n):\n            return x + n\n        case (Shape.Empty, n):\n            return n\n\ndef main():\n    return\n",
+        );
+        for function in ["nonneg", "user_enum_nonneg"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        for function in ["positive_bad", "user_enum_bad"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Failed,
+                "{function} should fail"
+            );
+        }
     }
 
     #[test]

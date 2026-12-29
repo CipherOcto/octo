@@ -323,10 +323,17 @@ def main():
   deterministic missing witness pattern. D385 adds top-level `|` alternatives
   on enum/Option/Result match arms: alternatives expand into per-variant arms
   sharing the arm guard/body semantics and must bind the same names at the same
-  field positions with the same types (`E0004` otherwise). Reference patterns
-  are explicitly rejected by the parser, enum patterns nested inside tuple
-  patterns remain deferred, and custom-index projections/compound/swap/parallel
-  targets stay rejected by the recorded C5.4 policy.
+  field positions with the same types (`E0004` otherwise). D390 adds
+  enum/Option/Result variant patterns nested inside tuple match patterns:
+  `None`, `Some(p)`, `Ok(p)`, `Err(p)` for builtins and `Enum.Variant(...)` /
+  `Enum.Variant` for user enums (bare user variant names are `E0004` with a
+  qualification hint), with nested tuple/`_` fields, discriminant tests via
+  HIR/MIR `IsVariant`, payload extraction through synthesized per-slot
+  variant matches, variant-aware `E0007` witnesses, and or-pattern merging
+  over compatible variant alternatives. Reference patterns are explicitly
+  rejected by the parser, partial affine moves stay rejected, and custom-index
+  projections/compound/swap/parallel targets stay rejected by the recorded C5.4
+  policy.
   Structural tuple
   values and numeric field places exist (D204), and D211 adds structural
   tuple equality (`==`/`!=`) for tuples whose elements are recursively
@@ -424,7 +431,8 @@ def main():
   syntax errors. `.clone()` clones affine elements; parenthesized tuple
   destructuring statements are D206, tuple match patterns with
   pattern-matrix reachability/exhaustiveness are D207, tuple match guards are
-  D217, tuple or-patterns are D383, tuple parameter patterns are D384, and D211 adds
+  D217, tuple or-patterns are D383, tuple parameter patterns are D384,
+  enum/Option/Result variant patterns inside tuple patterns are D390, and D211 adds
   `==`/`!=` over tuples whose elements are recursively `Int`, `Bool`, `Str`,
   or tuples (evaluating both tuple operands once, reading fields and comparing
   elements left-to-right; mismatched or unsupported element types are

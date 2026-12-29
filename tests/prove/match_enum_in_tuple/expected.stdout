@@ -1,0 +1,4 @@
+nonneg: ensures `result >= 0`: proved
+user_enum_nonneg: ensures `result >= 0`: proved
+positive_bad: ensures `result > 0`: failed
+summary: 2 proved, 1 failed, 0 unknown

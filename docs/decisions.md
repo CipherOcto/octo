@@ -20556,3 +20556,69 @@ Solution implemented in the driver/compiler:
   pitfalls, and immediate next slice, `docs/plan.md` milestone history,
   `docs/ci-matrix.md` workspace marker, `AGENTS.md` tuple/pattern summary,
   and `README.md` decision range.
+
+## D390 — Enum patterns nested inside tuple match patterns — 2026-12-29 — accepted
+
+- **Context:** C5.3 listed enum patterns nested inside tuple match patterns as
+  the remaining gated pattern form besides partial affine moves and reference
+  patterns. Tuple match patterns (D207) only accepted `_`, bindings, scalar
+  literals, and nested tuples, so matching `(Option[Int], Int)` or a user enum
+  inside a tuple required nested helper matches or an outer `match`.
+- **Decision:**
+  - Parenthesized tuple match patterns now accept variant patterns in any
+    tuple position: `None`, `Some(p)`, `Ok(p)`, and `Err(p)` for the builtin
+    `Option`/`Result` types, and `Enum.Variant(...)` for user enum variants
+    (unit variants are written `Enum.Variant` without parentheses). Bare user
+    enum variant names are rejected with a `qualify pattern variant ...` hint
+    (`E0004`); unknown variants, wrong field arity, and shape/type mismatches
+    are `E0004`, and duplicate binding names across nested fields are `E0003`.
+    Variant patterns inside tuple patterns may contain nested tuple patterns
+    and `_` fields, reusing D213/D207 rules.
+  - The scrutinee still evaluates once, every condition is tested before the
+    arm body, and payload bindings are extracted through a synthesized HIR
+    `Match` per enum slot with hidden field locals so arm lowering reuses the
+    existing variant-match machinery (including affine move semantics). Guards
+    clone the scrutinee and run extraction before evaluating the guard so a
+    failed guard never consumes affine payloads.
+  - Reachability/exhaustiveness diagnostics (`E0007`) treat variant patterns
+    as additional tuple-element constructors; missing witnesses render variant
+    names such as `(None, _)` or `(Shape.Empty, True)`. `|` or-patterns inside
+    tuple patterns accept variant alternatives when bound names coincide at
+    the same positions and merge per-variant recipes.
+  - A new discriminant test HIR `ExprKind::IsVariant { value, variant }`
+    lowers to MIR `RValue::IsVariant { value, ty, variant }`, which LLVM emits
+    as `extractvalue` tag + `icmp eq`, the owned x86-64 backend emits as a tag
+    load/compare (with local-enum validation), the trace interpreter evaluates
+    against `Value::Enum`, mono/borrow/cfg/legality handle as a non-moving
+    read, and proof-lite evaluates known variants to `Bool` constants and
+    unknown discriminants to `disc_eq(disc, variant)` facts.
+  - Partial affine moves, reference patterns, and custom-index
+    projections/compound/swap/parallel targets stay rejected under the D385
+    policy; enum patterns themselves remain variant-based outside tuples.
+- **Implementation:** `crates/compiler/src/hir.rs` and `mir.rs` add
+  `IsVariant`; `lower.rs`, `mono.rs`, `borrow.rs`, `cfg.rs`, `legality.rs`,
+  `prove.rs`, `interp.rs`, `llvm_ir.rs`, and `x86_64.rs` handle it;
+  `resolve.rs` extends tuple-pattern planning with literal/variant tests,
+  binding steps, enum-slot recipes, synthesized per-slot `Match` lowering,
+  variant witness rendering, and the new diagnostics. New resolver unit test
+  `resolves_enum_patterns_in_tuple_matches` and proof unit test
+  `models_enum_variant_tests_in_tuple_matches` cover lowering, diagnostics,
+  and proof verdicts. New fixtures: run/oracle/trace
+  `match_enum_in_tuple` (Option/Result/Str/user-enum slots, guards,
+  or-patterns, multi-slot, nested tuples, affine payload moves, owned parity),
+  UI `match_tuple_enum_non_exhaustive`,
+  `match_tuple_enum_variant_shape`, and `match_tuple_enum_qualify`, and prove
+  `match_enum_in_tuple` (2 proved, 1 failed).
+- **Tests and measured evidence (2026-12-29):**
+  - `cargo test -q -p octo-compiler --lib` (486/486).
+  - CLI suites `m0`, `oracle`, `trace`, `prove`, `fmt`, and `octo-dev`.
+  - Full workspace counts and the Clang 19/20/23 matrix are recorded in
+    `docs/ci-matrix.md` after this chunk's gate run.
+- **Non-goals kept:** no partial affine moves, no reference patterns, no
+  wildcard/literal/tuple variant patterns outside tuple positions, no
+  custom-index place chains, and no enum construction syntax changes.
+- **Canonical docs:** `docs/design.md` tuple patterns and non-goals,
+  `docs/forward-design.md` §14 C5.3, `docs/handover.md` current state,
+  pitfalls, and immediate next slice, `docs/plan.md` milestone history,
+  `docs/ci-matrix.md` workspace marker, `AGENTS.md` tuple/pattern summary,
+  and `README.md` decision range.

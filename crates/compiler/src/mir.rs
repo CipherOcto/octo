@@ -211,6 +211,12 @@ pub enum RValue {
     Len {
         operand: Operand,
     },
+    /// Enum/Option/Result discriminant test (D390).
+    IsVariant {
+        value: Operand,
+        ty: Ty,
+        variant: u32,
+    },
     /// Structured data-parallel map (D115): evaluate `count` once, check its
     /// range, call `worker(i)` for each index, and return `List[Int]`.
     ParallelMap {

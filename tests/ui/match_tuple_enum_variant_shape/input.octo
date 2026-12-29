@@ -1,0 +1,12 @@
+enum Pair:
+    Two(Int, Str)
+
+def f(p: (Pair, Bool)) -> Str:
+    match p:
+        case (Pair.Two(a), _):
+            return "x"
+        case _:
+            return "y"
+
+def main():
+    print(f((Pair.Two(1, "a" + ""), True)))

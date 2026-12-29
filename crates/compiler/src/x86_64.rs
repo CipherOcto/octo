@@ -31,6 +31,13 @@ use crate::abi::{
 };
 use crate::diag::Span;
 use crate::hir::{BinOp, Callee, LocalId, LocalKind, Ty, UnaryOp};
+use crate::layout;
+use crate::layout::{
+    EnumInfo, StructLayout, enum_info, enum_info_ty, enum_is_affine, field_info,
+    list_elem_stride_bytes, list_elem_ty, list_ty, list_ty_value_ok, struct_clone_supported,
+    struct_field_tys, struct_is_affine, struct_layout, tuple_elem_qwords, tuple_is_affine,
+    tuple_layout, tuple_qwords, ty_is_affine, ty_is_affine_composite, vector_parts,
+};
 use crate::mir::{self, CallArg, Init, Operand, OwnedVal, Place, RValue, Stmt};
 use crate::trap::{self, TrapKind, check_message};
 
@@ -90,304 +97,21 @@ fn scalar_ty(ty: &Ty) -> bool {
     matches!(ty, Ty::Int | Ty::Bool | Ty::None)
 }
 
-#[derive(Clone)]
-struct StructLayout {
-    /// Field type and its qword offset within the struct payload.
-    fields: Vec<(Ty, usize)>,
-    qwords: usize,
-    affine: bool,
-}
-
-fn payload_qwords(program: &mir::Program, ty: &Ty) -> Option<usize> {
-    match ty {
-        Ty::Int | Ty::Bool | Ty::None => Some(1),
-        Ty::Str => Some(3),
-        Ty::List(_) if list_ty_value_ok(program, ty) => Some(2),
-        Ty::Vector(..) if vector_parts(ty).is_some() => {
-            let (_, lanes) = vector_parts(ty)?;
-            let lanes = lanes as usize;
-            (lanes <= SCRATCH_STRIDE).then_some(lanes)
-        }
-        Ty::Struct(name) => struct_layout(program, name).map(|layout| layout.qwords),
-        Ty::Tuple(_) => tuple_qwords(program, ty),
-        Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => {
-            enum_info_ty(program, ty).map(|info| info.qwords)
-        }
-        _ => None,
-    }
-}
-
-fn vector_parts(ty: &Ty) -> Option<(Ty, u32)> {
-    match ty {
-        Ty::Vector(elem, lanes) if *lanes > 0 && matches!(elem.as_ref(), Ty::Int | Ty::Bool) => {
-            Some((*elem.clone(), *lanes))
-        }
-        _ => None,
-    }
-}
-
-/// Nested list elements (D316, D321, D323, D325, D338, D339): a list whose
-/// element chain terminates in `Int`, `Bool`, `Str`, a struct leaf, or an
-/// enum-shaped leaf (`Option`/`Result`/user enum, including nested affine
-/// options and option/result list payloads). Each nesting level stores
-/// two-qword `{ptr, len}` list values inline (or the enum-derived row at the
-/// leaf) and owns every nested buffer recursively.
-fn nested_list_shape(ty: &Ty) -> bool {
-    match ty {
-        Ty::List(inner) => match inner.as_ref() {
-            Ty::Int
-            | Ty::Bool
-            | Ty::Str
-            | Ty::Struct(_)
-            | Ty::Option(_)
-            | Ty::Result(_, _)
-            | Ty::Enum(_)
-            | Ty::Tuple(_) => true,
-            v @ Ty::Vector(..) if vector_parts(v).is_some() => true,
-            Ty::List(_) => nested_list_shape(inner),
-            _ => false,
-        },
-        _ => false,
-    }
-}
-
-fn struct_list_leaf_ok(program: &mir::Program, name: &str) -> bool {
-    struct_layout(program, name)
-        .map(|layout| !layout.affine || struct_clone_supported(program, name))
-        .unwrap_or(false)
-}
-
-fn nested_list_ty_value_ok(program: &mir::Program, ty: &Ty) -> bool {
-    match ty {
-        Ty::List(inner) => match inner.as_ref() {
-            Ty::Int | Ty::Bool | Ty::Str => true,
-            Ty::Struct(name) => struct_list_leaf_ok(program, name),
-            elem @ (Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_)) => {
-                enum_info_ty(program, elem).is_some()
-            }
-            Ty::Tuple(_) => tuple_layout(program, inner.as_ref()).is_some(),
-            v @ Ty::Vector(..) if vector_parts(v).is_some() => true,
-            Ty::List(_) => nested_list_ty_value_ok(program, inner),
-            _ => false,
-        },
-        _ => false,
-    }
-}
-
-fn list_elem_ty(ty: &Ty) -> Option<Ty> {
-    match ty {
-        Ty::List(inner)
-            if matches!(
-                **inner,
-                Ty::Int
-                    | Ty::Bool
-                    | Ty::Str
-                    | Ty::Struct(_)
-                    | Ty::Option(_)
-                    | Ty::Result(_, _)
-                    | Ty::Enum(_)
-                    | Ty::Tuple(_)
-            ) || vector_parts(inner).is_some()
-                || nested_list_shape(inner) =>
-        {
-            Some((**inner).clone())
-        }
-        _ => None,
-    }
-}
-
-fn list_ty(ty: &Ty) -> bool {
-    list_elem_ty(ty).is_some()
-}
-
-fn list_ty_value_ok(program: &mir::Program, ty: &Ty) -> bool {
-    match list_elem_ty(ty) {
-        Some(Ty::Struct(name)) => struct_list_leaf_ok(program, &name),
-        Some(elem @ Ty::Tuple(_)) => tuple_layout(program, &elem).is_some(),
-        Some(Ty::List(_)) => nested_list_ty_value_ok(program, ty),
-        Some(elem @ (Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_))) => {
-            // D319/D320: enum-shaped elements cross as inline qword rows;
-            // affine enum elements are deep-cloned/dropped per element.
-            enum_info_ty(program, &elem).is_some()
-        }
-        Some(_) => true,
-        None => false,
-    }
-}
-
-fn list_elem_stride_bytes(program: &mir::Program, ty: &Ty) -> Option<usize> {
-    let elem = list_elem_ty(ty)?;
-    match &elem {
-        Ty::Int | Ty::Bool => Some(8),
-        Ty::Str => Some(24),
-        Ty::List(_) => Some(16),
-        Ty::Vector(..) => vector_parts(&elem).map(|(_, lanes)| lanes as usize * 8),
-        Ty::Struct(name) => struct_layout(program, name).map(|layout| layout.qwords * 8),
-        Ty::Tuple(_) => tuple_qwords(program, &elem).map(|qwords| qwords * 8),
-        Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => {
-            enum_info_ty(program, &elem).map(|info| info.qwords * 8)
-        }
-        _ => None,
-    }
-}
-
-fn struct_layout(program: &mir::Program, name: &str) -> Option<StructLayout> {
-    let def = program.structs.iter().find(|def| def.name == name)?;
-    if def.fields.is_empty() {
-        return None;
-    }
-    let mut fields = Vec::new();
-    let mut offset = 0usize;
-    let mut affine = false;
-    for field in &def.fields {
-        let qwords = payload_qwords(program, &field.ty)?;
-        offset += qwords;
-        if offset > SCRATCH_STRIDE {
-            return None;
-        }
-        if ty_is_affine(program, &field.ty) || enum_is_affine(program, &field.ty) {
-            affine = true;
-        }
-        fields.push((field.ty.clone(), offset - qwords));
-    }
-    Some(StructLayout {
-        fields,
-        qwords: offset,
-        affine,
-    })
-}
-
-fn struct_field_tys(program: &mir::Program, name: &str) -> Option<Vec<Ty>> {
-    struct_layout(program, name).map(|layout| layout.fields.into_iter().map(|(ty, _)| ty).collect())
-}
-
-fn struct_is_affine(program: &mir::Program, ty: &Ty) -> bool {
-    matches!(
-        ty,
-        Ty::Struct(name) if struct_layout(program, name).map(|layout| layout.affine).unwrap_or(false)
-    )
-}
-
 fn struct_return_ok(program: &mir::Program, ty: &Ty) -> bool {
-    match ty {
-        Ty::Struct(name) => struct_layout(program, name).is_some(),
-        Ty::Enum(_) | Ty::Option(_) | Ty::Result(_, _) => enum_info_ty(program, ty).is_some(),
-        _ => true,
-    }
+    layout::fn_abi(program, ty).ret_ok
 }
 
 fn struct_uses_sret(program: &mir::Program, ty: &Ty) -> bool {
-    matches!(ty, Ty::Struct(name) if struct_layout(program, name).is_some_and(|layout| layout.qwords > 3))
+    matches!(ty, Ty::Struct(_))
+        && layout::fn_abi(program, ty).ret_passing == layout::AbiPassing::Indirect
 }
 
 fn enum_uses_sret(program: &mir::Program, ty: &Ty) -> bool {
-    enum_info_ty(program, ty).is_some_and(|info| info.qwords > 4)
+    !matches!(ty, Ty::Struct(_))
+        && layout::fn_abi(program, ty).ret_passing == layout::AbiPassing::Indirect
 }
 
-fn struct_clone_supported(program: &mir::Program, name: &str) -> bool {
-    let Some(layout) = struct_layout(program, name) else {
-        return false;
-    };
-    layout.fields.iter().all(|(field_ty, _)| match field_ty {
-        Ty::Int | Ty::Bool | Ty::None | Ty::Str => true,
-        Ty::Struct(inner) => struct_clone_supported(program, inner),
-        Ty::Vector(..) if vector_parts(field_ty).is_some() => true,
-        Ty::List(_) => list_ty_value_ok(program, field_ty),
-        Ty::Tuple(_) => tuple_layout(program, field_ty).is_some(),
-        Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => enum_info_ty(program, field_ty).is_some(),
-        _ => false,
-    })
-}
-
-const SCRATCH_STRIDE: usize = 34;
-
-fn tuple_elem_qwords(program: &mir::Program, ty: &Ty) -> Option<usize> {
-    match ty {
-        Ty::Int | Ty::Bool | Ty::None => Some(1),
-        Ty::Str => Some(3),
-        Ty::Tuple(elems) => {
-            let mut total = 0usize;
-            for elem in elems {
-                total += tuple_elem_qwords(program, elem)?;
-            }
-            if total > SCRATCH_STRIDE || elems.len() < 2 {
-                None
-            } else {
-                Some(total)
-            }
-        }
-        Ty::Struct(name) => struct_layout(program, name).map(|layout| layout.qwords),
-        Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => {
-            enum_info_ty(program, ty).map(|info| info.qwords)
-        }
-        Ty::List(_) if list_ty_value_ok(program, ty) => Some(2),
-        Ty::Vector(..) => {
-            let (_, lanes) = vector_parts(ty)?;
-            (lanes as usize <= SCRATCH_STRIDE).then_some(lanes as usize)
-        }
-        _ => None,
-    }
-}
-
-fn tuple_layout(program: &mir::Program, ty: &Ty) -> Option<Vec<(Ty, usize)>> {
-    let Ty::Tuple(elems) = ty else {
-        return None;
-    };
-    if elems.len() < 2 {
-        return None;
-    }
-    let mut fields = Vec::with_capacity(elems.len());
-    let mut offset = 0usize;
-    for elem in elems {
-        let qwords = tuple_elem_qwords(program, elem)?;
-        if offset + qwords > SCRATCH_STRIDE {
-            return None;
-        }
-        fields.push((elem.clone(), offset));
-        offset += qwords;
-    }
-    Some(fields)
-}
-
-fn tuple_qwords(program: &mir::Program, ty: &Ty) -> Option<usize> {
-    let layout = tuple_layout(program, ty)?;
-    let (_, last) = layout.last()?;
-    tuple_elem_qwords(program, &layout.last()?.0).map(|q| last + q)
-}
-
-fn tuple_is_affine(program: &mir::Program, ty: &Ty) -> bool {
-    let Ty::Tuple(elems) = ty else {
-        return false;
-    };
-    elems
-        .iter()
-        .any(|elem| ty_is_affine(program, elem) || enum_is_affine(program, elem))
-}
-
-fn ty_is_affine(program: &mir::Program, ty: &Ty) -> bool {
-    *ty == Ty::Str || list_ty(ty) || struct_is_affine(program, ty) || tuple_is_affine(program, ty)
-}
-
-fn enum_is_affine(program: &mir::Program, ty: &Ty) -> bool {
-    enum_info_ty(program, ty)
-        .map(|info| info.affine)
-        .unwrap_or(false)
-}
-
-fn ty_is_affine_composite(program: &mir::Program, ty: &Ty) -> bool {
-    struct_is_affine(program, ty)
-        || tuple_is_affine(program, ty)
-        || enum_is_affine(program, ty)
-        || list_ty(ty)
-}
-
-fn field_info(program: &mir::Program, ty: &Ty, field: usize) -> Option<(Ty, usize)> {
-    match ty {
-        Ty::Struct(name) => struct_layout(program, name)?.fields.get(field).cloned(),
-        Ty::Tuple(_) => tuple_layout(program, ty)?.get(field).cloned(),
-        _ => None,
-    }
-}
+const SCRATCH_STRIDE: usize = crate::layout::MAX_INLINE_QWORDS;
 
 fn place_ty(program: &mir::Program, function: &mir::Function, place: &Place) -> Option<Ty> {
     match place {
@@ -442,94 +166,6 @@ fn place_ty(program: &mir::Program, function: &mir::Function, place: &Place) -> 
                 _ => None,
             }
         }
-    }
-}
-
-#[derive(Clone)]
-struct EnumInfo {
-    /// Per variant: field type and qword offset from the enum base (tag is
-    /// qword 0).
-    variants: Vec<Vec<(Ty, usize)>>,
-    qwords: usize,
-    affine: bool,
-}
-
-fn enum_field_shape(program: &mir::Program, ty: &Ty) -> Option<(usize, bool)> {
-    match ty {
-        Ty::Int | Ty::Bool => Some((1, false)),
-        Ty::Str => Some((3, true)),
-        Ty::Vector(..) if vector_parts(ty).is_some() => {
-            let (_, lanes) = vector_parts(ty)?;
-            Some((lanes as usize, false))
-        }
-        Ty::List(_) if list_ty_value_ok(program, ty) => Some((2, true)),
-        Ty::Tuple(_) => {
-            let qwords = tuple_qwords(program, ty)?;
-            Some((qwords, tuple_is_affine(program, ty)))
-        }
-        Ty::Struct(name) => {
-            let layout = struct_layout(program, name)?;
-            Some((layout.qwords, layout.affine))
-        }
-        Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => {
-            let info = enum_info_ty(program, ty)?;
-            Some((info.qwords, info.affine))
-        }
-        _ => None,
-    }
-}
-
-fn enum_info_from_variants(program: &mir::Program, variants: &[Vec<Ty>]) -> Option<EnumInfo> {
-    if variants.is_empty() {
-        return None;
-    }
-    let mut fields_by_variant = Vec::new();
-    let mut qwords = 1usize;
-    let mut affine = false;
-    for variant in variants {
-        let mut fields = Vec::with_capacity(variant.len());
-        let mut offset = 1usize;
-        for field_ty in variant {
-            let (width, field_affine) = enum_field_shape(program, field_ty)?;
-            if offset + width > SCRATCH_STRIDE {
-                return None;
-            }
-            if field_affine {
-                affine = true;
-            }
-            fields.push((field_ty.clone(), offset));
-            offset += width;
-        }
-        qwords = qwords.max(offset);
-        fields_by_variant.push(fields);
-    }
-    Some(EnumInfo {
-        variants: fields_by_variant,
-        qwords,
-        affine,
-    })
-}
-
-fn enum_info(program: &mir::Program, name: &str) -> Option<EnumInfo> {
-    let def = program.enums.iter().find(|def| def.name == name)?;
-    let variants: Vec<Vec<Ty>> = def
-        .variants
-        .iter()
-        .map(|variant| variant.fields.clone())
-        .collect();
-    enum_info_from_variants(program, &variants)
-}
-
-fn enum_info_ty(program: &mir::Program, ty: &Ty) -> Option<EnumInfo> {
-    match ty {
-        Ty::Enum(name) => enum_info(program, name),
-        Ty::Option(inner) => {
-            enum_info_from_variants(program, &[vec![(**inner).clone()], Vec::new()])
-        }
-        Ty::Result(ok, err) => {
-            enum_info_from_variants(program, &[vec![(**ok).clone()], vec![(**err).clone()]])
-        }
-        _ => None,
     }
 }
 

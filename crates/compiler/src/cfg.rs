@@ -9,6 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use crate::dataflow::{self, Direction, Lattice};
 use crate::diag::Span;
 use crate::hir::{BinOp, LocalId, Ty};
 use crate::mir::{self, CallArg, Check, Init, Operand, OwnedVal, Place, RValue, Stmt};
@@ -44,6 +45,28 @@ pub enum LocalAvailability {
     Empty,
     Full,
     Maybe,
+}
+
+impl Lattice for Vec<LocalAvailability> {
+    fn join_from(&mut self, other: &Self) -> bool {
+        let mut changed = false;
+        if self.len() < other.len() {
+            self.resize(other.len(), LocalAvailability::Empty);
+            changed = true;
+        }
+        for (slot, value) in self.iter_mut().zip(other.iter()) {
+            let joined = match (*slot, *value) {
+                (LocalAvailability::Empty, LocalAvailability::Empty) => LocalAvailability::Empty,
+                (LocalAvailability::Full, LocalAvailability::Full) => LocalAvailability::Full,
+                _ => LocalAvailability::Maybe,
+            };
+            if joined != *slot {
+                *slot = joined;
+                changed = true;
+            }
+        }
+        changed
+    }
 }
 
 /// Block-boundary move/drop states over MIR locals (D214). Missing entries in
@@ -407,31 +430,39 @@ impl Cfg {
                 effects
             })
             .collect();
-        let mut live_in: Vec<BTreeSet<LocalId>> = vec![BTreeSet::new(); n];
-        let mut live_out: Vec<BTreeSet<LocalId>> = vec![BTreeSet::new(); n];
-        let mut changed = true;
-        while changed {
-            changed = false;
-            for id in (0..n).rev() {
-                let mut out = BTreeSet::new();
-                for target in self.blocks[id].terminator.successors() {
-                    if target < n {
-                        out.extend(live_in[target].iter().copied());
-                    }
-                }
-                let mut input = effects[id].uses.clone();
-                for local in &out {
-                    if !effects[id].defs.contains(local) {
+        let successors: Vec<Vec<BlockId>> = self
+            .blocks
+            .iter()
+            .map(|block| block.terminator.successors())
+            .collect();
+        let empty: BTreeSet<LocalId> = BTreeSet::new();
+        let solution = dataflow::solve(
+            &successors,
+            Direction::Backward,
+            &[],
+            Some(&empty),
+            |id, out| {
+                let effect = &effects[id];
+                let mut input = effect.uses.clone();
+                for local in out {
+                    if !effect.defs.contains(local) {
                         input.insert(*local);
                     }
                 }
-                if out != live_out[id] || input != live_in[id] {
-                    live_out[id] = out;
-                    live_in[id] = input;
-                    changed = true;
-                }
-            }
-        }
+                input
+            },
+            |_from, _to, _edge, _state| {},
+        );
+        let live_in = solution
+            .in_states
+            .into_iter()
+            .map(Option::unwrap_or_default)
+            .collect();
+        let live_out = solution
+            .out_states
+            .into_iter()
+            .map(Option::unwrap_or_default)
+            .collect();
         Liveness { live_in, live_out }
     }
 
@@ -444,8 +475,6 @@ impl Cfg {
     /// worklist fixed point over reachable blocks.
     pub fn move_states(&self) -> MoveStates {
         let n = self.blocks.len();
-        let mut state_in: Vec<Option<Vec<LocalAvailability>>> = vec![None; n];
-        let mut state_out: Vec<Option<Vec<LocalAvailability>>> = vec![None; n];
         if n == 0 || self.entry >= n {
             return MoveStates {
                 state_in: vec![None; n],
@@ -458,99 +487,43 @@ impl Cfg {
                 *slot = LocalAvailability::Full;
             }
         }
-        state_in[self.entry] = Some(entry_state);
-        let mut queue = VecDeque::from([self.entry]);
-        let mut queued = vec![false; n];
-        queued[self.entry] = true;
-        while let Some(id) = queue.pop_front() {
-            queued[id] = false;
-            let Some(input) = state_in[id].clone() else {
-                continue;
-            };
-            let mut out = input.clone();
-            for stmt in &self.blocks[id].stmts {
-                transfer_move_stmt(stmt, &mut out);
-            }
-            let changed_out = state_out[id].as_deref() != Some(out.as_slice());
-            state_out[id] = Some(out.clone());
-            if !changed_out {
-                continue;
-            }
-            let terminator = &self.blocks[id].terminator;
-            let mut edges: Vec<(BlockId, Vec<LocalAvailability>)> = Vec::new();
-            match terminator {
+        let successors: Vec<Vec<BlockId>> = self
+            .blocks
+            .iter()
+            .map(|block| block.terminator.successors())
+            .collect();
+        let solution = dataflow::solve(
+            &successors,
+            Direction::Forward,
+            &[(self.entry, entry_state)],
+            None,
+            |id, input| {
+                let mut out = input.clone();
+                for stmt in &self.blocks[id].stmts {
+                    transfer_move_stmt(stmt, &mut out);
+                }
+                out
+            },
+            |from, _to, edge, state| match &self.blocks[from].terminator {
                 Terminator::Match { arms, .. } => {
-                    for arm in arms {
-                        let mut arm_state = out.clone();
+                    if let Some(arm) = arms.get(edge) {
                         for &binding in &arm.bindings {
-                            if let Some(slot) = arm_state.get_mut(binding as usize) {
+                            if let Some(slot) = state.get_mut(binding as usize) {
                                 *slot = LocalAvailability::Full;
                             }
                         }
-                        edges.push((arm.target, arm_state));
                     }
                 }
-                Terminator::ForRange {
-                    var, body, exit, ..
-                }
-                | Terminator::ForList {
-                    var, body, exit, ..
-                } => {
-                    let mut body_state = out.clone();
-                    if let Some(slot) = body_state.get_mut(*var as usize) {
-                        *slot = LocalAvailability::Full;
-                    }
-                    edges.push((*body, body_state));
-                    edges.push((*exit, out.clone()));
-                }
-                _ => {
-                    for target in terminator.successors() {
-                        edges.push((target, out.clone()));
-                    }
-                }
-            }
-            for (target, incoming) in edges {
-                if target >= n {
-                    continue;
-                }
-                let merged = match &state_in[target] {
-                    None => Some(incoming),
-                    Some(old) => {
-                        let mut next = old.clone();
-                        let mut any = false;
-                        for (slot, value) in next.iter_mut().zip(incoming.iter()) {
-                            let joined = match (*slot, *value) {
-                                (LocalAvailability::Empty, LocalAvailability::Empty) => {
-                                    LocalAvailability::Empty
-                                }
-                                (LocalAvailability::Full, LocalAvailability::Full) => {
-                                    LocalAvailability::Full
-                                }
-                                (LocalAvailability::Maybe, LocalAvailability::Empty)
-                                | (LocalAvailability::Empty, LocalAvailability::Maybe)
-                                | (LocalAvailability::Maybe, LocalAvailability::Full)
-                                | (LocalAvailability::Full, LocalAvailability::Maybe) => {
-                                    LocalAvailability::Maybe
-                                }
-                                _ => LocalAvailability::Maybe,
-                            };
-                            if joined != *slot {
-                                *slot = joined;
-                                any = true;
-                            }
+                Terminator::ForRange { var, .. } | Terminator::ForList { var, .. } => {
+                    if edge == 0 {
+                        if let Some(slot) = state.get_mut(*var as usize) {
+                            *slot = LocalAvailability::Full;
                         }
-                        if any { Some(next) } else { None }
-                    }
-                };
-                if let Some(merged) = merged {
-                    state_in[target] = Some(merged);
-                    if !queued[target] {
-                        queued[target] = true;
-                        queue.push_back(target);
                     }
                 }
-            }
-        }
+                _ => {}
+            },
+        );
         let convert = |states: Vec<Option<Vec<LocalAvailability>>>| {
             states
                 .into_iter()
@@ -566,8 +539,8 @@ impl Cfg {
                 .collect()
         };
         MoveStates {
-            state_in: convert(state_in),
-            state_out: convert(state_out),
+            state_in: convert(solution.in_states),
+            state_out: convert(solution.out_states),
         }
     }
 

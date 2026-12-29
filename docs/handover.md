@@ -182,7 +182,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 449 |
+| compiler unit tests | 462 |
 | UI cases | 183 |
 | run cases | 72 |
 | oracle cases | 73 |
@@ -2225,7 +2225,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D376 is the latest recorded slice (owned x86-64 bulk language-parity
+D377 is the latest recorded slice (W0 shared foundations: generic deterministic
+fixed-point dataflow in `dataflow.rs` with CFG liveness and move/drop-state
+analyses migrated onto it; shared layout/`FnAbi` descriptors extracted from
+the owned backend into `layout.rs`; versioned canonical schema/wire codec and
+shared interface digest in `schema.rs`; and bounded deterministic obligation
+engine in `obligation.rs`, all with unchanged behavior), following
+D376 (owned x86-64 bulk language-parity
 workstream: arbitrary enum variant field counts within the layout stride,
 copy-aggregate `ForList` elements, aggregate/list `Swap`, and acceptance of
 programs carrying test definitions on native `run`/`build`, with

@@ -19841,3 +19841,63 @@ Solution implemented in the driver/compiler:
 - **Canonical docs:** `docs/forward-design.md` §13 bulk rejected-work plan,
   `docs/handover.md` immediate next slice, `docs/plan.md` item 7,
   `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D377 — W0 shared foundations: dataflow, layout/`FnAbi`, canonical schema codec, and obligation engine — 2026-12-29 — accepted
+
+- **Context:** the shared-foundations plan in `docs/forward-design.md` §14
+  identified four cross-cluster foundations that would otherwise be duplicated
+  by C1/C3/C5/C6/C7/C8/C9: the CFG's hand-written liveness/move-state
+  fixed-point loops; layout/ABI rules embedded in `x86_64.rs`; the interface
+  module's private FNV digest plus ad-hoc string encodings; and no shared
+  bounded solver for trait/coherence/shareability/capture obligations. This
+  bulk slice lands all four foundations together with migration of existing
+  consumers and unchanged behavior.
+- **Decision:** (1) add graph-agnostic `dataflow.rs` with deterministic
+  worklist solving, forward/backward direction, seed and whole-graph boundary
+  states, per-node and per-edge transfer functions preserving duplicate-edge
+  indices, a `Lattice` join trait, and migrate CFG liveness and move/drop-state
+  analyses onto it; (2) extract the owned backend's qword layout rules into
+  shared `layout.rs` (`StructLayout`, `EnumInfo`, payload/struct/tuple/enum
+  layouts, list element shapes/strides, affine predicates, `place` field
+  lookup, `MAX_INLINE_QWORDS`) and add shared `FnAbi`/`AbiPassing` return
+  descriptors consumed by `x86_64.rs`; (3) add `schema.rs` with a versioned
+  length-prefixed canonical value/record encoding and the shared deterministic
+  128-bit FNV digest, wiring `interface.rs` fingerprints to the shared digest
+  without changing existing fingerprint output; and (4) add `obligation.rs`
+  with a deterministic bounded obligation solver (normalize, candidate
+  selection, ordered subgoals, memoization, explicit cycle detection,
+  depth/step limits, ambiguity status). No language syntax, semantics,
+  diagnostics, IR, assembly, or fixture output changes.
+- **Implementation:** `crates/compiler/src/dataflow.rs` implements
+  `Direction`, `Lattice`, `Solution`, `solve`, `BTreeSet` join, and four tests
+  (forward edge effects, duplicate-edge distinction, backward whole-graph
+  liveness loops, unseeded unreachable nodes). `cfg.rs` implements
+  `Lattice` for `Vec<LocalAvailability>` and replaces the liveness/move-state
+  loops with `dataflow::solve` closures while preserving per-arm and
+  loop-edge transitions. `crates/compiler/src/layout.rs` holds the extracted
+  shared layout and list helpers, `MAX_INLINE_QWORDS = 34`, `AbiPassing`,
+  `FnAbi`, `return_ok`, `return_uses_sret`, `fn_abi`, and three layout tests;
+  `x86_64.rs` imports them, keeps `SCRATCH_STRIDE` aliased to the shared
+  constant, and delegates `struct_return_ok`/`struct_uses_sret`/
+  `enum_uses_sret` to `layout::fn_abi`. `crates/compiler/src/schema.rs`
+  defines `CanonicalValue`, `CanonicalRecord`, `canonical_digest_128`/
+  `canonical_digest_hex`, and two tests; `interface.rs` removes its private
+  FNV function and calls the shared digest. `crates/compiler/src/obligation.rs`
+  defines `SolverLimits`, `SolveStatus`, `SolveOutcome`, `ObligationSystem`,
+  `solve`, and four tests (chains/unsatisfied, deterministic ambiguity,
+  cycles/budgets, shared-subgoal memoization).
+- **Tests and measured evidence (2026-12-29):**
+  - `cargo test -q -p octo-compiler --lib` (462/462), including the thirteen
+    new dataflow/layout/schema/obligation tests and all existing CFG,
+    interface, ABI, LLVM, owned, legality, optimizer, and proof-lite tests.
+  - Full workspace clang matrix is recorded in `docs/ci-matrix.md` after this
+    slice's gate run.
+- **Non-goals kept:** no change to CFG block/terminator/edge shape, liveness
+  or move-state result types, dominance queries, proof-lite, legality,
+  optimizer, MIR, interpreter, LLVM/owned assembly, interface format or
+  fingerprint values, or snapshots; no new external crates; no trait syntax,
+  coherence enforcement, borrow-check migration, frame-capacity change, or
+  codegen CFG consumption yet.
+- **Canonical docs:** `docs/design.md` CFG/interface paragraphs,
+  `docs/handover.md` immediate next slice/counts block, `docs/plan.md` item 7,
+  `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

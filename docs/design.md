@@ -170,8 +170,9 @@ def main():
   contract clause texts (`requires`/`ensures`, D215) render canonically in
   interfaces and participate in fingerprints (v4 format bump); the canonical
   rendered text round-trips through `ModuleInterface::parse` with format,
-  ordering, fingerprint, and canonical-text validation (D216); globs remain
-  deferred.
+  ordering, fingerprint, and canonical-text validation (D216); D377 shares the
+  deterministic digest through `schema.rs` and adds a versioned length-prefixed
+  canonical value/record encoding for future artifacts; globs remain deferred.
 - No exceptions. `return`, `break`, and `continue` are the only non-local
   control flow in the first slice; `break`/`continue` outside a loop is
   diagnosed (`E0005`).
@@ -1913,8 +1914,17 @@ source(s) + imports/prelude
   per block) with match-arm bindings and loop variables as entry definitions,
   and D214 adds a move/drop-state dataflow analysis (`Empty`/`Full`/`Maybe`
   availability per local and block, with explicit move/drop/match-binding
-  transitions), without changing execution. Proof-lite consumes typed HIR
-  through a separate `prove` stage; it does not alter MIR.
+  transitions), without changing execution. D377 factors these analyses onto
+  a deterministic generic fixed-point dataflow module (`dataflow.rs`) with
+  forward/backward direction, seed and whole-graph boundary states,
+  per-node/per-edge transfer functions preserving duplicate-edge indices, and
+  a `Lattice` join trait. D377 also extracts shared type-layout and `FnAbi`
+  descriptors from the owned backend into `layout.rs` (qword payload/struct/
+  tuple/enum layouts, list shapes/strides, affine predicates, return
+  direct-vs-sret classification) and adds a bounded deterministic obligation
+  engine in `obligation.rs` for future trait/coherence/shareability/capture
+  queries. Proof-lite consumes typed HIR through a separate `prove` stage; it
+  does not alter MIR.
 - Package manifest (D033): `octo.toml` in the current directory supplies
   `[package] name = "<name>"` and `entry = "<path>"`. When `<file>` is omitted,
   `check`/`build`/`run`/`trace`/`test`/`prove`/`emit` (and `fmt`, D034) use

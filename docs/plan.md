@@ -938,7 +938,12 @@ semantics, tests, and measurements.
      language parity for arbitrary-width enum variant fields (within the
      layout stride), copy-aggregate `ForList` iteration, aggregate/list
      `Swap`, and native `run`/`build` acceptance of programs carrying test
-     definitions, with owned/LLVM differential fixtures. The complete
+     definitions, with owned/LLVM differential fixtures, and D377 lands the
+     W0 shared foundations: generic deterministic fixed-point dataflow with CFG
+     liveness and move/drop-state analyses migrated onto it, shared
+     layout/`FnAbi` descriptors extracted from the owned backend, a versioned
+     canonical schema/wire codec and shared interface digest, and a bounded
+     deterministic obligation engine, all with unchanged behavior. The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module
      separate compilation, native tests, language-lowering edges, observability,

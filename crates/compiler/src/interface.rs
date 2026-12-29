@@ -310,7 +310,7 @@ impl ModuleInterface {
     fn computed_fingerprint(&self) -> String {
         format!(
             "{FINGERPRINT_PREFIX}{:032x}",
-            fnv1a_128(self.canonical_payload().as_bytes())
+            crate::schema::canonical_digest_128(self.canonical_payload().as_bytes())
         )
     }
 
@@ -523,17 +523,6 @@ pub fn cache_identity(interfaces: &[ModuleInterface], module: &str) -> String {
         out.push('\n');
     }
     out
-}
-
-/// Deterministic 128-bit FNV-1a digest for interface fingerprints (cache key
-/// material only, not a security boundary; no third-party dependencies).
-fn fnv1a_128(bytes: &[u8]) -> u128 {
-    let mut hash: u128 = 0x6c62272e07bb014262b821756295c58d;
-    for &byte in bytes {
-        hash ^= byte as u128;
-        hash = hash.wrapping_mul(0x0000000001000000000000000000013b);
-    }
-    hash
 }
 
 struct ModuleBuildData {

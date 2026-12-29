@@ -182,7 +182,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 464 |
+| compiler unit tests | 466 |
 | UI cases | 183 |
 | run cases | 72 |
 | oracle cases | 73 |
@@ -2225,13 +2225,20 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D379 is the latest recorded slice (owned x86-64 frame/layout and internal ABI
-capacity: checked per-type layout widths replace the 34-qword ceiling,
-per-function scratch sizing replaces the fixed scratch stride, arguments beyond
-six SysV GP slots pass on aligned caller stack slots with `[rbp + 16]` callee
-reads, wide aggregate/enum/tuple/vector returns keep the hidden-sret path, and
-wide-aggregate/stack-argument owned-vs-LLVM differential tests plus
-deterministic 560/5376-byte frame checks are recorded), following D378 (native
+D380 is the latest recorded slice (owned x86-64 per-module separate
+compilation and module artifacts: scoped per-module assembly emission with
+cross-module `.globl` symbols and entry-only `main`, backend-tagged
+`oobj-`/`olobj-` object caches with profile flags and validated interface
+artifacts, `oexe-`/`olib-` module executable/library caches, multi-module
+owned build/run/library/rust-crate wiring, and owned/LLVM executable-plus-
+library-host differential and cache-reuse tests), following D379 (owned
+x86-64 frame/layout and internal ABI capacity: checked per-type layout widths
+replace the 34-qword ceiling, per-function scratch sizing replaces the fixed
+scratch stride, arguments beyond six SysV GP slots pass on aligned caller
+stack slots with `[rbp + 16]` callee reads, wide aggregate/enum/tuple/vector
+returns keep the hidden-sret path, and wide-aggregate/stack-argument
+owned-vs-LLVM differential tests plus deterministic 560/5376-byte frame checks
+are recorded), following D378 (native
 `--opt`/`--cpu` profile support for the owned x86-64 backend: profile flags
 forwarded through owned build/run/library/rust-crate/link paths, profile-tagged
 owned caches preserved, wasm32 rejection unchanged, and profile

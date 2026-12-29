@@ -3361,6 +3361,167 @@ fn owned_executable_cache_is_isolated_and_reused() {
 }
 
 #[test]
+fn owned_separate_compilation_matches_llvm_and_reuses_module_cache() {
+    let temp = TempDir::new("owned-multi-module");
+    let source_dir = temp.path().join("modular");
+    fs::create_dir_all(source_dir.join("lib")).expect("create modular dir");
+    fs::write(
+        source_dir.join("lib/math.octo"),
+        "module math\n\npub def add(a: Int, b: Int) -> Int:\n    return a + b\n",
+    )
+    .expect("write math module");
+    let source = source_dir.join("input.octo");
+    fs::write(
+        &source,
+        "module app\nimport \"lib/math.octo\"\n\nexport \"C\" def app_scale(x: Int) -> Int:\n    return add(x, x)\n\ndef main():\n    print(add(20, 22))\n    print(app_scale(3))\n",
+    )
+    .expect("write app module");
+    let source_str = source.to_str().expect("utf-8 path");
+
+    let llvm = run(None, &["run", source_str]);
+    let owned = run(Some("owned"), &["run", source_str]);
+    assert_eq!(owned.status.code(), llvm.status.code(), "exit mismatch");
+    assert_eq!(stdout(&owned), stdout(&llvm), "stdout mismatch");
+    assert_eq!(stderr(&owned), stderr(&llvm), "stderr mismatch");
+    assert_eq!(stdout(&owned), "42\n6\n");
+
+    let host_source = temp.path().join("host.rs");
+    fs::write(
+        &host_source,
+        "unsafe extern \"C\" { fn app_scale(x: i64) -> i64; }\nfn main() { println!(\"{}\", unsafe { app_scale(21) }); }\n",
+    )
+    .expect("write host");
+    let owned_archive = temp.path().join("libownedmod.a");
+    let llvm_archive = temp.path().join("libllvmmod.a");
+    for (backend, output) in [
+        (None, llvm_archive.to_str().unwrap()),
+        (Some("owned"), owned_archive.to_str().unwrap()),
+    ] {
+        let build = octo(backend)
+            .args(["build", source_str, "--library", "-o", output])
+            .output()
+            .expect("octo library build starts");
+        assert!(
+            build.status.success(),
+            "library build failed ({backend:?}): {}",
+            stderr(&build)
+        );
+    }
+    let _host_runtime = host_runtime(&temp);
+    let llvm_host = compile_host_exe(&host_source, &temp, "llvmmod", "llvm-mod-host");
+    let owned_host = compile_host_exe(&host_source, &temp, "ownedmod", "owned-mod-host");
+    let llvm_run = Command::new(&llvm_host).output().expect("llvm host runs");
+    let owned_run = Command::new(&owned_host).output().expect("owned host runs");
+    assert_eq!(stdout(&owned_run), "42\n");
+    assert_eq!(stdout(&llvm_run), "42\n");
+    assert_eq!(owned_run.status.code(), Some(0));
+
+    let wrapper = write_clang_wrapper(temp.path());
+    let run_cached = |cache: &Path, log: &Path, extra: &[&str], output: &str| {
+        let result = Command::new(env!("CARGO_BIN_EXE_octo"))
+            .current_dir(repo_root())
+            .env_remove("OCTO_RUNTIME")
+            .env_remove("OCTO_CACHE")
+            .env("OCTO_CACHE_DIR", cache)
+            .env("OCTO_CLANG", &wrapper)
+            .env("OCTO_CLANG_LOG", log)
+            .env("OCTO_BACKEND", "owned")
+            .args(["build", source_str])
+            .args(extra)
+            .args(["-o", output])
+            .output()
+            .expect("octo cached build starts");
+        assert!(
+            result.status.success(),
+            "cached build failed: {}",
+            stderr(&result)
+        );
+    };
+    let compile_count = |log: &Path| {
+        fs::read_to_string(log)
+            .map(|text| {
+                text.lines()
+                    .filter(|line| !line.contains("--version"))
+                    .count()
+            })
+            .unwrap_or(0)
+    };
+
+    let exe_cache = temp.path().join("exe-cache");
+    let exe_log = temp.path().join("exe-clang.log");
+    let exe_out = temp.path().join("owned-mod-exe");
+    let exe_out_str = exe_out.to_str().expect("utf-8 path");
+    run_cached(&exe_cache, &exe_log, &[], exe_out_str);
+    assert_eq!(compile_count(&exe_log), 3, "two module objects plus link");
+    run_cached(&exe_cache, &exe_log, &[], exe_out_str);
+    assert_eq!(
+        compile_count(&exe_log),
+        3,
+        "warm separate-compilation exe build should reuse cached executable"
+    );
+    let exe_entries: Vec<String> = fs::read_dir(&exe_cache)
+        .expect("exe cache exists")
+        .map(|entry| {
+            entry
+                .expect("cache entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert!(
+        exe_entries.iter().any(|name| name.starts_with("oexe-")),
+        "cache entries: {exe_entries:?}"
+    );
+    assert_eq!(
+        exe_entries
+            .iter()
+            .filter(|name| name.starts_with("oobj-"))
+            .count(),
+        2,
+        "cache entries: {exe_entries:?}"
+    );
+    let built = Command::new(&exe_out).output().expect("built exe runs");
+    assert_eq!(built.status.code(), Some(0));
+    assert_eq!(stdout(&built), "42\n6\n");
+
+    let lib_cache = temp.path().join("lib-cache");
+    let lib_log = temp.path().join("lib-clang.log");
+    let lib_out = temp.path().join("libownedcached.a");
+    let lib_out_str = lib_out.to_str().expect("utf-8 path");
+    run_cached(&lib_cache, &lib_log, &["--library"], lib_out_str);
+    assert_eq!(compile_count(&lib_log), 2, "two module library objects");
+    run_cached(&lib_cache, &lib_log, &["--library"], lib_out_str);
+    assert_eq!(
+        compile_count(&lib_log),
+        2,
+        "warm separate-compilation library build should reuse cached archive"
+    );
+    let lib_entries: Vec<String> = fs::read_dir(&lib_cache)
+        .expect("lib cache exists")
+        .map(|entry| {
+            entry
+                .expect("cache entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert!(
+        lib_entries.iter().any(|name| name.starts_with("olib-")),
+        "cache entries: {lib_entries:?}"
+    );
+    assert_eq!(
+        lib_entries
+            .iter()
+            .filter(|name| name.starts_with("olobj-"))
+            .count(),
+        2,
+        "cache entries: {lib_entries:?}"
+    );
+}
+
+#[test]
 fn owned_library_exports_affine_enum_lists() {
     let temp = TempDir::new("library-affine-enum-lists");
     let source = temp.path().join("owned_affine_enum_lists.octo");

@@ -20003,3 +20003,60 @@ Solution implemented in the driver/compiler:
   `docs/forward-design.md` §13 P1/P2, `docs/handover.md` immediate next slice,
   `docs/plan.md` item 7, `docs/ci-matrix.md` workspace marker, and
   `README.md` decision range.
+
+## D380 — Owned x86-64 per-module separate compilation and module artifacts — 2026-12-29 — accepted
+
+- **Context:** owned native builds lowered and linked the whole program as one
+  assembly unit through `owned_assembly`/`owned_library_assembly`, while LLVM
+  separate compilation emitted scoped per-module text, cached per-module
+  objects validated against semantic module interfaces, and cached
+  multi-module executables/libraries. P7 of the owned-completeness inventory
+  called for matching those module-artifact, cache, and symbol/visibility rules
+  under `OCTO_BACKEND=owned` without changing single-module behavior.
+- **Decision:** emit owned x86-64 module assembly with the same stable module
+  ordering and semantic cache identities/interfaces as LLVM, marking only
+  cross-module-called function symbols `.globl` while export wrappers remain
+  global and export-less user/helper symbols stay local; emit the executable
+  `main` wrapper only from the entry module; compile owned assembly modules
+  into cached objects in backend-tagged object domains, link/archive them with
+  profile flags forwarded to Clang, and cache owned module executables and
+  libraries under backend-tagged keys. Multi-module owned `build`/`run`/
+  `--library`/`--rust-crate`/`--link` paths use separate compilation; linked
+  builds bypass module caches; single-module programs keep the whole-program
+  assembly path unchanged.
+- **Implementation:** `x86_64.rs` adds `lower_modules`, `lower_library_modules`,
+  `emit_scoped`, scoped `Emitter` state (`scope`, `external_symbols`), `.globl`
+  emission for shared cross-module called symbols via
+  `llvm_ir::cross_module_called_symbols` (now `pub(crate)`), scoped function
+  and export-wrapper emission, and entry-module-only `main` emission.
+  `lib.rs` exports `emit_modules_owned`/`emit_library_modules_owned` with the
+  same `(name, assembly, semantic identity, interface text)` tuple shape as
+  LLVM. `driver.rs` adds `ModuleLanguage::{Llvm,OwnedAsm}`, `compile_asm_to_object`,
+  backend-tagged `OWNED_MODULE_*_CACHE_FORMAT` keys with `oobj-`/`olobj-`
+  object prefixes, profile flags on module object/link commands, `oexe-`/`olib-`
+  module artifact caches, and `cached_owned_module_exe_with_profile`,
+  `compile_owned_modules_to_exe_with_profile`,
+  `compile_owned_modules_to_exe_with_links_profile`, and
+  `compile_owned_modules_to_library_with_profile`. `crates/cli/src/main.rs`
+  routes multi-module owned build/run/library/rust-crate paths through the
+  scoped module emitters and driver APIs while preserving whole-program
+  single-module behavior.
+- **Tests and measured evidence (2026-12-29):**
+  - `cargo test -q -p octo-compiler --lib` (466/466), including
+    `x86_64::tests::scopes_separate_compilation_module_assembly_and_globals`
+    and
+    `driver::tests::owned_module_cache_keys_are_backend_tagged_and_input_sensitive`.
+  - `cargo test -q -p octo-cli --test backend` (101/101), including
+    `owned_separate_compilation_matches_llvm_and_reuses_module_cache`
+    (multi-module owned/LLVM executable and library-host parity, two-module
+    object/link compile counts, `oexe-`/`oobj-` and `olib-`/`olobj-` cache
+    entries, and warm reuse).
+  - Full workspace counts and the Clang 19/20/23 matrix are recorded in
+    `docs/ci-matrix.md` after this chunk's gate run.
+- **Non-goals kept:** no owned wasm32 support, no change to owned ABI or
+  symbol naming, no separate compilation for single-module owned programs, no
+  new linking flags, no fallback to LLVM, and no default-backend flip.
+- **Canonical docs:** `docs/design.md` module/separate-compilation paragraph,
+  `docs/forward-design.md` §13 P7, `docs/handover.md` immediate next slice,
+  `docs/plan.md` item 7, `docs/ci-matrix.md` workspace marker, and
+  `README.md` decision range.

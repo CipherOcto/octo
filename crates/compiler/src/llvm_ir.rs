@@ -165,7 +165,10 @@ fn emit_modules_for(
 /// Function symbols defined in `module_name` that are referenced by another
 /// module's MIR. Scoped library modules keep only these user functions
 /// external; all other user functions stay `internal` (D219).
-fn cross_module_called_symbols(program: &mir::Program, module_name: &str) -> HashSet<String> {
+pub(crate) fn cross_module_called_symbols(
+    program: &mir::Program,
+    module_name: &str,
+) -> HashSet<String> {
     let mut called: HashSet<FunctionId> = HashSet::new();
     for function in &program.functions {
         if function.module == module_name {

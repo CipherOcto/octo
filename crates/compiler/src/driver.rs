@@ -138,6 +138,13 @@ const OWNED_EXE_CACHE_FORMAT: &str = "octo-owned-exe-cache-v1";
 /// Format version for the opt-in owned x86-64 library archive cache (D309).
 const OWNED_LIB_CACHE_FORMAT: &str = "octo-owned-lib-cache-v1";
 
+/// Format versions for separate-compilation module artifacts under the owned
+/// x86-64 backend (D380).
+const OWNED_MODULE_OBJ_CACHE_FORMAT: &str = "octo-owned-module-obj-cache-v1";
+const OWNED_MODULE_LIB_OBJ_CACHE_FORMAT: &str = "octo-owned-module-lib-obj-cache-v1";
+const OWNED_MODULE_EXE_CACHE_FORMAT: &str = "octo-owned-module-exe-cache-v1";
+const OWNED_MODULE_LIB_CACHE_FORMAT: &str = "octo-owned-module-lib-cache-v1";
+
 /// Format version for the separate-compilation module object cache (D110).
 const MODULE_OBJ_CACHE_FORMAT: &str = "octo-module-obj-cache-v1";
 
@@ -516,6 +523,113 @@ fn owned_library_cache_key(
     ];
     for flag in profile.clang_flags() {
         parts.push(flag.into_bytes());
+    }
+    let refs: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+    cache_digest(&refs)
+}
+
+fn owned_module_object_cache_key(
+    assembly: &str,
+    interface_identity: &str,
+    clang: &str,
+    clang_version: &str,
+    profile: TargetProfile,
+) -> String {
+    let mut parts: Vec<Vec<u8>> = vec![
+        OWNED_MODULE_OBJ_CACHE_FORMAT.as_bytes().to_vec(),
+        BackendKind::OwnedX86_64.identity().as_bytes().to_vec(),
+        assembly.as_bytes().to_vec(),
+        interface_identity.as_bytes().to_vec(),
+        clang.as_bytes().to_vec(),
+        clang_version.as_bytes().to_vec(),
+    ];
+    for flag in profile.clang_flags() {
+        parts.push(flag.into_bytes());
+    }
+    let refs: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+    cache_digest(&refs)
+}
+
+fn owned_module_library_object_cache_key(
+    assembly: &str,
+    interface_identity: &str,
+    clang: &str,
+    clang_version: &str,
+    profile: TargetProfile,
+) -> String {
+    let mut parts: Vec<Vec<u8>> = vec![
+        OWNED_MODULE_LIB_OBJ_CACHE_FORMAT.as_bytes().to_vec(),
+        BackendKind::OwnedX86_64.identity().as_bytes().to_vec(),
+        assembly.as_bytes().to_vec(),
+        interface_identity.as_bytes().to_vec(),
+        clang.as_bytes().to_vec(),
+        clang_version.as_bytes().to_vec(),
+        b"-fPIC".to_vec(),
+    ];
+    for flag in profile.clang_flags() {
+        parts.push(flag.into_bytes());
+    }
+    let refs: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+    cache_digest(&refs)
+}
+
+fn owned_module_exe_cache_key(
+    modules: &[(String, String, String, String)],
+    clang: &str,
+    clang_version: &str,
+    runtime: &[u8],
+    profile: TargetProfile,
+) -> String {
+    let mut parts: Vec<Vec<u8>> = vec![
+        OWNED_MODULE_EXE_CACHE_FORMAT.as_bytes().to_vec(),
+        BackendKind::OwnedX86_64.identity().as_bytes().to_vec(),
+        clang.as_bytes().to_vec(),
+        clang_version.as_bytes().to_vec(),
+        runtime.to_vec(),
+    ];
+    for flag in profile.clang_flags() {
+        parts.push(flag.into_bytes());
+    }
+    for (name, assembly, identity, _) in modules {
+        parts.push(name.as_bytes().to_vec());
+        parts.push(assembly.as_bytes().to_vec());
+        parts.push(identity.as_bytes().to_vec());
+    }
+    let refs: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+    cache_digest(&refs)
+}
+
+fn owned_module_library_cache_key(
+    modules: &[(String, String, String, String)],
+    clang: &str,
+    clang_version: &str,
+    ar: &str,
+    ar_version: &str,
+    profile: TargetProfile,
+) -> String {
+    let mut parts: Vec<Vec<u8>> = vec![
+        OWNED_MODULE_LIB_CACHE_FORMAT.as_bytes().to_vec(),
+        BackendKind::OwnedX86_64.identity().as_bytes().to_vec(),
+        clang.as_bytes().to_vec(),
+        clang_version.as_bytes().to_vec(),
+        ar.as_bytes().to_vec(),
+        ar_version.as_bytes().to_vec(),
+    ];
+    for flag in profile.clang_flags() {
+        parts.push(flag.into_bytes());
+    }
+    for (name, assembly, identity, _) in modules {
+        parts.push(name.as_bytes().to_vec());
+        parts.push(
+            owned_module_library_object_cache_key(
+                assembly,
+                identity,
+                clang,
+                clang_version,
+                profile,
+            )
+            .into_bytes(),
+        );
     }
     let refs: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
     cache_digest(&refs)
@@ -1032,6 +1146,7 @@ pub fn cached_module_exe_with_profile(
         &clang,
         &clang_version,
         profile,
+        ModuleLanguage::Llvm,
     ) {
         let _ = std::fs::remove_file(&temporary);
         return Err(error);
@@ -1093,6 +1208,7 @@ pub fn compile_modules_to_exe_with_links_profile(
         &clang,
         &clang_version,
         profile,
+        ModuleLanguage::Llvm,
     )
 }
 
@@ -1101,6 +1217,12 @@ enum ModuleObjectKind {
     Executable,
     Library,
     WasmLibrary,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ModuleLanguage {
+    Llvm,
+    OwnedAsm,
 }
 
 struct ModuleObjects {
@@ -1124,22 +1246,25 @@ fn compile_modules_to_exe_at(
     clang: &str,
     clang_version: &str,
     profile: TargetProfile,
+    language: ModuleLanguage,
 ) -> Result<(), String> {
     let objects = build_module_objects(
         ModuleObjectKind::Executable,
+        language,
         modules,
         cache_root,
         clang,
         clang_version,
         profile,
     )?;
-    let result = link_objects(&objects.paths, output, links, clang);
+    let result = link_objects(&objects.paths, output, links, clang, profile);
     objects.cleanup();
     result
 }
 
 fn build_module_objects(
     kind: ModuleObjectKind,
+    language: ModuleLanguage,
     modules: &[(String, String, String, String)],
     cache_root: Option<&Path>,
     clang: &str,
@@ -1153,21 +1278,35 @@ fn build_module_objects(
     let pic = matches!(kind, ModuleObjectKind::Library);
     for (name, ir, identity, interface_text) in modules {
         if let Some(root) = cache_root {
-            let key = match kind {
-                ModuleObjectKind::Executable => {
+            let key = match (kind, language) {
+                (ModuleObjectKind::Executable, ModuleLanguage::Llvm) => {
                     module_object_cache_key(ir, identity, clang, clang_version, profile)
                 }
-                ModuleObjectKind::Library => {
+                (ModuleObjectKind::Executable, ModuleLanguage::OwnedAsm) => {
+                    owned_module_object_cache_key(ir, identity, clang, clang_version, profile)
+                }
+                (ModuleObjectKind::Library, ModuleLanguage::Llvm) => {
                     module_library_object_cache_key(ir, identity, clang, clang_version, profile)
                 }
-                ModuleObjectKind::WasmLibrary => {
+                (ModuleObjectKind::Library, ModuleLanguage::OwnedAsm) => {
+                    owned_module_library_object_cache_key(
+                        ir,
+                        identity,
+                        clang,
+                        clang_version,
+                        profile,
+                    )
+                }
+                (ModuleObjectKind::WasmLibrary, _) => {
                     wasm_module_object_cache_key(ir, identity, clang, clang_version, profile)
                 }
             };
-            let prefix = match kind {
-                ModuleObjectKind::Executable => "obj-",
-                ModuleObjectKind::Library => "lobj-",
-                ModuleObjectKind::WasmLibrary => "wobj-",
+            let prefix = match (kind, language) {
+                (ModuleObjectKind::Executable, ModuleLanguage::Llvm) => "obj-",
+                (ModuleObjectKind::Executable, ModuleLanguage::OwnedAsm) => "oobj-",
+                (ModuleObjectKind::Library, ModuleLanguage::Llvm) => "lobj-",
+                (ModuleObjectKind::Library, ModuleLanguage::OwnedAsm) => "olobj-",
+                (ModuleObjectKind::WasmLibrary, _) => "wobj-",
             };
             let target = root.join(format!("{prefix}{key}"));
             let interface_artifact = root.join(format!("iface-{key}"));
@@ -1179,9 +1318,12 @@ fn build_module_objects(
             }
             let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
             let temporary = root.join(format!(".tmp-obj-{}-{key}-{counter}", std::process::id()));
-            let compiled = match kind {
-                ModuleObjectKind::WasmLibrary => {
+            let compiled = match (kind, language) {
+                (ModuleObjectKind::WasmLibrary, _) => {
                     compile_wasm_module_object(ir, clang, &temporary, profile)
+                }
+                (_, ModuleLanguage::OwnedAsm) => {
+                    compile_asm_to_object(ir, clang, &temporary, profile, pic)
                 }
                 _ => compile_ll_to_object(ir, clang, &temporary, profile, pic),
             };
@@ -1216,9 +1358,12 @@ fn build_module_objects(
             }
         } else {
             let temporary = temp_path("o");
-            let compiled = match kind {
-                ModuleObjectKind::WasmLibrary => {
+            let compiled = match (kind, language) {
+                (ModuleObjectKind::WasmLibrary, _) => {
                     compile_wasm_module_object(ir, clang, &temporary, profile)
+                }
+                (_, ModuleLanguage::OwnedAsm) => {
+                    compile_asm_to_object(ir, clang, &temporary, profile, pic)
                 }
                 _ => compile_ll_to_object(ir, clang, &temporary, profile, pic),
             };
@@ -1272,6 +1417,47 @@ fn write_module_interface_artifact(path: &Path, text: &str, key: &str) -> Result
             ))
         }
     }
+}
+
+fn compile_asm_to_object(
+    assembly: &str,
+    clang: &str,
+    object: &Path,
+    profile: TargetProfile,
+    pic: bool,
+) -> Result<(), String> {
+    let asm_path = temp_path("s");
+    let result = (|| -> Result<(), String> {
+        std::fs::write(&asm_path, assembly).map_err(|error| {
+            format!(
+                "cannot write temporary assembly `{}`: {error}",
+                asm_path.display()
+            )
+        })?;
+        let mut command = Command::new(clang);
+        command.args(profile.clang_flags());
+        if pic {
+            command.arg("-fPIC");
+        }
+        command.arg("-c").arg(&asm_path).arg("-o").arg(object);
+        let process = command
+            .output()
+            .map_err(|error| format!("failed to run clang (`{clang}`): {error}"))?;
+        if process.status.success() {
+            Ok(())
+        } else {
+            Err(format!(
+                "clang (`{clang}`) failed with status {}:\n{}",
+                process.status,
+                String::from_utf8_lossy(&process.stderr).trim_end()
+            ))
+        }
+    })();
+    let _ = std::fs::remove_file(&asm_path);
+    if result.is_err() {
+        let _ = std::fs::remove_file(object);
+    }
+    result
 }
 
 fn compile_ll_to_object(
@@ -1356,6 +1542,7 @@ fn link_objects(
     output: &Path,
     links: &[PathBuf],
     clang: &str,
+    profile: TargetProfile,
 ) -> Result<(), String> {
     let resolved_links = resolve_link_libraries(links)?;
     let has_shared = resolved_links.iter().any(|path| is_shared_library(path));
@@ -1364,6 +1551,7 @@ fn link_objects(
 
     let result = (|| -> Result<(), String> {
         let mut command = Command::new(clang);
+        command.args(profile.clang_flags());
         for object in objects {
             command.arg(object);
         }
@@ -1533,6 +1721,205 @@ pub fn write_host_runtime(output: &Path) -> Result<(), String> {
         .map_err(|error| format!("cannot write host runtime `{}`: {error}", output.display()))
 }
 
+/// Return a cached opt-in owned separate-compilation executable for `modules`,
+/// assembling and linking each module object on a cache miss (D380). The cache
+/// key is tagged with the owned backend identity and isolated from the LLVM
+/// executable cache; returns `Ok(None)` when caching is disabled.
+pub fn cached_owned_module_exe_with_profile(
+    modules: &[(String, String, String, String)],
+    profile: TargetProfile,
+) -> Result<Option<PathBuf>, String> {
+    require_target(profile, TargetKind::Native, "owned module executable cache")?;
+    profile.validate()?;
+    if modules.is_empty() {
+        return Err("internal error: no modules to compile".to_string());
+    }
+    let Some(root) = exe_cache_root()? else {
+        return Ok(None);
+    };
+    let (clang, clang_version) = resolve_clang_info()?;
+    let runtime = runtime_cache_identity()?;
+    let key = owned_module_exe_cache_key(modules, &clang, &clang_version, &runtime, profile);
+    std::fs::create_dir_all(&root).map_err(|error| {
+        format!(
+            "cannot create executable cache directory `{}`: {error}",
+            root.display()
+        )
+    })?;
+    let target = root.join(format!("oexe-{key}"));
+    if target.is_file() {
+        return Ok(Some(target));
+    }
+    let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temporary = root.join(format!(".tmp-{}-{key}-{counter}", std::process::id()));
+    if let Err(error) = compile_modules_to_exe_at(
+        modules,
+        &temporary,
+        &[],
+        Some(&root),
+        &clang,
+        &clang_version,
+        profile,
+        ModuleLanguage::OwnedAsm,
+    ) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error);
+    }
+    match std::fs::rename(&temporary, &target) {
+        Ok(()) => Ok(Some(target)),
+        Err(_) if target.is_file() => {
+            let _ = std::fs::remove_file(&temporary);
+            Ok(Some(target))
+        }
+        Err(error) => {
+            let _ = std::fs::remove_file(&temporary);
+            Err(format!(
+                "cannot store cached executable `{}`: {error}",
+                target.display()
+            ))
+        }
+    }
+}
+
+/// Assemble owned separate-compilation module assembly and link the resulting
+/// objects into a native executable at `output`, reusing the backend-tagged
+/// owned module executable cache when enabled (D380).
+pub fn compile_owned_modules_to_exe_with_profile(
+    modules: &[(String, String, String, String)],
+    output: &Path,
+    profile: TargetProfile,
+) -> Result<(), String> {
+    require_target(profile, TargetKind::Native, "owned multi-module executable")?;
+    profile.validate()?;
+    if modules.is_empty() {
+        return Err("internal error: no modules to compile".to_string());
+    }
+    if let Some(cached) = cached_owned_module_exe_with_profile(modules, profile)? {
+        return install_cached_exe(&cached, output);
+    }
+    let (clang, clang_version) = resolve_clang_info()?;
+    compile_modules_to_exe_at(
+        modules,
+        output,
+        &[],
+        None,
+        &clang,
+        &clang_version,
+        profile,
+        ModuleLanguage::OwnedAsm,
+    )
+}
+
+/// Compile owned separate-compilation module assembly to objects and link
+/// them with `--link` libraries and the runtime into `output` (D380). Linked
+/// builds bypass the owned module executable and object caches.
+pub fn compile_owned_modules_to_exe_with_links_profile(
+    modules: &[(String, String, String, String)],
+    output: &Path,
+    links: &[PathBuf],
+    profile: TargetProfile,
+) -> Result<(), String> {
+    require_target(
+        profile,
+        TargetKind::Native,
+        "owned multi-module linked executable",
+    )?;
+    profile.validate()?;
+    if modules.is_empty() {
+        return Err("internal error: no modules to compile".to_string());
+    }
+    if links.is_empty()
+        && let Some(cached) = cached_owned_module_exe_with_profile(modules, profile)?
+    {
+        return install_cached_exe(&cached, output);
+    }
+    let (clang, clang_version) = resolve_clang_info()?;
+    compile_modules_to_exe_at(
+        modules,
+        output,
+        links,
+        None,
+        &clang,
+        &clang_version,
+        profile,
+        ModuleLanguage::OwnedAsm,
+    )
+}
+
+/// Assemble owned separate-compilation library module assembly into a native
+/// static archive at `output` (D380). Per-module `-fPIC` objects and the
+/// archive are content-addressed cached under domains isolated from LLVM
+/// module artifacts.
+pub fn compile_owned_modules_to_library_with_profile(
+    modules: &[(String, String, String, String)],
+    output: &Path,
+    profile: TargetProfile,
+) -> Result<(), String> {
+    require_target(profile, TargetKind::Native, "owned module library")?;
+    profile.validate()?;
+    ensure_output_parent(output)?;
+    if modules.is_empty() {
+        return Err("internal error: no modules to compile".to_string());
+    }
+    let Some(root) = exe_cache_root()? else {
+        let clang = resolve_clang()?;
+        let ar = std::env::var("AR").unwrap_or_else(|_| "ar".to_string());
+        return compile_modules_to_library_at(
+            modules,
+            output,
+            &clang,
+            "",
+            &ar,
+            profile,
+            None,
+            ModuleLanguage::OwnedAsm,
+        );
+    };
+    let (clang, clang_version) = resolve_clang_info()?;
+    let (ar, ar_version) = resolve_ar_info()?;
+    let key =
+        owned_module_library_cache_key(modules, &clang, &clang_version, &ar, &ar_version, profile);
+    std::fs::create_dir_all(&root).map_err(|error| {
+        format!(
+            "cannot create library cache directory `{}`: {error}",
+            root.display()
+        )
+    })?;
+    let target = root.join(format!("olib-{key}"));
+    if target.is_file() {
+        return install_cached_artifact(&target, output, "archive");
+    }
+    let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temporary = root.join(format!(".tmp-lib-{}-{key}-{counter}", std::process::id()));
+    if let Err(error) = compile_modules_to_library_at(
+        modules,
+        &temporary,
+        &clang,
+        &clang_version,
+        &ar,
+        profile,
+        Some(&root),
+        ModuleLanguage::OwnedAsm,
+    ) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error);
+    }
+    match std::fs::rename(&temporary, &target) {
+        Ok(()) => {}
+        Err(_) if target.is_file() => {
+            let _ = std::fs::remove_file(&temporary);
+        }
+        Err(error) => {
+            let _ = std::fs::remove_file(&temporary);
+            return Err(format!(
+                "cannot store cached library archive `{}`: {error}",
+                target.display()
+            ));
+        }
+    }
+    install_cached_artifact(&target, output, "archive")
+}
+
 /// Compile separate-compilation library IR modules to a native static archive
 /// (D219). Per-module `-fPIC` objects and the archive are content-addressed
 /// cached; cross-module calls resolve inside the archive while non-called
@@ -1551,7 +1938,16 @@ pub fn compile_modules_to_library_with_profile(
     let Some(root) = exe_cache_root()? else {
         let clang = resolve_clang()?;
         let ar = std::env::var("AR").unwrap_or_else(|_| "ar".to_string());
-        return compile_modules_to_library_at(modules, output, &clang, "", &ar, profile, None);
+        return compile_modules_to_library_at(
+            modules,
+            output,
+            &clang,
+            "",
+            &ar,
+            profile,
+            None,
+            ModuleLanguage::Llvm,
+        );
     };
     let (clang, clang_version) = resolve_clang_info()?;
     let (ar, ar_version) = resolve_ar_info()?;
@@ -1576,6 +1972,7 @@ pub fn compile_modules_to_library_with_profile(
         &ar,
         profile,
         Some(&root),
+        ModuleLanguage::Llvm,
     ) {
         let _ = std::fs::remove_file(&temporary);
         return Err(error);
@@ -1604,9 +2001,11 @@ fn compile_modules_to_library_at(
     ar: &str,
     profile: TargetProfile,
     cache_root: Option<&Path>,
+    language: ModuleLanguage,
 ) -> Result<(), String> {
     let objects = build_module_objects(
         ModuleObjectKind::Library,
+        language,
         modules,
         cache_root,
         clang,
@@ -1884,6 +2283,7 @@ fn compile_modules_to_wasm_library_at(
 ) -> Result<(), String> {
     let objects = build_module_objects(
         ModuleObjectKind::WasmLibrary,
+        ModuleLanguage::Llvm,
         modules,
         cache_root,
         clang,
@@ -2238,5 +2638,142 @@ mod tests {
         }
         let refs: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
         assert_ne!(base, cache_digest(&refs));
+    }
+
+    #[test]
+    fn owned_module_cache_keys_are_backend_tagged_and_input_sensitive() {
+        let profile = TargetProfile::native();
+        let modules = vec![(
+            "app".to_string(),
+            "asm-a".to_string(),
+            "id-a".to_string(),
+            "iface-a".to_string(),
+        )];
+        let changed_assembly = vec![(
+            "app".to_string(),
+            "asm-b".to_string(),
+            "id-a".to_string(),
+            "iface-a".to_string(),
+        )];
+        let changed_identity = vec![(
+            "app".to_string(),
+            "asm-a".to_string(),
+            "id-b".to_string(),
+            "iface-a".to_string(),
+        )];
+        let changed_profile = profile.with_opt(OptLevel::O2);
+
+        let object = owned_module_object_cache_key("asm-a", "id-a", "clang-19", "19.1", profile);
+        assert_eq!(
+            object,
+            owned_module_object_cache_key("asm-a", "id-a", "clang-19", "19.1", profile)
+        );
+        assert_ne!(
+            object,
+            owned_module_object_cache_key("asm-b", "id-a", "clang-19", "19.1", profile)
+        );
+        assert_ne!(
+            object,
+            owned_module_object_cache_key("asm-a", "id-b", "clang-19", "19.1", profile)
+        );
+        assert_ne!(
+            object,
+            owned_module_object_cache_key("asm-a", "id-a", "clang-20", "19.1", profile)
+        );
+        assert_ne!(
+            object,
+            owned_module_object_cache_key("asm-a", "id-a", "clang-19", "20.1", profile)
+        );
+        assert_ne!(
+            object,
+            owned_module_object_cache_key("asm-a", "id-a", "clang-19", "19.1", changed_profile)
+        );
+        let library_object =
+            owned_module_library_object_cache_key("asm-a", "id-a", "clang-19", "19.1", profile);
+        assert_eq!(
+            library_object,
+            owned_module_library_object_cache_key("asm-a", "id-a", "clang-19", "19.1", profile)
+        );
+        assert_ne!(object, library_object);
+        assert_ne!(
+            library_object,
+            owned_module_library_object_cache_key(
+                "asm-a",
+                "id-a",
+                "clang-19",
+                "19.1",
+                changed_profile
+            )
+        );
+
+        let exe = owned_module_exe_cache_key(&modules, "clang-19", "19.1", b"runtime", profile);
+        assert_eq!(
+            exe,
+            owned_module_exe_cache_key(&modules, "clang-19", "19.1", b"runtime", profile)
+        );
+        assert_ne!(
+            exe,
+            owned_module_exe_cache_key(&changed_assembly, "clang-19", "19.1", b"runtime", profile)
+        );
+        assert_ne!(
+            exe,
+            owned_module_exe_cache_key(&changed_identity, "clang-19", "19.1", b"runtime", profile)
+        );
+        assert_ne!(
+            exe,
+            owned_module_exe_cache_key(&modules, "clang-19", "19.1", b"runtime2", profile)
+        );
+        assert_ne!(
+            exe,
+            owned_module_exe_cache_key(&modules, "clang-19", "19.1", b"runtime", changed_profile)
+        );
+
+        let library =
+            owned_module_library_cache_key(&modules, "clang-19", "19.1", "ar", "GNU ar", profile);
+        assert_eq!(
+            library,
+            owned_module_library_cache_key(&modules, "clang-19", "19.1", "ar", "GNU ar", profile)
+        );
+        assert_ne!(
+            library,
+            owned_module_library_cache_key(
+                &changed_assembly,
+                "clang-19",
+                "19.1",
+                "ar",
+                "GNU ar",
+                profile
+            )
+        );
+        assert_ne!(
+            library,
+            owned_module_library_cache_key(
+                &changed_identity,
+                "clang-19",
+                "19.1",
+                "ar",
+                "GNU ar",
+                profile
+            )
+        );
+        assert_ne!(
+            library,
+            owned_module_library_cache_key(&modules, "clang-19", "19.1", "ar2", "GNU ar", profile)
+        );
+        assert_ne!(
+            library,
+            owned_module_library_cache_key(&modules, "clang-19", "19.1", "ar", "GNU ar2", profile)
+        );
+        assert_ne!(
+            library,
+            owned_module_library_cache_key(
+                &modules,
+                "clang-19",
+                "19.1",
+                "ar",
+                "GNU ar",
+                changed_profile
+            )
+        );
     }
 }

@@ -211,6 +211,23 @@ pub fn emit_library_modules_ll(program: &mir::Program) -> Vec<(String, String, S
     llvm_ir::emit_library_modules(program)
 }
 
+/// Emit separate-compilation native executable owned x86-64 assembly, one
+/// entry per code-bearing module in stable program order (D380):
+/// `(name, assembly, semantic cache identity, canonical interface text)`.
+pub fn emit_modules_owned(
+    program: &mir::Program,
+) -> Result<Vec<(String, String, String, String)>, Vec<x86_64::Unsupported>> {
+    x86_64::lower_modules(program)
+}
+
+/// Emit separate-compilation native static-library owned x86-64 assembly, one
+/// entry per code-bearing module in stable program order (D380).
+pub fn emit_library_modules_owned(
+    program: &mir::Program,
+) -> Result<Vec<(String, String, String, String)>, Vec<x86_64::Unsupported>> {
+    x86_64::lower_library_modules(program)
+}
+
 /// Emit separate-compilation freestanding wasm32 library IR, one entry per
 /// code-bearing module in stable program order (D220).
 pub fn emit_wasm_library_modules_ll(

@@ -2074,7 +2074,18 @@ source(s) + imports/prelude
   and relinks against cached unchanged-module objects, while a changed public
   interface also invalidates direct importers even when their IR is
   unchanged. `--link` builds bypass both caches per D030 and compile fresh
-  objects before linking. Single-module programs, `emit`, wasm32, and
+  objects before linking. Under `OCTO_BACKEND=owned`, multi-module native
+  executable and library builds follow the same scoped-module path with owned
+  x86-64 assembly (D380): each module is emitted in stable program order with
+  shared semantic cache identity and canonical interface text, only
+  cross-module-called user function symbols are `.globl` (export wrappers
+  remain global and other user code stays local), `main` is emitted only by
+  the entry module in executable mode, owned module objects cache as
+  `oobj-`/`olobj-` with validated `iface-<key>` artifacts and profile flags in
+  their keys, module executables and libraries cache as `oexe-`/`olib-` with
+  backend-tagged keys, and linked owned builds bypass the module caches;
+  single-module owned programs keep the whole-program assembly path.
+  Single-module programs, `emit`, wasm32, and
   generated Rust crates keep the whole-program path (D134 caches the
   whole-artifact libraries, wasm modules, and crate archives; D219 moves
   multi-module native static libraries onto separate-compilation module

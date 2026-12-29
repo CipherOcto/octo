@@ -951,7 +951,11 @@ semantics, tests, and measurements.
      checked per-type layout widths and per-function scratch sizing and adds
      internal stack-argument passing beyond six SysV GP slots with wide-sret
      returns, plus wide-aggregate/stack-argument owned-vs-LLVM differential
-     fixtures and deterministic frame-size tests. The complete
+     fixtures and deterministic frame-size tests, and D380 gives the owned
+     x86-64 backend per-module separate compilation with scoped module
+     assembly, cross-module global symbols, backend-tagged module object and
+     executable/library caches, and owned/LLVM multi-module differential and
+     cache-reuse tests. The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module
      separate compilation, native tests, language-lowering edges, observability,

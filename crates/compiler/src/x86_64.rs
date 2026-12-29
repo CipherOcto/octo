@@ -71,6 +71,47 @@ pub fn lower_library(program: &mir::Program) -> Result<String, Vec<Unsupported>>
     lower_mode(program, Mode::Library)
 }
 
+/// Lower one native executable separate-compilation owned module per
+/// code-bearing module in stable program order (D380): `(name, assembly,
+/// semantic cache identity, canonical interface text)`.
+pub fn lower_modules(
+    program: &mir::Program,
+) -> Result<Vec<(String, String, String, String)>, Vec<Unsupported>> {
+    lower_modules_mode(program, Mode::Executable)
+}
+
+/// Lower one native library separate-compilation owned module per
+/// code-bearing module in stable program order (D380).
+pub fn lower_library_modules(
+    program: &mir::Program,
+) -> Result<Vec<(String, String, String, String)>, Vec<Unsupported>> {
+    lower_modules_mode(program, Mode::Library)
+}
+
+fn lower_modules_mode(
+    program: &mir::Program,
+    mode: Mode,
+) -> Result<Vec<(String, String, String, String)>, Vec<Unsupported>> {
+    let errors = validate(program);
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    Ok(crate::llvm_ir::module_names(program)
+        .into_iter()
+        .map(|name| {
+            let assembly = emit_scoped(program, mode, Some(&name));
+            let identity = crate::interface::cache_identity(&program.interfaces, &name);
+            let interface_text = program
+                .interfaces
+                .iter()
+                .find(|interface| interface.module == name)
+                .map(crate::interface::ModuleInterface::render)
+                .unwrap_or_default();
+            (name, assembly, identity, interface_text)
+        })
+        .collect())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
     Executable,
@@ -2953,6 +2994,8 @@ fn function_scratch_stride(program: &mir::Program, function: &mir::Function) -> 
 struct Emitter<'a> {
     program: &'a mir::Program,
     mode: Mode,
+    scope: Option<String>,
+    external_symbols: std::collections::HashSet<String>,
     out: String,
     rodata: String,
     next_label: u32,
@@ -2976,10 +3019,15 @@ struct Emitter<'a> {
 }
 
 impl<'a> Emitter<'a> {
-    fn new(program: &'a mir::Program, mode: Mode) -> Self {
+    fn new_scoped(program: &'a mir::Program, mode: Mode, scope: Option<&str>) -> Self {
+        let external_symbols = scope
+            .map(|module| crate::llvm_ir::cross_module_called_symbols(program, module))
+            .unwrap_or_default();
         Emitter {
             program,
             mode,
+            scope: scope.map(str::to_string),
+            external_symbols,
             out: String::new(),
             rodata: String::new(),
             next_label: 0,
@@ -12098,6 +12146,9 @@ impl<'a> Emitter<'a> {
         let enum_depth = max_temp_depth(self.program, function);
         let total_qwords = self.enum_temp_base + 4 * (enum_depth + 1);
         let frame = ((total_qwords * 8) + 15) / 16 * 16;
+        if self.external_symbols.contains(&function.symbol) {
+            let _ = writeln!(self.out, ".globl {}", function.symbol);
+        }
         let _ = writeln!(self.out, ".type {}, @function", function.symbol);
         let _ = writeln!(self.out, "{}:", function.symbol);
         let _ = writeln!(self.out, "  push rbp");
@@ -18044,7 +18095,17 @@ impl<'a> Emitter<'a> {
         let body = std::mem::take(&mut self.out);
         let mut out = String::from(".intel_syntax noprefix\n.text\n");
         out.push_str(&body);
-        if self.mode == Mode::Executable {
+        let entry_module = self
+            .program
+            .functions
+            .get(self.program.main as usize)
+            .map(|function| function.module.as_str());
+        let emit_main = self.mode == Mode::Executable
+            && match self.scope.as_deref() {
+                None => true,
+                Some(module) => entry_module == Some(module),
+            };
+        if emit_main {
             let main_symbol = self.program.functions[self.program.main as usize]
                 .symbol
                 .clone();
@@ -18070,11 +18131,21 @@ impl<'a> Emitter<'a> {
 }
 
 fn emit(program: &mir::Program, mode: Mode) -> String {
-    let mut emitter = Emitter::new(program, mode);
+    emit_scoped(program, mode, None)
+}
+
+fn emit_scoped(program: &mir::Program, mode: Mode, scope: Option<&str>) -> String {
+    let mut emitter = Emitter::new_scoped(program, mode, scope);
     for (index, function) in program.functions.iter().enumerate() {
+        if scope.is_some_and(|module| function.module != module) {
+            continue;
+        }
         emitter.emit_function(function, index);
     }
     for function in &program.functions {
+        if scope.is_some_and(|module| function.module != module) {
+            continue;
+        }
         if function.export_abi.as_deref() == Some("C") {
             emitter.emit_export_wrapper_c(function);
         } else if function.export_abi.as_deref() == Some("Rust") {
@@ -18559,6 +18630,45 @@ mod tests {
                 .iter()
                 .any(|error| error.construct == "extern-signature")
         );
+    }
+
+    #[test]
+    fn scopes_separate_compilation_module_assembly_and_globals() {
+        let source = "module app\nimport prelude\n\ndef local_only() -> Int:\n    return 7\n\nexport \"C\" def picked() -> Int:\n    return max(local_only(), 2)\n\ndef main():\n    print(picked())\n";
+        let program = compile(source);
+        let executable = lower_modules(&program).expect("executable modules lower");
+        let library = lower_library_modules(&program).expect("library modules lower");
+        assert_eq!(
+            executable.iter().map(|m| m.0.as_str()).collect::<Vec<_>>(),
+            vec!["app", "prelude"]
+        );
+        assert_eq!(
+            library.iter().map(|m| m.0.as_str()).collect::<Vec<_>>(),
+            vec!["app", "prelude"]
+        );
+        let app = &executable[0].1;
+        let prelude = &executable[1].1;
+        assert!(app.contains(".globl main\n.type main, @function\nmain:"));
+        assert!(!prelude.contains("main:"));
+        assert!(app.contains(".globl picked\n.type picked, @function\npicked:"));
+        assert!(!app.contains(".globl octo_fn_local_only"));
+        assert!(app.contains("call octo_fn_m7_prelude_max"));
+        assert!(!app.contains(".type octo_fn_m7_prelude_max"));
+        assert!(prelude.contains(
+            ".globl octo_fn_m7_prelude_max\n.type octo_fn_m7_prelude_max, @function\nocto_fn_m7_prelude_max:"
+        ));
+        assert!(executable[0].2 == library[0].2);
+        assert!(executable[0].3.contains("module app"));
+
+        let library_app = &library[0].1;
+        let library_prelude = &library[1].1;
+        assert!(!library_app.contains(".globl main"));
+        assert!(!library_prelude.contains("main:"));
+        assert!(library_app.contains(".globl picked\n.type picked, @function\npicked:"));
+        assert!(!library_app.contains(".globl octo_fn_local_only"));
+        assert!(library_prelude.contains(
+            ".globl octo_fn_m7_prelude_max\n.type octo_fn_m7_prelude_max, @function\nocto_fn_m7_prelude_max:"
+        ));
     }
 
     #[test]

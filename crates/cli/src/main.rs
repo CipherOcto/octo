@@ -17,8 +17,8 @@ use octo_compiler::target::{CpuProfile, OptLevel, TargetKind, TargetProfile};
 use octo_compiler::x86_64;
 use octo_compiler::{
     StripChecksMode, code_module_names, compile_to_hir, compile_to_mir, compile_to_mir_stripping,
-    emit_library_ll, emit_library_modules_ll, emit_ll, emit_modules_ll, emit_wasm_library_ll,
-    emit_wasm_library_modules_ll, generate_rust_crate,
+    emit_library_ll, emit_library_modules_ll, emit_library_modules_owned, emit_ll, emit_modules_ll,
+    emit_modules_owned, emit_wasm_library_ll, emit_wasm_library_modules_ll, generate_rust_crate,
 };
 
 const HELP: &str = "\
@@ -733,20 +733,45 @@ fn cmd_build(args: &[String]) -> ExitCode {
             };
             return build_rust_crate(&program, &crate_stem, crate_dir, profile, backend);
         }
-        let assembly = match if library {
-            owned_library_assembly(&program)
+        let separate_modules = code_module_names(&program).len() > 1;
+        let result = if separate_modules {
+            if library {
+                match owned_library_modules(&program) {
+                    Ok(modules) => driver::compile_owned_modules_to_library_with_profile(
+                        &modules, &output, profile,
+                    ),
+                    Err(code) => return code,
+                }
+            } else {
+                match owned_modules(&program) {
+                    Ok(modules) if links.is_empty() => {
+                        driver::compile_owned_modules_to_exe_with_profile(
+                            &modules, &output, profile,
+                        )
+                    }
+                    Ok(modules) => driver::compile_owned_modules_to_exe_with_links_profile(
+                        &modules, &output, &links, profile,
+                    ),
+                    Err(code) => return code,
+                }
+            }
         } else {
-            owned_assembly(&program)
-        } {
-            Ok(assembly) => assembly,
-            Err(code) => return code,
-        };
-        let result = if library {
-            driver::compile_owned_asm_to_library_with_profile(&assembly, &output, profile)
-        } else if links.is_empty() {
-            driver::compile_owned_asm_to_exe_with_profile(&assembly, &output, profile)
-        } else {
-            driver::compile_asm_to_exe_with_links_profile(&assembly, &output, &links, profile)
+            match if library {
+                owned_library_assembly(&program)
+            } else {
+                owned_assembly(&program)
+            } {
+                Ok(assembly) if library => {
+                    driver::compile_owned_asm_to_library_with_profile(&assembly, &output, profile)
+                }
+                Ok(assembly) if links.is_empty() => {
+                    driver::compile_owned_asm_to_exe_with_profile(&assembly, &output, profile)
+                }
+                Ok(assembly) => driver::compile_asm_to_exe_with_links_profile(
+                    &assembly, &output, &links, profile,
+                ),
+                Err(code) => return code,
+            }
         };
         return match result {
             Ok(()) => ExitCode::SUCCESS,
@@ -837,11 +862,20 @@ fn build_rust_crate(
     }
     let archive = lib_dir.join(generated.archive_file_name());
     let archive_result = if backend == BackendKind::OwnedX86_64 {
-        match owned_library_assembly(program) {
-            Ok(assembly) => {
-                driver::compile_owned_asm_to_library_with_profile(&assembly, &archive, profile)
+        if code_module_names(program).len() > 1 {
+            match owned_library_modules(program) {
+                Ok(modules) => driver::compile_owned_modules_to_library_with_profile(
+                    &modules, &archive, profile,
+                ),
+                Err(code) => return code,
             }
-            Err(code) => return code,
+        } else {
+            match owned_library_assembly(program) {
+                Ok(assembly) => {
+                    driver::compile_owned_asm_to_library_with_profile(&assembly, &archive, profile)
+                }
+                Err(code) => return code,
+            }
         }
     } else if code_module_names(program).len() > 1 {
         let modules = emit_library_modules_ll(program);
@@ -892,22 +926,49 @@ fn cmd_run(args: &[String]) -> ExitCode {
     };
     report_strip(strip_checks, removed);
     if backend == BackendKind::OwnedX86_64 {
-        let assembly = match owned_assembly(&program) {
-            Ok(assembly) => assembly,
-            Err(code) => return code,
+        let separate_modules = code_module_names(&program).len() > 1;
+        let modules = if separate_modules {
+            match owned_modules(&program) {
+                Ok(modules) => Some(modules),
+                Err(code) => return code,
+            }
+        } else {
+            None
+        };
+        let assembly = if separate_modules {
+            None
+        } else {
+            match owned_assembly(&program) {
+                Ok(assembly) => Some(assembly),
+                Err(code) => return code,
+            }
         };
         let (exe, temporary) = if !links.is_empty() {
             let exe = temp_exe_path();
-            if let Err(message) =
-                driver::compile_asm_to_exe_with_links_profile(&assembly, &exe, &links, profile)
-            {
+            let result = match (&modules, &assembly) {
+                (Some(modules), _) => driver::compile_owned_modules_to_exe_with_links_profile(
+                    modules, &exe, &links, profile,
+                ),
+                (None, Some(assembly)) => {
+                    driver::compile_asm_to_exe_with_links_profile(assembly, &exe, &links, profile)
+                }
+                _ => unreachable!("owned run has modules or assembly"),
+            };
+            if let Err(message) = result {
                 eprintln!("error: {message}");
                 let _ = std::fs::remove_file(&exe);
                 return ExitCode::from(1);
             }
             (exe, true)
         } else {
-            let cached = match driver::cached_owned_exe_with_profile(&assembly, profile) {
+            let cached = match (&modules, &assembly) {
+                (Some(modules), _) => {
+                    driver::cached_owned_module_exe_with_profile(modules, profile)
+                }
+                (None, Some(assembly)) => driver::cached_owned_exe_with_profile(assembly, profile),
+                _ => unreachable!("owned run has modules or assembly"),
+            };
+            let cached = match cached {
                 Ok(cached) => cached,
                 Err(message) => {
                     eprintln!("error: {message}");
@@ -918,13 +979,21 @@ fn cmd_run(args: &[String]) -> ExitCode {
                 Some(path) => (path, false),
                 None => (temp_exe_path(), true),
             };
-            if temporary
-                && let Err(message) =
-                    driver::compile_asm_to_exe_with_profile(&assembly, &exe, profile)
-            {
-                eprintln!("error: {message}");
-                let _ = std::fs::remove_file(&exe);
-                return ExitCode::from(1);
+            if temporary {
+                let result = match (&modules, &assembly) {
+                    (Some(modules), _) => {
+                        driver::compile_owned_modules_to_exe_with_profile(modules, &exe, profile)
+                    }
+                    (None, Some(assembly)) => {
+                        driver::compile_asm_to_exe_with_profile(assembly, &exe, profile)
+                    }
+                    _ => unreachable!("owned run has modules or assembly"),
+                };
+                if let Err(message) = result {
+                    eprintln!("error: {message}");
+                    let _ = std::fs::remove_file(&exe);
+                    return ExitCode::from(1);
+                }
             }
             (exe, temporary)
         };
@@ -1014,9 +1083,17 @@ fn owned_library_assembly(program: &Program) -> Result<String, ExitCode> {
     owned_assembly_result(x86_64::lower_library(program))
 }
 
-fn owned_assembly_result(
-    result: Result<String, Vec<x86_64::Unsupported>>,
-) -> Result<String, ExitCode> {
+fn owned_modules(program: &Program) -> Result<Vec<(String, String, String, String)>, ExitCode> {
+    owned_assembly_result(emit_modules_owned(program))
+}
+
+fn owned_library_modules(
+    program: &Program,
+) -> Result<Vec<(String, String, String, String)>, ExitCode> {
+    owned_assembly_result(emit_library_modules_owned(program))
+}
+
+fn owned_assembly_result<T>(result: Result<T, Vec<x86_64::Unsupported>>) -> Result<T, ExitCode> {
     result.map_err(|errors| {
         for error in errors {
             eprintln!("error: owned backend: {}", error.render());

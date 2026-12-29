@@ -2863,13 +2863,19 @@ changes them.
    a decision; otherwise this item stays closed as an explicit target
    boundary.
 7. **P7 — Owned per-module separate compilation and module artifacts (OW3).**
-   Owned native builds lower the whole program through `owned_assembly`,
-   while LLVM separate compilation caches per-module objects and executables
-   keyed by module interfaces. Direction: emit owned per-module assembly/
-   object artifacts, reuse module semantic identities and backend-tagged cache
-   keys, and preserve symbol/visibility/collision rules. Exit: multi-module
-   owned builds match LLVM behavior and cache isolation; whole-program
-   single-module behavior remains unchanged.
+   Implemented in D380: multi-module owned native executable and library
+   builds emit scoped per-module x86-64 assembly in stable module order with
+   shared semantic identities and interface texts, mark only cross-module
+   called user symbols `.globl` (export wrappers stay global, other user code
+   stays local), and emit `main` only in the entry module. Owned module objects
+   cache under backend-tagged `oobj-`/`olobj-` keys with validated
+   `iface-<key>` artifacts; module executables/libraries cache as `oexe-`/
+   `olib-` with profile flags and clang/ar identities; linked builds bypass
+   caches. Multi-module owned build/run/library/rust-crate paths use this
+   pipeline while single-module owned programs keep the whole-program
+   assembly path. Exit evidence is the scoped-global unit test, owned module
+   cache-key test, and owned/LLVM executable-plus-library-host differential
+   and cache-reuse backend test.
 8. **P8 — Native test execution under owned (OW4).** Programs carrying test
    definitions are accepted for native `run`/`build` like LLVM, but
    `octo test` remains interpreter-only and there is no owned test runner or

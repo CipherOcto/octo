@@ -285,6 +285,10 @@ def main():
   left-to-right; duplicate or already-declared names are rejected, wildcard
   leaves are dropped, and affine RHS tuples are consumed as a whole (moving
   elements into bound locals and rejecting partial moves out of place chains).
+  D389 adds explicit `let name = expr` / `let name: Type = expr` fresh-local
+  bindings and `let (p1, p2, ...) = expr` with the same tuple pattern and
+  whole-tuple ownership rules; `let` never assigns to an existing visible
+  name, rejects `let _`, and lowers to existing HIR `Assign`/`Destructure`.
   Unparenthesized D042/D043 forms are unchanged. Tuple `match` patterns
   (D207) match tuple scrutinees with parenthesized patterns (at least two
   entries), `_` wildcards, identifier bindings, `Int`/`Bool`/`Str` literals,
@@ -310,7 +314,8 @@ def main():
   `(a, b): (T1, T2)` with a hidden parameter local plus body-prologue
   `Destructure`, fresh binding locals, duplicate/shape diagnostics, and
   rejection on exported/extern parameters and functions with clauses; local
-  pattern bindings remain D206 destructuring (no `let` keyword). D383 factors the usefulness matrix
+  pattern bindings are D206 destructuring plus D389 explicit `let` bindings
+  and `let` tuple patterns. D383 factors the usefulness matrix
   into the standalone `pattern.rs` module and adds `|` or-patterns inside tuple
   match patterns: alternatives must bind the same names at the same tuple
   positions (`E0004` otherwise), alternatives contribute to reachability and

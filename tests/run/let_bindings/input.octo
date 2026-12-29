@@ -1,0 +1,19 @@
+struct Point:
+    x: Int
+    y: Int
+
+def sum_pair(pair: (Int, Int)) -> Int:
+    let (a, b) = pair
+    return a + b
+
+def main():
+    let x: Int = 3
+    let y = x + 4
+    let (a, b) = (x, y)
+    let s: Str = "hi"
+    let p: Point = Point(2, 5)
+    print(a)
+    print(b)
+    print(len(s))
+    print(p.x + p.y)
+    print(sum_pair((1, 2)))

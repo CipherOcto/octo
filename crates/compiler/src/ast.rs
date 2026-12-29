@@ -246,6 +246,22 @@ pub enum Stmt {
         value: Expr,
         span: Span,
     },
+    /// Explicit `let name [: Type] = expr` declaration (D389): always
+    /// introduces a fresh local and rejects an already-declared binding name.
+    Let {
+        name: String,
+        name_span: Span,
+        annotation: Option<TypeAnn>,
+        value: Expr,
+        span: Span,
+    },
+    /// Explicit parenthesized tuple pattern binding `let (p1, p2, ...) = expr`
+    /// (D389), reusing D206 whole-tuple ownership and freshness rules.
+    LetDestructure {
+        pattern: DestructurePattern,
+        value: Expr,
+        span: Span,
+    },
     /// Expression statement. The parser admits only calls.
     Expr(Expr),
     Return {

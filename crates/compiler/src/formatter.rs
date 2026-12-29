@@ -177,6 +177,7 @@ fn token_text(kind: &TokenKind) -> String {
         TokenKind::Struct => "struct".to_string(),
         TokenKind::Enum => "enum".to_string(),
         TokenKind::Const => "const".to_string(),
+        TokenKind::Let => "let".to_string(),
         TokenKind::Return => "return".to_string(),
         TokenKind::If => "if".to_string(),
         TokenKind::Elif => "elif".to_string(),
@@ -246,6 +247,7 @@ fn is_word_like(kind: &TokenKind) -> bool {
             | TokenKind::Struct
             | TokenKind::Enum
             | TokenKind::Const
+            | TokenKind::Let
             | TokenKind::Return
             | TokenKind::If
             | TokenKind::Elif
@@ -442,6 +444,17 @@ mod tests {
         let input = "def main():\n  x=1\n  x+=2\n  x-=1\n  x*=3\n  x/=2\n  x%=4\n";
         let expected =
             "def main():\n    x = 1\n    x += 2\n    x -= 1\n    x *= 3\n    x /= 2\n    x %= 4\n";
+        let formatted = format_source(input).expect("valid source formats");
+        assert_eq!(formatted, expected);
+        assert_eq!(format_source(&formatted).unwrap(), formatted);
+        assert_eq!(kinds(input), kinds(&formatted));
+    }
+
+    #[test]
+    fn formats_let_bindings_and_tuple_patterns() {
+        let input = "def main():\n  let   x:Int=1\n  let(a,b)=(x,2)\n  print( a+b )\n";
+        let expected =
+            "def main():\n    let x: Int = 1\n    let (a, b) = (x, 2)\n    print(a + b)\n";
         let formatted = format_source(input).expect("valid source formats");
         assert_eq!(formatted, expected);
         assert_eq!(format_source(&formatted).unwrap(), formatted);

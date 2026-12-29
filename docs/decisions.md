@@ -20502,3 +20502,57 @@ Solution implemented in the driver/compiler:
   pitfalls, and immediate next slice, `docs/plan.md` milestone history,
   `docs/ci-matrix.md` workspace marker, `AGENTS.md` proof summary, and
   `README.md` decision range.
+
+## D389 — Explicit `let` bindings and `let` tuple destructuring — 2026-12-29 — accepted
+
+- **Context:** C5.3 listed explicit `let` syntax as one of the remaining gated
+  pattern forms while D206 parenthesized destructuring and unannotated
+  `name = expr` bindings were the only local declaration forms. An explicit
+  `let` form makes fresh-local declaration and tuple pattern binding
+  unambiguous without changing existing assignment/declaration behavior.
+- **Decision:**
+  - `let name = expr` and `let name: Type = expr` always introduce a fresh
+    local in the current scope; they reject a binding name already visible in
+    the current or an enclosing scope with `E0003` and do not silently assign
+    to an existing variable. `let` without an annotation infers the local type
+    from the expression, and an annotation requires an exact type match or
+    reports `E0004` (`cannot bind ...`). `let` values follow the ordinary
+    assignment/move/drop rules, including rejecting `None` expressions.
+  - `let (p1, p2, ...) = expr` accepts the same parenthesized irrefutable
+    tuple patterns as D206 (bindings, `_`, nested tuple patterns, at least two
+    entries), evaluates the RHS once, binds fresh locals left-to-right, rejects
+    duplicate or already-declared names, drops wildcard leaves, and consumes
+    whole affine RHS tuples without partial moves. Annotations on a
+    parenthesized `let` pattern are not supported.
+  - `let _` as a single discard binding is rejected by the parser (`E0001`)
+    with a hint to bind a name or use a parenthesized tuple pattern with `_`.
+  - `let` is a lexer keyword; the token-based formatter renders canonical
+    `let name: Type = expr` and `let (a, b) = expr` spacing; `octo-dev outline`
+    and all downstream HIR/MIR/backend/proof paths are unchanged because the
+    resolver lowers `let` forms to existing HIR `Assign` and `Destructure`
+    statements. Existing `name = expr` and `(a, b) = expr` semantics are
+    unchanged.
+- **Implementation:** `crates/compiler/src/lexer.rs` adds `TokenKind::Let` and
+  keyword/description text; `crates/compiler/src/ast.rs` adds `Stmt::Let` and
+  `Stmt::LetDestructure`; `crates/compiler/src/parser.rs` adds `parse_let`;
+  `crates/compiler/src/resolve.rs` resolves fresh annotated/unannotated
+  bindings and reuses `resolve_destructure`; `crates/compiler/src/formatter.rs`
+  renders the keyword. New parser, formatter, and resolver unit tests cover
+  parsing, formatting, fresh-name/duplicate/type-mismatch diagnostics, and the
+  `let _` syntax error. New run fixture `tests/run/let_bindings` exercises
+  annotated/unannotated bindings, tuple pattern binding through a helper, and
+  owned parity (`backends` = `owned`).
+- **Tests and measured evidence (2026-12-29):**
+  - `cargo test -q -p octo-compiler --lib` (484/484).
+  - `cargo test -q -p octo-cli --test m0` (new `let_bindings` run case).
+  - Full workspace counts and the Clang 19/20/23 matrix are recorded in
+    `docs/ci-matrix.md` after this chunk's gate run.
+- **Non-goals kept:** no `let _`, no shadowing, no pattern annotations on
+  `let (a, b)`, no `let` in expression position, no new HIR/MIR/backend form
+  or proof rule, and enum-in-tuple patterns, partial affine moves, and
+  reference patterns remain gated under C5.3.
+- **Canonical docs:** `docs/design.md` local declarations and tuple patterns,
+  `docs/forward-design.md` §14 C5.3, `docs/handover.md` current state,
+  pitfalls, and immediate next slice, `docs/plan.md` milestone history,
+  `docs/ci-matrix.md` workspace marker, `AGENTS.md` tuple/pattern summary,
+  and `README.md` decision range.

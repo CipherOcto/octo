@@ -981,6 +981,56 @@ impl<'a> Parser<'a> {
         Some((op, self.peek().span))
     }
 
+    fn parse_let(&mut self) -> Result<Stmt, Diagnostic> {
+        let span = self.bump().span;
+        if self.at(&TokenKind::LParen) {
+            let pattern = self.parse_destructure_pattern()?;
+            self.expect_kind(TokenKind::Assign, "`=` in let destructuring")
+                .map_err(|d| d.with_hint("write `let (a, b) = expr`"))?;
+            let value = self.parse_expr()?;
+            if !self.at(&TokenKind::Newline) {
+                return Err(self.unexpected("newline after `let` destructuring"));
+            }
+            self.bump();
+            return Ok(Stmt::LetDestructure {
+                pattern,
+                value,
+                span,
+            });
+        }
+        let (name, name_span) = self
+            .expect_ident("variable name after `let`")
+            .map_err(|d| d.with_hint("write `let name = expr` or `let (a, b) = expr`"))?;
+        if name == "_" {
+            return Err(Diagnostic::new(
+                Code::Syntax,
+                name_span,
+                "`let _` is not a supported binding",
+            )
+            .with_hint("bind a name or use a parenthesized tuple pattern with `_`"));
+        }
+        let annotation = if self.at(&TokenKind::Colon) {
+            self.bump();
+            Some(self.parse_type()?)
+        } else {
+            None
+        };
+        self.expect_kind(TokenKind::Assign, "`=` in let binding")
+            .map_err(|d| d.with_hint("write `let name = expr` or `let name: Type = expr`"))?;
+        let value = self.parse_expr()?;
+        if !self.at(&TokenKind::Newline) {
+            return Err(self.unexpected("newline after let binding"));
+        }
+        self.bump();
+        Ok(Stmt::Let {
+            name,
+            name_span,
+            annotation,
+            value,
+            span,
+        })
+    }
+
     fn parse_stmt(&mut self) -> Result<Stmt, Diagnostic> {
         match &self.peek().kind {
             TokenKind::Return => {
@@ -1058,6 +1108,7 @@ impl<'a> Parser<'a> {
                 self.bump();
                 Ok(Stmt::Assert { cond, span })
             }
+            TokenKind::Let => self.parse_let(),
             TokenKind::LParen if self.at_destructure_pattern() => {
                 let pattern = self.parse_destructure_pattern()?;
                 let span = pattern.span();
@@ -2367,6 +2418,48 @@ mod tests {
 
         let program = parse_str("def main():\n    a = 1\n    b = 2\n    a, b = b, a\n").unwrap();
         assert!(matches!(&program.functions[0].body[2], Stmt::Swap { .. }));
+    }
+
+    #[test]
+    fn parses_let_bindings_and_let_tuple_patterns() {
+        let program = parse_str(
+            "def main():\n    let x = 1\n    let y: Int = x + 1\n    let (a, b) = (x, y)\n    let (c, (d, _)) = (a, (b, x))\n    print(d)\n",
+        )
+        .unwrap();
+        let body = &program.functions[0].body;
+        assert!(matches!(&body[0], Stmt::Let { name, annotation: None, .. } if name == "x"));
+        assert!(matches!(
+            &body[1],
+            Stmt::Let {
+                name,
+                annotation: Some(_),
+                ..
+            } if name == "y"
+        ));
+        assert!(matches!(
+            &body[2],
+            Stmt::LetDestructure {
+                pattern: DestructurePattern::Tuple { elems, .. },
+                ..
+            } if elems.len() == 2
+        ));
+        assert!(matches!(
+            &body[3],
+            Stmt::LetDestructure {
+                pattern: DestructurePattern::Tuple { elems, .. },
+                ..
+            } if elems.len() == 2
+        ));
+
+        let err = parse_str("def main():\n    let _ = 1\n").unwrap_err();
+        assert_eq!(err.code, Code::Syntax);
+        assert!(err.message.contains("`let _` is not a supported binding"));
+        let err = parse_str("def main():\n    let (a,) = (1, 2)\n").unwrap_err();
+        assert_eq!(err.code, Code::Syntax);
+        assert!(
+            err.message
+                .contains("tuple pattern requires at least two elements")
+        );
     }
 
     #[test]

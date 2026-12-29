@@ -3550,6 +3550,98 @@ impl<'a> FnCtx<'a> {
                 value,
                 span: _,
             } => self.resolve_destructure(pattern, value),
+            Stmt::Let {
+                name,
+                name_span,
+                annotation,
+                value,
+                span: _,
+            } => {
+                let existing = self.lookup(name);
+                let mut declared_ty: Option<Ty> = None;
+                if let Some(ann) = annotation {
+                    let ty = resolve_type_ann(
+                        ann,
+                        false,
+                        self.struct_names,
+                        self.enum_names,
+                        self.type_arities,
+                        &self.type_params,
+                        self.diags,
+                    );
+                    if ty == Ty::None {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                ann.span,
+                                format!("variable `{name}` cannot have type None"),
+                            )
+                            .with_hint("use a value type"),
+                        );
+                    } else {
+                        declared_ty = Some(ty);
+                    }
+                }
+                if existing.is_some() {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Name,
+                            *name_span,
+                            format!("variable `{name}` is already declared"),
+                        )
+                        .with_hint("use a distinct name or assign without `let`"),
+                    );
+                }
+                let expected = declared_ty.clone();
+                let expr = self.resolve_expr(value, expected.as_ref())?;
+                if expr.ty == Ty::None {
+                    self.diags.push(
+                        Diagnostic::new(Code::Type, expr.span, "cannot bind a value of type None")
+                            .with_hint("call statements returning None cannot be used as values"),
+                    );
+                    return None;
+                }
+                let binding_ty = match declared_ty {
+                    Some(target_ty) => {
+                        if expr.ty != target_ty {
+                            self.diags.push(
+                                Diagnostic::new(
+                                    Code::Type,
+                                    *name_span,
+                                    format!(
+                                        "cannot bind `{}` to variable `{name}` of type `{}`",
+                                        expr.ty.display(),
+                                        target_ty.display()
+                                    ),
+                                )
+                                .with_hint(
+                                    "annotate with the expression's type or remove the type",
+                                ),
+                            );
+                            return None;
+                        }
+                        target_ty
+                    }
+                    None => expr.ty.clone(),
+                };
+                let id = self.declare(
+                    name,
+                    binding_ty,
+                    *name_span,
+                    LocalKind::Local,
+                    existing.is_some(),
+                );
+                Some(hir::Stmt::Assign {
+                    local: id,
+                    expr,
+                    span: *name_span,
+                })
+            }
+            Stmt::LetDestructure {
+                pattern,
+                value,
+                span: _,
+            } => self.resolve_destructure(pattern, value),
             Stmt::Expr(expr) => Some(hir::Stmt::Expr(self.resolve_expr(expr, None)?)),
             Stmt::Return { value, span } => match self.ret_ty.clone() {
                 Ty::None => {
@@ -17466,6 +17558,45 @@ def main():
                 "enum E:\n    P((Int, Int))\n\ndef main():\n    match E.P((1, 2)):\n        case E.P((a, a)):\n            print(a)\n",
                 Code::Name,
                 "duplicate pattern binding `a`",
+            ),
+        ];
+        for (source, code, message) in cases {
+            let diags = resolve_str(source).unwrap_err();
+            assert!(
+                diags
+                    .iter()
+                    .any(|diag| diag.code == code && diag.message.contains(message)),
+                "missing {code:?} containing `{message}` in {diags:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn resolves_let_bindings_with_fresh_names_and_annotations() {
+        resolve_str(
+            "def main():\n    let x = 1\n    let y: Int = x + 1\n    let (a, b) = (x, y)\n    print(a + b)\n",
+        )
+        .expect("let bindings resolve");
+        let cases = [
+            (
+                "def main():\n    let x = 1\n    let x = 2\n",
+                Code::Name,
+                "variable `x` is already declared",
+            ),
+            (
+                "def main():\n    x = 1\n    let x = 2\n",
+                Code::Name,
+                "variable `x` is already declared",
+            ),
+            (
+                "def main():\n    let x: Str = 3\n",
+                Code::Type,
+                "cannot bind `Int` to variable `x` of type `Str`",
+            ),
+            (
+                "def main():\n    let (a, b) = (1, 2)\n    let (a, c) = (3, 4)\n",
+                Code::Type,
+                "variable `a` is already declared",
             ),
         ];
         for (source, code, message) in cases {

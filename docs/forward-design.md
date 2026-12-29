@@ -3353,8 +3353,10 @@ available.
    position/type compatibility checks, explicit parser rejection of reference
    patterns, and the C5.4 decision to keep projections/compound/swap/parallel
    custom-index targets rejected without adding `op_index_get_ref`. Remaining
-   gated C5.3 forms: enum-in-tuple patterns, partial affine moves, and `let`
-   syntax; D206 destructuring stays the local binding form.
+   gated C5.3 forms: enum-in-tuple patterns and partial affine moves.
+   D389 adds explicit `let name [: Type] = expr` fresh-local bindings and
+   `let (p1, p2, ...) = expr` tuple patterns (D206 rules), rejecting `let _`
+   and shadowing; D206 destructuring remains available.
 4. **C5.4 custom-index extension decision.** Keep projections/compound/swap/
    parallel targets rejected unless a place-returning protocol decision exists;
    if adopted, define a non-escaping method protocol (`op_index_get_ref` with

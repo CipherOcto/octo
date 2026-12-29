@@ -979,7 +979,8 @@ semantics, tests, and measurements.
      legality evidence) and repository-only `octo-dev map`/`show`/`deps`
      single-file inspection queries, and D388 adds proof-lite constant-divisor
      quotient/remainder sharing and bounded congruence decomposition for
-     parity/divisibility/quotient-sum obligations. The complete
+     parity/divisibility/quotient-sum obligations, and D389 adds explicit
+     `let` fresh-local bindings and `let` tuple destructuring. The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module
      separate compilation, native tests, language-lowering edges, observability,

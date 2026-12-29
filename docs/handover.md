@@ -153,7 +153,8 @@ enum equality/discriminant refinement and compiler self-profile/benchmark
 tooling, D387 adds proof-lite prover-idiom hints on unknown verdicts and
 repository-only `octo-dev map`/`show`/`deps` inspection queries, and D388 adds
 constant-divisor quotient/remainder pair sharing and bounded congruence
-decomposition in proof-lite (see the latest decision entries).
+decomposition in proof-lite, and D389 adds explicit `let` bindings and `let`
+tuple destructuring (see the latest decision entries).
 
 The canonical pipeline is:
 
@@ -167,7 +168,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-29, current D388 suite):
+Measured on the current host (2026-12-29, current D389 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -187,9 +188,9 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 481 |
+| compiler unit tests | 484 |
 | UI cases | 186 |
-| run cases | 77 |
+| run cases | 78 |
 | oracle cases | 77 |
 | trace cases | 45 |
 | prove cases | 233 |
@@ -2259,6 +2260,14 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   sums or negative-dividend remainder claims must stay failed/unknown when a
   counterexample exists. Do not widen these bounds or add general modular
   arithmetic without a new decision and soundness tests.
+- **`let` binding pitfalls (D389):** `let` is a keyword and always declares a
+  fresh local; it rejects an already-visible name (`E0003`), rejects `let _`
+  at parse time, and requires exact annotation types (`E0004`). `let (a, b) =
+  expr` reuses D206 tuple pattern semantics (at least two entries, fresh names,
+  whole-tuple affine consumption) and does not accept a pattern annotation.
+  The resolver lowers both forms to existing HIR `Assign`/`Destructure`; do not
+  add shadowing, expression-position `let`, or new backend/proof forms without
+  a new decision and tests.
 - **Measured vs target:** counts above are measured; timing results are
   measured in `docs/benchmarks.md` (no timing budgets are asserted), and
   matrix results are measured in `docs/ci-matrix.md`. Do not state unmeasured
@@ -2266,10 +2275,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D388 is the latest recorded slice (proof-lite constant-divisor
-quotient/remainder pair sharing and a bounded sound carry decomposition for
-parity/divisibility/quotient-sum congruence, with negative claims kept
-failed), following D387 (proof-lite prover-idiom hints mapped from unknown
+D389 is the latest recorded slice (explicit `let` fresh-local bindings and
+`let` tuple destructuring lowered to existing HIR with parser/formatter/
+resolver coverage and owned-parity run fixture), following D388 (proof-lite
+constant-divisor quotient/remainder pair sharing and a bounded sound carry
+decomposition for parity/divisibility/quotient-sum congruence, with negative
+claims kept failed), following D387 (proof-lite prover-idiom hints mapped from unknown
 causes and rendered on unknown legality evidence, plus repository-only
 `octo-dev map`/`show`/`deps` single-file inspection queries), following D386
 (proof-lite enum equality/discriminant refinement with `requires`-seeded

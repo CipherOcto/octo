@@ -238,7 +238,11 @@ the handover counts block.
   patterns), evaluate the RHS once, declare fresh locals left-to-right (reject
   duplicate/already-declared names), consume whole affine RHS tuples (moving
   elements and dropping wildcard affine leaves), and leave unparenthesized
-  D042/D043 forms unchanged; partial place-chain moves stay rejected. Tuple
+  D042/D043 forms unchanged; partial place-chain moves stay rejected. D389
+  adds explicit `let name [: Type] = expr` fresh-local bindings (inferred or
+  exact annotated type, never assigning an existing visible name, rejecting
+  `let _` and shadowing) and `let (p1, p2, ...) = expr` with D206 pattern/
+  ownership rules, lowering both to existing HIR `Assign`/`Destructure`. Tuple
   `match` patterns (D207) accept tuple scrutinees with
   parenthesized patterns (at least two entries), `_` wildcards, identifier
   bindings, `Int`/`Bool`/`Str` literals, nested tuple patterns, and `|`
@@ -266,8 +270,8 @@ the handover counts block.
   variant fields such as `case Pair.P((a, b)):`, lowering each tuple field to
   a hidden field local plus an arm-prefix `Destructure` with `E0004` shape/
   arity diagnostics and `E0003` duplicate names. Do not add tuple ordering for
-  non-integer tuples, `print`/`len`, tuple `ref` elements, `let` patterns,
-  reference patterns, enum patterns nested inside tuple patterns, tuple/pattern
+  non-integer tuples, `print`/`len`, tuple `ref` elements, reference
+  patterns, enum patterns nested inside tuple patterns, tuple/pattern
   destructuring with partial moves, or tuple const/ABI/extern/export forms
   without a new recorded decision and tests.
 - **Compound assignment (D039):** `target op= value` supports `+=`, `-=`,

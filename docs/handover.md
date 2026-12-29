@@ -182,7 +182,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 448 |
+| compiler unit tests | 449 |
 | UI cases | 183 |
 | run cases | 72 |
 | oracle cases | 73 |
@@ -2225,12 +2225,18 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D375 is the latest recorded slice (shared `CAbiOptionStrResultShape`
-descriptor and side-query helpers in `abi.rs`, `c_abi_class_predicates!`
-`macro_rules!` predicate wrappers, `x86_64.rs` predicate aliases to the
-shared classifier, and reusable `host_runtime`/`compile_host_exe`/
-`compile_bridge_cdylib` helpers in `backend.rs`; behavior and emitted
-assembly unchanged), following D374 (outer-option direct C-ABI
+D376 is the latest recorded slice (owned x86-64 bulk language-parity
+workstream: arbitrary enum variant field counts within the layout stride,
+copy-aggregate `ForList` elements, aggregate/list `Swap`, and acceptance of
+programs carrying test definitions on native `run`/`build`, with
+owned/LLVM differential fixtures and a deterministic lowering test; the
+remaining rejected-work bulk workstreams are planned in
+`docs/forward-design.md` §13), following D375 (shared
+`CAbiOptionStrResultShape` descriptor and side-query helpers in `abi.rs`,
+`c_abi_class_predicates!` `macro_rules!` predicate wrappers, `x86_64.rs`
+predicate aliases to the shared classifier, and reusable
+`host_runtime`/`compile_host_exe`/`compile_bridge_cdylib` helpers in
+`backend.rs`; behavior and emitted assembly unchanged), following D374 (outer-option direct C-ABI
 `Option[Result[Option[Str], Option[Str]]]`,
 `Option[Result[Option[Str], Str]]`, and
 `Option[Result[Str, Option[Str]]]` values and `List[...]` rows, including

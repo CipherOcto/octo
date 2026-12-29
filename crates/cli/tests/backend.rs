@@ -304,6 +304,44 @@ fn owned_copy_structs_and_refs_match_llvm_output() {
 }
 
 #[test]
+fn owned_wide_enums_copy_aggregate_loops_and_swaps_match_llvm_output() {
+    let temp = TempDir::new("wide-aggregates");
+    let source = temp.path().join("wide_aggregates.octo");
+    fs::write(
+        &source,
+        "struct CP:\n    a: Int\n    b: Bool\n\nstruct AP:\n    s: Str\n    n: Int\n\nenum Wide:\n    Five(Int, Bool, Int, Int, Bool)\n    Pair(Int, CP)\n    Empty\n\nenum CopyE:\n    A(Int, Bool, Int, Int, Bool, Int, Bool, Int)\n    B\n\ndef main():\n    w = Wide.Five(1, True, 3, 4, False)\n    match w:\n        case Wide.Five(a, b, c, d, e):\n            print(a + c + d)\n            print(b)\n            print(e)\n        case Wide.Pair(x, p):\n            print(p.a)\n        case Wide.Empty:\n            print(-1)\n    e2 = CopyE.A(1, False, 3, 4, True, 6, False, 8)\n    match e2:\n        case CopyE.A(a, b, c, d, e, f, g, h):\n            print(a + c + d + f + h)\n        case CopyE.B:\n            print(0)\n    cps: List[CP] = [CP(1, True), CP(2, False)]\n    for q in cps:\n        print(q.a)\n    vs: List[Vector[Int, 2]] = [[1, 2], [3, 4]]\n    for v in vs:\n        print(v[0] + v[1])\n    ts: List[(Int, Bool)] = [(5, True), (6, False)]\n    for t in ts:\n        print(t.0)\n    es: List[Wide] = [Wide.Five(9, True, 8, 7, False), Wide.Empty]\n    for x in es:\n        match x:\n            case Wide.Five(a, b, c, d, e):\n                print(a + c + d)\n            case Wide.Pair(x, p):\n                print(p.a)\n            case Wide.Empty:\n                print(-1)\n    v1: Vector[Int, 2] = [1, 2]\n    v2: Vector[Int, 2] = [3, 4]\n    v1, v2 = v2, v1\n    print(v1[0] + v1[1])\n    t1: (Int, Bool) = (1, True)\n    t2: (Int, Bool) = (2, False)\n    t1, t2 = t2, t1\n    print(t1.0)\n    print(t1.1)\n    p1 = AP(\"a\" + \"b\", 1)\n    p2 = AP(\"c\" + \"d\", 2)\n    p1, p2 = p2, p1\n    print(p1.s)\n    print(p1.n)\n    s1 = \"x\" + \"y\"\n    s2 = \"z\" + \"w\"\n    s1, s2 = s2, s1\n    print(s1)\n    print(s2)\n    es[0], es[1] = es[1], es[0]\n    match es[0]:\n        case Wide.Empty:\n            print(1)\n        case Wide.Five(a, b, c, d, e):\n            print(0)\n        case Wide.Pair(x, p):\n            print(2)\n    xs: List[Str] = [\"a\" + \"1\", \"b\" + \"2\"]\n    ys: List[Str] = [\"c\" + \"3\"]\n    xs, ys = ys, xs\n    print(len(xs))\n    print(len(ys))\n    xs[0], ys[0] = ys[0], xs[0]\n    print(xs[0])\n    print(ys[0])\n    a: Option[Str] = Some(\"a\" + \"b\")\n    b: Option[Str] = None\n    a, b = b, a\n    match a:\n        case Some(s):\n            print(s)\n        case None:\n            print(\"none-a\")\n    match b:\n        case Some(s):\n            print(s)\n        case None:\n            print(\"none-b\")\n    x: Wide = Wide.Pair(3, CP(4, True))\n    y: Wide = Wide.Empty\n    x, y = y, x\n    match y:\n        case Wide.Pair(n, p):\n            print(n + p.a)\n        case Wide.Five(a, b, c, d, e):\n            print(a)\n        case Wide.Empty:\n            print(-2)\n",
+    )
+    .expect("write wide aggregate fixture");
+    let source = source.to_str().expect("utf-8 path");
+
+    let llvm = run(None, &["run", source]);
+    let owned = run(Some("owned"), &["run", source]);
+    assert_eq!(owned.status.code(), llvm.status.code(), "exit mismatch");
+    assert_eq!(stdout(&owned), stdout(&llvm), "stdout mismatch");
+    assert_eq!(stderr(&owned), stderr(&llvm), "stderr mismatch");
+    let expected = "8\ntrue\nfalse\n22\n1\n2\n3\n7\n5\n6\n24\n-1\n7\n2\nfalse\ncd\n2\nzw\nxy\n1\n1\n2\na1\nc3\nnone-a\nab\n7\n";
+    assert_eq!(stdout(&llvm), expected);
+}
+
+#[test]
+fn owned_accepts_programs_with_test_definitions_like_llvm() {
+    let temp = TempDir::new("test-defs");
+    let source = temp.path().join("with_tests.octo");
+    fs::write(
+        &source,
+        "def add(a: Int, b: Int) -> Int:\n    return a + b\n\ndef main():\n    print(add(2, 5))\n\ntest \"adds\":\n    assert add(1, 2) == 3\n\ntest \"ignored by native run\":\n    x = \"a\" + \"b\"\n    assert len(x) == 2\n",
+    )
+    .expect("write test definitions fixture");
+    let source = source.to_str().expect("utf-8 path");
+    let llvm = run(None, &["run", source]);
+    let owned = run(Some("owned"), &["run", source]);
+    assert_eq!(owned.status.code(), llvm.status.code(), "exit mismatch");
+    assert_eq!(stdout(&owned), stdout(&llvm), "stdout mismatch");
+    assert_eq!(stderr(&owned), stderr(&llvm), "stderr mismatch");
+    assert_eq!(stdout(&llvm), "7\n");
+}
+
+#[test]
 fn owned_copy_enum_lists_match_llvm_output() {
     let temp = TempDir::new("enum-lists");
     let source = temp.path().join("enum_lists.octo");

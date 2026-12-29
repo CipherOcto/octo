@@ -487,9 +487,6 @@ fn enum_info_from_variants(program: &mir::Program, variants: &[Vec<Ty>]) -> Opti
     let mut qwords = 1usize;
     let mut affine = false;
     for variant in variants {
-        if variant.len() > 3 {
-            return None;
-        }
         let mut fields = Vec::with_capacity(variant.len());
         let mut offset = 1usize;
         for field_ty in variant {
@@ -1392,14 +1389,6 @@ fn validate(program: &mir::Program) -> Vec<Unsupported> {
                 "enum-definition",
             );
         }
-    }
-    if !program.tests.is_empty() {
-        unsupported(
-            &mut errors,
-            "<program>",
-            program.tests[0].name_span,
-            "test-definition",
-        );
     }
     if program.functions.is_empty() {
         unsupported(&mut errors, "<program>", Span::new(0, 0), "missing-entry");
@@ -2836,7 +2825,7 @@ fn validate_stmt(
             }
         }
         Stmt::Swap { left, right, ty } => {
-            let ty_ok = matches!(ty, Ty::Int | Ty::Bool | Ty::Str);
+            let ty_ok = value_ty(program, ty);
             let mut place_ok = |place: &Place| {
                 if place_ty(program, function, place).as_ref() != Some(ty) {
                     return false;
@@ -2987,11 +2976,15 @@ fn validate_stmt(
             body,
             loop_id: _,
         } => {
-            let var_ok = function
-                .locals
-                .get(*var as usize)
-                .map(|local| local.ty == *elem_ty && matches!(local.ty, Ty::Int | Ty::Bool))
-                .unwrap_or(false);
+            let elem_ok = value_ty(program, elem_ty)
+                && !ty_is_affine(program, elem_ty)
+                && !enum_is_affine(program, elem_ty);
+            let var_ok = elem_ok
+                && function
+                    .locals
+                    .get(*var as usize)
+                    .map(|local| local.ty == *elem_ty)
+                    .unwrap_or(false);
             let list_ok = function
                 .locals
                 .get(*list as usize)
@@ -5984,7 +5977,87 @@ impl<'a> Emitter<'a> {
         self.emit_vector_copy_regs_lanes("r11", "r10", lanes);
     }
 
+    fn swap_value_qwords(&self, ty: &Ty) -> Option<usize> {
+        match ty {
+            Ty::Int | Ty::Bool => Some(1),
+            Ty::Vector(..) => vector_parts(ty).map(|(_, lanes)| lanes as usize),
+            Ty::Struct(name) => struct_layout(self.program, name).map(|layout| layout.qwords),
+            Ty::Tuple(_) => tuple_qwords(self.program, ty),
+            Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => {
+                enum_info_ty(self.program, ty).map(|info| info.qwords)
+            }
+            _ => None,
+        }
+    }
+
     fn emit_swap(&mut self, function: &mir::Function, left: &Place, right: &Place, ty: &Ty) {
+        if list_ty(ty) {
+            let save_addr = |this: &mut Self, place: &Place, slot: usize| {
+                if !matches!(place, Place::Local(_)) {
+                    this.emit_place_value_address(function, place);
+                    let _ = writeln!(
+                        this.out,
+                        "  mov qword ptr {}, rax",
+                        this.scratch_slot(2, slot)
+                    );
+                }
+            };
+            save_addr(self, left, 0);
+            save_addr(self, right, 1);
+            for field in 0..2 {
+                match left {
+                    Place::Local(local) => {
+                        self.emit_load_list_field(function, *local, field, "r10")
+                    }
+                    _ => {
+                        let _ =
+                            writeln!(self.out, "  mov r8, qword ptr {}", self.scratch_slot(2, 0));
+                        let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + {}]", field * 8);
+                    }
+                }
+                let _ = writeln!(
+                    self.out,
+                    "  mov qword ptr {}, r10",
+                    self.scratch_slot(0, field)
+                );
+                match right {
+                    Place::Local(local) => {
+                        self.emit_load_list_field(function, *local, field, "r10")
+                    }
+                    _ => {
+                        let _ =
+                            writeln!(self.out, "  mov r8, qword ptr {}", self.scratch_slot(2, 1));
+                        let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + {}]", field * 8);
+                    }
+                }
+                match left {
+                    Place::Local(local) => {
+                        self.emit_store_list_field(function, *local, field, "r10")
+                    }
+                    _ => {
+                        let _ =
+                            writeln!(self.out, "  mov r8, qword ptr {}", self.scratch_slot(2, 0));
+                        let _ = writeln!(self.out, "  mov qword ptr [r8 + {}], r10", field * 8);
+                    }
+                }
+                let _ = writeln!(
+                    self.out,
+                    "  mov r10, qword ptr {}",
+                    self.scratch_slot(0, field)
+                );
+                match right {
+                    Place::Local(local) => {
+                        self.emit_store_list_field(function, *local, field, "r10")
+                    }
+                    _ => {
+                        let _ =
+                            writeln!(self.out, "  mov r8, qword ptr {}", self.scratch_slot(2, 1));
+                        let _ = writeln!(self.out, "  mov qword ptr [r8 + {}], r10", field * 8);
+                    }
+                }
+            }
+            return;
+        }
         if *ty == Ty::Str {
             let save_field_addr = |this: &mut Self, place: &Place, slot: usize| {
                 if !matches!(place, Place::Local(_)) {
@@ -6052,12 +6125,16 @@ impl<'a> Emitter<'a> {
         let _ = writeln!(self.out, "  mov qword ptr {}, rax", self.scratch_slot(0, 0));
         self.emit_place_value_address(function, right);
         let _ = writeln!(self.out, "  mov qword ptr {}, rax", self.scratch_slot(0, 1));
-        let _ = writeln!(self.out, "  mov r8, qword ptr {}", self.scratch_slot(0, 0));
-        let _ = writeln!(self.out, "  mov r9, qword ptr {}", self.scratch_slot(0, 1));
-        let _ = writeln!(self.out, "  mov rax, qword ptr [r8]");
-        let _ = writeln!(self.out, "  mov rcx, qword ptr [r9]");
-        let _ = writeln!(self.out, "  mov qword ptr [r8], rcx");
-        let _ = writeln!(self.out, "  mov qword ptr [r9], rax");
+        let qwords = self.swap_value_qwords(ty).expect("validated");
+        for qword in 0..qwords {
+            let byte = qword * 8;
+            let _ = writeln!(self.out, "  mov r8, qword ptr {}", self.scratch_slot(0, 0));
+            let _ = writeln!(self.out, "  mov r9, qword ptr {}", self.scratch_slot(0, 1));
+            let _ = writeln!(self.out, "  mov rax, qword ptr [r8 + {byte}]");
+            let _ = writeln!(self.out, "  mov rcx, qword ptr [r9 + {byte}]");
+            let _ = writeln!(self.out, "  mov qword ptr [r8 + {byte}], rcx");
+            let _ = writeln!(self.out, "  mov qword ptr [r9 + {byte}], rax");
+        }
     }
 
     fn emit_list_index_address(
@@ -12037,12 +12114,19 @@ impl<'a> Emitter<'a> {
                 Stmt::ForList {
                     var,
                     list,
-                    elem_ty: _,
+                    elem_ty,
                     body,
                     loop_id,
                 } => {
                     let counter = Self::loop_counter_slot(function, *loop_id);
                     let end_slot = Self::loop_end_slot(function, *loop_id);
+                    let list_ty = function
+                        .locals
+                        .get(*list as usize)
+                        .map(|local| local.ty.clone())
+                        .expect("validated");
+                    let stride = list_elem_stride_bytes(self.program, &list_ty).expect("validated");
+                    let qwords = stride / 8;
                     let _ = writeln!(self.out, "  mov qword ptr {counter}, 0");
                     self.emit_load_list_field(function, *list, 1, "rax");
                     let _ = writeln!(self.out, "  mov qword ptr {end_slot}, rax");
@@ -12055,8 +12139,18 @@ impl<'a> Emitter<'a> {
                     let _ = writeln!(self.out, "  cmp rax, rcx");
                     let _ = writeln!(self.out, "  jge {end_label}");
                     self.emit_load_list_field(function, *list, 0, "r10");
-                    let _ = writeln!(self.out, "  mov rcx, qword ptr [r10 + rax*8]");
-                    let _ = writeln!(self.out, "  mov qword ptr {}, rcx", Self::slot(*var));
+                    if stride == 8 {
+                        let _ = writeln!(self.out, "  lea r8, [r10 + rax*8]");
+                    } else {
+                        let _ = writeln!(self.out, "  imul r8, rax, {stride}");
+                        let _ = writeln!(self.out, "  add r8, r10");
+                    }
+                    self.emit_value_local_base(function, *var, "r9");
+                    for qword in 0..qwords {
+                        let _ = writeln!(self.out, "  mov rcx, qword ptr [r8 + {}]", qword * 8);
+                        let _ = writeln!(self.out, "  mov qword ptr [r9 + {}], rcx", qword * 8);
+                    }
+                    let _ = elem_ty;
                     loops.push((step_label.clone(), end_label.clone()));
                     self.emit_stmts(function, body, function_index, return_label, loops);
                     loops.pop();
@@ -18589,8 +18683,8 @@ mod tests {
         assert_eq!(first, second);
         assert!(first.contains(".type octo_fn_swap_places, @function"));
         assert!(first.contains("call octo_fn_swap_places"));
-        assert!(first.contains("mov rax, qword ptr [r8]"));
-        assert!(first.contains("mov qword ptr [r8], rcx"));
+        assert!(first.contains("mov rax, qword ptr [r8 + 0]"));
+        assert!(first.contains("mov qword ptr [r8 + 0], rcx"));
         assert!(first.contains(".Lbounds_ok_"));
     }
 
@@ -18711,6 +18805,19 @@ mod tests {
         assert!(first.contains("call octo_alloc@PLT"));
         assert!(first.contains("call octo_free@PLT"));
         assert!(first.contains(".Llane_ok_"));
+    }
+
+    #[test]
+    fn lowers_wide_enum_fields_copy_aggregate_loops_and_aggregate_swaps_deterministically() {
+        let source = "struct CP:\n    a: Int\n    b: Bool\n\nenum Wide:\n    Five(Int, Bool, Int, Int, Bool)\n    Empty\n\ndef main():\n    w = Wide.Five(1, True, 3, 4, False)\n    match w:\n        case Wide.Five(a, b, c, d, e):\n            print(a + c + d)\n        case Wide.Empty:\n            print(0)\n    xs: List[Wide] = [w, Wide.Empty]\n    for x in xs:\n        match x:\n            case Wide.Five(a, b, c, d, e):\n                print(a)\n            case Wide.Empty:\n                print(-1)\n    cps: List[CP] = [CP(1, True), CP(2, False)]\n    for q in cps:\n        print(q.a)\n    v1: Vector[Int, 2] = [1, 2]\n    v2: Vector[Int, 2] = [3, 4]\n    v1, v2 = v2, v1\n    print(v1[0])\n    p1 = CP(1, True)\n    p2 = CP(2, False)\n    p1, p2 = p2, p1\n    print(p1.a)\n    s1 = \"a\" + \"b\"\n    s2 = \"c\" + \"d\"\n    s1, s2 = s2, s1\n    print(s1)\n    a: List[Str] = [\"x\" + \"1\"]\n    b: List[Str] = [\"y\" + \"2\", \"z\" + \"3\"]\n    a, b = b, a\n    print(len(a))\n    a[0], b[0] = b[0], a[0]\n    print(a[0])\n";
+        let program = compile(source);
+        let first = lower(&program).expect("wide aggregate subset lowers");
+        let second = lower(&program).expect("wide aggregate subset lowers twice");
+        assert_eq!(first, second);
+        assert!(first.contains(".Lforl_cond_"));
+        assert!(first.contains("imul r8, rax, 48"));
+        assert!(first.contains("mov qword ptr [r9 + 40]"));
+        assert!(first.contains("mov qword ptr [r8 + 8], rcx"));
     }
 
     #[test]

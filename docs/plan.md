@@ -934,7 +934,11 @@ semantics, tests, and measurements.
      `Option[Result[Str, Option[Str]]]` values and C-ABI list rows as 40-byte
      `%T.COptionOptionStrResult` aggregates and 48-byte internal rows with
      outer-tag normalization, zeroed `None` inner results, D372/D373 inner
-     conversion, and backend/wasm fixtures.
+     conversion, and backend/wasm fixtures, and D376 widens owned x86-64
+     language parity for arbitrary-width enum variant fields (within the
+     layout stride), copy-aggregate `ForList` iteration, aggregate/list
+     `Swap`, and native `run`/`build` acceptance of programs carrying test
+     definitions, with owned/LLVM differential fixtures.
    - S0 boundary freeze and three-way differential corpus convention first;
      S1 backend contract and invariant-amendment decision; S2 machine-IR
      verification prototype (scratch until promoted); S3 first x86-64 Linux

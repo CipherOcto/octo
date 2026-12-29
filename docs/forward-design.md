@@ -2742,3 +2742,65 @@ tests, and measurements.
   `target.rs` without sharing cache keys incorrectly.
 - Whether V1 diagnostics precede or accompany the owned backend's optimizer
   prototype (S5 ordering in §10).
+
+## 13. Epic — Owned backend rejected-work bulk workstreams (deferred)
+
+Current state: the owned x86-64 backend is opt-in (`OCTO_BACKEND=owned`) and
+rejects unsupported programs with stable `unsupported: <construct>` labels
+and no fallback. A survey of those labels separates genuine invariants
+(invalid targets, resolver-rejected ownership shapes, unsupported ABI kinds)
+from deferred work that LLVM/interpreter already accept. To accelerate S4,
+deferred work is planned here as bulk workstreams and implemented as larger
+decisions with shared differential fixtures instead of one minimal slice per
+label.
+
+### Workstream inventory and status vocabulary
+
+- **OW1 — Owned language-construct parity (started in D376).** Language-legal
+  constructs rejected only by owned validation/codegen: arbitrary enum variant
+  field counts within the layout stride, `ForList` over copy aggregate
+  elements, `Swap` over all value types, and native `run`/`build` acceptance
+  of programs carrying test definitions. Remaining OW1 follow-up candidates:
+  any new `rvalue-*`, `assign-*`, `compound-*`, `match`, `destructure`,
+  `for-list`, `swap`, or `print-type` gap discovered by differential fuzzing,
+  provided the shared semantics are unchanged.
+- **OW2 — Structural capacity (deferred, gated).** The 34-qword
+  `SCRATCH_STRIDE`/layout bound, hidden-`sret` parameter-slot budgets, and
+  six-GP-slot budgets reject wide aggregate/vector/parameter shapes. Bulk
+  direction: decouple per-function frame-tail sizing from fixed scratch blocks,
+  compute spill/staging sizes from actual local types, and only then raise
+  aggregate/parameter/ABI slot limits with deterministic diagnostics and
+  measurement of frame size/stack use. Exit: fixtures above the old bounds
+  pass on owned and LLVM with documented stack/frame measurements.
+- **OW3 — Target/profile parity (deferred, gated).** Owned native
+  `--opt`/`--cpu` profiles, `--link` profile threading, and wasm32 under
+  owned are currently rejected. Profile work must forward `target.rs` flags to
+  the external assembler/linker and include them in owned cache keys; wasm32
+  under owned is a separate architecture decision and does not reuse the
+  x86-64 emitter. Exit: each accepted profile has cache-isolation tests and
+  differential parity; wasm32 stays rejected until a recorded decision.
+- **OW4 — Native test execution (deferred, gated).** D376 lets owned native
+  `run`/`build` accept programs with test definitions (matching LLVM, which
+  ignores them for native execution). Running tests under owned or changing
+  `octo test` requires a native test-runner ABI/exit-reporting decision and
+  interpreter parity evidence.
+- **OW5 — ABI expansion (deferred, gated, incremental).** Remaining C-ABI and
+  pinned Rust ABI shapes (`export`/`extern` aggregate structs/enums/vectors/
+  tuples, wider parameter lists, Rust ABI beyond the pinned
+  `Int`/`Bool`/borrowed-`Str` profile) continue through the centralized
+  `abi.rs` descriptors (`CAbiClass`, option/result shape descriptors) and
+  shared Rust host/bridge test helpers; unsupported shapes must stay
+  explicit rejections rather than fallback.
+- **OW6 — Optimizer and default flip (deferred, gated).** S5 optimizer
+  activation, S6 default-backend flip, and S7 self-hosting remain gated on
+  measured parity and recorded decisions; no default snapshot changes follow
+  from OW1.
+
+### Acceptance criteria for bulk workstreams
+
+Each bulk decision records: the grouped rejection labels covered, the shared
+semantics (unchanged unless decided), stable diagnostics for adjacent rejected
+cases, compiler unit coverage, owned/LLVM differential fixtures (and wasm where
+applicable), deterministic lowering checks, canonical doc updates, and a clean
+full workspace matrix. Deferred non-goals stay rejected with their existing
+labels until their own workstream decision.

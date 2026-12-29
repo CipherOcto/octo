@@ -19794,3 +19794,50 @@ Solution implemented in the driver/compiler:
 - **Canonical docs:** `docs/handover.md` current-state/pitfall notes and
   counts block, `docs/ci-matrix.md` matrix workspace marker, and
   `README.md` decision range.
+
+## D376 — Owned x86-64 wide enums, copy-aggregate loops, aggregate/list swaps, and test-definition acceptance — 2026-12-29 — accepted
+
+- **Context:** a survey of the owned x86-64 backend's `unsupported` labels
+  found deferred work that was language-legal on LLVM/interpreter but rejected
+  only by owned validation or codegen: user enum variants were capped at three
+  payload fields; `for x in list` accepted only `Int`/`Bool` copy elements;
+  `a, b = b, a` accepted only `Int`/`Bool`/`Str` values; and programs carrying
+  `test` definitions failed native `run`/`build` under owned even though the
+  LLVM native path ignores test definitions and `octo test` stays
+  interpreter-only. These are grouped as the first bulk owned-parity
+  workstream rather than four separate minimal slices.
+- **Decision:** in the owned x86-64 backend, (1) remove the synthetic
+  three-field variant cap while keeping the existing aggregate layout bound;
+  (2) accept `ForList` over every copy value element kind already accepted by
+  the resolver (scalars, vectors, copy structs/tuples/enums/`Option`/`Result`)
+  and copy each element's stride into the loop variable's storage; (3) accept
+  `Swap` for every owned value type while retaining existing place-shape and
+  resolver restrictions, using field-wise exchanges for `Str` and `List`
+  locals/places and qword-wise exchanges through place value addresses for
+  scalars and contiguous aggregates; and (4) stop rejecting programs
+  containing test definitions during owned validation.
+- **Implementation:** `crates/compiler/src/x86_64.rs` removes the
+  `variant.len() > 3` check in `enum_info_from_variants`; widens `ForList`
+  validation to copy value elements and emits stride-based element copies
+  into `emit_value_local_base`; relaxes `Swap` validation to `value_ty` and
+  adds `swap_value_qwords`, a field-wise `List` swap, and a qword loop over
+  saved left/right place addresses while preserving the existing `Str` path;
+  and drops the `test-definition` rejection. `crates/cli/tests/backend.rs`
+  adds an owned/LLVM differential fixture covering five- and eight-field enum
+  variants, copy struct/vector/tuple/enum list iteration, vector/tuple/struct/
+  string/list/option/affine-enum swaps, and another differential fixture
+  running a program with test definitions on both backends;
+  `x86_64.rs` gains a deterministic lowering unit test.
+- **Tests and measured evidence (2026-12-29):**
+  - `cargo test -q -p octo-compiler --lib` (449/449).
+  - `cargo test -q -p octo-cli --test backend` (97/97), including the two new
+    owned/LLVM differential fixtures.
+  - Full workspace counts and the Clang 19/20/23 matrix are recorded in
+    `docs/ci-matrix.md` after this slice's gate run.
+- **Non-goals kept:** no affine by-value `ForList` (resolver still rejects
+  owned elements), no owned native test runner or `octo test` backend change,
+  no increase of the 34-qword scratch/layout stride, no owned `--opt`/`--cpu`
+  or wasm32 support, and no C-ABI/Rust-ABI shape change.
+- **Canonical docs:** `docs/forward-design.md` §13 bulk rejected-work plan,
+  `docs/handover.md` immediate next slice, `docs/plan.md` item 7,
+  `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

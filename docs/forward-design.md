@@ -2926,3 +2926,581 @@ cases, compiler unit coverage, owned/LLVM differential fixtures (and wasm where
 applicable), deterministic lowering checks, canonical doc updates, and a clean
 full workspace matrix. Deferred non-goals stay rejected with their existing
 labels until their own workstream decision.
+
+## 14. Master remaining-work clusters (implementation-ready plan)
+
+This section consolidates **all remaining planned work** into large,
+implementation-ready clusters so slices can be executed in bulk without
+redesigning semantics during coding. §13 remains the detailed inventory for
+the owned x86-64 backend; this section integrates that inventory with the
+remaining generic/trait, meta-programming, concurrency, module, closure,
+pattern, proof-lite, vectorization/optimizer, ABI, tooling, and rollout work.
+
+### Worker protocol for every cluster
+
+1. Record one decision per cluster chunk in `docs/decisions.md` naming the
+   exact syntax, semantics, diagnostics, limits, non-goals, and tests before
+   code changes; update `docs/design.md` in the same slice.
+2. Touch only the anchors listed for the chunk. Reuse centralized helpers
+   (`Ty`, `TypeDefs`, `abi.rs`, `target.rs`, `cfg.rs`, `Mono`); do not add
+   scattered `List`/`Option`/`Result` matches or backend-specific resolver
+   shortcuts.
+3. Implement parser/AST/formatter/outline first, then resolver/HIR, borrow,
+   lower/MIR, interpreter, proof-lite, and codegen in that order. Every
+   intermediate stage must keep the workspace compiling and existing snapshots
+   unchanged.
+4. Add tests in the same slice: stage diagnostics/UI where errors are added,
+   positive and negative run/oracle fixtures, deterministic IR/MIR snapshots
+   where lowering changes, differential interpreter/LLVM/owned (and wasm where
+   applicable) fixtures, and negative tests for every adjacent rejected case.
+5. Run `cargo fmt --all`, the full workspace tests, `octo-dev refresh` /
+   `counts --write` if counts/snapshots change, `octo-dev audit`,
+   `counts --check`, `refresh --check`, `git diff --check`, and the full
+   `./scripts/ci.sh clang-19 clang-20 clang-23` matrix before committing.
+6. Do not expand the chunk with unlisted syntax or semantics; record a new
+   decision instead. Existing behavior and default `-O0 -g` IR snapshots stay
+   unchanged unless the chunk explicitly changes them.
+
+### Cluster dependency and batch order
+
+| Wave | Clusters | Dependency rationale |
+| --- | --- | --- |
+| W1 — independent completeness | C8 owned-backend P1/P2/P3/P5/P7/P8/P9, C6 proof gaps, C9 ABI expansion, C10 tooling sweeps | Disjoint codegen/analysis surfaces; reuse existing contract and test helpers |
+| W2 — type and module foundations | C1 traits/bounds, C4 module/linking/generic separate compilation, C5 CFG consumer migration and patterns | Need centralized type/interface helpers and stable concrete HIR before cross-module/generic consumers |
+| W3 — large surface additions | C2 meta levels 2–4, C3 structured concurrency/atomics/sync/floats, C5 closures, C7 optimizer/transaction activation | Depend on stable interfaces, closures, typed IR atomics, legality/plan discipline, and measured baseline |
+| W4 — rollout gates | C3 GPU directions, C10 self-hosting S7, S6 default flip | Depend on W1–W3 parity, measurements, and explicit recorded decisions |
+
+### C1 — Traits, bounds, and generic completion
+
+**Scope and prerequisites.** Complete Epic 4 beyond generic ADTs/functions:
+nominal traits, explicit `impl Trait for Type` blocks, static bounds
+`[T: Trait]`, method resolution through bounds, coherence/orphan checks,
+cross-module trait/impl visibility, generic interface digests, and the
+separate generic ABI decision. Existing generic structs/enums/functions/methods
+and operator methods (D111/D122/D123/D126/D127) remain unchanged.
+
+**Anchors.** `crates/compiler/src/ast.rs`, `parser.rs`, `resolve.rs`,
+`hir.rs`, `mono.rs`, `borrow.rs`, `lower.rs`, `interp.rs`, `llvm_ir.rs`,
+`x86_64.rs`, `abi.rs`, `crates/compiler/src/outline.rs` (or devtool outline
+path), `crates/devtool/src/lib.rs` snapshots/audit.
+
+**Proposed syntax and data model.**
+- `trait Name:` contains `def method(self: ref Self, ...) -> Ret:` signatures
+  only (no bodies, no fields); trait names are program-global like types and
+  obey existing `pub`/visibility rules.
+- `impl TraitName for TypeName:` contains method definitions matching the trait
+  signatures exactly (arity, parameter modes, return type) and may contain no
+  other items; impls are valid only in the trait's module or the type's module
+  in the first coherence slice.
+- Type parameter syntax becomes `[T: TraitA + TraitB]` on functions, methods,
+  structs, enums, and associated functions; bounds are stored on `TypeParam`
+  in AST and HIR.
+- New HIR/AST records: `TraitDef { name, methods, module, visibility, span }`,
+  `ImplBlock { trait_name, type_name, methods, module, span }`,
+  `TypeParam { name, bounds }`, and `TraitMethodSig { name, receiver,
+  params, ret_ty, span }`. Store `TraitId`/`ImplId` tables in resolver output;
+  monomorphization checks each concrete type argument against all bounds after
+  substitution and removes bounds from concrete HIR.
+- Method resolution order: inherent methods on the concrete type first, then
+  unique trait method from the bound set; two matching trait methods are an
+  ambiguity diagnostic (reuse `E0004` with both trait names in the hint), and
+  missing bound/method uses `E0004`; trait/impl visibility or orphan violations
+  use `E0003`; generic ABI crossing stays `E0009`.
+- Operator dispatch stays on `op_*`/`op_r*`/`op_i*` methods; trait satisfaction
+  of operator names is not implied by this cluster without a separate decision.
+
+**Ordered implementation steps.**
+1. Add AST nodes, parser rules, formatter/outline rendering, and parser UI
+   diagnostics for malformed trait/impl/bound syntax.
+2. Resolve trait declarations and impl blocks: name uniqueness, module
+   visibility, duplicate `(trait, type)` impls, orphan rule, method signature
+   matching, and rejection of impls for primitive/built-in types until a
+   coherence decision says otherwise.
+3. Extend `mono.rs` instance collection/constraint checking to carry bounds
+   through substitution; check each concrete instance against all bounds,
+   report the instantiation chain and missing impl/bound on failure, and keep
+   the existing depth/instance budgets.
+4. Extend method call resolution for bounded parameters (`self`/`ref`/`mut ref`
+   receiver modes) and for concrete trait-qualified calls if adopted in the
+   decision; emit ordinary concrete calls in HIR (no dictionaries/runtime
+   dispatch) and preserve evaluation order/borrow checking.
+5. Extend module interfaces (C4) with public trait definitions and impl
+   membership digests so cross-module bounds and coherence are deterministic;
+   include template bodies only after the generic-linkage decision in C4.
+6. Gate generic `export`/`extern`/ABI signatures behind the separate generic
+   ABI decision: until then reject with `E0009` and keep concrete
+   monomorphized user types accepted only where the existing ABI classifier
+   accepts their shape.
+7. Add UI diagnostics for duplicate/missing impls, orphan/visibility errors,
+   wrong receiver/arity/return, ambiguous methods, and unsatisfiable bounds;
+   add run/oracle/trace fixtures for static dispatch, moves/drops, and generics
+   over traits; add module tests for trait/impl visibility and interface
+   fingerprints; refresh outline/snapshots only for new syntax.
+
+**Exit criteria.** Trait/bound syntax parses/formats/outlines; coherence and
+bound failures are span-located with stable codes; static dispatch lowers to
+ordinary concrete calls on interpreter/LLVM/owned; cross-module trait/impl
+visibility and interface digests are deterministic; generic ABI remains
+explicitly rejected until its decision; no existing snapshots change.
+
+### C2 — Higher meta-programming levels 2–4 and expansion inspection
+
+**Scope and prerequisites.** Complete Epic 5 beyond Level 1 constants: reflection
+schema and derive expansion, a pure deterministic meta evaluator with typed
+syntax values/hygiene/provenance, quote/splice declaration generation,
+delimited syntax blocks, deterministic expansion inspection/caching, and the
+measurement gate. Prerequisites: stable module interfaces (C4) and C1 generic
+declaration identity.
+
+**Anchors.** New `crates/compiler/src/meta.rs` (evaluator/schema/expansion),
+`ast.rs`, `parser.rs`, `resolve.rs`, `hir.rs`, `lower.rs`, `interp.rs`,
+`crates/devtool/src/lib.rs` (`octo-dev` inspection), `driver.rs` caches,
+`crates/cli/tests/`.
+
+**Proposed data model and syntax (first decision must adopt one concrete
+spelling).**
+- Attributes `@name` / `@name(args)` on top-level declarations and struct
+  fields/enum variants; AST `Attribute { name, args, span }`.
+- Closed versioned reflection schema: `DeclInfo`, `FieldInfo`, `VariantInfo`,
+  `MethodInfo`, `AttrInfo` carrying names, types/spellings, visibility,
+  spans, and declared attributes only (never private bodies). Schema version
+  and field order are canonical and snapshot-tested.
+- Meta evaluator uses a new pure IR/bytecode tree (`MetaExpr`) over
+  `Int`/`Bool`/`Str`/list/tuple/record/syntax values with only pure builtins
+  and declaration-metadata queries. Limits struct: `MetaLimits { steps,
+  memory_cells, output_nodes, recursion_depth }`; exceeding a limit emits a
+  diagnostic naming the limit and expansion stack.
+- Typed syntax value domain `Syntax { kind, provenance, binders, spans }` with
+  distinguish definition-site/call-site binders; quote creates values,
+  splice inserts only at declaration positions (and later expression
+  positions per separate decision). Hygienic fresh names derive from
+  deterministic call-site/expansion counters; explicit capture uses a
+  diagnosable form.
+- Expansion pipeline order: parse → collect attributes/derive requests →
+  run sealed meta evaluator with budgets/capabilities → produce ordinary AST
+  declarations with dual provenance spans → resolve/typecheck normally →
+  record deterministic expansion manifest. No compiler AST codegen hooks.
+- Cache key: source digest + compiler/semantics version + prelude digest +
+  evaluator/schema version + capability/limit configuration + declaration
+  dependency digest; expansion output is identical on hit/miss and never
+  required for correctness.
+
+**Ordered implementation steps.**
+1. **C2.1 reflection + derive:** add attribute parsing/formatting/outline and
+   schema types; implement derive collection and sealed expansion with node/
+   recursion budgets; resolve/typecheck generated declarations normally; add
+   `octo-dev` expansion manifest dump (repository-only, no public `octo` flag)
+   and dual-span diagnostics (call site + quoted origin).
+2. **C2.2 evaluator + quote/splice:** implement `meta.rs` pure evaluator and
+   `Syntax` construction/splice, deterministic counters, capability checks for
+   declaration metadata visibility, deep-clone/drop semantics for meta values
+   where needed, and cache storage/validation using existing cache controls.
+3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree
+   delimiter syntax to lexer/parser and splice positions; emit canonical
+   expansion manifest; add a corpus measurement note/protocol for tokens
+   (source + context + expansion + repair), first-pass correctness, and repair
+   cost before expanding beyond declaration generation; record measurements in
+   `docs/benchmarks.md` or `docs/research-notes.md`.
+4. **C2.4 expression splicing/specialization (separate decision):** only start
+   after the measurement gate; define proof-lite/interpreter-trace/caching
+   effects and reject unsupported splice positions with stable diagnostics.
+
+**Tests and exit criteria.** Meta unit tests for schema determinism, hygiene
+(shadowing/capture), budget hits, recursion limits, and repeat determinism;
+UI fixtures for malformed attributes/derive output/budget messages; run/oracle
+fixtures where derived declarations execute under normal ownership semantics;
+cache hit/miss output equivalence; formatter/outline stability; no existing
+IR snapshots changed. C2.1/C2.2/C2.3 each need their own recorded decision.
+
+### C3 — Structured concurrency, synchronization primitives, floats/tensors, and GPU gates
+
+**Scope and prerequisites.** Complete Epic 6 beyond `parallel_map`: structured
+parallel regions with disjoint chunk mutation, centralized shareability/capture
+rules, atomics/fences in typed IR and runtime, `Mutex`/`Shared`/`Channel`
+types, cancellation/nested-region decision, plus separate gated tracks for
+floats/tensors and GPU Directions A/B/C. Prerequisites: C5 closed/closure
+capture rules for worker closures; C7 plan/legality discipline and typed IR
+extensions for atomics.
+
+**Anchors.** `hir.rs`/`TypeDefs` (shareability predicate), `borrow.rs`,
+`parser.rs`/`ast.rs` for structured region syntax, `lower.rs`, `mir.rs`,
+`interp.rs`, `llvm_ir/ir.rs`, `llvm_ir.rs`, `x86_64.rs`, `target.rs`,
+`crates/runtime/src/lib.rs` (or runtime modules), `llvm_version.rs`,
+`driver.rs` cache keys, `crates/compiler/src/cfg.rs`.
+
+**Ordered chunks.**
+1. **C3.1 shareability/capture helpers + structured region.** Add centralized
+   `ShareClass { Share, Move, ExclusiveChunk }` and `is_shareable(is_ref, ty)`
+   helpers over `TypeDefs` (reuse copy/affine/drop classification), then a
+   structured region HIR/MIR form (proposed syntax fixed by decision, e.g.
+   `parallel for i in start..end:` with an explicit join and private locals)
+   whose captures are immutable shared values, moved affine values, or
+   checkably disjoint indexed chunks. Reject escaping tasks/refs, conflicting
+   captures, implicit mutable sharing, and unsupported nested regions with
+   `E0006` ownership/borrow diagnostics. Interpreter executes deterministically
+   in index order; native lowers to bounded existing worker pool; wasm rejects
+   until C3.4 explicitly enables threads. Trap policy aborts the region
+   deterministically with no detached workers.
+2. **C3.2 atomics/fences.** Add typed IR atomic instructions (load/store/RMW/
+   compare-exchange/fence with explicit ordering enum subset) and printer/
+   verifier support; add target feature validation in `target.rs`; lower
+   `Atomic[T]` methods over `Int`/`Bool`/supported vector lanes (unsupported
+   widths/orderings diagnosed); implement synchronized runtime operations and
+   memory ordering mapping per target; include feature/profile facts in cache
+   keys; reject wasm atomics until shared-memory decision; add typed IR unit
+   tests and interp/LLVM/owned synchronization fixtures.
+3. **C3.3 `Mutex`/`Shared`/`Channel`.** Represent as prelude/runtime-owned
+   types (or language intrinsics if decision says so) with handle ownership:
+   `Mutex[T]` lease/guard cannot escape its lexical/call scope and releases on
+   drop; `Shared[T]` reference-counted with deterministic last-handle drop;
+   `Channel[T]` carries owned values with explicit bounded/unbounded and
+   close/send/receive ownership rules. Extend borrow checker for guard/lease
+   scopes and affine sends; runtime symbols synchronized under the existing
+   pool; interpreter deterministic ordering; leak/drop tests; wasm rejects
+   threading primitives.
+4. **C3.4 nested/cancellation/wasm-thread decision.** Only after C3.1–C3.3
+   evidence; define nested region semantics and structured cancellation (no
+   detached futures), and separately decide wasm shared-memory/threads and
+   host contract. Keep rejection explicit until decided.
+5. **C3.5 floats/tensors (separate decision).** Define IEEE-754 edge-case
+   semantics, printing, equality/ordering/traps, interpreter behavior,
+   LLVM/wasm/owned mapping, proof-lite treatment (`unknown` outside simple
+   bounds), and any tensor shape syntax; add `Ty::Float`/`Ty::Tensor` only
+   through centralized type helpers and add parser/checker/IR/backend fixtures;
+   no floats before the decision.
+6. **C3.6 GPU directions (design/scratch gates).** Direction A: write a
+   device-model note over the existing integer/bool/vector/parallel_map subset
+   (kernel roots, memory/transfer model, traps) and a design-only offload plan
+   prototype reusing C7 recipes before any syntax/runtime; Direction B: keep
+   scratch-only SoA analysis spike with measured end-to-end corpus gain
+   (cold/incremental/batch, deterministic ordering) before any GPU dependency;
+   Direction C: require residency boundary/determinism/replay/trace spec and
+   caching design before any platform decision; none enters the default
+   pipeline without its own decision.
+
+### C4 — Module interfaces, linking, globs, and generic separate compilation
+
+**Scope and prerequisites.** Complete Epic 7 beyond D129/D131–D135/D215/
+D216/D218–D221: interface-driven cross-module linking and linker
+consumption, cross-module generic instantiations/template linkage, glob/import
+expansions and qualified type identity decision, persisted interface artifact
+policy, and owned per-module artifacts (cross-reference C8 P7).
+
+**Anchors.** `crates/compiler/src/interface.rs` (or current module-interface
+module), `hir.rs`, `driver.rs`, `rust_crate.rs`, `crates/compiler/src/llvm_ir.rs`,
+`x86_64.rs`, `crates/devtool/src/lib.rs`, cache/object code paths, parser/
+resolve for import forms.
+
+**Ordered chunks.**
+1. **C4.1 interface artifact/linker consumption.** Extend canonical interface
+   text/format version with explicit sections for public traits/impls,
+   generic templates (declaration parameter list + canonical body digest +
+   public signatures), exported symbols, and contract clauses; implement
+   deterministic parse/validate and persisted artifact lookup in
+   `driver.rs`; when a module object is reused, validate the interface artifact
+   digest and imported-interface closure before linking. Add cache-hit/miss and
+   tampered-interface rejection tests; keep `--link` bypass rules.
+2. **C4.2 cross-module generic instantiation/linkage.** Choose and record one
+   linkage rule (proposed: consumers emit concrete instances with canonical
+   `octo_fn_m<len>_<module>_<name>`-style mangling and link-time deduplication
+   via weak/linkonce symbols for native; wasm object/archive counterpart),
+   then extend interfaces to carry template bodies/digests, collect instance
+   symbols across module objects in the driver, detect collisions, and make
+   executable/library/wasm/crate cache keys include all instantiated object
+   keys. Until decided, generic declarations crossing separate object modules
+   stay whole-program fallback or explicit rejection with no duplicate strong
+   symbols.
+3. **C4.3 globs and module/type qualification decision.** If adopted, add
+   `import "path" as *`-style glob syntax only with deterministic sorted
+   expansion, non-transitive visibility, collision diagnostics, and interface
+   fingerprint ordering; decide whether user type names become module-qualified
+   (current program-global rule stays unless decided) and update mangling/
+   interfaces/tests in one slice.
+4. **C4.4 cross-module proof summaries.** Once interfaces carry canonical
+   `requires`/`ensures` and proof summaries, define summary eligibility across
+   module boundaries (only proved summaries or explicit interface entries,
+   cycle detection, provenance) and implement consumer-side instantiation in
+   `prove.rs` with imported-summary fixtures. No trusted/declared assumptions
+   without a separate decision.
+5. **C4.5 owned module artifacts.** Implement owned per-module assembly/object
+   emission and interface-keyed caches for multi-module native builds/libraries
+   per C8 P7; preserve single-module whole-program path.
+
+### C5 — Closures, remaining patterns, custom-index policy, and CFG consumer migration
+
+**Scope and prerequisites.** Complete Epic 8 beyond tuples/guards/custom
+index D128: second-class closures, remaining pattern surface (tuple parameter
+patterns/`let`, or-patterns, enum guards, enum patterns in tuples, reference
+patterns), explicit custom-index projection policy, and migrating an actual
+consumer to the CFG analysis view. Prerequisites: C1 type/ownership helper
+centralization, C4 interface visibility, CFG view D130/D209/D210/D214 already
+available.
+
+**Anchors.** `ast.rs`, `parser.rs`, `resolve.rs`, `hir.rs`, `borrow.rs`,
+`lower.rs`, `mir.rs`, `interp.rs`, `llvm_ir.rs`, `x86_64.rs`, `cfg.rs`,
+`prove.rs`, `docs` formatter/outline paths.
+
+**Ordered chunks.**
+1. **C5.1 non-escaping second-class closures.** Proposed surface: typed
+   closure expression syntax containing parameter names/types, return type,
+   and a block/expression body (spelling fixed by decision); capture set is
+   inferred or explicitly listed, limited to immediate call-scope use. Add
+   `Ty::Closure { params, ret, captures }` or a canonical structural function
+   type in HIR; represent values as stack environment/value + code pointer,
+   no heap allocation, no escape into return/storage/globals, no C/wasm
+   `extern` boundary. Borrow checker enforces capture modes (`Copy` value,
+   affine move, call-scoped `ref`/`mut ref`, no borrowed escape); lowering
+   monomorphizes closure calls to ordinary functions with an explicit
+   environment parameter and preserves evaluation order/drops; interpreter/
+   LLVM/owned parity; structured `parallel_map`/region workers may accept
+   closures after shareability rules in C3.1. Add capture/move/borrow
+   diagnostics and formatter/outline support. Escaping/closure-in-struct/dyn
+   dispatch stays rejected until separate decisions.
+2. **C5.2 pattern completeness.** Add or-patterns (nested alternatives with
+   matrix reachability/exhaustiveness over existing literal/enum/tuple
+   patterns), enum match guards (reuse cloned-scrutinee guard lowering from
+   D217), tuple parameter/`let` patterns (only irrefutable patterns with
+   fresh-local/whole-tuple ownership rules), enum patterns nested inside tuple
+   patterns with matrix flattening, and reference patterns only if a recorded
+   decision defines non-escaping binding semantics. Lower through existing
+   hidden-local/`If`/`Destructure`/`Match` forms; reject partial affine moves
+   unless explicitly decided; add UI matrix diagnostics and run/oracle/trace
+   fixtures for each form.
+3. **C5.3 custom-index extension decision.** Keep projections/compound/swap/
+   parallel targets rejected unless a place-returning protocol decision exists;
+   if adopted, define a non-escaping method protocol (`op_index_get_ref` with
+   call-scoped borrow or a new place form), evaluation/borrow/trap rules,
+   proof-lite behavior, and backend lowering, then extend resolver/lower/tests
+   in one slice. Do not silently widen D128 assignment over values.
+4. **C5.4 CFG consumer migration.** Choose one analysis consumer (proposed:
+   migrate borrow/move-drop validation or proof-lite branch/loop path analysis)
+   to consume CFG block/edge facts from `cfg.rs`; run it differentially against
+   the existing structured traversal over the full run/oracle/prove corpus,
+   gate on exact agreement, then make it the sole implementation for that
+   analysis with fallback removed only after parity tests. Add CFG unit tests
+   for discovered discrepancies; no change to default IR/interpreter output.
+5. **C5.5 CFG codegen/interpreter migration gate (separate decision).** Only
+   if measurements justify it; requires byte-level snapshot migration,
+   interpreter parity, proof updates, and a recorded decision.
+
+### C6 — Proof-lite remaining precision, loop invariants, cross-module summaries
+
+**Scope and prerequisites.** Complete Epic 9 recorded gaps: deeper/symbolic
+write precision and larger literal shapes, remaining nested enum writes,
+loop invariant base/step obligations with mutated-locals havoc, broader enum
+equality/discriminant reasoning, interface-backed cross-module summaries,
+bounded interval/divisibility arithmetic extensions, and integration with
+optimizer/check elimination (C7) while preserving D032 strip strictness.
+
+**Anchors.** `crates/compiler/src/prove.rs` (symbolic environment, fragment
+registry, summary tables, budgets), `hir.rs`/`lower.rs` contract/clause
+metadata, `interface.rs` (C4), `tests/prove/`, `octo-dev` legality evidence.
+
+**Ordered chunks.**
+1. **C6.1 symbolic write/read completion.** Add conditional partition
+   representation for conflicting symbolic list-element keys (completed case
+   lines) with cube/DNF budget accounting; extend literal-backed exact
+   selection to larger lists under deterministic node budgets; support
+   nested-list enum writes and additional aggregate leaf shapes where shape
+   compatibility can be validated; keep shape mismatches, out-of-bounds
+   ragged writes, and opaque content out of fragment. Add positive/negative
+   prove fixtures and soundness regressions for every new rule.
+2. **C6.2 loop invariants and summary preservation.** Implement explicit
+   invariant base/entry and step/preservation obligation checking in
+   `prove.rs` using CFG loop regions (`cfg.rs`); havoc locals mutated by calls/
+   operators/`mut ref` arguments in both conditions and bodies; keep missing or
+   out-of-fragment invariants `unknown`; add invariant fixtures with calls,
+   nested loops, and mutated aggregates; never unroll/claim without a rule.
+3. **C6.3 enum equality/discriminant refinement.** Extend concrete
+   discriminant/tag reasoning and equality implications beyond current
+   payload-cache cases, preserving no-injectivity assumptions beyond runtime
+   representation; add negative tests that must stay `unknown`/`failed`.
+4. **C6.4 cross-module summaries.** Consume C4 interface contract/summary
+   entries with provenance and cycle detection; only proved or recorded
+   interface summaries become assumptions; add cross-module fixtures for
+   pass-through, calls with effects, recursion cycles, and rejected unproved
+   `ensures`; keep trust/declared assumption mode undecided.
+5. **C6.5 bounded arithmetic extensions.** Add interval/divisibility facts for
+   remaining variable-divisor/overflow cases only where the bounded solver
+   proves them; document budget/pruning rules and add soundness tests against
+   false-proved shortcuts; never expand into an unbounded SMT substitute.
+6. **C6.6 proof/optimizer check integration.** Expose proved-check facts to
+   C7 transaction passes; stripping still requires explicit D032 mode and must
+   remove only `proved` checks; add differential tests that stripped and
+   unstripped behavior agree where proof claims hold.
+
+### C7 — Vectorization planning and optimizer activation (V1–V3 / S5)
+
+**Scope and prerequisites.** Wire the standalone legality/plan/optimizer
+prototypes (`legality.rs`, `plan.rs`, `optimizer.rs`) into real pipeline
+transactions under recorded decisions: recipe emission tied to lowering,
+measured cost tables, transactional apply/validate/score/commit/revert over
+MIR, opt-in pass selection (simplification, DCE, candidate inlining,
+proof-lite check elimination, vector/parallel plan selection), and V3
+predication revisit gate. No default transform changes without a decision.
+
+**Anchors.** `crates/compiler/src/legality.rs`, `plan.rs`, `optimizer.rs`,
+`machine_ir.rs`, `mir.rs`, `cfg.rs`, `prove.rs`, `target.rs`, `driver.rs`,
+`crates/devtool/src/lib.rs` (`octo-dev legality`/`plans`), `docs/benchmarks.md`.
+
+**Ordered chunks.**
+1. **C7.1 pipeline wiring and report stability.** Promote legality/plan
+   modules from standalone/devtool transport into driver-owned analysis
+   queries keyed by profile/target; keep default dump formats deterministic;
+   add corpus snapshots and ensure zero default IR/code changes.
+2. **C7.2 real MIR transactional apply/revert.** Replace prototype stages with
+   MIR transactions over one candidate region: deterministic change log,
+   clone/validate via MIR/CFG/machine-IR verifiers, re-run legality/proof
+   checks, validate trap/drop/move/order invariants, score against recorded
+   benchmark cost inputs, and atomically commit or revert by existing reason
+   codes (`selection-disabled`, `legality-rejected`, `cost-unknown`,
+   `threshold-missing`, `scoreboard-miss`, `validation-failed`). Add failure
+   injection/idempotence tests.
+3. **C7.3 recipe emission + cost inputs.** Implement each recipe's emitter
+   alongside its cost estimator for existing legal alternatives (vector
+   widths/shapes over D114–D120, `parallel_map` worker/chunking over D115/
+   D121, scalar form), record target-profile facts/tables in `target.rs`, and
+   add measured before/after runtime/code-size/debug-info baselines before any
+   threshold or selection.
+4. **C7.4 opt-in pass activation.** Decide pass list/order and opt-in surface
+   (likely repository/dev flag or explicit profile after UX decision); start
+   with safe simplification/DCE/proof-guided check elimination, require
+   snapshot and differential parity tests, and keep `--opt` default snapshots
+   unchanged unless the decision changes them.
+5. **C7.5 V3 predication gate.** Revisit masks/EVL only with a concrete legal
+   candidate or measured workload; define one IR-boundary representation,
+   `llvm_version.rs` feature gate, interpreter/proof semantics, and
+   diagnostics in a recorded decision; otherwise keep D279 deferral.
+
+### C8 — Owned x86-64 backend completeness (P1–P12 execution view)
+
+**Scope and prerequisites.** Execute every item under “Pending for
+completeness” in §13 as larger chunks, reusing centralized `abi.rs` shape
+descriptors, D375 host/bridge test helpers, and owned/LLVM differential
+fixtures. Detailed item definitions and acceptance criteria live in §13;
+this is the worker execution breakdown.
+
+**Anchors.** `crates/compiler/src/x86_64.rs`, `abi.rs`, `machine_ir.rs`,
+`driver.rs`, `target.rs`, `crates/cli/src/main.rs`, `crates/cli/tests/backend.rs`,
+`crates/runtime/`, `crates/devtool/tests/devtool.rs`.
+
+**Worker chunks.**
+1. **C8.1 frame/layout capacity (P1/P2).** Replace fixed `SCRATCH_STRIDE`
+   assumptions in `payload_qwords`, `struct_layout`, `tuple_elem_qwords`,
+   `tuple_layout`, `enum_info_from_variants`, `emit_function` frame math,
+   `scratch_slot`, `list_temp_slot`, `conv_temp_base`, and `enum_temp_base`
+   with computed per-function layout/scratch/conv/enum/staging sizes derived
+   from type/locals/temp demand; add SysV stack argument/return lowering in
+   call/entry paths and widen parameter-count limits; measure frame sizes and
+   add determinism/large-aggregate fixtures. Keep 64-bit costs and addressing
+   safe; reject only truly unrepresentable sizes with stable labels.
+2. **C8.2 C ABI and Rust profile expansion for owned (P3/P4/C9).** Extend
+   `abi.rs` descriptors for general structs/enums/tuples/vectors and nested
+   lists/options/results; implement wrapper/extern conversion/normalization in
+   `x86_64.rs` mirroring LLVM; extend pinned Rust profile only after its
+   decision; share host/bridge fixtures via `host_runtime`/`compile_host_exe`/
+   `compile_bridge_cdylib`; add wasm fixtures where the shape crosses wasm.
+3. **C8.3 profiles, targets, modules, native tests (P5–P8).** Forward
+   `TargetProfile::clang_flags()` through owned assembly exe/library/link/
+   rust-crate paths in `driver.rs` and remove owned profile gates in
+   `crates/cli/src/main.rs`, keeping rejected spellings/cache isolation;
+   implement owned per-module object emission/cache keys matching LLVM module
+   identities; add owned native test runner contract after its decision; keep
+   wasm32 owned rejection until a target decision.
+4. **C8.4 language edges and observability (P9/P11).** Use the differential
+   corpus/fuzzer to enumerate reachable residual labels (`rvalue-*`,
+   `assign-*`, `compound-*`, `match`, `destructure`, `for-list`, `expr-*`,
+   `callee`, `call-target`), close each real gap with fixtures, and document
+   unreachable invariants. Decide/debug-info/trace contract for owned before
+   S6.
+5. **C8.5 optimizer/rollout (P10/P12).** Keep optimizer selection disabled
+   until C7 transactions/cost decisions; then share legality/plan passes with
+   owned emission; complete three-way fuzzing/benchmarks, S6 default flip
+   decision, and S7 self-hosting prerequisites after W1–W3 parity.
+
+### C9 — Cross-backend ABI and Rust interop completion
+
+**Scope and prerequisites.** Expand LLVM/wasm/owned C ABI and Rust ABI
+together so shape classification stays single-source in `abi.rs`: general
+aggregate structs/enums/tuples/vectors as standalone/list/option/result
+values and extern/export parameters/returns, SysV stack argument/return
+budgets, nested option/result depth beyond the current affine cap, expanded
+pinned Rust ABI profile, generic-instantiation ABI decision, and generated
+Rust crate/host-runtime parity. Owned implementation work is C8.2; this cluster
+owns the shared classifier, LLVM/wasm mappings, and fixture matrix.
+
+**Anchors.** `crates/compiler/src/abi.rs`, `llvm_ir.rs`, `x86_64.rs`,
+`resolve.rs` (ABI diagnostics/hints), `driver.rs`, `rust_crate.rs`,
+`tests/wasm/{library.octo,host.mjs,expected.*}`, `crates/cli/tests/{backend,wasm,m0}.rs`,
+`docs/design.md` ABI section, `crates/devtool` snapshots/counts.
+
+**Worker chunks.**
+1. **C9.1 classify and map general aggregate families.** Extend
+   `CAbiClass`/descriptors for arbitrary-field structs/enums, arbitrary
+   structural tuples, fixed vectors, and nested lists/options/results over
+   them; define C layout/normalization/nested ownership per family; update
+   resolver hints and `E0009` messages; add LLVM/wasm/owned differential
+   fixtures in matched groups (classifier unit tests + backend round-trips).
+2. **C9.2 widen parameter/return budgets across backends.** Add SysV stack
+   argument/return handling in LLVM and owned wrappers/calls, keep wasm
+   flattening consistent, and remove artificial slot limits only with
+   deterministic fixtured shapes; cache keys/interfaces unaffected by ABI
+   unless declared types change.
+3. **C9.3 Rust ABI profile expansion.** After an explicit profile decision,
+   extend `export "Rust"`/generated crate host ABI to newly approved shapes
+   (lists/aggregates/owned/borrowed strings/returns), update
+   `rust_crate.rs` host wrappers/build.rs, add Rust-host compile/run fixtures
+   and ownership/normalization tests on both backends.
+4. **C9.4 generic ABI/export decision.** Only after C1 traits/generics
+   stable; specify symbol ownership, instantiation transport, monomorphized
+   name mangling across modules, and C/Rust boundary rules; until then keep
+   `E0009` rejection. Update `docs/design.md`, `abi.rs`, wrappers, interfaces,
+   and fixtures in one decision slice.
+5. **C9.5 wasm fixture maintenance.** For every accepted family, add wasm
+   export metadata/host checks and refresh `expected.ll`/`expected.stdout`
+   through the documented tooling; keep C-export counts in the generated
+   handover counts block only.
+
+### C10 — Tooling, context interfaces, verification, benchmarks, and rollout
+
+**Scope and prerequisites.** Repository tooling and measurement infrastructure
+for all clusters: formatter/outline/audit extensions for new syntax, expansion/
+plan/legality inspection, agent-facing context interface after measurements,
+expanded fuzz/differential corpus, benchmark baseline harness, and S6/S7
+rollout prerequisites. Prerequisites: each feature cluster lands its own
+stage diagnostics/tests; this cluster adds cross-cutting tooling once syntax
+stabilizes.
+
+**Anchors.** `crates/devtool/src/lib.rs` and `main.rs`, `crates/devtool/tests/`,
+`crates/compiler/src/format.rs` (or formatter module), outline code,
+`crates/cli/src/main.rs`, `scripts/ci.sh`, `docs/benchmarks.md`,
+`docs/research-notes.md`, `docs/handover.md`, `README.md`.
+
+**Worker chunks.**
+1. **C10.1 tooling for new syntax/semantics.** Ensure every new parser form
+   has canonical formatter and `octo-dev outline` rendering and audit/snapshot
+   coverage; extend `octo-dev` inspection commands only after a recorded UX
+   decision (no unimplemented `octo --help` flags). Add deterministic
+   expansion/plan/legality dump tests and audit rules for new canonical doc
+   facts.
+2. **C10.2 agent-facing context interface (deferred, measured).** Before any
+   token-compression/context/delta CLI surface, build a documented measurement
+   harness over a corpus measuring total tokens (generation + context +
+   correction), first-pass correctness, and repair cost; adopt only a measured
+   repository-side `octo-dev` interface first; record method/results in
+   `docs/benchmarks.md` or `docs/research-notes.md`.
+3. **C10.3 differential/fuzz expansion.** Extend `octo-dev differential` and
+   `differential-fuzz` coverage over generics/traits, tuples/patterns,
+   concurrency-safe subsets, proof fixtures, and new ABI families; keep seeded
+   determinism, `OCTO_CACHE=0` for parity runs, and three-way interpreter/LLVM/
+   owned comparisons; treat failures as slice blockers.
+4. **C10.4 benchmark and gate discipline.** Keep baseline harness timings in
+   `docs/benchmarks.md`; add measured comparisons before any optimizer/profile
+   claim; keep Clang 19/20/23 matrix marker and generated counts refreshed
+   through `octo-dev` only; never hand-edit counts.
+5. **C10.5 S6/S7 rollout.** After C8/C9 parity and C7 measurements record an
+   S6 default-backend decision (LLVM remains maintained optional/comparison
+   path; CI differential both ways) and S7 self-hosting plan (runtime first,
+   then compiler passes; stage0/stage1/stage2 reproducible artifacts and
+   equivalence measurements). No default flip/self-hosting before those
+   decisions and evidence.

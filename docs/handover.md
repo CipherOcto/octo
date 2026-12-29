@@ -2231,7 +2231,9 @@ copy-aggregate `ForList` elements, aggregate/list `Swap`, and acceptance of
 programs carrying test definitions on native `run`/`build`, with
 owned/LLVM differential fixtures and a deterministic lowering test; the
 complete remaining owned-backend completeness inventory is under "Pending for
-completeness" in `docs/forward-design.md` §13), following D375 (shared
+completeness" in `docs/forward-design.md` §13, and the consolidated
+implementation-ready clusters for all remaining epics are in §14), following
+D375 (shared
 `CAbiOptionStrResultShape` descriptor and side-query helpers in `abi.rs`,
 `c_abi_class_predicates!` `macro_rules!` predicate wrappers, `x86_64.rs`
 predicate aliases to the shared classifier, and reusable

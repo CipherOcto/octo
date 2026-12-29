@@ -943,7 +943,9 @@ semantics, tests, and measurements.
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module
      separate compilation, native tests, language-lowering edges, observability,
      optimizer, and S5–S7 rollout gates) is tracked under "Pending for
-     completeness" in `docs/forward-design.md` §13.
+     completeness" in `docs/forward-design.md` §13, and the consolidated
+     all-epics implementation clusters (C1–C10) are in §14 of the same
+     document.
    - S0 boundary freeze and three-way differential corpus convention first;
      S1 backend contract and invariant-amendment decision; S2 machine-IR
      verification prototype (scratch until promoted); S3 first x86-64 Linux

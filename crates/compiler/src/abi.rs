@@ -24,6 +24,7 @@ pub(crate) enum CAbiClass {
     MixedResultOption,
     StrResultOption,
     OptionStrResult,
+    OptionStrResultOption,
     TupleOption,
     TupleResult,
     StructOption,
@@ -91,6 +92,7 @@ fn is_c_abi_nested_list_element_type(ty: &Ty) -> bool {
             Ty::Struct(_) => true,
             ty if is_c_abi_mixed_str_result_type(ty) => true,
             ty if is_c_abi_str_result_type(ty) => true,
+            ty if is_c_abi_option_str_result_type(ty) => true,
             ty if is_c_abi_scalar_enum_payload_type(ty) => true,
             _ => false,
         },
@@ -137,6 +139,7 @@ pub(crate) fn is_c_abi_list_element_type(ty: &Ty) -> bool {
             Ty::Struct(_) => true,
             ty if is_c_abi_mixed_str_result_type(ty) => true,
             ty if is_c_abi_str_result_type(ty) => true,
+            ty if is_c_abi_option_str_result_type(ty) => true,
             ty if is_c_abi_scalar_enum_payload_type(ty) => true,
             _ => false,
         },
@@ -174,6 +177,7 @@ pub(crate) fn c_abi_class(ty: &Ty) -> CAbiClass {
             Ty::Struct(_) => CAbiClass::StructOption,
             inner if is_c_abi_mixed_str_result_type(inner) => CAbiClass::MixedResultOption,
             inner if is_c_abi_str_result_type(inner) => CAbiClass::StrResultOption,
+            inner if is_c_abi_option_str_result_type(inner) => CAbiClass::OptionStrResultOption,
             inner if is_c_abi_scalar_enum_payload_type(inner) => CAbiClass::EnumOption,
             _ => CAbiClass::Unsupported,
         },
@@ -272,6 +276,14 @@ pub(crate) fn is_c_abi_str_result_option_type(ty: &Ty) -> bool {
 /// `%T.CResultOptionStr = { i64, %T.COptionStr }` aggregate.
 pub(crate) fn is_c_abi_option_str_result_type(ty: &Ty) -> bool {
     c_abi_class(ty) == CAbiClass::OptionStrResult
+}
+
+/// True for a syntactic `Option[Result[Option[Str], Str]]` or
+/// `Option[Result[Str, Option[Str]]]` C-ABI value (D374), mapping to the
+/// 40-byte `%T.COptionOptionStrResult = { i64, %T.CResultOptionStr }`
+/// aggregate.
+pub(crate) fn is_c_abi_option_str_result_option_type(ty: &Ty) -> bool {
+    c_abi_class(ty) == CAbiClass::OptionStrResultOption
 }
 
 /// One side of an option-string result: either an affine `Option[Str]` or a
@@ -462,6 +474,7 @@ pub(crate) fn is_c_abi_large_option_type(ty: &Ty) -> bool {
             | CAbiClass::EnumOption
             | CAbiClass::MixedResultOption
             | CAbiClass::StrResultOption
+            | CAbiClass::OptionStrResultOption
     )
 }
 
@@ -479,6 +492,7 @@ pub(crate) fn is_c_abi_option_type(ty: &Ty) -> bool {
             | CAbiClass::EnumOption
             | CAbiClass::MixedResultOption
             | CAbiClass::StrResultOption
+            | CAbiClass::OptionStrResultOption
     )
 }
 
@@ -774,6 +788,34 @@ mod tests {
             CAbiClass::OptionStrResult
         );
         assert!(is_c_abi_option_str_result_type(&str_option_result_asym));
+        let opt_ok_res = option(result(option(Ty::Str), Ty::Str));
+        let opt_err_res = option(result(Ty::Str, option(Ty::Str)));
+        assert_eq!(c_abi_class(&opt_ok_res), CAbiClass::OptionStrResultOption);
+        assert_eq!(c_abi_class(&opt_err_res), CAbiClass::OptionStrResultOption);
+        assert!(is_c_abi_option_str_result_option_type(&opt_ok_res));
+        assert!(is_c_abi_option_str_result_option_type(&opt_err_res));
+        assert_eq!(c_abi_class(&list(opt_ok_res.clone())), CAbiClass::List);
+        assert_eq!(c_abi_class(&list(opt_err_res.clone())), CAbiClass::List);
+        assert_eq!(
+            c_abi_class(&list(list(opt_ok_res.clone()))),
+            CAbiClass::List
+        );
+        assert_eq!(
+            c_abi_class(&option(list(opt_ok_res.clone()))),
+            CAbiClass::ListOption
+        );
+        assert_eq!(
+            c_abi_class(&option(result(option(Ty::Str), option(Ty::Str)))),
+            CAbiClass::OptionStrResultOption
+        );
+        assert_eq!(
+            c_abi_class(&option(result(Ty::Str, Ty::Str))),
+            CAbiClass::StrResultOption
+        );
+        assert_eq!(
+            c_abi_class(&option(result(Ty::Int, Ty::Str))),
+            CAbiClass::MixedResultOption
+        );
         assert_eq!(c_abi_class(&list(str_option_result_asym)), CAbiClass::List);
         assert_eq!(
             c_abi_class(&option(list(result(Ty::Str, Ty::Str)))),

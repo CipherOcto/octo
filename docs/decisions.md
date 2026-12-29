@@ -19652,3 +19652,103 @@ Solution implemented in the driver/compiler:
   slice/progression, `docs/plan.md` item 7, `docs/forward-design.md`
   S3/S4, `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and
   `README.md` decision range.
+
+## D374 — Direct C-ABI `Option[Result[...]]` values and list rows (LLVM, owned x86-64, wasm32) — 2026-12-29 — accepted
+
+- **Context:** D372 and D373 admitted direct C-ABI
+  `Result[Option[Str], Option[Str]]`,
+  `Result[Option[Str], Str]`, and `Result[Str, Option[Str]]` values and
+  list rows with a 32-byte
+  `%T.CResultOptionStr = { i64, %T.COptionStr }` aggregate, while still
+  rejecting an outer `Option` wrapping those results. The next step admits
+  the three outer-option compositions without adding a second result
+  aggregate or internal result layout.
+- **Decision:** admit direct C-ABI
+  `Option[Result[Option[Str], Option[Str]]]`,
+  `Option[Result[Option[Str], Str]]`, and
+  `Option[Result[Str, Option[Str]]]` standalone values, `List[...]` rows,
+  recursively nested lists, and `Option[List[...]]` compositions on LLVM,
+  owned x86-64, and freestanding wasm32. All three reuse the 32-byte
+  D372/D373 result aggregate under a new 40-byte
+  `%T.COptionOptionStrResult = { i64, %T.CResultOptionStr }` with layout
+  `{outer tag, result tag, option tag, ptr, len}` and 48-byte internal
+  owned rows. The outer tag normalizes `0`=`Some`/non-zero=`None` to
+  `0`/`1`; `None` zeroes the inner result, option tag, `ptr`, and `len`
+  without transferring or cloning strings; `Some` delegates the inner
+  payload to the existing D372/D373 conversion and side-specific
+  plain-`Str` rules. Native SysV passes and returns the 40-byte aggregate
+  via `byval`/hidden `sret`; wasm32 uses a 40-byte out buffer with
+  flattened outer tag, result tag, option tag, 32-bit pointer with
+  padding, and length.
+- **Implementation:** `crates/compiler/src/abi.rs` adds
+  `CAbiClass::OptionStrResultOption` and
+  `is_c_abi_option_str_result_option_type`, treats the new type as a large
+  option, and includes it as a list-element shape in both list arms.
+  `crates/compiler/src/machine_ir.rs` adds
+  `AbiClass::OptionStrResultOption`, `is_c_abi_option_str_result_option`,
+  and list/ownership arms. `crates/compiler/src/resolve.rs` lists all three
+  shapes in the four C ABI unsupported-type hints and adds
+  `resolves_c_abi_option_str_result_options` with positive values, list
+  rows, nested lists, `Option[List[...]]` cases, and five negatives.
+  `crates/compiler/src/llvm_ir.rs` emits
+  `%T.COptionOptionStrResult` under the new
+  `c_abi_uses_option_str_result_option` scanner, adds
+  `emit_zero_cresult_option_str`,
+  `emit_cabi_option_str_result_option_from_octo`, and
+  `emit_octo_option_str_result_option_from_cabi`, extends both list-element
+  type-name chains, and adds
+  `emits_c_abi_option_option_str_result_values_and_rows`.
+  `crates/compiler/src/x86_64.rs` adds
+  `c_abi_option_str_result_option_ty`,
+  `c_abi_option_str_result_option_ok_is_option`,
+  `c_abi_option_str_result_option_err_is_option`,
+  `c_abi_option_str_result_option_list_ty`,
+  `emit_internal_optstrres_option_side_to_c`,
+  `emit_export_internal_optstrres_option_side_to_c`,
+  `emit_internal_optstrres_option_list_side`,
+  `emit_c_option_str_result_option_list_row`,
+  `emit_internal_option_str_result_option_list_row`, standalone
+  extern/export argument and return arms, 40-byte C/48-byte internal row
+  strides, and
+  `lowers_c_abi_option_str_result_options_deterministically`.
+  `crates/cli/tests/backend.rs` adds
+  `owned_library_exports_option_str_result_options_and_lists` and
+  `owned_extern_c_option_str_result_option_values_match_llvm` differential
+  fixtures covering all three shapes, list rows, nested-list and
+  `Option[List[...]]` echoes, raw/noncanonical tags, and ownership.
+  `tests/wasm/library.octo` adds `wasm_optoptstrres_*`,
+  `wasm_optokpstrres_*`, and `wasm_optpeoptstrres_*` `_echo`, `_make`,
+  `_wrap`, `_rows_echo`, and `_rows_make` exports (177 → 192 wasm C
+  exports); `tests/wasm/host.mjs` checks the 40-byte wasm32 layout, tag
+  normalization, plain-side canonical option tag `0`, and ownership;
+  `tests/wasm/expected.ll`/`expected.stdout` are refreshed;
+  `crates/cli/tests/wasm.rs` updates `@llvm.used` to `[192 x ptr]`; and
+  `crates/devtool/tests/devtool.rs` updates `wasm C exports: 192` and
+  `compiler unit tests: 447`.
+- **Tests and measured evidence (2026-12-29):**
+  - `cargo test -q -p octo-compiler --lib` (447/447), including ABI,
+    machine IR, resolver, LLVM IR, and owned x86-64 D374 tests.
+  - `cargo test -q -p octo-cli --test backend` (95/95), including both new
+    owned/LLVM differential fixtures.
+  - `cargo test -q -p octo-cli --test wasm` (4/4) runs the Node host and
+    frozen wasm IR snapshot with the fifteen new exports and leak checks.
+  - `cargo test -q -p octo-cli --test accel wasm_simd_profile_builds`
+    passed, and `cargo test -q -p octo-cli --test m0` (7/7) and
+    `cargo test -q -p octo-dev --test devtool` (10/10) passed after
+    snapshot/count refresh.
+  - Owned/LLVM parity survey measured 72/72 with no failures; the full
+    Clang 19/20/23 workspace matrix `./scripts/ci.sh clang-19 clang-20
+    clang-23` passed all three legs (`==> matrix: ok`, recorded in
+    `docs/ci-matrix.md`).
+- **Non-goals kept:** no `Option[Option[Result[...]]]`, no
+  `Option[Result[Option[Option[Str]], Str]]`, no
+  `Option[Result[Option[Str], Int]]`, no
+  `Option[Result[Option[Str], Option[List[...]]]]`, no deeper option
+  nesting, no second result/option C aggregate or internal layout, no
+  general aggregate C ABI, no Rust ABI changes, no wasm under owned, and no
+  new wasm exports beyond the fifteen listed.
+- **Canonical docs:** `docs/design.md` C-ABI value mapping and unsupported
+  list, `docs/handover.md` current state/C-ABI pitfalls/wasm pitfalls/next
+  slice/progression, `docs/plan.md` item 7, `docs/forward-design.md`
+  S3/S4, `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and
+  `README.md` decision range.

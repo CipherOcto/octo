@@ -159,6 +159,7 @@ pub enum AbiClass {
     MixedResultOption,
     StrResultOption,
     OptionStrResult,
+    OptionStrResultOption,
     ScalarUserEnum,
     AffineUserEnum,
     TupleOption,
@@ -191,6 +192,7 @@ impl AbiClass {
             AbiClass::MixedResultOption => "mixed-result-option",
             AbiClass::StrResultOption => "str-result-option",
             AbiClass::OptionStrResult => "option-str-result",
+            AbiClass::OptionStrResultOption => "option-str-result-option",
             AbiClass::ScalarUserEnum => "scalar-user-enum",
             AbiClass::AffineUserEnum => "affine-user-enum",
             AbiClass::TupleOption => "tuple-option",
@@ -356,6 +358,17 @@ fn is_c_abi_option_str_result(ty: &Type) -> bool {
     )
 }
 
+fn is_c_abi_option_str_result_option(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Option(inner) if matches!(inner.as_ref(), Type::Result(ok, err)
+            if is_c_abi_option_str_result_side(ok)
+                && is_c_abi_option_str_result_side(err)
+                && (matches!(ok.as_ref(), Type::Option(_))
+                    || matches!(err.as_ref(), Type::Option(_))))
+    )
+}
+
 fn is_c_abi_scalar_enum_payload(ty: &Type) -> bool {
     is_c_abi_scalar_user_enum(ty)
         || matches!(
@@ -421,6 +434,7 @@ fn is_c_abi_nested_list_elem(ty: &Type) -> bool {
                 ty if is_c_abi_scalar_struct(ty) => true,
                 ty if is_c_abi_mixed_str_result(ty) => true,
                 ty if is_c_abi_str_result(ty) => true,
+                ty if is_c_abi_option_str_result(ty) => true,
                 ty if is_c_abi_scalar_enum_payload(ty) => true,
                 _ => false,
             }
@@ -459,6 +473,7 @@ fn is_c_abi_list_elem(ty: &Type) -> bool {
                 ty if is_c_abi_scalar_struct(ty) => true,
                 ty if is_c_abi_mixed_str_result(ty) => true,
                 ty if is_c_abi_str_result(ty) => true,
+                ty if is_c_abi_option_str_result(ty) => true,
                 ty if is_c_abi_scalar_enum_payload(ty) => true,
                 _ => false,
             }
@@ -489,7 +504,9 @@ fn c_abi_class(ty: &Type) -> AbiClass {
         Type::Unit => AbiClass::None,
         Type::List(inner) if is_c_abi_list_elem(inner) => AbiClass::List,
         Type::Option(inner) => {
-            if is_c_abi_nested_scalar_option(ty) {
+            if is_c_abi_option_str_result_option(ty) {
+                AbiClass::OptionStrResultOption
+            } else if is_c_abi_nested_scalar_option(ty) {
                 AbiClass::NestedScalarOption
             } else if is_c_abi_nested_str_option(ty) {
                 AbiClass::NestedStrOption
@@ -502,6 +519,7 @@ fn c_abi_class(ty: &Type) -> AbiClass {
                     Type::Struct { .. } if is_c_abi_scalar_struct(inner) => AbiClass::StructOption,
                     ty if is_c_abi_mixed_str_result(ty) => AbiClass::MixedResultOption,
                     ty if is_c_abi_str_result(ty) => AbiClass::StrResultOption,
+                    ty if is_c_abi_option_str_result(ty) => AbiClass::OptionStrResultOption,
                     ty if is_c_abi_scalar_enum_payload(ty) => AbiClass::EnumOption,
                     _ => AbiClass::Unsupported,
                 }
@@ -579,6 +597,7 @@ fn c_abi_ownership(ty: &Type, is_return: bool) -> AbiOwnership {
         | AbiClass::MixedResultOption
         | AbiClass::StrResultOption
         | AbiClass::OptionStrResult
+        | AbiClass::OptionStrResultOption
         | AbiClass::AffineUserEnum => {
             if is_return {
                 AbiOwnership::CallerOwned
@@ -4164,6 +4183,55 @@ mod tests {
         assert_eq!(mixed_opt_list_sig.params[0].ownership, AbiOwnership::Owned);
         assert_eq!(mixed_opt_list_sig.ret_class, AbiClass::List);
         assert_eq!(mixed_opt_list_sig.ret_ownership, AbiOwnership::CallerOwned);
+        // D374: Option over asymmetric option-string Result values and rows.
+        for (name, ok, err) in [
+            (
+                "opt_optstr_res",
+                Box::new(Type::Option(Box::new(Type::Str))) as Box<Type>,
+                Box::new(Type::Str) as Box<Type>,
+            ),
+            (
+                "opt_str_optres",
+                Box::new(Type::Str) as Box<Type>,
+                Box::new(Type::Option(Box::new(Type::Str))) as Box<Type>,
+            ),
+        ] {
+            let ty = Type::Option(Box::new(Type::Result(ok, err)));
+            let value = Function {
+                symbol: format!("octo_fn_{name}"),
+                entry: 0,
+                params: vec![(VReg(0), ty.clone())],
+                ret_ty: ty.clone(),
+                blocks: vec![Block {
+                    id: 0,
+                    insts: Vec::new(),
+                    terminator: Terminator::Return(None),
+                }],
+            };
+            let sig = value
+                .export_signature(AbiFlavor::C, name)
+                .expect("option option-str result C signature");
+            assert_eq!(sig.params[0].abi_class, AbiClass::OptionStrResultOption);
+            assert_eq!(sig.params[0].ownership, AbiOwnership::Owned);
+            assert_eq!(sig.ret_class, AbiClass::OptionStrResultOption);
+            assert_eq!(sig.ret_ownership, AbiOwnership::CallerOwned);
+            let row = Function {
+                symbol: format!("octo_fn_{name}_row"),
+                entry: 0,
+                params: vec![(VReg(0), Type::List(Box::new(ty.clone())))],
+                ret_ty: Type::List(Box::new(ty)),
+                blocks: vec![Block {
+                    id: 0,
+                    insts: Vec::new(),
+                    terminator: Terminator::Return(None),
+                }],
+            };
+            let sig = row
+                .export_signature(AbiFlavor::C, &format!("{name}_row"))
+                .expect("option option-str result row C signature");
+            assert_eq!(sig.params[0].abi_class, AbiClass::List);
+            assert_eq!(sig.ret_class, AbiClass::List);
+        }
         let bad_mixed_result = Function {
             symbol: "octo_fn_bad_mixed_result".to_string(),
             entry: 0,

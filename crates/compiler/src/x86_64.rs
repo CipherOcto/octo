@@ -671,6 +671,7 @@ fn c_abi_nested_list_elem_ty(program: &mir::Program, ty: &Ty) -> bool {
             if c_abi_nested_scalar_option_ty(ty)
                 || c_abi_mixed_result_option_ty(ty)
                 || c_abi_str_result_option_ty(ty)
+                || c_abi_option_str_result_option_ty(ty)
                 || c_abi_nested_str_option_ty(ty)
             {
                 return true;
@@ -710,6 +711,7 @@ fn c_abi_list_elem_ty(program: &mir::Program, ty: &Ty) -> bool {
             if c_abi_nested_scalar_option_ty(ty)
                 || c_abi_mixed_result_option_ty(ty)
                 || c_abi_str_result_option_ty(ty)
+                || c_abi_option_str_result_option_ty(ty)
                 || c_abi_nested_str_option_ty(ty)
             {
                 return true;
@@ -1053,6 +1055,15 @@ fn c_abi_option_str_result_list_ty(ty: &Ty) -> bool {
     matches!(ty, Ty::List(inner) if c_abi_option_str_result_ty(inner))
 }
 
+/// C-ABI lists whose immediate element is
+/// `Option[Result[Option[Str], Str]]` or an asymmetric/err-option sibling
+/// (D374); C rows are fixed 40-byte `{outer tag, result tag, option tag, ptr,
+/// len}` values while internal owned rows use the 48-byte six-qword option
+/// enum stride.
+fn c_abi_option_str_result_option_list_ty(ty: &Ty) -> bool {
+    matches!(ty, Ty::List(inner) if c_abi_option_str_result_option_ty(inner))
+}
+
 /// C-ABI lists whose immediate element is `Option[Option[Str]]` (D368); C
 /// rows are fixed 32-byte `{outer tag, inner tag, ptr, len}` values while
 /// internal owned rows use the 40-byte five-qword option enum stride.
@@ -1189,6 +1200,8 @@ fn c_abi_large_fields(ty: &Ty) -> usize {
         || c_abi_option_str_result_ty(ty)
     {
         4
+    } else if c_abi_option_str_result_option_ty(ty) {
+        5
     } else {
         3
     }
@@ -1277,6 +1290,24 @@ fn c_abi_option_str_result_err_is_option(ty: &Ty) -> bool {
     matches!(ty, Ty::Result(_, err) if matches!(err.as_ref(), Ty::Option(_)))
 }
 
+/// True for a standalone `Option[Result[Option[Str], Str]]`,
+/// `Option[Result[Str, Option[Str]]]`, or
+/// `Option[Result[Option[Str], Option[Str]]]` C-ABI value (D374). The C
+/// aggregate is 40 bytes (`{outer tag, result tag, option tag, ptr, len}`),
+/// while the internal option enum is 48 bytes (outer tag, result tag, option
+/// tag/ptr, ptr/len, len/owned, owned).
+fn c_abi_option_str_result_option_ty(ty: &Ty) -> bool {
+    matches!(ty, Ty::Option(inner) if c_abi_option_str_result_ty(inner))
+}
+
+fn c_abi_option_str_result_option_ok_is_option(ty: &Ty) -> bool {
+    matches!(ty, Ty::Option(inner) if c_abi_option_str_result_ok_is_option(inner))
+}
+
+fn c_abi_option_str_result_option_err_is_option(ty: &Ty) -> bool {
+    matches!(ty, Ty::Option(inner) if c_abi_option_str_result_err_is_option(inner))
+}
+
 /// Depth of a nested affine string option chain `Option^d(Str)` for
 /// `2..=31` (D368–D371), or 0 for any other shape.
 fn c_abi_nested_str_option_depth(ty: &Ty) -> usize {
@@ -1317,6 +1348,7 @@ fn c_abi_large_ty(program: &mir::Program, ty: &Ty) -> bool {
         || c_abi_mixed_result_option_ty(ty)
         || c_abi_str_result_option_ty(ty)
         || c_abi_option_str_result_ty(ty)
+        || c_abi_option_str_result_option_ty(ty)
         || c_abi_nested_str_option_ty(ty)
         || c_abi_list_option_ty(program, ty)
         || c_abi_tuple_option_ty(ty)
@@ -8279,6 +8311,7 @@ impl<'a> Emitter<'a> {
                     || c_abi_mixed_result_option_list_ty(param_ty)
                     || c_abi_str_result_option_list_ty(param_ty)
                     || c_abi_option_str_result_list_ty(param_ty)
+                    || c_abi_option_str_result_option_list_ty(param_ty)
                     || c_abi_nested_str_option_list_ty(param_ty)
                 {
                     let base = self.conv_temp_base;
@@ -9232,6 +9265,63 @@ impl<'a> Emitter<'a> {
                         let flag = self.enum_flag_slot(*local);
                         let _ = writeln!(self.out, "  mov qword ptr {flag}, 0");
                     }
+                    ty if c_abi_option_str_result_option_ty(ty) => {
+                        let CallArg::Owned(OwnedVal::Local(local)) = arg else {
+                            unreachable!("validated")
+                        };
+                        let ok_is_option = c_abi_option_str_result_option_ok_is_option(ty);
+                        let err_is_option = c_abi_option_str_result_option_err_is_option(ty);
+                        let field1 = self.scratch_slot(block, 1);
+                        let field2 = self.scratch_slot(block, 2);
+                        let field3 = self.scratch_slot(block, 3);
+                        let field4 = self.scratch_slot(block, 4);
+                        let none = self.label("extern_optoptstrres_none");
+                        let err_label = self.label("extern_optoptstrres_err");
+                        let ready = self.label("extern_optoptstrres_ready");
+                        self.emit_enum_local_base(function, *local, "r8");
+                        let _ = writeln!(self.out, "  mov r9, qword ptr [r8]");
+                        let _ = writeln!(self.out, "  test r9, r9");
+                        let _ = writeln!(self.out, "  setne r9b");
+                        let _ = writeln!(self.out, "  movzx r9d, r9b");
+                        let _ = writeln!(self.out, "  mov qword ptr {field0}, r9");
+                        let _ = writeln!(self.out, "  test r9, r9");
+                        let _ = writeln!(self.out, "  jne {none}");
+                        let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + 8]");
+                        let _ = writeln!(self.out, "  test r10, r10");
+                        let _ = writeln!(self.out, "  setne r10b");
+                        let _ = writeln!(self.out, "  movzx r10d, r10b");
+                        let _ = writeln!(self.out, "  mov qword ptr {field1}, r10");
+                        let _ = writeln!(self.out, "  test r10, r10");
+                        let _ = writeln!(self.out, "  jne {err_label}");
+                        self.emit_internal_optstrres_option_side_to_c(
+                            ok_is_option,
+                            "extern_optoptstrres_ok",
+                            "r8",
+                            &field2,
+                            &field3,
+                            &field4,
+                            &ready,
+                        );
+                        let _ = writeln!(self.out, "{err_label}:");
+                        self.emit_internal_optstrres_option_side_to_c(
+                            err_is_option,
+                            "extern_optoptstrres_err",
+                            "r8",
+                            &field2,
+                            &field3,
+                            &field4,
+                            &ready,
+                        );
+                        let _ = writeln!(self.out, "{none}:");
+                        let _ = writeln!(self.out, "  mov qword ptr {field1}, 0");
+                        let _ = writeln!(self.out, "  mov qword ptr {field2}, 0");
+                        let _ = writeln!(self.out, "  mov qword ptr {field3}, 0");
+                        let _ = writeln!(self.out, "  mov qword ptr {field4}, 0");
+                        let _ = writeln!(self.out, "  jmp {ready}");
+                        let _ = writeln!(self.out, "{ready}:");
+                        let flag = self.enum_flag_slot(*local);
+                        let _ = writeln!(self.out, "  mov qword ptr {flag}, 0");
+                    }
                     ty if c_abi_nested_str_option_ty(ty)
                         && c_abi_nested_str_option_depth(ty) == 2 =>
                     {
@@ -9452,6 +9542,7 @@ impl<'a> Emitter<'a> {
                     || c_abi_mixed_result_option_list_ty(ty)
                     || c_abi_str_result_option_list_ty(ty)
                     || c_abi_option_str_result_list_ty(ty)
+                    || c_abi_option_str_result_option_list_ty(ty)
                     || c_abi_nested_str_option_list_ty(ty)
                 {
                     let base = self.conv_temp_base;
@@ -10151,6 +10242,93 @@ impl<'a> Emitter<'a> {
                     let _ = writeln!(self.out, "  mov qword ptr {field3}, 1");
                     let _ = writeln!(self.out, "  mov qword ptr {field4}, 0");
                 }
+                let _ = writeln!(self.out, "{ready}:");
+            }
+            ty if c_abi_option_str_result_option_ty(ty) => {
+                let ok_is_option = c_abi_option_str_result_option_ok_is_option(ty);
+                let err_is_option = c_abi_option_str_result_option_err_is_option(ty);
+                let field0 = self.scratch_slot(0, 0);
+                let field1 = self.scratch_slot(0, 1);
+                let field2 = self.scratch_slot(0, 2);
+                let field3 = self.scratch_slot(0, 3);
+                let field4 = self.scratch_slot(0, 4);
+                let field5 = self.scratch_slot(0, 5);
+                let none = self.label("extern_optoptstrres_ret_none");
+                let err_label = self.label("extern_optoptstrres_ret_err");
+                let ok_none = self.label("extern_optoptstrres_ret_ok_none");
+                let err_none = self.label("extern_optoptstrres_ret_err_none");
+                let ready = self.label("extern_optoptstrres_ret_ready");
+                let _ = writeln!(self.out, "  mov rax, qword ptr {field0}");
+                let _ = writeln!(self.out, "  mov r9, qword ptr {field1}");
+                let _ = writeln!(self.out, "  mov r10, qword ptr {field2}");
+                let _ = writeln!(self.out, "  mov r11, qword ptr {field3}");
+                let _ = writeln!(self.out, "  mov rdi, qword ptr {field4}");
+                let _ = writeln!(self.out, "  test rax, rax");
+                let _ = writeln!(self.out, "  setne al");
+                let _ = writeln!(self.out, "  movzx eax, al");
+                let _ = writeln!(self.out, "  mov qword ptr {field0}, rax");
+                let _ = writeln!(self.out, "  test rax, rax");
+                let _ = writeln!(self.out, "  jne {none}");
+                let _ = writeln!(self.out, "  test r9, r9");
+                let _ = writeln!(self.out, "  setne r9b");
+                let _ = writeln!(self.out, "  movzx r9d, r9b");
+                let _ = writeln!(self.out, "  mov qword ptr {field1}, r9");
+                let _ = writeln!(self.out, "  test r9, r9");
+                let _ = writeln!(self.out, "  jne {err_label}");
+                if ok_is_option {
+                    let _ = writeln!(self.out, "  test r10, r10");
+                    let _ = writeln!(self.out, "  setne r10b");
+                    let _ = writeln!(self.out, "  movzx r10d, r10b");
+                    let _ = writeln!(self.out, "  mov qword ptr {field2}, r10");
+                    let _ = writeln!(self.out, "  test r10, r10");
+                    let _ = writeln!(self.out, "  jne {ok_none}");
+                    let _ = writeln!(self.out, "  mov qword ptr {field3}, r11");
+                    let _ = writeln!(self.out, "  mov qword ptr {field4}, rdi");
+                    let _ = writeln!(self.out, "  mov qword ptr {field5}, 1");
+                    let _ = writeln!(self.out, "  jmp {ready}");
+                    let _ = writeln!(self.out, "{ok_none}:");
+                    let _ = writeln!(self.out, "  mov qword ptr {field3}, 0");
+                    let _ = writeln!(self.out, "  mov qword ptr {field4}, 0");
+                    let _ = writeln!(self.out, "  mov qword ptr {field5}, 0");
+                    let _ = writeln!(self.out, "  jmp {ready}");
+                } else {
+                    let _ = writeln!(self.out, "  mov qword ptr {field2}, r11");
+                    let _ = writeln!(self.out, "  mov qword ptr {field3}, rdi");
+                    let _ = writeln!(self.out, "  mov qword ptr {field4}, 1");
+                    let _ = writeln!(self.out, "  mov qword ptr {field5}, 0");
+                    let _ = writeln!(self.out, "  jmp {ready}");
+                }
+                let _ = writeln!(self.out, "{err_label}:");
+                if err_is_option {
+                    let _ = writeln!(self.out, "  test r10, r10");
+                    let _ = writeln!(self.out, "  setne r10b");
+                    let _ = writeln!(self.out, "  movzx r10d, r10b");
+                    let _ = writeln!(self.out, "  mov qword ptr {field2}, r10");
+                    let _ = writeln!(self.out, "  test r10, r10");
+                    let _ = writeln!(self.out, "  jne {err_none}");
+                    let _ = writeln!(self.out, "  mov qword ptr {field3}, r11");
+                    let _ = writeln!(self.out, "  mov qword ptr {field4}, rdi");
+                    let _ = writeln!(self.out, "  mov qword ptr {field5}, 1");
+                    let _ = writeln!(self.out, "  jmp {ready}");
+                    let _ = writeln!(self.out, "{err_none}:");
+                    let _ = writeln!(self.out, "  mov qword ptr {field3}, 0");
+                    let _ = writeln!(self.out, "  mov qword ptr {field4}, 0");
+                    let _ = writeln!(self.out, "  mov qword ptr {field5}, 0");
+                    let _ = writeln!(self.out, "  jmp {ready}");
+                } else {
+                    let _ = writeln!(self.out, "  mov qword ptr {field2}, r11");
+                    let _ = writeln!(self.out, "  mov qword ptr {field3}, rdi");
+                    let _ = writeln!(self.out, "  mov qword ptr {field4}, 1");
+                    let _ = writeln!(self.out, "  mov qword ptr {field5}, 0");
+                    let _ = writeln!(self.out, "  jmp {ready}");
+                }
+                let _ = writeln!(self.out, "{none}:");
+                let _ = writeln!(self.out, "  mov qword ptr {field1}, 0");
+                let _ = writeln!(self.out, "  mov qword ptr {field2}, 0");
+                let _ = writeln!(self.out, "  mov qword ptr {field3}, 0");
+                let _ = writeln!(self.out, "  mov qword ptr {field4}, 0");
+                let _ = writeln!(self.out, "  mov qword ptr {field5}, 0");
+                let _ = writeln!(self.out, "  jmp {ready}");
                 let _ = writeln!(self.out, "{ready}:");
             }
             ty if c_abi_nested_str_option_ty(ty) && c_abi_nested_str_option_depth(ty) == 2 => {
@@ -14010,6 +14188,169 @@ impl<'a> Emitter<'a> {
         let _ = writeln!(self.out, "  jmp {ready}");
     }
 
+    /// Emit one active/empty side of an internal owned
+    /// `Option[Result[Option[Str], Str]]`-family C-ABI argument conversion
+    /// (D374) into scratch C fields: an `Option[Str]` side reads qwords
+    /// `q2..q5` (`tag`, `ptr`, `len`, `owned`) while a plain `Str` side reads
+    /// `q2..q4` (`ptr`, `len`, `owned`) and writes option tag `0`. Owned
+    /// buffers transfer, borrowed literals clone through `octo_str_clone`, and
+    /// every path jumps to `ready`.
+    fn emit_internal_optstrres_option_side_to_c(
+        &mut self,
+        side_is_option: bool,
+        prefix: &str,
+        src: &str,
+        opt_tag_slot: &str,
+        ptr_slot: &str,
+        len_slot: &str,
+        ready: &str,
+    ) {
+        if side_is_option {
+            let option_none = self.label(&format!("{prefix}_option_none"));
+            let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + 16]");
+            let _ = writeln!(self.out, "  test r10, r10");
+            let _ = writeln!(self.out, "  setne r10b");
+            let _ = writeln!(self.out, "  movzx r10d, r10b");
+            let _ = writeln!(self.out, "  mov qword ptr {opt_tag_slot}, r10");
+            let _ = writeln!(self.out, "  test r10, r10");
+            let _ = writeln!(self.out, "  jne {option_none}");
+            let _ = writeln!(self.out, "  mov r11, qword ptr [{src} + 24]");
+            let _ = writeln!(self.out, "  mov rdi, qword ptr [{src} + 32]");
+            let _ = writeln!(self.out, "  mov rsi, qword ptr [{src} + 40]");
+            self.emit_cabi_active_str_from_regs(ptr_slot, len_slot, prefix, ready);
+            let _ = writeln!(self.out, "{option_none}:");
+            let _ = writeln!(self.out, "  mov qword ptr {ptr_slot}, 0");
+            let _ = writeln!(self.out, "  mov qword ptr {len_slot}, 0");
+            let _ = writeln!(self.out, "  jmp {ready}");
+        } else {
+            let _ = writeln!(self.out, "  mov qword ptr {opt_tag_slot}, 0");
+            let _ = writeln!(self.out, "  mov r11, qword ptr [{src} + 16]");
+            let _ = writeln!(self.out, "  mov rdi, qword ptr [{src} + 24]");
+            let _ = writeln!(self.out, "  mov rsi, qword ptr [{src} + 32]");
+            self.emit_cabi_active_str_from_regs(ptr_slot, len_slot, prefix, ready);
+        }
+    }
+
+    /// Emit one side of the export-return conversion for
+    /// `Option[Result[Option[Str], Str]]`-family values (D374) from internal
+    /// wrapper slots `s2..s5` into C slots `s2..s4`: an `Option[Str]` side
+    /// normalizes the option tag in `s2` and keeps `ptr`/`len` in `s3`/`s4`
+    /// while a plain `Str` side shifts `q2..q4` into option tag `0` and
+    /// `ptr`/`len` in `s2`/`s3`. Borrowed literals clone through
+    /// `octo_str_clone`; every path jumps to `ready`.
+    fn emit_export_internal_optstrres_option_side_to_c(
+        &mut self,
+        side_is_option: bool,
+        prefix: &str,
+        s2: &str,
+        s3: &str,
+        s4: &str,
+        s5: &str,
+        ready: &str,
+    ) {
+        let clone = self.label(&format!("{prefix}_clone"));
+        if side_is_option {
+            let option_none = self.label(&format!("{prefix}_option_none"));
+            let _ = writeln!(self.out, "  mov r10, qword ptr {s2}");
+            let _ = writeln!(self.out, "  test r10, r10");
+            let _ = writeln!(self.out, "  setne r10b");
+            let _ = writeln!(self.out, "  movzx r10d, r10b");
+            let _ = writeln!(self.out, "  mov qword ptr {s2}, r10");
+            let _ = writeln!(self.out, "  test r10, r10");
+            let _ = writeln!(self.out, "  jne {option_none}");
+            let _ = writeln!(self.out, "  mov r11, qword ptr {s3}");
+            let _ = writeln!(self.out, "  mov rdi, qword ptr {s4}");
+            let _ = writeln!(self.out, "  mov rsi, qword ptr {s5}");
+            let _ = writeln!(self.out, "  mov qword ptr {s3}, r11");
+            let _ = writeln!(self.out, "  mov qword ptr {s4}, rdi");
+            let _ = writeln!(self.out, "  test rsi, rsi");
+            let _ = writeln!(self.out, "  jne {ready}");
+            let _ = writeln!(self.out, "{clone}:");
+            let _ = writeln!(self.out, "  mov rdi, r11");
+            let _ = writeln!(self.out, "  mov rsi, qword ptr {s4}");
+            let _ = writeln!(self.out, "  call octo_str_clone@PLT");
+            let _ = writeln!(self.out, "  mov qword ptr {s3}, rax");
+            let _ = writeln!(self.out, "  jmp {ready}");
+            let _ = writeln!(self.out, "{option_none}:");
+            let _ = writeln!(self.out, "  mov qword ptr {s3}, 0");
+            let _ = writeln!(self.out, "  mov qword ptr {s4}, 0");
+            let _ = writeln!(self.out, "  jmp {ready}");
+        } else {
+            let _ = writeln!(self.out, "  mov r11, qword ptr {s2}");
+            let _ = writeln!(self.out, "  mov rdi, qword ptr {s3}");
+            let _ = writeln!(self.out, "  mov rsi, qword ptr {s4}");
+            let _ = writeln!(self.out, "  mov qword ptr {s2}, 0");
+            let _ = writeln!(self.out, "  mov qword ptr {s3}, r11");
+            let _ = writeln!(self.out, "  mov qword ptr {s4}, rdi");
+            let _ = writeln!(self.out, "  test rsi, rsi");
+            let _ = writeln!(self.out, "  jne {ready}");
+            let _ = writeln!(self.out, "{clone}:");
+            let _ = writeln!(self.out, "  mov rdi, r11");
+            let _ = writeln!(self.out, "  mov rsi, qword ptr {s4}");
+            let _ = writeln!(self.out, "  call octo_str_clone@PLT");
+            let _ = writeln!(self.out, "  mov qword ptr {s3}, rax");
+            let _ = writeln!(self.out, "  jmp {ready}");
+        }
+    }
+
+    /// Emit one side of an internal owned `Option[Result[...]]` C-ABI list
+    /// row conversion (D374) into the 40-byte C row at `rdx`: an `Option[Str]`
+    /// side reads `q2..q5` and writes normalized option tag `q2` plus
+    /// `q3`/`q4`; a plain `Str` side reads `q2..q4` and writes option tag `0`
+    /// plus `q3`/`q4`. Owned buffers transfer, borrowed literals clone through
+    /// `octo_str_clone`, and every path jumps to `done`.
+    fn emit_internal_optstrres_option_list_side(
+        &mut self,
+        side_is_option: bool,
+        prefix: &str,
+        src: &str,
+        saved_len: &str,
+        saved_dst: &str,
+        done: &str,
+    ) {
+        let clone = self.label(&format!("{prefix}_optoptstrres_list_clone"));
+        if side_is_option {
+            let option_none = self.label(&format!("{prefix}_optoptstrres_list_option_none"));
+            let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + 16]");
+            let _ = writeln!(self.out, "  test r10, r10");
+            let _ = writeln!(self.out, "  setne r10b");
+            let _ = writeln!(self.out, "  movzx r10d, r10b");
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + 16], r10");
+            let _ = writeln!(self.out, "  test r10, r10");
+            let _ = writeln!(self.out, "  jne {option_none}");
+            let _ = writeln!(self.out, "  mov r11, qword ptr [{src} + 24]");
+            let _ = writeln!(self.out, "  mov rdi, qword ptr [{src} + 32]");
+            let _ = writeln!(self.out, "  mov rsi, qword ptr [{src} + 40]");
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + 24], r11");
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + 32], rdi");
+            let _ = writeln!(self.out, "  test rsi, rsi");
+            let _ = writeln!(self.out, "  je {clone}");
+            let _ = writeln!(self.out, "  jmp {done}");
+            let _ = writeln!(self.out, "{option_none}:");
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + 24], 0");
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + 32], 0");
+            let _ = writeln!(self.out, "  jmp {done}");
+        } else {
+            let _ = writeln!(self.out, "  mov r11, qword ptr [{src} + 16]");
+            let _ = writeln!(self.out, "  mov rdi, qword ptr [{src} + 24]");
+            let _ = writeln!(self.out, "  mov rsi, qword ptr [{src} + 32]");
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + 16], 0");
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + 24], r11");
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + 32], rdi");
+            let _ = writeln!(self.out, "  test rsi, rsi");
+            let _ = writeln!(self.out, "  je {clone}");
+            let _ = writeln!(self.out, "  jmp {done}");
+        }
+        let _ = writeln!(self.out, "{clone}:");
+        let _ = writeln!(self.out, "  mov qword ptr {saved_len}, rdi");
+        let _ = writeln!(self.out, "  mov rdi, r11");
+        let _ = writeln!(self.out, "  mov rsi, qword ptr {saved_len}");
+        let _ = writeln!(self.out, "  call octo_str_clone@PLT");
+        let _ = writeln!(self.out, "  mov rdx, qword ptr {saved_dst}");
+        let _ = writeln!(self.out, "  mov qword ptr [rdx + 24], rax");
+        let _ = writeln!(self.out, "  jmp {done}");
+    }
+
     /// Emit one side of the export-return `Result[Option[Str], ...]`
     /// wrapper conversion from internal qword slots `s1..s4` into C slots
     /// `s0..s3` (D373). Result tag normalization and the branch already ran;
@@ -14266,6 +14607,180 @@ impl<'a> Emitter<'a> {
             &saved_dst,
             &done,
         );
+        let _ = writeln!(self.out, "{done}:");
+    }
+
+    /// Convert one 40-byte C `Option[Result[Option[Str], Str]]`-family row
+    /// (D374) to the 48-byte internal owned outer-option row. Outer and result
+    /// tags normalize to `0`/`1`; an active `Some` transfers the string buffer
+    /// into the owned slot while option `None` zeroes the payload without
+    /// taking ownership.
+    fn emit_c_option_str_result_option_list_row(
+        &mut self,
+        elem_ty: &Ty,
+        prefix: &str,
+        src_ptr: &str,
+        dst_ptr: &str,
+    ) {
+        let list_ty = Ty::List(Box::new(elem_ty.clone()));
+        let dst_stride = list_elem_stride_bytes(self.program, &list_ty).expect("validated");
+        let ok_is_option = c_abi_option_str_result_option_ok_is_option(elem_ty);
+        let err_is_option = c_abi_option_str_result_option_err_is_option(elem_ty);
+        let none = self.label(&format!("{prefix}_optoptstrres_list_none"));
+        let err_label = self.label(&format!("{prefix}_optoptstrres_list_err"));
+        let ok_none = self.label(&format!("{prefix}_optoptstrres_list_ok_none"));
+        let err_none = self.label(&format!("{prefix}_optoptstrres_list_err_none"));
+        let done = self.label(&format!("{prefix}_optoptstrres_list_done"));
+        let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
+        let _ = writeln!(self.out, "  mov rcx, rax");
+        let _ = writeln!(self.out, "  imul rcx, rcx, 40");
+        let _ = writeln!(self.out, "  add r8, rcx");
+        let _ = writeln!(self.out, "  mov r9, qword ptr [r8]");
+        let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + 8]");
+        let _ = writeln!(self.out, "  mov r11, qword ptr [r8 + 16]");
+        let _ = writeln!(self.out, "  mov rdi, qword ptr [r8 + 24]");
+        let _ = writeln!(self.out, "  mov rsi, qword ptr [r8 + 32]");
+        let _ = writeln!(self.out, "  mov rdx, qword ptr {dst_ptr}");
+        let _ = writeln!(self.out, "  mov rcx, rax");
+        let _ = writeln!(self.out, "  imul rcx, rcx, {dst_stride}");
+        let _ = writeln!(self.out, "  add rdx, rcx");
+        let _ = writeln!(self.out, "  test r9, r9");
+        let _ = writeln!(self.out, "  setne r9b");
+        let _ = writeln!(self.out, "  movzx r9d, r9b");
+        let _ = writeln!(self.out, "  mov qword ptr [rdx], r9");
+        let _ = writeln!(self.out, "  test r9, r9");
+        let _ = writeln!(self.out, "  jne {none}");
+        let _ = writeln!(self.out, "  test r10, r10");
+        let _ = writeln!(self.out, "  setne r10b");
+        let _ = writeln!(self.out, "  movzx r10d, r10b");
+        let _ = writeln!(self.out, "  mov qword ptr [rdx + 8], r10");
+        let _ = writeln!(self.out, "  test r10, r10");
+        let _ = writeln!(self.out, "  jne {err_label}");
+        if ok_is_option {
+            let _ = writeln!(self.out, "  test r11, r11");
+            let _ = writeln!(self.out, "  setne r11b");
+            let _ = writeln!(self.out, "  movzx r11d, r11b");
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + 16], r11");
+            let _ = writeln!(self.out, "  test r11, r11");
+            let _ = writeln!(self.out, "  jne {ok_none}");
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + 24], rdi");
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + 32], rsi");
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + 40], 1");
+            let _ = writeln!(self.out, "  jmp {done}");
+            let _ = writeln!(self.out, "{ok_none}:");
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + 24], 0");
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + 32], 0");
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + 40], 0");
+            let _ = writeln!(self.out, "  jmp {done}");
+        } else {
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + 16], rdi");
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + 24], rsi");
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + 32], 1");
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + 40], 0");
+            let _ = writeln!(self.out, "  jmp {done}");
+        }
+        let _ = writeln!(self.out, "{err_label}:");
+        if err_is_option {
+            let _ = writeln!(self.out, "  test r11, r11");
+            let _ = writeln!(self.out, "  setne r11b");
+            let _ = writeln!(self.out, "  movzx r11d, r11b");
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + 16], r11");
+            let _ = writeln!(self.out, "  test r11, r11");
+            let _ = writeln!(self.out, "  jne {err_none}");
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + 24], rdi");
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + 32], rsi");
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + 40], 1");
+            let _ = writeln!(self.out, "  jmp {done}");
+            let _ = writeln!(self.out, "{err_none}:");
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + 24], 0");
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + 32], 0");
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + 40], 0");
+            let _ = writeln!(self.out, "  jmp {done}");
+        } else {
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + 16], rdi");
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + 24], rsi");
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + 32], 1");
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + 40], 0");
+            let _ = writeln!(self.out, "  jmp {done}");
+        }
+        let _ = writeln!(self.out, "{none}:");
+        let _ = writeln!(self.out, "  mov qword ptr [rdx + 8], 0");
+        let _ = writeln!(self.out, "  mov qword ptr [rdx + 16], 0");
+        let _ = writeln!(self.out, "  mov qword ptr [rdx + 24], 0");
+        let _ = writeln!(self.out, "  mov qword ptr [rdx + 32], 0");
+        let _ = writeln!(self.out, "  mov qword ptr [rdx + 40], 0");
+        let _ = writeln!(self.out, "  jmp {done}");
+        let _ = writeln!(self.out, "{done}:");
+    }
+
+    /// Convert one 48-byte internal owned `Option[Result[Option[Str], Str]]`-
+    /// family row to the fixed 40-byte C row (D374). An option `None` zeroes
+    /// the payload; an active `Some` transfers an owned buffer or clones a
+    /// borrowed literal through `octo_str_clone`.
+    fn emit_internal_option_str_result_option_list_row(
+        &mut self,
+        elem_ty: &Ty,
+        prefix: &str,
+        src_ptr: &str,
+        dst_ptr: &str,
+        base: usize,
+        depth: usize,
+    ) {
+        let list_ty = Ty::List(Box::new(elem_ty.clone()));
+        let src_stride = list_elem_stride_bytes(self.program, &list_ty).expect("validated");
+        let ok_is_option = c_abi_option_str_result_option_ok_is_option(elem_ty);
+        let err_is_option = c_abi_option_str_result_option_err_is_option(elem_ty);
+        let saved_len = Self::conv_slot(base, depth, 5);
+        let saved_dst = Self::conv_slot(base, depth, 6);
+        let none = self.label(&format!("{prefix}_optoptstrres_list_none"));
+        let err_label = self.label(&format!("{prefix}_optoptstrres_list_err"));
+        let done = self.label(&format!("{prefix}_optoptstrres_list_done"));
+        let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
+        let _ = writeln!(self.out, "  mov rcx, rax");
+        let _ = writeln!(self.out, "  imul rcx, rcx, {src_stride}");
+        let _ = writeln!(self.out, "  add r8, rcx");
+        let _ = writeln!(self.out, "  mov rdx, qword ptr {dst_ptr}");
+        let _ = writeln!(self.out, "  mov rcx, rax");
+        let _ = writeln!(self.out, "  imul rcx, rcx, 40");
+        let _ = writeln!(self.out, "  add rdx, rcx");
+        let _ = writeln!(self.out, "  mov qword ptr {saved_dst}, rdx");
+        let _ = writeln!(self.out, "  mov r9, qword ptr [r8]");
+        let _ = writeln!(self.out, "  test r9, r9");
+        let _ = writeln!(self.out, "  setne r9b");
+        let _ = writeln!(self.out, "  movzx r9d, r9b");
+        let _ = writeln!(self.out, "  mov qword ptr [rdx], r9");
+        let _ = writeln!(self.out, "  test r9, r9");
+        let _ = writeln!(self.out, "  jne {none}");
+        let _ = writeln!(self.out, "  mov r9, qword ptr [r8 + 8]");
+        let _ = writeln!(self.out, "  test r9, r9");
+        let _ = writeln!(self.out, "  setne r9b");
+        let _ = writeln!(self.out, "  movzx r9d, r9b");
+        let _ = writeln!(self.out, "  mov qword ptr [rdx + 8], r9");
+        let _ = writeln!(self.out, "  test r9, r9");
+        let _ = writeln!(self.out, "  jne {err_label}");
+        self.emit_internal_optstrres_option_list_side(
+            ok_is_option,
+            prefix,
+            "r8",
+            &saved_len,
+            &saved_dst,
+            &done,
+        );
+        let _ = writeln!(self.out, "{err_label}:");
+        self.emit_internal_optstrres_option_list_side(
+            err_is_option,
+            prefix,
+            "r8",
+            &saved_len,
+            &saved_dst,
+            &done,
+        );
+        let _ = writeln!(self.out, "{none}:");
+        let _ = writeln!(self.out, "  mov qword ptr [rdx + 8], 0");
+        let _ = writeln!(self.out, "  mov qword ptr [rdx + 16], 0");
+        let _ = writeln!(self.out, "  mov qword ptr [rdx + 24], 0");
+        let _ = writeln!(self.out, "  mov qword ptr [rdx + 32], 0");
+        let _ = writeln!(self.out, "  jmp {done}");
         let _ = writeln!(self.out, "{done}:");
     }
 
@@ -15064,6 +15579,7 @@ impl<'a> Emitter<'a> {
             || c_abi_mixed_result_option_list_ty(list_ty)
             || c_abi_str_result_option_list_ty(list_ty)
             || c_abi_option_str_result_list_ty(list_ty)
+            || c_abi_option_str_result_option_list_ty(list_ty)
             || c_abi_nested_str_option_list_ty(list_ty)
         {
             let stride = list_elem_stride_bytes(self.program, list_ty).expect("validated");
@@ -15133,6 +15649,8 @@ impl<'a> Emitter<'a> {
             self.emit_c_str_result_option_list_row(&elem_ty, prefix, &src_ptr, &dst_ptr);
         } else if c_abi_option_str_result_list_ty(list_ty) {
             self.emit_c_option_str_result_list_row(&elem_ty, prefix, &src_ptr, &dst_ptr);
+        } else if c_abi_option_str_result_option_list_ty(list_ty) {
+            self.emit_c_option_str_result_option_list_row(&elem_ty, prefix, &src_ptr, &dst_ptr);
         } else if c_abi_list_option_ty(self.program, &elem_ty) {
             self.emit_c_option_list_row(&elem_ty, prefix, &src_ptr, &dst_ptr, base, depth);
         } else {
@@ -15212,6 +15730,9 @@ impl<'a> Emitter<'a> {
             || c_abi_option_str_result_list_ty(list_ty)
         {
             let _ = writeln!(self.out, "  imul rdi, rdi, 32");
+            let _ = writeln!(self.out, "  call octo_alloc@PLT");
+        } else if c_abi_option_str_result_option_list_ty(list_ty) {
+            let _ = writeln!(self.out, "  imul rdi, rdi, 40");
             let _ = writeln!(self.out, "  call octo_alloc@PLT");
         } else if c_abi_nested_str_option_list_ty(list_ty) {
             let stride = c_abi_nested_str_option_c_stride(&elem_ty);
@@ -15318,6 +15839,10 @@ impl<'a> Emitter<'a> {
             );
         } else if c_abi_option_str_result_list_ty(list_ty) {
             self.emit_internal_option_str_result_list_row(
+                &elem_ty, prefix, &src_ptr, &dst_ptr, base, depth,
+            );
+        } else if c_abi_option_str_result_option_list_ty(list_ty) {
+            self.emit_internal_option_str_result_option_list_row(
                 &elem_ty, prefix, &src_ptr, &dst_ptr, base, depth,
             );
         } else if c_abi_list_option_ty(self.program, &elem_ty) {
@@ -15604,6 +16129,7 @@ impl<'a> Emitter<'a> {
                         || c_abi_mixed_result_option_list_ty(ty)
                         || c_abi_str_result_option_list_ty(ty)
                         || c_abi_option_str_result_list_ty(ty)
+                        || c_abi_option_str_result_option_list_ty(ty)
                         || c_abi_nested_str_option_list_ty(ty)
                     {
                         let src_ptr = Self::conv_slot(conv_base, 0, 0);
@@ -16277,6 +16803,94 @@ impl<'a> Emitter<'a> {
                     }
                     let _ = writeln!(self.out, "{ready}:");
                 }
+                ty if c_abi_option_str_result_option_ty(ty) => {
+                    let ok_is_option = c_abi_option_str_result_option_ok_is_option(ty);
+                    let err_is_option = c_abi_option_str_result_option_err_is_option(ty);
+                    let tag_off = stack_off;
+                    let f0 = field_slots[0].clone();
+                    let f1 = field_slots[1].clone();
+                    let f2 = field_slots[2].clone();
+                    let f3 = field_slots[3].clone();
+                    let f4 = field_slots[4].clone();
+                    let f5 = field_slots[5].clone();
+                    let none = self.label("export_optoptstrres_none");
+                    let err_label = self.label("export_optoptstrres_err");
+                    let ok_none = self.label("export_optoptstrres_ok_none");
+                    let err_none = self.label("export_optoptstrres_err_none");
+                    let ready = self.label("export_optoptstrres_ready");
+                    let _ = writeln!(self.out, "  mov rax, qword ptr [rbp + {tag_off}]");
+                    let _ = writeln!(self.out, "  mov r9, qword ptr [rbp + {}]", tag_off + 8);
+                    let _ = writeln!(self.out, "  mov r10, qword ptr [rbp + {}]", tag_off + 16);
+                    let _ = writeln!(self.out, "  mov r11, qword ptr [rbp + {}]", tag_off + 24);
+                    let _ = writeln!(self.out, "  mov rdi, qword ptr [rbp + {}]", tag_off + 32);
+                    let _ = writeln!(self.out, "  test rax, rax");
+                    let _ = writeln!(self.out, "  setne al");
+                    let _ = writeln!(self.out, "  movzx eax, al");
+                    let _ = writeln!(self.out, "  mov qword ptr {f0}, rax");
+                    let _ = writeln!(self.out, "  test rax, rax");
+                    let _ = writeln!(self.out, "  jne {none}");
+                    let _ = writeln!(self.out, "  test r9, r9");
+                    let _ = writeln!(self.out, "  setne r9b");
+                    let _ = writeln!(self.out, "  movzx r9d, r9b");
+                    let _ = writeln!(self.out, "  mov qword ptr {f1}, r9");
+                    let _ = writeln!(self.out, "  test r9, r9");
+                    let _ = writeln!(self.out, "  jne {err_label}");
+                    if ok_is_option {
+                        let _ = writeln!(self.out, "  test r10, r10");
+                        let _ = writeln!(self.out, "  setne r10b");
+                        let _ = writeln!(self.out, "  movzx r10d, r10b");
+                        let _ = writeln!(self.out, "  mov qword ptr {f2}, r10");
+                        let _ = writeln!(self.out, "  test r10, r10");
+                        let _ = writeln!(self.out, "  jne {ok_none}");
+                        let _ = writeln!(self.out, "  mov qword ptr {f3}, r11");
+                        let _ = writeln!(self.out, "  mov qword ptr {f4}, rdi");
+                        let _ = writeln!(self.out, "  mov qword ptr {f5}, 1");
+                        let _ = writeln!(self.out, "  jmp {ready}");
+                        let _ = writeln!(self.out, "{ok_none}:");
+                        let _ = writeln!(self.out, "  mov qword ptr {f3}, 0");
+                        let _ = writeln!(self.out, "  mov qword ptr {f4}, 0");
+                        let _ = writeln!(self.out, "  mov qword ptr {f5}, 0");
+                        let _ = writeln!(self.out, "  jmp {ready}");
+                    } else {
+                        let _ = writeln!(self.out, "  mov qword ptr {f2}, r11");
+                        let _ = writeln!(self.out, "  mov qword ptr {f3}, rdi");
+                        let _ = writeln!(self.out, "  mov qword ptr {f4}, 1");
+                        let _ = writeln!(self.out, "  mov qword ptr {f5}, 0");
+                        let _ = writeln!(self.out, "  jmp {ready}");
+                    }
+                    let _ = writeln!(self.out, "{err_label}:");
+                    if err_is_option {
+                        let _ = writeln!(self.out, "  test r10, r10");
+                        let _ = writeln!(self.out, "  setne r10b");
+                        let _ = writeln!(self.out, "  movzx r10d, r10b");
+                        let _ = writeln!(self.out, "  mov qword ptr {f2}, r10");
+                        let _ = writeln!(self.out, "  test r10, r10");
+                        let _ = writeln!(self.out, "  jne {err_none}");
+                        let _ = writeln!(self.out, "  mov qword ptr {f3}, r11");
+                        let _ = writeln!(self.out, "  mov qword ptr {f4}, rdi");
+                        let _ = writeln!(self.out, "  mov qword ptr {f5}, 1");
+                        let _ = writeln!(self.out, "  jmp {ready}");
+                        let _ = writeln!(self.out, "{err_none}:");
+                        let _ = writeln!(self.out, "  mov qword ptr {f3}, 0");
+                        let _ = writeln!(self.out, "  mov qword ptr {f4}, 0");
+                        let _ = writeln!(self.out, "  mov qword ptr {f5}, 0");
+                        let _ = writeln!(self.out, "  jmp {ready}");
+                    } else {
+                        let _ = writeln!(self.out, "  mov qword ptr {f2}, r11");
+                        let _ = writeln!(self.out, "  mov qword ptr {f3}, rdi");
+                        let _ = writeln!(self.out, "  mov qword ptr {f4}, 1");
+                        let _ = writeln!(self.out, "  mov qword ptr {f5}, 0");
+                        let _ = writeln!(self.out, "  jmp {ready}");
+                    }
+                    let _ = writeln!(self.out, "{none}:");
+                    let _ = writeln!(self.out, "  mov qword ptr {f1}, 0");
+                    let _ = writeln!(self.out, "  mov qword ptr {f2}, 0");
+                    let _ = writeln!(self.out, "  mov qword ptr {f3}, 0");
+                    let _ = writeln!(self.out, "  mov qword ptr {f4}, 0");
+                    let _ = writeln!(self.out, "  mov qword ptr {f5}, 0");
+                    let _ = writeln!(self.out, "  jmp {ready}");
+                    let _ = writeln!(self.out, "{ready}:");
+                }
                 ty if c_abi_nested_str_option_ty(ty) && c_abi_nested_str_option_depth(ty) == 2 => {
                     let tag_off = stack_off;
                     let field4 = field_slots[4].clone();
@@ -16554,6 +17168,7 @@ impl<'a> Emitter<'a> {
                     || c_abi_mixed_result_option_list_ty(ty)
                     || c_abi_str_result_option_list_ty(ty)
                     || c_abi_option_str_result_list_ty(ty)
+                    || c_abi_option_str_result_option_list_ty(ty)
                     || c_abi_nested_str_option_list_ty(ty)
                 {
                     let src_ptr = Self::conv_slot(conv_base, 0, 0);
@@ -17322,6 +17937,81 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(self.out, "  mov qword ptr [rcx + 16], rax");
                 let _ = writeln!(self.out, "  mov rax, qword ptr {s3}");
                 let _ = writeln!(self.out, "  mov qword ptr [rcx + 24], rax");
+                let _ = writeln!(self.out, "  mov rax, rcx");
+            }
+            ty if c_abi_option_str_result_option_ty(ty) => {
+                let s0 = Self::wrapper_slot(64);
+                let s1 = Self::wrapper_slot(72);
+                let s2 = Self::wrapper_slot(80);
+                let s3 = Self::wrapper_slot(88);
+                let s4 = Self::wrapper_slot(96);
+                let s5 = Self::wrapper_slot(104);
+                let sret_slot = Self::wrapper_slot(56);
+                let slots = [&s0, &s1, &s2, &s3, &s4, &s5];
+                for (field, slot) in slots.iter().enumerate() {
+                    let _ = writeln!(
+                        self.out,
+                        "  mov rax, qword ptr [rbp - {}]",
+                        top_base + wide_sret_bytes - field * 8
+                    );
+                    let _ = writeln!(self.out, "  mov qword ptr {slot}, rax");
+                }
+                let ok_is_option = c_abi_option_str_result_option_ok_is_option(ty);
+                let err_is_option = c_abi_option_str_result_option_err_is_option(ty);
+                let none = self.label("export_optoptstrres_ret_none");
+                let err_label = self.label("export_optoptstrres_ret_err");
+                let ready = self.label("export_optoptstrres_ret_ready");
+                let _ = writeln!(self.out, "  mov rax, qword ptr {s0}");
+                let _ = writeln!(self.out, "  test rax, rax");
+                let _ = writeln!(self.out, "  setne al");
+                let _ = writeln!(self.out, "  movzx eax, al");
+                let _ = writeln!(self.out, "  mov qword ptr {s0}, rax");
+                let _ = writeln!(self.out, "  test rax, rax");
+                let _ = writeln!(self.out, "  jne {none}");
+                let _ = writeln!(self.out, "  mov rax, qword ptr {s1}");
+                let _ = writeln!(self.out, "  test rax, rax");
+                let _ = writeln!(self.out, "  setne al");
+                let _ = writeln!(self.out, "  movzx eax, al");
+                let _ = writeln!(self.out, "  mov qword ptr {s1}, rax");
+                let _ = writeln!(self.out, "  test rax, rax");
+                let _ = writeln!(self.out, "  jne {err_label}");
+                self.emit_export_internal_optstrres_option_side_to_c(
+                    ok_is_option,
+                    "export_optoptstrres_ok",
+                    &s2,
+                    &s3,
+                    &s4,
+                    &s5,
+                    &ready,
+                );
+                let _ = writeln!(self.out, "{err_label}:");
+                self.emit_export_internal_optstrres_option_side_to_c(
+                    err_is_option,
+                    "export_optoptstrres_err",
+                    &s2,
+                    &s3,
+                    &s4,
+                    &s5,
+                    &ready,
+                );
+                let _ = writeln!(self.out, "{none}:");
+                let _ = writeln!(self.out, "  mov qword ptr {s1}, 0");
+                let _ = writeln!(self.out, "  mov qword ptr {s2}, 0");
+                let _ = writeln!(self.out, "  mov qword ptr {s3}, 0");
+                let _ = writeln!(self.out, "  mov qword ptr {s4}, 0");
+                let _ = writeln!(self.out, "  jmp {ready}");
+                let _ = writeln!(self.out, "{ready}:");
+                let _ = writeln!(self.out, "  mov rcx, qword ptr {sret_slot}");
+                let _ = writeln!(self.out, "  mov rax, qword ptr {s0}");
+                let _ = writeln!(self.out, "  mov qword ptr [rcx], rax");
+                let _ = writeln!(self.out, "  mov rax, qword ptr {s1}");
+                let _ = writeln!(self.out, "  mov qword ptr [rcx + 8], rax");
+                let _ = writeln!(self.out, "  mov rax, qword ptr {s2}");
+                let _ = writeln!(self.out, "  mov qword ptr [rcx + 16], rax");
+                let _ = writeln!(self.out, "  mov rax, qword ptr {s3}");
+                let _ = writeln!(self.out, "  mov qword ptr [rcx + 24], rax");
+                let _ = writeln!(self.out, "  mov rax, qword ptr {s4}");
+                let _ = writeln!(self.out, "  mov qword ptr [rcx + 32], rax");
                 let _ = writeln!(self.out, "  mov rax, rcx");
             }
             ty if c_abi_nested_str_option_ty(ty) && c_abi_nested_str_option_depth(ty) == 2 => {
@@ -19184,6 +19874,68 @@ mod tests {
         assert!(executable.contains(".Lextern_optstrres_ret_err_"));
         assert!(executable.contains(".Lextern_optstrres_ret_option_none_"));
         assert!(executable.contains(".Lextern_nestedlist_arg_optstrres_list_option_none_"));
+    }
+
+    #[test]
+    fn lowers_c_abi_option_str_result_options_deterministically() {
+        let source = "extern \"C\":\n    def host_opt_ok_plain(x: Option[Result[Option[Str], Str]]) -> Option[Result[Option[Str], Str]]\n    def host_opt_plain_err(x: Option[Result[Str, Option[Str]]]) -> Option[Result[Str, Option[Str]]]\n    def host_opt_rows(xs: List[Option[Result[Option[Str], Str]]]) -> List[Option[Result[Option[Str], Str]]]\n    def host_opt_nested(xs: List[List[Option[Result[Str, Option[Str]]]]]) -> List[List[Option[Result[Str, Option[Str]]]]]\n    def host_opt_list(x: Option[List[Option[Result[Option[Str], Str]]]]) -> Option[List[Option[Result[Option[Str], Str]]]]\n\nexport \"C\" def echo_ok_plain(x: Option[Result[Option[Str], Str]]) -> Option[Result[Option[Str], Str]]:\n    return x\n\nexport \"C\" def echo_plain_err(x: Option[Result[Str, Option[Str]]]) -> Option[Result[Str, Option[Str]]]:\n    return x\n\nexport \"C\" def echo_opt_rows(xs: List[Option[Result[Option[Str], Str]]]) -> List[Option[Result[Option[Str], Str]]]:\n    return xs\n\nexport \"C\" def echo_opt_nested(xs: List[List[Option[Result[Str, Option[Str]]]]]) -> List[List[Option[Result[Str, Option[Str]]]]]:\n    return xs\n\nexport \"C\" def echo_opt_list(x: Option[List[Option[Result[Option[Str], Str]]]]) -> Option[List[Option[Result[Option[Str], Str]]]]:\n    return x\n\nexport \"C\" def make_opt_ok_plain() -> Option[Result[Option[Str], Str]]:\n    return Some(Ok(Some(\"a\" + \"b\")))\n\nexport \"C\" def make_opt_plain_err() -> Option[Result[Str, Option[Str]]]:\n    return Some(Err(Some(\"c\" + \"d\")))\n\ndef main():\n    a: Option[Result[Option[Str], Str]] = Some(Ok(Some(\"a\" + \"b\")))\n    b: Option[Result[Option[Str], Str]] = host_opt_ok_plain(a)\n    match b:\n        case Some(r):\n            match r:\n                case Ok(o):\n                    match o:\n                        case Some(s):\n                            print(len(s))\n                        case None:\n                            print(1)\n                case Err(s):\n                    print(len(s))\n        case None:\n            print(0)\n    c: Option[Result[Str, Option[Str]]] = Some(Err(Some(\"c\" + \"d\")))\n    d: Option[Result[Str, Option[Str]]] = host_opt_plain_err(c)\n    print(0)\n    rs: List[Option[Result[Option[Str], Str]]] = [Some(Ok(Some(\"a\" + \"b\"))), Some(Err(\"e\" + \"f\")), None]\n    out: List[Option[Result[Option[Str], Str]]] = host_opt_rows(rs)\n    print(len(out))\n    grid: List[List[Option[Result[Str, Option[Str]]]]] = [[Some(Err(Some(\"c\" + \"d\"))), None]]\n    g2: List[List[Option[Result[Str, Option[Str]]]]] = host_opt_nested(grid)\n    print(len(g2))\n    rs2: List[Option[Result[Option[Str], Str]]] = [Some(Ok(Some(\"a\" + \"b\"))), None]\n    ol: Option[List[Option[Result[Option[Str], Str]]]] = Some(rs2)\n    ol2: Option[List[Option[Result[Option[Str], Str]]]] = host_opt_list(ol)\n    match ol2:\n        case Some(rows):\n            print(len(rows))\n        case None:\n            print(-1)\n";
+        let program = compile(source);
+        let library = lower_library(&program).expect("option option-str result exports lower");
+        let second = lower_library(&program).expect("option option-str result exports lower twice");
+        assert_eq!(library, second);
+        for name in [
+            "echo_ok_plain",
+            "echo_plain_err",
+            "echo_opt_rows",
+            "echo_opt_nested",
+            "echo_opt_list",
+            "make_opt_ok_plain",
+            "make_opt_plain_err",
+        ] {
+            assert!(
+                library.contains(&format!(".globl {name}\n.type {name}, @function\n{name}:")),
+                "missing wrapper {name}"
+            );
+        }
+        assert!(library.contains(".Lexport_optoptstrres_none_"));
+        assert!(library.contains(".Lexport_optoptstrres_err_"));
+        assert!(library.contains(".Lexport_optoptstrres_ok_option_none_"));
+        assert!(library.contains(".Lexport_optoptstrres_ret_none_"));
+        assert!(library.contains(".Lexport_optoptstrres_ret_err_"));
+        assert!(library.contains(".Lexport_optoptstrres_ok_option_none_"));
+        assert!(library.contains(".Lexport_optoptstrres_err_option_none_"));
+        assert!(library.contains(".Lexport_nestedlist_arg_optoptstrres_list_ok_none_"));
+        assert!(library.contains(".Lexport_nestedlist_arg_optoptstrres_list_err_none_"));
+        assert!(library.contains(".Lexport_nestedlist_ret_optoptstrres_list_option_none_"));
+        assert!(library.contains(".Lexport_nestedlist_ret_optoptstrres_list_clone_"));
+        assert!(library.contains("imul rdi, rdi, 40"));
+        assert!(library.contains("imul rdi, rdi, 48"));
+        assert!(library.contains("call octo_str_clone@PLT"));
+        let executable = lower(&program).expect("option option-str result externs lower");
+        let executable_second =
+            lower(&program).expect("option option-str result externs lower twice");
+        assert_eq!(executable, executable_second);
+        for symbol in [
+            "host_opt_ok_plain",
+            "host_opt_plain_err",
+            "host_opt_rows",
+            "host_opt_nested",
+            "host_opt_list",
+        ] {
+            assert!(
+                executable.contains(&format!("call {symbol}@PLT")),
+                "missing extern call {symbol}"
+            );
+        }
+        assert!(executable.contains(".Lextern_optoptstrres_none_"));
+        assert!(executable.contains(".Lextern_optoptstrres_err_"));
+        assert!(executable.contains(".Lextern_optoptstrres_ok_option_none_"));
+        assert!(executable.contains(".Lextern_optoptstrres_ret_none_"));
+        assert!(executable.contains(".Lextern_optoptstrres_ret_err_"));
+        assert!(executable.contains(".Lextern_optoptstrres_ret_ok_none_"));
+        assert!(executable.contains(".Lextern_nestedlist_arg_optoptstrres_list_option_none_"));
+        assert!(executable.contains(".Lextern_nestedlist_ret_optoptstrres_list_ok_none_"));
+        assert!(executable.contains(".Lextern_nestedlist_ret_optoptstrres_list_err_none_"));
     }
 
     #[test]

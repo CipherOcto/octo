@@ -891,6 +891,138 @@ export "C" def wasm_peoptstrres_rows_make(which: Int) -> List[Result[Str, Option
     rows: List[Result[Str, Option[Str]]] = [Ok("z")]
     return rows
 
+export "C" def wasm_optoptstrres_echo(x: Option[Result[Option[Str], Option[Str]]]) -> Option[Result[Option[Str], Option[Str]]]:
+    return x
+
+export "C" def wasm_optoptstrres_make(which: Int) -> Option[Result[Option[Str], Option[Str]]]:
+    if which == 0:
+        return Some(Ok(Some("made" + "!")))
+    if which == 1:
+        return Some(Ok(None))
+    if which == 2:
+        return Some(Err(Some("bad" + "?")))
+    if which == 3:
+        return Some(Err(None))
+    if which == 4:
+        return None
+    return Some(Ok(Some("")))
+
+export "C" def wasm_optoptstrres_wrap(x: Option[Result[Option[Str], Option[Str]]]) -> Option[Result[Option[Str], Option[Str]]]:
+    match x:
+        case Some(inner):
+            match inner:
+                case Ok(inner2):
+                    match inner2:
+                        case Some(s):
+                            return Some(Err(Some("<" + s + ">")))
+                        case None:
+                            return Some(Err(None))
+                case Err(inner2):
+                    match inner2:
+                        case Some(s):
+                            return Some(Ok(Some(s + "?")))
+                        case None:
+                            return Some(Ok(None))
+        case None:
+            return None
+
+export "C" def wasm_optoptstrres_rows_echo(xs: List[Option[Result[Option[Str], Option[Str]]]]) -> List[Option[Result[Option[Str], Option[Str]]]]:
+    return xs
+
+export "C" def wasm_optoptstrres_rows_make(which: Int) -> List[Option[Result[Option[Str], Option[Str]]]]:
+    if which == 0:
+        rows: List[Option[Result[Option[Str], Option[Str]]]] = [Some(Ok(Some("a" + "b"))), Some(Ok(None)), Some(Err(Some("c" + "d"))), Some(Err(None)), None]
+        return rows
+    if which == 1:
+        rows: List[Option[Result[Option[Str], Option[Str]]]] = []
+        return rows
+    rows: List[Option[Result[Option[Str], Option[Str]]]] = [None]
+    return rows
+
+export "C" def wasm_optokpstrres_echo(x: Option[Result[Option[Str], Str]]) -> Option[Result[Option[Str], Str]]:
+    return x
+
+export "C" def wasm_optokpstrres_make(which: Int) -> Option[Result[Option[Str], Str]]:
+    if which == 0:
+        return Some(Ok(Some("made" + "!")))
+    if which == 1:
+        return Some(Ok(None))
+    if which == 2:
+        return Some(Err("bad" + "?"))
+    if which == 3:
+        return None
+    return Some(Ok(Some("")))
+
+export "C" def wasm_optokpstrres_wrap(x: Option[Result[Option[Str], Str]]) -> Option[Result[Option[Str], Str]]:
+    match x:
+        case Some(inner):
+            match inner:
+                case Ok(inner2):
+                    match inner2:
+                        case Some(s):
+                            return Some(Err("<" + s + ">"))
+                        case None:
+                            return Some(Err("none"))
+                case Err(s):
+                    return Some(Ok(Some(s + "?")))
+        case None:
+            return None
+
+export "C" def wasm_optokpstrres_rows_echo(xs: List[Option[Result[Option[Str], Str]]]) -> List[Option[Result[Option[Str], Str]]]:
+    return xs
+
+export "C" def wasm_optokpstrres_rows_make(which: Int) -> List[Option[Result[Option[Str], Str]]]:
+    if which == 0:
+        rows: List[Option[Result[Option[Str], Str]]] = [Some(Ok(Some("a" + "b"))), Some(Ok(None)), Some(Err("c" + "d")), None]
+        return rows
+    if which == 1:
+        rows: List[Option[Result[Option[Str], Str]]] = []
+        return rows
+    rows: List[Option[Result[Option[Str], Str]]] = [None]
+    return rows
+
+export "C" def wasm_optpeoptstrres_echo(x: Option[Result[Str, Option[Str]]]) -> Option[Result[Str, Option[Str]]]:
+    return x
+
+export "C" def wasm_optpeoptstrres_make(which: Int) -> Option[Result[Str, Option[Str]]]:
+    if which == 0:
+        return Some(Ok("made" + "!"))
+    if which == 1:
+        return Some(Err(Some("bad" + "?")))
+    if which == 2:
+        return Some(Err(None))
+    if which == 3:
+        return None
+    return Some(Ok(""))
+
+export "C" def wasm_optpeoptstrres_wrap(x: Option[Result[Str, Option[Str]]]) -> Option[Result[Str, Option[Str]]]:
+    match x:
+        case Some(inner):
+            match inner:
+                case Ok(s):
+                    return Some(Err(Some("<" + s + ">")))
+                case Err(inner2):
+                    match inner2:
+                        case Some(s):
+                            return Some(Ok(s + "?"))
+                        case None:
+                            return Some(Ok("none"))
+        case None:
+            return None
+
+export "C" def wasm_optpeoptstrres_rows_echo(xs: List[Option[Result[Str, Option[Str]]]]) -> List[Option[Result[Str, Option[Str]]]]:
+    return xs
+
+export "C" def wasm_optpeoptstrres_rows_make(which: Int) -> List[Option[Result[Str, Option[Str]]]]:
+    if which == 0:
+        rows: List[Option[Result[Str, Option[Str]]]] = [Some(Ok("a" + "b")), Some(Err(Some("c" + "d"))), Some(Err(None)), None]
+        return rows
+    if which == 1:
+        rows: List[Option[Result[Str, Option[Str]]]] = []
+        return rows
+    rows: List[Option[Result[Str, Option[Str]]]] = [None]
+    return rows
+
 export "C" def wasm_optoptstr_echo(x: Option[Option[Str]]) -> Option[Option[Str]]:
     return x
 

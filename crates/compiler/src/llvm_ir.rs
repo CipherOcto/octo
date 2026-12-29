@@ -24,12 +24,12 @@ use crate::abi::{
     is_c_abi_large_option_type, is_c_abi_large_result_type, is_c_abi_list_element_type,
     is_c_abi_list_option_type, is_c_abi_mixed_result_option_type, is_c_abi_mixed_str_result_type,
     is_c_abi_nested_scalar_option_type, is_c_abi_nested_str_option_type,
-    is_c_abi_option_str_result_type, is_c_abi_option_type, is_c_abi_result_type,
-    is_c_abi_scalar_option_bool_leaf, is_c_abi_scalar_option_type, is_c_abi_scalar_result_type,
-    is_c_abi_scalar_struct_type, is_c_abi_scalar_tuple_type, is_c_abi_scalar_user_enum_type,
-    is_c_abi_str_option_type, is_c_abi_str_result_option_type, is_c_abi_str_result_type,
-    is_c_abi_struct_option_type, is_c_abi_struct_result_type, is_c_abi_tuple_option_type,
-    is_c_abi_tuple_result_type,
+    is_c_abi_option_str_result_option_type, is_c_abi_option_str_result_type, is_c_abi_option_type,
+    is_c_abi_result_type, is_c_abi_scalar_option_bool_leaf, is_c_abi_scalar_option_type,
+    is_c_abi_scalar_result_type, is_c_abi_scalar_struct_type, is_c_abi_scalar_tuple_type,
+    is_c_abi_scalar_user_enum_type, is_c_abi_str_option_type, is_c_abi_str_result_option_type,
+    is_c_abi_str_result_type, is_c_abi_struct_option_type, is_c_abi_struct_result_type,
+    is_c_abi_tuple_option_type, is_c_abi_tuple_result_type,
 };
 use crate::diag::Span;
 use crate::hir::{self, BinOp, Callee, FunctionId, LocalId, LocalKind, Ty, TypeDefs, UnaryOp};
@@ -721,6 +721,26 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target, scope: Option<&
             Type::Struct(vec![Type::I64, Type::named("%T.COptionStr")]),
         ));
     }
+    let has_coption_option_str_result =
+        program.externs.iter().any(|function| {
+            function.abi == "C"
+                && (function
+                    .params
+                    .iter()
+                    .any(c_abi_uses_option_str_result_option)
+                    || c_abi_uses_option_str_result_option(&function.ret_ty))
+        }) || program.functions.iter().any(|function| {
+            function.export_abi.as_deref() == Some("C")
+                && (function.params.iter().any(|id| {
+                    c_abi_uses_option_str_result_option(&function.locals[*id as usize].ty)
+                }) || c_abi_uses_option_str_result_option(&function.ret_ty))
+        });
+    if has_coption_option_str_result {
+        module.types.push(NamedType::new(
+            "%T.COptionOptionStrResult",
+            Type::Struct(vec![Type::I64, Type::named("%T.CResultOptionStr")]),
+        ));
+    }
     let mut c_scalar_structs = HashSet::new();
     for function in &program.externs {
         if function.abi == "C" {
@@ -1031,6 +1051,8 @@ fn cabi_option_llvm(ty: &Ty) -> String {
         "%T.COptionMixedResult".to_string()
     } else if is_c_abi_str_result_option_type(ty) {
         "%T.COptionStrResult".to_string()
+    } else if is_c_abi_option_str_result_option_type(ty) {
+        "%T.COptionOptionStrResult".to_string()
     } else if is_c_abi_enum_option_type(ty) {
         "%T.COptionEnum".to_string()
     } else if is_c_abi_nested_str_option_type(ty) {
@@ -1356,6 +1378,24 @@ fn c_abi_uses_option_str_result(ty: &Ty) -> bool {
         Ty::List(inner) | Ty::Option(inner) => c_abi_uses_option_str_result(inner),
         Ty::Result(ok, err) => {
             c_abi_uses_option_str_result(ok) || c_abi_uses_option_str_result(err)
+        }
+        _ => false,
+    }
+}
+
+/// True when a C-ABI signature uses
+/// `Option[Result[Option[Str], Str]]`,
+/// `Option[Result[Str, Option[Str]]]`, or
+/// `Option[Result[Option[Str], Option[Str]]]` (D374), requiring the
+/// `%T.COptionOptionStrResult` named type.
+fn c_abi_uses_option_str_result_option(ty: &Ty) -> bool {
+    if is_c_abi_option_str_result_option_type(ty) {
+        return true;
+    }
+    match ty {
+        Ty::List(inner) | Ty::Option(inner) => c_abi_uses_option_str_result_option(inner),
+        Ty::Result(ok, err) => {
+            c_abi_uses_option_str_result_option(ok) || c_abi_uses_option_str_result_option(err)
         }
         _ => false,
     }
@@ -3883,6 +3923,8 @@ impl Codegen<'_> {
             "%T.COptionMixedResult".to_string()
         } else if is_c_abi_str_result_option_type(inner_ty) {
             "%T.COptionStrResult".to_string()
+        } else if is_c_abi_option_str_result_option_type(inner_ty) {
+            "%T.COptionOptionStrResult".to_string()
         } else if is_c_abi_enum_option_type(inner_ty) {
             "%T.COptionEnum".to_string()
         } else if is_c_abi_str_result_type(inner_ty) {
@@ -4217,6 +4259,8 @@ impl Codegen<'_> {
             "%T.COptionMixedResult".to_string()
         } else if is_c_abi_str_result_option_type(inner_ty) {
             "%T.COptionStrResult".to_string()
+        } else if is_c_abi_option_str_result_option_type(inner_ty) {
+            "%T.COptionOptionStrResult".to_string()
         } else if is_c_abi_enum_option_type(inner_ty) {
             "%T.COptionEnum".to_string()
         } else if is_c_abi_str_result_type(inner_ty) {
@@ -7099,6 +7143,244 @@ impl Codegen<'_> {
         r1
     }
 
+    /// Build a zero `%T.CResultOptionStr { i64, %T.COptionStr }` value (D374).
+    fn emit_zero_cresult_option_str(&mut self) -> String {
+        let zero_cstr = self.emit_zero_cstr();
+        let o0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            o0.clone(),
+            Type::named("%T.COptionStr"),
+            Value::from("undef"),
+            Type::I64,
+            Value::from("0"),
+            0,
+        ));
+        let o1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            o1.clone(),
+            Type::named("%T.COptionStr"),
+            Value::from(o0),
+            Type::named("%T.CStr"),
+            Value::from(zero_cstr),
+            1,
+        ));
+        let r0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r0.clone(),
+            Type::named("%T.CResultOptionStr"),
+            Value::from("undef"),
+            Type::I64,
+            Value::from("0"),
+            0,
+        ));
+        let r1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r1.clone(),
+            Type::named("%T.CResultOptionStr"),
+            Value::from(r0),
+            Type::named("%T.COptionStr"),
+            Value::from(o1),
+            1,
+        ));
+        r1
+    }
+
+    /// Convert an internal `Option[Result[Option[Str], Str]]` (or symmetric /
+    /// err-option variant) to the 40-byte C-ABI
+    /// `%T.COptionOptionStrResult { i64, %T.CResultOptionStr }` value (D374).
+    /// A `None` outer option zeroes the inner option-string result without
+    /// transferring or cloning strings; `Some` delegates to the D372/D373
+    /// conversion.
+    fn emit_cabi_option_str_result_option_from_octo(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Option(inner) = ty else {
+            unreachable!("C ABI option-str result option conversion requires an option type");
+        };
+        let inner_ty = inner.as_ref();
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            tag.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            0,
+        ));
+        let payload = self.new_temp();
+        self.ins(Instruction::extract_value(
+            payload.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            1,
+        ));
+        let inner_result = self.new_temp();
+        self.ins(Instruction::extract_value(
+            inner_result.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(payload),
+            0,
+        ));
+        let is_some = self.new_temp();
+        self.ins(Instruction::icmp(
+            is_some.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(tag),
+            Value::from("0"),
+        ));
+        let norm_tag = self.new_temp();
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_some.clone()),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
+        let some_label = self.new_label("cabi_optoptstrres_some");
+        let none_label = self.new_label("cabi_optoptstrres_none");
+        let merge_label = self.new_label("cabi_optoptstrres_merge");
+        self.ins(Instruction::cond_br(
+            Value::from(is_some),
+            some_label.clone(),
+            none_label.clone(),
+        ));
+        self.begin_block(&some_label);
+        let inner_c = self.emit_cabi_option_str_result_from_octo(inner_ty, &inner_result);
+        let some_exit = self.current_block.clone();
+        self.ins(Instruction::br(merge_label.clone()));
+        self.begin_block(&none_label);
+        let zero_c = self.emit_zero_cresult_option_str();
+        let none_exit = self.current_block.clone();
+        self.ins(Instruction::br(merge_label.clone()));
+        self.begin_block(&merge_label);
+        let payload_c = self.new_temp();
+        self.ins(Instruction::phi(
+            payload_c.clone(),
+            Type::named("%T.CResultOptionStr"),
+            vec![
+                (Value::from(inner_c), some_exit),
+                (Value::from(zero_c), none_exit),
+            ],
+        ));
+        let c0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c0.clone(),
+            Type::named("%T.COptionOptionStrResult"),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag),
+            0,
+        ));
+        let c1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c1.clone(),
+            Type::named("%T.COptionOptionStrResult"),
+            Value::from(c0),
+            Type::named("%T.CResultOptionStr"),
+            Value::from(payload_c),
+            1,
+        ));
+        c1
+    }
+
+    /// Convert a C-ABI `%T.COptionOptionStrResult { i64, %T.CResultOptionStr }`
+    /// value to an internal `Option[Result[Option[Str], Str]]` (or symmetric /
+    /// err-option variant) (D374). Non-zero outer tags normalize to `None` and
+    /// the inner result is zeroed without taking ownership; `Some` delegates
+    /// to the D372/D373 conversion.
+    fn emit_octo_option_str_result_option_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Option(inner) = ty else {
+            unreachable!("C ABI option-str result option conversion requires an option type");
+        };
+        let inner_ty = inner.as_ref();
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let raw_tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw_tag.clone(),
+            Type::named("%T.COptionOptionStrResult"),
+            Value::from(value),
+            0,
+        ));
+        let raw_inner = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw_inner.clone(),
+            Type::named("%T.COptionOptionStrResult"),
+            Value::from(value),
+            1,
+        ));
+        let is_some = self.new_temp();
+        self.ins(Instruction::icmp(
+            is_some.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(raw_tag),
+            Value::from("0"),
+        ));
+        let norm_tag = self.new_temp();
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_some.clone()),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
+        let some_label = self.new_label("octo_optoptstrres_some");
+        let none_label = self.new_label("octo_optoptstrres_none");
+        let merge_label = self.new_label("octo_optoptstrres_merge");
+        self.ins(Instruction::cond_br(
+            Value::from(is_some),
+            some_label.clone(),
+            none_label.clone(),
+        ));
+        self.begin_block(&some_label);
+        let inner_some = self.emit_octo_option_str_result_from_cabi(inner_ty, &raw_inner);
+        let some_exit = self.current_block.clone();
+        self.ins(Instruction::br(merge_label.clone()));
+        self.begin_block(&none_label);
+        let zero_c = self.emit_zero_cresult_option_str();
+        let inner_none = self.emit_octo_option_str_result_from_cabi(inner_ty, &zero_c);
+        let none_exit = self.current_block.clone();
+        self.ins(Instruction::br(merge_label.clone()));
+        self.begin_block(&merge_label);
+        let payload_value = self.new_temp();
+        self.ins(Instruction::phi(
+            payload_value.clone(),
+            Type::from(llvm_ty(inner_ty)),
+            vec![
+                (Value::from(inner_some), some_exit),
+                (Value::from(inner_none), none_exit),
+            ],
+        ));
+        let payload0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            payload0.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from("undef"),
+            Type::from(llvm_ty(inner_ty)),
+            Value::from(payload_value),
+            0,
+        ));
+        let r0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r0.clone(),
+            Type::from(ll.clone()),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag),
+            0,
+        ));
+        let r1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r1.clone(),
+            Type::from(ll),
+            Value::from(r0),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(payload0),
+            1,
+        ));
+        r1
+    }
+
     /// Convert an internal `Result[Option[Str], Option[Str]]` (or the
     /// asymmetric D373 `Result[Option[Str], Str]`/`Result[Str, Option[Str]]`)
     /// to the 32-byte C-ABI `%T.CResultOptionStr { i64, %T.COptionStr }` value.
@@ -7888,6 +8170,9 @@ impl Codegen<'_> {
         if is_c_abi_str_result_option_type(ty) {
             return self.emit_cabi_str_result_option_from_octo(ty, value);
         }
+        if is_c_abi_option_str_result_option_type(ty) {
+            return self.emit_cabi_option_str_result_option_from_octo(ty, value);
+        }
         if is_c_abi_nested_str_option_type(ty) {
             return self.emit_cabi_nested_str_option_from_octo(ty, value);
         }
@@ -8004,6 +8289,9 @@ impl Codegen<'_> {
         }
         if is_c_abi_str_result_option_type(ty) {
             return self.emit_octo_str_result_option_from_cabi(ty, value);
+        }
+        if is_c_abi_option_str_result_option_type(ty) {
+            return self.emit_octo_option_str_result_option_from_cabi(ty, value);
         }
         if is_c_abi_nested_str_option_type(ty) {
             return self.emit_octo_nested_str_option_from_cabi(ty, value);
@@ -14395,6 +14683,29 @@ mod tests {
         assert!(library.contains("call void @host_ok_plain"));
         assert!(library.contains("call void @host_plain_err"));
         assert!(library.contains("store %T.CResultOptionStr"));
+        assert!(library.contains("octo_str_clone"));
+    }
+
+    #[test]
+    fn emits_c_abi_option_option_str_result_values_and_rows() {
+        let program = crate::compile_to_mir(
+            "export \"C\" def echo_opt_ok_plain(x: Option[Result[Option[Str], Str]]) -> Option[Result[Option[Str], Str]]:\n    return x\n\nexport \"C\" def echo_opt_plain_err(x: Option[Result[Str, Option[Str]]]) -> Option[Result[Str, Option[Str]]]:\n    return x\n\nexport \"C\" def echo_opt_ok_plain_rows(xs: List[Option[Result[Option[Str], Str]]]) -> List[Option[Result[Option[Str], Str]]]:\n    return xs\n\nexport \"C\" def echo_opt_plain_err_rows(xs: List[Option[Result[Str, Option[Str]]]]) -> List[Option[Result[Str, Option[Str]]]]:\n    return xs\n\nextern \"C\":\n    def host_opt_ok_plain(x: Option[Result[Option[Str], Str]]) -> Option[Result[Option[Str], Str]]\n    def host_opt_plain_err(x: Option[Result[Str, Option[Str]]]) -> Option[Result[Str, Option[Str]]]\n\ndef main():\n    v: Option[Result[Option[Str], Str]] = Some(Ok(Some(\"a\" + \"b\")))\n    w: Option[Result[Option[Str], Str]] = host_opt_ok_plain(v)\n    p: Option[Result[Str, Option[Str]]] = Some(Err(Some(\"c\" + \"d\")))\n    q: Option[Result[Str, Option[Str]]] = host_opt_plain_err(p)\n    print(0)\n",
+            "test.octo",
+        )
+        .expect("compile option option-str result C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.COptionStr = type { i64, %T.CStr }"));
+        assert!(library.contains("%T.CResultOptionStr = type { i64, %T.COptionStr }"));
+        assert!(library.contains("%T.COptionOptionStrResult = type { i64, %T.CResultOptionStr }"));
+        assert!(library.contains("sret(%T.COptionOptionStrResult)"));
+        assert!(library.contains("byval(%T.COptionOptionStrResult)"));
+        assert!(library.contains("@host_opt_ok_plain("));
+        assert!(library.contains("@host_opt_plain_err("));
+        assert!(library.contains("call void @host_opt_ok_plain"));
+        assert!(library.contains("call void @host_opt_plain_err"));
+        assert!(library.contains("store %T.COptionOptionStrResult"));
+        assert!(library.contains("cabi_optoptstrres_some"));
+        assert!(library.contains("octo_optoptstrres_some"));
         assert!(library.contains("octo_str_clone"));
     }
 }

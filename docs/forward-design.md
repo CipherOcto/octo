@@ -2127,7 +2127,12 @@ legality/plan/execute planning and Sandbox transactional pass discipline.
   normalization, zeroed option `None` payloads, and string transfer/cloning
   on all three targets; D373 adds asymmetric `Result[Option[Str], Str]` and
   `Result[Str, Option[Str]]` values and list rows reusing that 32-byte
-  aggregate with plain-`Str` option-tag canonicalization and ownership;
+  aggregate with plain-`Str` option-tag canonicalization and ownership; D374
+  adds `Option[Result[Option[Str], Option[Str]]]`,
+  `Option[Result[Option[Str], Str]]`, and `Option[Result[Str, Option[Str]]]`
+  values and list rows as 40-byte `%T.COptionOptionStrResult` aggregates and
+  48-byte internal rows with outer-tag normalization, zeroed `None` inner
+  results, and D372/D373 inner conversion;
   D329 aligns
   owned x86-64 `Bool` payload normalization
   with LLVM non-zero-to-true semantics for scalar/nested `Option`/`Result`
@@ -2259,7 +2264,12 @@ legality/plan/execute planning and Sandbox transactional pass discipline.
   normalization, zeroed option `None` payloads, string transfer/cloning, and
   backend/wasm fixtures; D373 adds asymmetric `Result[Option[Str], Str]` and
   `Result[Str, Option[Str]]` values and list rows reusing that 32-byte
-  aggregate with plain-`Str` option-tag canonicalization and ownership.
+  aggregate with plain-`Str` option-tag canonicalization and ownership; D374
+  adds `Option[Result[Option[Str], Option[Str]]]`,
+  `Option[Result[Option[Str], Str]]`, and `Option[Result[Str, Option[Str]]]`
+  values and list rows as 40-byte `%T.COptionOptionStrResult` aggregates and
+  48-byte internal rows with outer-tag normalization, zeroed `None` inner
+  results, D372/D373 inner conversion, and backend/wasm fixtures.
   Full current native fixture coverage is reached; broader extern/library ABI
   parity, optimizer, and default-flip slices remain gated.
 - **S4 — Full current-language coverage and runtime parity.** Enums/match,
@@ -2364,7 +2374,12 @@ legality/plan/execute planning and Sandbox transactional pass discipline.
   normalization, zeroed option `None` payloads, and string transfer/cloning
   on all three targets; D373 adds asymmetric `Result[Option[Str], Str]` and
   `Result[Str, Option[Str]]` values and list rows reusing that aggregate
-  with plain-`Str` option-tag canonicalization and ownership; D329 aligns
+  with plain-`Str` option-tag canonicalization and ownership; D374 adds
+  `Option[Result[Option[Str], Option[Str]]]`,
+  `Option[Result[Option[Str], Str]]`, and `Option[Result[Str, Option[Str]]]`
+  values and list rows as 40-byte `%T.COptionOptionStrResult` aggregates and
+  48-byte internal rows with outer-tag normalization, zeroed `None` inner
+  results, and D372/D373 inner conversion; D329 aligns
   owned x86-64 `Bool` payload normalization with LLVM
   non-zero-to-true semantics for scalar/nested `Option`/`Result` values and
   list rows; D330 adds owned x86-64 internal nested affine enum payload
@@ -2489,7 +2504,12 @@ legality/plan/execute planning and Sandbox transactional pass discipline.
   normalization, zeroed option `None` payloads, and string transfer/cloning
   on all three targets, and D373 adds asymmetric `Result[Option[Str], Str]`
   and `Result[Str, Option[Str]]` values and list rows reusing that aggregate
-  with plain-`Str` option-tag canonicalization and ownership, while still
+  with plain-`Str` option-tag canonicalization and ownership, and D374 adds
+  `Option[Result[Option[Str], Option[Str]]]`,
+  `Option[Result[Option[Str], Str]]`, and `Option[Result[Str, Option[Str]]]`
+  values and list rows as 40-byte `%T.COptionOptionStrResult` aggregates and
+  48-byte internal rows with outer-tag normalization, zeroed `None` inner
+  results, and D372/D373 inner conversion, while still
   rejecting `Result` over mixed-result payloads, affine direct
   nested `Str` options deeper than depth thirty-one, multi-field user enums,
   and general aggregate C ABI.

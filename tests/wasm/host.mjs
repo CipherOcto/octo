@@ -4944,6 +4944,567 @@ e.octo_free(peOptStrResRowsMake2.rows[0][2]);
 e.octo_free(peOptStrResRowsMake2.ptr);
 e.octo_free(peOptStrResRowsMake2Out);
 
+// Option[Result[Option[Str], ...]] C ABI values and list rows (D374): 40-byte
+// rows with wasm32 layout {i64 outer tag, i64 result tag, i64 option tag,
+// i32 ptr + pad, i64 len}. Outer tag 0 is Some; nonzero tags normalize to 1
+// and zero the inner result. Result tag 0 is Ok; nonzero normalizes to 1.
+// Plain Str sides carry option tag 0 on output and ignore incoming tags.
+function readOptOptResOpt(out) {
+  const base = Number(out);
+  return [
+    Number(dv().getBigInt64(base, true)),
+    Number(dv().getBigInt64(base + 8, true)),
+    Number(dv().getBigInt64(base + 16, true)),
+    dv().getInt32(base + 24, true),
+    Number(dv().getBigInt64(base + 32, true)),
+  ];
+}
+function readOptOptResOptRows(out) {
+  const list = readCList(out);
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    const base = list.ptr + index * 40;
+    rows.push([
+      Number(dv().getBigInt64(base, true)),
+      Number(dv().getBigInt64(base + 8, true)),
+      Number(dv().getBigInt64(base + 16, true)),
+      dv().getInt32(base + 24, true),
+      Number(dv().getBigInt64(base + 32, true)),
+    ]);
+  }
+  return { ...list, rows };
+}
+function allocOptOptResOptRows(rows) {
+  const ptr = e.octo_alloc(BigInt(rows.length * 40));
+  rows.forEach((row, index) => {
+    const base = ptr + index * 40;
+    dv().setBigInt64(base, BigInt(row[0]), true);
+    dv().setBigInt64(base + 8, BigInt(row[1]), true);
+    dv().setBigInt64(base + 16, BigInt(row[2]), true);
+    dv().setInt32(base + 24, row[3], true);
+    dv().setBigInt64(base + 32, BigInt(row[4]), true);
+  });
+  return { ptr, len: rows.length };
+}
+function optOptResText(row) {
+  return row[4] === 0
+    ? ""
+    : decoder.decode(new Uint8Array(e.memory.buffer, row[3], row[4]));
+}
+function showOptOptResSym(row) {
+  if (row[0] !== 0) return "none";
+  if (row[1] === 0) {
+    return row[2] === 0
+      ? `some:ok:some:${optOptResText(row)}`
+      : "some:ok:none";
+  }
+  if (row[1] === 1) {
+    return row[2] === 0
+      ? `some:err:some:${optOptResText(row)}`
+      : "some:err:none";
+  }
+  return `some:rawres:${row[1]}`;
+}
+function showOptOkpRes(row) {
+  if (row[0] !== 0) return "none";
+  if (row[1] === 0) {
+    if (row[2] === 0) return `some:ok:some:${optOptResText(row)}`;
+    if (row[2] === 1) return "some:ok:none";
+    return `some:ok:rawopt:${row[2]}`;
+  }
+  if (row[1] === 1) {
+    return row[2] === 0
+      ? `some:err:plain:${optOptResText(row)}`
+      : `some:err:rawopt:${row[2]}`;
+  }
+  return `some:rawres:${row[1]}`;
+}
+function showOptPeOptRes(row) {
+  if (row[0] !== 0) return "none";
+  if (row[1] === 0) {
+    return row[2] === 0
+      ? `some:ok:plain:${optOptResText(row)}`
+      : `some:ok:rawopt:${row[2]}`;
+  }
+  if (row[1] === 1) {
+    if (row[2] === 0) return `some:err:some:${optOptResText(row)}`;
+    if (row[2] === 1) return "some:err:none";
+    return `some:err:rawopt:${row[2]}`;
+  }
+  return `some:rawres:${row[1]}`;
+}
+function echoOptOptResCase(label, name, input, show, expected, tags, expectedLen) {
+  const out = e.octo_alloc(40n);
+  e[name](out, input[0], input[1], input[2], input[3], input[4]);
+  const row = readOptOptResOpt(out);
+  const tagText = `${row[0]}:${row[1]}:${row[2]}`;
+  check(
+    show(row) === expected && tagText === tags && row[4] === expectedLen,
+    `${label} ${tagText},${show(row)},${row[4]}`,
+  );
+  console.log(`wasm_${label}=${tagText},${show(row)},${row[4]}`);
+  freeActive(row[3]);
+  e.octo_free(out);
+}
+function echoOptOptResRowsCase(label, name, inputRows, show, expected, activeRows) {
+  const out = e.octo_alloc(16n);
+  const input = allocOptOptResOptRows(inputRows);
+  e[name](out, input.ptr, BigInt(input.len));
+  const result = readOptOptResOptRows(out);
+  const text = result.rows.map(show).join(";");
+  check(text === expected, `${label} ${text}`);
+  console.log(`wasm_${label}=${text}`);
+  for (const index of activeRows) freeActive(result.rows[index][3]);
+  freeActive(result.ptr);
+  e.octo_free(out);
+}
+
+const optOptStrEchoHi = allocString("hi");
+echoOptOptResCase(
+  "optoptstrres_echo_some_ok_some",
+  "wasm_optoptstrres_echo",
+  [0n, 0n, 0n, optOptStrEchoHi.ptr, 2n],
+  showOptOptResSym,
+  "some:ok:some:hi",
+  "0:0:0",
+  2,
+);
+echoOptOptResCase(
+  "optoptstrres_echo_some_ok_none",
+  "wasm_optoptstrres_echo",
+  [0n, 0n, 5n, 11, 13n],
+  showOptOptResSym,
+  "some:ok:none",
+  "0:0:1",
+  0,
+);
+const optOptStrEchoOops = allocString("oops");
+echoOptOptResCase(
+  "optoptstrres_echo_some_err_some",
+  "wasm_optoptstrres_echo",
+  [0n, 5n, 0n, optOptStrEchoOops.ptr, 4n],
+  showOptOptResSym,
+  "some:err:some:oops",
+  "0:1:0",
+  4,
+);
+echoOptOptResCase(
+  "optoptstrres_echo_some_err_none",
+  "wasm_optoptstrres_echo",
+  [0n, 4n, 7n, 11, 13n],
+  showOptOptResSym,
+  "some:err:none",
+  "0:1:1",
+  0,
+);
+echoOptOptResCase(
+  "optoptstrres_echo_none",
+  "wasm_optoptstrres_echo",
+  [3n, 4n, 7n, 11, 13n],
+  showOptOptResSym,
+  "none",
+  "1:0:0",
+  0,
+);
+for (const [which, expected, tags, len] of [
+  [0, "some:ok:some:made!", "0:0:0", 5],
+  [1, "some:ok:none", "0:0:1", 0],
+  [2, "some:err:some:bad?", "0:1:0", 4],
+  [3, "some:err:none", "0:1:1", 0],
+  [4, "none", "1:0:0", 0],
+  [5, "some:ok:some:", "0:0:0", 0],
+]) {
+  const out = e.octo_alloc(40n);
+  e.wasm_optoptstrres_make(out, BigInt(which));
+  const row = readOptOptResOpt(out);
+  const tagText = `${row[0]}:${row[1]}:${row[2]}`;
+  check(
+    showOptOptResSym(row) === expected && tagText === tags && row[4] === len,
+    `optoptstrres make${which} ${tagText},${showOptOptResSym(row)},${row[4]}`,
+  );
+  console.log(
+    `wasm_optoptstrres_make${which}=${tagText},${showOptOptResSym(row)},${row[4]}`,
+  );
+  freeActive(row[3]);
+  e.octo_free(out);
+}
+const optOptStrWrapX = allocString("x");
+echoOptOptResCase(
+  "optoptstrres_wrap_ok_some",
+  "wasm_optoptstrres_wrap",
+  [0n, 0n, 0n, optOptStrWrapX.ptr, 1n],
+  showOptOptResSym,
+  "some:err:some:<x>",
+  "0:1:0",
+  3,
+);
+echoOptOptResCase(
+  "optoptstrres_wrap_ok_none",
+  "wasm_optoptstrres_wrap",
+  [0n, 0n, 9n, 11, 13n],
+  showOptOptResSym,
+  "some:err:none",
+  "0:1:1",
+  0,
+);
+const optOptStrWrapY = allocString("y");
+echoOptOptResCase(
+  "optoptstrres_wrap_err_some",
+  "wasm_optoptstrres_wrap",
+  [0n, 4n, 0n, optOptStrWrapY.ptr, 1n],
+  showOptOptResSym,
+  "some:ok:some:y?",
+  "0:0:0",
+  2,
+);
+echoOptOptResCase(
+  "optoptstrres_wrap_err_none",
+  "wasm_optoptstrres_wrap",
+  [0n, 4n, 9n, 11, 13n],
+  showOptOptResSym,
+  "some:ok:none",
+  "0:0:1",
+  0,
+);
+echoOptOptResCase(
+  "optoptstrres_wrap_none",
+  "wasm_optoptstrres_wrap",
+  [3n, 4n, 9n, 11, 13n],
+  showOptOptResSym,
+  "none",
+  "1:0:0",
+  0,
+);
+const optOptStrRowsOops = allocString("oops");
+const optOptStrRowsZ = allocString("z");
+echoOptOptResRowsCase(
+  "optoptstrres_rows_echo",
+  "wasm_optoptstrres_rows_echo",
+  [
+    [0, 0, 0, optOptStrRowsOops.ptr, optOptStrRowsOops.len],
+    [0, 0, 5, 11, 13],
+    [0, 9, 0, optOptStrRowsZ.ptr, optOptStrRowsZ.len],
+    [0, 4, 7, 11, 13],
+    [3, 5, 7, 11, 13],
+  ],
+  showOptOptResSym,
+  "some:ok:some:oops;some:ok:none;some:err:some:z;some:err:none;none",
+  [0, 2],
+);
+for (const [which, expected, active] of [
+  [0, "some:ok:some:ab;some:ok:none;some:err:some:cd;some:err:none;none", [0, 2]],
+  [1, "", []],
+  [2, "none", []],
+]) {
+  const out = e.octo_alloc(16n);
+  e.wasm_optoptstrres_rows_make(out, BigInt(which));
+  const result = readOptOptResOptRows(out);
+  const text = result.rows.map(showOptOptResSym).join(";");
+  check(text === expected, `optoptstrres rows make${which} ${text}`);
+  if (which !== 1) console.log(`wasm_optoptstrres_rows_make${which}=${text}`);
+  if (which === 0) {
+    check(
+      result.rows
+        .map((row) => `${row[0]}:${row[1]}:${row[2]}`)
+        .join(";") === "0:0:0;0:0:1;0:1:0;0:1:1;1:0:0",
+      `optoptstrres rows make0 tags`,
+    );
+  }
+  if (which === 1) {
+    check(result.len === 0, `optoptstrres rows make1 ${result.len}`);
+    console.log(`wasm_optoptstrres_rows_make1=${result.len}`);
+    if (result.ptr !== 0) e.octo_free(result.ptr);
+  } else {
+    for (const index of active) freeActive(result.rows[index][3]);
+    freeActive(result.ptr);
+  }
+  e.octo_free(out);
+}
+
+const optOkpStrEchoHi = allocString("hi");
+echoOptOptResCase(
+  "optokpstrres_echo_some_ok_some",
+  "wasm_optokpstrres_echo",
+  [0n, 0n, 0n, optOkpStrEchoHi.ptr, 2n],
+  showOptOkpRes,
+  "some:ok:some:hi",
+  "0:0:0",
+  2,
+);
+echoOptOptResCase(
+  "optokpstrres_echo_some_ok_none",
+  "wasm_optokpstrres_echo",
+  [0n, 0n, 5n, 11, 13n],
+  showOptOkpRes,
+  "some:ok:none",
+  "0:0:1",
+  0,
+);
+const optOkpStrEchoOops = allocString("oops");
+echoOptOptResCase(
+  "optokpstrres_echo_some_err_plain",
+  "wasm_optokpstrres_echo",
+  [0n, 5n, 7n, optOkpStrEchoOops.ptr, 4n],
+  showOptOkpRes,
+  "some:err:plain:oops",
+  "0:1:0",
+  4,
+);
+echoOptOptResCase(
+  "optokpstrres_echo_none",
+  "wasm_optokpstrres_echo",
+  [3n, 4n, 7n, 11, 13n],
+  showOptOkpRes,
+  "none",
+  "1:0:0",
+  0,
+);
+for (const [which, expected, tags, len] of [
+  [0, "some:ok:some:made!", "0:0:0", 5],
+  [1, "some:ok:none", "0:0:1", 0],
+  [2, "some:err:plain:bad?", "0:1:0", 4],
+  [3, "none", "1:0:0", 0],
+  [4, "some:ok:some:", "0:0:0", 0],
+]) {
+  const out = e.octo_alloc(40n);
+  e.wasm_optokpstrres_make(out, BigInt(which));
+  const row = readOptOptResOpt(out);
+  const tagText = `${row[0]}:${row[1]}:${row[2]}`;
+  check(
+    showOptOkpRes(row) === expected && tagText === tags && row[4] === len,
+    `optokpstrres make${which} ${tagText},${showOptOkpRes(row)},${row[4]}`,
+  );
+  console.log(
+    `wasm_optokpstrres_make${which}=${tagText},${showOptOkpRes(row)},${row[4]}`,
+  );
+  freeActive(row[3]);
+  e.octo_free(out);
+}
+const optOkpStrWrapX = allocString("x");
+echoOptOptResCase(
+  "optokpstrres_wrap_ok_some",
+  "wasm_optokpstrres_wrap",
+  [0n, 0n, 0n, optOkpStrWrapX.ptr, 1n],
+  showOptOkpRes,
+  "some:err:plain:<x>",
+  "0:1:0",
+  3,
+);
+echoOptOptResCase(
+  "optokpstrres_wrap_ok_none",
+  "wasm_optokpstrres_wrap",
+  [0n, 0n, 9n, 11, 13n],
+  showOptOkpRes,
+  "some:err:plain:none",
+  "0:1:0",
+  4,
+);
+const optOkpStrWrapY = allocString("y");
+echoOptOptResCase(
+  "optokpstrres_wrap_err_plain",
+  "wasm_optokpstrres_wrap",
+  [0n, 4n, 7n, optOkpStrWrapY.ptr, 1n],
+  showOptOkpRes,
+  "some:ok:some:y?",
+  "0:0:0",
+  2,
+);
+echoOptOptResCase(
+  "optokpstrres_wrap_none",
+  "wasm_optokpstrres_wrap",
+  [3n, 4n, 7n, 11, 13n],
+  showOptOkpRes,
+  "none",
+  "1:0:0",
+  0,
+);
+const optOkpStrRowsOops = allocString("oops");
+const optOkpStrRowsZ = allocString("z");
+echoOptOptResRowsCase(
+  "optokpstrres_rows_echo",
+  "wasm_optokpstrres_rows_echo",
+  [
+    [0, 0, 0, optOkpStrRowsOops.ptr, optOkpStrRowsOops.len],
+    [0, 0, 5, 11, 13],
+    [0, 5, 7, optOkpStrRowsZ.ptr, optOkpStrRowsZ.len],
+    [3, 5, 7, 11, 13],
+  ],
+  showOptOkpRes,
+  "some:ok:some:oops;some:ok:none;some:err:plain:z;none",
+  [0, 2],
+);
+for (const [which, expected, active] of [
+  [0, "some:ok:some:ab;some:ok:none;some:err:plain:cd;none", [0, 2]],
+  [1, "", []],
+  [2, "none", []],
+]) {
+  const out = e.octo_alloc(16n);
+  e.wasm_optokpstrres_rows_make(out, BigInt(which));
+  const result = readOptOptResOptRows(out);
+  const text = result.rows.map(showOptOkpRes).join(";");
+  check(text === expected, `optokpstrres rows make${which} ${text}`);
+  if (which !== 1) console.log(`wasm_optokpstrres_rows_make${which}=${text}`);
+  if (which === 0) {
+    check(
+      result.rows
+        .map((row) => `${row[0]}:${row[1]}:${row[2]}`)
+        .join(";") === "0:0:0;0:0:1;0:1:0;1:0:0",
+      `optokpstrres rows make0 tags`,
+    );
+  }
+  if (which === 1) {
+    check(result.len === 0, `optokpstrres rows make1 ${result.len}`);
+    console.log(`wasm_optokpstrres_rows_make1=${result.len}`);
+    if (result.ptr !== 0) e.octo_free(result.ptr);
+  } else {
+    for (const index of active) freeActive(result.rows[index][3]);
+    freeActive(result.ptr);
+  }
+  e.octo_free(out);
+}
+
+const optPeOptStrEchoHi = allocString("hi");
+echoOptOptResCase(
+  "optpeoptstrres_echo_some_ok_plain",
+  "wasm_optpeoptstrres_echo",
+  [0n, 0n, 7n, optPeOptStrEchoHi.ptr, 2n],
+  showOptPeOptRes,
+  "some:ok:plain:hi",
+  "0:0:0",
+  2,
+);
+const optPeOptStrEchoOops = allocString("oops");
+echoOptOptResCase(
+  "optpeoptstrres_echo_some_err_some",
+  "wasm_optpeoptstrres_echo",
+  [0n, 5n, 0n, optPeOptStrEchoOops.ptr, 4n],
+  showOptPeOptRes,
+  "some:err:some:oops",
+  "0:1:0",
+  4,
+);
+echoOptOptResCase(
+  "optpeoptstrres_echo_some_err_none",
+  "wasm_optpeoptstrres_echo",
+  [0n, 5n, 7n, 11, 13n],
+  showOptPeOptRes,
+  "some:err:none",
+  "0:1:1",
+  0,
+);
+echoOptOptResCase(
+  "optpeoptstrres_echo_none",
+  "wasm_optpeoptstrres_echo",
+  [3n, 4n, 7n, 11, 13n],
+  showOptPeOptRes,
+  "none",
+  "1:0:0",
+  0,
+);
+for (const [which, expected, tags, len] of [
+  [0, "some:ok:plain:made!", "0:0:0", 5],
+  [1, "some:err:some:bad?", "0:1:0", 4],
+  [2, "some:err:none", "0:1:1", 0],
+  [3, "none", "1:0:0", 0],
+  [4, "some:ok:plain:", "0:0:0", 0],
+]) {
+  const out = e.octo_alloc(40n);
+  e.wasm_optpeoptstrres_make(out, BigInt(which));
+  const row = readOptOptResOpt(out);
+  const tagText = `${row[0]}:${row[1]}:${row[2]}`;
+  check(
+    showOptPeOptRes(row) === expected && tagText === tags && row[4] === len,
+    `optpeoptstrres make${which} ${tagText},${showOptPeOptRes(row)},${row[4]}`,
+  );
+  console.log(
+    `wasm_optpeoptstrres_make${which}=${tagText},${showOptPeOptRes(row)},${row[4]}`,
+  );
+  freeActive(row[3]);
+  e.octo_free(out);
+}
+const optPeOptStrWrapX = allocString("x");
+echoOptOptResCase(
+  "optpeoptstrres_wrap_ok_plain",
+  "wasm_optpeoptstrres_wrap",
+  [0n, 0n, 7n, optPeOptStrWrapX.ptr, 1n],
+  showOptPeOptRes,
+  "some:err:some:<x>",
+  "0:1:0",
+  3,
+);
+const optPeOptStrWrapY = allocString("y");
+echoOptOptResCase(
+  "optpeoptstrres_wrap_err_some",
+  "wasm_optpeoptstrres_wrap",
+  [0n, 4n, 0n, optPeOptStrWrapY.ptr, 1n],
+  showOptPeOptRes,
+  "some:ok:plain:y?",
+  "0:0:0",
+  2,
+);
+echoOptOptResCase(
+  "optpeoptstrres_wrap_err_none",
+  "wasm_optpeoptstrres_wrap",
+  [0n, 4n, 9n, 11, 13n],
+  showOptPeOptRes,
+  "some:ok:plain:none",
+  "0:0:0",
+  4,
+);
+echoOptOptResCase(
+  "optpeoptstrres_wrap_none",
+  "wasm_optpeoptstrres_wrap",
+  [3n, 4n, 9n, 11, 13n],
+  showOptPeOptRes,
+  "none",
+  "1:0:0",
+  0,
+);
+const optPeOptStrRowsOops = allocString("oops");
+const optPeOptStrRowsZ = allocString("z");
+echoOptOptResRowsCase(
+  "optpeoptstrres_rows_echo",
+  "wasm_optpeoptstrres_rows_echo",
+  [
+    [0, 0, 7, optPeOptStrRowsOops.ptr, optPeOptStrRowsOops.len],
+    [0, 5, 0, optPeOptStrRowsZ.ptr, optPeOptStrRowsZ.len],
+    [0, 5, 7, 11, 13],
+    [3, 5, 7, 11, 13],
+  ],
+  showOptPeOptRes,
+  "some:ok:plain:oops;some:err:some:z;some:err:none;none",
+  [0, 1],
+);
+for (const [which, expected, active] of [
+  [0, "some:ok:plain:ab;some:err:some:cd;some:err:none;none", [0, 1]],
+  [1, "", []],
+  [2, "none", []],
+]) {
+  const out = e.octo_alloc(16n);
+  e.wasm_optpeoptstrres_rows_make(out, BigInt(which));
+  const result = readOptOptResOptRows(out);
+  const text = result.rows.map(showOptPeOptRes).join(";");
+  check(text === expected, `optpeoptstrres rows make${which} ${text}`);
+  if (which !== 1) console.log(`wasm_optpeoptstrres_rows_make${which}=${text}`);
+  if (which === 0) {
+    check(
+      result.rows
+        .map((row) => `${row[0]}:${row[1]}:${row[2]}`)
+        .join(";") === "0:0:0;0:1:0;0:1:1;1:0:0",
+      `optpeoptstrres rows make0 tags`,
+    );
+  }
+  if (which === 1) {
+    check(result.len === 0, `optpeoptstrres rows make1 ${result.len}`);
+    console.log(`wasm_optpeoptstrres_rows_make1=${result.len}`);
+    if (result.ptr !== 0) e.octo_free(result.ptr);
+  } else {
+    for (const index of active) freeActive(result.rows[index][3]);
+    freeActive(result.ptr);
+  }
+  e.octo_free(out);
+}
+
 e.octo_runtime_finish();
 console.log("wasm_finish=ok");
 

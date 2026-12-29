@@ -925,10 +925,16 @@ semantics, tests, and measurements.
      standalone `Result[Option[Str], Option[Str]]` values and C-ABI list
      rows as 32-byte `%T.CResultOptionStr` aggregates with independent
      result/option tag normalization, zeroed option `None` payloads,
-     string transfer/cloning, and backend/wasm fixtures, and D373 adds
+     string transfer/cloning, and backend/wasm fixtures, D373 adds
      asymmetric `Result[Option[Str], Str]`/`Result[Str, Option[Str]]` values
      and C-ABI list rows reusing that aggregate with plain-`Str` option-tag
-     canonicalization and ownership.
+     canonicalization and ownership, and D374 adds outer-option
+     `Option[Result[Option[Str], Option[Str]]]`,
+     `Option[Result[Option[Str], Str]]`, and
+     `Option[Result[Str, Option[Str]]]` values and C-ABI list rows as 40-byte
+     `%T.COptionOptionStrResult` aggregates and 48-byte internal rows with
+     outer-tag normalization, zeroed `None` inner results, D372/D373 inner
+     conversion, and backend/wasm fixtures.
    - S0 boundary freeze and three-way differential corpus convention first;
      S1 backend contract and invariant-amendment decision; S2 machine-IR
      verification prototype (scratch until promoted); S3 first x86-64 Linux

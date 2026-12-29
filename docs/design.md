@@ -1225,9 +1225,11 @@ def main():
     direct nested scalar `Option[Option[Int]]`/`Option[Option[Bool]]`
     (D328/D363–D365), affine `Option[Str]`/`Result[Str, Str]` and
     direct nested affine `Str` option chains of depths two through
-    thirty-one (D368–D371) and `Result[Option[Str], Option[Str]]`/
-    `Result[Option[Str], Str]`/`Result[Str, Option[Str]]` (D372/D373) at any
-    element or nested leaf position (D323/D325/D368–D372),
+    thirty-one (D368–D371), `Result[Option[Str], Option[Str]]`/
+    `Result[Option[Str], Str]`/`Result[Str, Option[Str]]` (D372/D373), and
+    `Option[Result[Option[Str], Option[Str]]]`/
+    `Option[Result[Option[Str], Str]]`/`Option[Result[Str, Option[Str]]]`
+    (D374) at any element or nested leaf position (D323/D325/D368–D374),
     `Option[List[...]]` elements (D326), and
     recursively nested lists over those elements (D036/D095/D097, C ABI only)
     maps to `%T.CList = { ptr, i64 }`, emitted only when used.
@@ -1323,7 +1325,14 @@ def main():
     `Result[Option[Str], Str]`/`Result[Str, Option[Str]]` values and rows
     (same aggregate and row layouts, with plain `Str` sides ignoring any
     incoming option tag, emitting canonical option tag `0`, and owning the
-    active buffer). `Int`
+    active buffer), and by D374 to the outer-option
+    `Option[Result[Option[Str], Option[Str]]]`,
+    `Option[Result[Option[Str], Str]]`, and
+    `Option[Result[Str, Option[Str]]]` values and rows via a 40-byte
+    `%T.COptionOptionStrResult = { i64, %T.CResultOptionStr }` aggregate and
+    stride-aware 48-byte internal enum rows (outer tag `0`=`Some`/non-zero
+    normalized `1`=`None`; `None` zeroes the inner result without transfer or
+    clone and `Some` delegates to the D372/D373 conversion). `Int`
     elements are
     contiguous `i64`/`int64_t`; `Bool` elements are one byte each (`0`/`1`,
     LLVM `i1` in memory, Rust `u8`/C `_Bool`). Parameters and returns
@@ -1652,11 +1661,28 @@ def main():
     side ignores any incoming option tag, emits canonical tag `0`, takes
     ownership of the active buffer, and uses the same 32-byte C aggregate;
     the internal owned result layout places a plain `Str` payload at the
-    shared payload start. `Result` over mixed-result payloads,
+    shared payload start. D374 extends the profile to
+    `Option[Result[Option[Str], Option[Str]]]`,
+    `Option[Result[Option[Str], Str]]`, and
+    `Option[Result[Str, Option[Str]]]` values and `List[...]` rows
+    (including nested lists and `Option[List[...]]` compositions) as
+    40-byte `%T.COptionOptionStrResult = type { i64, %T.CResultOptionStr }`
+    C values with layout `{outer tag, result tag, option tag, ptr, len}`
+    and 48-byte internal owned rows: the outer tag normalizes
+    `0`=`Some`/non-zero=`None` to `0`/`1`, `None` zeroes the inner result,
+    option tag, `ptr`, and `len` without transfer or clone, and `Some`
+    delegates to the D372/D373 conversion; native SysV passes and returns
+    40-byte values through `byval`/hidden `sret`, and wasm32 uses a 40-byte
+    sret out buffer plus flattened outer/result/option tags, 32-bit pointer
+    with padding, and length. `Result` over mixed-result payloads,
     `Result[Option[Str], Option[List[...]]]`, deeper option nesting inside
-    `Result`, `List[Result[Str, List[Int]]]`, `List[Result[Int,
-    Option[Str]]]`, and other mixed payloads (`Str`/list, `Str`/struct)
-    remain rejected; internal `Result` layout is unchanged.
+    `Result`, `Option[Option[Result[...]]]`,
+    `Option[Result[Option[Option[Str]], Str]]`,
+    `Option[Result[Option[Str], Int]]`,
+    `Option[Result[Option[Str], Option[List[...]]]]`,
+    `List[Result[Str, List[Int]]]`, `List[Result[Int, Option[Str]]]`, and
+    other mixed payloads (`Str`/list, `Str`/struct) remain rejected;
+    internal `Result` layout is unchanged.
   - Standalone and list-element two-element scalar structural tuples
     (D349/D350, C ABI only) admit exactly two elements that are each `Bool`
     or `Int` as extern/export parameters and returns and as C-ABI list
@@ -1769,7 +1795,10 @@ def main():
   `List[Option[Result[...]]]` rows, standalone `Option[Result[Str, Str]]`
   values (D367), their `List[Option[Result[Str, Str]]]` rows (such as
   `Result[Option[Result[...]], ...]`), `Result[Option[Str], Option[List[...]]]`,
-  and deeper option nesting inside `Result` (D372/D373), other non-scalar
+  deeper option nesting inside `Result` (D372/D373), `Option[Option[Result[...]]]`,
+  `Option[Result[Option[Option[Str]], Str]]`,
+  `Option[Result[Option[Str], Int]]`, and
+  `Option[Result[Option[Str], Option[List[...]]]]` (D374), other non-scalar
   `Result` payloads (such as `Str`/list or `Str`/struct),
   nested scalar option chains deeper than depth thirty-one
   (including as list elements), affine direct nested `Str` options deeper
@@ -2327,7 +2356,10 @@ path in trap strings) and snapshotted exactly.
   two through thirty-one and their C-ABI list rows from D371, and
   `Result[Option[Str], Option[Str]]`, `Result[Option[Str], Str]`, and
   `Result[Str, Option[Str]]` values and their C-ABI list rows from D372/D373,
-  aggregates, affine nested options deeper than depth thirty-one, nested
+  `Option[Result[Option[Str], Option[Str]]]`,
+  `Option[Result[Option[Str], Str]]`, and
+  `Option[Result[Str, Option[Str]]]` values and their C-ABI list rows from
+  D374, aggregates, affine nested options deeper than depth thirty-one, nested
   options beyond depth thirty-one, or owned
   `Str` returns on the native Rust ABI) are
   deferred

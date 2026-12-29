@@ -2198,9 +2198,14 @@ conversion on all three targets, and D372 adds standalone
 `Result[Option[Str], Option[Str]]` values and list rows as 32-byte
 `%T.CResultOptionStr` aggregates with independent result/option tag
 normalization, zeroed option `None` payloads, and string transfer/cloning on
-all three targets, and D373 adds asymmetric `Result[Option[Str], Str]` and
+all three targets, D373 adds asymmetric `Result[Option[Str], Str]` and
 `Result[Str, Option[Str]]` values and list rows reusing that aggregate with
-plain-`Str` option-tag canonicalization and ownership, and D329 aligns owned
+plain-`Str` option-tag canonicalization and ownership, and D374 adds
+`Option[Result[Option[Str], Option[Str]]]`,
+`Option[Result[Option[Str], Str]]`, and `Option[Result[Str, Option[Str]]]`
+values and list rows as 40-byte `%T.COptionOptionStrResult` aggregates and
+48-byte internal rows with outer-tag normalization, zeroed `None` inner
+results, and D372/D373 inner conversion, and D329 aligns owned
 x86-64 `Bool` payload normalization with LLVM
 non-zero-to-true semantics for scalar/nested `Option`/`Result` values and
 list rows, D330 adds owned x86-64 internal nested affine enum payload
@@ -2337,9 +2342,14 @@ recursive conversion on all three targets, D372 adds standalone
 `Result[Option[Str], Option[Str]]` values and list rows as 32-byte
 `%T.CResultOptionStr` aggregates with independent result/option tag
 normalization, zeroed option `None` payloads, and string transfer/cloning on
-all three targets, and D373 adds asymmetric `Result[Option[Str], Str]` and
+all three targets, D373 adds asymmetric `Result[Option[Str], Str]` and
 `Result[Str, Option[Str]]` values and list rows reusing that aggregate with
-plain-`Str` option-tag canonicalization and ownership, while still rejecting
+plain-`Str` option-tag canonicalization and ownership, and D374 adds
+`Option[Result[Option[Str], Option[Str]]]`,
+`Option[Result[Option[Str], Str]]`, and `Option[Result[Str, Option[Str]]]`
+values and list rows as 40-byte `%T.COptionOptionStrResult` aggregates and
+48-byte internal rows with outer-tag normalization, zeroed `None` inner
+results, and D372/D373 inner conversion, while still rejecting
 `Result` over
 mixed-result payloads, affine direct nested `Str` options deeper
 than depth thirty-one, multi-field user enums, depth-thirty-two nested scalar

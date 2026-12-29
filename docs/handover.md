@@ -182,13 +182,13 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 444 |
+| compiler unit tests | 447 |
 | UI cases | 183 |
 | run cases | 72 |
 | oracle cases | 73 |
 | trace cases | 41 |
 | prove cases | 229 |
-| wasm C exports | 177 |
+| wasm C exports | 192 |
 <!-- octo-dev counts end -->
 
 Self-contained verification commands:
@@ -1190,7 +1190,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   asymmetric `Result[Option[Str], Str]`/`Result[Str, Option[Str]]` values and
   list rows (D373: same 32-byte aggregate and 40-byte internal rows, plain
   `Str` sides canonicalizing option tag `0` and taking ownership while
-  ignoring incoming option tags), and their
+  ignoring incoming option tags), outer-option
+  `Option[Result[Option[Str], Option[Str]]]`,
+  `Option[Result[Option[Str], Str]]`, and
+  `Option[Result[Str, Option[Str]]]` values and list rows (D374: 40-byte
+  `%T.COptionOptionStrResult = { i64, %T.CResultOptionStr }` aggregates and
+  stride-aware 48-byte internal rows with outer-tag normalization, zeroed
+  `None` inner results, and D372/D373 inner conversion), and their
   corresponding `extern "C"` call/return conversions, while structs outside
   that profile, other general aggregates, and affine
   direct nested `Str` options deeper than depth thirty-one (D371) or scalar
@@ -1606,9 +1612,21 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   transfers or clones the active string, while a plain `Str` side ignores any
   incoming option tag, emits canonical tag `0`, takes ownership of the active
   buffer, and places the plain string at the shared payload start in internal
-  rows. `Result`
-  over mixed-result payloads, `Result[Option[Str], Option[List[...]]]`, and
-  deeper option nesting inside `Result` stay rejected; affine
+  rows. D374 extends the profile to outer-option
+  `Option[Result[Option[Str], Option[Str]]]`,
+  `Option[Result[Option[Str], Str]]`, and
+  `Option[Result[Str, Option[Str]]]` values and `List[...]` rows (including
+  nested lists and `Option[List[...]]` compositions) as 40-byte
+  `%T.COptionOptionStrResult = { i64, %T.CResultOptionStr }` aggregates and
+  stride-aware 48-byte internal rows: the outer tag normalizes `0`=`Some`/
+  non-zero `1`=`None`, `None` zeroes the inner result, option tag, `ptr`, and
+  `len` without transfer or clone, and `Some` delegates to the D372/D373
+  conversion. `Result`
+  over mixed-result payloads, `Result[Option[Str], Option[List[...]]]`,
+  deeper option nesting inside `Result`, `Option[Option[Result[...]]]`,
+  `Option[Result[Option[Option[Str]], Str]]`,
+  `Option[Result[Option[Str], Int]]`, and
+  `Option[Result[Option[Str], Option[List[...]]]]` stay rejected; affine
   direct nested `Str` options deeper than depth thirty-one stay rejected (D371).
   Field 0
   is the normalized tag (`0` `Ok`, non-zero `1` `Err`);
@@ -2066,6 +2084,11 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   `Result[Option[Str], Str]`/`Result[Str, Option[Str]]` values and list rows,
   where plain `Str` sides take ownership of the active buffer, ignore any
   incoming option tag, and emit canonical option tag `0`.
+  D374 extends the same wasm32 out buffers/rows to
+  40-byte `{i64 outer tag, i64 result tag, i64 option tag, i32 pointer with
+  padding, i64 length}` values and list rows (JS argument order outer tag,
+  result tag, option tag, pointer number, length BigInt), zeroing the inner
+  result on outer `None` and delegating `Some` to D372/D373.
   `--target`
   requires `--library`; do not add
   `run`/WASI/host imports without a new decision.
@@ -2198,7 +2221,17 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D373 is the latest recorded slice (asymmetric direct C-ABI
+D374 is the latest recorded slice (outer-option direct C-ABI
+`Option[Result[Option[Str], Option[Str]]]`,
+`Option[Result[Option[Str], Str]]`, and
+`Option[Result[Str, Option[Str]]]` values and `List[...]` rows, including
+nested lists and `Option[List[...]]` compositions, on LLVM, owned x86-64, and
+wasm, using 40-byte `%T.COptionOptionStrResult = { i64,
+%T.CResultOptionStr }` aggregates and stride-aware 48-byte internal owned
+rows with outer-tag normalization, zeroed `None` inner results,
+D372/D373 inner conversion, backend differential fixtures, and freestanding
+wasm fixture/Node host coverage with 192 C exports and refreshed
+`tests/wasm/expected.ll`/`expected.stdout`), following D373 (asymmetric direct C-ABI
 `Result[Option[Str], Str]` and `Result[Str, Option[Str]]` values and
 `List[Result[...]]` rows, including nested lists and `Option[List[...]]`
 compositions, on LLVM, owned x86-64, and wasm, reusing the 32-byte
@@ -2621,7 +2654,11 @@ conversion on all three targets; D372 adds standalone
 normalization, zeroed option `None` payloads, and string transfer/cloning on
 all three targets; D373 adds asymmetric `Result[Option[Str], Str]` and
 `Result[Str, Option[Str]]` values and list rows reusing that 32-byte
-aggregate and canonicalizing plain `Str` option tags; D329 aligns owned
+aggregate and canonicalizing plain `Str` option tags; D374 adds
+`Option[Result[Option[Str], Option[Str]]]`,
+`Option[Result[Option[Str], Str]]`, and
+`Option[Result[Str, Option[Str]]]` values and list rows as 40-byte
+`%T.COptionOptionStrResult` aggregates and 48-byte internal rows; D329 aligns owned
 x86-64 `Bool` payload normalization with LLVM non-zero-to-true semantics for
 scalar/nested `Option`/`Result` values and list rows; D330 adds owned x86-64
 internal nested affine enum payload fields with recursive layout/clone/drop;
@@ -2732,9 +2769,13 @@ direct nested affine `Str` option values and their C-ABI list rows to depths
 `2..=31` with dynamically emitted `%T.COption...Str` chains and
 `8*(depth+2)`-byte rows, D372 adds standalone
 `Result[Option[Str], Option[Str]]` values and their C-ABI list rows with
-32-byte `%T.CResultOptionStr` aggregates, and D373 adds asymmetric
+32-byte `%T.CResultOptionStr` aggregates, D373 adds asymmetric
 `Result[Option[Str], Str]` and `Result[Str, Option[Str]]` values and list
-rows reusing that aggregate. The
+rows reusing that aggregate, and D374 adds
+`Option[Result[Option[Str], Option[Str]]]`,
+`Option[Result[Option[Str], Str]]`, and
+`Option[Result[Str, Option[Str]]]` values and list rows with 40-byte
+`%T.COptionOptionStrResult` aggregates. The
 owned subset
 currently covers 72/72 `tests/run`
 fixtures (`hello`, `const_values`, `helper`,

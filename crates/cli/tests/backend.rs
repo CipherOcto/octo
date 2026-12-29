@@ -18295,3 +18295,1068 @@ def main():
     );
     assert_eq!(stdout(&llvm_run), expected);
 }
+
+#[test]
+fn owned_library_exports_option_str_result_options_and_lists() {
+    let temp = TempDir::new("library-option-str-result-options");
+    let source = temp.path().join("owned_option_str_result_option.octo");
+    fs::write(
+        &source,
+        r#"export "C" def op_echo(x: Option[Result[Option[Str], Str]]) -> Option[Result[Option[Str], Str]]:
+    return x
+
+export "C" def op_make(which: Int) -> Option[Result[Option[Str], Str]]:
+    if which == 0:
+        return Some(Ok(Some("ok" + "!")))
+    if which == 1:
+        return Some(Ok(None))
+    if which == 2:
+        return Some(Err("bad" + "!"))
+    return None
+
+export "C" def op_code(x: Option[Result[Option[Str], Str]]) -> Int:
+    match x:
+        case Some(r):
+            match r:
+                case Ok(inner):
+                    match inner:
+                        case Some(s):
+                            return len(s)
+                        case None:
+                            return -1
+                case Err(s):
+                    return 100 + len(s)
+        case None:
+            return -2
+
+export "C" def op_rows_echo(xs: List[Option[Result[Option[Str], Str]]]) -> List[Option[Result[Option[Str], Str]]]:
+    return xs
+
+export "C" def op_rows_make() -> List[Option[Result[Option[Str], Str]]]:
+    rows: List[Option[Result[Option[Str], Str]]] = [Some(Ok(Some("a" + "b"))), Some(Ok(None)), Some(Err("c" + "d")), None]
+    return rows
+
+export "C" def op_nested_echo(xs: List[List[Option[Result[Option[Str], Str]]]]) -> List[List[Option[Result[Option[Str], Str]]]]:
+    return xs
+
+export "C" def op_opt_list_echo(x: Option[List[Option[Result[Option[Str], Str]]]]) -> Option[List[Option[Result[Option[Str], Str]]]]:
+    return x
+
+export "C" def ep_echo(x: Option[Result[Str, Option[Str]]]) -> Option[Result[Str, Option[Str]]]:
+    return x
+
+export "C" def ep_make(which: Int) -> Option[Result[Str, Option[Str]]]:
+    if which == 0:
+        return Some(Ok("yes" + "!"))
+    if which == 1:
+        return Some(Err(Some("bad" + "!")))
+    if which == 2:
+        return Some(Err(None))
+    return None
+
+export "C" def ep_code(x: Option[Result[Str, Option[Str]]]) -> Int:
+    match x:
+        case Some(r):
+            match r:
+                case Ok(s):
+                    return len(s)
+                case Err(inner):
+                    match inner:
+                        case Some(s):
+                            return 100 + len(s)
+                        case None:
+                            return -1
+        case None:
+            return -2
+
+export "C" def ep_rows_echo(xs: List[Option[Result[Str, Option[Str]]]]) -> List[Option[Result[Str, Option[Str]]]]:
+    return xs
+
+export "C" def ep_rows_make() -> List[Option[Result[Str, Option[Str]]]]:
+    rows: List[Option[Result[Str, Option[Str]]]] = [Some(Ok("a" + "b")), Some(Err(Some("c" + "d"))), Some(Err(None)), None]
+    return rows
+
+export "C" def ep_nested_echo(xs: List[List[Option[Result[Str, Option[Str]]]]]) -> List[List[Option[Result[Str, Option[Str]]]]]:
+    return xs
+
+export "C" def ep_opt_list_echo(x: Option[List[Option[Result[Str, Option[Str]]]]]) -> Option[List[Option[Result[Str, Option[Str]]]]]:
+    return x
+
+export "C" def sym_echo(x: Option[Result[Option[Str], Option[Str]]]) -> Option[Result[Option[Str], Option[Str]]]:
+    return x
+
+export "C" def sym_make(which: Int) -> Option[Result[Option[Str], Option[Str]]]:
+    if which == 0:
+        return Some(Ok(Some("a" + "b")))
+    if which == 1:
+        return Some(Ok(None))
+    if which == 2:
+        return Some(Err(Some("c" + "d")))
+    if which == 3:
+        return Some(Err(None))
+    return None
+
+export "C" def sym_rows_echo(xs: List[Option[Result[Option[Str], Option[Str]]]]) -> List[Option[Result[Option[Str], Option[Str]]]]:
+    return xs
+"#,
+    )
+    .expect("write option option-str result library fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let owned_archive = temp.path().join("liboptoptstrresown.a");
+    let llvm_archive = temp.path().join("liboptoptstrresllvm.a");
+    for (backend, archive) in [(Some("owned"), &owned_archive), (None, &llvm_archive)] {
+        let build = octo(backend)
+            .args([
+                "build",
+                source_str,
+                "--library",
+                "-o",
+                archive.to_str().unwrap(),
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "library build failed: {}",
+            stderr(&build)
+        );
+    }
+    let runtime = temp.path().join("libocto_runtime_host.a");
+    let runtime_build = octo(None)
+        .args(["runtime", "--host", "-o"])
+        .arg(&runtime)
+        .output()
+        .expect("octo runtime starts");
+    assert!(
+        runtime_build.status.success(),
+        "host runtime write failed: {}",
+        stderr(&runtime_build)
+    );
+    let host_source = temp.path().join("host.rs");
+    fs::write(
+        &host_source,
+        r#"#[repr(C)]
+#[derive(Clone, Copy)]
+struct CStrOpt { tag: i64, ptr: i64, len: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CResOpt { tag: i64, inner: CStrOpt }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct COptResOpt { tag: i64, inner: CResOpt }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct COptResOptList { ptr: *mut COptResOpt, len: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct COptResOptGrid { ptr: *mut COptResOptList, len: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct COptRows { tag: i64, value: COptResOptList }
+unsafe extern "C" {
+    fn op_echo(x: COptResOpt) -> COptResOpt;
+    fn op_make(which: i64) -> COptResOpt;
+    fn op_code(x: COptResOpt) -> i64;
+    fn op_rows_echo(xs: COptResOptList) -> COptResOptList;
+    fn op_rows_make() -> COptResOptList;
+    fn op_nested_echo(xs: COptResOptGrid) -> COptResOptGrid;
+    fn op_opt_list_echo(x: COptRows) -> COptRows;
+    fn ep_echo(x: COptResOpt) -> COptResOpt;
+    fn ep_make(which: i64) -> COptResOpt;
+    fn ep_code(x: COptResOpt) -> i64;
+    fn ep_rows_echo(xs: COptResOptList) -> COptResOptList;
+    fn ep_rows_make() -> COptResOptList;
+    fn ep_nested_echo(xs: COptResOptGrid) -> COptResOptGrid;
+    fn ep_opt_list_echo(x: COptRows) -> COptRows;
+    fn sym_echo(x: COptResOpt) -> COptResOpt;
+    fn sym_make(which: i64) -> COptResOpt;
+    fn sym_rows_echo(xs: COptResOptList) -> COptResOptList;
+    fn octo_alloc(size: i64) -> *mut u8;
+    fn octo_free(ptr: *mut u8);
+    fn octo_runtime_finish();
+}
+fn own_bytes(bytes: &[u8]) -> (i64, i64) {
+    let ptr = unsafe { octo_alloc(bytes.len() as i64) };
+    if !bytes.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len()) };
+    }
+    (ptr as i64, bytes.len() as i64)
+}
+fn take_bytes(ptr: i64, len: i64) -> String {
+    let bytes = if len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(ptr as *const u8, len as usize) }.to_vec()
+    };
+    unsafe { octo_free(ptr as *mut u8) };
+    String::from_utf8(bytes).expect("utf-8")
+}
+fn some_ok_some(bytes: &[u8]) -> COptResOpt {
+    let (ptr, len) = own_bytes(bytes);
+    COptResOpt { tag: 0, inner: CResOpt { tag: 0, inner: CStrOpt { tag: 0, ptr, len } } }
+}
+fn some_ok_none_garbage() -> COptResOpt {
+    COptResOpt { tag: 0, inner: CResOpt { tag: 0, inner: CStrOpt { tag: 5, ptr: 11, len: 13 } } }
+}
+fn some_err_plain(bytes: &[u8]) -> COptResOpt {
+    let (ptr, len) = own_bytes(bytes);
+    COptResOpt { tag: 0, inner: CResOpt { tag: 7, inner: CStrOpt { tag: 9, ptr, len } } }
+}
+fn none_garbage() -> COptResOpt {
+    COptResOpt { tag: 4, inner: CResOpt { tag: 3, inner: CStrOpt { tag: 2, ptr: 99, len: 77 } } }
+}
+fn ep_some_ok_plain(bytes: &[u8]) -> COptResOpt {
+    let (ptr, len) = own_bytes(bytes);
+    COptResOpt { tag: 0, inner: CResOpt { tag: 0, inner: CStrOpt { tag: 7, ptr, len } } }
+}
+fn ep_some_err_some(bytes: &[u8]) -> COptResOpt {
+    let (ptr, len) = own_bytes(bytes);
+    COptResOpt { tag: 0, inner: CResOpt { tag: 5, inner: CStrOpt { tag: 0, ptr, len } } }
+}
+fn ep_some_err_none_garbage() -> COptResOpt {
+    COptResOpt { tag: 0, inner: CResOpt { tag: 5, inner: CStrOpt { tag: 9, ptr: 11, len: 13 } } }
+}
+fn sym_some_ok_some(bytes: &[u8]) -> COptResOpt {
+    some_ok_some(bytes)
+}
+fn sym_some_ok_none() -> COptResOpt {
+    some_ok_none_garbage()
+}
+fn sym_some_err_some(bytes: &[u8]) -> COptResOpt {
+    let (ptr, len) = own_bytes(bytes);
+    COptResOpt { tag: 0, inner: CResOpt { tag: 5, inner: CStrOpt { tag: 0, ptr, len } } }
+}
+fn sym_some_err_none() -> COptResOpt {
+    ep_some_err_none_garbage()
+}
+fn show_op(value: COptResOpt) -> String {
+    if value.tag != 0 {
+        return format!(
+            "none:{}:{}:{},{}",
+            value.inner.tag, value.inner.inner.tag, value.inner.inner.ptr, value.inner.inner.len
+        );
+    }
+    if value.inner.tag == 0 {
+        let opt = value.inner.inner;
+        if opt.tag == 0 {
+            format!("ok:some:{}", take_bytes(opt.ptr, opt.len))
+        } else if opt.tag == 1 {
+            "ok:none".to_string()
+        } else {
+            format!("ok:rawopt:{}", opt.tag)
+        }
+    } else {
+        let plain = value.inner.inner;
+        if plain.tag != 0 {
+            format!("err:rawopt:{}", plain.tag)
+        } else {
+            format!("err:plain:{}", take_bytes(plain.ptr, plain.len))
+        }
+    }
+}
+fn show_ep(value: COptResOpt) -> String {
+    if value.tag != 0 {
+        return format!(
+            "none:{}:{}:{},{}",
+            value.inner.tag, value.inner.inner.tag, value.inner.inner.ptr, value.inner.inner.len
+        );
+    }
+    if value.inner.tag == 0 {
+        let plain = value.inner.inner;
+        if plain.tag != 0 {
+            format!("ok:rawopt:{}", plain.tag)
+        } else {
+            format!("ok:plain:{}", take_bytes(plain.ptr, plain.len))
+        }
+    } else {
+        let opt = value.inner.inner;
+        if opt.tag == 0 {
+            format!("err:some:{}", take_bytes(opt.ptr, opt.len))
+        } else if opt.tag == 1 {
+            "err:none".to_string()
+        } else {
+            format!("err:rawopt:{}", opt.tag)
+        }
+    }
+}
+fn show_sym(value: COptResOpt) -> String {
+    if value.tag != 0 {
+        return format!(
+            "none:{}:{}:{},{}",
+            value.inner.tag, value.inner.inner.tag, value.inner.inner.ptr, value.inner.inner.len
+        );
+    }
+    let opt = value.inner.inner;
+    let side = if value.inner.tag == 0 { "ok" } else { "err" };
+    if opt.tag == 0 {
+        format!("{side}:some:{}", take_bytes(opt.ptr, opt.len))
+    } else if opt.tag == 1 {
+        format!("{side}:none")
+    } else {
+        format!("{side}:rawopt:{}", opt.tag)
+    }
+}
+fn alloc_rows(rows: &[COptResOpt]) -> COptResOptList {
+    let ptr = unsafe { octo_alloc((rows.len() * 40) as i64) } as *mut COptResOpt;
+    for (index, row) in rows.iter().enumerate() {
+        unsafe { ptr.add(index).write(*row) };
+    }
+    COptResOptList { ptr, len: rows.len() as i64 }
+}
+fn take_rows(rows: COptResOptList) -> Vec<COptResOpt> {
+    let out: Vec<COptResOpt> = if rows.len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(rows.ptr, rows.len as usize) }.to_vec()
+    };
+    if !rows.ptr.is_null() {
+        unsafe { octo_free(rows.ptr as *mut u8) };
+    }
+    out
+}
+fn take_rows_op(rows: COptResOptList) -> String {
+    take_rows(rows).iter().map(|row| show_op(*row)).collect::<Vec<_>>().join(";")
+}
+fn take_rows_ep(rows: COptResOptList) -> String {
+    take_rows(rows).iter().map(|row| show_ep(*row)).collect::<Vec<_>>().join(";")
+}
+fn take_rows_sym(rows: COptResOptList) -> String {
+    take_rows(rows).iter().map(|row| show_sym(*row)).collect::<Vec<_>>().join(";")
+}
+fn alloc_grid(groups: &[Vec<COptResOpt>]) -> COptResOptGrid {
+    let ptr = unsafe { octo_alloc((groups.len() * 16) as i64) } as *mut COptResOptList;
+    for (index, group) in groups.iter().enumerate() {
+        unsafe { ptr.add(index).write(alloc_rows(group)) };
+    }
+    COptResOptGrid { ptr, len: groups.len() as i64 }
+}
+fn take_grid(grid: COptResOptGrid, ep: bool) -> String {
+    let groups: Vec<COptResOptList> = if grid.len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(grid.ptr, grid.len as usize) }.to_vec()
+    };
+    let rendered = groups
+        .iter()
+        .map(|group| {
+            if ep {
+                take_rows_ep(*group)
+            } else {
+                take_rows_op(*group)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("|");
+    if !grid.ptr.is_null() {
+        unsafe { octo_free(grid.ptr as *mut u8) };
+    }
+    rendered
+}
+fn take_opt_list(value: COptRows, ep: bool) -> String {
+    if value.tag == 0 {
+        let rows = if ep {
+            take_rows_ep(value.value)
+        } else {
+            take_rows_op(value.value)
+        };
+        format!("some:{rows}")
+    } else if value.tag == 1 {
+        "none".to_string()
+    } else {
+        format!("rawtag:{}", value.tag)
+    }
+}
+fn main() {
+    unsafe {
+        println!("op_echo_ok={}", show_op(op_echo(some_ok_some(b"hi"))));
+        println!("op_echo_none={}", show_op(op_echo(some_ok_none_garbage())));
+        println!("op_echo_err={}", show_op(op_echo(some_err_plain(b"oops"))));
+        println!("op_echo_outer_none={}", show_op(op_echo(none_garbage())));
+        for which in 0..4 {
+            println!("op_m{}={}", which, show_op(op_make(which)));
+        }
+        println!("op_code_ok={}", op_code(some_ok_some(b"abc")));
+        println!("op_code_none={}", op_code(some_ok_none_garbage()));
+        println!("op_code_err={}", op_code(some_err_plain(b"wxyz")));
+        println!("op_code_outer_none={}", op_code(none_garbage()));
+        let rows = alloc_rows(&[
+            some_ok_some(b"ab"),
+            some_ok_none_garbage(),
+            some_err_plain(b"cd"),
+            none_garbage(),
+        ]);
+        println!("op_rows_echo={}", take_rows_op(op_rows_echo(rows)));
+        println!("op_rows_make={}", take_rows_op(op_rows_make()));
+        let grid = alloc_grid(&[vec![some_ok_some(b"pq"), some_err_plain(b"rs")], Vec::new()]);
+        println!("op_nested_echo={}", take_grid(op_nested_echo(grid), false));
+        let opt_rows = COptRows {
+            tag: 0,
+            value: alloc_rows(&[some_ok_some(b"xy"), some_err_plain(b"zw")]),
+        };
+        println!("op_opt_list={}", take_opt_list(op_opt_list_echo(opt_rows), false));
+        let opt_none = COptRows {
+            tag: 3,
+            value: COptResOptList { ptr: std::ptr::null_mut(), len: 0 },
+        };
+        println!("op_opt_none={}", take_opt_list(op_opt_list_echo(opt_none), false));
+
+        println!("ep_echo_ok={}", show_ep(ep_echo(ep_some_ok_plain(b"hi"))));
+        println!("ep_echo_some={}", show_ep(ep_echo(ep_some_err_some(b"oops"))));
+        println!("ep_echo_none={}", show_ep(ep_echo(ep_some_err_none_garbage())));
+        println!("ep_echo_outer_none={}", show_ep(ep_echo(none_garbage())));
+        for which in 0..4 {
+            println!("ep_m{}={}", which, show_ep(ep_make(which)));
+        }
+        println!("ep_code_ok={}", ep_code(ep_some_ok_plain(b"abc")));
+        println!("ep_code_some={}", ep_code(ep_some_err_some(b"wxyz")));
+        println!("ep_code_none={}", ep_code(ep_some_err_none_garbage()));
+        println!("ep_code_outer_none={}", ep_code(none_garbage()));
+        let rows = alloc_rows(&[
+            ep_some_ok_plain(b"ab"),
+            ep_some_err_some(b"cd"),
+            ep_some_err_none_garbage(),
+            none_garbage(),
+        ]);
+        println!("ep_rows_echo={}", take_rows_ep(ep_rows_echo(rows)));
+        println!("ep_rows_make={}", take_rows_ep(ep_rows_make()));
+        let grid = alloc_grid(&[
+            vec![ep_some_ok_plain(b"pq"), ep_some_err_some(b"rs")],
+            Vec::new(),
+        ]);
+        println!("ep_nested_echo={}", take_grid(ep_nested_echo(grid), true));
+        let opt_rows = COptRows {
+            tag: 0,
+            value: alloc_rows(&[ep_some_ok_plain(b"xy"), ep_some_err_some(b"zw")]),
+        };
+        println!("ep_opt_list={}", take_opt_list(ep_opt_list_echo(opt_rows), true));
+        let opt_none = COptRows {
+            tag: 3,
+            value: COptResOptList { ptr: std::ptr::null_mut(), len: 0 },
+        };
+        println!("ep_opt_none={}", take_opt_list(ep_opt_list_echo(opt_none), true));
+
+        println!("sym_echo_ok_some={}", show_sym(sym_echo(sym_some_ok_some(b"hi"))));
+        println!("sym_echo_ok_none={}", show_sym(sym_echo(sym_some_ok_none())));
+        println!("sym_echo_err_some={}", show_sym(sym_echo(sym_some_err_some(b"oops"))));
+        println!("sym_echo_err_none={}", show_sym(sym_echo(sym_some_err_none())));
+        println!("sym_echo_outer_none={}", show_sym(sym_echo(none_garbage())));
+        for which in 0..5 {
+            println!("sym_m{}={}", which, show_sym(sym_make(which)));
+        }
+        let rows = alloc_rows(&[
+            sym_some_ok_some(b"pq"),
+            sym_some_ok_none(),
+            sym_some_err_some(b"rs"),
+            sym_some_err_none(),
+        ]);
+        println!("sym_rows_echo={}", take_rows_sym(sym_rows_echo(rows)));
+        octo_runtime_finish();
+    }
+}
+"#,
+    )
+    .expect("write option option-str result host fixture");
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+    let compile_host = |library: &str, name: &str| {
+        let exe = temp.path().join(name);
+        let compile = Command::new(&rustc)
+            .args(["--edition=2024", "-C", "opt-level=2"])
+            .arg(&host_source)
+            .arg("-L")
+            .arg(format!("native={}", temp.path().display()))
+            .args(["-l", library, "-l", "static=octo_runtime_host", "-o"])
+            .arg(&exe)
+            .output()
+            .expect("rustc starts");
+        assert!(
+            compile.status.success(),
+            "host compile failed for {library}: {}",
+            stderr(&compile)
+        );
+        exe
+    };
+    let owned_host = compile_host("static=optoptstrresown", "host-owned");
+    let llvm_host = compile_host("static=optoptstrresllvm", "host-llvm");
+    let owned_ran = Command::new(&owned_host).output().expect("owned host runs");
+    let llvm_ran = Command::new(&llvm_host).output().expect("llvm host runs");
+    assert_eq!(
+        owned_ran.status.code(),
+        Some(0),
+        "owned stderr: {}",
+        stderr(&owned_ran)
+    );
+    assert_eq!(stderr(&owned_ran), "");
+    assert_eq!(
+        llvm_ran.status.code(),
+        Some(0),
+        "llvm stderr: {}",
+        stderr(&llvm_ran)
+    );
+    assert_eq!(stderr(&llvm_ran), "");
+    assert_eq!(
+        stdout(&owned_ran),
+        stdout(&llvm_ran),
+        "owned and LLVM library host outputs differ"
+    );
+    let expected = concat!(
+        "op_echo_ok=ok:some:hi\n",
+        "op_echo_none=ok:none\n",
+        "op_echo_err=err:plain:oops\n",
+        "op_echo_outer_none=none:0:0:0,0\n",
+        "op_m0=ok:some:ok!\n",
+        "op_m1=ok:none\n",
+        "op_m2=err:plain:bad!\n",
+        "op_m3=none:0:0:0,0\n",
+        "op_code_ok=3\n",
+        "op_code_none=-1\n",
+        "op_code_err=104\n",
+        "op_code_outer_none=-2\n",
+        "op_rows_echo=ok:some:ab;ok:none;err:plain:cd;none:0:0:0,0\n",
+        "op_rows_make=ok:some:ab;ok:none;err:plain:cd;none:0:0:0,0\n",
+        "op_nested_echo=ok:some:pq;err:plain:rs|\n",
+        "op_opt_list=some:ok:some:xy;err:plain:zw\n",
+        "op_opt_none=none\n",
+        "ep_echo_ok=ok:plain:hi\n",
+        "ep_echo_some=err:some:oops\n",
+        "ep_echo_none=err:none\n",
+        "ep_echo_outer_none=none:0:0:0,0\n",
+        "ep_m0=ok:plain:yes!\n",
+        "ep_m1=err:some:bad!\n",
+        "ep_m2=err:none\n",
+        "ep_m3=none:0:0:0,0\n",
+        "ep_code_ok=3\n",
+        "ep_code_some=104\n",
+        "ep_code_none=-1\n",
+        "ep_code_outer_none=-2\n",
+        "ep_rows_echo=ok:plain:ab;err:some:cd;err:none;none:0:0:0,0\n",
+        "ep_rows_make=ok:plain:ab;err:some:cd;err:none;none:0:0:0,0\n",
+        "ep_nested_echo=ok:plain:pq;err:some:rs|\n",
+        "ep_opt_list=some:ok:plain:xy;err:some:zw\n",
+        "ep_opt_none=none\n",
+        "sym_echo_ok_some=ok:some:hi\n",
+        "sym_echo_ok_none=ok:none\n",
+        "sym_echo_err_some=err:some:oops\n",
+        "sym_echo_err_none=err:none\n",
+        "sym_echo_outer_none=none:0:0:0,0\n",
+        "sym_m0=ok:some:ab\n",
+        "sym_m1=ok:none\n",
+        "sym_m2=err:some:cd\n",
+        "sym_m3=err:none\n",
+        "sym_m4=none:0:0:0,0\n",
+        "sym_rows_echo=ok:some:pq;ok:none;err:some:rs;err:none\n",
+    );
+    assert_eq!(stdout(&owned_ran), expected);
+    assert_eq!(stdout(&llvm_ran), expected);
+}
+
+#[test]
+fn owned_extern_c_option_str_result_option_values_match_llvm() {
+    let temp = TempDir::new("extern-option-str-result-options");
+    let bridge_source = temp.path().join("bridge.rs");
+    fs::write(
+        &bridge_source,
+        r#"#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CStrOpt { pub tag: i64, pub ptr: i64, pub len: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CResOpt { pub tag: i64, pub inner: CStrOpt }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct COptResOpt { pub tag: i64, pub inner: CResOpt }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct COptResOptList { pub ptr: *mut COptResOpt, pub len: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct COptResOptGrid { pub ptr: *mut COptResOptList, pub len: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct COptRows { pub tag: i64, pub value: COptResOptList }
+unsafe extern "C" {
+    fn octo_alloc(size: i64) -> *mut u8;
+    fn octo_free(ptr: *mut u8);
+}
+fn own_bytes(bytes: &[u8]) -> (i64, i64) {
+    let ptr = unsafe { octo_alloc(bytes.len() as i64) };
+    if !bytes.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len()) };
+    }
+    (ptr as i64, bytes.len() as i64)
+}
+fn take_len(ptr: i64, len: i64) -> i64 {
+    if len != 0 {
+        unsafe { std::slice::from_raw_parts(ptr as *const u8, len as usize) };
+    }
+    unsafe { octo_free(ptr as *mut u8) };
+    len
+}
+fn make_rows(rows: &[COptResOpt]) -> COptResOptList {
+    let ptr = unsafe { octo_alloc((rows.len() * 40) as i64) } as *mut COptResOpt;
+    for (index, row) in rows.iter().enumerate() {
+        unsafe { ptr.add(index).write(*row) };
+    }
+    COptResOptList { ptr, len: rows.len() as i64 }
+}
+fn make_grid(groups: &[Vec<COptResOpt>]) -> COptResOptGrid {
+    let ptr = unsafe { octo_alloc((groups.len() * 16) as i64) } as *mut COptResOptList;
+    for (index, group) in groups.iter().enumerate() {
+        unsafe { ptr.add(index).write(make_rows(group)) };
+    }
+    COptResOptGrid { ptr, len: groups.len() as i64 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_op_make(which: i64) -> COptResOpt {
+    if which == 0 {
+        let (ptr, len) = own_bytes(b"made!");
+        return COptResOpt { tag: 0, inner: CResOpt { tag: 0, inner: CStrOpt { tag: 0, ptr, len } } };
+    }
+    if which == 1 {
+        return COptResOpt { tag: 0, inner: CResOpt { tag: 0, inner: CStrOpt { tag: 5, ptr: 11, len: 13 } } };
+    }
+    if which == 2 {
+        let (ptr, len) = own_bytes(b"bad!");
+        return COptResOpt { tag: 0, inner: CResOpt { tag: 4, inner: CStrOpt { tag: 7, ptr, len } } };
+    }
+    COptResOpt { tag: 9, inner: CResOpt { tag: 3, inner: CStrOpt { tag: 2, ptr: 11, len: 13 } } }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_op_echo(x: COptResOpt) -> COptResOpt {
+    x
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_op_code(x: COptResOpt) -> i64 {
+    if x.tag != 0 {
+        return -2;
+    }
+    if x.inner.tag != 0 {
+        return 100 + take_len(x.inner.inner.ptr, x.inner.inner.len);
+    }
+    if x.inner.inner.tag != 0 {
+        return -1;
+    }
+    take_len(x.inner.inner.ptr, x.inner.inner.len)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_op_rows_make() -> COptResOptList {
+    let (pa, pb) = own_bytes(b"hi");
+    let (qa, qb) = own_bytes(b"err");
+    make_rows(&[
+        COptResOpt { tag: 0, inner: CResOpt { tag: 0, inner: CStrOpt { tag: 0, ptr: pa, len: pb } } },
+        COptResOpt { tag: 0, inner: CResOpt { tag: 0, inner: CStrOpt { tag: 5, ptr: 11, len: 13 } } },
+        COptResOpt { tag: 0, inner: CResOpt { tag: 4, inner: CStrOpt { tag: 7, ptr: qa, len: qb } } },
+        COptResOpt { tag: 9, inner: CResOpt { tag: 3, inner: CStrOpt { tag: 2, ptr: 11, len: 13 } } },
+    ])
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_op_rows_echo(xs: COptResOptList) -> COptResOptList {
+    xs
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_op_nested_echo(xs: COptResOptGrid) -> COptResOptGrid {
+    xs
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_op_opt_list_echo(x: COptRows) -> COptRows {
+    x
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_ep_make(which: i64) -> COptResOpt {
+    if which == 0 {
+        let (ptr, len) = own_bytes(b"made!");
+        return COptResOpt { tag: 0, inner: CResOpt { tag: 0, inner: CStrOpt { tag: 6, ptr, len } } };
+    }
+    if which == 1 {
+        let (ptr, len) = own_bytes(b"bad!");
+        return COptResOpt { tag: 0, inner: CResOpt { tag: 8, inner: CStrOpt { tag: 0, ptr, len } } };
+    }
+    if which == 2 {
+        return COptResOpt { tag: 0, inner: CResOpt { tag: 3, inner: CStrOpt { tag: 5, ptr: 11, len: 13 } } };
+    }
+    COptResOpt { tag: 9, inner: CResOpt { tag: 3, inner: CStrOpt { tag: 2, ptr: 11, len: 13 } } }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_ep_echo(x: COptResOpt) -> COptResOpt {
+    x
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_ep_code(x: COptResOpt) -> i64 {
+    if x.tag != 0 {
+        return -2;
+    }
+    if x.inner.tag == 0 {
+        return take_len(x.inner.inner.ptr, x.inner.inner.len);
+    }
+    if x.inner.inner.tag != 0 {
+        return -1;
+    }
+    100 + take_len(x.inner.inner.ptr, x.inner.inner.len)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_ep_rows_make() -> COptResOptList {
+    let (pa, pb) = own_bytes(b"hi");
+    let (qa, qb) = own_bytes(b"err");
+    make_rows(&[
+        COptResOpt { tag: 0, inner: CResOpt { tag: 0, inner: CStrOpt { tag: 6, ptr: pa, len: pb } } },
+        COptResOpt { tag: 0, inner: CResOpt { tag: 8, inner: CStrOpt { tag: 0, ptr: qa, len: qb } } },
+        COptResOpt { tag: 0, inner: CResOpt { tag: 3, inner: CStrOpt { tag: 5, ptr: 11, len: 13 } } },
+        COptResOpt { tag: 9, inner: CResOpt { tag: 3, inner: CStrOpt { tag: 2, ptr: 11, len: 13 } } },
+    ])
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_ep_rows_echo(xs: COptResOptList) -> COptResOptList {
+    xs
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_sym_make(which: i64) -> COptResOpt {
+    if which == 0 {
+        let (ptr, len) = own_bytes(b"ab");
+        return COptResOpt { tag: 0, inner: CResOpt { tag: 0, inner: CStrOpt { tag: 0, ptr, len } } };
+    }
+    if which == 1 {
+        return COptResOpt { tag: 0, inner: CResOpt { tag: 0, inner: CStrOpt { tag: 5, ptr: 11, len: 13 } } };
+    }
+    if which == 2 {
+        let (ptr, len) = own_bytes(b"cd");
+        return COptResOpt { tag: 0, inner: CResOpt { tag: 4, inner: CStrOpt { tag: 0, ptr, len } } };
+    }
+    if which == 3 {
+        return COptResOpt { tag: 0, inner: CResOpt { tag: 4, inner: CStrOpt { tag: 5, ptr: 11, len: 13 } } };
+    }
+    COptResOpt { tag: 9, inner: CResOpt { tag: 3, inner: CStrOpt { tag: 2, ptr: 11, len: 13 } } }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_sym_echo(x: COptResOpt) -> COptResOpt {
+    x
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_sym_rows_echo(xs: COptResOptList) -> COptResOptList {
+    xs
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_sym_grid_echo(xs: COptResOptGrid) -> COptResOptGrid {
+    let _ = &xs;
+    let (pa, pb) = own_bytes(b"pq");
+    let (qa, qb) = own_bytes(b"rs");
+    let groups = vec![
+        vec![
+            COptResOpt { tag: 0, inner: CResOpt { tag: 0, inner: CStrOpt { tag: 0, ptr: pa, len: pb } } },
+            COptResOpt { tag: 0, inner: CResOpt { tag: 4, inner: CStrOpt { tag: 0, ptr: qa, len: qb } } },
+        ],
+        Vec::new(),
+    ];
+    if !xs.ptr.is_null() {
+        let list: Vec<COptResOptList> = unsafe {
+            std::slice::from_raw_parts(xs.ptr, xs.len as usize)
+        }.to_vec();
+        for group in list {
+            if !group.ptr.is_null() {
+                unsafe { octo_free(group.ptr as *mut u8) };
+            }
+        }
+        unsafe { octo_free(xs.ptr as *mut u8) };
+    }
+    make_grid(&groups)
+}
+"#,
+    )
+    .expect("write option option-str result bridge");
+    let bridge = temp.path().join("libocto_optoptstrres_bridge.so");
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+    let cdylib = Command::new(&rustc)
+        .args([
+            "--edition=2024",
+            "-C",
+            "panic=abort",
+            "-C",
+            "opt-level=2",
+            "--crate-type=cdylib",
+            "-o",
+        ])
+        .arg(&bridge)
+        .arg(&bridge_source)
+        .output()
+        .expect("rustc starts");
+    assert!(
+        cdylib.status.success(),
+        "failed to build bridge cdylib: {}",
+        stderr(&cdylib)
+    );
+    let source = temp.path().join("extern_optoptstrres.octo");
+    fs::write(
+        &source,
+        r#"extern "C":
+    def rs_op_make(which: Int) -> Option[Result[Option[Str], Str]]
+    def rs_op_echo(x: Option[Result[Option[Str], Str]]) -> Option[Result[Option[Str], Str]]
+    def rs_op_code(x: Option[Result[Option[Str], Str]]) -> Int
+    def rs_op_rows_make() -> List[Option[Result[Option[Str], Str]]]
+    def rs_op_rows_echo(xs: List[Option[Result[Option[Str], Str]]]) -> List[Option[Result[Option[Str], Str]]]
+    def rs_op_nested_echo(xs: List[List[Option[Result[Option[Str], Str]]]]) -> List[List[Option[Result[Option[Str], Str]]]]
+    def rs_op_opt_list_echo(x: Option[List[Option[Result[Option[Str], Str]]]]) -> Option[List[Option[Result[Option[Str], Str]]]]
+    def rs_ep_make(which: Int) -> Option[Result[Str, Option[Str]]]
+    def rs_ep_echo(x: Option[Result[Str, Option[Str]]]) -> Option[Result[Str, Option[Str]]]
+    def rs_ep_code(x: Option[Result[Str, Option[Str]]]) -> Int
+    def rs_ep_rows_make() -> List[Option[Result[Str, Option[Str]]]]
+    def rs_ep_rows_echo(xs: List[Option[Result[Str, Option[Str]]]]) -> List[Option[Result[Str, Option[Str]]]]
+    def rs_sym_make(which: Int) -> Option[Result[Option[Str], Option[Str]]]
+    def rs_sym_echo(x: Option[Result[Option[Str], Option[Str]]]) -> Option[Result[Option[Str], Option[Str]]]
+    def rs_sym_rows_echo(xs: List[Option[Result[Option[Str], Option[Str]]]]) -> List[Option[Result[Option[Str], Option[Str]]]]
+    def rs_sym_grid_echo(xs: List[List[Option[Result[Option[Str], Option[Str]]]]]) -> List[List[Option[Result[Option[Str], Option[Str]]]]]
+
+def show_op(x: Option[Result[Option[Str], Str]]):
+    match x:
+        case Some(r):
+            match r:
+                case Ok(inner):
+                    match inner:
+                        case Some(s):
+                            print("ok:some:" + s)
+                        case None:
+                            print("ok:none")
+                case Err(s):
+                    print("err:plain:" + s)
+        case None:
+            print("none")
+
+def show_ep(x: Option[Result[Str, Option[Str]]]):
+    match x:
+        case Some(r):
+            match r:
+                case Ok(s):
+                    print("ok:plain:" + s)
+                case Err(inner):
+                    match inner:
+                        case Some(s):
+                            print("err:some:" + s)
+                        case None:
+                            print("err:none")
+        case None:
+            print("none")
+
+def show_sym(x: Option[Result[Option[Str], Option[Str]]]):
+    match x:
+        case Some(r):
+            match r:
+                case Ok(inner):
+                    match inner:
+                        case Some(s):
+                            print("ok:some:" + s)
+                        case None:
+                            print("ok:none")
+                case Err(inner):
+                    match inner:
+                        case Some(s):
+                            print("err:some:" + s)
+                        case None:
+                            print("err:none")
+        case None:
+            print("none")
+
+def show_op_rows(rows: List[Option[Result[Option[Str], Str]]]):
+    for i in 0..len(rows):
+        r: Option[Result[Option[Str], Str]] = rows[i].clone()
+        show_op(r)
+
+def show_ep_rows(rows: List[Option[Result[Str, Option[Str]]]]):
+    for i in 0..len(rows):
+        r: Option[Result[Str, Option[Str]]] = rows[i].clone()
+        show_ep(r)
+
+def show_sym_rows(rows: List[Option[Result[Option[Str], Option[Str]]]]):
+    for i in 0..len(rows):
+        r: Option[Result[Option[Str], Option[Str]]] = rows[i].clone()
+        show_sym(r)
+
+def show_sym_grid(grid: List[List[Option[Result[Option[Str], Option[Str]]]]]):
+    for i in 0..len(grid):
+        rows: List[Option[Result[Option[Str], Option[Str]]]] = grid[i].clone()
+        show_sym_rows(rows)
+
+def main():
+    for k in 0..4:
+        show_op(rs_op_make(k))
+        show_op(rs_op_make(k))
+    show_op(Some(Ok(Some("a" + "b"))))
+    show_op(Some(Ok(None)))
+    show_op(Some(Err("c" + "d")))
+    show_op(None)
+    show_op(rs_op_echo(Some(Ok(Some("x")))))
+    show_op(rs_op_echo(Some(Ok(None))))
+    show_op(rs_op_echo(Some(Err("y"))))
+    show_op(rs_op_echo(None))
+    print(rs_op_code(Some(Ok(Some("abcd")))))
+    print(rs_op_code(Some(Ok(None))))
+    print(rs_op_code(Some(Err("hello"))))
+    print(rs_op_code(None))
+    made: List[Option[Result[Option[Str], Str]]] = rs_op_rows_make()
+    show_op_rows(made)
+    rows: List[Option[Result[Option[Str], Str]]] = [Some(Ok(Some("a" + "b"))), Some(Ok(None)), Some(Err("c" + "d")), None]
+    echoed: List[Option[Result[Option[Str], Str]]] = rs_op_rows_echo(rows)
+    show_op_rows(echoed)
+    grid: List[List[Option[Result[Option[Str], Str]]]] = [[Some(Ok(Some("pq"))), Some(Err("rs"))], [Some(Ok(None)), None]]
+    ng: List[List[Option[Result[Option[Str], Str]]]] = rs_op_nested_echo(grid)
+    for i in 0..len(ng):
+        part: List[Option[Result[Option[Str], Str]]] = ng[i].clone()
+        show_op_rows(part)
+    ol: Option[List[Option[Result[Option[Str], Str]]]] = rs_op_opt_list_echo(Some([Some(Ok(Some("xy"))), Some(Err("zw"))]))
+    match ol:
+        case Some(opt_rows):
+            print("some")
+            show_op_rows(opt_rows)
+        case None:
+            print("none")
+    ol2: Option[List[Option[Result[Option[Str], Str]]]] = rs_op_opt_list_echo(None)
+    match ol2:
+        case Some(opt_rows):
+            print("some")
+            show_op_rows(opt_rows)
+        case None:
+            print("none")
+
+    for k in 0..4:
+        show_ep(rs_ep_make(k))
+        show_ep(rs_ep_make(k))
+    show_ep(Some(Ok("a" + "b")))
+    show_ep(Some(Err(Some("c" + "d"))))
+    show_ep(Some(Err(None)))
+    show_ep(None)
+    show_ep(rs_ep_echo(Some(Ok("x"))))
+    show_ep(rs_ep_echo(Some(Err(Some("y")))))
+    show_ep(rs_ep_echo(Some(Err(None))))
+    show_ep(rs_ep_echo(None))
+    print(rs_ep_code(Some(Ok("abcd"))))
+    print(rs_ep_code(Some(Err(Some("hello")))))
+    print(rs_ep_code(Some(Err(None))))
+    print(rs_ep_code(None))
+    emade: List[Option[Result[Str, Option[Str]]]] = rs_ep_rows_make()
+    show_ep_rows(emade)
+    erows: List[Option[Result[Str, Option[Str]]]] = [Some(Ok("a" + "b")), Some(Err(Some("c" + "d"))), Some(Err(None)), None]
+    eechoed: List[Option[Result[Str, Option[Str]]]] = rs_ep_rows_echo(erows)
+    show_ep_rows(eechoed)
+
+    for k in 0..5:
+        show_sym(rs_sym_make(k))
+        show_sym(rs_sym_make(k))
+    show_sym(rs_sym_echo(Some(Ok(Some("x")))))
+    show_sym(rs_sym_echo(Some(Ok(None))))
+    show_sym(rs_sym_echo(Some(Err(Some("y")))))
+    show_sym(rs_sym_echo(Some(Err(None))))
+    show_sym(rs_sym_echo(None))
+    srows: List[Option[Result[Option[Str], Option[Str]]]] = [Some(Ok(Some("pq"))), Some(Ok(None)), Some(Err(Some("rs"))), Some(Err(None)), None]
+    sechoed: List[Option[Result[Option[Str], Option[Str]]]] = rs_sym_rows_echo(srows)
+    show_sym_rows(sechoed)
+    sgrid: List[List[Option[Result[Option[Str], Option[Str]]]]] = [[Some(Ok(Some("old")))]]
+    sng: List[List[Option[Result[Option[Str], Option[Str]]]]] = rs_sym_grid_echo(sgrid)
+    show_sym_grid(sng)
+"#,
+    )
+    .expect("write extern option option-str result fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let bridge_str = bridge.to_str().expect("utf-8 path");
+    let llvm_run = octo(None)
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("llvm run starts");
+    let owned_run = octo(Some("owned"))
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("owned run starts");
+    assert_eq!(
+        owned_run.status.code(),
+        llvm_run.status.code(),
+        "exit mismatch; owned stderr: {}",
+        stderr(&owned_run)
+    );
+    assert_eq!(stdout(&owned_run), stdout(&llvm_run), "stdout mismatch");
+    assert_eq!(stderr(&owned_run), stderr(&llvm_run), "stderr mismatch");
+    let expected = concat!(
+        "ok:some:made!\n",
+        "ok:some:made!\n",
+        "ok:none\n",
+        "ok:none\n",
+        "err:plain:bad!\n",
+        "err:plain:bad!\n",
+        "none\n",
+        "none\n",
+        "ok:some:ab\n",
+        "ok:none\n",
+        "err:plain:cd\n",
+        "none\n",
+        "ok:some:x\n",
+        "ok:none\n",
+        "err:plain:y\n",
+        "none\n",
+        "4\n",
+        "-1\n",
+        "105\n",
+        "-2\n",
+        "ok:some:hi\n",
+        "ok:none\n",
+        "err:plain:err\n",
+        "none\n",
+        "ok:some:ab\n",
+        "ok:none\n",
+        "err:plain:cd\n",
+        "none\n",
+        "ok:some:pq\n",
+        "err:plain:rs\n",
+        "ok:none\n",
+        "none\n",
+        "some\n",
+        "ok:some:xy\n",
+        "err:plain:zw\n",
+        "none\n",
+        "ok:plain:made!\n",
+        "ok:plain:made!\n",
+        "err:some:bad!\n",
+        "err:some:bad!\n",
+        "err:none\n",
+        "err:none\n",
+        "none\n",
+        "none\n",
+        "ok:plain:ab\n",
+        "err:some:cd\n",
+        "err:none\n",
+        "none\n",
+        "ok:plain:x\n",
+        "err:some:y\n",
+        "err:none\n",
+        "none\n",
+        "4\n",
+        "105\n",
+        "-1\n",
+        "-2\n",
+        "ok:plain:hi\n",
+        "err:some:err\n",
+        "err:none\n",
+        "none\n",
+        "ok:plain:ab\n",
+        "err:some:cd\n",
+        "err:none\n",
+        "none\n",
+        "ok:some:ab\n",
+        "ok:some:ab\n",
+        "ok:none\n",
+        "ok:none\n",
+        "err:some:cd\n",
+        "err:some:cd\n",
+        "err:none\n",
+        "err:none\n",
+        "none\n",
+        "none\n",
+        "ok:some:x\n",
+        "ok:none\n",
+        "err:some:y\n",
+        "err:none\n",
+        "none\n",
+        "ok:some:pq\n",
+        "ok:none\n",
+        "err:some:rs\n",
+        "err:none\n",
+        "none\n",
+        "ok:some:pq\n",
+        "err:some:rs\n",
+    );
+    assert_eq!(stdout(&owned_run), expected);
+    assert_eq!(stdout(&llvm_run), expected);
+}

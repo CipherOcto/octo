@@ -2806,27 +2806,25 @@ affine by-value `ForList`, copy of affine values, missing entry points, and
 internal consistency labels) stay rejected unless a separate language decision
 changes them.
 
-1. **P1 — Decouple fixed frame scratch from aggregate width (OW2).** Owned
-   layout and frame allocation currently use one 34-qword `SCRATCH_STRIDE` for
-   struct/enum/tuple/vector payloads, scratch blocks, list conversion
-   temporaries, and C-ABI staging. Rejections (`struct-definition`,
-   `enum-definition`, `local-type`, `rvalue-vector`, `parameter-mode`,
-   `return-type`, `call-return-type`, `assign-place`, `compound-place`,
-   `rvalue-list`, and related labels) should be driven by computed sizes rather
-   than the fixed stride. Direction: compute per-function scratch/staging
-   regions from the actual types and temporary needs, separate layout qword
-   counts from block sizes, and keep frame offsets within addressing limits
-   with documented stack-size measurements. Exit: wide structs/enums/tuples/
-   vectors above the old bound compile and match LLVM on owned, with
-   deterministic frame/scratch sizing tests and measured stack usage.
-2. **P2 — Widen parameter and return ABI slot budgets (OW2).** Owned function
-   and call signatures accept at most six SysV GP argument slots, reduced to
-   five when a hidden aggregate/vector/list `sret` pointer is needed; wider
-   shapes report `parameter-count`, `return-type`, `call-arity`, or
-   `call-return-type`. Direction: implement SysV stack-argument passing and
-   stack returns for internal calls, then raise slot limits deterministically
-   and keep C/Rust wrapper signatures explicit. Exit: fixtures with more
-   parameters and mixed stack/sret shapes pass on owned and LLVM.
+1. **P1 — Decouple fixed frame scratch from aggregate width (OW2).**
+   Implemented in D379: shared layout widths are computed per type with
+   checked arithmetic up to the signed 32-bit frame displacement limit (no
+   34-qword inline cap), `layout::MAX_LAYOUT_QWORDS` replaces the old
+   `MAX_INLINE_QWORDS` ceiling, and the owned emitter computes a per-function
+   scratch stride from the widest staged value (minimum seven staging fields)
+   with a program signature-derived scratch block count. Exit evidence is the
+   wide layout unit test, deterministic frame/scratch test (narrow 560-byte,
+   wide 5376-byte frames), and owned/LLVM differential wide-aggregate fixture
+   in `crates/cli/tests/backend.rs`.
+2. **P2 — Widen parameter and return ABI slot budgets (OW2).** Implemented in
+   D379 for internal calls: the owned emitter passes arguments beyond the six
+   SysV GP slots (after any hidden `sret` slot) on 16-byte-aligned caller
+   stack slots and callee prologues read them at `[rbp + 16 + 8*slot]`, while
+   wide aggregate/enum/tuple/vector returns continue through the existing
+   hidden `sret` path. The `parameter-count` rejection is removed; C/Rust
+   export and extern wrapper signature budgets remain explicit and unchanged.
+   Exit evidence is the updated wide-return/six-parameter unit test and the
+   ten-parameter, mixed stack/sret, and wide-return differential fixture.
 3. **P3 — General aggregate and vector C ABI (OW5).** Owned C-ABI wrappers for
    exports and `extern "C"` calls cover the classified scalar/string/list/
    option/result/struct/enum/tuple shapes but still reject (`extern-signature`,

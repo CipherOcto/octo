@@ -10,10 +10,11 @@
 use crate::hir::Ty;
 use crate::mir;
 
-/// Current inline aggregate/scratch layout qword ceiling (D317, D376).
-/// Both shared layout descriptors and owned frame scratch blocks share this
-/// one constant until the computed-capacity work replaces it.
-pub(crate) const MAX_INLINE_QWORDS: usize = 34;
+/// Largest aggregate width representable by a signed 32-bit frame/stack
+/// displacement (D379). Layouts above this limit are rejected as
+/// unrepresentable; all smaller widths are computed per type and per
+/// function instead of using a fixed inline stride.
+pub(crate) const MAX_LAYOUT_QWORDS: usize = (i32::MAX as usize) / 8;
 
 /// How a function return crosses the backend ABI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,7 +82,7 @@ pub(crate) fn payload_qwords(program: &mir::Program, ty: &Ty) -> Option<usize> {
         Ty::Vector(..) if vector_parts(ty).is_some() => {
             let (_, lanes) = vector_parts(ty)?;
             let lanes = lanes as usize;
-            (lanes <= MAX_INLINE_QWORDS).then_some(lanes)
+            (lanes <= MAX_LAYOUT_QWORDS).then_some(lanes)
         }
         Ty::Struct(name) => struct_layout(program, name).map(|layout| layout.qwords),
         Ty::Tuple(_) => tuple_qwords(program, ty),
@@ -216,8 +217,8 @@ pub(crate) fn struct_layout(program: &mir::Program, name: &str) -> Option<Struct
     let mut affine = false;
     for field in &def.fields {
         let qwords = payload_qwords(program, &field.ty)?;
-        offset += qwords;
-        if offset > MAX_INLINE_QWORDS {
+        offset = offset.checked_add(qwords)?;
+        if offset > MAX_LAYOUT_QWORDS {
             return None;
         }
         if ty_is_affine(program, &field.ty) || enum_is_affine(program, &field.ty) {
@@ -265,13 +266,12 @@ pub(crate) fn tuple_elem_qwords(program: &mir::Program, ty: &Ty) -> Option<usize
         Ty::Tuple(elems) => {
             let mut total = 0usize;
             for elem in elems {
-                total += tuple_elem_qwords(program, elem)?;
+                total = total.checked_add(tuple_elem_qwords(program, elem)?)?;
+                if total > MAX_LAYOUT_QWORDS {
+                    return None;
+                }
             }
-            if total > MAX_INLINE_QWORDS || elems.len() < 2 {
-                None
-            } else {
-                Some(total)
-            }
+            if elems.len() < 2 { None } else { Some(total) }
         }
         Ty::Struct(name) => struct_layout(program, name).map(|layout| layout.qwords),
         Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => {
@@ -280,7 +280,7 @@ pub(crate) fn tuple_elem_qwords(program: &mir::Program, ty: &Ty) -> Option<usize
         Ty::List(_) if list_ty_value_ok(program, ty) => Some(2),
         Ty::Vector(..) => {
             let (_, lanes) = vector_parts(ty)?;
-            (lanes as usize <= MAX_INLINE_QWORDS).then_some(lanes as usize)
+            (lanes as usize <= MAX_LAYOUT_QWORDS).then_some(lanes as usize)
         }
         _ => None,
     }
@@ -297,11 +297,12 @@ pub(crate) fn tuple_layout(program: &mir::Program, ty: &Ty) -> Option<Vec<(Ty, u
     let mut offset = 0usize;
     for elem in elems {
         let qwords = tuple_elem_qwords(program, elem)?;
-        if offset + qwords > MAX_INLINE_QWORDS {
+        let next = offset.checked_add(qwords)?;
+        if next > MAX_LAYOUT_QWORDS {
             return None;
         }
         fields.push((elem.clone(), offset));
-        offset += qwords;
+        offset = next;
     }
     Some(fields)
 }
@@ -395,14 +396,15 @@ pub(crate) fn enum_info_from_variants(
         let mut offset = 1usize;
         for field_ty in variant {
             let (width, field_affine) = enum_field_shape(program, field_ty)?;
-            if offset + width > MAX_INLINE_QWORDS {
+            let next = offset.checked_add(width)?;
+            if next > MAX_LAYOUT_QWORDS {
                 return None;
             }
             if field_affine {
                 affine = true;
             }
             fields.push((field_ty.clone(), offset));
-            offset += width;
+            offset = next;
         }
         qwords = qwords.max(offset);
         fields_by_variant.push(fields);
@@ -495,6 +497,32 @@ mod tests {
         assert_eq!(large_abi.ret_qwords, Some(4));
         assert_eq!(large_abi.ret_passing, AbiPassing::Indirect);
         assert_eq!(fn_abi(&program, &Ty::Int).ret_passing, AbiPassing::Direct);
+    }
+
+    #[test]
+    fn computes_wide_layouts_beyond_legacy_inline_cap() {
+        let fields: Vec<String> = (0..36).map(|i| format!("    f{i}: Int")).collect();
+        let ctor: Vec<String> = (0..36).map(|i| i.to_string()).collect();
+        let source = format!(
+            "struct Wide:\n{}\n\nenum Big:\n    Small\n    Huge(Wide)\n\ndef main():\n    w = Wide({})\n    b = Big.Huge(w.clone())\n    t = (w.clone(), 1)\n",
+            fields.join("\n"),
+            ctor.join(", ")
+        );
+        let program = program(&source);
+        let wide = struct_layout(&program, "Wide").expect("wide struct layout");
+        assert_eq!(wide.qwords, 36);
+        let big = enum_info(&program, "Big").expect("wide enum layout");
+        assert_eq!(big.qwords, 37);
+        let tuple_ty = Ty::Tuple(vec![Ty::Struct("Wide".into()), Ty::Int]);
+        assert_eq!(tuple_qwords(&program, &tuple_ty), Some(37));
+        let abi = fn_abi(&program, &Ty::Struct("Wide".into()));
+        assert!(abi.ret_ok);
+        assert_eq!(abi.ret_qwords, Some(36));
+        assert_eq!(abi.ret_passing, AbiPassing::Indirect);
+        assert_eq!(
+            list_elem_stride_bytes(&program, &Ty::List(Box::new(Ty::Struct("Wide".into())))),
+            Some(36 * 8)
+        );
     }
 
     #[test]

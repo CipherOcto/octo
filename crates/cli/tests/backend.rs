@@ -434,7 +434,7 @@ fn owned_reports_unsupported_constructs_and_flags_without_fallback() {
     let source = temp.path().join("unsupported.octo");
     fs::write(
         &source,
-        "struct Label:\n    xs: List[(Vector[Int, 16], Vector[Int, 16], Vector[Int, 16])]\n\ndef main():\n    print(1)\n",
+        "export \"C\" def heavy(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int) -> List[List[Int]]:\n    return [[a + b + c + d + e + f]]\n\ndef main():\n    print(1)\n",
     )
     .expect("write unsupported fixture");
     let source_str = source.to_str().expect("utf-8 path");
@@ -449,7 +449,7 @@ fn owned_reports_unsupported_constructs_and_flags_without_fallback() {
     let err = stderr(&rejected);
     assert!(err.starts_with("error: owned backend: "), "stderr: {err}");
     assert!(
-        err.contains("unsupported: struct-definition"),
+        err.contains("unsupported: export-signature"),
         "stderr: {err}"
     );
     assert!(
@@ -3211,6 +3211,63 @@ fn main() {
         "15\n0\n7,8;\n1,2;3\nTF;FTF\nTF;F\na,b;c\n\nx,y;\na,b;\n2\n-1\n7,8;\nnone\n4,5;6\n";
     assert_eq!(stdout(&owned_ran), expected);
     assert_eq!(stdout(&llvm_ran), expected);
+}
+
+#[test]
+fn owned_wide_aggregates_and_stack_arguments_match_llvm() {
+    let temp = TempDir::new("wide-stack");
+    let source = temp.path().join("wide.octo");
+    let fields: Vec<String> = (0..40).map(|i| format!("    f{i}: Int")).collect();
+    let ctor_args: Vec<String> = (0..40).map(|i| (i + 1).to_string()).collect();
+    let sum_fields: Vec<String> = (0..40).map(|i| format!("w.f{i}")).collect();
+    let vector_items: Vec<String> = (1..=16).map(|i| i.to_string()).collect();
+    let text = format!(
+        "struct Wide:\n{}\n\nenum Big:\n    Small\n    Huge(Wide)\n\ndef sum_wide(w: Wide) -> Int:\n    return {}\n\ndef ten(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int, h: Int, i: Int, j: Int) -> Int:\n    return a + b + c + d + e + f + g + h + i + j\n\ndef many(prefix: Str, w: Wide, tail: Int) -> Int:\n    return len(prefix) + sum_wide(w) + tail\n\ndef mix(a: Int, b: Int, c: Int, d: Int, e: Int, s: Str, w: Wide, t: Int) -> Int:\n    return a + b + c + d + e + len(s) + sum_wide(w) + t\n\ndef make_wide(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int) -> Wide:\n    return Wide(a + b + c + d + e + f, {})\n\ndef main():\n    w = Wide({})\n    print(sum_wide(w.clone()))\n    print(ten(1, 2, 3, 4, 5, 6, 7, 8, 9, 10))\n    print(many(\"abc\", w.clone(), 7))\n    print(mix(1, 2, 3, 4, 5, \"xy\", w.clone(), 9))\n    mw = make_wide(1, 2, 3, 4, 5, 6)\n    print(mw.f0 + mw.f39)\n    b = Big.Huge(w.clone())\n    match b.clone():\n        case Big.Small:\n            print(-1)\n        case Big.Huge(inner):\n            print(inner.f0 + inner.f39)\n    big = (w.clone(), 5)\n    print(big.0.f1 + big.1)\n    v: Vector[Int, 16] = [{}]\n    print(v[0] + v[15])\n",
+        fields.join("\n"),
+        sum_fields.join(" + "),
+        ctor_args
+            .iter()
+            .skip(1)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", "),
+        ctor_args.join(", "),
+        vector_items.join(", ")
+    );
+    fs::write(&source, text).expect("write wide fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+
+    let llvm = octo(None)
+        .args(["run", source_str])
+        .output()
+        .expect("llvm run");
+    let owned = octo(Some("owned"))
+        .args(["run", source_str])
+        .output()
+        .expect("owned run");
+    assert_eq!(
+        owned.status.code(),
+        llvm.status.code(),
+        "exit mismatch; owned stderr: {}",
+        stderr(&owned)
+    );
+    assert_eq!(stdout(&owned), stdout(&llvm), "stdout mismatch");
+    assert_eq!(stderr(&owned), stderr(&llvm), "stderr mismatch");
+    assert_eq!(stdout(&owned), "820\n55\n830\n846\n61\n41\n7\n17\n");
+
+    let exe = temp.path().join("wide-owned");
+    let build = octo(Some("owned"))
+        .args(["build", source_str, "-o", exe.to_str().unwrap()])
+        .output()
+        .expect("owned build starts");
+    assert!(
+        build.status.success(),
+        "owned wide build failed: {}",
+        stderr(&build)
+    );
+    let ran = Command::new(&exe).output().expect("wide exe runs");
+    assert_eq!(ran.status.code(), Some(0));
+    assert_eq!(stdout(&ran), "820\n55\n830\n846\n61\n41\n7\n17\n");
 }
 
 fn underlying_clang() -> String {

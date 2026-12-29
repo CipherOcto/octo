@@ -946,7 +946,12 @@ semantics, tests, and measurements.
      deterministic obligation engine, all with unchanged behavior, and D378
      forwards native `--opt`/`--cpu` profiles through owned
      build/run/library/rust-crate/link paths with profile-tagged executable and
-     library caches and profile acceptance/cache-isolation/differential tests. The complete
+     library caches and profile acceptance/cache-isolation/differential tests,
+     and D379 removes the owned backend's 34-qword layout/scratch ceiling with
+     checked per-type layout widths and per-function scratch sizing and adds
+     internal stack-argument passing beyond six SysV GP slots with wide-sret
+     returns, plus wide-aggregate/stack-argument owned-vs-LLVM differential
+     fixtures and deterministic frame-size tests. The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module
      separate compilation, native tests, language-lowering edges, observability,

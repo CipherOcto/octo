@@ -19951,3 +19951,55 @@ Solution implemented in the driver/compiler:
   `docs/forward-design.md` §13 P5, `docs/handover.md` immediate next slice,
   `docs/plan.md` item 7, `docs/ci-matrix.md` workspace marker, and
   `README.md` decision range.
+
+## D379 — Owned x86-64 frame/layout and internal argument ABI capacity — 2026-12-29 — accepted
+
+- **Context:** owned layout and frame allocation used one fixed 34-qword
+  `SCRATCH_STRIDE` for aggregate payloads, scratch blocks, staging, and C-ABI
+  temporaries, and internal function/call signatures allowed at most six SysV
+  GP argument slots (five with a hidden `sret` pointer). Wide structs, enums,
+  tuples, and list leaves above the ceiling were rejected by layout lookups or
+  `parameter-count`, leaving P1/P2 of the owned-completeness inventory open.
+- **Decision:** compute shared layout widths per type with checked arithmetic
+  up to the signed 32-bit frame-displacement limit (replacing
+  `MAX_INLINE_QWORDS = 34` with `MAX_LAYOUT_QWORDS`), compute the owned
+  scratch-block stride per function from the widest value staged by that
+  function (minimum seven fields for fixed staging slots) and size scratch
+  blocks from program signature parameter counts, and implement internal
+  argument passing beyond six GP slots on 16-byte-aligned caller stack slots
+  with callee prologue reads at `[rbp + 16 + 8*(slot - 6)]`. Wide
+  aggregate/enum/tuple/vector returns continue through the existing hidden
+  `sret` path; C/Rust export and extern signature budgets remain explicit and
+  unchanged.
+- **Implementation:** `layout.rs` replaces all `MAX_INLINE_QWORDS` ceilings in
+  `payload_qwords`, `struct_layout`, `tuple_elem_qwords`, `tuple_layout`, and
+  `enum_info_from_variants` with `checked_add`/`MAX_LAYOUT_QWORDS`. `x86_64.rs`
+  adds recursive `type_scratch_qwords`/`function_scratch_stride`, an `Emitter`
+  `scratch_stride` and signature-derived `scratch_blocks`, dynamic
+  `scratch_slot`/`scratch_lea` indexing, removal of the `parameter-count`
+  check and call arity slot cap, `emit_call` caller-side stack padding and
+  `[rsp + 8*i]` argument stores for slots past six, and prologue stack-parameter
+  loading (`r10` direct values, `r9` aggregate pointers). Unit tests update the
+  former wide-list/wide-return rejections to positive lowering assertions,
+  add `layout::tests::computes_wide_layouts_beyond_legacy_inline_cap`, and add
+  `x86_64::tests::sizes_wide_aggregate_frames_and_scratch_deterministically`
+  pinning 560-byte narrow and 5376-byte wide frames. `crates/cli/tests/backend.rs`
+  replaces the old unsupported-shape fixture with an `export-signature`
+  rejection and adds `owned_wide_aggregates_and_stack_arguments_match_llvm`
+  covering a 40-field struct, wide enum/tuple, ten-parameter function, mixed
+  stack-argument call, and wide-sret return on owned and LLVM.
+- **Tests and measured evidence (2026-12-29):**
+  - `cargo test -q -p octo-compiler --lib` (464/464), including the new layout
+    and deterministic frame/scratch tests.
+  - `cargo test -q -p octo-cli --test backend` (100/100), including the new
+    owned/LLVM wide-aggregate and stack-argument differential test.
+  - Full workspace counts and the Clang 19/20/23 matrix are recorded in
+    `docs/ci-matrix.md` after this chunk's gate run.
+- **Non-goals kept:** no C/Rust export or extern signature expansion, no
+  changed language vector lane limit, no owned wasm32 support, no C ABI
+  general-aggregate expansion, no optimizer activation, and no default-backend
+  flip.
+- **Canonical docs:** `docs/design.md` owned/target paragraph,
+  `docs/forward-design.md` §13 P1/P2, `docs/handover.md` immediate next slice,
+  `docs/plan.md` item 7, `docs/ci-matrix.md` workspace marker, and
+  `README.md` decision range.

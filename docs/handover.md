@@ -182,7 +182,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 462 |
+| compiler unit tests | 464 |
 | UI cases | 183 |
 | run cases | 72 |
 | oracle cases | 73 |
@@ -2225,11 +2225,17 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D378 is the latest recorded slice (native `--opt`/`--cpu` profile support for
-the owned x86-64 backend: profile flags forwarded through owned
-build/run/library/rust-crate/link paths, profile-tagged owned caches preserved,
-wasm32 rejection unchanged, and profile acceptance/cache-isolation/differential
-tests), following D377 (W0 shared foundations: generic deterministic
+D379 is the latest recorded slice (owned x86-64 frame/layout and internal ABI
+capacity: checked per-type layout widths replace the 34-qword ceiling,
+per-function scratch sizing replaces the fixed scratch stride, arguments beyond
+six SysV GP slots pass on aligned caller stack slots with `[rbp + 16]` callee
+reads, wide aggregate/enum/tuple/vector returns keep the hidden-sret path, and
+wide-aggregate/stack-argument owned-vs-LLVM differential tests plus
+deterministic 560/5376-byte frame checks are recorded), following D378 (native
+`--opt`/`--cpu` profile support for the owned x86-64 backend: profile flags
+forwarded through owned build/run/library/rust-crate/link paths, profile-tagged
+owned caches preserved, wasm32 rejection unchanged, and profile
+acceptance/cache-isolation/differential tests), following D377 (W0 shared foundations: generic deterministic
 fixed-point dataflow in `dataflow.rs` with CFG liveness and move/drop-state
 analyses migrated onto it; shared layout/`FnAbi` descriptors extracted from
 the owned backend into `layout.rs`; versioned canonical schema/wire codec and

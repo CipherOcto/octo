@@ -305,7 +305,7 @@ mod tests {
     #[test]
     fn reports_owned_unsupported_constructs_with_target() {
         let program = crate::compile_to_mir(
-            "def main():\n    xs: List[(Vector[Int, 16], Vector[Int, 16], Vector[Int, 16])] = []\n    print(1)\n",
+            "export \"C\" def heavy(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int) -> List[List[Int]]:\n    return [[a + b + c + d + e + f]]\n",
             "test.octo",
         )
         .expect("source compiles");

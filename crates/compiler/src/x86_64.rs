@@ -111,8 +111,6 @@ fn enum_uses_sret(program: &mir::Program, ty: &Ty) -> bool {
         && layout::fn_abi(program, ty).ret_passing == layout::AbiPassing::Indirect
 }
 
-const SCRATCH_STRIDE: usize = crate::layout::MAX_INLINE_QWORDS;
-
 fn place_ty(program: &mir::Program, function: &mir::Function, place: &Place) -> Option<Ty> {
     match place {
         Place::Local(local) => function
@@ -1065,24 +1063,6 @@ fn validate(program: &mir::Program) -> Vec<Unsupported> {
                 "return-type",
             );
         }
-        let max_params = if vector_parts(&function.ret_ty).is_some()
-            || tuple_layout(program, &function.ret_ty).is_some()
-            || list_ty(&function.ret_ty)
-            || struct_uses_sret(program, &function.ret_ty)
-            || enum_uses_sret(program, &function.ret_ty)
-        {
-            5
-        } else {
-            6
-        };
-        if function.params.len() > max_params {
-            unsupported(
-                &mut errors,
-                &function.symbol,
-                Span::new(0, 0),
-                "parameter-count",
-            );
-        }
         for param in &function.params {
             if let Some(local) = function.locals.get(*param as usize) {
                 let ok = match local.kind {
@@ -1261,17 +1241,7 @@ fn validate_rvalue(
                         if ret_ty != &target.ret_ty {
                             unsupported(errors, &function.symbol, span, "call-return-type");
                         }
-                        let max_params = if vector_parts(&target.ret_ty).is_some()
-                            || tuple_layout(program, &target.ret_ty).is_some()
-                            || list_ty(&target.ret_ty)
-                            || struct_uses_sret(program, &target.ret_ty)
-                            || enum_uses_sret(program, &target.ret_ty)
-                        {
-                            5
-                        } else {
-                            6
-                        };
-                        if args.len() != target.params.len() || args.len() > max_params {
+                        if args.len() != target.params.len() {
                             unsupported(errors, &function.symbol, span, "call-arity");
                         }
                         let str_place_refs = args
@@ -2915,6 +2885,71 @@ fn max_temp_depth(program: &mir::Program, function: &mir::Function) -> usize {
     max
 }
 
+fn type_scratch_qwords(
+    program: &mir::Program,
+    ty: &Ty,
+    visiting: &mut Vec<String>,
+    max: &mut usize,
+) {
+    if let Some(qwords) = layout::payload_qwords(program, ty) {
+        *max = (*max).max(qwords);
+    }
+    match ty {
+        Ty::List(inner) | Ty::Option(inner) => {
+            type_scratch_qwords(program, inner, visiting, max);
+        }
+        Ty::Result(ok, err) => {
+            type_scratch_qwords(program, ok, visiting, max);
+            type_scratch_qwords(program, err, visiting, max);
+        }
+        Ty::Tuple(elems) => {
+            for elem in elems {
+                type_scratch_qwords(program, elem, visiting, max);
+            }
+        }
+        Ty::Struct(name) => {
+            if visiting.iter().any(|seen| seen == name) {
+                return;
+            }
+            visiting.push(name.clone());
+            if let Some(def) = program.structs.iter().find(|def| &def.name == name) {
+                for field in &def.fields {
+                    type_scratch_qwords(program, &field.ty, visiting, max);
+                }
+            }
+            visiting.pop();
+        }
+        Ty::Enum(name) => {
+            if visiting.iter().any(|seen| seen == name) {
+                return;
+            }
+            visiting.push(name.clone());
+            if let Some(def) = program.enums.iter().find(|def| &def.name == name) {
+                for variant in &def.variants {
+                    for field in &variant.fields {
+                        type_scratch_qwords(program, field, visiting, max);
+                    }
+                }
+            }
+            visiting.pop();
+        }
+        _ => {}
+    }
+}
+
+/// Per-function scratch block width (D379): every qword offset used inside a
+/// scratch block is bounded by the widest value staged by that function, with
+/// a minimum of seven qwords for the fixed extern/list staging fields.
+fn function_scratch_stride(program: &mir::Program, function: &mir::Function) -> usize {
+    let mut visiting = Vec::new();
+    let mut max = 7usize;
+    type_scratch_qwords(program, &function.ret_ty, &mut visiting, &mut max);
+    for local in &function.locals {
+        type_scratch_qwords(program, &local.ty, &mut visiting, &mut max);
+    }
+    max
+}
+
 struct Emitter<'a> {
     program: &'a mir::Program,
     mode: Mode,
@@ -2925,6 +2960,8 @@ struct Emitter<'a> {
     next_data: u32,
     temp_slot_offset: usize,
     scratch_base: usize,
+    scratch_stride: usize,
+    scratch_blocks: usize,
     list_temp_base: usize,
     conv_temp_base: usize,
     enum_temp_base: usize,
@@ -2950,6 +2987,17 @@ impl<'a> Emitter<'a> {
             next_data: 0,
             temp_slot_offset: 0,
             scratch_base: 0,
+            scratch_stride: 7,
+            scratch_blocks: {
+                let mut max_args = 0usize;
+                for function in &program.functions {
+                    max_args = max_args.max(function.params.len());
+                }
+                for ext in &program.externs {
+                    max_args = max_args.max(ext.params.len());
+                }
+                7.max(1 + max_args)
+            },
             list_temp_base: 0,
             conv_temp_base: 0,
             enum_temp_base: 0,
@@ -3003,12 +3051,13 @@ impl<'a> Emitter<'a> {
     /// (`ptr`, `len`, `owned` at `+0`, `+8`, `+16`) so a pointer to field 0
     /// can be passed to another generated function.
     fn scratch_slot(&self, block: usize, field: usize) -> String {
-        let index = self.scratch_base + SCRATCH_STRIDE * block + (SCRATCH_STRIDE - 1 - field);
+        let index =
+            self.scratch_base + self.scratch_stride * block + (self.scratch_stride - 1 - field);
         format!("[rbp - {}]", 8 * (index + 1))
     }
 
     fn scratch_lea(&self, block: usize) -> String {
-        let index = self.scratch_base + SCRATCH_STRIDE * block + (SCRATCH_STRIDE - 1);
+        let index = self.scratch_base + self.scratch_stride * block + (self.scratch_stride - 1);
         format!("[rbp - {}]", 8 * (index + 1))
     }
 
@@ -10038,9 +10087,21 @@ impl<'a> Emitter<'a> {
         } else {
             0
         };
+        let total_slots = args.len() + shift;
+        let stack_slots = total_slots.saturating_sub(6);
+        let stack_pad = if stack_slots == 0 {
+            0
+        } else {
+            ((stack_slots * 8 + 15) / 16) * 16
+        };
+        if stack_pad > 0 {
+            let _ = writeln!(self.out, "  sub rsp, {stack_pad}");
+        }
         let mut str_place_refs: Vec<Place> = Vec::new();
         for (index, arg) in args.iter().enumerate() {
-            let reg = self.arg_regs[index + shift];
+            let slot = index + shift;
+            let on_stack = slot >= 6;
+            let reg = if on_stack { "r10" } else { self.arg_regs[slot] };
             let Some((kind, param_ty)) = params.get(index) else {
                 unreachable!("validated")
             };
@@ -10215,8 +10276,15 @@ impl<'a> Emitter<'a> {
                     }
                 }
             }
+            if on_stack {
+                let stack_offset = 8 * (slot - 6);
+                let _ = writeln!(self.out, "  mov qword ptr [rsp + {stack_offset}], r10");
+            }
         }
         let _ = writeln!(self.out, "  call {symbol}");
+        if stack_pad > 0 {
+            let _ = writeln!(self.out, "  add rsp, {stack_pad}");
+        }
         for _place in &str_place_refs {
             let _ = writeln!(self.out, "  mov r11, qword ptr {}", self.scratch_slot(6, 4));
             for (src, dst) in [(3, 0), (2, 1), (1, 2)] {
@@ -12020,8 +12088,9 @@ impl<'a> Emitter<'a> {
             self.vector_sret_pos = Some(pos);
             pos += 1;
         }
+        self.scratch_stride = function_scratch_stride(self.program, function);
         self.scratch_base = pos;
-        self.list_temp_base = self.scratch_base + SCRATCH_STRIDE * 7;
+        self.list_temp_base = self.scratch_base + self.scratch_stride * self.scratch_blocks;
         let list_depth = max_list_depth(self.program, function);
         let conv_depth = max_conv_list_depth(self.program, function);
         self.conv_temp_base = self.list_temp_base + 8 * list_depth;
@@ -12093,9 +12162,22 @@ impl<'a> Emitter<'a> {
         }
         let param_shift = usize::from(self.vector_sret_pos.is_some());
         for (index, param) in function.params.iter().enumerate() {
-            let reg = self.arg_regs[index + param_shift];
+            let slot = index + param_shift;
             let local_def = &function.locals[*param as usize];
             let ty = &local_def.ty;
+            let direct = matches!(local_def.kind, LocalKind::ParamRef { .. }) || scalar_ty(ty);
+            let reg = if slot < 6 {
+                self.arg_regs[slot]
+            } else {
+                let offset = 16 + 8 * (slot - 6);
+                if direct {
+                    let _ = writeln!(self.out, "  mov r10, qword ptr [rbp + {offset}]");
+                    "r10"
+                } else {
+                    let _ = writeln!(self.out, "  mov r9, qword ptr [rbp + {offset}]");
+                    "r9"
+                }
+            };
             match local_def.kind {
                 LocalKind::ParamRef { .. } => {
                     let _ = writeln!(
@@ -18458,34 +18540,24 @@ mod tests {
 
     #[test]
     fn rejects_unsupported_constructs_with_stable_labels() {
-        let ref_param = lower(&compile(
-            "def size(xs: ref List[(Vector[Int, 16], Vector[Int, 16], Vector[Int, 16])]) -> Int:\n    return len(xs)\n\ndef main():\n    print(1)\n",
+        let export = lower(&compile(
+            "export \"C\" def heavy(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int) -> List[List[Int]]:\n    return [[a + b + c + d + e + f]]\n\ndef main():\n    print(len(heavy(1, 2, 3, 4, 5, 6)))\n",
         ))
         .unwrap_err();
         assert!(
-            ref_param
+            export
                 .iter()
-                .any(|error| error.construct == "parameter-mode")
+                .any(|error| error.construct == "export-signature")
         );
 
-        let structs = lower(&compile(
-            "struct Label:\n    first: List[(Vector[Int, 16], Vector[Int, 16], Vector[Int, 16])]\n\ndef main():\n    print(1)\n",
+        let external = lower(&compile(
+            "extern \"C\":\n    def host(a: List[List[Int]], b: List[List[Int]], c: List[List[Int]], d: List[List[Int]]) -> Int\n\ndef main():\n    print(host([[1]], [[2]], [[3]], [[4]]))\n",
         ))
         .unwrap_err();
         assert!(
-            structs
+            external
                 .iter()
-                .any(|error| error.construct == "struct-definition")
-        );
-
-        let lists = lower(&compile(
-            "def main():\n    xs: List[(Vector[Int, 16], Vector[Int, 16], Vector[Int, 16])] = []\n    print(1)\n",
-        ))
-        .unwrap_err();
-        assert!(
-            lists
-                .iter()
-                .any(|error| error.construct == "rvalue-list" || error.construct == "local-type")
+                .any(|error| error.construct == "extern-signature")
         );
     }
 
@@ -20027,15 +20099,11 @@ mod tests {
         assert!(first.contains(".Lclone_enum_at_done_"));
         assert!(first.contains("call octo_str_clone@PLT"));
         assert!(first.contains("call octo_free@PLT"));
-        let unsupported_list = lower(&compile(
+        let wide = lower(&compile(
             "def main():\n    xs: List[(Vector[Int, 16], Vector[Int, 16], Vector[Int, 16])] = []\n    print(len(xs))\n",
         ))
-        .unwrap_err();
-        assert!(
-            unsupported_list
-                .iter()
-                .any(|error| error.construct == "rvalue-list" || error.construct == "local-type")
-        );
+        .expect("wide tuple vector list lowers");
+        assert!(wide.contains("sub rsp, "));
     }
 
     #[test]
@@ -20050,15 +20118,11 @@ mod tests {
         assert!(first.contains(".Lenum_at_no_free_"));
         assert!(first.contains("call octo_str_clone@PLT"));
         assert!(first.contains("call octo_free@PLT"));
-        let unsupported_list = lower(&compile(
+        let wide = lower(&compile(
             "def main():\n    xs: List[(Vector[Int, 16], Vector[Int, 16], Vector[Int, 16])] = []\n    print(len(xs))\n",
         ))
-        .unwrap_err();
-        assert!(
-            unsupported_list
-                .iter()
-                .any(|error| error.construct == "rvalue-list" || error.construct == "local-type")
-        );
+        .expect("wide tuple vector list lowers");
+        assert!(wide.contains("sub rsp, "));
     }
 
     #[test]
@@ -20104,15 +20168,11 @@ mod tests {
         assert!(first.contains("call octo_str_clone@PLT"));
         assert!(first.contains("call octo_alloc@PLT"));
         assert!(first.contains("call octo_free@PLT"));
-        let unsupported = lower(&compile(
+        let wide = lower(&compile(
             "def main():\n    xs: List[(Vector[Int, 16], Vector[Int, 16], Vector[Int, 16])] = []\n    print(len(xs))\n",
         ))
-        .unwrap_err();
-        assert!(
-            unsupported
-                .iter()
-                .any(|error| error.construct == "rvalue-list" || error.construct == "local-type")
-        );
+        .expect("wide tuple vector list lowers");
+        assert!(wide.contains("sub rsp, "));
     }
 
     #[test]
@@ -20132,15 +20192,11 @@ mod tests {
         assert!(first.contains("call octo_str_clone@PLT"));
         assert!(first.contains("call octo_alloc@PLT"));
         assert!(first.contains("call octo_free@PLT"));
-        let unsupported = lower(&compile(
+        let wide = lower(&compile(
             "def main():\n    xs: List[(Vector[Int, 16], Vector[Int, 16], Vector[Int, 16])] = []\n    print(len(xs))\n",
         ))
-        .unwrap_err();
-        assert!(
-            unsupported
-                .iter()
-                .any(|error| error.construct == "rvalue-list" || error.construct == "local-type")
-        );
+        .expect("wide tuple vector list lowers");
+        assert!(wide.contains("sub rsp, "));
     }
 
     #[test]
@@ -20159,15 +20215,11 @@ mod tests {
         assert!(first.contains("call octo_str_clone@PLT"));
         assert!(first.contains("call octo_alloc@PLT"));
         assert!(first.contains("call octo_free@PLT"));
-        let unsupported = lower(&compile(
+        let wide = lower(&compile(
             "def main():\n    xs: List[(Vector[Int, 16], Vector[Int, 16], Vector[Int, 16])] = []\n    print(len(xs))\n",
         ))
-        .unwrap_err();
-        assert!(
-            unsupported
-                .iter()
-                .any(|error| error.construct == "rvalue-list" || error.construct == "local-type")
-        );
+        .expect("wide tuple vector list lowers");
+        assert!(wide.contains("sub rsp, "));
     }
 
     #[test]
@@ -20196,15 +20248,11 @@ mod tests {
         assert!(first.contains("call octo_free@PLT"));
         assert!(first.contains(".Lclone_list_nested_loop_"));
         assert!(first.contains(".Ldrop_list_nested_loop_"));
-        let unsupported = lower(&compile(
+        let wide = lower(&compile(
             "def main():\n    xs: List[(Vector[Int, 16], Vector[Int, 16], Vector[Int, 16])] = []\n    print(len(xs))\n",
         ))
-        .unwrap_err();
-        assert!(
-            unsupported
-                .iter()
-                .any(|error| error.construct == "rvalue-list" || error.construct == "local-type")
-        );
+        .expect("wide tuple vector list lowers");
+        assert!(wide.contains("sub rsp, "));
     }
 
     #[test]
@@ -20221,15 +20269,11 @@ mod tests {
         assert!(first.contains("call octo_str_clone@PLT"));
         assert!(first.contains("call octo_alloc@PLT"));
         assert!(first.contains("call octo_free@PLT"));
-        let unsupported = lower(&compile(
+        let wide = lower(&compile(
             "def main():\n    xs: List[(Vector[Int, 16], Vector[Int, 16], Vector[Int, 16])] = []\n    print(len(xs))\n",
         ))
-        .unwrap_err();
-        assert!(
-            unsupported
-                .iter()
-                .any(|error| error.construct == "rvalue-list" || error.construct == "local-type")
-        );
+        .expect("wide tuple vector list lowers");
+        assert!(wide.contains("sub rsp, "));
     }
 
     #[test]
@@ -20244,15 +20288,11 @@ mod tests {
         assert!(first.contains("call octo_str_clone@PLT"));
         assert!(first.contains("call octo_alloc@PLT"));
         assert!(first.contains("call octo_free@PLT"));
-        let unsupported_list = lower(&compile(
+        let wide = lower(&compile(
             "def main():\n    xs: List[(Vector[Int, 16], Vector[Int, 16], Vector[Int, 16])] = []\n    print(len(xs))\n",
         ))
-        .unwrap_err();
-        assert!(
-            unsupported_list
-                .iter()
-                .any(|error| error.construct == "rvalue-list" || error.construct == "local-type")
-        );
+        .expect("wide tuple vector list lowers");
+        assert!(wide.contains("sub rsp, "));
     }
 
     #[test]
@@ -20263,15 +20303,13 @@ mod tests {
         let second = lower(&program).expect("wide enum return lowers twice");
         assert_eq!(first, second);
         assert!(first.contains("mov qword ptr [r9 + 32], r10"));
-        let too_many = lower(&compile(
+        let six = lower(&compile(
             "def make6(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int) -> Option[Option[Str]]:\n    return Some(Some(\"x\" + \"y\"))\n\ndef main():\n    match make6(1, 2, 3, 4, 5, 6):\n        case Some(inner):\n            print(1)\n        case None:\n            print(0)\n",
         ))
-        .unwrap_err();
-        assert!(
-            too_many
-                .iter()
-                .any(|error| error.construct == "parameter-count")
-        );
+        .expect("six-parameter sret call uses a stack argument");
+        assert!(six.contains("mov r10, qword ptr [rbp + 16]"));
+        assert!(six.contains("sub rsp, 16"));
+        assert!(six.contains("mov qword ptr [rsp + 0], r10"));
     }
 
     #[test]
@@ -20528,5 +20566,47 @@ mod tests {
             view_flag.is_some(),
             "borrow view store flag clear not emitted"
         );
+    }
+    fn frame_size_for(assembly: &str, symbol: &str) -> usize {
+        let header = format!("{symbol}:\n  push rbp\n  mov rbp, rsp\n");
+        let rest = assembly
+            .split_once(&header)
+            .unwrap_or_else(|| panic!("missing function {symbol}"))
+            .1;
+        let line = rest.lines().next().unwrap_or("");
+        line.strip_prefix("  sub rsp, ")
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn sizes_wide_aggregate_frames_and_scratch_deterministically() {
+        let fields: Vec<String> = (0..40).map(|i| format!("    f{i}: Int")).collect();
+        let ctor: Vec<String> = (0..40).map(|i| i.to_string()).collect();
+        let sum: Vec<String> = (0..40).map(|i| format!("w.f{i}")).collect();
+        let source = format!(
+            "struct Wide:\n{}\n\ndef narrow(x: Int) -> Int:\n    return x + 1\n\ndef take(w: Wide) -> Int:\n    return {}\n\ndef main():\n    w = Wide({})\n    print(narrow(1) + take(w.clone()))\n",
+            fields.join("\n"),
+            sum.join(" + "),
+            ctor.join(", ")
+        );
+        let program = compile(&source);
+        let first = lower(&program).expect("wide frame lowers");
+        let second = lower(&program).expect("wide frame lowers twice");
+        assert_eq!(first, second);
+        let narrow_frame = frame_size_for(&first, "octo_fn_narrow");
+        let wide_frame = frame_size_for(&first, "octo_fn_take");
+        assert!(narrow_frame > 0);
+        assert!(
+            wide_frame > narrow_frame * 4,
+            "wide frame {wide_frame} should dwarf narrow frame {narrow_frame}"
+        );
+        assert_eq!(wide_frame % 16, 0, "frame must stay 16-byte aligned");
+        assert_eq!(frame_size_for(&second, "octo_fn_take"), wide_frame);
+        // Scratch stride is the wide payload (40 qwords) across seven blocks,
+        // and the wide local lives in the same frame with a wider scratch run.
+        assert!(wide_frame >= 40 * 7 * 8);
+        assert_eq!(narrow_frame, 560);
+        assert_eq!(wide_frame, 5376);
     }
 }

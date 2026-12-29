@@ -1996,8 +1996,15 @@ source(s) + imports/prelude
   profiles to the owned x86-64 backend for native `build`/`run`/`--library`/
   `--rust-crate`/`--link`: profile flags are forwarded to the external Clang
   assembler/linker and participate in owned executable and library cache keys,
-  while owned code generation itself remains baseline x86-64. No LTO/PGO or
-  environment-variable profile overrides are implemented.
+  while owned code generation itself remains baseline x86-64. D379 replaces
+  the owned backend's fixed 34-qword layout/scratch ceiling with checked
+  per-type layout widths up to the signed 32-bit frame displacement limit and
+  per-function scratch-block widths sized by the widest value staged by that
+  function; internal function and call signatures pass arguments beyond the
+  six SysV GP slots on 16-byte-aligned caller stack slots read at
+  `[rbp + 16 + 8*slot]`, while C/Rust wrapper signature budgets stay
+  unchanged. No LTO/PGO or environment-variable profile overrides are
+  implemented.
 - Warm native executable cache (D030): native `build`/`run` without `--link`
   look up a content-addressed executable keyed by a 128-bit local digest over
   the cache format version, emitted textual IR, resolved Clang path and

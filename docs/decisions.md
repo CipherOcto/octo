@@ -20391,3 +20391,66 @@ Solution implemented in the driver/compiler:
   and pitfalls, `docs/plan.md` milestone history, `docs/ci-matrix.md`
   workspace marker, `docs/benchmarks.md` self-profile baseline,
   `AGENTS.md` proof/tooling summaries, and `README.md` decision range.
+
+## D387 — Proof-lite prover-idiom hints and repository inspection queries — 2026-12-29 — accepted
+
+- **Context:** C6.2 asks unknown proof obligations to carry structured reason
+  codes plus prover-idiom hints instead of silently dropping out-of-fragment
+  facts, and C10.1 asks for repository-side `octo-dev` map/show/dependency
+  queries before any token-compression surface. D386 recorded the unknown
+  causes; axioms for the hints and the query format needed a recorded UX
+  decision.
+- **Decision:**
+  - `ClauseProvenance::hints()` (and `ClauseReport::hints()`) maps each
+    recorded `UnknownCause` to a deterministic, actionable prover-idiom hint,
+    deduplicated in stable cause order: out-of-fragment suggests staying in
+    the modeled Int/Bool/struct/list/tuple fragment with ordered `requires`
+    and short-circuit `and`/`or`; loop invariants suggest an explicit proved
+    `invariant`; opaque string content suggests length/equality `requires` or
+    literal-backed comparisons; no-return-states suggests a reachable return
+    path; and every budget cap shares one suggestion to reduce complexity and
+    split the obligation. Proved and failed clauses carry no hints.
+  - Legality evidence lines append ` hints=<hint1>; <hint2>` only when hints
+    are non-empty, preserving the existing evidence format for proved
+    clauses; `octo prove` user-facing output is unchanged.
+  - `octo-dev map <file>` prints a deterministic single-file module map
+    (module name, direct imports with span and source spelling, and
+    top-level declarations sorted by line/col with visibility). It does not
+    follow imports.
+  - `octo-dev show <file> <name>` prints deterministic details for one
+    top-level const/struct/enum/function/test declaration (kind, visibility,
+    type parameters, fields/variants or signature, contract clause texts, and
+    body statement count); a missing name is exit 1.
+  - `octo-dev deps <file>` prints the transitive import graph in post-order
+    (dependencies before importers) with repository-relative paths, module
+    names, direct import edges, and a comma-joined order line; import cycles
+    fail with `import cycle detected: a -> b -> a`. Preludes are included as
+    a `<prelude>` module without source reading.
+  - These are repository-only inspection queries under `octo-dev`; no public
+    `octo` CLI flag or token-compression/context interface is added.
+- **Implementation:** `crates/compiler/src/prove.rs` adds
+  `ClauseProvenance::hints`, `ClauseReport::hints`, and the deterministic
+  hint unit test; `crates/compiler/src/legality.rs` renders optional hints in
+  `Evidence::render` and asserts proved clauses stay hint-free;
+  `crates/devtool/src/lib.rs` adds `map_file`, `show_file`, `deps_file`, and
+  shared parse/module helpers; `crates/devtool/src/main.rs` wires `map`,
+  `show`, and `deps` plus help text; `crates/devtool/tests/devtool.rs` adds
+  deterministic map/show/deps, cycle, usage, and unknown-evidence-hint tests.
+  New prove fixture `tests/prove/prover_idioms` documents four proved
+  idiomatic patterns (clamped bounds, literal list read, short-circuit
+  boolean, structured linear bound).
+- **Tests and measured evidence (2026-12-29):**
+  - `cargo test -q -p octo-compiler --lib` (480/480).
+  - `cargo test -q -p octo-cli --test prove` (232 prove cases).
+  - `cargo test -q -p octo-dev` (13 integration tests).
+  - Full workspace counts and the Clang 19/20/23 matrix are recorded in
+    `docs/ci-matrix.md` after this chunk's gate run.
+- **Non-goals kept:** no new solver rules or budget changes, no hint text in
+  `octo prove` stdout, no multi-file module model or call-graph query, no
+  absolute-path output in `deps`, no package-local guide split yet, and no
+  new public CLI surface or token-compression interface.
+- **Canonical docs:** `docs/design.md` proof-lite hint semantics,
+  `docs/forward-design.md` §14 C6.2/C10.1, `docs/handover.md` current state,
+  pitfalls, and immediate next slice, `docs/plan.md` milestone history,
+  `docs/ci-matrix.md` workspace marker, `AGENTS.md` proof/tooling summaries,
+  and `README.md` decision range and layout.

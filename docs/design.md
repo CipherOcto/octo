@@ -1182,7 +1182,11 @@ def main():
   a rational model by back-substitution. Every clause report carries internal
   provenance (the contributing proof rules and deterministic unknown/budget
   causes) for diagnostics and tests, while the user-facing report format is
-  unchanged (D139). Budgets and solver caps are deterministic; an exhausted
+  unchanged (D139). Unknown clauses additionally expose deterministic,
+  deduplicated prover-idiom hints from those causes through
+  `ClauseProvenance::hints()`/`ClauseReport::hints()`; proved and failed
+  clauses have no hints, and legality evidence appends ` hints=...` only for
+  unknown clauses (D387). Budgets and solver caps are deterministic; an exhausted
   cap or an unknown/infeasible solver branch combination stays `unknown`
   rather than being reported as a proof.
 - `Int` arithmetic is modeled as mathematical integers. `proved` means the

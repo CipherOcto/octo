@@ -3405,7 +3405,10 @@ metadata, `interface.rs` (C4), `tests/prove/`, `octo-dev` legality evidence.
    loop/arith obligations (Blood witness-checker pattern) and structured
    `unknown` reason codes plus prover-idiom hints (ordered `requires`, early
    bounds, short-circuit `&&`) instead of silently dropping out-of-fragment
-   facts. Document provable idioms alongside negative fixtures.
+   facts. Document provable idioms alongside negative fixtures. Implemented
+   in D387: each unknown cause maps to a deterministic deduplicated hint via
+   `ClauseProvenance::hints()`/`ClauseReport::hints()`, rendered only on
+   unknown legality evidence lines, with a proved-idiom fixture.
 3. **C6.3 enum equality/discriminant refinement.** Extend concrete
    discriminant/tag reasoning and equality implications beyond current
    payload-cache cases, preserving no-injectivity assumptions beyond runtime
@@ -3614,7 +3617,11 @@ stabilizes.
    dataflow, proof, backends, tooling) that link canonical docs without
    duplicating invariants, and keep the root file within the runtime context
    budget; add repository-side `octo-dev` map/show/dependency queries before
-   any token-compression surface.
+   any token-compression surface. Implemented in D387: repository-only
+   `octo-dev map`, `show`, and `deps` single-file deterministic queries
+   (module map, declaration detail, transitive post-order imports with cycle
+   errors and repository-relative paths); the package-local guide split and
+   token-compression interface remain open.
 2. **C10.2 agent-facing context interface (deferred, measured).** Before any
    token-compression/context/delta CLI surface, build a documented measurement
    harness over a corpus measuring total tokens (generation + context +

@@ -289,6 +289,42 @@ impl ClauseProvenance {
             },
         }
     }
+
+    /// Deterministic prover-idiom hints for an `unknown` obligation (D387).
+    /// Proved/failed obligations carry no hints; each unknown cause maps to a
+    /// stable actionable suggestion, deduplicated in cause order.
+    pub fn hints(&self) -> Vec<&'static str> {
+        let mut hints = Vec::new();
+        for cause in &self.unknown_causes {
+            let hint = match cause {
+                UnknownCause::OutOfFragment => {
+                    "keep the obligation inside the modeled Int/Bool/struct/list/tuple fragment; order `requires` bounds before the body and prefer short-circuit `and`/`or`"
+                }
+                UnknownCause::LoopInvariant => {
+                    "add an explicit `invariant` clause whose entry and preservation obligations are proved"
+                }
+                UnknownCause::OpaqueStringContent => {
+                    "add an explicit string length/equality `requires` or compare literal-backed strings"
+                }
+                UnknownCause::NoReturnStates => {
+                    "provide a reachable return path under the `requires` assumptions"
+                }
+                UnknownCause::StepBudget
+                | UnknownCause::StateBudget
+                | UnknownCause::DnfBudget
+                | UnknownCause::DpllBudget
+                | UnknownCause::IntegerSolverLimit
+                | UnknownCause::IntegerSolverOverflow
+                | UnknownCause::StringOriginBudget => {
+                    "reduce branch, nested list-write, or arithmetic complexity and split the obligation into smaller helpers"
+                }
+            };
+            if !hints.contains(&hint) {
+                hints.push(hint);
+            }
+        }
+        hints
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -302,6 +338,13 @@ pub struct ClauseReport {
     pub text: String,
     pub verdict: Verdict,
     pub provenance: ClauseProvenance,
+}
+
+impl ClauseReport {
+    /// Deterministic prover-idiom hints for this clause (D387).
+    pub fn hints(&self) -> Vec<&'static str> {
+        self.provenance.hints()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14858,5 +14901,43 @@ def main():
             );
         }
         assert_eq!(clause(&report, "bl_elem_wrong").verdict, Verdict::Failed);
+    }
+
+    #[test]
+    fn reports_deterministic_prover_idiom_hints() {
+        let report = report_for(
+            "def proved_fn(x: Int) -> Int:\n    requires x >= 0\n    ensures result >= 0\n    return x\n\ndef loop_fn(n: Int) -> Int:\n    requires n >= 0\n    ensures result >= 0\n    total = 0\n    i = 0\n    while i < n:\n        total = total + i\n        i = i + 1\n    return total\n\ndef opaque_fn(s: Str) -> Bool:\n    ensures result == True\n    return s == \"abc\"\n\ndef main():\n    print(proved_fn(1))\n    print(loop_fn(3))\n    print(opaque_fn(\"abc\"))\n",
+        );
+        let proved = clause(&report, "proved_fn");
+        assert!(proved.hints().is_empty());
+
+        let loop_clause = clause(&report, "loop_fn");
+        assert_eq!(loop_clause.verdict, Verdict::Unknown);
+        assert_eq!(
+            loop_clause.provenance.unknown_causes,
+            vec![UnknownCause::LoopInvariant]
+        );
+        let loop_hints = loop_clause.hints();
+        assert_eq!(loop_hints.len(), 1);
+        assert!(loop_hints[0].contains("`invariant` clause"));
+
+        let opaque = clause(&report, "opaque_fn");
+        assert_eq!(opaque.verdict, Verdict::Unknown);
+        assert_eq!(
+            opaque.provenance.unknown_causes,
+            vec![UnknownCause::OpaqueStringContent]
+        );
+        let opaque_hints = opaque.hints();
+        assert_eq!(opaque_hints.len(), 1);
+        assert!(opaque_hints[0].contains("string length/equality"));
+        assert_eq!(opaque.hints(), opaque_hints);
+
+        // Budget causes also map deterministically and deduplicate.
+        let budget = ClauseProvenance {
+            rules: vec![ProofRule::BudgetExhausted],
+            unknown_causes: vec![UnknownCause::StepBudget, UnknownCause::StateBudget],
+        };
+        assert_eq!(budget.hints().len(), 1);
+        assert!(budget.hints()[0].contains("split the obligation"));
     }
 }

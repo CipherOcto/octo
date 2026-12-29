@@ -816,7 +816,10 @@ the handover counts block.
   splits), and concrete enum equality/inequality refines payloads only for
   same-variant payload-exact comparisons while tag-only, arbitrary, and opaque
   comparisons preserve no-injectivity and stay `unknown`/`failed` as
-  appropriate (D386).
+  appropriate (D386). Unknown clauses map each recorded cause to a
+  deterministic deduplicated prover-idiom hint via `ClauseProvenance::hints()`
+  and `ClauseReport::hints()` (proved/failed clauses have none), and legality
+  evidence appends ` hints=...` only for unknown clauses (D387).
 - **No exceptions or unwinding.** Bugs, bounds failures, and failed contracts
   abort with a source-located message. No proof assistant, no dependent types,
   no verified backend, no self-hosting in the prototype.
@@ -1015,7 +1018,11 @@ the handover counts block.
   dependencies and no public `octo` CLI flags. `refresh [--check]` regenerates
   the exact UI/LLVM snapshots from the compiler library; `outline <file>`
   prints a deterministic single-file source outline without following imports
-  (D113; usage errors exit 2, file/parse errors exit 1); `counts
+  (D113; usage errors exit 2, file/parse errors exit 1); `map <file>`
+  prints a deterministic single-file module map without following imports,
+  `show <file> <name>` prints one declaration's detail, and `deps <file>`
+  prints transitive imports in dependency order with repository-relative paths
+  and fails on import cycles (D387); `counts
   [--check|--write]` derives compiler unit tests, UI/run/oracle/trace/prove
   case counts, and wasm C exports, and keeps the block between
   `<!-- octo-dev counts begin -->` and `<!-- octo-dev counts end -->` in

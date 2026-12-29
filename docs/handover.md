@@ -148,9 +148,11 @@ the CFG-derived natural loop-region slice (D269), the proof-lite
 evidence-with-provenance slice (D270), and the loop-predicate/trip-count
 refinement slice (D271), and the V2 richer cost-input/measurement baseline
 slice (D272), the transactional apply/revert design decision (D273), and the S2
-prototype scope closure/S3-S4 gating decision (D274), and D386 adds proof-lite
+prototype scope closure/S3-S4 gating decision (D274), D386 adds proof-lite
 enum equality/discriminant refinement and compiler self-profile/benchmark
-tooling (see the latest decision entries).
+tooling, and D387 adds proof-lite prover-idiom hints on unknown verdicts and
+repository-only `octo-dev map`/`show`/`deps` inspection queries (see the
+latest decision entries).
 
 The canonical pipeline is:
 
@@ -164,7 +166,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-29, current D386 suite):
+Measured on the current host (2026-12-29, current D387 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -184,12 +186,12 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 479 |
+| compiler unit tests | 480 |
 | UI cases | 186 |
 | run cases | 77 |
 | oracle cases | 77 |
 | trace cases | 45 |
-| prove cases | 231 |
+| prove cases | 232 |
 | wasm C exports | 192 |
 <!-- octo-dev counts end -->
 
@@ -2238,6 +2240,15 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   `octo-dev bench save|compare` always embeds host/Rust/Clang/fixture/sample
   context with median timings and exits 1 when a metric exceeds the tolerance
   percentage, but no test asserts timings or enforces a budget.
+- **Proof hints and inspection-query pitfalls (D387):** prover-idiom hints
+  exist only for `unknown` clauses and come from the recorded unknown causes
+  in stable deduplicated order; proved/failed clauses have none, `octo prove`
+  stdout is unchanged, and legality evidence appends ` hints=...` only when
+  hints are non-empty. `octo-dev map`, `show`, and `deps` are repository-only
+  single-file queries: `map` does not follow imports, `show` exits 1 on an
+  unknown declaration name, and `deps` prints repository-relative paths in
+  post-order (dependencies before importers) and fails on import cycles.
+  Keep hint text and query output formatting deterministic and test-pinned.
 - **Measured vs target:** counts above are measured; timing results are
   measured in `docs/benchmarks.md` (no timing budgets are asserted), and
   matrix results are measured in `docs/ci-matrix.md`. Do not state unmeasured
@@ -2245,12 +2256,14 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D386 is the latest recorded slice (proof-lite enum equality/discriminant
-refinement with `requires`-seeded branch paths, unique feasible variant-arm
-selection under the current path, and no-injectivity-preserving negatives,
-plus `octo check`/`emit --self-profile` phase timings and `octo-dev bench
-save|compare` host/toolchain baseline and tolerance-ratchet tooling), following
-D385 (enum/Option/Result `|` or-patterns via
+D387 is the latest recorded slice (proof-lite prover-idiom hints mapped from
+unknown causes and rendered on unknown legality evidence, plus repository-only
+`octo-dev map`/`show`/`deps` single-file inspection queries), following D386
+(proof-lite enum equality/discriminant refinement with `requires`-seeded
+branch paths, unique feasible variant-arm selection under the current path,
+and no-injectivity-preserving negatives, plus `octo check`/`emit
+--self-profile` phase timings and `octo-dev bench save|compare`
+host/toolchain baseline and tolerance-ratchet tooling), following D385 (enum/Option/Result `|` or-patterns via
 per-variant expansion with name/position/type compatibility, explicit parser
 rejection of reference patterns, and the C5.4 decision keeping custom-index
 projections/compound/swap/parallel targets rejected), following D384

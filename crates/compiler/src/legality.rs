@@ -83,15 +83,22 @@ impl Evidence {
                 .collect::<Vec<_>>()
                 .join(",")
         };
+        let hints = self.provenance.hints();
+        let hints_text = if hints.is_empty() {
+            String::new()
+        } else {
+            format!(" hints={}", hints.join("; "))
+        };
         format!(
-            "evidence {} {} `{}` verdict={} span={} rules={} unknown={}",
+            "evidence {} {} `{}` verdict={} span={} rules={} unknown={}{}",
             self.function,
             self.clause_kind.as_str(),
             self.text,
             self.verdict.as_str(),
             format_span(self.span),
             rules,
-            unknown
+            unknown,
+            hints_text
         )
     }
 }
@@ -1535,6 +1542,8 @@ mod tests {
                 .contains("evidence octo_fn_proved ensures `result == x` verdict=proved span=0:")
         );
         assert!(rendered.contains("rules=linear-int-bool-solver unknown=none"));
+        assert!(!rendered.contains(" hints="));
+        assert!(proved.evidence[0].provenance.hints().is_empty());
 
         let opaque = first
             .iter()
@@ -1553,6 +1562,14 @@ mod tests {
             opaque
                 .render_with_evidence()
                 .contains("unknown=opaque-string-content")
+        );
+        let opaque_hints = opaque.evidence[0].provenance.hints();
+        assert_eq!(opaque_hints.len(), 1);
+        assert!(opaque_hints[0].contains("string length/equality"));
+        assert!(
+            opaque
+                .render_with_evidence()
+                .contains("hints=add an explicit string length/equality `requires` or compare literal-backed strings")
         );
     }
 

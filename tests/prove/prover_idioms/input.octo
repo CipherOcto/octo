@@ -1,0 +1,30 @@
+import prelude
+
+def clamp(x: Int, lo: Int, hi: Int) -> Int:
+    requires lo <= hi
+    requires lo <= x and x <= hi
+    ensures result >= lo and result <= hi
+    if x < lo:
+        return lo
+    if x > hi:
+        return hi
+    return x
+
+def literal_list_read() -> Int:
+    ensures result == 7
+    xs: List[Int] = [7, 8, 9]
+    return xs[0]
+
+def short_circuit_and(x: Int) -> Bool:
+    requires x > 0
+    ensures result == True
+    return x > 0 and x + 1 > 1
+
+def structured_bounds(x: Int) -> Int:
+    requires x >= 0
+    ensures result >= 0
+    y: Int = x + 1
+    return y
+
+def main():
+    print(clamp(5, 0, 10))

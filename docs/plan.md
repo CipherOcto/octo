@@ -974,7 +974,10 @@ semantics, tests, and measurements.
      `requires`-seeded branch paths, unique feasible variant-arm selection,
      and no-injectivity-preserving negatives, plus compiler self-profile
      phase timings (`octo check`/`emit --self-profile`) and `octo-dev bench
-     save|compare` host/toolchain baseline and tolerance-ratchet tooling. The complete
+     save|compare` host/toolchain baseline and tolerance-ratchet tooling, and
+     D387 adds proof-lite prover-idiom hints on unknown verdicts (rendered on
+     legality evidence) and repository-only `octo-dev map`/`show`/`deps`
+     single-file inspection queries. The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module
      separate compilation, native tests, language-lowering edges, observability,

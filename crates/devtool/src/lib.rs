@@ -287,6 +287,11 @@ fn wasm_c_exports(root: &Path) -> Result<usize, String> {
 /// Render a deterministic source outline for `target` (D113). Relative paths
 /// resolve against the repository root; imports are not followed.
 pub fn outline_file(root: &Path, target: &str) -> Result<String, String> {
+    let (_, program) = read_parse_target(root, target)?;
+    Ok(render_outline(target, &program))
+}
+
+fn read_parse_target(root: &Path, target: &str) -> Result<(String, ast::Program), String> {
     let candidate = Path::new(target);
     let path = if candidate.is_absolute() {
         candidate.to_path_buf()
@@ -296,7 +301,380 @@ pub fn outline_file(root: &Path, target: &str) -> Result<String, String> {
     let source = fs::read_to_string(&path).map_err(|e| format!("cannot read `{target}`: {e}"))?;
     let tokens = lexer::lex(&source).map_err(|diagnostic| diagnostic.render(target))?;
     let program = parser::parse(&tokens).map_err(|diagnostic| diagnostic.render(target))?;
-    Ok(render_outline(target, &program))
+    Ok((source, program))
+}
+
+fn module_name_for(target: &str, program: &ast::Program) -> String {
+    match &program.module {
+        Some(decl) => decl.name.clone(),
+        None => Path::new(target)
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "main".to_string()),
+    }
+}
+
+fn import_render_line(import: &ast::ImportDecl) -> String {
+    let visibility = if import.visible { "pub " } else { "" };
+    let alias = match &import.alias {
+        Some(alias) => format!(" as {alias}"),
+        None => String::new(),
+    };
+    match &import.target {
+        ast::ImportTarget::Prelude => format!("{visibility}prelude{alias}"),
+        ast::ImportTarget::File(path) => {
+            format!("{visibility}{}{alias}", quote_outline_string(path))
+        }
+    }
+}
+
+/// Deterministic single-file module map (D387): module name, direct imports,
+/// and top-level declarations in source order. Imports are not followed.
+pub fn map_file(root: &Path, target: &str) -> Result<String, String> {
+    let (_, program) = read_parse_target(root, target)?;
+    let module = module_name_for(target, &program);
+    let mut out = String::new();
+    out.push_str(&format!("module {module}\n"));
+    out.push_str(&format!("file {target}\n"));
+    out.push_str("imports:\n");
+    for import in &program.imports {
+        out.push_str(&format!(
+            "  {}:{}:{}\n",
+            import.span.source, import.span.line, import.span.col
+        ));
+        out.push_str(&format!("    {}\n", import_render_line(import)));
+    }
+    let mut decls: Vec<(u32, u32, &'static str, String, bool)> = Vec::new();
+    for decl in &program.constants {
+        decls.push((
+            decl.span.line,
+            decl.span.col,
+            "const",
+            decl.name.clone(),
+            decl.visible,
+        ));
+    }
+    for decl in &program.structs {
+        decls.push((
+            decl.span.line,
+            decl.span.col,
+            "struct",
+            decl.name.clone(),
+            decl.visible,
+        ));
+    }
+    for decl in &program.enums {
+        decls.push((
+            decl.span.line,
+            decl.span.col,
+            "enum",
+            decl.name.clone(),
+            decl.visible,
+        ));
+    }
+    for decl in &program.functions {
+        decls.push((
+            decl.span.line,
+            decl.span.col,
+            "def",
+            decl.name.clone(),
+            decl.visible,
+        ));
+    }
+    for decl in &program.tests {
+        decls.push((
+            decl.span.line,
+            decl.span.col,
+            "test",
+            decl.name.clone(),
+            false,
+        ));
+    }
+    decls.sort_by(|a, b| (a.0, a.1, a.2, &a.3).cmp(&(b.0, b.1, b.2, &b.3)));
+    out.push_str("declarations:\n");
+    for (line, col, kind, name, visible) in decls {
+        let visibility = if visible { "pub " } else { "" };
+        out.push_str(&format!("  {line}:{col} {visibility}{kind} {name}\n"));
+    }
+    Ok(out)
+}
+
+fn function_params_text(function: &ast::Function) -> String {
+    function
+        .params
+        .iter()
+        .map(|param| format!("{}: {}", param.name, outline_type(&param.ty)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Deterministic detail view for one named top-level declaration (D387).
+pub fn show_file(root: &Path, target: &str, name: &str) -> Result<String, String> {
+    let (_, program) = read_parse_target(root, target)?;
+    let mut out = String::new();
+    for decl in &program.constants {
+        if decl.name == name {
+            out.push_str(&format!(
+                "kind=const name={} visibility={} ty={} span={}:{}:{}\n",
+                decl.name,
+                if decl.visible { "pub" } else { "private" },
+                outline_type(&decl.ty),
+                decl.span.source,
+                decl.span.line,
+                decl.span.col
+            ));
+            out.push_str(&format!("value={}\n", outline_expr_prec(&decl.value, 0)));
+            return Ok(out);
+        }
+    }
+    for decl in &program.structs {
+        if decl.name == name {
+            out.push_str(&format!(
+                "kind=struct name={} visibility={} type_params={} span={}:{}:{}\n",
+                decl.name,
+                if decl.visible { "pub" } else { "private" },
+                outline_type_params(&decl.type_params),
+                decl.span.source,
+                decl.span.line,
+                decl.span.col
+            ));
+            for field in &decl.fields {
+                out.push_str(&format!(
+                    "field {}: {} visible={}\n",
+                    field.name,
+                    outline_type(&field.ty),
+                    if field.visible { "pub" } else { "private" }
+                ));
+            }
+            return Ok(out);
+        }
+    }
+    for decl in &program.enums {
+        if decl.name == name {
+            out.push_str(&format!(
+                "kind=enum name={} visibility={} type_params={} span={}:{}:{}\n",
+                decl.name,
+                if decl.visible { "pub" } else { "private" },
+                outline_type_params(&decl.type_params),
+                decl.span.source,
+                decl.span.line,
+                decl.span.col
+            ));
+            for variant in &decl.variants {
+                if variant.fields.is_empty() {
+                    out.push_str(&format!("variant {}\n", variant.name));
+                } else {
+                    let fields: Vec<String> = variant.fields.iter().map(outline_type).collect();
+                    out.push_str(&format!(
+                        "variant {}({})\n",
+                        variant.name,
+                        fields.join(", ")
+                    ));
+                }
+            }
+            return Ok(out);
+        }
+    }
+    for decl in &program.functions {
+        if decl.name == name {
+            let ret = decl
+                .ret
+                .as_ref()
+                .map(outline_type)
+                .unwrap_or_else(|| "None".to_string());
+            out.push_str(&format!(
+                "kind=function name={} visibility={} type_params={} params=({}) ret={} span={}:{}:{}\n",
+                decl.name,
+                if decl.visible { "pub" } else { "private" },
+                outline_type_params(&decl.type_params),
+                function_params_text(decl),
+                ret,
+                decl.span.source,
+                decl.span.line,
+                decl.span.col
+            ));
+            for clause in &decl.requires {
+                out.push_str(&format!(
+                    "requires={}\n",
+                    outline_expr_prec(&clause.expr, 0)
+                ));
+            }
+            for clause in &decl.ensures {
+                out.push_str(&format!("ensures={}\n", outline_expr_prec(&clause.expr, 0)));
+            }
+            out.push_str(&format!("body_statements={}\n", decl.body.len()));
+            return Ok(out);
+        }
+    }
+    for decl in &program.tests {
+        if decl.name == name {
+            out.push_str(&format!(
+                "kind=test name={} span={}:{}:{}\n",
+                decl.name, decl.span.source, decl.span.line, decl.span.col
+            ));
+            out.push_str(&format!("body_statements={}\n", decl.body.len()));
+            return Ok(out);
+        }
+    }
+    Err(format!("no declaration named `{name}` in `{target}`"))
+}
+
+fn normalize_import_path(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::RootDir | Component::Prefix(_) => out.push(component.as_os_str()),
+            Component::Normal(part) => out.push(part),
+        }
+    }
+    out
+}
+
+struct DependencyModule {
+    name: String,
+    path: String,
+    imports: Vec<String>,
+}
+
+fn collect_dependencies(
+    full: &Path,
+    display: &str,
+    source_override: Option<&str>,
+    root: &Path,
+    states: &mut BTreeMap<PathBuf, u8>,
+    stack: &mut Vec<(PathBuf, String)>,
+    modules: &mut Vec<DependencyModule>,
+    finished: &mut BTreeMap<PathBuf, String>,
+) -> Result<(), String> {
+    if states.get(full) == Some(&2) {
+        return Ok(());
+    }
+    if states.get(full) == Some(&1) {
+        let mut names: Vec<String> = stack
+            .iter()
+            .skip_while(|(path, _)| path != full)
+            .map(|(_, name)| name.clone())
+            .collect();
+        names.push(
+            stack
+                .iter()
+                .find(|(path, _)| path == full)
+                .map(|(_, name)| name.clone())
+                .unwrap_or_else(|| display.to_string()),
+        );
+        return Err(format!("import cycle detected: {}", names.join(" -> ")));
+    }
+    let source = match source_override {
+        Some(source) => source.to_string(),
+        None => fs::read_to_string(full).map_err(|e| format!("cannot read `{display}`: {e}"))?,
+    };
+    let tokens = lexer::lex(&source).map_err(|diagnostic| diagnostic.render(display))?;
+    let program = parser::parse(&tokens).map_err(|diagnostic| diagnostic.render(display))?;
+    let module = module_name_for(display, &program);
+    states.insert(full.to_path_buf(), 1);
+    stack.push((full.to_path_buf(), module.clone()));
+    let mut import_names = Vec::new();
+    for import in &program.imports {
+        let (dep_full, dep_display, dep_source): (PathBuf, String, Option<&str>) =
+            match &import.target {
+                ast::ImportTarget::Prelude => (
+                    PathBuf::from("<prelude>"),
+                    "<prelude>".to_string(),
+                    Some(octo_compiler::PRELUDE_SOURCE),
+                ),
+                ast::ImportTarget::File(path) => {
+                    if path.trim().is_empty() {
+                        return Err("import path cannot be empty".to_string());
+                    }
+                    let candidate = Path::new(path);
+                    if candidate.is_absolute() {
+                        return Err(format!(
+                            "import `{path}` must be a relative path in `{display}`"
+                        ));
+                    }
+                    let base = full
+                        .parent()
+                        .map(Path::to_path_buf)
+                        .unwrap_or_else(|| root.to_path_buf());
+                    let normalized = normalize_import_path(&base.join(candidate));
+                    let shown = normalized
+                        .strip_prefix(root)
+                        .map(|path| path.to_string_lossy().into_owned())
+                        .unwrap_or_else(|_| normalized.to_string_lossy().into_owned());
+                    (normalized, shown, None)
+                }
+            };
+        let dep_index_len = modules.len();
+        collect_dependencies(
+            &dep_full,
+            &dep_display,
+            dep_source,
+            root,
+            states,
+            stack,
+            modules,
+            finished,
+        )?;
+        let dep_name = finished
+            .get(&dep_full)
+            .cloned()
+            .or_else(|| modules.get(dep_index_len).map(|module| module.name.clone()))
+            .unwrap_or_else(|| dep_display.clone());
+        import_names.push(dep_name);
+    }
+    stack.pop();
+    states.insert(full.to_path_buf(), 2);
+    finished.insert(full.to_path_buf(), module.clone());
+    import_names.sort();
+    import_names.dedup();
+    modules.push(DependencyModule {
+        name: module,
+        path: display.to_string(),
+        imports: import_names,
+    });
+    Ok(())
+}
+
+/// Deterministic transitive import dependency query for one source file
+/// (D387). Dependencies are listed before their importers; cycles are errors.
+pub fn deps_file(root: &Path, target: &str) -> Result<String, String> {
+    let candidate = Path::new(target);
+    let full = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else {
+        root.join(candidate)
+    };
+    let full = normalize_import_path(&full);
+    let mut states = BTreeMap::new();
+    let mut stack = Vec::new();
+    let mut modules = Vec::new();
+    let mut finished = BTreeMap::new();
+    collect_dependencies(
+        &full,
+        target,
+        None,
+        root,
+        &mut states,
+        &mut stack,
+        &mut modules,
+        &mut finished,
+    )?;
+    let mut out = format!("deps {target}\n");
+    out.push_str(&format!("modules={}\n", modules.len()));
+    for module in &modules {
+        out.push_str(&format!("module {} path={}\n", module.name, module.path));
+        for import in &module.imports {
+            out.push_str(&format!("  import {import}\n"));
+        }
+    }
+    let order: Vec<String> = modules.iter().map(|module| module.name.clone()).collect();
+    out.push_str(&format!("order={}\n", order.join(",")));
+    Ok(out)
 }
 
 fn compile_file_to_mir(root: &Path, target: &str) -> Result<octo_compiler::mir::Program, String> {

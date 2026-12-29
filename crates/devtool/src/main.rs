@@ -4,10 +4,10 @@
 use std::process::ExitCode;
 
 use octo_dev::{
-    audit, bench_compare, bench_save, check_counts, derive_facts, differential_file,
+    audit, bench_compare, bench_save, check_counts, deps_file, derive_facts, differential_file,
     differential_fuzz, differential_fuzz_range, differential_fuzz_replay, find_root,
-    legality_evidence_file, legality_file, outline_file, plans_file, refresh, write_counts,
-    x86_64_file,
+    legality_evidence_file, legality_file, map_file, outline_file, plans_file, refresh, show_file,
+    write_counts, x86_64_file,
 };
 
 const HELP: &str = "\
@@ -18,6 +18,9 @@ Usage:
   octo-dev counts [--check|--write]  Print derived counts; verify or rewrite the marked block in docs/handover.md
   octo-dev audit                 Check decision references, canonical document roles/forward-design sections, diagnostic codes, fixture layout, and counts
   octo-dev outline <file>        Print a deterministic source outline (declarations and signatures)
+  octo-dev map <file>            Print a deterministic module map (imports and declarations)
+  octo-dev show <file> <name>    Print deterministic details for one top-level declaration
+  octo-dev deps <file>           Print transitive imports in dependency order
   octo-dev legality <file>       Print deterministic V1 legality findings for a source file
   octo-dev legality-evidence <file>  Print V1 legality findings with proof-lite evidence
   octo-dev plans <file>          Print deterministic V2 plan recipes (default native profile)
@@ -46,6 +49,9 @@ fn main() -> ExitCode {
         "refresh" => cmd_refresh(&args[1..]),
         "counts" => cmd_counts(&args[1..]),
         "outline" => cmd_outline(&args[1..]),
+        "map" => cmd_map(&args[1..]),
+        "show" => cmd_show(&args[1..]),
+        "deps" => cmd_deps(&args[1..]),
         "legality" => cmd_legality(&args[1..]),
         "legality-evidence" => cmd_legality_evidence(&args[1..]),
         "plans" => cmd_plans(&args[1..]),
@@ -99,6 +105,78 @@ fn cmd_outline(args: &[String]) -> ExitCode {
     match outline_file(&root, &args[0]) {
         Ok(outline) => {
             print!("{outline}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn cmd_map(args: &[String]) -> ExitCode {
+    if args.len() != 1 || args[0].starts_with('-') {
+        eprintln!("error: `map` expects exactly one source file");
+        return ExitCode::from(2);
+    }
+    let root = match find_root() {
+        Ok(root) => root,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::from(1);
+        }
+    };
+    match map_file(&root, &args[0]) {
+        Ok(map) => {
+            print!("{map}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn cmd_show(args: &[String]) -> ExitCode {
+    if args.len() != 2 || args[0].starts_with('-') || args[1].starts_with('-') {
+        eprintln!("error: `show` expects a source file and a declaration name");
+        return ExitCode::from(2);
+    }
+    let root = match find_root() {
+        Ok(root) => root,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::from(1);
+        }
+    };
+    match show_file(&root, &args[0], &args[1]) {
+        Ok(shown) => {
+            print!("{shown}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn cmd_deps(args: &[String]) -> ExitCode {
+    if args.len() != 1 || args[0].starts_with('-') {
+        eprintln!("error: `deps` expects exactly one source file");
+        return ExitCode::from(2);
+    }
+    let root = match find_root() {
+        Ok(root) => root,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::from(1);
+        }
+    };
+    match deps_file(&root, &args[0]) {
+        Ok(report) => {
+            print!("{report}");
             ExitCode::SUCCESS
         }
         Err(error) => {

@@ -1,0 +1,5 @@
+clamp: ensures `result >= lo and result <= hi`: proved
+literal_list_read: ensures `result == 7`: proved
+short_circuit_and: ensures `result == true`: proved
+structured_bounds: ensures `result >= 0`: proved
+summary: 4 proved, 0 failed, 0 unknown

@@ -65,12 +65,12 @@ fn counts_prints_derived_facts() {
     assert!(output.stderr.is_empty());
     let stdout = String::from_utf8_lossy(&output.stdout);
     for line in [
-        "compiler unit tests: 479",
+        "compiler unit tests: 480",
         "UI cases: 186",
         "run cases: 77",
         "oracle cases: 77",
         "trace cases: 45",
-        "prove cases: 231",
+        "prove cases: 232",
         "wasm C exports: 192",
     ] {
         assert!(
@@ -204,6 +204,113 @@ fn outline_usage_and_errors() {
 }
 
 #[test]
+fn map_show_and_deps_are_deterministic_single_file_queries() {
+    let map = dev()
+        .args(["map", "tests/ui/ir_generic_adts/input.octo"])
+        .output()
+        .expect("map starts");
+    assert_success_no_stderr(&map, "map");
+    let expected = "\
+module input
+file tests/ui/ir_generic_adts/input.octo
+imports:
+declarations:
+  1:1 struct Box
+  4:1 struct Pair
+  8:1 enum Maybe
+  12:1 def Box.get
+  15:1 def make_pair
+  18:1 def keep
+  25:1 def main
+";
+    assert_eq!(String::from_utf8_lossy(&map.stdout), expected);
+
+    let map = dev()
+        .args(["map", "tests/run/module_reexport/lib/mid.octo"])
+        .output()
+        .expect("map starts");
+    assert_success_no_stderr(&map, "map");
+    let text = String::from_utf8_lossy(&map.stdout);
+    assert!(
+        text.starts_with("module mid\nfile tests/run/module_reexport/lib/mid.octo\nimports:\n")
+    );
+    assert!(text.contains("    pub \"base.octo\"\n"));
+    assert!(text.contains("  4:5 pub def doubled"));
+
+    let show = dev()
+        .args(["show", "tests/ui/ir_generic_adts/input.octo", "Box"])
+        .output()
+        .expect("show starts");
+    assert_success_no_stderr(&show, "show");
+    assert_eq!(
+        String::from_utf8_lossy(&show.stdout),
+        "kind=struct name=Box visibility=private type_params=[T] span=0:1:1\nfield value: T visible=private\n"
+    );
+
+    let show = dev()
+        .args(["show", "tests/ui/ir_const/input.octo", "BASE"])
+        .output()
+        .expect("show starts");
+    assert_success_no_stderr(&show, "show");
+    assert_eq!(
+        String::from_utf8_lossy(&show.stdout),
+        "kind=const name=BASE visibility=private ty=Int span=0:1:1\nvalue=6\n"
+    );
+
+    let missing = dev()
+        .args(["show", "tests/ui/ir_const/input.octo", "NOPE"])
+        .output()
+        .expect("show starts");
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&missing.stderr)
+            .contains("no declaration named `NOPE` in `tests/ui/ir_const/input.octo`")
+    );
+
+    let deps = dev()
+        .args(["deps", "tests/run/module_reexport/input.octo"])
+        .output()
+        .expect("deps starts");
+    assert_success_no_stderr(&deps, "deps");
+    let expected = "\
+deps tests/run/module_reexport/input.octo
+modules=4
+module base path=tests/run/module_reexport/lib/base.octo
+module mid path=tests/run/module_reexport/lib/mid.octo
+  import base
+module top path=tests/run/module_reexport/lib/top.octo
+  import mid
+module app path=tests/run/module_reexport/input.octo
+  import top
+order=base,mid,top,app
+";
+    assert_eq!(String::from_utf8_lossy(&deps.stdout), expected);
+    let second = dev()
+        .args(["deps", "tests/run/module_reexport/input.octo"])
+        .output()
+        .expect("deps starts");
+    assert_eq!(deps.stdout, second.stdout);
+
+    let cycle = dev()
+        .args(["deps", "tests/ui/import_cycle/input.octo"])
+        .output()
+        .expect("deps starts");
+    assert_eq!(cycle.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&cycle.stderr).contains("import cycle detected: a -> b -> a"));
+
+    for args in [
+        vec!["map"],
+        vec!["map", "a", "b"],
+        vec!["show"],
+        vec!["show", "a"],
+        vec!["deps"],
+    ] {
+        let output = dev().args(&args).output().expect("dev starts");
+        assert_eq!(output.status.code(), Some(2), "args {args:?}");
+    }
+}
+
+#[test]
 fn usage_errors_exit_two() {
     let output = dev()
         .args(["counts", "--check", "--write"])
@@ -223,6 +330,9 @@ fn usage_errors_exit_two() {
     assert!(stdout.contains("octo-dev counts"));
     assert!(stdout.contains("octo-dev audit"));
     assert!(stdout.contains("octo-dev outline"));
+    assert!(stdout.contains("octo-dev map"));
+    assert!(stdout.contains("octo-dev show"));
+    assert!(stdout.contains("octo-dev deps"));
     assert!(stdout.contains("octo-dev differential-fuzz"));
     assert!(stdout.contains("octo-dev bench save"));
     assert!(stdout.contains("octo-dev bench compare"));
@@ -379,6 +489,29 @@ fn legality_evidence_command_prints_deterministic_provenance() {
         text.contains("  evidence octo_fn_proved ensures `result == x` verdict=proved span=0:")
     );
     assert!(text.contains("rules=linear-int-bool-solver unknown=none"));
+    assert!(!text.contains(" hints="));
+
+    let opaque_path = std::env::temp_dir().join(format!(
+        "octo_dev_legality_evidence_opaque_{}.octo",
+        std::process::id()
+    ));
+    std::fs::write(
+        &opaque_path,
+        "def opaque(s: Str) -> Bool:\n    ensures result == True\n    v: Vector[Int, 4] = [1, 2, 3, 4]\n    return s == \"abc\"\n\ndef main():\n    print(opaque(\"abc\"))\n",
+    )
+    .expect("write temporary source");
+    let opaque_arg = opaque_path.to_string_lossy().to_string();
+    let opaque = dev()
+        .args(["legality-evidence", &opaque_arg])
+        .output()
+        .expect("legality-evidence starts");
+    std::fs::remove_file(&opaque_path).ok();
+    assert_success_no_stderr(&opaque, "legality-evidence");
+    let opaque_text = String::from_utf8_lossy(&opaque.stdout);
+    assert!(opaque_text.contains("verdict=unknown"));
+    assert!(opaque_text.contains(
+        "hints=add an explicit string length/equality `requires` or compare literal-backed strings"
+    ));
 
     let error = dev()
         .args(["legality-evidence"])

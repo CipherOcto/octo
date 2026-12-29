@@ -4070,7 +4070,10 @@ impl<'a> FnCtx<'a> {
         arms: &[ast::MatchArm],
         span: Span,
     ) -> Option<hir::Stmt> {
-        if arms.iter().any(|arm| arm.guard.is_some()) {
+        if arms
+            .iter()
+            .any(|arm| arm.guard.is_some() || pattern_contains_or(&arm.pattern))
+        {
             return self.resolve_guarded_enum_match(scrutinee, arms, span);
         }
         self.resolve_unguarded_enum_match(scrutinee, arms, span)
@@ -4102,11 +4105,25 @@ impl<'a> FnCtx<'a> {
         };
         let variant_fields: Vec<Vec<Ty>> =
             variants.iter().map(|(_, fields)| fields.clone()).collect();
+        let mut expanded: Vec<(&ast::MatchArm, &ast::Pattern)> = Vec::new();
+        let mut or_groups: Vec<(usize, usize, Span)> = Vec::new();
+        for arm in arms {
+            let mut alternatives = Vec::new();
+            collect_or_patterns(&arm.pattern, &mut alternatives);
+            if alternatives.len() > 1 {
+                let start = expanded.len();
+                for alternative in alternatives {
+                    expanded.push((arm, alternative));
+                }
+                or_groups.push((start, expanded.len(), arm.pattern.span()));
+            } else {
+                expanded.push((arm, &arm.pattern));
+            }
+        }
         let mut covered = vec![false; variants.len()];
         let mut per_variant: Vec<Vec<usize>> = vec![Vec::new(); variants.len()];
-        let mut arm_plans: Vec<Option<EnumArmPlan>> = Vec::with_capacity(arms.len());
-        for arm in arms {
-            let pattern = &arm.pattern;
+        let mut arm_plans: Vec<Option<EnumArmPlan>> = Vec::with_capacity(expanded.len());
+        for (arm, pattern) in expanded.iter().copied() {
             let (qualifier, name, name_span, bindings) = match pattern {
                 ast::Pattern::Variant {
                     qualifier,
@@ -4170,9 +4187,9 @@ impl<'a> FnCtx<'a> {
                         Diagnostic::new(
                             Code::Type,
                             *span,
-                            "or-patterns are only supported for tuple matches",
+                            "nested or-patterns are not supported in enum match arms",
                         )
-                        .with_hint("match a tuple value with `case (p1 | p2, ...):`"),
+                        .with_hint("write a single `|` list of variant patterns"),
                     );
                     let _ = self.resolve_block(&arm.body);
                     arm_plans.push(None);
@@ -4320,6 +4337,32 @@ impl<'a> FnCtx<'a> {
                 fields: plan_fields,
             }));
         }
+        for (start, end, group_span) in or_groups {
+            let plans: Vec<&EnumArmPlan> = arm_plans[start..end]
+                .iter()
+                .filter_map(|plan| plan.as_ref())
+                .collect();
+            if plans.len() != end - start {
+                continue;
+            }
+            let first = enum_named_bindings(plans[0]);
+            if plans
+                .iter()
+                .skip(1)
+                .any(|plan| enum_named_bindings(plan) != first)
+            {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        group_span,
+                        "or-pattern alternatives must bind the same names and types at the same positions",
+                    )
+                    .with_hint(
+                        "use identical binding names, field positions, and types in every alternative, or `_`",
+                    ),
+                );
+            }
+        }
         let mut lowered_arms = Vec::new();
         for (variant_index, arm_indices) in per_variant.iter().enumerate() {
             if arm_indices.is_empty() {
@@ -4333,7 +4376,7 @@ impl<'a> FnCtx<'a> {
                 .collect();
             let mut chain: Vec<hir::Stmt> = Vec::new();
             for &arm_index in arm_indices.iter().rev() {
-                let arm = &arms[arm_index];
+                let (arm, _) = expanded[arm_index];
                 let Some(plan) = arm_plans[arm_index].as_ref() else {
                     continue;
                 };
@@ -4426,7 +4469,7 @@ impl<'a> FnCtx<'a> {
                 variant: variant_index as u32,
                 bindings: field_locals,
                 body: chain,
-                span: arms[arm_indices[0]].span,
+                span: expanded[arm_indices[0]].1.span(),
             });
         }
         // Exhaustiveness.
@@ -11751,6 +11794,41 @@ struct TupleMatchArmPlan {
     tests: Vec<Vec<TupleMatchTest>>,
 }
 
+fn pattern_contains_or(pattern: &ast::Pattern) -> bool {
+    match pattern {
+        ast::Pattern::Or { .. } => true,
+        ast::Pattern::Tuple { elems, .. } => elems.iter().any(pattern_contains_or),
+        _ => false,
+    }
+}
+
+fn collect_or_patterns<'a>(pattern: &'a ast::Pattern, out: &mut Vec<&'a ast::Pattern>) {
+    if let ast::Pattern::Or { alternatives, .. } = pattern {
+        for alternative in alternatives {
+            collect_or_patterns(alternative, out);
+        }
+    } else {
+        out.push(pattern);
+    }
+}
+
+fn enum_named_bindings(plan: &EnumArmPlan) -> Vec<(usize, Vec<usize>, String, Ty)> {
+    let mut out = Vec::new();
+    for (field_index, entries) in plan.fields.iter().enumerate() {
+        for entry in entries {
+            if let Some((name, _)) = &entry.binding {
+                out.push((
+                    field_index,
+                    entry.path.clone(),
+                    name.clone(),
+                    entry.ty.clone(),
+                ));
+            }
+        }
+    }
+    out
+}
+
 struct EnumBindingEntry {
     path: Vec<usize>,
     binding: Option<(String, Span)>,
@@ -16985,7 +17063,79 @@ def secret() -> Int:
             (
                 "def f(o: Option[Int]) -> Int:\n    match o:\n        case Some(v) | None:\n            return 0\n\ndef main():\n    print(f(Some(1)))\n",
                 Code::Type,
-                "or-patterns are only supported for tuple matches",
+                "or-pattern alternatives must bind the same names and types at the same positions",
+            ),
+        ];
+        for (source, code, message) in cases {
+            let diags = resolve_str(source).unwrap_err();
+            assert!(
+                diags
+                    .iter()
+                    .any(|diag| diag.code == code && diag.message.contains(message)),
+                "missing {code:?} containing `{message}` in {diags:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn resolves_enum_or_patterns_with_guards_and_diagnostics() {
+        let source = r#"enum Mode:
+    Big(Int)
+    Small(Int)
+    Zero
+
+def mode_value(m: Mode) -> Int:
+    match m:
+        case Mode.Big(x) | Mode.Small(x) if x > 0:
+            return x + 100
+        case Mode.Big(x) | Mode.Small(x):
+            return -x
+        case Mode.Zero:
+            return 0
+
+def main():
+    print(mode_value(Mode.Big(6)))
+"#;
+        let hir = resolve_str(source).expect("enum or-patterns resolve");
+        let f = hir
+            .functions
+            .iter()
+            .find(|function| function.name == "mode_value")
+            .unwrap();
+        let hir::Stmt::Block { body, .. } = &f.body[0] else {
+            panic!("expected root block");
+        };
+        let hir::Stmt::Match { arms, .. } = &body[0] else {
+            panic!("expected enum Match");
+        };
+        assert_eq!(
+            arms.len(),
+            3,
+            "or alternatives expand to one arm per variant"
+        );
+        assert!(format!("{:?}", arms).contains("Clone {"));
+        assert!(format!("{:?}", arms).contains("If {"));
+
+        let cases: [(&str, Code, &str); 4] = [
+            (
+                "def f(o: Option[Int]) -> Int:\n    match o:\n        case Some(v) | None:\n            return 0\n\ndef main():\n    print(f(Some(1)))\n",
+                Code::Type,
+                "or-pattern alternatives must bind the same names and types at the same positions",
+            ),
+            (
+                "enum E:\n    A(Int)\n    B(Str)\n    C\n\ndef f(e: E) -> Int:\n    match e:\n        case E.A(x) | E.B(x):\n            return 0\n        case E.C:\n            return 1\n\ndef main():\n    print(f(E.C))\n",
+                Code::Type,
+                "or-pattern alternatives must bind the same names and types at the same positions",
+            ),
+            (
+                "enum E:\n    A\n    B\n\ndef f(e: E) -> Int:\n    match e:\n        case E.A | E.A:\n            return 1\n        case E.B:\n            return 2\n\ndef main():\n    print(f(E.A))\n",
+                Code::Match,
+                "duplicate match arm for variant `A`",
+            ),
+            (
+                "enum E:\n    A(Int)\n    B\n\ndef f(e: E) -> Int:\n    match e:\n        case E.A(x) | E.B if x > 0:\n            return x\n        case E.A(x):\n            return x\n        case E.B:\n            return 0\n\ndef main():\n    print(f(E.B))\n",
+                Code::Type,
+                "or-pattern alternatives must bind the same names and types at the same positions",
             ),
         ];
         for (source, code, message) in cases {

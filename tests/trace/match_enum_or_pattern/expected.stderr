@@ -1,0 +1,40 @@
+call main() | locals: (none)
+  call area(Shape.Empty) | locals: s=Shape.Empty
+  return 0 | locals: s=Shape.Empty
+print 0
+  call area(Shape.Square(4)) | locals: s=Shape.Square(4)
+  assign x = 4 | locals: s=Shape.Square(4), x=4
+  return 16 | locals: s=Shape.Square(4), x=4
+print 16
+  call area(Shape.Circle((3, 5))) | locals: s=Shape.Circle((3, 5))
+  assign a = 3 | locals: s=Shape.Circle((3, 5)), a=3
+  assign b = 5 | locals: s=Shape.Circle((3, 5)), a=3, b=5
+  return 15 | locals: s=Shape.Circle((3, 5)), a=3, b=5
+print 15
+  call score(Some(7)) | locals: o=Some(7)
+  assign v = 7 | locals: o=Some(7), v=7
+  assign v = 7 | locals: o=Some(7), v=7, v=7
+  return 70 | locals: o=Some(7), v=7, v=7
+print 70
+  call score(Some(3)) | locals: o=Some(3)
+  assign v = 3 | locals: o=Some(3), v=3
+  assign v = 3 | locals: o=Some(3), v=3, v=3
+  return 3 | locals: o=Some(3), v=3, v=3
+print 3
+  call score(None) | locals: o=None
+  return -1 | locals: o=None
+print -1
+  call mode_value(Mode.Big(6)) | locals: m=Mode.Big(6)
+  assign x = 6 | locals: m=Mode.Big(6), x=6
+  assign x = 6 | locals: m=Mode.Big(6), x=6, x=6
+  return 106 | locals: m=Mode.Big(6), x=6, x=6
+print 106
+  call mode_value(Mode.Small(-2)) | locals: m=Mode.Small(-2)
+  assign x = -2 | locals: m=Mode.Small(-2), x=-2
+  assign x = -2 | locals: m=Mode.Small(-2), x=-2, x=-2
+  return 2 | locals: m=Mode.Small(-2), x=-2, x=-2
+print 2
+  call mode_value(Mode.Zero) | locals: m=Mode.Zero
+  return 0 | locals: m=Mode.Zero
+print 0
+return | locals: (none)

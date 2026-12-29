@@ -182,11 +182,11 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 476 |
-| UI cases | 185 |
-| run cases | 76 |
-| oracle cases | 76 |
-| trace cases | 44 |
+| compiler unit tests | 478 |
+| UI cases | 186 |
+| run cases | 77 |
+| oracle cases | 77 |
+| trace cases | 45 |
 | prove cases | 229 |
 | wasm C exports | 192 |
 <!-- octo-dev counts end -->
@@ -244,13 +244,15 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   without consuming affine values, are excluded from reachability coverage
   and exhaustiveness, and reject non-Bool/enum guards (`E0004`). Partial
   moves out of place chains, `print`/`len`, tuple `ref` elements,
-  reference patterns, enum patterns nested inside tuple patterns,
-  enum-scrutinee or-patterns, and tuple const/ABI/extern/export forms remain
-  rejected; D383 allows tuple-scrutinee `|` or-patterns with identical
-  bindings and reports deterministic missing-witness diagnostics from the
-  standalone `pattern.rs` matrix, and D384 allows enum match guards plus
+  enum patterns nested inside tuple patterns and tuple const/ABI/extern/export
+  forms remain rejected; D383 allows tuple-scrutinee `|` or-patterns with
+  identical bindings and reports deterministic missing-witness diagnostics
+  from the standalone `pattern.rs` matrix, D384 allows enum match guards plus
   regular-function tuple parameter patterns (rejected with clauses or on
-  exported/extern parameters). Proof-lite (D208) models
+  exported/extern parameters), and D385 adds enum/Option/Result or-patterns
+  with per-variant expansion and explicit parser rejection of reference
+  patterns while keeping custom-index projections/compound/swap/parallel
+  targets rejected. Proof-lite (D208) models
   structural tuples through the shared symbolic field/path machinery
   (parameters, literals, numeric fields, nested tuple/struct/list shapes,
   destructuring bindings, tuple return summaries, D207 tuple match guards,
@@ -2229,12 +2231,15 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D384 is the latest recorded slice (enum/Option/Result match guards through
-cloned field locals and scoped `If` chains, plus regular-function tuple
-parameter patterns with hidden parameter locals and body-prologue
-`Destructure`), following D383 (standalone usefulness pattern matrix in
-`pattern.rs` with deterministic witness diagnostics and `|` tuple
-or-patterns), following D382 (differential/fuzz corpus expansion:
+D385 is the latest recorded slice (enum/Option/Result `|` or-patterns via
+per-variant expansion with name/position/type compatibility, explicit parser
+rejection of reference patterns, and the C5.4 decision keeping custom-index
+projections/compound/swap/parallel targets rejected), following D384
+(enum/Option/Result match guards through cloned field locals and scoped `If`
+chains, plus regular-function tuple parameter patterns with hidden parameter
+locals and body-prologue `Destructure`), following D383 (standalone usefulness
+pattern matrix with deterministic witness diagnostics and tuple or-patterns),
+following D382 (differential/fuzz corpus expansion:
 five deterministic scalar/struct/enum/generic/contract fuzz families with
 complexity levels, versioned `octo-fuzz-v1` replay tokens, inclusive seed-range
 runs, failure minimization, and optional `tests/run/*/backends` directives for

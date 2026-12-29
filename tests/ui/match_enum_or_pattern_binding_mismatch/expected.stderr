@@ -1,0 +1,3 @@
+error[E0004]: or-pattern alternatives must bind the same names and types at the same positions
+  --> tests/ui/match_enum_or_pattern_binding_mismatch/input.octo:3:14
+  help: use identical binding names, field positions, and types in every alternative, or `_`

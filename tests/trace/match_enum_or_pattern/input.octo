@@ -1,0 +1,47 @@
+enum Shape:
+    Circle((Int, Int))
+    Square(Int)
+    Empty
+
+enum Mode:
+    Big(Int)
+    Small(Int)
+    Zero
+
+def area(s: Shape) -> Int:
+    match s:
+        case Shape.Empty:
+            return 0
+        case Shape.Square(x):
+            return x * x
+        case Shape.Circle((a, b)):
+            return a * b
+
+def score(o: Option[Int]) -> Int:
+    match o:
+        case Some(v) if v > 5:
+            return v * 10
+        case Some(v):
+            return v
+        case None:
+            return -1
+
+def mode_value(m: Mode) -> Int:
+    match m:
+        case Mode.Big(x) | Mode.Small(x) if x > 0:
+            return x + 100
+        case Mode.Big(x) | Mode.Small(x):
+            return -x
+        case Mode.Zero:
+            return 0
+
+def main():
+    print(area(Shape.Empty))
+    print(area(Shape.Square(4)))
+    print(area(Shape.Circle((3, 5))))
+    print(score(Some(7)))
+    print(score(Some(3)))
+    print(score(None))
+    print(mode_value(Mode.Big(6)))
+    print(mode_value(Mode.Small(-2)))
+    print(mode_value(Mode.Zero))

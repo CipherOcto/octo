@@ -20273,3 +20273,55 @@ Solution implemented in the driver/compiler:
   `docs/forward-design.md` §14 C5.3, `docs/handover.md` immediate next slice
   and pitfalls, `docs/plan.md` milestone history, `docs/ci-matrix.md`
   workspace marker, `AGENTS.md` tuple summary, and `README.md` decision range.
+
+## D385 — Enum or-patterns and pattern/custom-index boundary decisions — 2026-12-29 — accepted
+
+- **Context:** D383 added tuple-scrutinee `|` or-patterns and deferred
+  or-patterns on enum/Option/Result scrutinees. C5.4 of the remaining-work
+  plan required an explicit decision on whether to adopt a place-returning
+  custom-index protocol (`op_index_get_ref` or a new place form) or keep
+  custom-index projections/compound/swap/parallel targets rejected. Reference
+  patterns and enum-patterns-inside-tuple-patterns also required recorded
+  boundary decisions.
+- **Decision:** support top-level `|` alternatives on enum/Option/Result match
+  arms (`case Mode.Big(x) | Mode.Small(x):` and guarded variants of it). Each
+  alternative is expanded into its own variant arm sharing the arm's guard and
+  body semantics through the D384 hidden-field/guard-chain lowering; every
+  alternative must bind the same names at the same field positions with the
+  same types (`E0004` otherwise). Alternatives mark their variants covered for
+  unguarded arms, guarded alternatives do not cover, duplicate-variant,
+  guard, and exhaustiveness diagnostics follow D384. Reference patterns are
+  explicitly rejected in the parser with a direct syntax diagnostic instead
+  of a generic pattern error. For C5.4, keep D128's value-returning
+  `op_index_get`/`op_index_set` desugaring and continue rejecting projections
+  (`v[i].field`, `v[i][j]`, `.clone()`), compound assignment targets, and
+  swap/parallel targets; do not adopt `op_index_get_ref` or a new place form
+  because a non-escaping place protocol would require new borrow/trap/proof-
+  lite/codegen rules and has no concrete consumer yet. Enum patterns nested
+  inside tuple patterns and partial affine moves remain deferred under C5.3.
+- **Implementation:** `resolve.rs` flattens enum or-pattern alternatives
+  before variant planning, validates named-binding/type compatibility across
+  alternatives, and routes any match containing an or-pattern through the D384
+  lowering path; helper functions `pattern_contains_or`, `collect_or_patterns`,
+  and `enum_named_bindings` keep the expansion deterministic. `parser.rs`
+  rejects `ref <ident>` in pattern position with
+  `reference patterns are not supported`. New fixtures:
+  `tests/run/match_enum_or_pattern` (owned parity),
+  `tests/oracle/match_enum_or_pattern`, `tests/trace/match_enum_or_pattern`,
+  and `tests/ui/match_enum_or_pattern_binding_mismatch`. Unit tests cover
+  guarded/unconditional enum or-pattern expansion, binding name/type/position
+  mismatches, duplicate variants, and parser reference-pattern rejection.
+- **Tests and measured evidence (2026-12-29):**
+  - `cargo test -q -p octo-compiler --lib` (478/478).
+  - `cargo test -q -p octo-cli --test m0 --test oracle --test trace --test fmt`
+    (owned parity for the new run fixture).
+  - `cargo test -q -p octo-dev` (updated counts).
+  - Full workspace counts and the Clang 19/20/23 matrix are recorded in
+    `docs/ci-matrix.md` after this chunk's gate run.
+- **Non-goals kept:** no new place protocol, no custom-index projections or
+  compound/swap/parallel targets, no enum-in-tuple patterns, no partial affine
+  moves, no `let` syntax, and no backend/codegen changes.
+- **Canonical docs:** `docs/design.md` tuple/pattern semantics,
+  `docs/forward-design.md` §14 C5.3/C5.4, `docs/handover.md` immediate next
+  slice and pitfalls, `docs/plan.md` milestone history, `docs/ci-matrix.md`
+  workspace marker, `AGENTS.md` tuple summary, and `README.md` decision range.

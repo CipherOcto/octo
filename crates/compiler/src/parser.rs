@@ -1455,6 +1455,14 @@ impl<'a> Parser<'a> {
             }
             TokenKind::Ident(_) => {
                 let (first, first_span) = self.expect_ident("pattern")?;
+                if first == "ref" && matches!(&self.peek().kind, TokenKind::Ident(_)) {
+                    return Err(Diagnostic::new(
+                        Code::Syntax,
+                        first_span,
+                        "reference patterns are not supported",
+                    )
+                    .with_hint("bind values by value or match a cloned scrutinee"));
+                }
                 if self.at(&TokenKind::Dot) {
                     self.bump();
                     let (second, second_span) = self
@@ -2724,6 +2732,17 @@ mod tests {
 
         let diag = parse_str("def f((a): Int):\n    return\n").unwrap_err();
         assert!(diag.message.contains("at least two elements"));
+    }
+
+    #[test]
+    fn rejects_reference_patterns_explicitly() {
+        let diag = parse_str("def f(x: Int) -> Int:\n    match (x, True):\n        case (ref y, True):\n            return 1\n        case (_, False):\n            return 2\n\ndef main():\n    print(f(1))\n")
+            .unwrap_err();
+        assert!(
+            diag.message
+                .contains("reference patterns are not supported"),
+            "{diag:?}"
+        );
     }
 }
 

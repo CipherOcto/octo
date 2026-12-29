@@ -257,16 +257,19 @@ the handover counts block.
   scoped `If` chains, and regular-function tuple parameter patterns
   `(a, b): (T1, T2)` through hidden parameter locals plus body-prologue
   `Destructure` (rejected on exported/extern parameters and functions with
-  clauses); enum/Option/Result matches stay variant-based and reject
+  clauses); D385 adds enum/Option/Result top-level `|` or-patterns expanded
+  per variant with identical binding names/positions/types, explicitly rejects
+  reference patterns, and keeps custom-index projections/compound/swap/parallel
+  targets rejected; enum/Option/Result matches stay variant-based and reject
   wildcard/literal/tuple patterns as variant patterns. D213 allows
   irrefutable tuple patterns (nested tuples and `_`) in enum/Option/Result
   variant fields such as `case Pair.P((a, b)):`, lowering each tuple field to
   a hidden field local plus an arm-prefix `Destructure` with `E0004` shape/
   arity diagnostics and `E0003` duplicate names. Do not add tuple ordering for
   non-integer tuples, `print`/`len`, tuple `ref` elements, `let` patterns,
-  enum-scrutinee or-patterns, reference patterns, enum patterns nested inside
-  tuple patterns, tuple/pattern destructuring with partial moves, or tuple
-  const/ABI/extern/export forms without a new recorded decision and tests.
+  reference patterns, enum patterns nested inside tuple patterns, tuple/pattern
+  destructuring with partial moves, or tuple const/ABI/extern/export forms
+  without a new recorded decision and tests.
 - **Compound assignment (D039):** `target op= value` supports `+=`, `-=`,
   `*=`, `/=`, `%=` on locals and D038 place chains (`Int` all five, `Str`
   `+=` only). RHS is evaluated before target index expressions, target

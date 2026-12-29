@@ -3348,15 +3348,24 @@ available.
    Implemented in D384: enum/Option/Result match guards through cloned field
    locals and scoped `If` chains, and regular-function tuple parameter
    patterns through hidden parameter locals plus body-prologue `Destructure`
-   (clauses and ABI signatures reject them). Enum-in-tuple patterns, reference
-   patterns, partial affine moves, enum or-patterns, and `let` syntax remain
-   gated; D206 destructuring stays the local binding form.
+   (clauses and ABI signatures reject them). Implemented in D385: enum/
+   Option/Result [`|` alternatives with per-variant expansion and binding name/
+   position/type compatibility checks, explicit parser rejection of reference
+   patterns, and the C5.4 decision to keep projections/compound/swap/parallel
+   custom-index targets rejected without adding `op_index_get_ref`. Remaining
+   gated C5.3 forms: enum-in-tuple patterns, partial affine moves, and `let`
+   syntax; D206 destructuring stays the local binding form.
 4. **C5.4 custom-index extension decision.** Keep projections/compound/swap/
    parallel targets rejected unless a place-returning protocol decision exists;
    if adopted, define a non-escaping method protocol (`op_index_get_ref` with
    call-scoped borrow or a new place form), evaluation/borrow/trap rules,
    proof-lite behavior, and backend lowering, then extend resolver/lower/tests
-   in one slice. Do not silently widen D128 assignment over values.
+   in one slice. Do not silently widen D128 assignment over values. Decided in
+   D385: keep projections, compound assignment targets, and swap/parallel
+   targets rejected; D128 value-returning `op_index_get`/`op_index_set`
+   desugaring stays the only custom-index protocol (no `op_index_get_ref` or
+   new place form until a concrete non-escaping consumer and borrowing/trap
+   design are recorded).
 5. **C5.5 CFG codegen/interpreter migration gate (separate decision).** Only
    if measurements justify it; requires byte-level snapshot migration,
    interpreter parity, proof updates, and a recorded decision.

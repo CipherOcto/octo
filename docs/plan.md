@@ -967,7 +967,9 @@ semantics, tests, and measurements.
      `|` or-patterns with identical-binding validation and coverage, and D384
      adds enum/Option/Result match guards via cloned field locals and
      regular-function tuple parameter patterns via hidden parameters plus
-     body-prologue `Destructure`. The complete
+     body-prologue `Destructure`, and D385 adds enum/Option/Result or-patterns
+     with per-variant expansion and records the C5.4 policy keeping
+     custom-index projections/compound/swap/parallel targets rejected. The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module
      separate compilation, native tests, language-lowering edges, observability,

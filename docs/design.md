@@ -314,10 +314,14 @@ def main():
   into the standalone `pattern.rs` module and adds `|` or-patterns inside tuple
   match patterns: alternatives must bind the same names at the same tuple
   positions (`E0004` otherwise), alternatives contribute to reachability and
-  exhaustiveness coverage, non-exhaustive diagnostics report a deterministic
-  missing witness pattern, and or-patterns on enum/Option/Result scrutinees
-  remain `E0004`. Reference patterns and enum patterns nested inside tuple
-  patterns remain deferred.
+  exhaustiveness coverage, and non-exhaustive diagnostics report a
+  deterministic missing witness pattern. D385 adds top-level `|` alternatives
+  on enum/Option/Result match arms: alternatives expand into per-variant arms
+  sharing the arm guard/body semantics and must bind the same names at the same
+  field positions with the same types (`E0004` otherwise). Reference patterns
+  are explicitly rejected by the parser, enum patterns nested inside tuple
+  patterns remain deferred, and custom-index projections/compound/swap/parallel
+  targets stay rejected by the recorded C5.4 policy.
   Structural tuple
   values and numeric field places exist (D204), and D211 adds structural
   tuple equality (`==`/`!=`) for tuples whose elements are recursively
@@ -2356,9 +2360,10 @@ path in trap strings) and snapshotted exactly.
   patterns with matrix reachability/exhaustiveness, D211 adds structural
   tuple equality/inequality, D212 adds integer-tuple ordering, D217 adds
   guarded tuple match arms, D383 adds tuple or-patterns and the standalone
-  pattern matrix, and D384 adds enum match guards and tuple parameter
-  patterns). Tuple `ref` elements, reference patterns, and mixed
-  enum/tuple nested patterns remain deferred.
+  pattern matrix, D384 adds enum match guards and tuple parameter patterns,
+  and D385 adds enum or-patterns and records that custom-index projections/
+  compound/swap/parallel targets stay rejected). Tuple `ref` elements,
+  reference patterns, and mixed enum/tuple nested patterns remain deferred.
   Language-level floats,
   tensors, threads/parallel runtime APIs beyond D115's structured
   `parallel_map`, shared mutable state/atomics, and GPU/AI features remain out

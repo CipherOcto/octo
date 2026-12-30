@@ -618,6 +618,29 @@ pub(crate) fn is_c_abi_large_result_type(ty: &Ty) -> bool {
     )
 }
 
+/// Qword count of a C-ABI memory aggregate (D393). Large option/result
+/// shapes are 3 qwords except nested chains and the 4/5-qword result-option
+/// families; every other memory aggregate (including affine user enums) is
+/// 24 bytes.
+pub(crate) fn c_abi_large_fields(ty: &Ty) -> usize {
+    match c_abi_class(ty) {
+        CAbiClass::NestedScalarOption => c_abi_nested_scalar_option_depth(ty)
+            .map(|depth| depth + 1)
+            .unwrap_or(0),
+        CAbiClass::NestedStrOption => c_abi_nested_str_option_depth(ty)
+            .map(|depth| depth + 2)
+            .unwrap_or(0),
+        CAbiClass::MixedResultOption | CAbiClass::StrResultOption | CAbiClass::OptionStrResult => 4,
+        CAbiClass::OptionStrResultOption => 5,
+        _ => 3,
+    }
+}
+
+/// Byte size of a C-ABI memory aggregate (D393).
+pub(crate) fn c_abi_large_bytes(ty: &Ty) -> usize {
+    c_abi_large_fields(ty) * 8
+}
+
 /// True for any result value with a C ABI mapping (D103, D104).
 pub(crate) fn is_c_abi_result_type(ty: &Ty) -> bool {
     matches!(
@@ -643,6 +666,100 @@ pub(crate) fn is_rust_abi_type(ty: &Ty) -> bool {
 /// not mapped, because Rust `String` is allocator- and layout-bound.
 pub(crate) fn is_rust_abi_ret_type(ty: &Ty) -> bool {
     matches!(ty, Ty::None | Ty::Int | Ty::Bool)
+}
+
+/// Number of SysV x86-64 integer argument registers (D393).
+pub(crate) const SYSV_GP_ARG_SLOTS: usize = 6;
+
+/// Largest signed 32-bit displacement representable by assembly stack
+/// operands (D393); signature layouts above this budget stay rejected.
+pub(crate) const SYSV_MAX_STACK_BYTES: usize = i32::MAX as usize;
+
+/// How one C-ABI argument is classified before SysV placement (D393):
+/// integer eightbytes in GP registers or a by-value memory aggregate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CAbiArgPassing {
+    /// One or two GP eightbytes (scalar, `Str`, list, scalar option/result,
+    /// scalar enum/struct/tuple rows).
+    Gp(usize),
+    /// Aggregate wider than 16 bytes passed by value on the stack.
+    Memory(usize),
+}
+
+/// Final SysV placement of one C-ABI argument (D393). `Gp.first` is the
+/// absolute argument-register index including any hidden `sret` pointer in
+/// slot 0; `Stack.offset` is the byte offset from the start of the outgoing
+/// stack argument area (or `[rbp + 16 + offset]` in a callee).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CAbiArgLocation {
+    Gp { first: usize, slots: usize },
+    Stack { offset: usize, bytes: usize },
+}
+
+/// Shared SysV x86-64 C-ABI call layout: GP-slot allocation, stack argument
+/// ordering, and hidden `sret` reservation (D393). Memory aggregates and
+/// spilled GP arguments share the stack area in argument order; two-slot
+/// arguments fall back to memory as a whole when fewer than two GP slots
+/// remain, matching the System V ABI.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CAbiCallLayout {
+    pub(crate) sret_gp: bool,
+    pub(crate) args: Vec<CAbiArgLocation>,
+    pub(crate) gp_slots_used: usize,
+    pub(crate) stack_bytes: usize,
+}
+
+impl CAbiCallLayout {
+    /// Outgoing caller stack area rounded up to 16-byte call alignment.
+    pub(crate) fn stack_size_aligned(&self) -> usize {
+        self.stack_bytes.div_ceil(16) * 16
+    }
+
+    /// True when every stack offset fits a signed 32-bit displacement.
+    pub(crate) fn stack_representable(&self) -> bool {
+        self.stack_bytes <= SYSV_MAX_STACK_BYTES
+    }
+}
+
+/// Plan SysV x86-64 placement for `args` (D393). `sret_gp` reserves slot 0
+/// (`rdi`) for a hidden return pointer.
+pub(crate) fn sysv_call_layout(args: &[CAbiArgPassing], sret_gp: bool) -> CAbiCallLayout {
+    let mut gp = usize::from(sret_gp);
+    let mut stack = 0usize;
+    let mut locations = Vec::with_capacity(args.len());
+    for arg in args {
+        match arg {
+            CAbiArgPassing::Gp(slots) => {
+                if gp + slots <= SYSV_GP_ARG_SLOTS {
+                    locations.push(CAbiArgLocation::Gp {
+                        first: gp,
+                        slots: *slots,
+                    });
+                    gp += slots;
+                } else {
+                    let bytes = slots * 8;
+                    locations.push(CAbiArgLocation::Stack {
+                        offset: stack,
+                        bytes,
+                    });
+                    stack += bytes;
+                }
+            }
+            CAbiArgPassing::Memory(bytes) => {
+                locations.push(CAbiArgLocation::Stack {
+                    offset: stack,
+                    bytes: *bytes,
+                });
+                stack += bytes;
+            }
+        }
+    }
+    CAbiCallLayout {
+        sret_gp,
+        args: locations,
+        gp_slots_used: gp,
+        stack_bytes: stack,
+    }
 }
 
 #[cfg(test)]
@@ -1560,5 +1677,110 @@ mod tests {
         assert!(is_rust_abi_ret_type(&Ty::Bool));
         assert!(!is_rust_abi_ret_type(&Ty::Str));
         assert!(!is_rust_abi_ret_type(&list(Ty::Int)));
+    }
+
+    #[test]
+    fn plans_sysv_gp_and_stack_argument_locations() {
+        use CAbiArgLocation::{Gp, Stack};
+        use CAbiArgPassing::{Gp as ArgGp, Memory};
+
+        // Eight scalar parameters: the last two spill to the stack.
+        let wider = sysv_call_layout(&[ArgGp(1); 8], false);
+        assert_eq!(
+            wider.args,
+            vec![
+                Gp { first: 0, slots: 1 },
+                Gp { first: 1, slots: 1 },
+                Gp { first: 2, slots: 1 },
+                Gp { first: 3, slots: 1 },
+                Gp { first: 4, slots: 1 },
+                Gp { first: 5, slots: 1 },
+                Stack {
+                    offset: 0,
+                    bytes: 8
+                },
+                Stack {
+                    offset: 8,
+                    bytes: 8
+                },
+            ]
+        );
+        assert_eq!(wider.gp_slots_used, 6);
+        assert_eq!(wider.stack_bytes, 16);
+        assert_eq!(wider.stack_size_aligned(), 16);
+        assert!(wider.stack_representable());
+
+        // Hidden sret reserves rdi, so the sixth integer parameter spills.
+        let sret = sysv_call_layout(&[ArgGp(1); 6], true);
+        assert_eq!(sret.args[0], Gp { first: 1, slots: 1 });
+        assert_eq!(sret.args[4], Gp { first: 5, slots: 1 });
+        assert_eq!(
+            sret.args[5],
+            Stack {
+                offset: 0,
+                bytes: 8
+            }
+        );
+        assert_eq!(sret.gp_slots_used, 6);
+
+        // A two-slot argument never splits across registers and stack; a
+        // trailing scalar still uses the remaining GP register.
+        let mixed = sysv_call_layout(
+            &[
+                ArgGp(1),
+                ArgGp(1),
+                ArgGp(1),
+                ArgGp(1),
+                ArgGp(1),
+                ArgGp(2),
+                ArgGp(1),
+            ],
+            false,
+        );
+        assert_eq!(
+            mixed.args[5],
+            Stack {
+                offset: 0,
+                bytes: 16
+            }
+        );
+        assert_eq!(mixed.args[6], Gp { first: 5, slots: 1 });
+
+        // Memory aggregates do not consume GP slots and interleave with
+        // spilled GP arguments in argument order.
+        let memory = sysv_call_layout(
+            &[
+                ArgGp(1),
+                ArgGp(1),
+                ArgGp(1),
+                ArgGp(1),
+                ArgGp(1),
+                ArgGp(1),
+                Memory(24),
+                ArgGp(1),
+            ],
+            false,
+        );
+        assert_eq!(
+            memory.args[6],
+            Stack {
+                offset: 0,
+                bytes: 24
+            }
+        );
+        assert_eq!(
+            memory.args[7],
+            Stack {
+                offset: 24,
+                bytes: 8
+            }
+        );
+        assert_eq!(memory.stack_bytes, 32);
+        assert_eq!(memory.stack_size_aligned(), 32);
+
+        // A single spilled eightbyte rounds up to a 16-byte aligned call area.
+        let odd = sysv_call_layout(&[ArgGp(1); 7], false);
+        assert_eq!(odd.stack_bytes, 8);
+        assert_eq!(odd.stack_size_aligned(), 16);
     }
 }

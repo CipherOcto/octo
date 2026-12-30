@@ -1,1 +1,1 @@
-owned-unsupported # owned rejects general aggregate C ABI exports
+owned-unsupported # owned rejects the seven-slot pinned Rust ABI export signature

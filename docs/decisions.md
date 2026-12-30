@@ -20785,3 +20785,80 @@ Solution implemented in the driver/compiler:
   pitfalls, and immediate next slice, `docs/plan.md` milestone history,
   `docs/ci-matrix.md` workspace marker, `AGENTS.md` trait/interface/generic
   summary, and `README.md` decision range.
+
+## D393 — Shared SysV C-ABI argument placement and owned stack arguments — 2026-12-29 — accepted
+
+- **Context:** D379 gave owned x86-64 internal calls stack arguments, but the
+  owned C `export "C"`/`extern "C"` wrappers still rejected signatures beyond
+  the six SysV GP slots (`export-signature`/`extern-signature`/`call-arg-mode`),
+  while LLVM C wrappers accepted wide signatures with IR-level aggregate
+  values. Those LLVM values only matched the C ABI while every aggregate fit
+  the remaining GP slots: Clang lowers stack-spilled two-eightbyte structs as
+  `byval` pointers (and memory aggregates always `byval`), so LLVM's raw
+  aggregate calling convention split fields between the last GP register and
+  the stack, miscompiling wide `Str`/list/option/struct/enum/tuple C calls.
+- **Decision:** Centralize SysV x86-64 C-ABI argument placement in `abi.rs`
+  and drive both owned and LLVM C wrappers/calls from it (C9.2/P2/P3):
+  - `SYSV_GP_ARG_SLOTS = 6`, `SYSV_MAX_STACK_BYTES = i32::MAX`,
+    `CAbiArgPassing::{Gp(slots), Memory(bytes)}`,
+    `CAbiArgLocation::{Gp{first,slots}, Stack{offset,bytes}}`,
+    `CAbiCallLayout { sret_gp, args, gp_slots_used, stack_bytes }` with
+    16-byte-rounded `stack_size_aligned()` and signed-32-bit
+    `stack_representable()`, and `sysv_call_layout(args, sret_gp)`.
+  - Scalars (`Int`/`Bool`) use one GP slot; `Str`, `List`, scalar
+    option/result, scalar user enum, scalar tuple, and scalar struct values
+    use two. A two-slot argument never splits: when fewer than two GP slots
+    remain it moves whole to the stack, and later scalars may still take any
+    remaining GP register. Memory aggregates (24+ bytes: large option/result
+    families and affine user enums) do not consume GP slots, are always
+    stack-placed, and interleave with spilled GP arguments in argument order.
+    A hidden `sret` pointer reserves slot 0 (`rdi`). Stack bytes accumulate in
+    argument order; C signatures are rejected only when stack bytes exceed the
+    signed 32-bit displacement budget. `c_abi_large_fields`/`c_abi_large_bytes`
+    now live once in `abi.rs`.
+  - Owned x86-64 (`x86_64.rs`): export-wrapper incoming locations and extern
+    call outgoing locations come from the planner; GP slots map to
+    `rdi`–`r9`, stack arguments to `[rbp + 16 + offset]` / `[rsp + aligned +
+    offset]`, outgoing stack areas are 16-byte aligned, and exported wrappers
+    spill internal-call arguments beyond six SysV slots with a temporary
+    `sub rsp`/`add rsp` around the call. The pinned `Rust` ABI profile remains
+    six-slot (`export_rust_abi_signature_ok` unchanged).
+  - LLVM (`llvm_ir.rs`): export wrappers and extern declarations/calls use the
+    same planner. Non-scalar arguments placed on the stack (memory aggregates
+    and two-slot aggregates that did not fit the remaining GP slots) are
+    emitted as `ptr byval(T)` parameters and call-site temporary slots, with
+    wrapper bodies loading the aggregate from the incoming pointer; register
+    arguments keep the existing by-value aggregate/field layout. Extern-call
+    `cabi` temp slots are preallocated from the same placement decision, so
+    slot numbering matches emission. Wasm32 keeps its existing flattened
+    lowering without `byval`.
+- **Implementation:** `crates/compiler/src/abi.rs` (planner, shared large
+  aggregate byte descriptor), `crates/compiler/src/x86_64.rs` (owned
+  wrapper/extern stack placement via the planner), `crates/compiler/src/llvm_ir.rs`
+  (planner-driven `byval` stack aggregates and slot preallocation).
+- **Tests and measured evidence (2026-12-29):**
+  - Compiler unit tests: `abi.rs` planner unit test
+    `plans_sysv_gp_and_stack_argument_locations` (eight scalars, `sret` spill,
+    non-splitting two-slot aggregate with trailing scalar, memory-aggregate
+    interleave, odd stack rounding); `llvm_ir.rs`
+    `places_c_abi_stack_arguments_and_byval_aggregates` (stack-spilled `Str`
+    `byval`, register `Str`, plain scalar stack args, extern declaration/call
+    `byval` temp); updated `x86_64::tests` for wide C exports/externs.
+  - CLI differential tests (`crates/cli/tests/backend.rs`):
+    `owned_export_c_wide_signatures_match_llvm` (Rust host calls wide
+    `sum8`/`bool8`/mixed `Str`/stack `Option[Str]`/`sret` exports built by
+    both backends) and `owned_extern_c_wide_signatures_match_llvm` (octo
+    program calls the same wide signatures through a Rust cdylib bridge on
+    both backends). `cargo test -q -p octo-compiler --lib` counts are in the
+    generated handover block; full workspace and Clang 19/20/23 matrix results
+    are recorded in `docs/ci-matrix.md`.
+- **Non-goals kept:** no general aggregate classification expansion (multi-
+  field/affine-field structs, multi-field user enums, arbitrary tuples,
+  vectors, deeper nested option/result compositions remain P3/C9.1), no
+  Rust ABI profile expansion (P4/C9.3), no wasm32 owned backend (P6), no
+  generic ABI/export signatures (C9.4), and no backend-local ABI rules.
+- **Canonical docs:** `docs/design.md` §3.5 SysV placement and owned backend
+  notes, `docs/forward-design.md` §13 P2/P3 and §14 C9.2,
+  `docs/handover.md` current state and immediate next slice, `docs/plan.md`
+  history, `docs/ci-matrix.md` workspace marker, `AGENTS.md` C ABI summary,
+  and `README.md` decision range.

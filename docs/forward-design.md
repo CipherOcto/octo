@@ -2822,9 +2822,12 @@ changes them.
    stack slots and callee prologues read them at `[rbp + 16 + 8*slot]`, while
    wide aggregate/enum/tuple/vector returns continue through the existing
    hidden `sret` path. The `parameter-count` rejection is removed; C/Rust
-   export and extern wrapper signature budgets remain explicit and unchanged.
-   Exit evidence is the updated wide-return/six-parameter unit test and the
-   ten-parameter, mixed stack/sret, and wide-return differential fixture.
+   export and extern wrapper signature budgets stayed explicit until D393
+   replaced the C six-GP-slot wrapper limit with the shared SysV placement
+   planner (keeping the pinned Rust ABI profile six-slot).
+   Exit evidence is the updated wide-return/six-parameter unit test, the
+   ten-parameter, mixed stack/sret, and wide-return differential fixture, and
+   D393's wide C export/extern CLI differential tests.
 3. **P3 — General aggregate and vector C ABI (OW5).** Owned C-ABI wrappers for
    exports and `extern "C"` calls cover the classified scalar/string/list/
    option/result/struct/enum/tuple shapes but still reject (`extern-signature`,
@@ -2832,7 +2835,10 @@ changes them.
    or more fields or affine fields, multi-field user enum variants, arbitrary
    structural tuples, vector standalone/parameters/returns, lists of those
    shapes, and remaining nested option/result compositions (including nested
-   affine string options beyond the depth limit). Direction: extend the
+   affine string options beyond the depth limit). D393 removes the six-GP
+   parameter limit for the existing classified C shapes through the shared
+   SysV planner (scalar stack arguments, memory aggregates, whole-value
+   `byval`/inline stack spill for two-slot aggregates). Direction: extend the
    centralized `abi.rs` descriptors and parameter/return classification, share
    layout/normalization helpers in `x86_64.rs`, and add LLVM/owned (and wasm
    where applicable) differential fixtures per shape family. Exit: each newly
@@ -3598,7 +3604,15 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    argument/return handling through shared `FnAbi` descriptors in LLVM and
    owned wrappers/calls, keep wasm flattening consistent, and remove
    artificial slot limits only with deterministic fixtured shapes; cache
-   keys/interfaces unaffected by ABI unless declared types change.
+   keys/interfaces unaffected by ABI unless declared types change. Implemented
+   in D393 for C export/extern argument placement: `abi.rs` owns the shared
+   SysV GP/stack planner, owned x86-64 and LLVM wrappers/calls consume it
+   (LLVM emits stack-placed aggregates as `byval`), signatures beyond the six
+   GP slots are accepted unless stack bytes exceed the signed 32-bit
+   displacement, and wide export/extern differential fixtures cover scalar,
+   `Bool`, mixed `Str`, stack `Option[Str]`, and `sret` shapes. The pinned
+   Rust ABI profile stays six-slot; deeper/general aggregate families remain
+   C9.1/C9.5 work.
 3. **C9.3 Rust ABI profile expansion.** After an explicit profile decision,
    extend `export "Rust"`/generated crate host ABI to newly approved shapes
    (lists/aggregates/owned/borrowed strings/returns), update

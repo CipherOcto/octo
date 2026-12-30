@@ -1013,6 +1013,15 @@ the handover counts block.
     nested options, mixed/non-scalar `Result` payloads, references, and all
     lists/options/results on the native Rust ABI stay rejected (`E0009`). The
     same wrappers apply to freestanding wasm32 C exports.
+  - D393 replaces the C export/extern six-GP-slot wrapper limit with a shared
+    SysV x86-64 argument placement planner in `abi.rs`: scalar/`Str`/list/
+    option/result/struct/enum/tuple arguments fill six GP slots (hidden
+    `sret` reserves slot 0), two-slot aggregates spill whole to the stack
+    (`byval` on LLVM, inline words on owned) instead of splitting, memory
+    aggregates are always stack-placed and do not consume GP slots, outgoing
+    stack areas are 16-byte aligned, and signatures fail only when stack bytes
+    exceed signed 32-bit displacements. The pinned Rust ABI profile stays
+    six-slot.
   - pinned native Rust ABI: `extern "Rust":` / `export "Rust"` and
     `build --rust-crate` generated Rust crates (D026–D028), pinned to the
     measured `rust-1.96.0-x86_64-unknown-linux-gnu` profile (no aggregates or

@@ -10,9 +10,9 @@
 use std::fmt::Write as _;
 
 use crate::abi::{
-    c_abi_nested_scalar_option_depth, c_abi_option_str_result_err_is_option,
-    c_abi_option_str_result_ok_is_option, c_abi_option_str_result_option_err_is_option,
-    c_abi_option_str_result_option_ok_is_option,
+    CAbiArgLocation, CAbiArgPassing, c_abi_large_bytes, c_abi_nested_scalar_option_depth,
+    c_abi_option_str_result_err_is_option, c_abi_option_str_result_ok_is_option,
+    c_abi_option_str_result_option_err_is_option, c_abi_option_str_result_option_ok_is_option,
     is_c_abi_mixed_result_option_type as c_abi_mixed_result_option_ty,
     is_c_abi_mixed_str_result_type as c_abi_mixed_str_result_ty,
     is_c_abi_nested_scalar_option_type as c_abi_nested_scalar_option_ty,
@@ -27,7 +27,7 @@ use crate::abi::{
     is_c_abi_str_result_option_type as c_abi_str_result_option_ty,
     is_c_abi_str_result_type as c_abi_str_result_ty,
     is_c_abi_tuple_option_type as c_abi_tuple_option_ty,
-    is_c_abi_tuple_result_type as c_abi_tuple_result_ty,
+    is_c_abi_tuple_result_type as c_abi_tuple_result_ty, sysv_call_layout,
 };
 use crate::diag::Span;
 use crate::hir::{BinOp, Callee, LocalId, LocalKind, Ty, UnaryOp};
@@ -815,31 +815,6 @@ fn c_abi_nested_scalar_option_qwords(ty: &Ty) -> usize {
         .unwrap_or(0)
 }
 
-/// C-ABI large aggregates are 24 bytes (3 qwords) except nested scalar
-/// options, which are `(depth + 1)` qwords, nested affine string options,
-/// which are `(depth + 2)` qwords (D368–D371), and `Option[Result[...]]`
-/// aggregates (4 qwords).
-fn c_abi_large_fields(ty: &Ty) -> usize {
-    if c_abi_nested_scalar_option_ty(ty) {
-        c_abi_nested_scalar_option_qwords(ty)
-    } else if c_abi_nested_str_option_ty(ty) {
-        c_abi_nested_str_option_depth(ty) + 2
-    } else if c_abi_mixed_result_option_ty(ty)
-        || c_abi_str_result_option_ty(ty)
-        || c_abi_option_str_result_ty(ty)
-    {
-        4
-    } else if c_abi_option_str_result_option_ty(ty) {
-        5
-    } else {
-        3
-    }
-}
-
-fn c_abi_large_bytes(ty: &Ty) -> usize {
-    c_abi_large_fields(ty) * 8
-}
-
 fn c_abi_nested_scalar_option_row_stride(ty: &Ty) -> usize {
     c_abi_nested_scalar_option_qwords(ty) * 8
 }
@@ -879,20 +854,22 @@ fn c_abi_large_ty(program: &mir::Program, ty: &Ty) -> bool {
         || c_abi_affine_user_enum_ty(program, ty)
 }
 
-fn c_abi_param_slots(program: &mir::Program, ty: &Ty) -> Option<usize> {
+/// Classify one owned C-ABI argument for the shared SysV placement planner
+/// (D393): GP eightbytes or a by-value memory aggregate.
+fn c_abi_param_passing(program: &mir::Program, ty: &Ty) -> Option<CAbiArgPassing> {
     match ty {
-        Ty::Int | Ty::Bool => Some(1),
-        Ty::Str => Some(2),
+        Ty::Int | Ty::Bool => Some(CAbiArgPassing::Gp(1)),
+        Ty::Str => Some(CAbiArgPassing::Gp(2)),
         ty if c_abi_list_ty(program, ty)
             || c_abi_scalar_option_ty(ty)
             || c_abi_scalar_result_ty(ty) =>
         {
-            Some(2)
+            Some(CAbiArgPassing::Gp(2))
         }
-        ty if c_abi_scalar_user_enum_ty(program, ty) => Some(2),
-        ty if c_abi_scalar_tuple_ty(ty) => Some(2),
-        ty if c_abi_scalar_struct_ty(program, ty) => Some(2),
-        ty if c_abi_large_ty(program, ty) => Some(0),
+        ty if c_abi_scalar_user_enum_ty(program, ty) => Some(CAbiArgPassing::Gp(2)),
+        ty if c_abi_scalar_tuple_ty(ty) => Some(CAbiArgPassing::Gp(2)),
+        ty if c_abi_scalar_struct_ty(program, ty) => Some(CAbiArgPassing::Gp(2)),
+        ty if c_abi_large_ty(program, ty) => Some(CAbiArgPassing::Memory(c_abi_large_bytes(ty))),
         _ => None,
     }
 }
@@ -908,17 +885,20 @@ fn c_abi_export_ret_ok(program: &mir::Program, ty: &Ty) -> bool {
         || c_abi_large_ty(program, ty)
 }
 
-/// D309/D311/D313/D314 owned C export wrappers cover value `Int`/`Bool`
-/// parameters, borrowed `Str` parameters, `List[Int]`/`List[Bool]`/
-/// `List[Str]`, scalar-payload `Option`/`Result`, and affine `Option[Str]`/
-/// `Result[Str, Str]` parameters/returns. GP argument eightbytes are limited
-/// to six (five when the wrapper or its internal call needs a hidden `sret`
-/// register); affine aggregates use SysV memory/stack passing.
+/// D309/D311/D313/D314/D393 owned C export wrappers cover value
+/// `Int`/`Bool` parameters, borrowed `Str` parameters, `List[Int]`/
+/// `List[Bool]`/`List[Str]`, scalar-payload `Option`/`Result`, and affine
+/// `Option[Str]`/`Result[Str, Str]` parameters/returns. SysV GP arguments
+/// beyond six (five with a hidden `sret` register) and memory aggregates use
+/// the shared stack placement planner; only stack budgets outside signed
+/// 32-bit displacements stay rejected.
 fn export_c_abi_signature_ok(program: &mir::Program, function: &mir::Function) -> bool {
-    let mut slots = 0usize;
-    if !c_abi_type_enums_ok(program, &function.ret_ty) {
+    if !c_abi_type_enums_ok(program, &function.ret_ty)
+        || !c_abi_export_ret_ok(program, &function.ret_ty)
+    {
         return false;
     }
+    let mut passings = Vec::with_capacity(function.params.len());
     for &param in &function.params {
         let Some(local) = function.locals.get(param as usize) else {
             return false;
@@ -926,23 +906,16 @@ fn export_c_abi_signature_ok(program: &mir::Program, function: &mir::Function) -
         if !matches!(local.kind, LocalKind::ParamValue) {
             return false;
         }
-        let Some(width) = c_abi_param_slots(program, &local.ty) else {
-            return false;
-        };
         if !c_abi_type_enums_ok(program, &local.ty) {
             return false;
         }
-        slots += width;
+        let Some(passing) = c_abi_param_passing(program, &local.ty) else {
+            return false;
+        };
+        passings.push(passing);
     }
-    let limit = if list_ty(&function.ret_ty)
-        || c_abi_scalar_tuple_ty(&function.ret_ty)
-        || c_abi_large_ty(program, &function.ret_ty)
-    {
-        5
-    } else {
-        6
-    };
-    slots <= limit && c_abi_export_ret_ok(program, &function.ret_ty)
+    let large_sret = c_abi_large_ty(program, &function.ret_ty);
+    sysv_call_layout(&passings, large_sret).stack_representable()
 }
 
 /// D318 owned `export "Rust"` wrappers cover the pinned native Rust ABI
@@ -968,12 +941,15 @@ fn export_rust_abi_signature_ok(function: &mir::Function) -> bool {
     slots <= 6 && matches!(&function.ret_ty, Ty::None | Ty::Int | Ty::Bool)
 }
 
-/// D310/D312/D313/D314 owned extern calls cover `C`/`Rust` ABI declarations
-/// whose value parameters are `Int`/`Bool`/borrowed `Str` and, for `C`,
-/// `List[Int]`/`List[Bool]`/`List[Str]`, scalar-payload `Option`/`Result`, and
-/// affine `Option[Str]`/`Result[Str, Str]`, within the SysV GP budget (the
-/// affine aggregates use stack byval/sret). Returns are `None`/`Int`/`Bool`,
-/// plus owned `Str` and the same list/aggregate shapes for `C`.
+/// D310/D312/D313/D314/D393 owned extern calls cover `C`/`Rust` ABI
+/// declarations whose value parameters are `Int`/`Bool`/borrowed `Str` and,
+/// for `C`, `List[Int]`/`List[Bool]`/`List[Str]`, scalar-payload
+/// `Option`/`Result`, and affine `Option[Str]`/`Result[Str, Str]`. `C`
+/// signatures use the shared SysV placement planner (stack GP arguments and
+/// memory aggregates beyond six GP slots or a hidden `sret` register); the
+/// pinned native `Rust` ABI keeps its six-slot profile. Returns are
+/// `None`/`Int`/`Bool`, plus owned `Str` and the same list/aggregate shapes
+/// for `C`.
 fn extern_signature_ok(program: &mir::Program, ext: &mir::ExternFunction) -> bool {
     if !matches!(ext.abi.as_str(), "C" | "Rust") {
         return false;
@@ -983,52 +959,36 @@ fn extern_signature_ok(program: &mir::Program, ext: &mir::ExternFunction) -> boo
     {
         return false;
     }
-    let mut slots = 0usize;
-    for ty in &ext.params {
-        match ty {
-            Ty::Int | Ty::Bool => slots += 1,
-            Ty::Str => slots += 2,
-            ty if ext.abi == "C"
-                && (c_abi_list_ty(program, ty)
-                    || c_abi_scalar_option_ty(ty)
-                    || c_abi_scalar_result_ty(ty)) =>
-            {
-                slots += 2;
+    if ext.abi == "Rust" {
+        let mut slots = 0usize;
+        for ty in &ext.params {
+            match ty {
+                Ty::Int | Ty::Bool => slots += 1,
+                Ty::Str => slots += 2,
+                _ => return false,
             }
-            ty if ext.abi == "C" && c_abi_scalar_user_enum_ty(program, ty) => {
-                slots += 2;
-            }
-            ty if ext.abi == "C" && c_abi_scalar_tuple_ty(ty) => {
-                slots += 2;
-            }
-            ty if ext.abi == "C" && c_abi_scalar_struct_ty(program, ty) => {
-                slots += 2;
-            }
-            ty if ext.abi == "C" && c_abi_large_ty(program, ty) => {}
-            _ => return false,
         }
+        return slots <= 6 && matches!(&ext.ret_ty, Ty::None | Ty::Int | Ty::Bool);
     }
-    let large_ret = ext.abi == "C" && c_abi_large_ty(program, &ext.ret_ty);
-    let limit = if large_ret { 5 } else { 6 };
-    if slots > limit {
+    let mut passings = Vec::with_capacity(ext.params.len());
+    for ty in &ext.params {
+        let Some(passing) = c_abi_param_passing(program, ty) else {
+            return false;
+        };
+        passings.push(passing);
+    }
+    let large_ret = c_abi_large_ty(program, &ext.ret_ty);
+    if !sysv_call_layout(&passings, large_ret).stack_representable() {
         return false;
     }
-    match &ext.ret_ty {
-        Ty::None | Ty::Int | Ty::Bool => true,
-        Ty::Str => ext.abi == "C",
-        ty if ext.abi == "C"
-            && (c_abi_list_ty(program, ty)
-                || c_abi_scalar_option_ty(ty)
-                || c_abi_scalar_result_ty(ty)
-                || c_abi_scalar_user_enum_ty(program, ty)
-                || c_abi_scalar_tuple_ty(ty)
-                || c_abi_scalar_struct_ty(program, ty)
-                || c_abi_large_ty(program, ty)) =>
-        {
-            true
-        }
-        _ => false,
-    }
+    matches!(&ext.ret_ty, Ty::None | Ty::Int | Ty::Bool | Ty::Str)
+        || c_abi_list_ty(program, &ext.ret_ty)
+        || c_abi_scalar_option_ty(&ext.ret_ty)
+        || c_abi_scalar_result_ty(&ext.ret_ty)
+        || c_abi_scalar_user_enum_ty(program, &ext.ret_ty)
+        || c_abi_scalar_tuple_ty(&ext.ret_ty)
+        || c_abi_scalar_struct_ty(program, &ext.ret_ty)
+        || c_abi_large_ty(program, &ext.ret_ty)
 }
 
 fn validate(program: &mir::Program) -> Vec<Unsupported> {
@@ -9112,59 +9072,50 @@ impl<'a> Emitter<'a> {
             }
         }
         let large_ret = c_abi_large_ty(self.program, ret_ty);
-        let memory_bytes: usize = ext
+        let passings: Vec<CAbiArgPassing> = ext
             .params
             .iter()
-            .filter(|ty| c_abi_large_ty(self.program, ty))
-            .map(|ty| c_abi_large_bytes(ty))
-            .sum();
-        let stack_size = if memory_bytes == 0 {
-            0
-        } else {
-            ((memory_bytes) + 15) / 16 * 16
-        };
+            .map(|ty| c_abi_param_passing(self.program, ty).expect("validated"))
+            .collect();
+        let call_layout = sysv_call_layout(&passings, large_ret);
+        let stack_size = call_layout.stack_size_aligned();
         if stack_size > 0 {
             let _ = writeln!(self.out, "  sub rsp, {stack_size}");
-            let mut memory_offset = 0usize;
-            for (index, param_ty) in ext.params.iter().enumerate() {
-                if !c_abi_large_ty(self.program, param_ty) {
+            for (index, location) in call_layout.args.iter().enumerate() {
+                let CAbiArgLocation::Stack { offset, bytes } = location else {
                     continue;
-                }
+                };
                 let block = 1 + index;
-                let fields = c_abi_large_fields(param_ty);
-                for field in 0..fields {
+                for word in 0..bytes / 8 {
                     let _ = writeln!(
                         self.out,
                         "  mov r10, qword ptr {}",
-                        self.scratch_slot(block, field)
+                        self.scratch_slot(block, word)
                     );
                     let _ = writeln!(
                         self.out,
                         "  mov qword ptr [rsp + {}], r10",
-                        memory_offset + field * 8
+                        offset + word * 8
                     );
                 }
-                memory_offset += fields * 8;
             }
         }
-        let mut slot = usize::from(large_ret);
         if large_ret {
             let sret = self.scratch_lea(0);
             let _ = writeln!(self.out, "  lea rdi, {sret}");
         }
-        for (index, param_ty) in ext.params.iter().enumerate() {
-            let block = 1 + index;
-            let field0 = self.scratch_slot(block, 0);
-            let width = c_abi_param_slots(self.program, param_ty).expect("validated");
-            if width == 0 {
+        for (index, location) in call_layout.args.iter().enumerate() {
+            let CAbiArgLocation::Gp { first, slots } = location else {
                 continue;
-            }
-            let _ = writeln!(self.out, "  mov {}, qword ptr {field0}", regs[slot]);
-            slot += 1;
-            if width == 2 {
-                let field1 = self.scratch_slot(block, 1);
-                let _ = writeln!(self.out, "  mov {}, qword ptr {field1}", regs[slot]);
-                slot += 1;
+            };
+            let block = 1 + index;
+            for word in 0..*slots {
+                let _ = writeln!(
+                    self.out,
+                    "  mov {}, qword ptr {}",
+                    regs[first + word],
+                    self.scratch_slot(block, word)
+                );
             }
         }
         let _ = writeln!(self.out, "  call {}@PLT", ext.name);
@@ -15790,33 +15741,38 @@ impl<'a> Emitter<'a> {
             // (`octo_alloc`/`octo_str_clone`) clobber `rdi`.
             let _ = writeln!(self.out, "  mov qword ptr [rbp - 56], rdi");
         }
-        let mut param_slots = Vec::with_capacity(param_defs.len());
+        let passings: Vec<CAbiArgPassing> = param_defs
+            .iter()
+            .map(|local| c_abi_param_passing(self.program, &local.ty).expect("validated"))
+            .collect();
+        let call_layout = sysv_call_layout(&passings, large_sret);
         let mut param_blocks = Vec::with_capacity(param_defs.len());
-        let mut c_slot = 0usize;
         let mut block_index = 0usize;
         for local in &param_defs {
-            param_slots.push(c_slot);
             if needs_block(&local.ty) {
                 param_blocks.push(Some(block_index));
                 block_index += 1;
             } else {
                 param_blocks.push(None);
             }
-            c_slot += c_abi_param_slots(self.program, &local.ty).expect("validated");
         }
         // Prepare every non-scalar argument into its stack staging block.
         // Any conversion calls (`octo_alloc`/`octo_free`) happen before the
         // internal argument registers are loaded, so no prepared register is
         // clobbered and incoming C values keep living in the spill area.
-        let c_shift = usize::from(large_sret);
-        let mut memory_offset = 0usize;
         for (index, local) in param_defs.iter().enumerate() {
-            let base = param_slots[index];
-            let is_memory_param = c_abi_large_ty(self.program, &local.ty);
-            let stack_off = 16 + memory_offset;
-            if is_memory_param {
-                memory_offset += c_abi_large_bytes(&local.ty);
-            }
+            let (raw0, raw1, stack_off) = match call_layout.args[index] {
+                CAbiArgLocation::Gp { first, .. } => (
+                    Self::wrapper_slot(8 * (first + 1)),
+                    Self::wrapper_slot(8 * (first + 2)),
+                    0,
+                ),
+                CAbiArgLocation::Stack { offset, .. } => (
+                    format!("[rbp + {}]", 16 + offset),
+                    format!("[rbp + {}]", 16 + offset + 8),
+                    16 + offset,
+                ),
+            };
             let Some(block) = param_blocks[index] else {
                 continue;
             };
@@ -15828,8 +15784,6 @@ impl<'a> Emitter<'a> {
             let field1 = field_slots[1].clone();
             let field2 = field_slots[2].clone();
             let field3 = field_slots[3].clone();
-            let raw0 = Self::wrapper_slot(8 * (c_shift + base + 1));
-            let raw1 = Self::wrapper_slot(8 * (c_shift + base + 2));
             match &local.ty {
                 Ty::Str => {
                     let _ = writeln!(self.out, "  mov r10, qword ptr {raw0}");
@@ -16816,10 +16770,23 @@ impl<'a> Emitter<'a> {
             }
         }
         let shift = usize::from(internal_sret);
+        let internal_stack_slots = (param_defs.len() + shift).saturating_sub(6);
+        let internal_stack_pad = if internal_stack_slots == 0 {
+            0
+        } else {
+            (internal_stack_slots * 8).div_ceil(16) * 16
+        };
+        if internal_stack_pad > 0 {
+            let _ = writeln!(self.out, "  sub rsp, {internal_stack_pad}");
+        }
         for (index, local) in param_defs.iter().enumerate() {
-            let reg = c_regs[index + shift];
-            let base = param_slots[index];
-            let raw0 = Self::wrapper_slot(8 * (c_shift + base + 1));
+            let slot = index + shift;
+            let on_stack = slot >= 6;
+            let reg = if on_stack { "r10" } else { c_regs[slot] };
+            let raw0 = match call_layout.args[index] {
+                CAbiArgLocation::Gp { first, .. } => Self::wrapper_slot(8 * (first + 1)),
+                CAbiArgLocation::Stack { offset, .. } => format!("[rbp + {}]", 16 + offset),
+            };
             match &local.ty {
                 Ty::Int => {
                     let _ = writeln!(self.out, "  mov {reg}, qword ptr {raw0}");
@@ -16834,6 +16801,10 @@ impl<'a> Emitter<'a> {
                     let addr = Self::wrapper_slot(block_off);
                     let _ = writeln!(self.out, "  lea {reg}, {addr}");
                 }
+            }
+            if on_stack {
+                let stack_offset = 8 * (slot - 6);
+                let _ = writeln!(self.out, "  mov qword ptr [rsp + {stack_offset}], {reg}");
             }
         }
         if internal_sret {
@@ -16851,6 +16822,9 @@ impl<'a> Emitter<'a> {
             }
         }
         let _ = writeln!(self.out, "  call {}", function.symbol);
+        if internal_stack_pad > 0 {
+            let _ = writeln!(self.out, "  add rsp, {internal_stack_pad}");
+        }
         match &function.ret_ty {
             Ty::None => {
                 let _ = writeln!(self.out, "  xor eax, eax");
@@ -18630,24 +18604,28 @@ mod tests {
 
     #[test]
     fn rejects_unsupported_constructs_with_stable_labels() {
-        let export = lower(&compile(
+        let wide_export = lower(&compile(
             "export \"C\" def heavy(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int) -> List[List[Int]]:\n    return [[a + b + c + d + e + f]]\n\ndef main():\n    print(len(heavy(1, 2, 3, 4, 5, 6)))\n",
         ))
-        .unwrap_err();
-        assert!(
-            export
-                .iter()
-                .any(|error| error.construct == "export-signature")
-        );
+        .expect("wide C export uses stack arguments");
+        assert!(wide_export.contains("sub rsp, 16"));
+        assert!(wide_export.contains("mov qword ptr [rsp + 0], r10"));
 
-        let external = lower(&compile(
+        let wide_extern = lower(&compile(
             "extern \"C\":\n    def host(a: List[List[Int]], b: List[List[Int]], c: List[List[Int]], d: List[List[Int]]) -> Int\n\ndef main():\n    print(host([[1]], [[2]], [[3]], [[4]]))\n",
+        ))
+        .expect("wide C extern uses stack arguments");
+        assert!(wide_extern.contains("sub rsp, 16"));
+        assert!(wide_extern.contains("mov qword ptr [rsp + 0], r10"));
+
+        let rust_export = lower(&compile(
+            "export \"Rust\" def heavy(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int) -> Int:\n    return a + b + c + d + e + f + g\n\ndef main():\n    print(heavy(1, 2, 3, 4, 5, 6, 7))\n",
         ))
         .unwrap_err();
         assert!(
-            external
+            rust_export
                 .iter()
-                .any(|error| error.construct == "extern-signature")
+                .any(|error| error.construct == "export-signature")
         );
     }
 
@@ -20551,24 +20529,24 @@ mod tests {
             option_list.contains(".globl option_list\n.type option_list, @function\noption_list:")
         );
 
+        // A 16-byte list return needs no C-ABI `sret`, but the internal call
+        // still needs a hidden `sret` register and one stack argument (D393).
         let nested_wide = lower(&compile(
             "export \"C\" def heavy(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int) -> List[List[Int]]:\n    return [[a + b + c + d + e + f]]\n\ndef main():\n    print(len(heavy(1, 2, 3, 4, 5, 6)))\n",
         ))
-        .unwrap_err();
-        assert!(
-            nested_wide
-                .iter()
-                .any(|error| error.construct == "export-signature")
-        );
+        .expect("six-parameter list export lowers");
+        assert!(nested_wide.contains("sub rsp, 16"));
+        assert!(nested_wide.contains("mov qword ptr [rsp + 0], r10"));
 
+        // Four `Str` parameters need eight GP eightbytes: the fourth argument
+        // spills whole to the stack while the export wrapper reads it at
+        // `[rbp + 16]`/`[rbp + 24]` (D393).
         let wide = lower(&compile(
             "export \"C\" def join(a: Str, b: Str, c: Str, d: Str) -> Int:\n    return len(a) + len(b) + len(c) + len(d)\n\ndef main():\n    print(join(\"a\", \"b\", \"c\", \"d\"))\n",
         ))
-        .unwrap_err();
-        assert!(
-            wide.iter()
-                .any(|error| error.construct == "export-signature")
-        );
+        .expect("four-string export lowers");
+        assert!(wide.contains("mov r10, qword ptr [rbp + 16]"));
+        assert!(wide.contains("mov r10, qword ptr [rbp + 24]"));
 
         let external = lower(&compile(
             "extern \"C\":\n    def host_sum(xs: List[List[Int]]) -> Int\n\ndef main():\n    print(host_sum([[1]]))\n",
@@ -20584,12 +20562,11 @@ mod tests {
         let wide_extern = lower(&compile(
             "extern \"C\":\n    def host_join(a: Str, b: Str, c: Str, d: Str) -> Int\n\ndef main():\n    print(host_join(\"a\", \"b\", \"c\", \"d\"))\n",
         ))
-        .unwrap_err();
-        assert!(
-            wide_extern
-                .iter()
-                .any(|error| error.construct == "extern-signature")
-        );
+        .expect("four-string extern lowers");
+        assert!(wide_extern.contains("call host_join@PLT"));
+        assert!(wide_extern.contains("sub rsp, 16"));
+        assert!(wide_extern.contains("mov qword ptr [rsp + 0], r10"));
+        assert!(wide_extern.contains("mov qword ptr [rsp + 8], r10"));
     }
 
     #[test]

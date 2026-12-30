@@ -1289,6 +1289,19 @@ def main():
     example a literal) with `octo_str_clone`; the Rust host must release every
     returned buffer with `octo_free` and may call `octo_runtime_finish` after
     freeing all returns to check for octo leaks.
+  - Native SysV C-ABI argument placement is shared by LLVM and owned x86-64
+    through the planner in `abi.rs` (D393): `Int`/`Bool` use one GP slot and
+    `Str`, `List`, scalar/16-byte option/result/enum/tuple/struct values use
+    two; arguments that do not fit the six GP slots (`rdi`–`r9`, with a hidden
+    `sret` pointer consuming slot 0) move to the stack in argument order, and
+    a two-slot value never splits across registers and stack. Memory
+    aggregates (24+ bytes) always cross on the stack and do not consume GP
+    slots. LLVM emits stack-placed aggregates as `byval` copies (matching
+    Clang's C ABI lowering), while owned x86-64 reads and writes inline stack
+    words; outgoing stack areas are 16-byte aligned and signatures whose
+    stack bytes exceed the signed 32-bit displacement remain rejected. The
+    pinned native Rust ABI profile stays six-slot and does not use this
+    planner.
   - `List[T]` over `Int`, `Bool`, `Str`, scalar-payload `Option`/`Result`
     (D321), scalar-payload user enums (zero or one `Int`/`Bool` payload per
     variant, D343), scalar-user-enum-payload `Option`/`Result` values
@@ -1771,7 +1784,9 @@ def main():
     directions (`zext i1` outward, non-zero-to-true inward at standalone and
     list conversion sites). Native SysV passes and returns standalone tuple
     words directly in general-purpose registers without `byval` or hidden
-    `sret`; wasm32 lowers standalone values to a flattened
+    `sret` when both words fit the remaining GP slots, and spills the whole
+    16-byte value as a `byval` stack argument when fewer than two slots remain
+    (D393); wasm32 lowers standalone values to a flattened
     out-pointer-plus-two-`i64` JS convention and list rows through the shared
     `%T.CList` conversions. D351 standalone tuple-backed options/results map
     to 24-byte `%T.COptionTuple`/`%T.CResultTuple = type { i64, %T.CTuple2 }`
@@ -1795,7 +1810,9 @@ def main():
     non-zero-to-true inward). Scalar-field structs are copy values with no
     string or list ownership, and internal struct layout is unchanged. Native
     SysV passes and returns the two words directly in general-purpose
-    registers without `byval` or hidden `sret`; wasm32 lowers the aggregate
+    registers without `byval` or hidden `sret` when both words fit the
+    remaining GP slots, and spills the whole 16-byte value as a `byval` stack
+    argument when fewer than two slots remain (D393); wasm32 lowers the aggregate
     to an out-pointer plus two flattened `i64` JS arguments. D354 also maps
     these scalar structs as C-ABI list elements (`List[S]`, recursively
     nested lists, and `Option[List[S]]` compositions): C rows are always
@@ -2072,8 +2089,13 @@ source(s) + imports/prelude
   per-function scratch-block widths sized by the widest value staged by that
   function; internal function and call signatures pass arguments beyond the
   six SysV GP slots on 16-byte-aligned caller stack slots read at
-  `[rbp + 16 + 8*slot]`, while C/Rust wrapper signature budgets stay
-  unchanged. D381 extends owned place-chain validation to nested list-index
+  `[rbp + 16 + 8*slot]`, while C/Rust wrapper signature budgets stayed
+  unchanged until D393. D393 replaces the C export/extern six-GP-slot wrapper
+  limit with the shared SysV argument placement planner (`abi.rs`): scalar
+  arguments beyond the six GP slots and memory aggregates use aligned stack
+  slots, two-slot aggregates spill whole to the stack (`byval` on LLVM, inline
+  words on owned), and the pinned Rust ABI profile keeps its six-slot limit.
+  D381 extends owned place-chain validation to nested list-index
   and nested vector-lane bases for assignment, compound assignment, and swaps,
   validating every nested index operand and element type recursively while
   reusing the existing recursive place-address lowering. No LTO/PGO or

@@ -434,7 +434,7 @@ fn owned_reports_unsupported_constructs_and_flags_without_fallback() {
     let source = temp.path().join("unsupported.octo");
     fs::write(
         &source,
-        "export \"C\" def heavy(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int) -> List[List[Int]]:\n    return [[a + b + c + d + e + f]]\n\ndef main():\n    print(1)\n",
+        "export \"Rust\" def heavy(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int) -> Int:\n    return a\n\ndef main():\n    print(1)\n",
     )
     .expect("write unsupported fixture");
     let source_str = source.to_str().expect("utf-8 path");
@@ -846,7 +846,7 @@ fn owned_library_exports_scalar_and_string_c_abi() {
     let bad = temp.path().join("bad.octo");
     fs::write(
         &bad,
-        "export \"C\" def total(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int) -> List[List[Int]]:\n    return [[a + b + c + d + e + f]]\n",
+        "export \"Rust\" def total(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int) -> Int:\n    return a\n",
     )
     .expect("write bad export fixture");
     let bad_archive = temp.path().join("bad.a");
@@ -19879,5 +19879,287 @@ def main():
         "err:some:rs\n",
     );
     assert_eq!(stdout(&owned_run), expected);
+    assert_eq!(stdout(&llvm_run), expected);
+}
+
+#[test]
+fn owned_export_c_wide_signatures_match_llvm() {
+    let temp = TempDir::new("export-wide-c-abi");
+    let source = temp.path().join("wide_exports.octo");
+    fs::write(
+        &source,
+        r#"export "C" def sum8(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int, h: Int) -> Int:
+    return a + b + c + d + e + f + g + h
+
+export "C" def bool8(a: Bool, b: Bool, c: Bool, d: Bool, e: Bool, f: Bool, g: Bool, h: Bool) -> Int:
+    total: Int = 0
+    if a:
+        total += 1
+    if b:
+        total += 1
+    if c:
+        total += 1
+    if d:
+        total += 1
+    if e:
+        total += 1
+    if f:
+        total += 10
+    if h:
+        total += 100
+    if g:
+        total += 1000
+    return total
+
+export "C" def mix_spill(a: Int, b: Int, c: Int, d: Int, e: Int, s: Str, f: Int) -> Int:
+    return a + b + c + d + e + f + len(s)
+
+export "C" def mem_stack(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, o: Option[Str], z: Int) -> Int:
+    match o:
+        case Some(s):
+            return a + b + c + d + e + f + len(s) + z
+        case None:
+            return z - 1
+
+export "C" def sret_many(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int) -> Option[Str]:
+    if a + b + c + d + e + f == 21:
+        return Some("v" + "!")
+    return None
+"#,
+    )
+    .expect("write wide C export fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let owned_archive = temp.path().join("libwideabiowned.a");
+    let llvm_archive = temp.path().join("libwideabillvm.a");
+    for (backend, archive) in [(Some("owned"), &owned_archive), (None, &llvm_archive)] {
+        let build = octo(backend)
+            .args([
+                "build",
+                source_str,
+                "--library",
+                "-o",
+                archive.to_str().unwrap(),
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "wide C export build failed ({backend:?}): {}",
+            stderr(&build)
+        );
+    }
+    let _runtime = host_runtime(&temp);
+    let host_source = temp.path().join("host.rs");
+    fs::write(
+        &host_source,
+        r#"#[repr(C)]
+#[derive(Clone, Copy)]
+struct OctoStr { ptr: *mut u8, len: usize }
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct OctoOptionStr { tag: i64, value: OctoStr }
+
+unsafe extern "C" {
+    fn sum8(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64) -> i64;
+    fn bool8(a: bool, b: bool, c: bool, d: bool, e: bool, f: bool, g: bool, h: bool) -> i64;
+    fn mix_spill(a: i64, b: i64, c: i64, d: i64, e: i64, s: OctoStr, f: i64) -> i64;
+    fn mem_stack(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, o: OctoOptionStr, z: i64) -> i64;
+    fn sret_many(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -> OctoOptionStr;
+    fn octo_alloc(size: i64) -> *mut u8;
+    fn octo_free(ptr: *mut u8);
+    fn octo_runtime_finish();
+}
+
+fn s(text: &str) -> OctoStr {
+    OctoStr { ptr: text.as_ptr() as *mut u8, len: text.len() }
+}
+
+fn owned_str(text: &str) -> OctoStr {
+    let ptr = unsafe { octo_alloc(text.len() as i64) };
+    if !text.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), ptr, text.len()) };
+    }
+    OctoStr { ptr, len: text.len() }
+}
+
+fn main() {
+    unsafe {
+        println!("sum8={}", sum8(1, 2, 3, 4, 5, 6, 7, 8));
+        println!("bool8={}", bool8(true, false, true, false, true, true, false, true));
+        println!("mix={}", mix_spill(1, 2, 3, 4, 5, s("abc"), 6));
+        // `Option[Str]` C-ABI parameters transfer buffer ownership to octo.
+        let some = OctoOptionStr { tag: 0, value: owned_str("xy") };
+        println!("mem={}", mem_stack(1, 2, 3, 4, 5, 6, some, 9));
+        let none = OctoOptionStr { tag: 1, value: OctoStr { ptr: std::ptr::null_mut(), len: 0 } };
+        println!("mem_none={}", mem_stack(1, 2, 3, 4, 5, 6, none, 4));
+        let ret = sret_many(1, 2, 3, 4, 5, 6);
+        println!("sret={}:{}", ret.tag, ret.value.len);
+        if ret.tag == 0 && ret.value.len > 0 {
+            octo_free(ret.value.ptr);
+        }
+        octo_runtime_finish();
+    }
+}
+"#,
+    )
+    .expect("write wide C export host");
+    let owned_host = compile_host_exe(
+        &host_source,
+        &temp,
+        "static=wideabiowned",
+        "wide-host-owned",
+    );
+    let llvm_host = compile_host_exe(&host_source, &temp, "static=wideabillvm", "wide-host-llvm");
+    let owned_ran = Command::new(&owned_host).output().expect("owned host runs");
+    let llvm_ran = Command::new(&llvm_host).output().expect("llvm host runs");
+    assert_eq!(
+        owned_ran.status.code(),
+        Some(0),
+        "owned host failed: {}",
+        stderr(&owned_ran)
+    );
+    assert_eq!(
+        llvm_ran.status.code(),
+        Some(0),
+        "llvm host failed: {}",
+        stderr(&llvm_ran)
+    );
+    assert_eq!(stderr(&owned_ran), "");
+    assert_eq!(
+        stdout(&owned_ran),
+        stdout(&llvm_ran),
+        "host output mismatch"
+    );
+    let expected = "sum8=36\nbool8=113\nmix=24\nmem=32\nmem_none=3\nsret=0:2\n";
+    assert_eq!(stdout(&owned_ran), expected);
+}
+
+#[test]
+fn owned_extern_c_wide_signatures_match_llvm() {
+    let temp = TempDir::new("extern-wide-c-abi");
+    let bridge_source = temp.path().join("bridge.rs");
+    fs::write(
+        &bridge_source,
+        r#"#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct OctoStr { pub ptr: *mut u8, pub len: usize }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct OctoOptionStr { pub tag: i64, pub value: OctoStr }
+
+unsafe extern "C" {
+    fn octo_alloc(size: i64) -> *mut u8;
+    fn octo_free(ptr: *mut u8);
+}
+
+fn owned(text: &str) -> OctoStr {
+    let ptr = unsafe { octo_alloc(text.len() as i64) };
+    unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), ptr, text.len()) };
+    OctoStr { ptr, len: text.len() }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_sum8(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64) -> i64 {
+    a + b + c + d + e + f + g + h
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_bool8(a: bool, b: bool, c: bool, d: bool, e: bool, f: bool, g: bool, h: bool) -> i64 {
+    let mut total = 0;
+    if a { total += 1; }
+    if b { total += 1; }
+    if c { total += 1; }
+    if d { total += 1; }
+    if e { total += 1; }
+    if f { total += 10; }
+    if h { total += 100; }
+    if g { total += 1000; }
+    total
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_mix_spill(a: i64, b: i64, c: i64, d: i64, e: i64, s: OctoStr, f: i64) -> i64 {
+    a + b + c + d + e + f + s.len as i64
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_mem_stack(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, o: OctoOptionStr, z: i64) -> i64 {
+    if o.tag == 0 {
+        let len = o.value.len as i64;
+        unsafe { octo_free(o.value.ptr) };
+        a + b + c + d + e + f + len + z
+    } else {
+        z - 1
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_sret_many(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -> OctoOptionStr {
+    if a + b + c + d + e + f == 21 {
+        OctoOptionStr { tag: 0, value: owned("ok") }
+    } else {
+        OctoOptionStr { tag: 1, value: OctoStr { ptr: std::ptr::null_mut(), len: 0 } }
+    }
+}
+"#,
+    )
+    .expect("write wide C bridge");
+    let bridge = temp.path().join("libwide_bridge.so");
+    compile_bridge_cdylib(&bridge_source, &bridge);
+
+    let source = temp.path().join("wide_externs.octo");
+    fs::write(
+        &source,
+        r#"extern "C":
+    def rs_sum8(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int, h: Int) -> Int
+    def rs_bool8(a: Bool, b: Bool, c: Bool, d: Bool, e: Bool, f: Bool, g: Bool, h: Bool) -> Int
+    def rs_mix_spill(a: Int, b: Int, c: Int, d: Int, e: Int, s: Str, f: Int) -> Int
+    def rs_mem_stack(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, o: Option[Str], z: Int) -> Int
+    def rs_sret_many(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int) -> Option[Str]
+
+def main():
+    print(rs_sum8(1, 2, 3, 4, 5, 6, 7, 8))
+    print(rs_bool8(True, False, True, False, True, True, False, True))
+    print(rs_mix_spill(1, 2, 3, 4, 5, "abc", 6))
+    o: Option[Str] = Some("xy")
+    print(rs_mem_stack(1, 2, 3, 4, 5, 6, o, 9))
+    none: Option[Str] = None
+    print(rs_mem_stack(1, 2, 3, 4, 5, 6, none, 4))
+    r = rs_sret_many(1, 2, 3, 4, 5, 6)
+    match r:
+        case Some(s):
+            print(s)
+        case None:
+            print("none")
+    bad = rs_sret_many(1, 1, 1, 1, 1, 1)
+    match bad:
+        case Some(s):
+            print("bad")
+        case None:
+            print("none")
+"#,
+    )
+    .expect("write wide C extern fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let bridge_str = bridge.to_str().expect("utf-8 path");
+    let llvm_run = octo(None)
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("llvm run starts");
+    let owned_run = octo(Some("owned"))
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("owned run starts");
+    assert_eq!(
+        owned_run.status.code(),
+        llvm_run.status.code(),
+        "owned stderr: {} / llvm stderr: {}",
+        stderr(&owned_run),
+        stderr(&llvm_run)
+    );
+    assert_eq!(stdout(&owned_run), stdout(&llvm_run), "stdout mismatch");
+    assert_eq!(stderr(&owned_run), stderr(&llvm_run), "stderr mismatch");
+    let expected = "36\n113\n24\n32\n3\nok\nnone\n";
     assert_eq!(stdout(&llvm_run), expected);
 }

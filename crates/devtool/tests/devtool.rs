@@ -65,7 +65,7 @@ fn counts_prints_derived_facts() {
     assert!(output.stderr.is_empty());
     let stdout = String::from_utf8_lossy(&output.stdout);
     for line in [
-        "compiler unit tests: 492",
+        "compiler unit tests: 494",
         "UI cases: 204",
         "run cases: 81",
         "oracle cases: 80",
@@ -574,7 +574,7 @@ fn x86_64_and_differential_commands_compare_scalar_execution() {
 
     std::fs::write(
         &path,
-        "export \"C\" def heavy(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int) -> List[List[Int]]:\n    return [[a + b + c + d + e + f]]\n\ndef main():\n    print(1)\n",
+        "export \"Rust\" def heavy(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int) -> Int:\n    return a\n\ndef main():\n    print(1)\n",
     )
     .expect("write list source");
     let unsupported = dev()

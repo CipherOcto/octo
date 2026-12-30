@@ -162,7 +162,11 @@ monomorphization, and interface v5 trait/impl/bound records; D392 adds
 generic trait method signatures, trait-qualified calls
 `Trait.method(receiver, ...)`, generic impl targets `impl[T: Trait] Trait for
 Type[T]:`, recursive bound checking through generic impl targets, and
-interface v6 trait/impl generic parameters (see the latest decision entries).
+interface v6 trait/impl generic parameters, and D393 adds shared SysV C-ABI
+argument placement in `abi.rs` driving LLVM and owned x86-64 export/extern
+wrappers and calls (six-GP-slot stack arguments, 16-byte-aligned stack areas,
+`byval`/inline stack-spilled aggregates, signed 32-bit stack budget, pinned
+Rust ABI kept six-slot) (see the latest decision entries).
 
 The canonical pipeline is:
 
@@ -176,7 +180,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-29, current D392 suite):
+Measured on the current host (2026-12-29, current D393 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -196,7 +200,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 492 |
+| compiler unit tests | 494 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -2312,6 +2316,21 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   overlapping specialized impls, trait generics/associated types,
   primitive/operator impls, qualified impl headers, or generic ABI forms
   without a new decision and tests.
+- **C-ABI stack/byval pitfalls (D393):** one shared `sysv_call_layout` in
+  `abi.rs` drives both LLVM and owned C wrappers/calls. Two-slot aggregates
+  (`Str`, `List`, scalar option/result/enum/tuple/struct) never split across
+  register and stack: with fewer than two GP slots they spill whole to the
+  stack; on LLVM they must be emitted as `ptr byval(T)` (matching Clang's C
+  ABI lowering), and extern-call `cabi` temp slots must be preallocated with
+  the same placement decisions or defined values go missing. Memory
+  aggregates (24+ bytes, affine user enums) are always stack-placed `byval`
+  and do not consume GP slots; a hidden `sret` pointer consumes `rdi`;
+  outgoing stack areas are 16-byte aligned and stack budgets must fit signed
+  32-bit displacements. The pinned Rust ABI profile stays six-slot and never
+  uses `byval`; wasm32 keeps flattened lowering. C-ABI `Option[Str]`/list
+  parameters transfer buffer ownership: Rust hosts must allocate payloads
+  with `octo_alloc` (static string pointers are invalid), and Rust bridges
+  must `octo_free` consumed `Option[Str]` buffers.
 - **Measured vs target:** counts above are measured; timing results are
   measured in `docs/benchmarks.md` (no timing budgets are asserted), and
   matrix results are measured in `docs/ci-matrix.md`. Do not state unmeasured
@@ -2319,13 +2338,16 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D392 is the latest recorded slice (generic trait method signatures,
-trait-qualified calls, generic impl targets with recursive bound checking,
-and interface v6 trait/impl generic parameters, with
-parser/formatter/resolver/interface tests, run/oracle/trace/UI coverage), with
-D391 immediately preceding it (nominal traits, impl blocks, static
-type-parameter bounds, static bound-driven method dispatch through
-monomorphization, and interface v5 trait/impl/bound records), following D390 (enum/Option/Result variant patterns nested
+D393 is the latest recorded slice (shared SysV C-ABI argument placement in
+`abi.rs` driving LLVM and owned x86-64 export/extern wrappers and calls, wide
+scalar/`Bool`/`Str`/`Option[Str]`/`sret` differential tests, and `byval` stack
+aggregates), with D392 immediately preceding it (generic trait method
+signatures, trait-qualified calls, generic impl targets with recursive bound
+checking, and interface v6 trait/impl generic parameters, with
+parser/formatter/resolver/interface tests, run/oracle/trace/UI coverage),
+following D391 (nominal traits, impl blocks, static type-parameter bounds,
+static bound-driven method dispatch through monomorphization, and interface
+v5 trait/impl/bound records), following D390 (enum/Option/Result variant patterns nested
 inside tuple match patterns, with a new HIR/MIR `IsVariant` discriminant test,
 synthesized per-slot payload extraction, variant-aware exhaustiveness
 witnesses, and run/oracle/trace/UI/prove coverage), following D389 (explicit

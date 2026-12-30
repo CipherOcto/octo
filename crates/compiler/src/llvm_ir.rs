@@ -19,17 +19,18 @@ mod ir;
 use std::collections::HashSet;
 
 use crate::abi::{
-    c_abi_nested_scalar_option_depth, c_abi_nested_str_option_depth,
-    is_c_abi_affine_user_enum_type, is_c_abi_enum_option_type, is_c_abi_enum_result_type,
-    is_c_abi_large_option_type, is_c_abi_large_result_type, is_c_abi_list_element_type,
-    is_c_abi_list_option_type, is_c_abi_mixed_result_option_type, is_c_abi_mixed_str_result_type,
-    is_c_abi_nested_scalar_option_type, is_c_abi_nested_str_option_type,
-    is_c_abi_option_str_result_option_type, is_c_abi_option_str_result_type, is_c_abi_option_type,
-    is_c_abi_result_type, is_c_abi_scalar_option_bool_leaf, is_c_abi_scalar_option_type,
-    is_c_abi_scalar_result_type, is_c_abi_scalar_struct_type, is_c_abi_scalar_tuple_type,
-    is_c_abi_scalar_user_enum_type, is_c_abi_str_option_type, is_c_abi_str_result_option_type,
-    is_c_abi_str_result_type, is_c_abi_struct_option_type, is_c_abi_struct_result_type,
-    is_c_abi_tuple_option_type, is_c_abi_tuple_result_type,
+    CAbiArgLocation, CAbiArgPassing, c_abi_large_bytes, c_abi_nested_scalar_option_depth,
+    c_abi_nested_str_option_depth, is_c_abi_affine_user_enum_type, is_c_abi_enum_option_type,
+    is_c_abi_enum_result_type, is_c_abi_large_option_type, is_c_abi_large_result_type,
+    is_c_abi_list_element_type, is_c_abi_list_option_type, is_c_abi_mixed_result_option_type,
+    is_c_abi_mixed_str_result_type, is_c_abi_nested_scalar_option_type,
+    is_c_abi_nested_str_option_type, is_c_abi_option_str_result_option_type,
+    is_c_abi_option_str_result_type, is_c_abi_option_type, is_c_abi_result_type,
+    is_c_abi_scalar_option_bool_leaf, is_c_abi_scalar_option_type, is_c_abi_scalar_result_type,
+    is_c_abi_scalar_struct_type, is_c_abi_scalar_tuple_type, is_c_abi_scalar_user_enum_type,
+    is_c_abi_str_option_type, is_c_abi_str_result_option_type, is_c_abi_str_result_type,
+    is_c_abi_struct_option_type, is_c_abi_struct_result_type, is_c_abi_tuple_option_type,
+    is_c_abi_tuple_result_type, sysv_call_layout,
 };
 use crate::diag::Span;
 use crate::hir::{self, BinOp, Callee, FunctionId, LocalId, LocalKind, Ty, TypeDefs, UnaryOp};
@@ -1123,6 +1124,69 @@ fn cabi_large_value_llvm(ty: &Ty, defs: TypeDefs<'_>) -> Option<String> {
     }
 }
 
+/// SysV C-ABI classification of one argument for the shared placement
+/// planner (D393): scalars and 16-byte aggregates use GP slots, 24+ byte
+/// aggregates cross by memory.
+fn c_abi_llvm_arg_passing(ty: &Ty, defs: TypeDefs<'_>) -> CAbiArgPassing {
+    match ty {
+        Ty::Int | Ty::Bool => CAbiArgPassing::Gp(1),
+        Ty::Str | Ty::List(_) => CAbiArgPassing::Gp(2),
+        _ if cabi_large_value_llvm(ty, defs).is_some() => {
+            CAbiArgPassing::Memory(c_abi_large_bytes(ty))
+        }
+        Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) | Ty::Tuple(_) | Ty::Struct(_) => {
+            CAbiArgPassing::Gp(2)
+        }
+        _ => unreachable!("resolver restricts C ABI parameter types"),
+    }
+}
+
+/// LLVM type of one C-ABI parameter before `byval` wrapping.
+fn c_abi_llvm_param_ty(ty: &Ty, defs: TypeDefs<'_>) -> Type {
+    match ty {
+        Ty::Int => Type::I64,
+        Ty::Bool => Type::I1,
+        Ty::Str => Type::named("%T.CStr"),
+        Ty::List(_) => Type::named("%T.CList"),
+        Ty::Option(_) => Type::from(cabi_option_llvm(ty)),
+        Ty::Result(_, _) => Type::from(cabi_result_llvm(ty)),
+        Ty::Enum(_) => Type::named(if is_c_abi_affine_user_enum_type(ty, defs) {
+            "%T.CEnumAffine"
+        } else {
+            "%T.CEnum"
+        }),
+        Ty::Tuple(_) => Type::named("%T.CTuple2"),
+        Ty::Struct(_) => Type::named(cabi_scalar_struct_llvm(ty)),
+        _ => unreachable!("resolver restricts C ABI parameter types"),
+    }
+}
+
+/// Per-parameter `byval` flags on native SysV C signatures (D393). Memory
+/// aggregates and small aggregates that do not fit the remaining GP slots
+/// cross as `byval` pointers; register-placed aggregates and scalars do not.
+fn c_abi_native_byval_params(
+    param_tys: &[&Ty],
+    defs: TypeDefs<'_>,
+    target: Target,
+    sret_gp: bool,
+) -> Vec<bool> {
+    if target != Target::Native {
+        return vec![false; param_tys.len()];
+    }
+    let passings: Vec<CAbiArgPassing> = param_tys
+        .iter()
+        .map(|ty| c_abi_llvm_arg_passing(ty, defs))
+        .collect();
+    let layout = sysv_call_layout(&passings, sret_gp);
+    param_tys
+        .iter()
+        .zip(layout.args.iter())
+        .map(|(ty, location)| {
+            !matches!(ty, Ty::Int | Ty::Bool) && matches!(location, CAbiArgLocation::Stack { .. })
+        })
+        .collect()
+}
+
 fn extern_ret_type(ty: &Ty, defs: TypeDefs<'_>) -> RetType {
     match ty {
         Ty::Int => RetType::plain(Type::I64),
@@ -1203,12 +1267,16 @@ fn extern_declarations(
             let ty = Type::from(cabi_large_value_llvm(&function.ret_ty, defs).unwrap());
             params.push(Param::sret(ty));
         }
-        for ty in &function.params {
-            if target == Target::Native && abi == "C" {
-                if let Some(cabi_ty) = cabi_large_value_llvm(ty, defs) {
-                    params.push(Param::byval(Type::from(cabi_ty)));
-                    continue;
-                }
+        let byval = if abi == "C" {
+            let param_refs: Vec<&Ty> = function.params.iter().collect();
+            c_abi_native_byval_params(&param_refs, defs, target, native_large_ret)
+        } else {
+            vec![false; function.params.len()]
+        };
+        for (index, ty) in function.params.iter().enumerate() {
+            if target == Target::Native && abi == "C" && byval[index] {
+                params.push(Param::byval(c_abi_llvm_param_ty(ty, defs)));
+                continue;
             }
             params.extend(extern_params(abi, ty, defs));
         }
@@ -2623,12 +2691,20 @@ impl Codegen<'_> {
         if function.abi != "C" || self.target != Target::Native {
             return;
         }
-        if let Some(cabi_ty) = cabi_large_value_llvm(ret_ty, self.defs) {
-            slots.push(cabi_ty);
+        let native_large_ret = cabi_large_value_llvm(ret_ty, self.defs);
+        if let Some(cabi_ty) = &native_large_ret {
+            slots.push(cabi_ty.clone());
         }
-        for ty in &function.params {
-            if let Some(cabi_ty) = cabi_large_value_llvm(ty, self.defs) {
-                slots.push(cabi_ty);
+        let param_refs: Vec<&Ty> = function.params.iter().collect();
+        let byval = c_abi_native_byval_params(
+            &param_refs,
+            self.defs,
+            self.target,
+            native_large_ret.is_some(),
+        );
+        for (index, ty) in function.params.iter().enumerate() {
+            if byval[index] {
+                slots.push(c_abi_llvm_param_ty(ty, self.defs).to_string());
             }
         }
     }
@@ -9566,45 +9642,21 @@ impl Codegen<'_> {
             let ret_cabi = Type::from(cabi_large_value_llvm(&function.ret_ty, self.defs).unwrap());
             params.push(Param::sret(ret_cabi).with_name("%sret"));
         }
+        let param_tys: Vec<&Ty> = function
+            .params
+            .iter()
+            .map(|&local_id| &function.locals[local_id as usize].ty)
+            .collect();
+        let byval = c_abi_native_byval_params(&param_tys, self.defs, self.target, native_large_ret);
         for (index, &local_id) in function.params.iter().enumerate() {
             let ty = &function.locals[local_id as usize].ty;
-            let param = match ty {
-                Ty::Int => Param::named(Type::I64, format!("%arg{index}")),
-                Ty::Bool => Param::named(Type::I1, format!("%arg{index}")).zeroext(),
-                Ty::Str => Param::named(Type::named("%T.CStr"), format!("%arg{index}")),
-                Ty::List(_) => Param::named(Type::named("%T.CList"), format!("%arg{index}")),
-                Ty::Option(_)
-                    if self.target == Target::Native && is_c_abi_large_option_type(ty) =>
-                {
-                    Param::byval(Type::from(cabi_option_llvm(ty))).with_name(format!("%arg{index}"))
-                }
-                Ty::Option(_) => {
-                    Param::named(Type::from(cabi_option_llvm(ty)), format!("%arg{index}"))
-                }
-                Ty::Result(_, _)
-                    if self.target == Target::Native && is_c_abi_large_result_type(ty) =>
-                {
-                    Param::byval(Type::from(cabi_result_llvm(ty))).with_name(format!("%arg{index}"))
-                }
-                Ty::Result(_, _) => {
-                    Param::named(Type::from(cabi_result_llvm(ty)), format!("%arg{index}"))
-                }
-                Ty::Enum(_)
-                    if self.target == Target::Native
-                        && is_c_abi_affine_user_enum_type(ty, self.defs) =>
-                {
-                    Param::byval(Type::named("%T.CEnumAffine")).with_name(format!("%arg{index}"))
-                }
-                Ty::Enum(_) if is_c_abi_affine_user_enum_type(ty, self.defs) => {
-                    Param::named(Type::named("%T.CEnumAffine"), format!("%arg{index}"))
-                }
-                Ty::Enum(_) => Param::named(Type::named("%T.CEnum"), format!("%arg{index}")),
-                Ty::Tuple(_) => Param::named(Type::named("%T.CTuple2"), format!("%arg{index}")),
-                Ty::Struct(_) => Param::named(
-                    Type::named(cabi_scalar_struct_llvm(ty)),
-                    format!("%arg{index}"),
-                ),
-                _ => unreachable!("resolver restricts export parameter types"),
+            let base = c_abi_llvm_param_ty(ty, self.defs);
+            let param = if byval[index] {
+                Param::byval(base).with_name(format!("%arg{index}"))
+            } else if *ty == Ty::Bool {
+                Param::named(base, format!("%arg{index}")).zeroext()
+            } else {
+                Param::named(base, format!("%arg{index}"))
             };
             params.push(param);
         }
@@ -9646,19 +9698,31 @@ impl Codegen<'_> {
                 Ty::Bool => call_args.push(ir::CallArg::new(Type::I1, format!("%arg{index}"))),
                 Ty::Str => {
                     // Borrowed view from the Rust caller: non-owned octo
-                    // `Str`, so octo's drop helper does not free it.
+                    // `Str`, so octo's drop helper does not free it. Stack
+                    // spill arguments arrive as `byval` pointers (D393).
+                    let raw = if byval[index] {
+                        let loaded = self.new_temp();
+                        self.ins(Instruction::load(
+                            loaded.clone(),
+                            Type::named("%T.CStr"),
+                            Value::from(format!("%arg{}", index)),
+                        ));
+                        loaded
+                    } else {
+                        format!("%arg{index}")
+                    };
                     let ptr = self.new_temp();
                     self.ins(Instruction::extract_value(
                         ptr.clone(),
                         Type::named("%T.CStr"),
-                        Value::from(format!("%arg{}", index)),
+                        Value::from(raw.clone()),
                         0,
                     ));
                     let len = self.new_temp();
                     self.ins(Instruction::extract_value(
                         len.clone(),
                         Type::named("%T.CStr"),
-                        Value::from(format!("%arg{}", index)),
+                        Value::from(raw),
                         1,
                     ));
                     let v0 = self.new_temp();
@@ -9697,12 +9761,23 @@ impl Codegen<'_> {
                     // `List[Str]`, each CStr buffer transfers into an owning
                     // internal element and the C element array is released.
                     let list_ll = llvm_ty(ty);
-                    let value = self.emit_octo_list_from_cabi(ty, &format!("%arg{index}"));
+                    let raw = if byval[index] {
+                        let loaded = self.new_temp();
+                        self.ins(Instruction::load(
+                            loaded.clone(),
+                            Type::named("%T.CList"),
+                            Value::from(format!("%arg{}", index)),
+                        ));
+                        loaded
+                    } else {
+                        format!("%arg{index}")
+                    };
+                    let value = self.emit_octo_list_from_cabi(ty, &raw);
                     call_args.push(ir::CallArg::new(Type::from(list_ll), value));
                 }
                 Ty::Option(_) => {
                     let option_ll = llvm_ty(ty);
-                    let raw = if self.target == Target::Native && is_c_abi_large_option_type(ty) {
+                    let raw = if byval[index] {
                         let loaded = self.new_temp();
                         let cabi_ty = cabi_option_llvm(ty);
                         self.ins(Instruction::load(
@@ -9719,7 +9794,7 @@ impl Codegen<'_> {
                 }
                 Ty::Result(_, _) => {
                     let result_ll = llvm_ty(ty);
-                    let raw = if self.target == Target::Native && is_c_abi_large_result_type(ty) {
+                    let raw = if byval[index] {
                         let loaded = self.new_temp();
                         let cabi_ty = cabi_result_llvm(ty);
                         self.ins(Instruction::load(
@@ -9736,7 +9811,7 @@ impl Codegen<'_> {
                 }
                 Ty::Enum(_) if is_c_abi_affine_user_enum_type(ty, self.defs) => {
                     let enum_ll = llvm_ty(ty);
-                    let raw = if self.target == Target::Native {
+                    let raw = if byval[index] {
                         let loaded = self.new_temp();
                         self.ins(Instruction::load(
                             loaded.clone(),
@@ -9752,18 +9827,50 @@ impl Codegen<'_> {
                 }
                 Ty::Enum(_) => {
                     let enum_ll = llvm_ty(ty);
-                    let value =
-                        self.emit_octo_scalar_user_enum_from_cabi(ty, &format!("%arg{index}"));
+                    let raw = if byval[index] {
+                        let loaded = self.new_temp();
+                        self.ins(Instruction::load(
+                            loaded.clone(),
+                            Type::named("%T.CEnum"),
+                            Value::from(format!("%arg{}", index)),
+                        ));
+                        loaded
+                    } else {
+                        format!("%arg{index}")
+                    };
+                    let value = self.emit_octo_scalar_user_enum_from_cabi(ty, &raw);
                     call_args.push(ir::CallArg::new(Type::from(enum_ll), value));
                 }
                 Ty::Tuple(_) => {
                     let tuple_ll = llvm_ty(ty);
-                    let value = self.emit_octo_scalar_tuple_from_cabi(ty, &format!("%arg{index}"));
+                    let raw = if byval[index] {
+                        let loaded = self.new_temp();
+                        self.ins(Instruction::load(
+                            loaded.clone(),
+                            Type::named("%T.CTuple2"),
+                            Value::from(format!("%arg{}", index)),
+                        ));
+                        loaded
+                    } else {
+                        format!("%arg{index}")
+                    };
+                    let value = self.emit_octo_scalar_tuple_from_cabi(ty, &raw);
                     call_args.push(ir::CallArg::new(Type::from(tuple_ll), value));
                 }
                 Ty::Struct(_) => {
                     let struct_ll = llvm_ty(ty);
-                    let value = self.emit_octo_scalar_struct_from_cabi(ty, &format!("%arg{index}"));
+                    let raw = if byval[index] {
+                        let loaded = self.new_temp();
+                        self.ins(Instruction::load(
+                            loaded.clone(),
+                            Type::named(cabi_scalar_struct_llvm(ty)),
+                            Value::from(format!("%arg{}", index)),
+                        ));
+                        loaded
+                    } else {
+                        format!("%arg{index}")
+                    };
+                    let value = self.emit_octo_scalar_struct_from_cabi(ty, &raw);
                     call_args.push(ir::CallArg::new(Type::from(struct_ll), value));
                 }
                 _ => unreachable!("resolver restricts export parameter types"),
@@ -12933,7 +13040,13 @@ impl Codegen<'_> {
                 if let Some(slot) = &sret_slot {
                     call_args.push(ir::CallArg::sret(Type::from(ret_ll.clone()), slot.clone()));
                 }
-                for (arg, param_ty) in args.iter().zip(param_tys.iter()) {
+                let param_refs: Vec<&Ty> = param_tys.iter().collect();
+                let byval = if abi == "C" {
+                    c_abi_native_byval_params(&param_refs, self.defs, self.target, native_large_ret)
+                } else {
+                    vec![false; param_tys.len()]
+                };
+                for (index, (arg, param_ty)) in args.iter().zip(param_tys.iter()).enumerate() {
                     let value = match arg {
                         CallArg::Value(operand) => self.emit_operand(operand, function),
                         CallArg::Owned(owned) => {
@@ -12998,7 +13111,20 @@ impl Codegen<'_> {
                                     Value::from(len.clone()),
                                     1,
                                 ));
-                                call_args.push(ir::CallArg::new(Type::named("%T.CStr"), view1));
+                                if byval[index] {
+                                    let slot = self.next_cabi_slot();
+                                    self.ins(Instruction::store(
+                                        Type::named("%T.CStr"),
+                                        Value::from(view1.clone()),
+                                        Value::from(slot.clone()),
+                                    ));
+                                    call_args.push(ir::CallArg::byval(
+                                        Type::named("%T.CStr"),
+                                        slot.clone(),
+                                    ));
+                                } else {
+                                    call_args.push(ir::CallArg::new(Type::named("%T.CStr"), view1));
+                                }
                             }
                         }
                         Ty::List(_) => {
@@ -13008,14 +13134,27 @@ impl Codegen<'_> {
                             // and its internal element array is released
                             // (D095).
                             let converted = self.emit_cabi_list_from_octo(param_ty, &value.value);
-                            call_args.push(ir::CallArg::new(Type::named("%T.CList"), converted));
+                            if byval[index] {
+                                let slot = self.next_cabi_slot();
+                                self.ins(Instruction::store(
+                                    Type::named("%T.CList"),
+                                    Value::from(converted.clone()),
+                                    Value::from(slot.clone()),
+                                ));
+                                call_args.push(ir::CallArg::byval(
+                                    Type::named("%T.CList"),
+                                    slot.clone(),
+                                ));
+                            } else {
+                                call_args
+                                    .push(ir::CallArg::new(Type::named("%T.CList"), converted));
+                            }
                         }
                         Ty::Option(_) => {
                             let converted = self.emit_cabi_option_from_octo(param_ty, &value.value);
-                            if self.target == Target::Native && is_c_abi_large_option_type(param_ty)
-                            {
+                            let cabi_param = cabi_option_llvm(param_ty);
+                            if byval[index] {
                                 let slot = self.next_cabi_slot();
-                                let cabi_param = cabi_option_llvm(param_ty);
                                 self.ins(Instruction::store(
                                     Type::from(cabi_param.clone()),
                                     Value::from(converted.clone()),
@@ -13026,7 +13165,6 @@ impl Codegen<'_> {
                                     slot.clone(),
                                 ));
                             } else {
-                                let cabi_param = cabi_option_llvm(param_ty);
                                 call_args.push(ir::CallArg::new(
                                     Type::from(cabi_param.clone()),
                                     converted,
@@ -13035,10 +13173,9 @@ impl Codegen<'_> {
                         }
                         Ty::Result(_, _) => {
                             let converted = self.emit_cabi_result_from_octo(param_ty, &value.value);
-                            if self.target == Target::Native && is_c_abi_large_result_type(param_ty)
-                            {
+                            let cabi_param = cabi_result_llvm(param_ty);
+                            if byval[index] {
                                 let slot = self.next_cabi_slot();
-                                let cabi_param = cabi_result_llvm(param_ty);
                                 self.ins(Instruction::store(
                                     Type::from(cabi_param),
                                     Value::from(converted.clone()),
@@ -13047,14 +13184,13 @@ impl Codegen<'_> {
                                 call_args
                                     .push(ir::CallArg::byval(Type::from(cabi_param), slot.clone()));
                             } else {
-                                let cabi_param = cabi_result_llvm(param_ty);
                                 call_args.push(ir::CallArg::new(Type::from(cabi_param), converted));
                             }
                         }
                         Ty::Enum(_) if is_c_abi_affine_user_enum_type(param_ty, self.defs) => {
                             let converted =
                                 self.emit_cabi_affine_user_enum_from_octo(param_ty, &value.value);
-                            if self.target == Target::Native {
+                            if byval[index] {
                                 let slot = self.next_cabi_slot();
                                 self.ins(Instruction::store(
                                     Type::named("%T.CEnumAffine"),
@@ -13075,18 +13211,59 @@ impl Codegen<'_> {
                         Ty::Enum(_) => {
                             let converted =
                                 self.emit_cabi_scalar_user_enum_from_octo(param_ty, &value.value);
-                            call_args.push(ir::CallArg::new(Type::named("%T.CEnum"), converted));
+                            if byval[index] {
+                                let slot = self.next_cabi_slot();
+                                self.ins(Instruction::store(
+                                    Type::named("%T.CEnum"),
+                                    Value::from(converted.clone()),
+                                    Value::from(slot.clone()),
+                                ));
+                                call_args.push(ir::CallArg::byval(
+                                    Type::named("%T.CEnum"),
+                                    slot.clone(),
+                                ));
+                            } else {
+                                call_args
+                                    .push(ir::CallArg::new(Type::named("%T.CEnum"), converted));
+                            }
                         }
                         Ty::Tuple(_) => {
                             let converted =
                                 self.emit_cabi_scalar_tuple_from_octo(param_ty, &value.value);
-                            call_args.push(ir::CallArg::new(Type::named("%T.CTuple2"), converted));
+                            if byval[index] {
+                                let slot = self.next_cabi_slot();
+                                self.ins(Instruction::store(
+                                    Type::named("%T.CTuple2"),
+                                    Value::from(converted.clone()),
+                                    Value::from(slot.clone()),
+                                ));
+                                call_args.push(ir::CallArg::byval(
+                                    Type::named("%T.CTuple2"),
+                                    slot.clone(),
+                                ));
+                            } else {
+                                call_args
+                                    .push(ir::CallArg::new(Type::named("%T.CTuple2"), converted));
+                            }
                         }
                         Ty::Struct(_) => {
                             let converted =
                                 self.emit_cabi_scalar_struct_from_octo(param_ty, &value.value);
                             let cabi = cabi_scalar_struct_llvm(param_ty);
-                            call_args.push(ir::CallArg::new(Type::named(cabi), converted));
+                            if byval[index] {
+                                let slot = self.next_cabi_slot();
+                                self.ins(Instruction::store(
+                                    Type::named(cabi.clone()),
+                                    Value::from(converted.clone()),
+                                    Value::from(slot.clone()),
+                                ));
+                                call_args.push(ir::CallArg::byval(
+                                    Type::named(cabi.clone()),
+                                    slot.clone(),
+                                ));
+                            } else {
+                                call_args.push(ir::CallArg::new(Type::named(cabi), converted));
+                            }
                         }
                         _ => unreachable!("resolver restricts extern parameter types"),
                     }
@@ -14736,5 +14913,32 @@ mod tests {
         assert!(library.contains("cabi_optoptstrres_some"));
         assert!(library.contains("octo_optoptstrres_some"));
         assert!(library.contains("octo_str_clone"));
+    }
+    #[test]
+    fn places_c_abi_stack_arguments_and_byval_aggregates() {
+        let program = crate::compile_to_mir(
+            "export \"C\" def stack_str(a: Int, b: Int, c: Int, d: Int, e: Int, s: Str, f: Int) -> Int:\n    return len(s)\n\nexport \"C\" def reg_str(s: Str) -> Int:\n    return len(s)\n\nexport \"C\" def stack_ints(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int, h: Int) -> Int:\n    return a + h\n\nextern \"C\":\n    def host_mix(a: Int, b: Int, c: Int, d: Int, e: Int, s: Str, f: Int) -> Int\n\ndef main():\n    print(host_mix(1, 2, 3, 4, 5, \"abc\", 6))\n",
+            "test.octo",
+        )
+        .expect("compile SysV stack C ABI fixture");
+        let library = emit_library(&program);
+        // Five GP slots leave room for one scalar but not the two-slot `Str`,
+        // so the aggregate spills to the stack as a `byval` copy.
+        assert!(library.contains(
+            "define i64 @stack_str(i64 %arg0, i64 %arg1, i64 %arg2, i64 %arg3, i64 %arg4, ptr byval(%T.CStr) align 8 %arg5, i64 %arg6)"
+        ));
+        assert!(library.contains("define i64 @reg_str(%T.CStr %arg0)"));
+        assert!(library.contains("load %T.CStr, ptr %arg5"));
+        // Scalars beyond the sixth register stay plain i64 stack arguments.
+        assert!(library.contains(
+            "define i64 @stack_ints(i64 %arg0, i64 %arg1, i64 %arg2, i64 %arg3, i64 %arg4, i64 %arg5, i64 %arg6, i64 %arg7)"
+        ));
+        // Extern calls use the same placement: declaration and call-site
+        // `byval` temp slot.
+        assert!(library.contains(
+            "declare i64 @host_mix(i64, i64, i64, i64, i64, ptr byval(%T.CStr) align 8, i64)"
+        ));
+        assert!(library.contains("call i64 @host_mix("));
+        assert!(library.contains("ptr byval(%T.CStr) align 8 %cabi0"));
     }
 }

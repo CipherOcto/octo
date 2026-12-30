@@ -987,7 +987,10 @@ semantics, tests, and measurements.
      static bound-driven dispatch with interface v5 trait/impl/bound records,
      and D392 adds generic trait method signatures, trait-qualified calls, and
      generic impl targets with recursive bound checking and interface v6
-     trait/impl generic parameters.
+     trait/impl generic parameters, and D393 adds a shared SysV C-ABI argument
+     placement planner driving LLVM and owned x86-64 export/extern wrappers and
+     calls with stack arguments, whole-value `byval`/inline aggregate spill, and
+     a signed-32-bit stack budget.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

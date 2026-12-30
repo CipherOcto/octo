@@ -1,0 +1,19 @@
+trait Show:
+    def show(self: ref Self) -> Int:
+
+trait Pick:
+    def pick[U: Show](self: ref Self, fallback: U) -> U:
+
+struct Point:
+    x: Int
+
+impl Show for Point:
+    def Point.show(self: ref Point) -> Int:
+        return self.x
+
+impl Pick for Point:
+    def Point.pick[U](self: ref Point, fallback: U) -> U:
+        return fallback
+
+def main():
+    return

@@ -131,8 +131,9 @@ def main():
   ABI functions, extern declarations, sorted direct imports, and canonical
   re-export records for `pub import` edges) with a versioned deterministic
   fingerprint (`octo-module-interface-v3`/`octo-iface-v3:` since D133,
-  now `octo-module-interface-v5`/`octo-iface-v5:` with public contract
-  signatures since D215 and public traits/impls/bounds since D391);
+  now `octo-module-interface-v6`/`octo-iface-v6:` with public contract
+  signatures since D215, public traits/impls/bounds since D391/D392, and
+  generic trait-method and impl-target parameters since D392);
   interfaces include public `requires`/`ensures`
   clause texts for functions/methods/associated functions while excluding
   private declarations, tests, synthetic monomorphized items, and export-only
@@ -418,21 +419,29 @@ def main():
   short-circuit HIR (`ReverseCall`, `ShortCircuitReverseCall`,
   `ShortCircuitForwardCall`) so monomorphization emits ordinary concrete
   instances. D391 adds nominal traits and static bounds: `trait Name:` declares
-  non-generic method signatures with `self: Self`/`ref Self`/`mut ref Self`
-  receivers, `impl Trait for Type:` blocks implement them for concrete user
-  structs/enums (trait or type module only, one impl per pair, exact signature
-  match, no extra/generic methods), and `[T: TraitA + TraitB]` bounds may
-  appear on functions, methods, structs, and enums. Bound receiver method calls
-  resolve statically to a unique trait method (`E0004` on ambiguity) via HIR
+  method signatures with `self: Self`/`ref Self`/`mut ref Self` receivers
+  (optionally generic, `def method[U: Trait](...)`, D392), `impl Trait for
+  Type:` blocks implement them for concrete or generic user structs/enums in
+  the trait or type module (`impl[T: Trait] Trait for Type[T]:`, one impl per
+  trait/base type, exact signature match, no extra methods), and
+  `[T: TraitA + TraitB]` bounds may appear on functions, methods, structs, and
+  enums. Impl methods declare header parameters first (inheriting header
+  bounds when omitted) followed by trait method type parameters. Bound
+  receiver method calls resolve statically to a unique trait method (`E0004`
+  on ambiguity) or explicitly through trait-qualified calls
+  `Trait.method(receiver, ...)`/`Trait.method[T](...)` via HIR
   `Callee::TraitMethod`, and monomorphization checks every concrete type
-  argument against the bounds and rewrites the call to the concrete impl method
-  (no dictionaries/runtime dispatch). Public declarations cannot expose private
-  traits; interface v5 records public traits, public-trait impl membership, and
-  bounded type parameters. Generic trait methods, generic impl targets,
-  primitive/operator trait impls, qualified `alias.Trait` headers, and
+  argument against the bounds (recursively through generic impl-target
+  bounds) and rewrites the call to the concrete impl instance using receiver
+  type arguments plus method type arguments (no dictionaries/runtime
+  dispatch). Public declarations cannot expose private traits; interface v6
+  records public traits (including generic method parameters), public-trait
+  impl membership with generic target parameters/bounds, and bounded type
+  parameters. Primitive/operator trait impls, blanket/overlapping impls,
+  trait generics/associated types, qualified `alias.Trait` headers, and
   generic export/`main`/extern/ABI signatures remain deferred; current status
-  and forward-engineering guardrails are recorded in D106/D107/D126/D127/D391,
-  and the post-M4 order is in D107.
+  and forward-engineering guardrails are recorded in
+  D106/D107/D126/D127/D391/D392, and the post-M4 order is in D107.
 - Structural tuples (D204): parenthesized `(T1, T2, ...)` tuple types with at
   least two elements and left-to-right element order; tuple literals
   `(e1, e2, ...)` require a non-`None` value type per element and may nest.
@@ -2392,10 +2401,10 @@ path in trap strings) and snapshotted exactly.
   higher language-level meta-programming (macros, `comptime` beyond pure
   constants, reflection, derives, syntax extensions) is a gated future
   direction with no syntax/evaluator until a new decision (D107);
-  dynamic dispatch/trait objects/dictionaries, generic trait methods and
-  generic impl targets, operator traits, generic ABI/export signatures, and
-  generic tuples, pattern/const generics remain deferred (D106, D126, D127,
-  D391); closures,
+  dynamic dispatch/trait objects/dictionaries, operator traits, blanket or
+  overlapping trait impls, trait generics/associated types, generic
+  ABI/export signatures, and generic tuples, pattern/const generics remain
+  deferred (D106, D126, D127, D391, D392); closures,
   overloadable built-in types, reverse unary operator methods,
   vector-lane targets for overloaded compound operators,
   and custom-index projections or compound/swap/parallel targets (D204

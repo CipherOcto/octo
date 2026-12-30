@@ -1,0 +1,3 @@
+error[E0004]: method `Point.pick` type parameter `U` does not match trait `Pick` signature `pick`
+  --> tests/ui/trait_impl_generic_signature/input.octo:15:20
+  help: expected `U: Show`

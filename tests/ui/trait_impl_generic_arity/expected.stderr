@@ -1,0 +1,6 @@
+error[E0003]: impl target `Pair` expects 2 type arguments, found 1
+  --> tests/ui/trait_impl_generic_arity/input.octo:8:18
+  help: implement traits for `Pair` with all 2 type parameters
+error[E0004]: type `Pair` expects 2 type arguments, found 1
+  --> tests/ui/trait_impl_generic_arity/input.octo:9:29
+  help: pass every type argument for `Pair`

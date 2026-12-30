@@ -1,0 +1,9 @@
+trait Show:
+    def show(self: ref Self) -> Int:
+
+struct Point:
+    x: Int
+
+def main():
+    p = Point(1)
+    print(Show.show())

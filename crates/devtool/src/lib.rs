@@ -395,7 +395,12 @@ pub fn map_file(root: &Path, target: &str) -> Result<String, String> {
             decl.span.line,
             decl.span.col,
             "impl",
-            format!("{} for {}", decl.trait_name, decl.type_name),
+            format!(
+                "{} for {}{}",
+                decl.trait_name,
+                decl.type_name,
+                outline_type_params(&decl.type_params)
+            ),
             false,
         ));
     }
@@ -515,8 +520,9 @@ pub fn show_file(root: &Path, target: &str, name: &str) -> Result<String, String
                     .map(outline_type)
                     .unwrap_or_else(|| "None".to_string());
                 out.push_str(&format!(
-                    "method {}({}) -> {}\n",
+                    "method {}{}({}) -> {}\n",
                     method.name,
+                    outline_type_params(&method.type_params),
                     params.join(", "),
                     ret
                 ));
@@ -2095,8 +2101,9 @@ fn render_outline(target: &str, program: &ast::Program) -> String {
                     .map(|ty| format!(" -> {}", outline_type(ty)))
                     .unwrap_or_default();
                 out.push_str(&format!(
-                    "    def {}({}){}\n",
+                    "    def {}{}({}){}\n",
                     method.name,
+                    outline_type_params(&method.type_params),
                     params.join(", "),
                     ret
                 ));
@@ -2107,8 +2114,10 @@ fn render_outline(target: &str, program: &ast::Program) -> String {
         out.push_str("impls:\n");
         for decl in &program.impls {
             out.push_str(&format!(
-                "  impl {} for {}:\n",
-                decl.trait_name, decl.type_name
+                "  impl {} for {}{}:\n",
+                decl.trait_name,
+                decl.type_name,
+                outline_type_params(&decl.type_params)
             ));
             for method in &decl.methods {
                 let params: Vec<String> = method
@@ -2122,8 +2131,9 @@ fn render_outline(target: &str, program: &ast::Program) -> String {
                     .map(|ty| format!(" -> {}", outline_type(ty)))
                     .unwrap_or_default();
                 out.push_str(&format!(
-                    "    def {}({}){}\n",
+                    "    def {}{}({}){}\n",
                     method.name,
+                    outline_type_params(&method.type_params),
                     params.join(", "),
                     ret
                 ));

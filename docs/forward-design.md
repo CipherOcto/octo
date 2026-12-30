@@ -3075,10 +3075,14 @@ of duplicating ad-hoc satisfiability logic.
    coherence/orphan/visibility/signature diagnostics, static bound dispatch
    rewritten during monomorphization with concrete-instance bound checks,
    interface v5 trait/impl/bound records, outline/map/show support, and
-   run/oracle/trace/UI/unit coverage. Remaining C1 items: generic impl targets,
-   generic trait method signatures, trait-qualified calls, and the separate
-   C9.4 generic ABI decision; trait/bound visibility and totals stay owned by
-   the canonical docs above.
+   run/oracle/trace/UI/unit coverage. Implemented in D392: generic trait method
+   signatures, trait-qualified calls (`Trait.method(receiver, ...)` with
+   optional explicit type arguments), generic impl targets
+   (`impl[T: Trait] Trait for Type[T]:`) with recursive bound checking during
+   monomorphization, generic impl-method dispatch, and interface v6
+   trait/impl generic parameters with run/oracle/trace/UI/unit coverage.
+   Remaining C1 item: the separate C9.4 generic ABI decision; trait/bound
+   visibility and totals stay owned by the canonical docs above.
 
 **Exit criteria.** Trait/bound syntax parses/formats/outlines; coherence and
 bound failures are span-located with stable codes; static dispatch lowers to

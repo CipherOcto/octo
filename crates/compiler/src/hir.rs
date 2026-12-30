@@ -114,6 +114,8 @@ pub struct Clause {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TraitMethodSig {
     pub name: String,
+    pub type_params: Vec<String>,
+    pub type_param_bounds: Vec<Vec<String>>,
     pub params: Vec<(String, LocalKind, Ty)>,
     pub ret_ty: Ty,
     pub span: Span,
@@ -134,6 +136,8 @@ pub struct TraitDef {
 pub struct ImplDef {
     pub trait_name: String,
     pub type_name: String,
+    pub type_params: Vec<String>,
+    pub type_param_bounds: Vec<Vec<String>>,
     pub module: String,
     pub span: Span,
 }

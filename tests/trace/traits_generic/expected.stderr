@@ -1,0 +1,42 @@
+call main() | locals: (none)
+assign p = Point(3) | locals: p=Point(3)
+assign l = Label(5) | locals: p=Point(3), l=Label(5)
+  call Point.show(Point(3)) | locals: self=Point(3)
+  return 3 | locals: self=Point(3)
+print 3
+  call Point.pick[Label](Point(3), Label(5)) | locals: self=Point(3), fallback=Label(5)
+  return Label(5) | locals: self=Point(3), fallback=Label(5)
+assign q = Label(5) | locals: p=Point(3), l=Label(5), q=Label(5)
+print 5
+  call pick_label[Point](Point(3), Label(5)) | locals: v=Point(3), fallback=Label(5)
+    call Point.pick[Label](Point(3), Label(5)) | locals: self=Point(3), fallback=Label(5)
+    return Label(5) | locals: self=Point(3), fallback=Label(5)
+  return Label(5) | locals: v=Point(3), fallback=Label(5)
+assign q2 = Label(5) | locals: p=Point(3), l=Label(5), q=Label(5), q2=Label(5)
+print 5
+  call Point.pick[Label](Point(3), Label(5)) | locals: self=Point(3), fallback=Label(5)
+  return Label(5) | locals: self=Point(3), fallback=Label(5)
+assign q3 = Label(5) | locals: p=Point(3), l=Label(5), q=Label(5), q2=Label(5), q3=Label(5)
+print 5
+  call use_show[Point](Point(3)) | locals: v=Point(3)
+    call Point.show(Point(3)) | locals: self=Point(3)
+    return 3 | locals: self=Point(3)
+  return 3 | locals: v=Point(3)
+print 3
+assign b = Box$S5_Point(Point(3)) | locals: p=Point(3), l=Label(5), q=Label(5), q2=Label(5), q3=Label(5), b=Box$S5_Point(Point(3))
+  call use_show[Box$S5_Point](Box$S5_Point(Point(3))) | locals: v=Box$S5_Point(Point(3))
+    call Box.show[Point](Box$S5_Point(Point(3))) | locals: self=Box$S5_Point(Point(3))
+    assign inner = Point(3) | locals: self=Box$S5_Point(Point(3)), inner=Point(3)
+      call Point.show(Point(3)) | locals: self=Point(3)
+      return 3 | locals: self=Point(3)
+    return 13 | locals: self=Box$S5_Point(Point(3)), inner=Point(3)
+  return 13 | locals: v=Box$S5_Point(Point(3))
+print 13
+assign bl = Box$S5_Label(Label(5)) | locals: p=Point(3), l=Label(5), q=Label(5), q2=Label(5), q3=Label(5), b=Box$S5_Point(Point(3)), bl=Box$S5_Label(Label(5))
+  call Box.show[Label](Box$S5_Label(Label(5))) | locals: self=Box$S5_Label(Label(5))
+  assign inner = Label(5) | locals: self=Box$S5_Label(Label(5)), inner=Label(5)
+    call Label.show(Label(5)) | locals: self=Label(5)
+    return 5 | locals: self=Label(5)
+  return 15 | locals: self=Box$S5_Label(Label(5)), inner=Label(5)
+print 15
+return | locals: p=Point(3), l=Label(5), q=Label(5), q2=Label(5), q3=Label(5), b=Box$S5_Point(Point(3)), bl=Box$S5_Label(Label(5))

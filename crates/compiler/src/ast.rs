@@ -187,6 +187,7 @@ pub struct TraitDecl {
 pub struct TraitMethodDecl {
     pub name: String,
     pub name_span: Span,
+    pub type_params: Vec<TypeParam>,
     pub params: Vec<Param>,
     pub ret: Option<TypeAnn>,
     pub span: Span,
@@ -199,6 +200,10 @@ pub struct ImplDecl {
     pub trait_span: Span,
     pub type_name: String,
     pub type_span: Span,
+    /// Generic parameters of a generic impl target (`impl[T] Trait for Type[T]`).
+    pub type_params: Vec<TypeParam>,
+    /// Target type arguments; always the impl parameter names in order.
+    pub target_args: Vec<String>,
     pub methods: Vec<Function>,
     pub span: Span,
 }

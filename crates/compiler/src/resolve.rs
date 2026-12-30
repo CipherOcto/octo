@@ -1687,12 +1687,46 @@ pub fn resolve_modules(
             continue;
         }
         let scope = &scopes[module_idx];
-        let mut self_params: HashMap<String, Ty> = HashMap::new();
-        self_params.insert("Self".to_string(), Ty::Param("Self".to_string()));
         let mut methods = Vec::new();
         let mut seen_methods = HashSet::new();
         for method in &decl.methods {
             let mut accepted = true;
+            let mut self_params: HashMap<String, Ty> = HashMap::new();
+            self_params.insert("Self".to_string(), Ty::Param("Self".to_string()));
+            if !method.type_params.is_empty() {
+                if !validate_type_params(&method.type_params, &reserved, &type_info, &mut diags)
+                    || !validate_type_param_bounds(&method.type_params, &scope.traits, &mut diags)
+                {
+                    accepted = false;
+                }
+                if decl.visible {
+                    for bound in method.type_params.iter().flat_map(|tp| tp.bounds.iter()) {
+                        if trait_info
+                            .get(&bound.name)
+                            .is_some_and(|(_, visible)| !*visible)
+                        {
+                            diags.push(
+                                Diagnostic::new(
+                                    Code::Name,
+                                    bound.span,
+                                    format!(
+                                        "public trait `{}` method `{}` exposes private trait `{}`",
+                                        decl.name, method.name, bound.name
+                                    ),
+                                )
+                                .with_hint(format!(
+                                    "mark `{}` with `pub` or keep the bound private",
+                                    bound.name
+                                )),
+                            );
+                            accepted = false;
+                        }
+                    }
+                }
+                for tp in &method.type_params {
+                    self_params.insert(tp.name.clone(), Ty::Param(tp.name.clone()));
+                }
+            }
             if !seen_methods.insert(method.name.clone()) {
                 diags.push(
                     Diagnostic::new(
@@ -1808,6 +1842,16 @@ pub fn resolve_modules(
             }
             methods.push(hir::TraitMethodSig {
                 name: method.name.clone(),
+                type_params: method
+                    .type_params
+                    .iter()
+                    .map(|tp| tp.name.clone())
+                    .collect(),
+                type_param_bounds: method
+                    .type_params
+                    .iter()
+                    .map(|tp| tp.bounds.iter().map(|b| b.name.clone()).collect())
+                    .collect(),
                 params,
                 ret_ty,
                 span: method.name_span,
@@ -1832,6 +1876,12 @@ pub fn resolve_modules(
     for (index, &(decl, module_idx)) in all_impls.iter().enumerate() {
         let scope = &scopes[module_idx];
         let mut accepted = true;
+        if !decl.type_params.is_empty()
+            && (!validate_type_params(&decl.type_params, &reserved, &type_info, &mut diags)
+                || !validate_type_param_bounds(&decl.type_params, &scope.traits, &mut diags))
+        {
+            accepted = false;
+        }
         if !scope.traits.contains(&decl.trait_name) {
             diags.push(
                 Diagnostic::new(
@@ -1873,6 +1923,33 @@ pub fn resolve_modules(
             accepted = false;
         }
         if accepted {
+            let arity = type_arities.get(&decl.type_name).copied().unwrap_or(0);
+            if decl.type_params.len() != arity {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        decl.type_span,
+                        format!(
+                            "impl target `{}` expects {} type argument{}, found {}",
+                            decl.type_name,
+                            arity,
+                            if arity == 1 { "" } else { "s" },
+                            decl.type_params.len()
+                        ),
+                    )
+                    .with_hint(if arity == 0 {
+                        "implement traits for a concrete struct or enum type".to_string()
+                    } else {
+                        format!(
+                            "implement traits for `{}` with all {} type parameters",
+                            decl.type_name, arity
+                        )
+                    }),
+                );
+                accepted = false;
+            }
+        }
+        if accepted {
             let type_module = type_info[&decl.type_name].module;
             let trait_module = trait_info[&decl.trait_name].0;
             if module_idx != type_module && module_idx != trait_module {
@@ -1903,6 +1980,44 @@ pub fn resolve_modules(
                         ),
                     )
                     .with_hint("mark the target type with `pub` or keep the trait private"),
+                );
+                accepted = false;
+            } else if trait_info
+                .get(&decl.trait_name)
+                .is_some_and(|(_, visible)| *visible)
+                && decl
+                    .type_params
+                    .iter()
+                    .flat_map(|tp| tp.bounds.iter())
+                    .any(|bound| {
+                        trait_info
+                            .get(&bound.name)
+                            .is_some_and(|(_, visible)| !*visible)
+                    })
+            {
+                let bound = decl
+                    .type_params
+                    .iter()
+                    .flat_map(|tp| tp.bounds.iter())
+                    .find(|bound| {
+                        trait_info
+                            .get(&bound.name)
+                            .is_some_and(|(_, visible)| !*visible)
+                    })
+                    .unwrap();
+                diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        bound.span,
+                        format!(
+                            "impl of public trait `{}` for `{}` exposes private trait `{}`",
+                            decl.trait_name, decl.type_name, bound.name
+                        ),
+                    )
+                    .with_hint(format!(
+                        "mark `{}` with `pub` or keep the impl bound private",
+                        bound.name
+                    )),
                 );
                 accepted = false;
             } else if !impl_keys.insert((decl.trait_name.clone(), decl.type_name.clone())) {
@@ -2465,16 +2580,26 @@ pub fn resolve_modules(
             accepted_impls[impl_idx] = false;
             continue;
         };
-        let target_ty = if type_info
+        let target_is_struct = type_info
             .get(&decl.type_name)
-            .is_some_and(|info| info.kind == TypeKind::Struct)
-        {
-            Ty::Struct(decl.type_name.clone())
+            .is_some_and(|info| info.kind == TypeKind::Struct);
+        let target_ty = if decl.type_params.is_empty() {
+            if target_is_struct {
+                Ty::Struct(decl.type_name.clone())
+            } else {
+                Ty::Enum(decl.type_name.clone())
+            }
         } else {
-            Ty::Enum(decl.type_name.clone())
+            let args: Vec<Ty> = decl
+                .type_params
+                .iter()
+                .map(|tp| Ty::Param(tp.name.clone()))
+                .collect();
+            Ty::Generic(decl.type_name.clone(), args)
         };
         let mut subst = HashMap::new();
         subst.insert("Self".to_string(), target_ty.clone());
+        let impl_header_len = decl.type_params.len();
         let expected: HashMap<&str, &hir::TraitMethodSig> = trait_def
             .methods
             .iter()
@@ -2519,16 +2644,64 @@ pub fn resolve_modules(
                 continue;
             };
             let sig = &sigs[member_index];
-            if !sig.type_params.is_empty() {
+            let method_type_params = member.type_params.get(impl_header_len..).unwrap_or(&[]);
+            if method_type_params.len() != expected_sig.type_params.len() {
                 diags.push(
                     Diagnostic::new(
                         Code::Type,
                         member.name_span,
-                        format!("impl method `{}` cannot have type parameters", member.name),
+                        format!(
+                            "method `{}` has {} type parameters, but trait `{}` signature `{}` expects {}",
+                            member.name,
+                            method_type_params.len(),
+                            decl.trait_name,
+                            expected_sig.name,
+                            expected_sig.type_params.len()
+                        ),
                     )
-                    .with_hint("trait methods are non-generic in this slice"),
+                    .with_hint("match the trait method type parameters exactly"),
                 );
                 accepted_impls[impl_idx] = false;
+            } else {
+                let mut type_params_ok = true;
+                for (index, (impl_tp, expected_tp)) in method_type_params
+                    .iter()
+                    .zip(expected_sig.type_params.iter())
+                    .enumerate()
+                {
+                    let impl_bounds: Vec<String> = impl_tp
+                        .bounds
+                        .iter()
+                        .map(|bound| bound.name.clone())
+                        .collect();
+                    let expected_bounds = expected_sig
+                        .type_param_bounds
+                        .get(index)
+                        .cloned()
+                        .unwrap_or_default();
+                    if impl_tp.name != *expected_tp || impl_bounds != expected_bounds {
+                        let expected_text = if expected_bounds.is_empty() {
+                            expected_tp.clone()
+                        } else {
+                            format!("{expected_tp}: {}", expected_bounds.join(" + "))
+                        };
+                        diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                impl_tp.span,
+                                format!(
+                                    "method `{}` type parameter `{}` does not match trait `{}` signature `{}`",
+                                    member.name, impl_tp.name, decl.trait_name, expected_sig.name
+                                ),
+                            )
+                            .with_hint(format!("expected `{expected_text}`")),
+                        );
+                        type_params_ok = false;
+                    }
+                }
+                if !type_params_ok {
+                    accepted_impls[impl_idx] = false;
+                }
             }
             if sig.params.len() != expected_sig.params.len() {
                 diags.push(
@@ -2960,6 +3133,7 @@ pub fn resolve_modules(
             type_params: type_params_map,
             type_param_bounds,
             trait_defs: &trait_defs,
+            in_scope_traits: &scope.traits,
             in_ensures: false,
             has_result: false,
         };
@@ -3217,6 +3391,7 @@ pub fn resolve_modules(
             type_params: HashMap::new(),
             type_param_bounds: HashMap::new(),
             trait_defs: &trait_defs,
+            in_scope_traits: &entry_scope.traits,
             in_ensures: false,
             has_result: false,
         };
@@ -3326,6 +3501,12 @@ pub fn resolve_modules(
                 .map(|(_, (decl, module_idx))| hir::ImplDef {
                     trait_name: decl.trait_name.clone(),
                     type_name: decl.type_name.clone(),
+                    type_params: decl.type_params.iter().map(|tp| tp.name.clone()).collect(),
+                    type_param_bounds: decl
+                        .type_params
+                        .iter()
+                        .map(|tp| tp.bounds.iter().map(|b| b.name.clone()).collect())
+                        .collect(),
                     module: module_names[*module_idx].to_string(),
                     span: decl.span,
                 })
@@ -3386,6 +3567,7 @@ struct FnCtx<'a> {
     type_params: HashMap<String, Ty>,
     type_param_bounds: HashMap<String, Vec<String>>,
     trait_defs: &'a HashMap<String, hir::TraitDef>,
+    in_scope_traits: &'a HashSet<String>,
     in_ensures: bool,
     has_result: bool,
 }
@@ -10421,6 +10603,72 @@ impl<'a> FnCtx<'a> {
             self.emit_alias_member_diag(&alias, method, target, method_span);
             return None;
         }
+        // Trait-qualified static call: `Trait.method(receiver, args...)`.
+        if let Expr::Ident(name, name_span) = receiver
+            && self.lookup(name).is_none()
+            && let Some(def) = self.trait_defs.get(name)
+        {
+            if !self.in_scope_traits.contains(name) {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        *name_span,
+                        format!("trait `{name}` is not visible in this module"),
+                    )
+                    .with_hint("import the module that declares the trait"),
+                );
+                return None;
+            }
+            let Some(method_sig) = def.methods.iter().find(|m| m.name == method).cloned() else {
+                let hint = format!(
+                    "trait `{name}` declares: {}",
+                    def.methods
+                        .iter()
+                        .map(|m| m.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        method_span,
+                        format!("trait `{name}` has no method `{method}`"),
+                    )
+                    .with_hint(hint),
+                );
+                return None;
+            };
+            if args.is_empty() {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        span,
+                        format!(
+                            "trait method `{name}.{method}` expects an explicit receiver argument"
+                        ),
+                    )
+                    .with_hint(format!(
+                        "write `{name}.{method}(value, ...)` passing the receiver first"
+                    )),
+                );
+                return None;
+            }
+            let receiver_ast = &args[0];
+            let receiver_hir = self.resolve_expr(receiver_ast, None)?;
+            let rest: Vec<&Expr> = args[1..].iter().collect();
+            return self.resolve_trait_method_call(
+                receiver_ast,
+                receiver_hir,
+                name,
+                &method_sig,
+                method,
+                method_span,
+                type_args,
+                &rest,
+                span,
+                expected,
+            );
+        }
         // Qualified enum variant construction: `Enum.Variant(args)`.
         if let Expr::Ident(name, _) = receiver
             && self.lookup(name).is_none()
@@ -10640,6 +10888,7 @@ impl<'a> FnCtx<'a> {
 
     #[allow(clippy::too_many_arguments)]
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
     fn resolve_bound_method_call(
         &mut self,
         receiver: &Expr,
@@ -10650,6 +10899,7 @@ impl<'a> FnCtx<'a> {
         type_args: &[TypeAnn],
         args: &[&Expr],
         span: Span,
+        expected: Option<&Ty>,
     ) -> Option<hir::Expr> {
         let bounds = self
             .type_param_bounds
@@ -10701,16 +10951,65 @@ impl<'a> FnCtx<'a> {
                         names.join(" and ")
                     ),
                 )
-                .with_hint("remove one bound or give the trait methods distinct names"),
+                .with_hint("remove one bound or qualify the call as `Trait.method(value)`"),
             );
             return None;
         }
-        if !type_args.is_empty() {
-            self.reject_type_args(type_args, &format!("trait method `{method}`"), span);
-            return None;
-        }
         let (trait_name, sig) = matches.remove(0);
-        let expected_args = sig.params.len().saturating_sub(1);
+        self.resolve_trait_method_call(
+            receiver,
+            receiver_hir,
+            &trait_name,
+            &sig,
+            method,
+            method_span,
+            type_args,
+            args,
+            span,
+            expected,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_trait_method_call(
+        &mut self,
+        receiver: &Expr,
+        receiver_hir: hir::Expr,
+        trait_name: &str,
+        sig: &hir::TraitMethodSig,
+        method: &str,
+        method_span: Span,
+        type_args: &[TypeAnn],
+        args: &[&Expr],
+        span: Span,
+        expected: Option<&Ty>,
+    ) -> Option<hir::Expr> {
+        let trait_sig = FuncSig {
+            name: format!("{trait_name}.{method}"),
+            params: sig
+                .params
+                .iter()
+                .map(|(name, kind, ty)| {
+                    let mode = match kind {
+                        LocalKind::ParamValue => ParamMode::Value,
+                        LocalKind::ParamRef { mutable: false } => ParamMode::Ref,
+                        LocalKind::ParamRef { mutable: true } => ParamMode::MutRef,
+                        LocalKind::Local => ParamMode::Value,
+                    };
+                    ParamSig {
+                        name: name.clone(),
+                        ty: ty.clone(),
+                        mode,
+                        span: method_span,
+                    }
+                })
+                .collect(),
+            ret_ty: sig.ret_ty.clone(),
+            type_params: sig.type_params.clone(),
+            name_span: method_span,
+            ret_span: None,
+        };
+        let expected_args = trait_sig.params.len().saturating_sub(1);
         if args.len() != expected_args {
             for arg in args {
                 let _ = self.resolve_expr(arg, None);
@@ -10728,26 +11027,45 @@ impl<'a> FnCtx<'a> {
             );
             return None;
         }
-        let mut subst = HashMap::new();
-        subst.insert("Self".to_string(), receiver_hir.ty.clone());
-        let caalee = format!("trait method `{trait_name}.{method}`");
-        let (_, receiver_kind, receiver_param_ty) = &sig.params[0];
-        let receiver_param_ty = receiver_param_ty.substitute(&subst);
-        let receiver_mode = match receiver_kind {
-            LocalKind::ParamValue => ParamMode::Value,
-            LocalKind::ParamRef { mutable: false } => ParamMode::Ref,
-            LocalKind::ParamRef { mutable: true } => ParamMode::MutRef,
-            LocalKind::Local => ParamMode::Value,
+        let callee_text = format!("trait method `{trait_name}.{method}`");
+        let mut subst = if type_args.is_empty() {
+            Self::generic_subst(&trait_sig, expected)
+        } else {
+            self.resolve_explicit_type_args(
+                type_args,
+                &sig.type_params,
+                &callee_text,
+                "trait method",
+                span,
+            )?
         };
-        let receiver_arg = if receiver_mode == ParamMode::Value {
-            if receiver_hir.ty != receiver_param_ty {
+        let receiver_param = &trait_sig.params[0];
+        if unify_pattern(&receiver_param.ty, &receiver_hir.ty, &mut subst).is_err() {
+            let expected_ty = receiver_param.ty.substitute(&subst);
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    receiver_hir.span,
+                    format!(
+                        "receiver of trait method `{trait_name}.{method}` must be `{}`, found `{}`",
+                        expected_ty.display(),
+                        receiver_hir.ty.display()
+                    ),
+                )
+                .with_hint("no implicit conversions"),
+            );
+            return None;
+        }
+        let receiver_ty = receiver_param.ty.substitute(&subst);
+        let receiver_arg = if receiver_param.mode == ParamMode::Value {
+            if receiver_hir.ty != receiver_ty {
                 self.diags.push(
                     Diagnostic::new(
                         Code::Type,
                         receiver_hir.span,
                         format!(
                             "receiver of trait method `{trait_name}.{method}` must be `{}`, found `{}`",
-                            receiver_param_ty.display(),
+                            receiver_ty.display(),
                             receiver_hir.ty.display()
                         ),
                     )
@@ -10758,39 +11076,32 @@ impl<'a> FnCtx<'a> {
             receiver_hir
         } else {
             let param_sig = ParamSig {
-                name: sig.params[0].0.clone(),
-                ty: receiver_param_ty,
-                mode: receiver_mode,
+                name: receiver_param.name.clone(),
+                ty: receiver_ty,
+                mode: receiver_param.mode,
                 span: method_span,
             };
-            self.resolve_direct_arg(receiver, &param_sig, &caalee)?
+            self.resolve_direct_arg(receiver, &param_sig, &callee_text)?
         };
         let mut all_args = Vec::with_capacity(args.len() + 1);
         all_args.push(receiver_arg);
-        for (arg_ast, (param_name, param_kind, param_ty)) in args.iter().zip(sig.params[1..].iter())
-        {
-            let mode = match param_kind {
-                LocalKind::ParamValue => ParamMode::Value,
-                LocalKind::ParamRef { mutable: false } => ParamMode::Ref,
-                LocalKind::ParamRef { mutable: true } => ParamMode::MutRef,
-                LocalKind::Local => ParamMode::Value,
-            };
-            let param_sig = ParamSig {
-                name: param_name.clone(),
-                ty: param_ty.substitute(&subst),
-                mode,
-                span: method_span,
-            };
-            all_args.push(self.resolve_direct_arg(arg_ast, &param_sig, &caalee)?);
+        for (arg_ast, param) in args.iter().zip(trait_sig.params[1..].iter()) {
+            all_args.push(self.resolve_generic_arg(*arg_ast, param, &mut subst, &callee_text)?);
         }
-        let ret_ty = sig.ret_ty.substitute(&subst);
+        let ret_ty =
+            self.finish_generic_call(&trait_sig, &subst, span, &callee_text, "trait method")?;
+        let explicit: Vec<Ty> = sig
+            .type_params
+            .iter()
+            .map(|param| subst[param].clone())
+            .collect();
         Some(hir::Expr {
             kind: hir::ExprKind::Call {
                 callee: Callee::TraitMethod {
-                    trait_name,
+                    trait_name: trait_name.to_string(),
                     method: method.to_string(),
                 },
-                type_args: Vec::new(),
+                type_args: explicit,
                 args: all_args,
             },
             ty: ret_ty,
@@ -10820,6 +11131,7 @@ impl<'a> FnCtx<'a> {
                 type_args,
                 args,
                 span,
+                expected,
             );
         }
         if matches!(receiver_hir.ty, Ty::Vector(_, _)) {
@@ -19257,5 +19569,90 @@ def main():
                 "missing {code:?} containing `{message}` in {diags:?}"
             );
         }
+    }
+    #[test]
+    fn resolves_generic_trait_methods_qualified_calls_and_generic_impls() {
+        let hir = resolve_str(
+            "trait Show:\n    def show(self: ref Self) -> Int:\n\ntrait Pick:\n    def pick[U: Show](self: ref Self, fallback: U) -> U:\n\nstruct Point:\n    x: Int\n\nstruct Label:\n    n: Int\n\nimpl Show for Point:\n    def Point.show(self: ref Point) -> Int:\n        return self.x\n\nimpl Show for Label:\n    def Label.show(self: ref Label) -> Int:\n        return self.n\n\nimpl Pick for Point:\n    def Point.pick[U: Show](self: ref Point, fallback: U) -> U:\n        return fallback\n\nstruct Box[T: Show]:\n    value: T\n\nimpl[T: Show] Show for Box[T]:\n    def Box.show(self: ref Box[T]) -> Int:\n        inner = self.value.clone()\n        return Show.show(inner) + 10\n\ndef use_pick[T: Pick](v: ref T, fallback: Label) -> Label:\n    return v.pick(fallback)\n\ndef use_show[T: Show](v: ref T) -> Int:\n    return Show.show(v)\n\ndef main():\n    p = Point(7)\n    l = Label(4)\n    print(p.show())\n    q = Pick.pick[Label](p, l)\n    print(q.show())\n    q2 = use_pick(p, l)\n    print(q2.show())\n    print(Show.show(p))\n    print(use_show(p))\n    bp = Box(p)\n    print(bp.show())\n    print(Show.show(bp))\n    print(use_show(bp))\n",
+        )
+        .expect("generic trait program resolves and monomorphizes");
+        assert_eq!(hir.traits.len(), 2);
+        assert_eq!(hir.impls.len(), 4);
+        assert_eq!(hir.traits[1].methods[0].type_params, vec!["U".to_string()]);
+        assert_eq!(
+            hir.traits[1].methods[0].type_param_bounds,
+            vec![vec!["Show".to_string()]]
+        );
+        let impl_def = hir
+            .impls
+            .iter()
+            .find(|imp| imp.type_name == "Box")
+            .expect("generic impl recorded");
+        assert_eq!(impl_def.type_params, vec!["T".to_string()]);
+        assert_eq!(impl_def.type_param_bounds, vec![vec!["Show".to_string()]]);
+        let display_names: Vec<&str> = hir.functions.iter().map(|f| f.name.as_str()).collect();
+        assert!(display_names.iter().any(|n| n.starts_with("Box.show[")));
+        assert!(display_names.iter().any(|n| n.starts_with("Point.pick[")));
+        assert!(display_names.iter().any(|n| n.starts_with("use_show[")));
+
+        let ok = resolve_str(
+            "trait Show:\n    def show(self: ref Self) -> Int:\n\nstruct Box[T]:\n    value: T\n\nimpl[T] Show for Box[T]:\n    def Box.show(self: ref Box[T]) -> Int:\n        return 1\n\ndef main():\n    return\n",
+        );
+        assert!(ok.is_ok());
+
+        let diags = resolve_str(
+            "trait Show:\n    def show(self: ref Self) -> Int:\n\nstruct Box[T]:\n    value: T\n\nimpl[T: Show] Show for Box[T]:\n    def Box.show(self: ref Box[T]) -> Int:\n        return 1\n\ndef f[T: Show](b: ref Box[T]) -> Int:\n    return b.show()\n\ndef main():\n    b = Box(1)\n    print(f(b))\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Type
+                    && d.message.contains("does not implement trait `Show`")),
+            "{diags:?}"
+        );
+
+        let diags = resolve_str(
+            "trait Show:\n    def show(self: ref Self) -> Int:\n\nstruct Box[T]:\n    value: T\n\nimpl[T] Show for Box[T]:\n    def Box.show(self: ref Box[T], extra: Int) -> Int:\n        return 1\n\ndef main():\n    return\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Type && d.message.contains("expects 1")),
+            "{diags:?}"
+        );
+
+        let diags = resolve_str(
+            "trait Show:\n    def show(self: ref Self) -> Int:\n\nstruct P:\n    x: Int\n\nimpl Show for P:\n    def P.show(self: ref P) -> Int:\n        return self.x\n\ndef main():\n    p = P(1)\n    print(Show.missing(p))\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags.iter().any(|d| d.code == Code::Name
+                && d.message.contains("trait `Show` has no method `missing`")),
+            "{diags:?}"
+        );
+
+        let diags = resolve_str(
+            "trait Show:\n    def show(self: ref Self) -> Int:\n\nstruct P:\n    x: Int\n\ndef main():\n    p = P(1)\n    print(Show.show())\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags.iter().any(|d| d.code == Code::Type
+                && d.message.contains("expects an explicit receiver argument")),
+            "{diags:?}"
+        );
+
+        let diags = resolve_str(
+            "trait Show:\n    def show(self: ref Self) -> Int:\n\nstruct P:\n    x: Int\n\nimpl Show for P:\n    def P.show(self: ref P) -> Int:\n        return self.x\n\nimpl Show for P:\n    def P.show(self: ref P) -> Int:\n        return self.x\n\ndef main():\n    return\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Name
+                    && d.message.contains("duplicate impl of trait `Show`")),
+            "{diags:?}"
+        );
     }
 }

@@ -984,7 +984,10 @@ semantics, tests, and measurements.
      enum/Option/Result variant patterns nested inside tuple match patterns
      (with a new `IsVariant` discriminant test across HIR/MIR/backends/proof-
      lite), and D391 adds nominal traits, `impl` blocks, static bounds, and
-     static bound-driven dispatch with interface v5 trait/impl/bound records.
+     static bound-driven dispatch with interface v5 trait/impl/bound records,
+     and D392 adds generic trait method signatures, trait-qualified calls, and
+     generic impl targets with recursive bound checking and interface v6
+     trait/impl generic parameters.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

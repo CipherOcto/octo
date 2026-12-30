@@ -152,14 +152,21 @@ the handover counts block.
   methods are `E0004` with a `def Type.op_name(...)` hint.
   D391 adds nominal traits (`trait Name:` bodyless method signatures with
   `Self`/`ref Self`/`mut ref Self` receivers), `impl Trait for Type:` blocks
-  for concrete user structs/enums in the trait's or type's module (exact
-  signature match, no extra/generic methods), static type-parameter bounds
-  `[T: TraitA + TraitB]` on functions/methods/structs/enums, and static
-  bound-driven method resolution via HIR `Callee::TraitMethod` that
-  monomorphization checks against bounds and lowers to concrete impl methods;
-  public trait definitions, public-trait impl membership, and bounds render in
-  interface v5 (`octo-module-interface-v5`/`octo-iface-v5:`). Do not add
-  dynamic dispatch/trait objects/dictionaries, generic trait/impl methods,
+  for user structs/enums in the trait's or type's module (exact signature
+  match, no extra methods), static type-parameter bounds `[T: TraitA + TraitB]`
+  on functions/methods/structs/enums, and static bound-driven method
+  resolution via HIR `Callee::TraitMethod` that monomorphization checks against
+  bounds and lowers to concrete impl methods. D392 adds optional generic trait
+  method signatures (`def method[U: Trait](...)`), trait-qualified calls
+  `Trait.method(receiver, ...)`/`Trait.method[T](...)`, generic impl targets
+  `impl[T: Trait] Trait for Type[T]:` (one impl per trait/base type; impl
+  methods list header params first and inherit header bounds; monomorphization
+  checks bounds recursively through generic impl targets and combines receiver
+  type args with method type args), and interface v6
+  (`octo-module-interface-v6`/`octo-iface-v6:`) rendering public traits/trait
+  method generic params, public-trait impl membership with generic target
+  params, and bounds. Do not add dynamic dispatch/trait objects/dictionaries,
+  blanket/overlapping specialized impls, trait generics/associated types,
   primitive/operator impls, qualified impl headers, or generic ABI forms
   without a new recorded decision and tests. Do not add closures, dynamic
   dispatch, vector-lane overloaded compound targets, affine by-value place
@@ -502,8 +509,8 @@ the handover counts block.
   contain public declarations, exported ABI functions even when octo-private,
   extern declarations, sorted direct imports, and public function/method/
   associated-function contract clause texts (`requires`/`ensures`, D215);
-  the canonical format is `octo-module-interface-v5`/`octo-iface-v5:` since
-  D215/D391; they exclude private declarations, tests, and synthetic monomorphized
+  the canonical format is `octo-module-interface-v6`/`octo-iface-v6:` since
+  D215/D391/D392; they exclude private declarations, tests, and synthetic monomorphized
   items, and are independent of bodies/comments/source paths. HIR carries
   declaring module/visibility metadata for grouping; MIR carries the
   interfaces onward (D135). Native multi-module libraries and generated Rust
@@ -564,12 +571,14 @@ the handover counts block.
   `Ty::Param` or `Ty::Generic`. Direct recursive generic value cycles are
   rejected (`List[...]` indirection remains allowed), and generic ABI/export/
   extern/`main` signatures stay rejected (`E0009`). Static trait bounds exist
-  through D391 (`[T: TraitA + TraitB]`), checked against concrete user-type
-  impls during monomorphization; generic trait methods, generic impl targets,
-  primitive/operator impls, generic tuple/pattern generics, const generics,
-  and type-erased/universal representations remain rejected. Do not add those,
-  generic ABI signatures, or leak template placeholders downstream without a
-  new recorded decision and tests.
+  through D392 (`[T: TraitA + TraitB]`, generic trait methods, trait-qualified
+  calls, and generic impl targets), checked against concrete user-type impls
+  and generic impl parameter bounds during monomorphization; blanket/overlapping
+  impls, trait generics/associated types, primitive/operator impls, generic
+  tuple/pattern generics, const generics, and type-erased/universal
+  representations remain rejected. Do not add those, generic ABI signatures,
+  or leak template placeholders downstream without a new recorded decision and
+  tests.
 - **Acceleration substrate (D112):** target/CPU/optimization selection lives
   in `crates/compiler/src/target.rs` (`TargetProfile`); defaults remain native
   `-O0 -g` and wasm `-O0` (+ `-nostdlib`), and opt-in `--opt

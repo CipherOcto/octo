@@ -1,0 +1,3 @@
+error[E0004]: cannot instantiate `use_show`: type `Pair$S4_Bare` does not implement trait `Show` required by bound `T: Show`
+  --> tests/ui/trait_generic_bound_missing/input.octo:19:11
+  help: implement it with `impl[T] Show for Pair[T]:`

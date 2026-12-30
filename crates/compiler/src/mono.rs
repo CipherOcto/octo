@@ -177,7 +177,7 @@ struct Mono {
     type_in_progress: HashSet<TypeInstanceKey>,
     type_names: HashMap<String, (String, Vec<Ty>)>,
     seen_type_names: HashSet<String>,
-    impls: HashSet<(String, String)>,
+    impls: HashMap<(String, String), Vec<Vec<String>>>,
     methods: HashMap<(String, String), FunctionId>,
 }
 
@@ -220,10 +220,15 @@ impl Mono {
                 enum_templates.insert(def.name.clone(), def.clone());
             }
         }
-        let impls: HashSet<(String, String)> = program
+        let impls: HashMap<(String, String), Vec<Vec<String>>> = program
             .impls
             .iter()
-            .map(|decl| (decl.trait_name.clone(), decl.type_name.clone()))
+            .map(|decl| {
+                (
+                    (decl.trait_name.clone(), decl.type_name.clone()),
+                    decl.type_param_bounds.clone(),
+                )
+            })
             .collect();
         let mut methods: HashMap<(String, String), FunctionId> = HashMap::new();
         for (old_id, function) in program.functions.iter().enumerate() {
@@ -957,8 +962,14 @@ impl Mono {
                         format!("internal error: trait method `{method}` has no receiver argument"),
                     )
                 })?;
-                let owner = match &receiver.ty {
-                    Ty::Struct(name) | Ty::Enum(name) => name.clone(),
+                let (owner, target_args) = match &receiver.ty {
+                    Ty::Struct(name) | Ty::Enum(name) => {
+                        if let Some((template, args)) = self.type_names.get(name) {
+                            (template.clone(), args.clone())
+                        } else {
+                            (name.clone(), Vec::new())
+                        }
+                    }
                     other => {
                         return Err(Diagnostic::new(
                             Code::Type,
@@ -970,7 +981,10 @@ impl Mono {
                         ));
                     }
                 };
-                if !self.impls.contains(&(trait_name.clone(), owner.clone())) {
+                if !self
+                    .impls
+                    .contains_key(&(trait_name.clone(), owner.clone()))
+                {
                     return Err(Diagnostic::new(
                         Code::Type,
                         span,
@@ -994,28 +1008,48 @@ impl Mono {
                             ),
                         )
                     })?;
-                if self
+                if let Some(template) = self
                     .templates
                     .get(method_id as usize)
                     .and_then(|t| t.as_ref())
-                    .is_some()
+                    .cloned()
                 {
-                    return Err(Diagnostic::new(
-                        Code::Type,
-                        span,
-                        format!("impl method `{owner}.{method}` cannot be generic"),
-                    ));
+                    let mut type_args = target_args;
+                    type_args.extend(explicit);
+                    if type_args.len() != template.type_params.len() {
+                        return Err(Diagnostic::new(
+                            Code::Type,
+                            span,
+                            format!(
+                                "internal error: impl method `{owner}.{method}` expects {} type arguments, found {}",
+                                template.type_params.len(),
+                                type_args.len()
+                            ),
+                        ));
+                    }
+                    let new_id = self.instantiate(method_id, type_args, span, depth)?;
+                    Callee::Function(new_id)
+                } else {
+                    if !target_args.is_empty() || !explicit.is_empty() {
+                        return Err(Diagnostic::new(
+                            Code::Type,
+                            span,
+                            format!(
+                                "internal error: non-generic impl method `{owner}.{method}` received type arguments"
+                            ),
+                        ));
+                    }
+                    let new_id = *self.old_to_new.get(&method_id).ok_or_else(|| {
+                        Diagnostic::new(
+                            Code::Name,
+                            Span::new(1, 1),
+                            format!(
+                                "internal error: impl method `{owner}.{method}` was not remapped by monomorphization"
+                            ),
+                        )
+                    })?;
+                    Callee::Function(new_id)
                 }
-                let new_id = *self.old_to_new.get(&method_id).ok_or_else(|| {
-                    Diagnostic::new(
-                        Code::Name,
-                        Span::new(1, 1),
-                        format!(
-                            "internal error: impl method `{owner}.{method}` was not remapped by monomorphization"
-                        ),
-                    )
-                })?;
-                Callee::Function(new_id)
             }
             other => other,
         };
@@ -1244,6 +1278,35 @@ impl Mono {
         Ok(result_ty)
     }
 
+    fn type_implements(&self, trait_name: &str, ty: &Ty, depth: usize) -> bool {
+        if depth > MAX_INSTANCE_DEPTH {
+            return false;
+        }
+        match ty {
+            Ty::Struct(name) | Ty::Enum(name) => {
+                let (base, args): (&str, &[Ty]) =
+                    if let Some((template, args)) = self.type_names.get(name) {
+                        (template.as_str(), args.as_slice())
+                    } else {
+                        (name.as_str(), &[])
+                    };
+                let Some(bounds) = self.impls.get(&(trait_name.to_string(), base.to_string()))
+                else {
+                    return false;
+                };
+                if args.len() != bounds.len() {
+                    return false;
+                }
+                bounds.iter().zip(args).all(|(param_bounds, arg)| {
+                    param_bounds
+                        .iter()
+                        .all(|bound| self.type_implements(bound, arg, depth + 1))
+                })
+            }
+            _ => false,
+        }
+    }
+
     fn check_type_bounds(
         &self,
         owner: &str,
@@ -1256,18 +1319,34 @@ impl Mono {
             type_params.iter().zip(bounds.iter()).zip(type_args.iter())
         {
             for trait_name in param_bounds {
-                let satisfied = match arg {
-                    Ty::Struct(name) | Ty::Enum(name) => {
-                        self.impls.contains(&(trait_name.clone(), name.clone()))
-                    }
-                    _ => false,
-                };
-                if satisfied {
+                if self.type_implements(trait_name, arg, 0) {
                     continue;
                 }
                 let hint = match arg {
                     Ty::Struct(name) | Ty::Enum(name) => {
-                        format!("implement it with `impl {trait_name} for {name}:`")
+                        let base = self
+                            .type_names
+                            .get(name)
+                            .map(|(template, _)| template.clone())
+                            .unwrap_or_else(|| name.clone());
+                        let template_params = self
+                            .struct_templates
+                            .get(&base)
+                            .map(|template| template.type_params.clone())
+                            .or_else(|| {
+                                self.enum_templates
+                                    .get(&base)
+                                    .map(|template| template.type_params.clone())
+                            })
+                            .unwrap_or_default();
+                        if template_params.is_empty() {
+                            format!("implement it with `impl {trait_name} for {base}:`")
+                        } else {
+                            let params = template_params.join(", ");
+                            format!(
+                                "implement it with `impl[{params}] {trait_name} for {base}[{params}]:`"
+                            )
+                        }
                     }
                     _ => "only user struct and enum types can implement traits in this slice"
                         .to_string(),

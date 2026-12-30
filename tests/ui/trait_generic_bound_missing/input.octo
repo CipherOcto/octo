@@ -1,0 +1,19 @@
+trait Show:
+    def show(self: ref Self) -> Int:
+
+struct Bare:
+    x: Int
+
+struct Pair[T]:
+    value: T
+
+impl[T: Show] Show for Pair[T]:
+    def Pair.show(self: ref Pair[T]) -> Int:
+        return 1
+
+def use_show[T: Show](v: ref T) -> Int:
+    return Show.show(v)
+
+def main():
+    p = Pair(Bare(1))
+    print(use_show(p))

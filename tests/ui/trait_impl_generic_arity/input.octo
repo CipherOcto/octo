@@ -1,0 +1,13 @@
+trait Show:
+    def show(self: ref Self) -> Int:
+
+struct Pair[A, B]:
+    first: A
+    second: B
+
+impl[T] Show for Pair[T]:
+    def Pair.show(self: ref Pair[T]) -> Int:
+        return 1
+
+def main():
+    return

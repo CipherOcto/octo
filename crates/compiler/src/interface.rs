@@ -14,10 +14,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::hir::{self, LocalKind};
 
 /// Canonical interface format version (D129). Part of every fingerprint.
-pub const INTERFACE_FORMAT: &str = "octo-module-interface-v5";
+pub const INTERFACE_FORMAT: &str = "octo-module-interface-v6";
 
 /// Prefix used for deterministic 128-bit interface fingerprints.
-pub const FINGERPRINT_PREFIX: &str = "octo-iface-v5:";
+pub const FINGERPRINT_PREFIX: &str = "octo-iface-v6:";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InterfaceParamMode {
@@ -60,6 +60,7 @@ pub struct InterfaceVariant {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InterfaceTraitMethod {
     pub name: String,
+    pub type_params: Vec<String>,
     pub params: Vec<InterfaceParam>,
     pub ret_ty: String,
 }
@@ -127,6 +128,7 @@ pub enum InterfaceItem {
     Impl {
         trait_name: String,
         type_name: String,
+        type_params: Vec<String>,
     },
 }
 
@@ -148,6 +150,7 @@ impl InterfaceItem {
             InterfaceItem::Impl {
                 trait_name,
                 type_name,
+                ..
             } => format!("9impl:{trait_name}:{type_name}"),
         }
     }
@@ -261,8 +264,9 @@ impl InterfaceItem {
                     .iter()
                     .map(|method| {
                         format!(
-                            "def {}({}) -> {}",
+                            "def {}{}({}) -> {}",
                             method.name,
+                            render_type_params(&method.type_params),
                             render_params(&method.params),
                             method.ret_ty
                         )
@@ -274,7 +278,11 @@ impl InterfaceItem {
             InterfaceItem::Impl {
                 trait_name,
                 type_name,
-            } => format!("impl {trait_name} for {type_name}"),
+                type_params,
+            } => format!(
+                "impl {trait_name} for {type_name}{}",
+                render_type_params(type_params)
+            ),
         }
     }
 }
@@ -775,6 +783,10 @@ pub(crate) fn build(
                     .collect();
                 InterfaceTraitMethod {
                     name: method.name.clone(),
+                    type_params: interface_type_params(
+                        &method.type_params,
+                        &method.type_param_bounds,
+                    ),
                     params,
                     ret_ty: method.ret_ty.display(),
                 }
@@ -801,6 +813,10 @@ pub(crate) fn build(
             .push(InterfaceItem::Impl {
                 trait_name: impl_def.trait_name.clone(),
                 type_name: impl_def.type_name.clone(),
+                type_params: interface_type_params(
+                    &impl_def.type_params,
+                    &impl_def.type_param_bounds,
+                ),
             });
     }
     for function in &program.functions {
@@ -1185,6 +1201,7 @@ fn validate_against_program(
                 InterfaceItem::Impl {
                     trait_name,
                     type_name,
+                    ..
                 } => {
                     if interface_impls
                         .insert(
@@ -1364,6 +1381,10 @@ fn validate_against_program(
                     .iter()
                     .map(|method| InterfaceTraitMethod {
                         name: method.name.clone(),
+                        type_params: interface_type_params(
+                            &method.type_params,
+                            &method.type_param_bounds,
+                        ),
                         params: method
                             .params
                             .iter()
@@ -1416,6 +1437,10 @@ fn validate_against_program(
             Some(InterfaceItem::Impl {
                 trait_name: impl_def.trait_name.clone(),
                 type_name: impl_def.type_name.clone(),
+                type_params: interface_type_params(
+                    &impl_def.type_params,
+                    &impl_def.type_param_bounds,
+                ),
             })
         } else {
             None
@@ -2017,11 +2042,13 @@ fn parse_interface_item(tokens: &[InterfaceToken]) -> Result<InterfaceItem, Stri
                 loop {
                     parser.expect_word("def")?;
                     let method_name = parser.word("trait method name")?;
+                    let type_params = parser.parse_type_params()?;
                     let params = parser.parse_params()?;
                     parser.expect_token(InterfaceToken::Arrow, "`->` before return type")?;
                     let ret_ty = parser.parse_type()?;
                     methods.push(InterfaceTraitMethod {
                         name: method_name,
+                        type_params,
                         params,
                         ret_ty,
                     });
@@ -2039,9 +2066,11 @@ fn parse_interface_item(tokens: &[InterfaceToken]) -> Result<InterfaceItem, Stri
             let trait_name = parser.word("impl trait name")?;
             parser.expect_word("for")?;
             let type_name = parser.word("impl target type")?;
+            let type_params = parser.parse_type_params()?;
             InterfaceItem::Impl {
                 trait_name,
                 type_name,
+                type_params,
             }
         }
         "def" => {
@@ -2684,9 +2713,9 @@ def main():
         let lib_new_contract = "module lib\npub def f() -> Int:\n    requires True\n    return 1\n";
 
         let (base_app, base_lib) = identities(app, lib);
-        assert!(base_app.contains("iface octo-iface-v5:"));
-        assert!(base_app.contains("import lib octo-iface-v5:"));
-        assert!(base_lib.contains("iface octo-iface-v5:"));
+        assert!(base_app.contains("iface octo-iface-v6:"));
+        assert!(base_app.contains("import lib octo-iface-v6:"));
+        assert!(base_lib.contains("iface octo-iface-v6:"));
 
         // Changing a public body changes neither fingerprint, so neither
         // cache identity changes.
@@ -2716,7 +2745,7 @@ def main():
         let sources = vec!["main.octo".to_string()];
         let modules = vec![module_input(
             "app",
-            "module app\npub trait Show:\n    def show(self: ref Self) -> Int:\n\npub struct Point:\n    pub x: Int\n\nimpl Show for Point:\n    def Point.show(self: ref Point) -> Int:\n        return self.x\n\npub def describe[T: Show](v: ref T) -> Int:\n    return v.show()\n\ndef main():\n    return\n",
+            "module app\npub trait Show:\n    def show(self: ref Self) -> Int:\n\npub trait Pick:\n    def pick[U: Show](self: ref Self, value: U) -> U:\n\npub struct Point:\n    pub x: Int\n\npub struct Box[T: Show]:\n    pub value: T\n\nimpl Show for Point:\n    def Point.show(self: ref Point) -> Int:\n        return self.x\n\nimpl[T: Show] Show for Box[T]:\n    def Box.show(self: ref Box[T]) -> Int:\n        return 1\n\npub def describe[T: Show](v: ref T) -> Int:\n    return v.show()\n\ndef main():\n    return\n",
             0,
             true,
             &[],
@@ -2731,7 +2760,11 @@ def main():
             app.render()
                 .contains("pub trait Show methods(def show(self: ref Self) -> Int)")
         );
+        assert!(app.render().contains(
+            "pub trait Pick methods(def pick[U: Show](self: ref Self, value: value U) -> U)"
+        ));
         assert!(app.render().contains("impl Show for Point"));
+        assert!(app.render().contains("impl Show for Box[T: Show]"));
         assert!(app.render().contains("def describe[T: Show]"));
         let parsed = ModuleInterface::parse(&app.render()).expect("interface parses canonically");
         assert_eq!(&parsed, app);

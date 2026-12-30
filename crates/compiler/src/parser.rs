@@ -309,6 +309,7 @@ impl<'a> Parser<'a> {
                     "trait signatures omit the owner type, e.g. `def show(self: ref Self) -> Int:`",
                 ));
             }
+            let type_params = self.parse_type_params()?;
             self.expect_kind(TokenKind::LParen, "`(` after trait method name")
                 .map_err(|d| d.with_hint("write `def method(self: ...) -> Ret:`"))?;
             let params = self.parse_params()?;
@@ -327,6 +328,7 @@ impl<'a> Parser<'a> {
             methods.push(TraitMethodDecl {
                 name: method_name,
                 name_span: method_span,
+                type_params,
                 params,
                 ret,
                 span: def_span,
@@ -350,6 +352,7 @@ impl<'a> Parser<'a> {
 
     fn parse_impl(&mut self) -> Result<ImplDecl, Diagnostic> {
         let span = self.bump().span; // `impl`
+        let type_params = self.parse_type_params()?;
         let (trait_name, trait_span) = self
             .expect_ident("trait name after `impl`")
             .map_err(|d| d.with_hint("write `impl Trait for Type:`"))?;
@@ -358,13 +361,49 @@ impl<'a> Parser<'a> {
         let (type_name, type_span) = self
             .expect_ident("type name after `for`")
             .map_err(|d| d.with_hint("impls target a named user type"))?;
+        let mut target_args = Vec::new();
         if self.at(&TokenKind::LBracket) {
+            self.bump();
+            loop {
+                let (arg, _arg_span) = self
+                    .expect_ident("target type argument")
+                    .map_err(|d| d.with_hint("write target type arguments as `[T, U]`"))?;
+                target_args.push(arg);
+                if self.at(&TokenKind::Comma) {
+                    self.bump();
+                    continue;
+                }
+                break;
+            }
+            self.expect_kind(TokenKind::RBracket, "`]` after impl target arguments")?;
+        }
+        let impl_param_names: Vec<String> = type_params.iter().map(|tp| tp.name.clone()).collect();
+        if type_params.is_empty() {
+            if !target_args.is_empty() {
+                return Err(Diagnostic::new(
+                    Code::Syntax,
+                    type_span,
+                    "generic impl target requires impl type parameters",
+                )
+                .with_hint(format!(
+                    "write `impl[{args}] {trait_name} for {type_name}[{args}]:`",
+                    args = target_args.join(", ")
+                )));
+            }
+        } else if target_args != impl_param_names {
             return Err(Diagnostic::new(
                 Code::Syntax,
-                self.peek().span,
-                "generic impl targets are not supported",
+                type_span,
+                format!(
+                    "generic impl target must be `{type_name}[{}]` matching the impl parameters",
+                    impl_param_names.join(", ")
+                ),
             )
-            .with_hint("implement traits for a concrete struct or enum type"));
+            .with_hint(format!(
+                "write `impl[{}] {trait_name} for {type_name}[{}]:`",
+                impl_param_names.join(", "),
+                impl_param_names.join(", ")
+            )));
         }
         self.expect_kind(TokenKind::Colon, "`:` after impl header")
             .map_err(|d| {
@@ -393,6 +432,49 @@ impl<'a> Parser<'a> {
                     .with_hint("impl blocks contain method definitions only"));
             }
             let mut function = self.parse_function()?;
+            if !type_params.is_empty() {
+                if function.type_params.is_empty() {
+                    function.type_params = type_params.clone();
+                } else {
+                    if function.type_params.len() < type_params.len()
+                        || function
+                            .type_params
+                            .iter()
+                            .zip(&type_params)
+                            .any(|(method_param, impl_param)| method_param.name != impl_param.name)
+                    {
+                        let listed = impl_param_names.join(", ");
+                        return Err(Diagnostic::new(
+                            Code::Syntax,
+                            function.name_span,
+                            format!(
+                                "impl method `{}` must declare impl type parameters `[{listed}]` first",
+                                function.name
+                            ),
+                        )
+                        .with_hint(
+                            "list the impl header parameters at the start of the method's type parameters",
+                        ));
+                    }
+                    for (method_param, impl_param) in
+                        function.type_params.iter_mut().zip(&type_params)
+                    {
+                        if method_param.bounds.is_empty() {
+                            method_param.bounds = impl_param.bounds.clone();
+                        } else if method_param.bounds != impl_param.bounds {
+                            return Err(Diagnostic::new(
+                                Code::Syntax,
+                                method_param.span,
+                                format!(
+                                    "impl method `{}` type parameter `{}` bounds do not match the impl header",
+                                    function.name, method_param.name
+                                ),
+                            )
+                            .with_hint("repeat the impl header bounds or omit them"));
+                        }
+                    }
+                }
+            }
             match &function.method_of {
                 Some(owner) if owner != &type_name => {
                     return Err(Diagnostic::new(
@@ -427,6 +509,8 @@ impl<'a> Parser<'a> {
             trait_span,
             type_name,
             type_span,
+            type_params,
+            target_args,
             methods,
             span,
         })
@@ -3057,13 +3141,44 @@ mod tests {
             diag.message.contains("trait methods are signatures only"),
             "{diag:?}"
         );
+        let generic = parse_str(
+            "trait Show:\n    def show(self: ref Self) -> Int:\n    def pick[U: Show](self: ref Self, fallback: U) -> U:\n\nstruct Box[T]:\n    value: T\n\nimpl[T: Show] Show for Box[T]:\n    def Box.show(self: ref Box[T]) -> Int:\n        return 1\n    def Box.pick[T, U: Show](self: ref Box[T], fallback: U) -> U:\n        return fallback\n\ndef main():\n    return\n",
+        )
+        .unwrap();
+        assert_eq!(generic.traits[0].methods[1].type_params[0].name, "U");
+        assert_eq!(generic.impls[0].type_params.len(), 1);
+        assert_eq!(generic.impls[0].target_args, vec!["T".to_string()]);
+        assert_eq!(generic.impls[0].methods[0].type_params.len(), 1);
+        assert_eq!(
+            generic.impls[0].methods[0].type_params[0].bounds[0].name,
+            "Show"
+        );
+        assert_eq!(generic.impls[0].methods[1].type_params.len(), 2);
         let diag = parse_str(
             "impl Missing for Box[T]:\n    def Box.f(self: ref Box[T]) -> Int:\n        return 1\n",
         )
         .unwrap_err();
         assert!(
             diag.message
-                .contains("generic impl targets are not supported"),
+                .contains("generic impl target requires impl type parameters"),
+            "{diag:?}"
+        );
+        let diag = parse_str(
+            "impl[T] Show for Box[U]:\n    def Box.f(self: ref Box[T]) -> Int:\n        return 1\n",
+        )
+        .unwrap_err();
+        assert!(
+            diag.message
+                .contains("generic impl target must be `Box[T]`"),
+            "{diag:?}"
+        );
+        let diag = parse_str(
+            "struct Box[T]:\n    value: T\n\nimpl[T] Show for Box[T]:\n    def Box.f[U](self: ref Box[U]) -> Int:\n        return 1\n",
+        )
+        .unwrap_err();
+        assert!(
+            diag.message
+                .contains("must declare impl type parameters `[T]` first"),
             "{diag:?}"
         );
         let diag = parse_str("impl Show for Point:\n    return 1\n").unwrap_err();

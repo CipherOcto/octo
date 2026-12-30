@@ -350,8 +350,13 @@ fn format_tokens(tokens: &[&Token]) -> String {
                 } else if matches!(kind, TokenKind::LParen | TokenKind::LBracket) {
                     !matches!(
                         prev_kind,
-                        TokenKind::Ident(_) | TokenKind::RParen | TokenKind::RBracket
+                        TokenKind::Ident(_)
+                            | TokenKind::RParen
+                            | TokenKind::RBracket
+                            | TokenKind::Impl
                     )
+                } else if matches!(prev_kind, TokenKind::RBracket) && is_word_like(kind) {
+                    true
                 } else if is_binary_operator(kind) {
                     true
                 } else if is_binary_operator(prev_kind) && !prev_unary_minus {
@@ -470,6 +475,15 @@ mod tests {
         let input = "trait Show:\n  def show(self:ref Self)->Int:\n\nstruct P:\n  x:Int\n\nimpl Show for P:\n  def show(self:ref P)->Int:\n    return self.x\n\ndef describe[T:Show + Eq](v:ref T)->Int:\n  return v.show()\n";
         let expected = "trait Show:\n    def show(self: ref Self) -> Int:\n\nstruct P:\n    x: Int\n\nimpl Show for P:\n    def show(self: ref P) -> Int:\n        return self.x\n\ndef describe[T: Show + Eq](v: ref T) -> Int:\n    return v.show()\n";
         let formatted = format_source(input).expect("valid source formats");
+        assert_eq!(formatted, expected);
+        assert_eq!(format_source(&formatted).unwrap(), formatted);
+    }
+
+    #[test]
+    fn formats_generic_traits_and_impls() {
+        let input = "trait Pick:\n  def pick[U:Show](self:ref Self,value:U)->U:\n\nstruct Box[T:Show]:\n  value:T\n\nimpl[T:Show] Show for Box[T]:\n  def Box.show(self:ref Box[T])->Int:\n    return 1\n";
+        let expected = "trait Pick:\n    def pick[U: Show](self: ref Self, value: U) -> U:\n\nstruct Box[T: Show]:\n    value: T\n\nimpl[T: Show] Show for Box[T]:\n    def Box.show(self: ref Box[T]) -> Int:\n        return 1\n";
+        let formatted = format_source(input).expect("valid generic trait source formats");
         assert_eq!(formatted, expected);
         assert_eq!(format_source(&formatted).unwrap(), formatted);
     }

@@ -1,0 +1,53 @@
+trait Show:
+    def show(self: ref Self) -> Int:
+
+trait Pick:
+    def pick[U: Show](self: ref Self, fallback: U) -> U:
+
+struct Point:
+    x: Int
+
+struct Label:
+    n: Int
+
+impl Show for Point:
+    def Point.show(self: ref Point) -> Int:
+        return self.x
+
+impl Show for Label:
+    def Label.show(self: ref Label) -> Int:
+        return self.n
+
+impl Pick for Point:
+    def Point.pick[U: Show](self: ref Point, fallback: U) -> U:
+        return fallback
+
+struct Box[T: Show]:
+    value: T
+
+impl[T: Show] Show for Box[T]:
+    def Box.show(self: ref Box[T]) -> Int:
+        inner = self.value.clone()
+        return Show.show(inner) + 10
+
+def pick_label[T: Pick](v: ref T, fallback: Label) -> Label:
+    return v.pick(fallback)
+
+def use_show[T: Show](v: ref T) -> Int:
+    return Show.show(v)
+
+def main():
+    p = Point(3)
+    l = Label(5)
+    print(Show.show(p))
+    q = p.pick(l)
+    print(q.n)
+    q2 = pick_label(p, l)
+    print(q2.n)
+    q3 = Pick.pick[Label](p, l)
+    print(q3.n)
+    print(use_show(p))
+    b = Box(p)
+    print(use_show(b))
+    bl = Box(l)
+    print(Show.show(bl))

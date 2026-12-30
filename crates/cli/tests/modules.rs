@@ -361,7 +361,7 @@ fn module_objects_validate_persisted_interface_artifacts() {
     assert_eq!(cache_count(&cache, "iface-"), 3);
     for path in files_with_prefix(&cache, "iface-") {
         let text = fs::read_to_string(&path).expect("read interface artifact");
-        assert!(text.starts_with("octo-module-interface-v5\nmodule "));
+        assert!(text.starts_with("octo-module-interface-v6\nmodule "));
         octo_compiler::interface::ModuleInterface::parse(&text)
             .expect("persisted interface artifact is canonical");
     }
@@ -398,7 +398,7 @@ fn module_objects_validate_persisted_interface_artifacts() {
         fs::remove_file(path).expect("remove executable cache");
     }
     let tampered = files_with_prefix(&cache, "iface-").remove(0);
-    fs::write(&tampered, "octo-module-interface-v5\nmodule tampered\n").expect("tamper");
+    fs::write(&tampered, "octo-module-interface-v6\nmodule tampered\n").expect("tamper");
     clear_log(&log);
     let out3 = dir.path().join("app3");
     let third = octo_with(&cache, &wrapper, &log)
@@ -419,7 +419,7 @@ fn module_objects_validate_persisted_interface_artifacts() {
     assert_eq!(cache_count(&cache, "iface-"), 3);
     for path in files_with_prefix(&cache, "iface-") {
         let text = fs::read_to_string(&path).expect("read repaired interface artifact");
-        assert_ne!(text, "octo-module-interface-v5\nmodule tampered\n");
+        assert_ne!(text, "octo-module-interface-v6\nmodule tampered\n");
         octo_compiler::interface::ModuleInterface::parse(&text)
             .expect("repaired interface artifact is canonical");
     }

@@ -20700,3 +20700,88 @@ Solution implemented in the driver/compiler:
   pitfalls, and immediate next slice, `docs/plan.md` milestone history,
   `docs/ci-matrix.md` workspace marker, `AGENTS.md` interface/generic summary,
   and `README.md` decision range.
+
+## D392 — Generic trait methods, trait-qualified calls, and generic impl targets — 2026-12-29 — accepted
+
+- **Context:** D391 landed nominal traits, concrete impl blocks, static bounds,
+  and bound-driven dispatch, but left generic trait method signatures,
+  trait-qualified calls, and generic impl targets as the remaining C1 items.
+  These are needed to express reusable trait operations and to implement a
+  trait for generic user types such as `Box[T]` without duplicating impls.
+- **Decision:**
+  - Trait method signatures accept a generic parameter list before the
+    parameter list: `def name[U: TraitA + TraitB](self: Self | ref Self |
+    mut ref Self, ...) -> Ret:`. Method type parameters are in scope in the
+    signature, bounds are validated (`unknown`/duplicate trait diagnostics),
+    public traits cannot expose private bounds, and an impl method must match
+    the trait method's type parameter names, order, and bounds exactly.
+  - Trait-qualified calls use `Trait.method(receiver, args...)` or
+    `Trait.method[T](receiver, args...)`: the receiver is an explicit first
+    argument and must match the trait receiver mode (`self` value, `ref Self`,
+    or `mut ref Self`). Qualified calls bypass inherent/bound ambiguity and
+    resolve to HIR `Callee::TraitMethod`; a hidden/private trait is `E0003`, a
+    missing trait method is `E0003` with the trait's method list, and omitting
+    the receiver is `E0004`. Locals still shadow trait names as ordinary
+    receivers. Bound receiver calls and qualified calls share one generic
+    inference path (receiver unification plus argument/expected-return
+    inference or explicit `[...]` type arguments).
+  - Generic impl targets use `impl[T: TraitA + TraitB] Trait for Type[T]:`.
+    Impl header params must match the target's declared type parameters in
+    order and arity; impl methods declare the header params first (if omitted
+    they are prepended, and if written without bounds they inherit the header
+    bounds; conflicting bounds are syntax errors) followed by the trait
+    method's own type parameters. Signature matching substitutes
+    `Self := Type[T]` and compares modes, parameter types, return type, and
+    method type parameters/bounds. Coherence stays one impl per
+    `(trait, base type)` pair: overlapping specialized impls and blanket impls
+    are rejected/not supported; primitives and operator traits remain
+    unsupported.
+  - Monomorphization tracks impl headers by base type and bounds, recursively
+    checks concrete type arguments against impl parameter bounds when a
+    generic type satisfies a trait bound (e.g. `Box[Point]` requires `Point:
+    Show` for `impl[T: Show] Show for Box[T]`), and rewrites
+    `Callee::TraitMethod` calls by combining receiver type arguments with
+    method type arguments and instantiating generic impl method templates.
+    Non-generic impl methods keep the existing direct rewrite; direct receiver
+    calls to generic impl methods use the existing generic-method inference.
+  - Interfaces bump to `octo-module-interface-v6`/`octo-iface-v6:`: trait
+    method records render optional generic parameter lists
+    (`def pick[U: Show](...)`), impl records render generic target parameters
+    and bounds (`impl Show for Box[T: Show]`), and parse/render/validate/
+    fingerprint round-trip updates with them. Outline/map/show render generic
+    trait method and impl type parameters; the formatter formats
+    `impl[T: Show] Show for Box[T]:` canonically.
+- **Implementation:** `ast.rs`/`parser.rs` parse trait method type parameters
+  and generic impl headers/targets, merge impl header parameters/bounds into
+  impl methods, and reject malformed generic impl headers; `hir.rs` adds
+  generic parameters/bounds to trait method signatures and impl defs;
+  `resolve.rs` validates trait method and impl header declarations, matches
+  generic impl signatures, resolves bound and qualified trait calls with
+  generic inference, and emits trait/impl metadata; `mono.rs` recursively
+  checks trait bound satisfaction through generic impl targets and instantiates
+  generic impl methods for `TraitMethod` calls; `interface.rs` owns v6
+  trait/impl rendering and parsing; `formatter.rs` and `crates/devtool/src/lib.rs`
+  handle the new syntax in outline/map/show. New unit tests cover parser,
+  formatter, resolver/monomorphization, and interface behavior. New
+  run/oracle/trace fixture `traits_generic` (with owned parity) exercises
+  generic trait methods, explicit bound method type arguments, qualified
+  trait calls, generic impl targets, and nested `Show.show(Box(p))` dispatch;
+  new UI fixtures cover missing generic-impl bounds, generic impl arity,
+  generic trait signature mismatch, missing qualified trait methods, and
+  qualified calls without a receiver.
+- **Tests and measured evidence (2026-12-29):**
+  - `cargo test -q -p octo-compiler --lib` (492/492).
+  - CLI suites `m0`, `oracle`, `trace`, `fmt`, `prove`, `modules`, and
+    `octo-dev`.
+  - Full workspace counts and the Clang 19/20/23 matrix are recorded in
+    `docs/ci-matrix.md` after this chunk's gate run.
+- **Non-goals kept:** no overlapping/specialized or blanket trait impls, no
+  trait generics/associated types/const generics, no primitive or operator
+  trait impls, no dynamic dispatch/trait objects/dictionaries, no qualified
+  `alias.Trait` impl headers, no generic export/`main`/extern/ABI signatures,
+  and no implicit receiver for qualified trait calls.
+- **Canonical docs:** `docs/design.md` traits/generics and interface v6,
+  `docs/forward-design.md` §14 C1, `docs/handover.md` current state,
+  pitfalls, and immediate next slice, `docs/plan.md` milestone history,
+  `docs/ci-matrix.md` workspace marker, `AGENTS.md` trait/interface/generic
+  summary, and `README.md` decision range.

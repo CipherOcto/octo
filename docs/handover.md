@@ -158,8 +158,11 @@ tuple destructuring, D390 adds enum/Option/Result variant patterns nested
 inside tuple match patterns with an `IsVariant` discriminant test across HIR/
 MIR/backends/proof-lite, and D391 adds nominal traits, `impl` blocks, static
 type-parameter bounds, static bound-driven method dispatch through
-monomorphization, and interface v5 trait/impl/bound records (see the latest
-decision entries).
+monomorphization, and interface v5 trait/impl/bound records; D392 adds
+generic trait method signatures, trait-qualified calls
+`Trait.method(receiver, ...)`, generic impl targets `impl[T: Trait] Trait for
+Type[T]:`, recursive bound checking through generic impl targets, and
+interface v6 trait/impl generic parameters (see the latest decision entries).
 
 The canonical pipeline is:
 
@@ -173,7 +176,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-29, current D391 suite):
+Measured on the current host (2026-12-29, current D392 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -193,11 +196,11 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 490 |
-| UI cases | 199 |
-| run cases | 80 |
-| oracle cases | 79 |
-| trace cases | 47 |
+| compiler unit tests | 492 |
+| UI cases | 204 |
+| run cases | 81 |
+| oracle cases | 80 |
+| trace cases | 48 |
 | prove cases | 234 |
 | wasm C exports | 192 |
 <!-- octo-dev counts end -->
@@ -377,7 +380,7 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   Ordinary imports stay non-transitive and aliases stay module-local;
   re-exported names use normal import visibility/collision checks (`E0008`).
   Interfaces carry canonical `re_exports` (`source` + `InterfaceItem`) and use
-  format/prefix v5 (`octo-module-interface-v5`/`octo-iface-v5:`, D215/D391) so
+  format/prefix v6 (`octo-module-interface-v6`/`octo-iface-v6:`, D215/D391/D392) so
   source public signature/name/contract-clause changes invalidate re-exporting
   module fingerprints; keep validation and tests in sync, and add globs only
   with a new decision/tests.
@@ -386,7 +389,7 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   attaches them to `Program::interfaces`; `crates/compiler/src/interface.rs`
   owns item ordering (`kind:name`), sorted unique imports, sorted unique
   re-export records, canonical render, and the versioned 128-bit FNV-1a
-  fingerprint (`octo-module-interface-v5`/`octo-iface-v5:`). Only public
+  fingerprint (`octo-module-interface-v6`/`octo-iface-v6:`). Only public
   declarations, exported ABI functions (even if private), and externs are
   included; private declarations, tests, and synthetic monomorphized items are
   excluded. Public functions/methods/associated functions carry canonical
@@ -2284,21 +2287,31 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   token-based and owned backends must stay byte-for-byte parity on the same
   fixtures. Do not add partial affine moves, reference patterns, or
   custom-index place chains without a new decision and tests.
-- **Trait and bound pitfalls (D391):** trait signatures are bodyless `def`
-  lines ending in a colon; impls target concrete user structs/enums in the
-  trait's or type's module and must match trait signatures exactly with no
-  extra/generic methods. Bound method calls resolve statically from the generic
-  type parameter's declared bounds: ambiguity is `E0004` with both trait names,
-  a missing method reports the bounds, and monomorphization checks concrete
-  type arguments against all bounds (`E0004` with the instantiation span and
-  `impl Trait for Type:` hint). Impl methods share a type's member namespace,
-  so two impls/inherent methods with the same method name are duplicate-member
-  errors. Public traits, public-trait impl membership, and `T: A + B` bounds
-  appear in interface v5 (`octo-module-interface-v5`/`octo-iface-v5:`), so
-  changing a trait signature, impl set, or bound invalidates dependent cache
-  identities. Do not add dynamic dispatch, trait objects, generic trait/impl
-  methods, primitive/operator impls, qualified impl headers, or generic ABI
-  forms without a new decision and tests.
+- **Trait and bound pitfalls (D391/D392):** trait signatures are bodyless
+  `def` lines ending in a colon, optionally generic
+  (`def method[U: Trait](self: ..., ...) -> Ret:`); impls target concrete or
+  generic user structs/enums in the trait's or type's module, stay one per
+  `(trait, base type)` pair, and must match trait signatures exactly
+  (including method type-parameter names/bounds) with no extra methods. A
+  generic impl header `impl[T: A] Trait for Type[T]:` requires target
+  arguments matching the header params in order; impl methods list header
+  params first (parser prepends them when omitted and inherits header bounds
+  when written without bounds), then trait method params. Bound method calls
+  resolve statically from declared bounds (`E0004` on ambiguity, hinting
+  `Trait.method(value)`), trait-qualified calls `Trait.method(receiver, ...)`
+  require a visible trait and explicit receiver, and monomorphization checks
+  concrete type arguments against bounds recursively through generic impl
+  target bounds (`E0004` with instantiation span and generic `impl[T] ... for
+  Type[T]:` hint). Impl methods share a type's member namespace, so duplicate
+  method names stay duplicate-member errors. Public traits, trait generic
+  method params, public-trait impl membership, generic impl target params, and
+  `T: A + B` bounds appear in interface v6
+  (`octo-module-interface-v6`/`octo-iface-v6:`), so changing a trait
+  signature, impl set, generic impl parameters, or bound invalidates dependent
+  cache identities. Do not add dynamic dispatch, trait objects, blanket or
+  overlapping specialized impls, trait generics/associated types,
+  primitive/operator impls, qualified impl headers, or generic ABI forms
+  without a new decision and tests.
 - **Measured vs target:** counts above are measured; timing results are
   measured in `docs/benchmarks.md` (no timing budgets are asserted), and
   matrix results are measured in `docs/ci-matrix.md`. Do not state unmeasured
@@ -2306,11 +2319,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D391 is the latest recorded slice (nominal traits, impl blocks, static
+D392 is the latest recorded slice (generic trait method signatures,
+trait-qualified calls, generic impl targets with recursive bound checking,
+and interface v6 trait/impl generic parameters, with
+parser/formatter/resolver/interface tests, run/oracle/trace/UI coverage), with
+D391 immediately preceding it (nominal traits, impl blocks, static
 type-parameter bounds, static bound-driven method dispatch through
-monomorphization, and interface v5 trait/impl/bound records, with
-parser/formatter/resolver/interface tests, run/oracle/trace fixtures, and UI
-diagnostics), following D390 (enum/Option/Result variant patterns nested
+monomorphization, and interface v5 trait/impl/bound records), following D390 (enum/Option/Result variant patterns nested
 inside tuple match patterns, with a new HIR/MIR `IsVariant` discriminant test,
 synthesized per-slot payload extraction, variant-aware exhaustiveness
 witnesses, and run/oracle/trace/UI/prove coverage), following D389 (explicit

@@ -1077,7 +1077,11 @@ semantics, tests, and measurements.
      explicit deferrals for floats/tensors, GPU directions, nested/wasm
      structured-concurrency semantics, CFG codegen migration, Rust ABI profile
      expansion, owned wasm targeting, automatic optimizer selection, and the
-     C10.2 context measurement harness.
+     C10.2 context measurement harness, and D413 fixes the interface boundary
+     as cache/fingerprint/artifact-validation metadata only (never linker
+     input), with generic template bodies/digests and proof-summary sections
+     excluded from interfaces and fingerprint-neutral for body edits while
+     public signatures/contracts still change them.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

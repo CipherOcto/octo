@@ -2557,6 +2557,54 @@ def main():
     }
 
     #[test]
+    fn generic_template_body_edits_stay_out_of_interfaces_and_fingerprints() {
+        let body_a = r#"module app
+pub def pick[T](a: T, b: T) -> T:
+    return a
+
+def main():
+    return
+"#;
+        let body_b = r#"module app
+pub def pick[T](a: T, b: T) -> T:
+    if True:
+        return b
+    return a
+
+def main():
+    return
+"#;
+        let base = interfaces_for(body_a);
+        let changed = interfaces_for(body_b);
+        assert_eq!(base, changed);
+        let rendered = base[0].render();
+        assert!(
+            rendered.contains("pub def pick[T](a: value T, b: value T) -> T symbol octo_fn_pick\n")
+        );
+        assert!(!rendered.contains("return a"));
+        assert!(!rendered.contains("return b"));
+        assert!(!rendered.contains("template "));
+
+        let renamed_param = r#"module app
+pub def pick[T](left: T, b: T) -> T:
+    return left
+
+def main():
+    return
+"#;
+        assert_ne!(interfaces_for(renamed_param), base);
+        let changed_contract = r#"module app
+pub def pick[T](a: T, b: T) -> T:
+    requires True
+    return a
+
+def main():
+    return
+"#;
+        assert_ne!(interfaces_for(changed_contract), base);
+    }
+
+    #[test]
     fn fingerprints_are_deterministic_and_body_comment_and_order_insensitive() {
         let base = interfaces_for(sample_source());
         let baseline = &base[0];

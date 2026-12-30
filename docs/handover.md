@@ -239,7 +239,11 @@ no interface template bodies or weak/linkonce, pinned by LLVM/owned
 module-object cache and linkage tests) with explicit deferrals for
 floats/tensors, GPU directions, nested/wasm structured concurrency, CFG codegen
 migration, Rust ABI profile expansion, owned wasm targeting, automatic
-optimizer selection, and the C10.2 measurement harness.
+optimizer selection, and the C10.2 measurement harness, and D413 fixes the
+interface boundary as cache/fingerprint/artifact-validation metadata only
+(never linker input, no template body/digest or proof-summary sections, with
+generic body edits fingerprint-neutral when public signatures/contracts stay
+unchanged).
 
 The canonical pipeline is:
 
@@ -253,7 +257,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-30, current D412 suite):
+Measured on the current host (2026-12-30, current D413 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -273,7 +277,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 515 |
+| compiler unit tests | 516 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -2448,6 +2452,14 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   list in sync, and keep level-0..3 source growth valid for the level-scoped
   work assertion. New generators must compile under `compile_to_mir` across
   deterministic seeds before CLI replay coverage is added.
+- **Interface cache-only boundary (D413):** module interfaces carry public
+  declarations, contracts, traits/impls, generic signatures, exports, and
+  externs, but never generic template bodies/digests or proof-summary
+  sections, and linker/object builds must not consume interfaces instead of
+  emitted IR/assembly. Generic template body edits stay fingerprint-neutral
+  when public signatures/contracts are unchanged; do not add interface-driven
+  linking, source-free monomorphization, or weak/linkonce deduplication
+  without a new decision.
 - **Gate boundaries and generic linkage (D412):** cross-module generic
   instantiation stays on the whole-program monomorphization fallback: the
   template's defining module owns each concrete instance symbol and emits its
@@ -2559,7 +2571,10 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D412 is the latest recorded slice (remaining forward-design gates and the
+D413 is the latest recorded slice (interface cache-only boundary and generic
+template body exclusion, pinned by a compiler unit test that generic body
+edits leave interfaces/fingerprints unchanged while signature/contract
+changes alter them), following D412 (remaining forward-design gates and the
 whole-program generic linkage rule: template-module-owned concrete instance
 symbols, no interface template bodies or weak/linkonce, LLVM/owned
 module-object cache/linkage test, and explicit deferrals for floats/tensors,

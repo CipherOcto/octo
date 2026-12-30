@@ -3314,7 +3314,11 @@ resolve for import forms.
    closure mismatches recompile only that module) with unit and CLI cache
    fixture coverage. Public traits/impls/bounds, symbols, and contract clauses
    already appear in interface v6; generic template body digests and
-   interface consumption for linking remain for C4.1/C4.2.
+   interface consumption for linking remain for C4.1/C4.2. Decided in D413:
+   interfaces stay cache/fingerprint and `iface-<key>` artifact-validation
+   metadata and are not consumed for linking; generic template bodies,
+   template body digests, and proof-summary sections stay out of interfaces,
+   while source builds and whole-program monomorphization remain canonical.
 2. **C4.2 cross-module generic instantiation/linkage.** Choose and record one
    linkage rule (proposed: consumers emit concrete instances with canonical
    `octo_fn_m<len>_<module>_<name>`-style mangling and link-time deduplication
@@ -3333,7 +3337,11 @@ resolve for import forms.
    interfaces carry no generic template bodies/digests or weak/linkonce
    deduplication. Source-free interface-only generic instantiation stays gated
    on a future interface-consumption-for-linking decision; the LLVM/owned
-   module-cache integration test pins object ownership and reuse.
+   module-cache integration test pins object ownership and reuse. Decided in
+   D413: close the interface-consumption/template-digest question by keeping
+   interfaces cache-only; generic body edits stay fingerprint-neutral when
+   public signatures/contracts are unchanged, and no source-free instantiation
+   or interface linker input is added.
 3. **C4.3 globs and module/type qualification decision.** If adopted, add
    `import "path" as *`-style glob syntax only with deterministic sorted
    expansion, non-transitive visibility, collision diagnostics, and interface
@@ -3529,7 +3537,10 @@ metadata, `interface.rs` (C4), `tests/prove/`, `octo-dev` legality evidence.
    transfer, cyclic summaries `unknown`), pinned by the multi-module
    `cross_module_proof_summaries` fixture; interface proof-summary entries and
    source-free summary consumption stay gated on an interface-linking
-   decision, with no trusted/declared assumption mode.
+   decision, with no trusted/declared assumption mode. Decided in D413:
+   interfaces remain cache-only (not linker input) and carry no proof-summary
+   section, so D411's whole-program cross-module summary eligibility is the
+   canonical rule.
 5. **C6.5 bounded arithmetic extensions.** Add interval/divisibility facts for
    remaining variable-divisor/overflow cases only where the bounded solver
    proves them; document budget/pruning rules and add soundness tests against

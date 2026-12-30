@@ -21961,3 +21961,49 @@ Solution implemented in the driver/compiler:
   C9.3/C10.2, `docs/plan.md` history, `docs/handover.md` current state,
   pitfalls, and immediate next slice, `docs/ci-matrix.md` workspace marker,
   and `README.md` decision range.
+
+## D413 — Interface cache-only boundary and generic template body exclusion — 2026-12-30 — accepted
+
+- **Context:** C4.1/C4.2 left generic template body digests and
+  interface-consumption-for-linking open, and D411/D412 deferred an interface
+  proof-summary section until a linkage-consumption decision existed. The
+  repository's standing rule (D129/D132/D133/D135) is that module interfaces
+  are cache/fingerprint metadata and are not consumed for linking, while
+  multi-module builds compile the whole source program and use interfaces for
+  separate-compilation identities and `iface-<key>` artifact validation.
+- **Decision:** close the interface-consumption question by keeping module
+  interfaces permanently cache/fingerprint and artifact-validation metadata,
+  not a linker input. Source compilation remains whole-program: the resolver
+  loads all imported modules, monomorphization produces concrete instances,
+  and module objects/linkers consume emitted IR/assembly and symbols rather
+  than interface texts. Consequently:
+  - interfaces carry public declarations, contract clause texts, traits,
+    impls, generic type-parameter/bound signatures, exports, and externs, but
+    no generic template bodies, template body digests, or proof-summary
+    sections;
+  - generic template body edits do not change interface text, fingerprints,
+    cache identities, or artifacts when the public signature/contracts are
+    unchanged, while parameter-name/type-parameter/contract changes still do;
+  - interface artifacts remain validated against current rendered interfaces
+    and ordered dependency-trace closures as in D395, and no interface-driven
+    linker, source-free monomorphization, weak/linkonce deduplication, trusted
+    summary assumption mode, or generic ABI crossing is added.
+- **Implementation:** no compiler pipeline or interface-format change; the
+  boundary is already implemented and is now recorded and tested.
+- **Tests:** new compiler unit test
+  `generic_template_body_edits_stay_out_of_interfaces_and_fingerprints` pins
+  that semantically different generic template bodies and formatting produce
+  identical interfaces/fingerprints, interface text contains the generic
+  signature but not template bodies or a `template ` digest field, and
+  parameter-name or contract changes still alter the interface. Existing
+  interface artifact/cache, cross-module generic linkage, and D411
+  cross-module proof-summary tests continue to pin the boundary. Canonical
+  counts live in the generated handover block; matrix results are in
+  `docs/ci-matrix.md`.
+- **Non-goals kept:** no interface linker consumption, source-free generic
+  instantiation, template body/digest wire format, interface proof-summary
+  entries, weak/linkonce symbols, or generic ABI/extern/export widening.
+- **Canonical docs:** `docs/design.md` module/interface notes,
+  `docs/forward-design.md` §14 C4.1/C4.2/C4.4, `docs/plan.md` history,
+  `docs/handover.md` current state, pitfalls, and immediate next slice,
+  `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

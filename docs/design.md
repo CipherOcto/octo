@@ -148,7 +148,10 @@ def main():
   templates are instantiated by whole-program monomorphization and each
   concrete instance is owned and emitted by the template's defining module
   while other module objects declare/call its stable symbol; interfaces carry
-  no template bodies/digests or weak/linkonce symbols (D412). Persisted
+  no template bodies/digests or weak/linkonce symbols (D412); interfaces stay
+  cache/fingerprint and artifact-validation metadata only, never linker input,
+  and generic template body edits leave fingerprints unchanged unless public
+  signatures/contracts change (D413). Persisted
   `iface-<key>` module artifacts use the canonical
   `octo-interface-artifact-v1` format carrying the rendered interface, its
   ordered `dep` closure trace, and an authenticating digest (D395). Imports

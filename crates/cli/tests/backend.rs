@@ -22799,3 +22799,536 @@ def main():
     let expected = "0\n7\n1\n-3\n0\n1\n0\n0\n0\n0\n0\n9\n1\n-2\n0\n0\n1\n0\n2\n1\n1\n-4\n1\n9\n0\n1\n5\n0\n8\n0\n0\n1\n1\n2\n0\n1\n0\n0\n0\n0\n0\n1\n1\n2\n0\n1\n0\n0\n0\n0\n0\n2\n0\n-3\n1\n1\n7\n1\n0\n0\n0\n7\n1\n-3\n0\n9\n1\n-2\n0\n1\n0\n2\n1\n1\n-4\n0\n0\n2\n0\n-3\n0\n1\n1\n2\n1\n0\n0\n0\n0\n2\n0\n-3\n1\n1\n7\n0\n";
     assert_eq!(stdout(&llvm_run), expected);
 }
+
+#[test]
+fn owned_library_exports_scalar_vector_option_results_and_lists() {
+    let temp = TempDir::new("library-scalar-vector-option-results");
+    let source = temp.path().join("owned_scalar_vector_option_results.octo");
+    fs::write(
+        &source,
+        r#"export "C" def echo_opt(x: Option[Vector[Int, 4]]) -> Option[Vector[Int, 4]]:
+    return x
+
+export "C" def make_opt() -> Option[Vector[Int, 4]]:
+    return Some([7, -2, 3, 4])
+
+export "C" def make_none() -> Option[Vector[Int, 4]]:
+    none_opt: Option[Vector[Int, 4]] = None
+    return none_opt
+
+export "C" def bool_echo_opt(x: Option[Vector[Bool, 1]]) -> Option[Vector[Bool, 1]]:
+    return x
+
+export "C" def bool_make_none() -> Option[Vector[Bool, 1]]:
+    none_opt: Option[Vector[Bool, 1]] = None
+    return none_opt
+
+export "C" def echo_res(x: Result[Vector[Int, 4], Vector[Bool, 2]]) -> Result[Vector[Int, 4], Vector[Bool, 2]]:
+    return x
+
+export "C" def make_res_ok() -> Result[Vector[Int, 4], Vector[Bool, 2]]:
+    return Ok([1, 2, 3, 4])
+
+export "C" def make_res_err() -> Result[Vector[Int, 4], Vector[Bool, 2]]:
+    return Err([True, False])
+
+export "C" def res11_echo(x: Result[Vector[Bool, 1], Vector[Bool, 1]]) -> Result[Vector[Bool, 1], Vector[Bool, 1]]:
+    return x
+
+export "C" def res11_make_ok() -> Result[Vector[Bool, 1], Vector[Bool, 1]]:
+    v: Vector[Bool, 1] = [True]
+    return Ok(v)
+
+export "C" def res11_make_err() -> Result[Vector[Bool, 1], Vector[Bool, 1]]:
+    v: Vector[Bool, 1] = [False]
+    return Err(v)
+
+export "C" def echo_opt_rows(xs: List[Option[Vector[Int, 4]]]) -> List[Option[Vector[Int, 4]]]:
+    return xs
+
+export "C" def make_opt_rows() -> List[Option[Vector[Int, 4]]]:
+    none_opt: Option[Vector[Int, 4]] = None
+    return [Some([1, 2, 3, 4]), none_opt]
+
+export "C" def bool_echo_rows(xs: List[Option[Vector[Bool, 1]]]) -> List[Option[Vector[Bool, 1]]]:
+    return xs
+
+export "C" def bool_make_rows() -> List[Option[Vector[Bool, 1]]]:
+    v: Vector[Bool, 1] = [True]
+    none_opt: Option[Vector[Bool, 1]] = None
+    return [Some(v), none_opt]
+
+export "C" def res_echo_rows(xs: List[Result[Vector[Int, 4], Vector[Bool, 2]]]) -> List[Result[Vector[Int, 4], Vector[Bool, 2]]]:
+    return xs
+
+export "C" def make_res_rows() -> List[Result[Vector[Int, 4], Vector[Bool, 2]]]:
+    return [Ok([1, 2, 3, 4]), Err([True, False])]
+
+export "C" def res11_echo_rows(xs: List[Result[Vector[Bool, 1], Vector[Bool, 1]]]) -> List[Result[Vector[Bool, 1], Vector[Bool, 1]]]:
+    return xs
+
+export "C" def res11_make_rows() -> List[Result[Vector[Bool, 1], Vector[Bool, 1]]]:
+    v: Vector[Bool, 1] = [True]
+    w: Vector[Bool, 1] = [False]
+    return [Ok(v), Err(w)]
+"#,
+    )
+    .expect("write scalar vector option/result library fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let owned_archive = temp.path().join("libvecoptown.a");
+    let llvm_archive = temp.path().join("libvecoptllvm.a");
+    for (backend, archive) in [(Some("owned"), &owned_archive), (None, &llvm_archive)] {
+        let build = octo(backend)
+            .args([
+                "build",
+                source_str,
+                "--library",
+                "-o",
+                archive.to_str().unwrap(),
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "library build failed: {}",
+            stderr(&build)
+        );
+    }
+    let runtime = temp.path().join("libocto_runtime_host.a");
+    let runtime_build = octo(None)
+        .args(["runtime", "--host", "-o"])
+        .arg(&runtime)
+        .output()
+        .expect("octo runtime starts");
+    assert!(
+        runtime_build.status.success(),
+        "host runtime write failed: {}",
+        stderr(&runtime_build)
+    );
+    let host_source = temp.path().join("host.rs");
+    fs::write(
+        &host_source,
+        r#"#[repr(C)]
+#[derive(Clone, Copy)]
+struct OptVec4 { outer: i64, w0: i64, w1: i64, w2: i64, w3: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct OptVec1 { outer: i64, w0: i64, pad: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ResVec42 { outer: i64, w0: i64, w1: i64, w2: i64, w3: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ResVec11 { outer: i64, w0: i64, pad: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CList { ptr: *mut u8, len: i64 }
+unsafe extern "C" {
+    fn echo_opt(x: OptVec4) -> OptVec4;
+    fn make_opt() -> OptVec4;
+    fn make_none() -> OptVec4;
+    fn bool_echo_opt(x: OptVec1) -> OptVec1;
+    fn bool_make_none() -> OptVec1;
+    fn echo_res(x: ResVec42) -> ResVec42;
+    fn make_res_ok() -> ResVec42;
+    fn make_res_err() -> ResVec42;
+    fn res11_echo(x: ResVec11) -> ResVec11;
+    fn res11_make_ok() -> ResVec11;
+    fn res11_make_err() -> ResVec11;
+    fn echo_opt_rows(xs: CList) -> CList;
+    fn make_opt_rows() -> CList;
+    fn bool_echo_rows(xs: CList) -> CList;
+    fn bool_make_rows() -> CList;
+    fn res_echo_rows(xs: CList) -> CList;
+    fn make_res_rows() -> CList;
+    fn res11_echo_rows(xs: CList) -> CList;
+    fn res11_make_rows() -> CList;
+    fn octo_alloc(size: i64) -> *mut u8;
+    fn octo_free(ptr: *mut u8);
+    fn octo_runtime_finish();
+}
+fn show4(o: OptVec4) -> String { format!("{},{},{},{},{}", o.outer, o.w0, o.w1, o.w2, o.w3) }
+fn show1(o: OptVec1) -> String { format!("{},{},{}", o.outer, o.w0, o.pad) }
+fn showr4(o: ResVec42) -> String { format!("{},{},{},{},{}", o.outer, o.w0, o.w1, o.w2, o.w3) }
+fn showr1(o: ResVec11) -> String { format!("{},{},{}", o.outer, o.w0, o.pad) }
+fn take_rows<T: Copy>(list: CList) -> Vec<T> {
+    let rows = if list.len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(list.ptr as *const T, list.len as usize) }.to_vec()
+    };
+    if !list.ptr.is_null() {
+        unsafe { octo_free(list.ptr) };
+    }
+    rows
+}
+fn rows_text<T: Copy>(rows: &[T], render: fn(T) -> String) -> String {
+    format!(
+        "{}:{}",
+        rows.len(),
+        rows.iter().map(|r| render(*r)).collect::<Vec<_>>().join(";")
+    )
+}
+fn main() {
+    unsafe {
+        println!("echo_some={}", show4(echo_opt(OptVec4 { outer: 0, w0: 9, w1: 2, w2: -2, w3: 5 })));
+        println!("echo_none={}", show4(echo_opt(OptVec4 { outer: 7, w0: 5, w1: 6, w2: 7, w3: 8 })));
+        println!("make_opt={}", show4(make_opt()));
+        println!("make_none={}", show4(make_none()));
+        println!("bool_some={}", show1(bool_echo_opt(OptVec1 { outer: 0, w0: 7, pad: 99 })));
+        println!("bool_none={}", show1(bool_echo_opt(OptVec1 { outer: 1, w0: 7, pad: 99 })));
+        println!("bool_make_none={}", show1(bool_make_none()));
+        println!("res_ok={}", showr4(echo_res(ResVec42 { outer: 0, w0: 1, w1: 2, w2: 3, w3: 4 })));
+        println!("res_err={}", showr4(echo_res(ResVec42 { outer: 5, w0: 7, w1: 0, w2: 99, w3: 99 })));
+        println!("make_res_ok={}", showr4(make_res_ok()));
+        println!("make_res_err={}", showr4(make_res_err()));
+        println!("res11_ok={}", showr1(res11_echo(ResVec11 { outer: 0, w0: 5, pad: 9 })));
+        println!("res11_err={}", showr1(res11_echo(ResVec11 { outer: 1, w0: 0, pad: 9 })));
+        println!("res11_make_ok={}", showr1(res11_make_ok()));
+        println!("res11_make_err={}", showr1(res11_make_err()));
+        let ptr = octo_alloc(2 * std::mem::size_of::<OptVec4>() as i64);
+        (ptr as *mut OptVec4).write(OptVec4 { outer: 0, w0: 1, w1: 2, w2: 3, w3: 4 });
+        (ptr.add(std::mem::size_of::<OptVec4>()) as *mut OptVec4).write(OptVec4 { outer: 1, w0: 5, w1: 6, w2: 7, w3: 8 });
+        let out = take_rows::<OptVec4>(echo_opt_rows(CList { ptr, len: 2 }));
+        println!("echo_rows={}", rows_text(&out, show4));
+        let out = take_rows::<OptVec4>(make_opt_rows());
+        println!("make_rows={}", rows_text(&out, show4));
+        let ptr = octo_alloc(2 * std::mem::size_of::<OptVec1>() as i64);
+        (ptr as *mut OptVec1).write(OptVec1 { outer: 0, w0: 7, pad: 99 });
+        (ptr.add(std::mem::size_of::<OptVec1>()) as *mut OptVec1).write(OptVec1 { outer: 1, w0: 1, pad: 99 });
+        let out = take_rows::<OptVec1>(bool_echo_rows(CList { ptr, len: 2 }));
+        println!("bool_echo_rows={}", rows_text(&out, show1));
+        let out = take_rows::<OptVec1>(bool_make_rows());
+        println!("bool_make_rows={}", rows_text(&out, show1));
+        let ptr = octo_alloc(2 * std::mem::size_of::<ResVec42>() as i64);
+        (ptr as *mut ResVec42).write(ResVec42 { outer: 0, w0: 1, w1: 2, w2: 3, w3: 4 });
+        (ptr.add(std::mem::size_of::<ResVec42>()) as *mut ResVec42).write(ResVec42 { outer: 5, w0: 7, w1: 0, w2: 1, w3: 1 });
+        let out = take_rows::<ResVec42>(res_echo_rows(CList { ptr, len: 2 }));
+        println!("res_echo_rows={}", rows_text(&out, showr4));
+        let out = take_rows::<ResVec42>(make_res_rows());
+        println!("res_make_rows={}", rows_text(&out, showr4));
+        let ptr = octo_alloc(2 * std::mem::size_of::<ResVec11>() as i64);
+        (ptr as *mut ResVec11).write(ResVec11 { outer: 0, w0: 5, pad: 9 });
+        (ptr.add(std::mem::size_of::<ResVec11>()) as *mut ResVec11).write(ResVec11 { outer: 1, w0: 0, pad: 9 });
+        let out = take_rows::<ResVec11>(res11_echo_rows(CList { ptr, len: 2 }));
+        println!("res11_echo_rows={}", rows_text(&out, showr1));
+        let out = take_rows::<ResVec11>(res11_make_rows());
+        println!("res11_make_rows={}", rows_text(&out, showr1));
+        octo_runtime_finish();
+    }
+}
+"#,
+    )
+    .expect("write scalar vector option/result host fixture");
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+    let compile_host = |library: &str, name: &str| {
+        let exe = temp.path().join(name);
+        let compile = Command::new(&rustc)
+            .args(["--edition=2024", "-C", "opt-level=2"])
+            .arg(&host_source)
+            .arg("-L")
+            .arg(format!("native={}", temp.path().display()))
+            .args(["-l", library, "-l", "static=octo_runtime_host", "-o"])
+            .arg(&exe)
+            .output()
+            .expect("rustc starts");
+        assert!(
+            compile.status.success(),
+            "host compile failed for {library}: {}",
+            stderr(&compile)
+        );
+        exe
+    };
+    let owned_host = compile_host("static=vecoptown", "host-owned");
+    let llvm_host = compile_host("static=vecoptllvm", "host-llvm");
+    let owned_ran = Command::new(&owned_host).output().expect("owned host runs");
+    let llvm_ran = Command::new(&llvm_host).output().expect("llvm host runs");
+    assert_eq!(
+        owned_ran.status.code(),
+        Some(0),
+        "owned stderr: {}",
+        stderr(&owned_ran)
+    );
+    assert_eq!(stderr(&owned_ran), "");
+    assert_eq!(
+        llvm_ran.status.code(),
+        Some(0),
+        "llvm stderr: {}",
+        stderr(&llvm_ran)
+    );
+    assert_eq!(stderr(&llvm_ran), "");
+    assert_eq!(
+        stdout(&owned_ran),
+        stdout(&llvm_ran),
+        "owned and LLVM library host outputs differ"
+    );
+    let expected = "echo_some=0,9,2,-2,5\necho_none=1,0,0,0,0\nmake_opt=0,7,-2,3,4\nmake_none=1,0,0,0,0\nbool_some=0,1,0\nbool_none=1,0,0\nbool_make_none=1,0,0\nres_ok=0,1,2,3,4\nres_err=1,1,0,0,0\nmake_res_ok=0,1,2,3,4\nmake_res_err=1,1,0,0,0\nres11_ok=0,1,0\nres11_err=1,0,0\nres11_make_ok=0,1,0\nres11_make_err=1,0,0\necho_rows=2:0,1,2,3,4;1,0,0,0,0\nmake_rows=2:0,1,2,3,4;1,0,0,0,0\nbool_echo_rows=2:0,1,0;1,0,0\nbool_make_rows=2:0,1,0;1,0,0\nres_echo_rows=2:0,1,2,3,4;1,1,0,0,0\nres_make_rows=2:0,1,2,3,4;1,1,0,0,0\nres11_echo_rows=2:0,1,0;1,0,0\nres11_make_rows=2:0,1,0;1,0,0\n";
+    assert_eq!(stdout(&owned_ran), expected);
+    assert_eq!(stdout(&llvm_ran), expected);
+}
+
+#[test]
+fn owned_extern_c_scalar_vector_option_results_match_llvm() {
+    let temp = TempDir::new("extern-scalar-vector-option-results");
+    let bridge_source = temp.path().join("bridge.rs");
+    fs::write(
+        &bridge_source,
+        r#"#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct OptVec4 { pub outer: i64, pub w0: i64, pub w1: i64, pub w2: i64, pub w3: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct OptVec1 { pub outer: i64, pub w0: i64, pub pad: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ResVec42 { pub outer: i64, pub w0: i64, pub w1: i64, pub w2: i64, pub w3: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ResVec11 { pub outer: i64, pub w0: i64, pub pad: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CList { pub ptr: *mut u8, pub len: i64 }
+unsafe extern "C" {
+    fn octo_alloc(size: i64) -> *mut u8;
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_make() -> OptVec4 {
+    OptVec4 { outer: 0, w0: 7, w1: -2, w2: 3, w3: 4 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_none() -> OptVec4 {
+    OptVec4 { outer: 1, w0: 0, w1: 0, w2: 0, w3: 0 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_echo(x: OptVec4) -> OptVec4 {
+    x
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_bool_make() -> OptVec1 {
+    OptVec1 { outer: 0, w0: 1, pad: 0 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_bool_echo(x: OptVec1) -> OptVec1 {
+    x
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_ok() -> ResVec42 {
+    ResVec42 { outer: 0, w0: 1, w1: 2, w2: 3, w3: 4 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_err() -> ResVec42 {
+    ResVec42 { outer: 1, w0: 1, w1: 0, w2: 0, w3: 0 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_echo(x: ResVec42) -> ResVec42 {
+    x
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res11_ok() -> ResVec11 {
+    ResVec11 { outer: 0, w0: 1, pad: 0 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res11_err() -> ResVec11 {
+    ResVec11 { outer: 1, w0: 0, pad: 0 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res11_echo(x: ResVec11) -> ResVec11 {
+    x
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_rows_make() -> CList {
+    let rows = [
+        OptVec4 { outer: 0, w0: 1, w1: 2, w2: 3, w3: 4 },
+        OptVec4 { outer: 1, w0: 0, w1: 0, w2: 0, w3: 0 },
+    ];
+    let ptr = unsafe { octo_alloc((rows.len() * std::mem::size_of::<OptVec4>()) as i64) };
+    for (index, row) in rows.iter().enumerate() {
+        unsafe { (ptr.add(index * std::mem::size_of::<OptVec4>()) as *mut OptVec4).write(*row) };
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_bool_rows_make() -> CList {
+    let rows = [
+        OptVec1 { outer: 0, w0: 1, pad: 0 },
+        OptVec1 { outer: 1, w0: 0, pad: 0 },
+    ];
+    let ptr = unsafe { octo_alloc((rows.len() * std::mem::size_of::<OptVec1>()) as i64) };
+    for (index, row) in rows.iter().enumerate() {
+        unsafe { (ptr.add(index * std::mem::size_of::<OptVec1>()) as *mut OptVec1).write(*row) };
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_rows_make() -> CList {
+    let rows = [
+        ResVec42 { outer: 0, w0: 1, w1: 2, w2: 3, w3: 4 },
+        ResVec42 { outer: 1, w0: 1, w1: 0, w2: 0, w3: 0 },
+    ];
+    let ptr = unsafe { octo_alloc((rows.len() * std::mem::size_of::<ResVec42>()) as i64) };
+    for (index, row) in rows.iter().enumerate() {
+        unsafe { (ptr.add(index * std::mem::size_of::<ResVec42>()) as *mut ResVec42).write(*row) };
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res11_rows_make() -> CList {
+    let rows = [
+        ResVec11 { outer: 0, w0: 1, pad: 0 },
+        ResVec11 { outer: 1, w0: 0, pad: 0 },
+    ];
+    let ptr = unsafe { octo_alloc((rows.len() * std::mem::size_of::<ResVec11>()) as i64) };
+    for (index, row) in rows.iter().enumerate() {
+        unsafe { (ptr.add(index * std::mem::size_of::<ResVec11>()) as *mut ResVec11).write(*row) };
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+"#,
+    )
+    .expect("write scalar vector option/result bridge");
+    let bridge = temp.path().join("libocto_vecopt_bridge.so");
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+    let cdylib = Command::new(&rustc)
+        .args([
+            "--edition=2024",
+            "-C",
+            "panic=abort",
+            "-C",
+            "opt-level=2",
+            "--crate-type=cdylib",
+            "-o",
+        ])
+        .arg(&bridge)
+        .arg(&bridge_source)
+        .output()
+        .expect("rustc starts");
+    assert!(
+        cdylib.status.success(),
+        "failed to build bridge cdylib: {}",
+        stderr(&cdylib)
+    );
+    let source = temp.path().join("extern_scalar_vector_option_results.octo");
+    fs::write(
+        &source,
+        r#"extern "C":
+    def rs_opt_make() -> Option[Vector[Int, 4]]
+    def rs_opt_none() -> Option[Vector[Int, 4]]
+    def rs_opt_echo(x: Option[Vector[Int, 4]]) -> Option[Vector[Int, 4]]
+    def rs_bool_make() -> Option[Vector[Bool, 1]]
+    def rs_bool_echo(x: Option[Vector[Bool, 1]]) -> Option[Vector[Bool, 1]]
+    def rs_res_ok() -> Result[Vector[Int, 4], Vector[Bool, 2]]
+    def rs_res_err() -> Result[Vector[Int, 4], Vector[Bool, 2]]
+    def rs_res_echo(x: Result[Vector[Int, 4], Vector[Bool, 2]]) -> Result[Vector[Int, 4], Vector[Bool, 2]]
+    def rs_res11_ok() -> Result[Vector[Bool, 1], Vector[Bool, 1]]
+    def rs_res11_err() -> Result[Vector[Bool, 1], Vector[Bool, 1]]
+    def rs_res11_echo(x: Result[Vector[Bool, 1], Vector[Bool, 1]]) -> Result[Vector[Bool, 1], Vector[Bool, 1]]
+    def rs_opt_rows_make() -> List[Option[Vector[Int, 4]]]
+    def rs_bool_rows_make() -> List[Option[Vector[Bool, 1]]]
+    def rs_res_rows_make() -> List[Result[Vector[Int, 4], Vector[Bool, 2]]]
+    def rs_res11_rows_make() -> List[Result[Vector[Bool, 1], Vector[Bool, 1]]]
+
+def bit(value: Bool) -> Int:
+    if value:
+        return 1
+    return 0
+
+def show_vec4(o: Option[Vector[Int, 4]]):
+    match o:
+        case Some(v):
+            print(0)
+            print(v[0])
+            print(v[1])
+            print(v[2])
+            print(v[3])
+        case None:
+            print(1)
+            print(0)
+            print(0)
+            print(0)
+            print(0)
+
+def show_vec1(o: Option[Vector[Bool, 1]]):
+    match o:
+        case Some(v):
+            print(0)
+            print(bit(v[0]))
+            print(0)
+        case None:
+            print(1)
+            print(0)
+            print(0)
+
+def show_res_vec4(r: Result[Vector[Int, 4], Vector[Bool, 2]]):
+    match r:
+        case Ok(v):
+            print(0)
+            print(v[0])
+            print(v[1])
+            print(v[2])
+            print(v[3])
+        case Err(m):
+            print(1)
+            print(bit(m[0]))
+            print(bit(m[1]))
+            print(0)
+            print(0)
+
+def show_res_vec11(r: Result[Vector[Bool, 1], Vector[Bool, 1]]):
+    match r:
+        case Ok(v):
+            print(0)
+            print(bit(v[0]))
+            print(0)
+        case Err(m):
+            print(1)
+            print(bit(m[0]))
+            print(0)
+
+def main():
+    show_vec4(rs_opt_make())
+    show_vec4(rs_opt_none())
+    show_vec4(rs_opt_echo(Some([9, 2, -2, 5])))
+    show_vec1(rs_bool_make())
+    show_vec1(rs_bool_echo(Some([True])))
+    show_res_vec4(rs_res_ok())
+    show_res_vec4(rs_res_err())
+    show_res_vec4(rs_res_echo(Ok([1, 2, 3, 4])))
+    show_res_vec11(rs_res11_ok())
+    show_res_vec11(rs_res11_err())
+    show_res_vec11(rs_res11_echo(Err([True])))
+    rows: List[Option[Vector[Int, 4]]] = rs_opt_rows_make()
+    for i in 0..len(rows):
+        show_vec4(rows[i])
+    rows1: List[Option[Vector[Bool, 1]]] = rs_bool_rows_make()
+    for i in 0..len(rows1):
+        show_vec1(rows1[i])
+    rrows: List[Result[Vector[Int, 4], Vector[Bool, 2]]] = rs_res_rows_make()
+    for i in 0..len(rrows):
+        show_res_vec4(rrows[i])
+    r11rows: List[Result[Vector[Bool, 1], Vector[Bool, 1]]] = rs_res11_rows_make()
+    for i in 0..len(r11rows):
+        show_res_vec11(r11rows[i])
+"#,
+    )
+    .expect("write extern scalar vector option/result fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let bridge_str = bridge.to_str().expect("utf-8 path");
+    let llvm_run = octo(None)
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("llvm run starts");
+    let owned_run = octo(Some("owned"))
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("owned run starts");
+    assert_eq!(
+        owned_run.status.code(),
+        llvm_run.status.code(),
+        "exit mismatch; owned stderr: {}",
+        stderr(&owned_run)
+    );
+    assert_eq!(stdout(&owned_run), stdout(&llvm_run), "stdout mismatch");
+    assert_eq!(stderr(&owned_run), stderr(&llvm_run), "stderr mismatch");
+    let expected = "0\n7\n-2\n3\n4\n1\n0\n0\n0\n0\n0\n9\n2\n-2\n5\n0\n1\n0\n0\n1\n0\n0\n1\n2\n3\n4\n1\n1\n0\n0\n0\n0\n1\n2\n3\n4\n0\n1\n0\n1\n0\n0\n1\n1\n0\n0\n1\n2\n3\n4\n1\n0\n0\n0\n0\n0\n1\n0\n1\n0\n0\n0\n1\n2\n3\n4\n1\n1\n0\n0\n0\n0\n1\n0\n1\n0\n0\n";
+    assert_eq!(stdout(&llvm_run), expected);
+}

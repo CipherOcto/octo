@@ -1114,6 +1114,10 @@ semantics, tests, and measurements.
      `%T.COptionStruct_<Name>`/`%T.CResultStruct_<Ok>_<Err>`/
      `%T.COptionTuple_<N>`/`%T.CResultTuple_<Ok>_<Err>` rows, shared `abi.rs`
      SysV memory placement, LLVM/owned/wasm conversions, and
+     differential/wasm tests, and D421 extends C-ABI `Option`/`Result`
+     payloads and list rows over fixed-width scalar vectors to
+     `%T.COptionVector_<N>`/`%T.CResultVector_<OkN>_<ErrN>` rows, shared
+     `abi.rs` SysV memory placement, LLVM/owned/wasm conversions, and
      differential/wasm tests.
      The complete
      remaining owned-backend completeness inventory (structural capacity,

@@ -2860,7 +2860,10 @@ changes them.
    and list-row limit to any-width scalar user structs and any-arity scalar
    structural tuples with widened `%T.COptionStruct_<Name>`/
    `%T.CResultStruct_<Ok>_<Err>`/`%T.COptionTuple_<N>`/
-   `%T.CResultTuple_<Ok>_<Err>` rows. D393
+   `%T.CResultTuple_<Ok>_<Err>` rows; D421 lifts the `Option`/`Result` payload
+   and list-row limit to scalar vectors `Vector[Int|Bool, N]` (`1..=16`) with
+   `%T.COptionVector_<N>`/`%T.CResultVector_<OkN>_<ErrN>` rows and shared
+   SysV memory placement. D393
    removes the six-GP
    parameter limit for the existing classified C shapes through the shared
    SysV planner (scalar stack arguments, memory aggregates, whole-value
@@ -3738,7 +3741,10 @@ the worker execution breakdown.
    scalar user enums with per-shape widened rows and shared SysV memory
    placement; D420 widens `Option`/`Result` payload values and list rows over
    any-width scalar user structs and any-arity scalar structural tuples with
-   per-shape widened rows and shared SysV memory placement.
+   per-shape widened rows and shared SysV memory placement; D421 widens
+   `Option`/`Result` payload values and list rows over scalar vectors
+   `Vector[Int|Bool, N]` (`1..=16`) with per-shape widened rows and shared
+   SysV memory placement.
 3. **C8.3 profiles, targets, modules, native tests (P5–P8).** Forward
    `TargetProfile::clang_flags()` through owned assembly exe/library/link/
    rust-crate paths in `driver.rs` and remove owned profile gates in
@@ -3821,6 +3827,10 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    any-arity scalar structural tuples with
    `%T.COptionStruct_<Name>`/`%T.CResultStruct_<Ok>_<Err>`/
    `%T.COptionTuple_<N>`/`%T.CResultTuple_<Ok>_<Err>` rows of
+   `1 + max(payload C words)` words and shared SysV memory placement; D421
+   extends `Option`/`Result` payload values and recursive list rows to
+   fixed-width scalar vectors `Vector[Int|Bool, N]` (`1..=16`) with
+   `%T.COptionVector_<N>`/`%T.CResultVector_<OkN>_<ErrN>` rows of
    `1 + max(payload C words)` words and shared SysV memory placement.
 2. **C9.2 widen parameter/return budgets across backends.** Add SysV stack
    argument/return handling through shared `FnAbi` descriptors in LLVM and
@@ -3878,7 +3888,14 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    `wasm_wtuple_opt_rows_make`, `wasm_wtuple_res_rows_echo`, and
    `wasm_wtuple_res_rows_make` exports for wide scalar struct and structural
    tuple `Option`/`Result` values and list rows with host checks and
-   refreshed snapshots.
+   refreshed snapshots; D421 adds `wasm_vopt_echo`, `wasm_vopt_make`,
+   `wasm_vopt_none`, `wasm_vbool_echo`, `wasm_vbool_none`, `wasm_vres_echo`,
+   `wasm_vres_ok`, `wasm_vres_err`, `wasm_vres11_echo`, `wasm_vres11_ok`,
+   `wasm_vres11_err`, `wasm_vopt_rows_echo`, `wasm_vopt_rows_make`,
+   `wasm_vbool_rows_echo`, `wasm_vbool_rows_make`, `wasm_vres_rows_echo`,
+   `wasm_vres_rows_make`, `wasm_vres11_rows_echo`, and `wasm_vres11_rows_make`
+   exports for scalar-vector `Option`/`Result` values and list rows with host
+   checks and refreshed snapshots.
 
 ### C10 — Tooling, context interfaces, verification, benchmarks, and rollout
 

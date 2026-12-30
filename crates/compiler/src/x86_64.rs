@@ -379,6 +379,7 @@ fn c_abi_nested_list_elem_ty(program: &mir::Program, ty: &Ty) -> bool {
             match elem.as_ref() {
                 Ty::Int | Ty::Bool | Ty::Str => true,
                 Ty::Tuple(_) if c_abi_scalar_tuple_payload_ty(elem.as_ref()) => true,
+                Ty::Vector(..) if c_abi_scalar_vector_ty(elem.as_ref()) => true,
                 Ty::List(_) => c_abi_list_elem_ty(program, elem),
                 Ty::Struct(_) if c_abi_scalar_struct_payload_ty(program, elem) => true,
                 ty if c_abi_scalar_enum_payload_ty(program, ty) => true,
@@ -395,6 +396,7 @@ fn c_abi_nested_list_elem_ty(program: &mir::Program, ty: &Ty) -> bool {
                     && c_abi_scalar_tuple_payload_ty(err.as_ref()))
                 || (c_abi_scalar_struct_payload_ty(program, ok)
                     && c_abi_scalar_struct_payload_ty(program, err))
+                || (c_abi_scalar_vector_ty(ok.as_ref()) && c_abi_scalar_vector_ty(err.as_ref()))
                 || (c_abi_scalar_enum_payload_ty(program, ok)
                     && c_abi_scalar_enum_payload_ty(program, err))
                 || c_abi_option_str_result_ty(ty)
@@ -422,6 +424,7 @@ fn c_abi_list_elem_ty(program: &mir::Program, ty: &Ty) -> bool {
             match elem.as_ref() {
                 Ty::Int | Ty::Bool | Ty::Str => true,
                 Ty::Tuple(_) if c_abi_scalar_tuple_payload_ty(elem.as_ref()) => true,
+                Ty::Vector(..) if c_abi_scalar_vector_ty(elem.as_ref()) => true,
                 Ty::List(_) => c_abi_list_elem_ty(program, elem),
                 Ty::Struct(_) if c_abi_scalar_struct_payload_ty(program, elem) => true,
                 ty if c_abi_scalar_enum_payload_ty(program, ty) => true,
@@ -438,6 +441,7 @@ fn c_abi_list_elem_ty(program: &mir::Program, ty: &Ty) -> bool {
                     && c_abi_scalar_tuple_payload_ty(err.as_ref()))
                 || (c_abi_scalar_struct_payload_ty(program, ok)
                     && c_abi_scalar_struct_payload_ty(program, err))
+                || (c_abi_scalar_vector_ty(ok.as_ref()) && c_abi_scalar_vector_ty(err.as_ref()))
                 || (c_abi_scalar_enum_payload_ty(program, ok)
                     && c_abi_scalar_enum_payload_ty(program, err))
                 || c_abi_option_str_result_ty(ty)
@@ -655,6 +659,48 @@ fn c_abi_tuple_result_qwords(program: &mir::Program, ty: &Ty) -> usize {
         unreachable!("C ABI tuple result type expected")
     };
     1 + c_abi_tuple_payload_c_qwords(ok).max(c_abi_tuple_payload_c_qwords(err))
+}
+
+/// C-ABI qword count of a scalar vector payload inside an `Option`/`Result`
+/// row (D421): lane count padded to at least two words.
+fn c_abi_vector_payload_c_qwords(ty: &Ty) -> usize {
+    crate::abi::c_abi_scalar_vector_lanes(ty).max(2)
+}
+
+/// C-ABI qword count of a vector-payload `Option[V]` row (D421): one outer
+/// tag word plus the padded payload words.
+fn c_abi_vector_option_qwords(_program: &mir::Program, ty: &Ty) -> usize {
+    let Ty::Option(inner) = ty else {
+        unreachable!("C ABI vector option type expected")
+    };
+    1 + c_abi_vector_payload_c_qwords(inner)
+}
+
+/// C-ABI qword count of a vector-payload `Result[V1, V2]` row (D421): one
+/// outer tag word plus the wider padded side's payload words.
+fn c_abi_vector_result_qwords(_program: &mir::Program, ty: &Ty) -> usize {
+    let Ty::Result(ok, err) = ty else {
+        unreachable!("C ABI vector result type expected")
+    };
+    1 + c_abi_vector_payload_c_qwords(ok).max(c_abi_vector_payload_c_qwords(err))
+}
+
+/// Bool normalization flags for the lanes of a scalar vector payload (D421).
+fn c_abi_scalar_vector_lane_bools(ty: &Ty) -> Vec<bool> {
+    let lanes = crate::abi::c_abi_scalar_vector_lanes(ty);
+    let bool_lanes = crate::abi::c_abi_scalar_vector_bool(ty);
+    vec![bool_lanes; lanes as usize]
+}
+
+/// True for a standalone `Option[Vector[Int|Bool, N]]` C-ABI value (D421).
+fn c_abi_vector_option_ty(ty: &Ty) -> bool {
+    matches!(ty, Ty::Option(inner) if c_abi_scalar_vector_ty(inner))
+}
+
+/// True for a standalone `Result[Vector[..], Vector[..]]` C-ABI value (D421).
+fn c_abi_vector_result_ty(ty: &Ty) -> bool {
+    matches!(ty, Ty::Result(ok, err)
+        if c_abi_scalar_vector_ty(ok.as_ref()) && c_abi_scalar_vector_ty(err.as_ref()))
 }
 
 /// True when a struct-payload `Option[S]` row is wider than the legacy
@@ -943,6 +989,21 @@ fn c_abi_struct_result_list_ty(program: &mir::Program, ty: &Ty) -> bool {
     matches!(ty, Ty::List(inner) if c_abi_struct_result_ty(program, inner))
 }
 
+/// C-ABI lists whose immediate element is `Option[Vector[Int|Bool, N]]`
+/// (D421); C rows use `1 + max(2, N)` qwords while internal rows use
+/// `1 + N` qwords, so one-lane payload rows differ by one padding word.
+fn c_abi_vector_option_list_ty(ty: &Ty) -> bool {
+    matches!(ty, Ty::List(inner) if c_abi_vector_option_ty(inner))
+}
+
+/// C-ABI lists whose immediate element is
+/// `Result[Vector[..], Vector[..]]` (D421); C rows use
+/// `1 + max(max(2, ok lanes), max(2, err lanes))` qwords while internal rows
+/// use `1 + max(ok lanes, err lanes)` qwords.
+fn c_abi_vector_result_list_ty(ty: &Ty) -> bool {
+    matches!(ty, Ty::List(inner) if c_abi_vector_result_ty(inner))
+}
+
 /// C-ABI lists whose immediate element is `Option[E]` over a validated
 /// scalar user enum (D358, D419); narrow payloads use legacy 24-byte
 /// `{tag, inner tag, payload}` rows while wide scalar enums use matching
@@ -1120,6 +1181,8 @@ fn c_abi_large_ty(program: &mir::Program, ty: &Ty) -> bool {
         || c_abi_tuple_result_ty(ty)
         || c_abi_struct_option_ty(program, ty)
         || c_abi_struct_result_ty(program, ty)
+        || c_abi_vector_option_ty(ty)
+        || c_abi_vector_result_ty(ty)
         || c_abi_enum_option_ty(program, ty)
         || c_abi_enum_result_ty(program, ty)
         || c_abi_affine_user_enum_ty(program, ty)
@@ -1164,6 +1227,12 @@ fn c_abi_param_passing(program: &mir::Program, ty: &Ty) -> Option<CAbiArgPassing
         )),
         ty if c_abi_tuple_result_ty(ty) => Some(CAbiArgPassing::Memory(
             c_abi_tuple_result_qwords(program, ty) * 8,
+        )),
+        ty if c_abi_vector_option_ty(ty) => Some(CAbiArgPassing::Memory(
+            c_abi_vector_option_qwords(program, ty) * 8,
+        )),
+        ty if c_abi_vector_result_ty(ty) => Some(CAbiArgPassing::Memory(
+            c_abi_vector_result_qwords(program, ty) * 8,
         )),
         ty if c_abi_large_ty(program, ty) => Some(CAbiArgPassing::Memory(c_abi_large_bytes(ty))),
         _ => None,
@@ -1800,6 +1869,8 @@ fn validate_rvalue(
                                 && !c_abi_tuple_result_ty(param_ty)
                                 && !c_abi_struct_option_ty(program, param_ty)
                                 && !c_abi_struct_result_ty(program, param_ty)
+                                && !c_abi_vector_option_ty(param_ty)
+                                && !c_abi_vector_result_ty(param_ty)
                                 && !c_abi_enum_option_ty(program, param_ty)
                                 && !c_abi_enum_result_ty(program, param_ty)
                             {
@@ -1827,6 +1898,8 @@ fn validate_rvalue(
                                 || c_abi_nested_scalar_option_ty(param_ty)
                                 || c_abi_struct_option_ty(program, param_ty)
                                 || c_abi_struct_result_ty(program, param_ty)
+                                || c_abi_vector_option_ty(param_ty)
+                                || c_abi_vector_result_ty(param_ty)
                                 || c_abi_enum_option_ty(program, param_ty)
                                 || c_abi_enum_result_ty(program, param_ty)
                                 || c_abi_scalar_user_enum_ty(program, param_ty)
@@ -3219,6 +3292,10 @@ fn type_scratch_qwords(
         *max = (*max).max(c_abi_tuple_option_qwords(program, ty));
     } else if c_abi_tuple_result_ty(ty) {
         *max = (*max).max(c_abi_tuple_result_qwords(program, ty));
+    } else if c_abi_vector_option_ty(ty) {
+        *max = (*max).max(c_abi_vector_option_qwords(program, ty));
+    } else if c_abi_vector_result_ty(ty) {
+        *max = (*max).max(c_abi_vector_result_qwords(program, ty));
     }
     match ty {
         Ty::List(inner) | Ty::Option(inner) => {
@@ -8264,6 +8341,8 @@ impl<'a> Emitter<'a> {
                     || c_abi_tuple_result_list_ty(param_ty)
                     || c_abi_struct_option_list_ty(self.program, param_ty)
                     || c_abi_struct_result_list_ty(self.program, param_ty)
+                    || c_abi_vector_option_list_ty(param_ty)
+                    || c_abi_vector_result_list_ty(param_ty)
                     || c_abi_enum_option_list_ty(self.program, param_ty)
                     || c_abi_enum_result_list_ty(self.program, param_ty)
                     || c_abi_mixed_str_result_list_ty(param_ty)
@@ -8679,6 +8758,45 @@ impl<'a> Emitter<'a> {
                             }
                             let _ = writeln!(self.out, "{ready}:");
                         }
+                    }
+                    ty if c_abi_vector_option_ty(ty) => {
+                        let CallArg::Value(operand) = arg else {
+                            unreachable!("validated")
+                        };
+                        self.emit_enum_operand_base(function, operand, "rdi");
+                        let addr = self.scratch_lea(block);
+                        let _ = writeln!(self.out, "  lea rsi, {addr}");
+                        let Ty::Option(inner) = ty else {
+                            unreachable!("validated")
+                        };
+                        let dst_words = c_abi_vector_payload_c_qwords(inner.as_ref());
+                        self.emit_vector_option_row(
+                            ty,
+                            "rdi",
+                            "rsi",
+                            "extern_optvec_arg",
+                            dst_words,
+                        );
+                    }
+                    ty if c_abi_vector_result_ty(ty) => {
+                        let CallArg::Value(operand) = arg else {
+                            unreachable!("validated")
+                        };
+                        self.emit_enum_operand_base(function, operand, "rdi");
+                        let addr = self.scratch_lea(block);
+                        let _ = writeln!(self.out, "  lea rsi, {addr}");
+                        let Ty::Result(ok, err) = ty else {
+                            unreachable!("validated")
+                        };
+                        let dst_words = c_abi_vector_payload_c_qwords(ok.as_ref())
+                            .max(c_abi_vector_payload_c_qwords(err.as_ref()));
+                        self.emit_vector_result_row(
+                            ty,
+                            "rdi",
+                            "rsi",
+                            "extern_resvec_arg",
+                            dst_words,
+                        );
                     }
                     ty if c_abi_enum_option_ty(self.program, ty) => {
                         let CallArg::Value(operand) = arg else {
@@ -9555,6 +9673,8 @@ impl<'a> Emitter<'a> {
                     || c_abi_tuple_result_list_ty(ty)
                     || c_abi_struct_option_list_ty(self.program, ty)
                     || c_abi_struct_result_list_ty(self.program, ty)
+                    || c_abi_vector_option_list_ty(ty)
+                    || c_abi_vector_result_list_ty(ty)
                     || c_abi_enum_option_list_ty(self.program, ty)
                     || c_abi_enum_result_list_ty(self.program, ty)
                     || c_abi_mixed_str_result_list_ty(ty)
@@ -9904,6 +10024,27 @@ impl<'a> Emitter<'a> {
                     }
                     let _ = writeln!(self.out, "{ready}:");
                 }
+            }
+            ty if c_abi_vector_option_ty(ty) => {
+                let addr = self.scratch_lea(0);
+                let _ = writeln!(self.out, "  lea rdi, {addr}");
+                let _ = writeln!(self.out, "  lea rsi, {addr}");
+                let Ty::Option(inner) = ty else {
+                    unreachable!("validated")
+                };
+                let dst_words = c_abi_vector_payload_c_qwords(inner.as_ref());
+                self.emit_vector_option_row(ty, "rdi", "rsi", "extern_optvec_ret", dst_words);
+            }
+            ty if c_abi_vector_result_ty(ty) => {
+                let addr = self.scratch_lea(0);
+                let _ = writeln!(self.out, "  lea rdi, {addr}");
+                let _ = writeln!(self.out, "  lea rsi, {addr}");
+                let Ty::Result(ok, err) = ty else {
+                    unreachable!("validated")
+                };
+                let dst_words = c_abi_vector_payload_c_qwords(ok.as_ref())
+                    .max(c_abi_vector_payload_c_qwords(err.as_ref()));
+                self.emit_vector_result_row(ty, "rdi", "rsi", "extern_resvec_ret", dst_words);
             }
             ty if c_abi_enum_option_ty(self.program, ty) => {
                 if c_abi_enum_option_wide(self.program, ty) {
@@ -13068,6 +13209,211 @@ impl<'a> Emitter<'a> {
             let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], 0", index * 8);
         }
         let _ = writeln!(self.out, "{done}:");
+    }
+
+    /// Normalize a vector-payload `Option[Vector[Int|Bool, N]]` row (D421).
+    /// Word 0 is the normalized outer tag (`0` Some, `1` None), followed by
+    /// the vector's normalized C lane words padded with zero words up to
+    /// `dst_words`; inactive `None` rows zero the payload. Source rows have
+    /// the vector lanes starting at word 1 (`1 + lanes` internal qwords or
+    /// `1 + max(2, lanes)` C qwords). `src` and `dst` are row pointers in
+    /// registers; `rax` and `rcx` are preserved.
+    fn emit_vector_option_row(
+        &mut self,
+        elem_ty: &Ty,
+        src: &str,
+        dst: &str,
+        prefix: &str,
+        dst_words: usize,
+    ) {
+        let Ty::Option(inner) = elem_ty else {
+            unreachable!("validated vector option")
+        };
+        let inner_ty = inner.as_ref();
+        let bools = c_abi_scalar_vector_lane_bools(inner_ty);
+        let none = self.label(&format!("{prefix}_optvec_none"));
+        let done = self.label(&format!("{prefix}_optvec_done"));
+        let _ = writeln!(self.out, "  mov rdx, {dst}");
+        let _ = writeln!(self.out, "  mov r8, qword ptr [{src}]");
+        let _ = writeln!(self.out, "  test r8, r8");
+        let _ = writeln!(self.out, "  setne r9b");
+        let _ = writeln!(self.out, "  movzx r9d, r9b");
+        let _ = writeln!(self.out, "  mov qword ptr [rdx], r9");
+        let _ = writeln!(self.out, "  test r9, r9");
+        let _ = writeln!(self.out, "  jne {none}");
+        let _ = writeln!(self.out, "  mov rdi, {src}");
+        let _ = writeln!(self.out, "  add rdi, 8");
+        let _ = writeln!(self.out, "  add rdx, 8");
+        for (index, bool_field) in bools.iter().enumerate() {
+            self.emit_row_word_norm(*bool_field, "rdi", index * 8, index * 8);
+        }
+        for index in bools.len()..dst_words {
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], 0", index * 8);
+        }
+        let _ = writeln!(self.out, "  jmp {done}");
+        let _ = writeln!(self.out, "{none}:");
+        for word in 0..dst_words {
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], 0", 8 + word * 8);
+        }
+        let _ = writeln!(self.out, "{done}:");
+    }
+
+    /// Normalize a vector-payload `Result[Vector[..], Vector[..]]` row (D421).
+    /// Word 0 is the normalized outer tag (`0` Ok, `1` Err), followed by the
+    /// active side's normalized vector lane words; short-side, padding, and
+    /// inactive words are zeroed up to `dst_words`. `src` and `dst` are row
+    /// pointers in registers; `rax` and `rcx` are preserved.
+    fn emit_vector_result_row(
+        &mut self,
+        elem_ty: &Ty,
+        src: &str,
+        dst: &str,
+        prefix: &str,
+        dst_words: usize,
+    ) {
+        let Ty::Result(ok, err) = elem_ty else {
+            unreachable!("validated vector result")
+        };
+        let ok_ty = ok.as_ref();
+        let err_ty = err.as_ref();
+        let ok_bools = c_abi_scalar_vector_lane_bools(ok_ty);
+        let err_bools = c_abi_scalar_vector_lane_bools(err_ty);
+        let err_label = self.label(&format!("{prefix}_resvec_err"));
+        let done = self.label(&format!("{prefix}_resvec_done"));
+        let _ = writeln!(self.out, "  mov rdx, {dst}");
+        let _ = writeln!(self.out, "  mov r8, qword ptr [{src}]");
+        let _ = writeln!(self.out, "  test r8, r8");
+        let _ = writeln!(self.out, "  setne r9b");
+        let _ = writeln!(self.out, "  movzx r9d, r9b");
+        let _ = writeln!(self.out, "  mov qword ptr [rdx], r9");
+        let _ = writeln!(self.out, "  test r9, r9");
+        let _ = writeln!(self.out, "  jne {err_label}");
+        let _ = writeln!(self.out, "  mov rdi, {src}");
+        let _ = writeln!(self.out, "  add rdi, 8");
+        let _ = writeln!(self.out, "  add rdx, 8");
+        for (index, bool_field) in ok_bools.iter().enumerate() {
+            self.emit_row_word_norm(*bool_field, "rdi", index * 8, index * 8);
+        }
+        for index in ok_bools.len()..dst_words {
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], 0", index * 8);
+        }
+        let _ = writeln!(self.out, "  jmp {done}");
+        let _ = writeln!(self.out, "{err_label}:");
+        let _ = writeln!(self.out, "  mov rdi, {src}");
+        let _ = writeln!(self.out, "  add rdi, 8");
+        let _ = writeln!(self.out, "  add rdx, 8");
+        for (index, bool_field) in err_bools.iter().enumerate() {
+            self.emit_row_word_norm(*bool_field, "rdi", index * 8, index * 8);
+        }
+        for index in err_bools.len()..dst_words {
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], 0", index * 8);
+        }
+        let _ = writeln!(self.out, "{done}:");
+    }
+
+    /// Convert one C vector-payload `Option`/`Result` list element row to the
+    /// internal owned enum row (D421). C rows use the padded C stride while
+    /// internal rows use the tighter enum layout stride. Tags and active
+    /// `Bool` lanes normalize to `0`/`1`; one-lane padding words are ignored.
+    /// `rax` holds the element index and is preserved.
+    fn emit_c_vector_enum_list_row(
+        &mut self,
+        elem_ty: &Ty,
+        prefix: &str,
+        src_ptr: &str,
+        dst_ptr: &str,
+    ) {
+        let list_ty = Ty::List(Box::new(elem_ty.clone()));
+        let dst_stride = list_elem_stride_bytes(self.program, &list_ty).expect("validated");
+        let (c_stride, dst_words) = if c_abi_vector_option_ty(elem_ty) {
+            (
+                c_abi_vector_option_qwords(self.program, elem_ty) * 8,
+                c_abi_vector_payload_c_qwords(match elem_ty {
+                    Ty::Option(inner) => inner.as_ref(),
+                    _ => unreachable!(),
+                }),
+            )
+        } else {
+            let Ty::Result(ok, err) = elem_ty else {
+                unreachable!("validated vector result")
+            };
+            (
+                c_abi_vector_result_qwords(self.program, elem_ty) * 8,
+                crate::abi::c_abi_scalar_vector_lanes(ok)
+                    .max(crate::abi::c_abi_scalar_vector_lanes(err)),
+            )
+        };
+        let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
+        let _ = writeln!(self.out, "  mov rcx, rax");
+        let _ = writeln!(self.out, "  imul rcx, rcx, {c_stride}");
+        let _ = writeln!(self.out, "  add r8, rcx");
+        let _ = writeln!(self.out, "  mov r9, qword ptr {dst_ptr}");
+        let _ = writeln!(self.out, "  mov rcx, rax");
+        let _ = writeln!(self.out, "  imul rcx, rcx, {dst_stride}");
+        let _ = writeln!(self.out, "  add r9, rcx");
+        let _ = writeln!(self.out, "  mov rdi, r8");
+        let _ = writeln!(self.out, "  mov rsi, r9");
+        if c_abi_vector_option_ty(elem_ty) {
+            let lanes = match elem_ty {
+                Ty::Option(inner) => crate::abi::c_abi_scalar_vector_lanes(inner),
+                _ => unreachable!(),
+            };
+            let _ = dst_words;
+            self.emit_vector_option_row(elem_ty, "rdi", "rsi", prefix, lanes as usize);
+        } else {
+            let Ty::Result(ok, err) = elem_ty else {
+                unreachable!()
+            };
+            let max_words = crate::abi::c_abi_scalar_vector_lanes(ok)
+                .max(crate::abi::c_abi_scalar_vector_lanes(err))
+                as usize;
+            self.emit_vector_result_row(elem_ty, "rdi", "rsi", prefix, max_words);
+        }
+        let _ = dst_words;
+    }
+
+    /// Convert one internal owned vector-payload `Option`/`Result` list row
+    /// to the C padded row (D421). Reads the internal enum layout stride and
+    /// writes the `1 + padded payload` qword C stride. `rax` holds the
+    /// element index and is preserved.
+    fn emit_internal_vector_enum_list_row(
+        &mut self,
+        elem_ty: &Ty,
+        prefix: &str,
+        src_ptr: &str,
+        dst_ptr: &str,
+    ) {
+        let list_ty = Ty::List(Box::new(elem_ty.clone()));
+        let src_stride = list_elem_stride_bytes(self.program, &list_ty).expect("validated");
+        let c_stride = if c_abi_vector_option_ty(elem_ty) {
+            c_abi_vector_option_qwords(self.program, elem_ty) * 8
+        } else {
+            c_abi_vector_result_qwords(self.program, elem_ty) * 8
+        };
+        let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
+        let _ = writeln!(self.out, "  mov rcx, rax");
+        let _ = writeln!(self.out, "  imul rcx, rcx, {src_stride}");
+        let _ = writeln!(self.out, "  add r8, rcx");
+        let _ = writeln!(self.out, "  mov r9, qword ptr {dst_ptr}");
+        let _ = writeln!(self.out, "  mov rcx, rax");
+        let _ = writeln!(self.out, "  imul rcx, rcx, {c_stride}");
+        let _ = writeln!(self.out, "  add r9, rcx");
+        let _ = writeln!(self.out, "  mov rdi, r8");
+        let _ = writeln!(self.out, "  mov rsi, r9");
+        if c_abi_vector_option_ty(elem_ty) {
+            let Ty::Option(inner) = elem_ty else {
+                unreachable!()
+            };
+            let dst_words = c_abi_vector_payload_c_qwords(inner.as_ref());
+            self.emit_vector_option_row(elem_ty, "rdi", "rsi", prefix, dst_words);
+        } else {
+            let Ty::Result(ok, err) = elem_ty else {
+                unreachable!()
+            };
+            let dst_words = c_abi_vector_payload_c_qwords(ok.as_ref())
+                .max(c_abi_vector_payload_c_qwords(err.as_ref()));
+            self.emit_vector_result_row(elem_ty, "rdi", "rsi", prefix, dst_words);
+        }
     }
 
     /// Normalize a multi-field scalar user-enum row (D418). `src` and `dst`
@@ -16272,6 +16618,8 @@ impl<'a> Emitter<'a> {
             || c_abi_struct_result_list_ty(self.program, list_ty)
             || c_abi_tuple_option_list_ty(list_ty)
             || c_abi_tuple_result_list_ty(list_ty)
+            || c_abi_vector_option_list_ty(list_ty)
+            || c_abi_vector_result_list_ty(list_ty)
             || c_abi_enum_option_list_ty(self.program, list_ty)
             || c_abi_enum_result_list_ty(self.program, list_ty)
             || c_abi_mixed_str_result_list_ty(list_ty)
@@ -16336,6 +16684,8 @@ impl<'a> Emitter<'a> {
             || c_abi_struct_result_list_ty(self.program, list_ty)
         {
             self.emit_c_struct_enum_list_row(&elem_ty, prefix, &src_ptr, &dst_ptr);
+        } else if c_abi_vector_option_list_ty(list_ty) || c_abi_vector_result_list_ty(list_ty) {
+            self.emit_c_vector_enum_list_row(&elem_ty, prefix, &src_ptr, &dst_ptr);
         } else if c_abi_enum_option_list_ty(self.program, list_ty)
             || c_abi_enum_result_list_ty(self.program, list_ty)
         {
@@ -16448,6 +16798,8 @@ impl<'a> Emitter<'a> {
             || c_abi_tuple_result_list_ty(list_ty)
             || c_abi_struct_option_list_ty(self.program, list_ty)
             || c_abi_struct_result_list_ty(self.program, list_ty)
+            || c_abi_vector_option_list_ty(list_ty)
+            || c_abi_vector_result_list_ty(list_ty)
         {
             let stride = if c_abi_tuple_option_ty(&elem_ty) {
                 c_abi_tuple_option_qwords(self.program, &elem_ty) * 8
@@ -16455,8 +16807,12 @@ impl<'a> Emitter<'a> {
                 c_abi_tuple_result_qwords(self.program, &elem_ty) * 8
             } else if c_abi_struct_option_ty(self.program, &elem_ty) {
                 c_abi_struct_option_qwords(self.program, &elem_ty) * 8
-            } else {
+            } else if c_abi_struct_result_ty(self.program, &elem_ty) {
                 c_abi_struct_result_qwords(self.program, &elem_ty) * 8
+            } else if c_abi_vector_option_ty(&elem_ty) {
+                c_abi_vector_option_qwords(self.program, &elem_ty) * 8
+            } else {
+                c_abi_vector_result_qwords(self.program, &elem_ty) * 8
             };
             let _ = writeln!(self.out, "  imul rdi, rdi, {stride}");
             let _ = writeln!(self.out, "  call octo_alloc@PLT");
@@ -16556,6 +16912,8 @@ impl<'a> Emitter<'a> {
             || c_abi_struct_result_list_ty(self.program, list_ty)
         {
             self.emit_internal_struct_enum_list_row(&elem_ty, prefix, &src_ptr, &dst_ptr);
+        } else if c_abi_vector_option_list_ty(list_ty) || c_abi_vector_result_list_ty(list_ty) {
+            self.emit_internal_vector_enum_list_row(&elem_ty, prefix, &src_ptr, &dst_ptr);
         } else if c_abi_enum_option_list_ty(self.program, list_ty)
             || c_abi_enum_result_list_ty(self.program, list_ty)
         {
@@ -16839,6 +17197,12 @@ impl<'a> Emitter<'a> {
             if c_abi_tuple_result_ty(&local.ty) {
                 block_qwords = block_qwords.max(c_abi_tuple_result_qwords(program, &local.ty));
             }
+            if c_abi_vector_option_ty(&local.ty) {
+                block_qwords = block_qwords.max(c_abi_vector_option_qwords(program, &local.ty));
+            }
+            if c_abi_vector_result_ty(&local.ty) {
+                block_qwords = block_qwords.max(c_abi_vector_result_qwords(program, &local.ty));
+            }
         }
         let block_qwords = block_qwords.max(nested_qwords);
         let block_stride = block_qwords * 8;
@@ -16932,6 +17296,8 @@ impl<'a> Emitter<'a> {
                         || c_abi_tuple_result_list_ty(ty)
                         || c_abi_struct_option_list_ty(self.program, ty)
                         || c_abi_struct_result_list_ty(self.program, ty)
+                        || c_abi_vector_option_list_ty(ty)
+                        || c_abi_vector_result_list_ty(ty)
                         || c_abi_enum_option_list_ty(self.program, ty)
                         || c_abi_enum_result_list_ty(self.program, ty)
                         || c_abi_mixed_str_result_list_ty(ty)
@@ -17369,6 +17735,27 @@ impl<'a> Emitter<'a> {
                         }
                         let _ = writeln!(self.out, "{ready}:");
                     }
+                }
+                ty if c_abi_vector_option_ty(ty) => {
+                    let _ = writeln!(self.out, "  lea rdi, [rbp + {stack_off}]");
+                    let addr = Self::wrapper_slot(block_off);
+                    let _ = writeln!(self.out, "  lea rsi, {addr}");
+                    let Ty::Option(inner) = ty else {
+                        unreachable!("validated")
+                    };
+                    let dst_words = c_abi_vector_payload_c_qwords(inner.as_ref());
+                    self.emit_vector_option_row(ty, "rdi", "rsi", "export_optvec_arg", dst_words);
+                }
+                ty if c_abi_vector_result_ty(ty) => {
+                    let _ = writeln!(self.out, "  lea rdi, [rbp + {stack_off}]");
+                    let addr = Self::wrapper_slot(block_off);
+                    let _ = writeln!(self.out, "  lea rsi, {addr}");
+                    let Ty::Result(ok, err) = ty else {
+                        unreachable!("validated")
+                    };
+                    let dst_words = c_abi_vector_payload_c_qwords(ok.as_ref())
+                        .max(c_abi_vector_payload_c_qwords(err.as_ref()));
+                    self.emit_vector_result_row(ty, "rdi", "rsi", "export_resvec_arg", dst_words);
                 }
                 ty if c_abi_enum_option_ty(self.program, ty) => {
                     if c_abi_enum_option_wide(self.program, ty) {
@@ -18089,6 +18476,8 @@ impl<'a> Emitter<'a> {
                     || c_abi_tuple_result_list_ty(ty)
                     || c_abi_struct_option_list_ty(self.program, ty)
                     || c_abi_struct_result_list_ty(self.program, ty)
+                    || c_abi_vector_option_list_ty(ty)
+                    || c_abi_vector_result_list_ty(ty)
                     || c_abi_enum_option_list_ty(self.program, ty)
                     || c_abi_enum_result_list_ty(self.program, ty)
                     || c_abi_mixed_str_result_list_ty(ty)
@@ -18724,6 +19113,57 @@ impl<'a> Emitter<'a> {
                     let _ = writeln!(self.out, "  mov qword ptr [rcx + 16], rax");
                     let _ = writeln!(self.out, "  mov rax, rcx");
                 }
+            }
+            ty if c_abi_vector_option_ty(ty) => {
+                let qwords = enum_info_ty(self.program, ty)
+                    .map(|info| info.qwords)
+                    .unwrap_or(0);
+                let base_offset = top_base + wide_sret_bytes;
+                if !enum_uses_sret(self.program, ty) {
+                    let regs = ["rax", "rdx", "rcx", "r8"];
+                    for (i, reg) in regs.iter().enumerate().take(qwords) {
+                        let _ = writeln!(
+                            self.out,
+                            "  mov qword ptr [rbp - {}], {reg}",
+                            base_offset - i * 8
+                        );
+                    }
+                }
+                let sret_slot = Self::wrapper_slot(56);
+                let _ = writeln!(self.out, "  lea rdi, [rbp - {base_offset}]");
+                let _ = writeln!(self.out, "  mov rsi, qword ptr {sret_slot}");
+                let Ty::Option(inner) = ty else {
+                    unreachable!("validated")
+                };
+                let dst_words = c_abi_vector_payload_c_qwords(inner.as_ref());
+                self.emit_vector_option_row(ty, "rdi", "rsi", "export_optvec_ret", dst_words);
+                let _ = writeln!(self.out, "  mov rax, qword ptr {sret_slot}");
+            }
+            ty if c_abi_vector_result_ty(ty) => {
+                let qwords = enum_info_ty(self.program, ty)
+                    .map(|info| info.qwords)
+                    .unwrap_or(0);
+                let base_offset = top_base + wide_sret_bytes;
+                if !enum_uses_sret(self.program, ty) {
+                    let regs = ["rax", "rdx", "rcx", "r8"];
+                    for (i, reg) in regs.iter().enumerate().take(qwords) {
+                        let _ = writeln!(
+                            self.out,
+                            "  mov qword ptr [rbp - {}], {reg}",
+                            base_offset - i * 8
+                        );
+                    }
+                }
+                let sret_slot = Self::wrapper_slot(56);
+                let _ = writeln!(self.out, "  lea rdi, [rbp - {base_offset}]");
+                let _ = writeln!(self.out, "  mov rsi, qword ptr {sret_slot}");
+                let Ty::Result(ok, err) = ty else {
+                    unreachable!("validated")
+                };
+                let dst_words = c_abi_vector_payload_c_qwords(ok.as_ref())
+                    .max(c_abi_vector_payload_c_qwords(err.as_ref()));
+                self.emit_vector_result_row(ty, "rdi", "rsi", "export_resvec_ret", dst_words);
+                let _ = writeln!(self.out, "  mov rax, qword ptr {sret_slot}");
             }
             ty if c_abi_enum_option_ty(self.program, ty) => {
                 if c_abi_enum_option_wide(self.program, ty) {
@@ -20644,6 +21084,72 @@ mod tests {
         assert!(executable.contains("extern_opttuple_ret_opttuple_none_"));
         assert!(executable.contains("extern_restuple_arg_restuple_err_"));
         assert!(executable.contains("extern_restuple_ret_restuple_err_"));
+    }
+
+    #[test]
+    fn lowers_c_abi_scalar_vector_option_result_values_and_rows_deterministically() {
+        let source = "extern \"C\":\n    def host_opt(x: Option[Vector[Int, 4]]) -> Option[Vector[Int, 4]]\n    def host_bool_opt(x: Option[Vector[Bool, 1]]) -> Option[Vector[Bool, 1]]\n    def host_res(x: Result[Vector[Int, 4], Vector[Bool, 2]]) -> Result[Vector[Int, 4], Vector[Bool, 2]]\n    def host_res11(x: Result[Vector[Bool, 1], Vector[Bool, 1]]) -> Result[Vector[Bool, 1], Vector[Bool, 1]]\n    def host_opt_rows(xs: List[Option[Vector[Int, 4]]]) -> List[Option[Vector[Int, 4]]]\n    def host_bool_rows(xs: List[Option[Vector[Bool, 1]]]) -> List[Option[Vector[Bool, 1]]]\n    def host_res_rows(xs: List[Result[Vector[Int, 4], Vector[Bool, 2]]]) -> List[Result[Vector[Int, 4], Vector[Bool, 2]]]\n    def host_res11_rows(xs: List[Result[Vector[Bool, 1], Vector[Bool, 1]]]) -> List[Result[Vector[Bool, 1], Vector[Bool, 1]]]\n\nexport \"C\" def echo_opt(x: Option[Vector[Int, 4]]) -> Option[Vector[Int, 4]]:\n    return x\n\nexport \"C\" def make_opt() -> Option[Vector[Int, 4]]:\n    return Some([7, -2, 3, 4])\n\nexport \"C\" def make_none() -> Option[Vector[Int, 4]]:\n    none_opt: Option[Vector[Int, 4]] = None\n    return none_opt\n\nexport \"C\" def bool_echo_opt(x: Option[Vector[Bool, 1]]) -> Option[Vector[Bool, 1]]:\n    return x\n\nexport \"C\" def bool_make_none() -> Option[Vector[Bool, 1]]:\n    none_opt: Option[Vector[Bool, 1]] = None\n    return none_opt\n\nexport \"C\" def echo_res(x: Result[Vector[Int, 4], Vector[Bool, 2]]) -> Result[Vector[Int, 4], Vector[Bool, 2]]:\n    return x\n\nexport \"C\" def make_res_ok() -> Result[Vector[Int, 4], Vector[Bool, 2]]:\n    return Ok([1, 2, 3, 4])\n\nexport \"C\" def make_res_err() -> Result[Vector[Int, 4], Vector[Bool, 2]]:\n    return Err([True, False])\n\nexport \"C\" def res11_echo(x: Result[Vector[Bool, 1], Vector[Bool, 1]]) -> Result[Vector[Bool, 1], Vector[Bool, 1]]:\n    return x\n\nexport \"C\" def res11_make_ok() -> Result[Vector[Bool, 1], Vector[Bool, 1]]:\n    v: Vector[Bool, 1] = [True]\n    return Ok(v)\n\nexport \"C\" def echo_opt_rows(xs: List[Option[Vector[Int, 4]]]) -> List[Option[Vector[Int, 4]]]:\n    return xs\n\nexport \"C\" def make_opt_rows() -> List[Option[Vector[Int, 4]]]:\n    none_opt: Option[Vector[Int, 4]] = None\n    return [Some([1, 2, 3, 4]), none_opt]\n\nexport \"C\" def bool_echo_rows(xs: List[Option[Vector[Bool, 1]]]) -> List[Option[Vector[Bool, 1]]]:\n    return xs\n\nexport \"C\" def res_echo_rows(xs: List[Result[Vector[Int, 4], Vector[Bool, 2]]]) -> List[Result[Vector[Int, 4], Vector[Bool, 2]]]:\n    return xs\n\nexport \"C\" def res11_echo_rows(xs: List[Result[Vector[Bool, 1], Vector[Bool, 1]]]) -> List[Result[Vector[Bool, 1], Vector[Bool, 1]]]:\n    return xs\n\ndef main():\n    o: Option[Vector[Int, 4]] = host_opt(Some([1, 2, 3, 4]))\n    match o:\n        case Some(v):\n            print(v[0])\n        case None:\n            print(-1)\n    bo: Option[Vector[Bool, 1]] = host_bool_opt(Some([True]))\n    match bo:\n        case Some(v):\n            print(1)\n        case None:\n            print(2)\n    r: Result[Vector[Int, 4], Vector[Bool, 2]] = host_res(Ok([1, 2, 3, 4]))\n    match r:\n        case Ok(v):\n            print(v[0])\n        case Err(m):\n            print(-2)\n    r11: Result[Vector[Bool, 1], Vector[Bool, 1]] = host_res11(Err([False]))\n    match r11:\n        case Ok(v):\n            print(3)\n        case Err(m):\n            print(4)\n    os: List[Option[Vector[Int, 4]]] = host_opt_rows([None])\n    print(len(os))\n    bs: List[Option[Vector[Bool, 1]]] = host_bool_rows([None])\n    print(len(bs))\n    rs: List[Result[Vector[Int, 4], Vector[Bool, 2]]] = host_res_rows([Err([True, False])])\n    print(len(rs))\n    r11s: List[Result[Vector[Bool, 1], Vector[Bool, 1]]] = host_res11_rows([Err([False])])\n    print(len(r11s))\n";
+        let program = compile(source);
+        let library = lower_library(&program).expect("vector option/result exports lower");
+        let second = lower_library(&program).expect("vector option/result exports lower twice");
+        assert_eq!(library, second);
+        for name in [
+            "echo_opt",
+            "make_opt",
+            "make_none",
+            "bool_echo_opt",
+            "bool_make_none",
+            "echo_res",
+            "make_res_ok",
+            "make_res_err",
+            "res11_echo",
+            "res11_make_ok",
+            "echo_opt_rows",
+            "make_opt_rows",
+            "bool_echo_rows",
+            "res_echo_rows",
+            "res11_echo_rows",
+        ] {
+            assert!(
+                library.contains(&format!(".globl {name}\n.type {name}, @function\n{name}:")),
+                "missing wrapper {name}"
+            );
+        }
+        assert!(library.contains("export_optvec_arg_optvec_none_"));
+        assert!(library.contains("export_optvec_ret_optvec_none_"));
+        assert!(library.contains("export_resvec_arg_resvec_err_"));
+        assert!(library.contains("export_resvec_ret_resvec_err_"));
+        assert!(library.contains("imul rcx, rcx, 40"));
+        assert!(library.contains("imul rdi, rdi, 40"));
+        assert!(library.contains("imul rcx, rcx, 24"));
+        assert!(library.contains("imul rdi, rdi, 24"));
+        assert!(library.contains("setne r11b"));
+        assert!(library.contains("movzx r11d, r11b"));
+        assert!(library.contains("call octo_alloc@PLT"));
+        assert!(library.contains("call octo_free@PLT"));
+        assert!(!library.contains("call octo_str_clone@PLT"));
+        let executable = lower(&program).expect("vector option/result externs lower");
+        let executable_second = lower(&program).expect("vector option/result externs lower twice");
+        assert_eq!(executable, executable_second);
+        for symbol in [
+            "host_opt",
+            "host_bool_opt",
+            "host_res",
+            "host_res11",
+            "host_opt_rows",
+            "host_bool_rows",
+            "host_res_rows",
+            "host_res11_rows",
+        ] {
+            assert!(
+                executable.contains(&format!("call {symbol}@PLT")),
+                "missing extern call {symbol}"
+            );
+        }
+        assert!(executable.contains("extern_optvec_arg_optvec_none_"));
+        assert!(executable.contains("extern_optvec_ret_optvec_none_"));
+        assert!(executable.contains("extern_resvec_arg_resvec_err_"));
+        assert!(executable.contains("extern_resvec_ret_resvec_err_"));
     }
 
     #[test]

@@ -1351,3 +1351,69 @@ export "C" def wasm_wtuple_res_rows_echo(xs: List[Result[(Int, Bool, Int), (Bool
 
 export "C" def wasm_wtuple_res_rows_make() -> List[Result[(Int, Bool, Int), (Bool, Int)]]:
     return [Ok((2, False, -3)), Err((True, 7))]
+
+export "C" def wasm_vopt_echo(x: Option[Vector[Int, 4]]) -> Option[Vector[Int, 4]]:
+    return x
+
+export "C" def wasm_vopt_make() -> Option[Vector[Int, 4]]:
+    return Some([7, -2, 3, 4])
+
+export "C" def wasm_vopt_none() -> Option[Vector[Int, 4]]:
+    o: Option[Vector[Int, 4]] = None
+    return o
+
+export "C" def wasm_vbool_echo(x: Option[Vector[Bool, 1]]) -> Option[Vector[Bool, 1]]:
+    return x
+
+export "C" def wasm_vbool_none() -> Option[Vector[Bool, 1]]:
+    o: Option[Vector[Bool, 1]] = None
+    return o
+
+export "C" def wasm_vres_echo(x: Result[Vector[Int, 4], Vector[Bool, 2]]) -> Result[Vector[Int, 4], Vector[Bool, 2]]:
+    return x
+
+export "C" def wasm_vres_ok() -> Result[Vector[Int, 4], Vector[Bool, 2]]:
+    return Ok([1, 2, 3, 4])
+
+export "C" def wasm_vres_err() -> Result[Vector[Int, 4], Vector[Bool, 2]]:
+    return Err([True, False])
+
+export "C" def wasm_vres11_echo(x: Result[Vector[Bool, 1], Vector[Bool, 1]]) -> Result[Vector[Bool, 1], Vector[Bool, 1]]:
+    return x
+
+export "C" def wasm_vres11_ok() -> Result[Vector[Bool, 1], Vector[Bool, 1]]:
+    v: Vector[Bool, 1] = [True]
+    return Ok(v)
+
+export "C" def wasm_vres11_err() -> Result[Vector[Bool, 1], Vector[Bool, 1]]:
+    v: Vector[Bool, 1] = [False]
+    return Err(v)
+
+export "C" def wasm_vopt_rows_echo(xs: List[Option[Vector[Int, 4]]]) -> List[Option[Vector[Int, 4]]]:
+    return xs
+
+export "C" def wasm_vopt_rows_make() -> List[Option[Vector[Int, 4]]]:
+    o: Option[Vector[Int, 4]] = None
+    return [Some([1, 2, 3, 4]), o]
+
+export "C" def wasm_vbool_rows_echo(xs: List[Option[Vector[Bool, 1]]]) -> List[Option[Vector[Bool, 1]]]:
+    return xs
+
+export "C" def wasm_vbool_rows_make() -> List[Option[Vector[Bool, 1]]]:
+    v: Vector[Bool, 1] = [True]
+    o: Option[Vector[Bool, 1]] = None
+    return [Some(v), o]
+
+export "C" def wasm_vres_rows_echo(xs: List[Result[Vector[Int, 4], Vector[Bool, 2]]]) -> List[Result[Vector[Int, 4], Vector[Bool, 2]]]:
+    return xs
+
+export "C" def wasm_vres_rows_make() -> List[Result[Vector[Int, 4], Vector[Bool, 2]]]:
+    return [Ok([1, 2, 3, 4]), Err([True, False])]
+
+export "C" def wasm_vres11_rows_echo(xs: List[Result[Vector[Bool, 1], Vector[Bool, 1]]]) -> List[Result[Vector[Bool, 1], Vector[Bool, 1]]]:
+    return xs
+
+export "C" def wasm_vres11_rows_make() -> List[Result[Vector[Bool, 1], Vector[Bool, 1]]]:
+    v: Vector[Bool, 1] = [True]
+    w: Vector[Bool, 1] = [False]
+    return [Ok(v), Err(w)]

@@ -29,6 +29,8 @@ pub(crate) enum CAbiClass {
     TupleResult,
     StructOption,
     StructResult,
+    VectorOption,
+    VectorResult,
     EnumOption,
     EnumResult,
     ScalarTuple,
@@ -202,6 +204,7 @@ fn is_c_abi_nested_list_element_type(ty: &Ty) -> bool {
         Ty::Option(inner) => match inner.as_ref() {
             Ty::Int | Ty::Bool | Ty::Str => true,
             Ty::Tuple(_) if is_c_abi_scalar_tuple_payload_type(inner.as_ref()) => true,
+            Ty::Vector(..) if is_c_abi_scalar_vector_payload_type(inner.as_ref()) => true,
             Ty::List(elem) => is_c_abi_list_element_type(elem),
             Ty::Struct(_) => true,
             ty if is_c_abi_mixed_str_result_type(ty) => true,
@@ -218,6 +221,8 @@ fn is_c_abi_nested_list_element_type(ty: &Ty) -> bool {
                 || (ok.as_ref() == &Ty::Str && matches!(err.as_ref(), Ty::Int | Ty::Bool))
                 || (is_c_abi_scalar_tuple_payload_type(ok.as_ref())
                     && is_c_abi_scalar_tuple_payload_type(err.as_ref()))
+                || (is_c_abi_scalar_vector_payload_type(ok.as_ref())
+                    && is_c_abi_scalar_vector_payload_type(err.as_ref()))
                 || (matches!(ok.as_ref(), Ty::Struct(_)) && matches!(err.as_ref(), Ty::Struct(_)))
                 || (is_c_abi_scalar_enum_payload_type(ok) && is_c_abi_scalar_enum_payload_type(err))
                 || c_abi_option_str_result_shape(ty).is_some()
@@ -251,6 +256,7 @@ pub(crate) fn is_c_abi_list_element_type(ty: &Ty) -> bool {
         Ty::Option(inner) => match inner.as_ref() {
             Ty::Int | Ty::Bool | Ty::Str => true,
             Ty::Tuple(_) if is_c_abi_scalar_tuple_payload_type(inner.as_ref()) => true,
+            Ty::Vector(..) if is_c_abi_scalar_vector_payload_type(inner.as_ref()) => true,
             Ty::List(elem) => is_c_abi_list_element_type(elem),
             Ty::Struct(_) => true,
             ty if is_c_abi_mixed_str_result_type(ty) => true,
@@ -267,6 +273,8 @@ pub(crate) fn is_c_abi_list_element_type(ty: &Ty) -> bool {
                 || (ok.as_ref() == &Ty::Str && matches!(err.as_ref(), Ty::Int | Ty::Bool))
                 || (is_c_abi_scalar_tuple_payload_type(ok.as_ref())
                     && is_c_abi_scalar_tuple_payload_type(err.as_ref()))
+                || (is_c_abi_scalar_vector_payload_type(ok.as_ref())
+                    && is_c_abi_scalar_vector_payload_type(err.as_ref()))
                 || (matches!(ok.as_ref(), Ty::Struct(_)) && matches!(err.as_ref(), Ty::Struct(_)))
                 || (is_c_abi_scalar_enum_payload_type(ok) && is_c_abi_scalar_enum_payload_type(err))
                 || c_abi_option_str_result_shape(ty).is_some()
@@ -291,6 +299,7 @@ pub(crate) fn c_abi_class(ty: &Ty) -> CAbiClass {
             Ty::List(elem) if is_c_abi_list_element_type(elem) => CAbiClass::ListOption,
             Ty::Tuple(_) if is_c_abi_scalar_tuple_payload_type(inner) => CAbiClass::TupleOption,
             Ty::Struct(_) => CAbiClass::StructOption,
+            Ty::Vector(..) if is_c_abi_scalar_vector_payload_type(inner) => CAbiClass::VectorOption,
             inner if is_c_abi_mixed_str_result_type(inner) => CAbiClass::MixedResultOption,
             inner if is_c_abi_str_result_type(inner) => CAbiClass::StrResultOption,
             inner if is_c_abi_option_str_result_type(inner) => CAbiClass::OptionStrResultOption,
@@ -315,6 +324,10 @@ pub(crate) fn c_abi_class(ty: &Ty) -> CAbiClass {
             } else if matches!(ok.as_ref(), Ty::Struct(_)) && matches!(err.as_ref(), Ty::Struct(_))
             {
                 CAbiClass::StructResult
+            } else if is_c_abi_scalar_vector_payload_type(ok)
+                && is_c_abi_scalar_vector_payload_type(err)
+            {
+                CAbiClass::VectorResult
             } else if is_c_abi_scalar_enum_payload_type(ok)
                 && is_c_abi_scalar_enum_payload_type(err)
             {
@@ -412,6 +425,20 @@ pub(crate) fn c_abi_scalar_vector_bool(ty: &Ty) -> bool {
     }
 }
 
+/// True when `ty` is a scalar vector admissible as an `Option`/`Result`
+/// C-ABI payload (D421): a fixed-width `Vector[Int|Bool, N]` with `N` in
+/// `1..=16`. One-lane payload rows pad a second zero word so every
+/// `Option`/`Result` payload row stays a memory aggregate.
+pub(crate) fn is_c_abi_scalar_vector_payload_type(ty: &Ty) -> bool {
+    is_c_abi_scalar_vector_type(ty)
+}
+
+/// C-ABI qword count of a scalar vector payload inside an `Option`/`Result`
+/// row (D421): the lane count padded to at least two words.
+pub(crate) fn c_abi_scalar_vector_payload_c_words(lanes: usize) -> usize {
+    lanes.max(2)
+}
+
 c_abi_class_predicates! {
     /// True for a `Option[(Int|Bool, Int|Bool)]` C-ABI value (D351).
     is_c_abi_tuple_option_type => TupleOption,
@@ -421,6 +448,17 @@ c_abi_class_predicates! {
     /// True for a `Result[(Int|Bool, Int|Bool), (Int|Bool, Int|Bool)]` C-ABI
     /// value (D351).
     is_c_abi_tuple_result_type => TupleResult,
+}
+
+c_abi_class_predicates! {
+    /// True for an `Option[Vector[Int|Bool, N]]` C-ABI value (D421).
+    is_c_abi_vector_option_type => VectorOption,
+}
+
+c_abi_class_predicates! {
+    /// True for a `Result[Vector[Int|Bool, N], Vector[Int|Bool, M]]` C-ABI
+    /// value (D421).
+    is_c_abi_vector_result_type => VectorResult,
 }
 
 c_abi_class_predicates! {
@@ -719,8 +757,47 @@ pub(crate) fn c_abi_tuple_result_c_words(ty: &Ty) -> Option<usize> {
     Some(1 + ok_words.max(err_words))
 }
 
+/// C-row qword count of a vector-shaped payload stored inside an
+/// `Option`/`Result` C-ABI row (D421): the D415 C row width padded to at
+/// least two payload words.
+pub(crate) fn c_abi_vector_payload_c_words(ty: &Ty) -> Option<usize> {
+    if !is_c_abi_scalar_vector_type(ty) {
+        return None;
+    }
+    Some(c_abi_scalar_vector_payload_c_words(
+        c_abi_scalar_vector_lanes(ty),
+    ))
+}
+
+/// C-row qword count of a vector-payload `Option[V]` C-ABI value (D421):
+/// one outer tag word followed by the payload's padded C row words.
+pub(crate) fn c_abi_vector_option_c_words(ty: &Ty) -> Option<usize> {
+    let Ty::Option(inner) = ty else {
+        return None;
+    };
+    if c_abi_class(ty) != CAbiClass::VectorOption {
+        return None;
+    }
+    c_abi_vector_payload_c_words(inner).map(|words| words + 1)
+}
+
+/// C-row qword count of a vector-payload `Result[V1, V2]` C-ABI value
+/// (D421): one outer tag word followed by the wider payload C row words.
+pub(crate) fn c_abi_vector_result_c_words(ty: &Ty) -> Option<usize> {
+    let Ty::Result(ok, err) = ty else {
+        return None;
+    };
+    if c_abi_class(ty) != CAbiClass::VectorResult {
+        return None;
+    }
+    let ok_words = c_abi_vector_payload_c_words(ok)?;
+    let err_words = c_abi_vector_payload_c_words(err)?;
+    Some(1 + ok_words.max(err_words))
+}
+
 /// Byte size of a C-ABI large aggregate, accounting for widened
-/// enum-, struct-, and tuple-payload `Option`/`Result` rows (D419, D420).
+/// enum-, struct-, tuple-, and vector-payload `Option`/`Result` rows
+/// (D419–D421).
 pub(crate) fn c_abi_large_bytes_with_defs(ty: &Ty, defs: TypeDefs<'_>) -> usize {
     if let Some(words) = c_abi_enum_option_c_words(ty, defs)
         .or_else(|| c_abi_enum_result_c_words(ty, defs))
@@ -728,6 +805,8 @@ pub(crate) fn c_abi_large_bytes_with_defs(ty: &Ty, defs: TypeDefs<'_>) -> usize 
         .or_else(|| c_abi_struct_result_c_words(ty, defs))
         .or_else(|| c_abi_tuple_option_c_words(ty))
         .or_else(|| c_abi_tuple_result_c_words(ty))
+        .or_else(|| c_abi_vector_option_c_words(ty))
+        .or_else(|| c_abi_vector_result_c_words(ty))
     {
         words * 8
     } else {
@@ -873,6 +952,7 @@ pub(crate) fn is_c_abi_large_option_type(ty: &Ty) -> bool {
             | CAbiClass::ListOption
             | CAbiClass::TupleOption
             | CAbiClass::StructOption
+            | CAbiClass::VectorOption
             | CAbiClass::EnumOption
             | CAbiClass::MixedResultOption
             | CAbiClass::StrResultOption
@@ -891,6 +971,7 @@ pub(crate) fn is_c_abi_option_type(ty: &Ty) -> bool {
             | CAbiClass::ListOption
             | CAbiClass::TupleOption
             | CAbiClass::StructOption
+            | CAbiClass::VectorOption
             | CAbiClass::EnumOption
             | CAbiClass::MixedResultOption
             | CAbiClass::StrResultOption
@@ -927,6 +1008,7 @@ pub(crate) fn is_c_abi_large_result_type(ty: &Ty) -> bool {
             | CAbiClass::OptionStrResult
             | CAbiClass::TupleResult
             | CAbiClass::StructResult
+            | CAbiClass::VectorResult
             | CAbiClass::EnumResult
     )
 }
@@ -945,6 +1027,8 @@ pub(crate) fn c_abi_large_fields(ty: &Ty) -> usize {
             .unwrap_or(0),
         CAbiClass::MixedResultOption | CAbiClass::StrResultOption | CAbiClass::OptionStrResult => 4,
         CAbiClass::OptionStrResultOption => 5,
+        CAbiClass::VectorOption => c_abi_vector_option_c_words(ty).unwrap_or(3),
+        CAbiClass::VectorResult => c_abi_vector_result_c_words(ty).unwrap_or(3),
         _ => 3,
     }
 }
@@ -964,6 +1048,7 @@ pub(crate) fn is_c_abi_result_type(ty: &Ty) -> bool {
             | CAbiClass::OptionStrResult
             | CAbiClass::TupleResult
             | CAbiClass::StructResult
+            | CAbiClass::VectorResult
             | CAbiClass::EnumResult
     )
 }

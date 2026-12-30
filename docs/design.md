@@ -535,9 +535,10 @@ explicit `E0001` diagnostic and keeps user type names program-global
   may mutate locals stays out of fragment. Fixed-width scalar vectors `Vector[Int|Bool, N]` (`1..=16`) have a C ABI
   mapping (D415): standalone extern/export values and C-ABI list elements use
   a named `%T.CVector_<N> = type { i64, ... }` aggregate of `N` `i64` words
-  with `Bool` lanes normalized to `0`/`1` in both directions; other vector
-  element types, lane counts outside `1..=16`, `Option`/`Result` over
-  vectors, and native Rust ABI vector signatures remain rejected (`E0009`). LLVM lowers them to
+  with `Bool` lanes normalized to `0`/`1` in both directions; D421 also admits
+  them as `Option`/`Result` payloads and their C-ABI list rows; other vector
+  element types, lane counts outside `1..=16`, nested vector options/results,
+  and native Rust ABI vector signatures remain rejected (`E0009`). LLVM lowers them to
   `<N x i64>`/`<N x i1>` through the D112 typed IR primitives (with checked
   vector overflow intrinsics only when used). No floats, tensors, dynamic
   widths, vector slices/arbitrary swizzles, or automatic vectorization
@@ -1370,6 +1371,9 @@ explicit `E0001` diagnostic and keeps user type names program-global
     per variant (D343/D418), scalar-user-enum-payload `Option`/`Result` values
     over any number of `Int`/`Bool` fields per variant (standalone D357/D419
     and `List[Option[E]]`/`List[Result[E1, E2]]` rows D358/D419; widened rows
+    described below), scalar-vector-payload `Option`/`Result` values and
+    `List[Option[Vector[...]]]`/`List[Result[Vector[...], Vector[...]]]` rows
+    over `Vector[Int|Bool, N]` with `N` in `1..=16` (D421; widened rows
     described below), struct- and tuple-payload `Option`/`Result` values over
     any scalar struct field count or any at-least-two-element scalar tuple
     arity (standalone D351/D355/D420 and
@@ -1413,7 +1417,8 @@ explicit `E0001` diagnostic and keeps user type names program-global
     (D419), struct- and tuple-payload `Option`/`Result` values and rows over
     any scalar struct field count or scalar tuple arity (D420), standalone
     fixed-width scalar vectors and their list
-    rows (D415), and scalar structural tuples with `Int`/`Bool` elements
+    rows (D415), vector-payload `Option`/`Result` values and their list rows
+    over scalar vectors (D421), and scalar structural tuples with `Int`/`Bool` elements
     (at least two elements) as standalone values or list elements (D349/D350,
     D417; two-element tuples keep the legacy standalone `Option`/`Result`
     payloads (D351) and D352 rows while wider tuples use widened D420 rows),
@@ -1987,10 +1992,23 @@ explicit `E0001` diagnostic and keeps user type names program-global
     (`byval` parameter and hidden `sret` return). LLVM and owned x86-64 share
     the classification and placement; wasm32 uses the same flattened/sret
     conventions as the other scalar aggregates, and list rows go through the
-    shared `%T.CList` conversions. Other vector element types, lane counts
-    outside `1..=16`, `Option`/`Result` over vectors, and Rust-ABI vector
-    signatures remain rejected. Vectors stay copy values with unchanged
-    internal layout and semantics.
+    shared `%T.CList` conversions. D421 also admits scalar vectors as
+    `Option`/`Result` payloads and C-ABI list rows: payloads use
+    `lanes.max(2)` C words (a zeroed pad word for one-lane vectors),
+    `Option[Vector[T, N]]` rows use `%T.COptionVector_<N>` with
+    `1 + max(2, N)` `i64` words, and
+    `Result[Vector[OkT, OkN], Vector[ErrT, ErrN]]` rows use
+    `%T.CResultVector_<OkN>_<ErrN>` with
+    `1 + max(ok_words, err_words)` `i64` words; word 0 is the normalized
+    outer tag (`0` `Some`/`Ok`, non-zero to `1`), active payload words
+    normalize `Bool` lanes and zero padding words, inactive `None` and short
+    or inactive `Result` sides zero remaining words, and native placement uses
+    `abi.rs` memory-passed sizing (`byval`/hidden `sret`) with stride-aware C
+    (`1 + max(2, N)` words) and internal (`1 + N` qwords) list rows. Other
+    vector element types, lane counts outside `1..=16`, nested vector
+    `Option`/`Result` payloads, and Rust-ABI vector signatures remain
+    rejected. Vectors stay copy values with unchanged internal layout and
+    semantics.
   Affine-payload user enums (D346/D347, C ABI list elements and standalone
   parameters and returns) are mapped as
   list elements (`List[E]`, recursively nested `List[List[E]]`, and composed

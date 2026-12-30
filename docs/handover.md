@@ -274,7 +274,12 @@ and scalar structural tuples to any field/element count with widened
 `%T.COptionStruct_<Name>`/`%T.CResultStruct_<Ok>_<Err>`/
 `%T.COptionTuple_<N>`/`%T.CResultTuple_<Ok>_<Err>` rows, shared `abi.rs`
 `byval`/hidden-`sret` memory placement, LLVM/owned/wasm conversions,
-differential and wasm fixtures, and updated C-ABI hints.
+differential and wasm fixtures, and updated C-ABI hints, and D421 extends
+C-ABI `Option`/`Result` payload values and list rows over fixed-width scalar
+vectors `Vector[Int|Bool, N]` (`1..=16`) with
+`%T.COptionVector_<N>`/`%T.CResultVector_<OkN>_<ErrN>` rows of
+`1 + max(payload C words)` `i64` words, shared `abi.rs` `byval`/hidden-`sret`
+memory placement, LLVM/owned/wasm conversions, and differential/wasm fixtures.
 
 The canonical pipeline is:
 
@@ -288,7 +293,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-30, current D420 suite):
+Measured on the current host (2026-12-30, current D421 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -308,13 +313,13 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 528 |
+| compiler unit tests | 531 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
 | trace cases | 48 |
 | prove cases | 240 |
-| wasm C exports | 239 |
+| wasm C exports | 258 |
 <!-- octo-dev counts end -->
 
 Self-contained verification commands:
@@ -1264,7 +1269,9 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   standalone scalar-payload user-enum values (D344/D418), `Option`/`Result`
   values and list rows over scalar user enums of any width (D419),
   struct- and tuple-payload `Option`/`Result` values and list rows over any
-  scalar struct field count or scalar tuple arity (D420), affine-payload
+  scalar struct field count or scalar tuple arity (D420), scalar-vector
+  `Option`/`Result` values and list rows over `Vector[Int|Bool, N]`
+  (`1..=16`, D421), affine-payload
   user-enum list elements (D346), standalone affine-payload
   user-enum values (D347), scalar structural tuples with at least two
   `Int`/`Bool` elements as standalone values or list elements (D349/D350,
@@ -1442,7 +1449,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   `Int`/`Bool` fields per variant with widened
   `%T.COptionEnum_<Name>`/`%T.CResultEnum_<Ok>_<Err>` rows, shared `abi.rs`
   `byval`/hidden-`sret` memory placement, LLVM/owned/wasm conversions, and
-  differential/wasm tests, D346 extends the C-ABI list path to
+  differential/wasm tests, D421 extends C-ABI `Option`/`Result` payload
+  values and list rows over fixed-width scalar vectors to
+  `%T.COptionVector_<N>`/`%T.CResultVector_<OkN>_<ErrN>` rows of
+  `1 + max(payload C words)` `i64` words with shared `abi.rs` memory
+  placement, LLVM/owned/wasm conversions, and differential/wasm tests, D346
+  extends the C-ABI list path to
   affine-payload user enums with a 24-byte `%T.CEnumAffine` row and string
   ownership transfer/cloning, D347 extends the same row to standalone
   affine-payload user-enum parameters/returns on LLVM and owned x86-64, and
@@ -1964,7 +1976,7 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   (including `Option[Option[Str]]`) through `enum_info_ty`, leaving nested
   tuple/vector leaves rejected; D341 later enables nested tuple leaves while
   nested vector leaves remain rejected until D342.
-- **C-ABI list pitfalls (D036, D095, D097, D321, D323, D324, D325, D326, D327, D328, D329, D343, D344, D346, D347, D418, D419):**
+- **C-ABI list pitfalls (D036, D095, D097, D321, D323, D324, D325, D326, D327, D328, D329, D343, D344, D346, D347, D418, D419, D421):**
   `List[T]` over `Int`, `Bool`, `Str`, scalar-payload `Option`/`Result`,
   scalar- or affine-payload user enums, direct nested scalar
   `Option[Option[Int]]`/`Option[Option[Bool]]`, affine `Option[Str]`/
@@ -2571,15 +2583,27 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   Do not let the one/two-field payload helpers
   (`c_abi_scalar_struct_bools`/`c_abi_scalar_struct_qwords`) see wide
   standalone rows.
-- **Scalar vector C-ABI pitfalls (D415):** fixed-width scalar vectors are
-  C-ABI eligible only for `Vector[Int|Bool, N]` with `N` in `1..=16` as
-  standalone extern/export values and recursively nested C-ABI list elements;
-  other element types, out-of-range lanes, `Option`/`Result` over vectors, and
-  Rust-ABI vectors stay rejected. SysV placement stays single-source in
-  `abi.rs`: one/two lanes use GP slots, three or more use `byval`/hidden
-  `sret` memory passing. `Bool` lanes normalize `0`/`1` in both directions.
-  Do not introduce backend-local ABI rules, change internal vector layout, or
-  widen vector shapes without a new decision.
+- **Scalar vector C-ABI pitfalls (D415/D421):** fixed-width scalar vectors
+  are C-ABI eligible only for `Vector[Int|Bool, N]` with `N` in `1..=16` as
+  standalone extern/export values, recursively nested C-ABI list elements,
+  and (D421) `Option`/`Result` payloads and `List[Option[...]]`/
+  `List[Result[...]]` rows; other element types, out-of-range lanes, nested
+  vector `Option`/`Result` payloads, and Rust-ABI vectors stay rejected.
+  SysV placement stays single-source in `abi.rs`: one/two lanes use GP slots,
+  three or more use `byval`/hidden `sret` memory passing. `Bool` lanes
+  normalize `0`/`1` in both directions. D421 vector-payload rows use
+  `%T.COptionVector_<N>`/`%T.CResultVector_<OkN>_<ErrN>` with
+  `lanes.max(2)` C words per payload (one-lane vectors add a zeroed pad word),
+  normalized outer tags (`0`/`1`), normalized active `Bool` lanes, and zeroed
+  padding/inactive/short-side words in both directions; `abi.rs` owns payload
+  and row sizing (`c_abi_scalar_vector_payload_c_words`,
+  `c_abi_vector_payload_c_words`, `c_abi_vector_option_c_words`,
+  `c_abi_vector_result_c_words`) and LLVM/owned/wasm share the C stride
+  (`1 + max(2, N)` words) versus the internal enum stride (`1 + N` qwords),
+  so one-lane rows differ by one padding word. Extend all eight owned
+  extern/export list guard/dispatch/allocation-stride sites together when
+  touching vector rows. Do not introduce backend-local ABI rules, change
+  internal vector layout, or widen vector shapes without a new decision.
 - **Interface cache-only boundary (D413):** module interfaces carry public
   declarations, contracts, traits/impls, generic signatures, exports, and
   externs, but never generic template bodies/digests or proof-summary
@@ -2711,7 +2735,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D420 is the latest recorded slice (C-ABI `Option`/`Result` payload values
+D421 is the latest recorded slice (C-ABI `Option`/`Result` payload values
+and list rows over fixed-width scalar vectors `Vector[Int|Bool, N]`
+(`1..=16`): `%T.COptionVector_<N>`/`%T.CResultVector_<OkN>_<ErrN>` rows of
+`1 + max(payload C words)` `i64` words with `lanes.max(2)` payload words,
+shared `abi.rs` `byval`/hidden-`sret` memory placement, LLVM/owned/wasm
+conversions, resolver hint updates, differential and wasm fixtures, and
+refreshed snapshots), following D420 (C-ABI `Option`/`Result` payload values
 and list rows over scalar user structs and scalar structural tuples of any
 field/element count: widened
 `%T.COptionStruct_<Name>`/`%T.CResultStruct_<Ok>_<Err>`/

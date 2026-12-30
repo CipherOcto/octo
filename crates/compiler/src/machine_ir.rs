@@ -166,6 +166,8 @@ pub enum AbiClass {
     TupleResult,
     StructOption,
     StructResult,
+    VectorOption,
+    VectorResult,
     EnumOption,
     EnumResult,
     ScalarTuple,
@@ -200,6 +202,8 @@ impl AbiClass {
             AbiClass::TupleResult => "tuple-result",
             AbiClass::StructOption => "struct-option",
             AbiClass::StructResult => "struct-result",
+            AbiClass::VectorOption => "vector-option",
+            AbiClass::VectorResult => "vector-result",
             AbiClass::EnumOption => "enum-option",
             AbiClass::EnumResult => "enum-result",
             AbiClass::ScalarTuple => "scalar-tuple",
@@ -322,6 +326,11 @@ fn is_c_abi_scalar_vector(ty: &Type) -> bool {
         ty,
         Type::Vector { lanes, .. } if (1..=16).contains(lanes)
     )
+}
+
+/// Scalar vector admissible as an `Option`/`Result` C-ABI payload (D421).
+fn is_c_abi_scalar_vector_payload(ty: &Type) -> bool {
+    is_c_abi_scalar_vector(ty)
 }
 
 /// True for a scalar enum-shaped 2-qword C-ABI payload (D361): a user enum
@@ -485,6 +494,7 @@ fn is_c_abi_nested_list_elem(ty: &Type) -> bool {
             match inner.as_ref() {
                 Type::Int | Type::Bool | Type::Str => true,
                 Type::Tuple(_) if is_c_abi_scalar_tuple_payload(inner.as_ref()) => true,
+                Type::Vector { .. } if is_c_abi_scalar_vector_payload(inner.as_ref()) => true,
                 Type::List(elem) => is_c_abi_list_elem(elem),
                 ty if is_c_abi_scalar_struct_payload(ty) => true,
                 ty if is_c_abi_mixed_str_result(ty) => true,
@@ -504,6 +514,8 @@ fn is_c_abi_nested_list_elem(ty: &Type) -> bool {
                     && is_c_abi_scalar_tuple_payload(err.as_ref()))
                 || (is_c_abi_scalar_struct_payload(ok.as_ref())
                     && is_c_abi_scalar_struct_payload(err.as_ref()))
+                || (is_c_abi_scalar_vector_payload(ok.as_ref())
+                    && is_c_abi_scalar_vector_payload(err.as_ref()))
                 || (is_c_abi_scalar_enum_list_payload(ok.as_ref())
                     && is_c_abi_scalar_enum_list_payload(err.as_ref()))
                 || is_c_abi_option_str_result(ty)
@@ -527,6 +539,7 @@ fn is_c_abi_list_elem(ty: &Type) -> bool {
             match inner.as_ref() {
                 Type::Int | Type::Bool | Type::Str => true,
                 Type::Tuple(_) if is_c_abi_scalar_tuple_payload(inner.as_ref()) => true,
+                Type::Vector { .. } if is_c_abi_scalar_vector_payload(inner.as_ref()) => true,
                 Type::List(elem) => is_c_abi_list_elem(elem),
                 ty if is_c_abi_scalar_struct_payload(ty) => true,
                 ty if is_c_abi_mixed_str_result(ty) => true,
@@ -546,6 +559,8 @@ fn is_c_abi_list_elem(ty: &Type) -> bool {
                     && is_c_abi_scalar_tuple_payload(err.as_ref()))
                 || (is_c_abi_scalar_struct_payload(ok.as_ref())
                     && is_c_abi_scalar_struct_payload(err.as_ref()))
+                || (is_c_abi_scalar_vector_payload(ok.as_ref())
+                    && is_c_abi_scalar_vector_payload(err.as_ref()))
                 || (is_c_abi_scalar_enum_list_payload(ok.as_ref())
                     && is_c_abi_scalar_enum_list_payload(err.as_ref()))
                 || is_c_abi_option_str_result(ty)
@@ -579,6 +594,9 @@ fn c_abi_class(ty: &Type) -> AbiClass {
                     Type::Struct { .. } if is_c_abi_scalar_struct_payload(inner) => {
                         AbiClass::StructOption
                     }
+                    Type::Vector { .. } if is_c_abi_scalar_vector_payload(inner) => {
+                        AbiClass::VectorOption
+                    }
                     ty if is_c_abi_mixed_str_result(ty) => AbiClass::MixedResultOption,
                     ty if is_c_abi_str_result(ty) => AbiClass::StrResultOption,
                     ty if is_c_abi_option_str_result(ty) => AbiClass::OptionStrResultOption,
@@ -602,6 +620,8 @@ fn c_abi_class(ty: &Type) -> AbiClass {
                 AbiClass::TupleResult
             } else if is_c_abi_scalar_struct_payload(ok) && is_c_abi_scalar_struct_payload(err) {
                 AbiClass::StructResult
+            } else if is_c_abi_scalar_vector_payload(ok) && is_c_abi_scalar_vector_payload(err) {
+                AbiClass::VectorResult
             } else if is_c_abi_scalar_enum_payload(ok) && is_c_abi_scalar_enum_payload(err) {
                 AbiClass::EnumResult
             } else if is_c_abi_option_str_result(ty) {
@@ -640,6 +660,8 @@ fn c_abi_ownership(ty: &Type, is_return: bool) -> AbiOwnership {
         | AbiClass::TupleResult
         | AbiClass::StructOption
         | AbiClass::StructResult
+        | AbiClass::VectorOption
+        | AbiClass::VectorResult
         | AbiClass::EnumOption
         | AbiClass::EnumResult
         | AbiClass::ScalarTuple
@@ -4295,6 +4317,49 @@ mod tests {
         assert!(rust.iter().any(|error| error.contains("option<i64>")));
         assert!(rust.iter().any(|error| error.contains("return type")));
 
+        let vector_option = Function {
+            symbol: "octo_fn_vector_option".to_string(),
+            entry: 0,
+            params: vec![
+                (
+                    VReg(0),
+                    Type::Option(Box::new(Type::Vector {
+                        elem: VectorElem::Int,
+                        lanes: 4,
+                    })),
+                ),
+                (
+                    VReg(1),
+                    Type::Result(
+                        Box::new(Type::Vector {
+                            elem: VectorElem::Int,
+                            lanes: 4,
+                        }),
+                        Box::new(Type::Vector {
+                            elem: VectorElem::Bool,
+                            lanes: 2,
+                        }),
+                    ),
+                ),
+            ],
+            ret_ty: Type::Option(Box::new(Type::Vector {
+                elem: VectorElem::Bool,
+                lanes: 1,
+            })),
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let vector = vector_option
+            .export_signature(AbiFlavor::C, "vector")
+            .expect("C vector option/result signature");
+        assert_eq!(
+            vector.render(),
+            "export vector abi=C params=[option<<4 x i64>>:vector-option/copy, result<<4 x i64>, <2 x i1>>:vector-result/copy] ret=vector-option/copy"
+        );
+
         let unsupported_option = Function {
             symbol: "octo_fn_bad_option".to_string(),
             entry: 0,
@@ -4302,7 +4367,7 @@ mod tests {
                 VReg(0),
                 Type::Option(Box::new(Type::Vector {
                     elem: VectorElem::Int,
-                    lanes: 2,
+                    lanes: 17,
                 })),
             )],
             ret_ty: Type::Unit,

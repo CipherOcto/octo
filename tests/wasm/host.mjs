@@ -6229,6 +6229,207 @@ console.log(`wasm_wtuple_res_rows_make=${wtupleResRowsMakeRendered}`);
 if (wtupleResRowsMake.ptr) e.octo_free(wtupleResRowsMake.ptr);
 e.octo_free(wtupleResRowsMakeOut);
 
+
+// D421: scalar vector Option/Result C rows: Option[Vector[Int, 4]] and
+// Result[Vector[Int, 4], Vector[Bool, 2]] rows are 5 words; one-lane
+// Vector[Bool, 1] payloads are padded to 2 words (3-word rows).
+function writeCWordsRow(base, values) {
+  for (const [index, value] of values.entries()) {
+    dv().setBigInt64(base + index * 8, BigInt(value), true);
+  }
+}
+
+const voptOut = e.octo_alloc(40n);
+e.wasm_vopt_make(voptOut);
+const voptMade = readCWordsRow(voptOut, 5);
+check(voptMade.join(",") === "0,7,-2,3,4", `vopt make ${voptMade}`);
+console.log(`wasm_vopt_make=${voptMade.join(",")}`);
+e.wasm_vopt_none(voptOut);
+const voptNone = readCWordsRow(voptOut, 5);
+check(voptNone.join(",") === "1,0,0,0,0", `vopt none ${voptNone}`);
+console.log(`wasm_vopt_none=${voptNone.join(",")}`);
+e.wasm_vopt_echo(voptOut, 0n, 9n, -2n, 3n, 4n);
+const voptEcho = readCWordsRow(voptOut, 5);
+check(voptEcho.join(",") === "0,9,-2,3,4", `vopt echo ${voptEcho}`);
+console.log(`wasm_vopt_echo_some=${voptEcho.join(",")}`);
+e.wasm_vopt_echo(voptOut, 7n, 1n, 2n, 3n, 4n);
+const voptEchoBad = readCWordsRow(voptOut, 5);
+check(voptEchoBad.join(",") === "1,0,0,0,0", `vopt echo bad outer ${voptEchoBad}`);
+console.log(`wasm_vopt_echo_bad_outer=${voptEchoBad.join(",")}`);
+e.octo_free(voptOut);
+
+const vboolOut = e.octo_alloc(24n);
+e.wasm_vbool_none(vboolOut);
+const vboolNone = readCWordsRow(vboolOut, 3);
+check(vboolNone.join(",") === "1,0,0", `vbool none ${vboolNone}`);
+console.log(`wasm_vbool_none=${vboolNone.join(",")}`);
+e.wasm_vbool_echo(vboolOut, 0n, 7n, 99n);
+const vboolEcho = readCWordsRow(vboolOut, 3);
+check(vboolEcho.join(",") === "0,1,0", `vbool echo ${vboolEcho}`);
+console.log(`wasm_vbool_echo_true=${vboolEcho.join(",")}`);
+e.wasm_vbool_echo(vboolOut, 0n, 0n, 99n);
+const vboolEchoFalse = readCWordsRow(vboolOut, 3);
+check(vboolEchoFalse.join(",") === "0,0,0", `vbool echo false ${vboolEchoFalse}`);
+console.log(`wasm_vbool_echo_false=${vboolEchoFalse.join(",")}`);
+e.wasm_vbool_echo(vboolOut, 5n, 1n, 0n);
+const vboolEchoBad = readCWordsRow(vboolOut, 3);
+check(vboolEchoBad.join(",") === "1,0,0", `vbool echo bad outer ${vboolEchoBad}`);
+console.log(`wasm_vbool_echo_bad_outer=${vboolEchoBad.join(",")}`);
+e.octo_free(vboolOut);
+
+const vresOut = e.octo_alloc(40n);
+e.wasm_vres_ok(vresOut);
+const vresOk = readCWordsRow(vresOut, 5);
+check(vresOk.join(",") === "0,1,2,3,4", `vres ok ${vresOk}`);
+console.log(`wasm_vres_ok=${vresOk.join(",")}`);
+e.wasm_vres_err(vresOut);
+const vresErr = readCWordsRow(vresOut, 5);
+check(vresErr.join(",") === "1,1,0,0,0", `vres err ${vresErr}`);
+console.log(`wasm_vres_err=${vresErr.join(",")}`);
+e.wasm_vres_echo(vresOut, 0n, 9n, -2n, 3n, 4n);
+const vresEchoOk = readCWordsRow(vresOut, 5);
+check(vresEchoOk.join(",") === "0,9,-2,3,4", `vres echo ok ${vresEchoOk}`);
+console.log(`wasm_vres_echo_ok=${vresEchoOk.join(",")}`);
+e.wasm_vres_echo(vresOut, 5n, 1n, 0n, 99n, 99n);
+const vresEchoErr = readCWordsRow(vresOut, 5);
+check(vresEchoErr.join(",") === "1,1,0,0,0", `vres echo err ${vresEchoErr}`);
+console.log(`wasm_vres_echo_err=${vresEchoErr.join(",")}`);
+e.wasm_vres_echo(vresOut, 1n, 7n, 0n, 99n, 99n);
+const vresEchoErrNorm = readCWordsRow(vresOut, 5);
+check(vresEchoErrNorm.join(",") === "1,1,0,0,0", `vres echo err norm ${vresEchoErrNorm}`);
+console.log(`wasm_vres_echo_err_norm=${vresEchoErrNorm.join(",")}`);
+e.octo_free(vresOut);
+
+const vres11Out = e.octo_alloc(24n);
+e.wasm_vres11_ok(vres11Out);
+const vres11Ok = readCWordsRow(vres11Out, 3);
+check(vres11Ok.join(",") === "0,1,0", `vres11 ok ${vres11Ok}`);
+console.log(`wasm_vres11_ok=${vres11Ok.join(",")}`);
+e.wasm_vres11_err(vres11Out);
+const vres11Err = readCWordsRow(vres11Out, 3);
+check(vres11Err.join(",") === "1,0,0", `vres11 err ${vres11Err}`);
+console.log(`wasm_vres11_err=${vres11Err.join(",")}`);
+e.wasm_vres11_echo(vres11Out, 0n, 7n, 99n);
+const vres11EchoOk = readCWordsRow(vres11Out, 3);
+check(vres11EchoOk.join(",") === "0,1,0", `vres11 echo ok ${vres11EchoOk}`);
+console.log(`wasm_vres11_echo_ok=${vres11EchoOk.join(",")}`);
+e.wasm_vres11_echo(vres11Out, 5n, 0n, 99n);
+const vres11EchoErr = readCWordsRow(vres11Out, 3);
+check(vres11EchoErr.join(",") === "1,0,0", `vres11 echo err ${vres11EchoErr}`);
+console.log(`wasm_vres11_echo_err=${vres11EchoErr.join(",")}`);
+e.octo_free(vres11Out);
+
+const voptRowsEchoOut = e.octo_alloc(16n);
+const voptRowsEchoInput = e.octo_alloc(120n);
+writeCWordsRow(Number(voptRowsEchoInput), [0, 1, 2, 3, 4]);
+writeCWordsRow(Number(voptRowsEchoInput) + 40, [1, 9, 9, 9, 9]);
+writeCWordsRow(Number(voptRowsEchoInput) + 80, [5, -1, 2, -3, 4]);
+e.wasm_vopt_rows_echo(voptRowsEchoOut, voptRowsEchoInput, 3n);
+const voptRowsEcho = readCList(voptRowsEchoOut);
+const voptRowsEchoRendered = readCWordsRowList(voptRowsEcho, 5);
+check(
+  voptRowsEchoRendered === "3:[0,1,2,3,4];[1,0,0,0,0];[1,0,0,0,0]",
+  `vopt rows echo ${voptRowsEchoRendered}`,
+);
+console.log(`wasm_vopt_rows_echo=${voptRowsEchoRendered}`);
+if (voptRowsEcho.ptr) e.octo_free(voptRowsEcho.ptr);
+e.octo_free(voptRowsEchoOut);
+
+const voptRowsMakeOut = e.octo_alloc(16n);
+e.wasm_vopt_rows_make(voptRowsMakeOut);
+const voptRowsMake = readCList(voptRowsMakeOut);
+const voptRowsMakeRendered = readCWordsRowList(voptRowsMake, 5);
+check(
+  voptRowsMakeRendered === "2:[0,1,2,3,4];[1,0,0,0,0]",
+  `vopt rows make ${voptRowsMakeRendered}`,
+);
+console.log(`wasm_vopt_rows_make=${voptRowsMakeRendered}`);
+if (voptRowsMake.ptr) e.octo_free(voptRowsMake.ptr);
+e.octo_free(voptRowsMakeOut);
+
+const vboolRowsEchoOut = e.octo_alloc(16n);
+const vboolRowsEchoInput = e.octo_alloc(72n);
+writeCWordsRow(Number(vboolRowsEchoInput), [0, 7, 99]);
+writeCWordsRow(Number(vboolRowsEchoInput) + 24, [1, 1, 1]);
+writeCWordsRow(Number(vboolRowsEchoInput) + 48, [0, 0, 99]);
+e.wasm_vbool_rows_echo(vboolRowsEchoOut, vboolRowsEchoInput, 3n);
+const vboolRowsEcho = readCList(vboolRowsEchoOut);
+const vboolRowsEchoRendered = readCWordsRowList(vboolRowsEcho, 3);
+check(
+  vboolRowsEchoRendered === "3:[0,1,0];[1,0,0];[0,0,0]",
+  `vbool rows echo ${vboolRowsEchoRendered}`,
+);
+console.log(`wasm_vbool_rows_echo=${vboolRowsEchoRendered}`);
+if (vboolRowsEcho.ptr) e.octo_free(vboolRowsEcho.ptr);
+e.octo_free(vboolRowsEchoOut);
+
+const vboolRowsMakeOut = e.octo_alloc(16n);
+e.wasm_vbool_rows_make(vboolRowsMakeOut);
+const vboolRowsMake = readCList(vboolRowsMakeOut);
+const vboolRowsMakeRendered = readCWordsRowList(vboolRowsMake, 3);
+check(
+  vboolRowsMakeRendered === "2:[0,1,0];[1,0,0]",
+  `vbool rows make ${vboolRowsMakeRendered}`,
+);
+console.log(`wasm_vbool_rows_make=${vboolRowsMakeRendered}`);
+if (vboolRowsMake.ptr) e.octo_free(vboolRowsMake.ptr);
+e.octo_free(vboolRowsMakeOut);
+
+const vresRowsEchoOut = e.octo_alloc(16n);
+const vresRowsEchoInput = e.octo_alloc(120n);
+writeCWordsRow(Number(vresRowsEchoInput), [0, 2, 3, 4, 5]);
+writeCWordsRow(Number(vresRowsEchoInput) + 40, [5, 7, 0, 99, 99]);
+writeCWordsRow(Number(vresRowsEchoInput) + 80, [1, 0, 3, 99, 99]);
+e.wasm_vres_rows_echo(vresRowsEchoOut, vresRowsEchoInput, 3n);
+const vresRowsEcho = readCList(vresRowsEchoOut);
+const vresRowsEchoRendered = readCWordsRowList(vresRowsEcho, 5);
+check(
+  vresRowsEchoRendered === "3:[0,2,3,4,5];[1,1,0,0,0];[1,0,1,0,0]",
+  `vres rows echo ${vresRowsEchoRendered}`,
+);
+console.log(`wasm_vres_rows_echo=${vresRowsEchoRendered}`);
+if (vresRowsEcho.ptr) e.octo_free(vresRowsEcho.ptr);
+e.octo_free(vresRowsEchoOut);
+
+const vresRowsMakeOut = e.octo_alloc(16n);
+e.wasm_vres_rows_make(vresRowsMakeOut);
+const vresRowsMake = readCList(vresRowsMakeOut);
+const vresRowsMakeRendered = readCWordsRowList(vresRowsMake, 5);
+check(
+  vresRowsMakeRendered === "2:[0,1,2,3,4];[1,1,0,0,0]",
+  `vres rows make ${vresRowsMakeRendered}`,
+);
+console.log(`wasm_vres_rows_make=${vresRowsMakeRendered}`);
+if (vresRowsMake.ptr) e.octo_free(vresRowsMake.ptr);
+e.octo_free(vresRowsMakeOut);
+
+const vres11RowsEchoOut = e.octo_alloc(16n);
+const vres11RowsEchoInput = e.octo_alloc(48n);
+writeCWordsRow(Number(vres11RowsEchoInput), [0, 5, 99]);
+writeCWordsRow(Number(vres11RowsEchoInput) + 24, [4, 0, 99]);
+e.wasm_vres11_rows_echo(vres11RowsEchoOut, vres11RowsEchoInput, 2n);
+const vres11RowsEcho = readCList(vres11RowsEchoOut);
+const vres11RowsEchoRendered = readCWordsRowList(vres11RowsEcho, 3);
+check(
+  vres11RowsEchoRendered === "2:[0,1,0];[1,0,0]",
+  `vres11 rows echo ${vres11RowsEchoRendered}`,
+);
+console.log(`wasm_vres11_rows_echo=${vres11RowsEchoRendered}`);
+if (vres11RowsEcho.ptr) e.octo_free(vres11RowsEcho.ptr);
+e.octo_free(vres11RowsEchoOut);
+
+const vres11RowsMakeOut = e.octo_alloc(16n);
+e.wasm_vres11_rows_make(vres11RowsMakeOut);
+const vres11RowsMake = readCList(vres11RowsMakeOut);
+const vres11RowsMakeRendered = readCWordsRowList(vres11RowsMake, 3);
+check(
+  vres11RowsMakeRendered === "2:[0,1,0];[1,0,0]",
+  `vres11 rows make ${vres11RowsMakeRendered}`,
+);
+console.log(`wasm_vres11_rows_make=${vres11RowsMakeRendered}`);
+if (vres11RowsMake.ptr) e.octo_free(vres11RowsMake.ptr);
+e.octo_free(vres11RowsMakeOut);
+
 e.octo_runtime_finish();
 console.log("wasm_finish=ok");
 

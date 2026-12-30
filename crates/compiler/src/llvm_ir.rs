@@ -26,6 +26,7 @@ use crate::abi::{
     c_abi_scalar_tuple_passing, c_abi_scalar_user_enum_c_words, c_abi_scalar_user_enum_is_memory,
     c_abi_scalar_user_enum_max_fields, c_abi_scalar_user_enum_passing, c_abi_struct_option_c_words,
     c_abi_struct_result_c_words, c_abi_tuple_option_c_words, c_abi_tuple_result_c_words,
+    c_abi_vector_option_c_words, c_abi_vector_payload_c_words, c_abi_vector_result_c_words,
     is_c_abi_affine_user_enum_type, is_c_abi_enum_option_type, is_c_abi_enum_result_type,
     is_c_abi_large_option_type, is_c_abi_large_result_type, is_c_abi_list_element_type,
     is_c_abi_list_option_type, is_c_abi_mixed_result_option_type, is_c_abi_mixed_str_result_type,
@@ -36,7 +37,8 @@ use crate::abi::{
     is_c_abi_scalar_tuple_type, is_c_abi_scalar_user_enum_type, is_c_abi_scalar_vector_type,
     is_c_abi_str_option_type, is_c_abi_str_result_option_type, is_c_abi_str_result_type,
     is_c_abi_struct_option_type, is_c_abi_struct_result_type, is_c_abi_tuple_option_type,
-    is_c_abi_tuple_result_type, sysv_call_layout,
+    is_c_abi_tuple_result_type, is_c_abi_vector_option_type, is_c_abi_vector_result_type,
+    sysv_call_layout,
 };
 use crate::diag::Span;
 use crate::hir::{self, BinOp, Callee, FunctionId, LocalId, LocalKind, Ty, TypeDefs, UnaryOp};
@@ -675,6 +677,39 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target, scope: Option<&
         ));
     }
     for (name, words) in &wide_cresult_tuples {
+        module
+            .types
+            .push(NamedType::new(name, Type::Struct(vec![Type::I64; *words])));
+    }
+    let mut wide_coption_vectors: BTreeMap<String, usize> = BTreeMap::new();
+    let mut wide_cresult_vectors: BTreeMap<String, usize> = BTreeMap::new();
+    for function in &program.externs {
+        if function.abi == "C" {
+            for ty in &function.params {
+                collect_vector_option_type_uses(ty, &mut wide_coption_vectors);
+                collect_vector_result_type_uses(ty, &mut wide_cresult_vectors);
+            }
+            collect_vector_option_type_uses(&function.ret_ty, &mut wide_coption_vectors);
+            collect_vector_result_type_uses(&function.ret_ty, &mut wide_cresult_vectors);
+        }
+    }
+    for function in &program.functions {
+        if function.export_abi.as_deref() == Some("C") {
+            for id in &function.params {
+                let ty = &function.locals[*id as usize].ty;
+                collect_vector_option_type_uses(ty, &mut wide_coption_vectors);
+                collect_vector_result_type_uses(ty, &mut wide_cresult_vectors);
+            }
+            collect_vector_option_type_uses(&function.ret_ty, &mut wide_coption_vectors);
+            collect_vector_result_type_uses(&function.ret_ty, &mut wide_cresult_vectors);
+        }
+    }
+    for (name, words) in &wide_coption_vectors {
+        module
+            .types
+            .push(NamedType::new(name, Type::Struct(vec![Type::I64; *words])));
+    }
+    for (name, words) in &wide_cresult_vectors {
         module
             .types
             .push(NamedType::new(name, Type::Struct(vec![Type::I64; *words])));
@@ -1388,6 +1423,38 @@ fn cabi_struct_result_llvm_name(ty: &Ty, defs: TypeDefs<'_>) -> String {
     }
 }
 
+/// Short shape token for one scalar vector payload inside a named
+/// vector-payload `Option`/`Result` row (D421): its lane count.
+fn cabi_vector_payload_type_tag(ty: &Ty) -> String {
+    match ty {
+        Ty::Vector(_, lanes) if is_c_abi_scalar_vector_type(ty) => lanes.to_string(),
+        _ => unreachable!("scalar vector payload expected"),
+    }
+}
+
+/// Named C-ABI row type of a vector-payload `Option[V]` (D421):
+/// `%T.COptionVector_<N> = { i64, ... }` with `1 + max(2, N)` words.
+fn cabi_vector_option_llvm_name(ty: &Ty) -> String {
+    let Ty::Option(inner) = ty else {
+        unreachable!("vector shaped option expected")
+    };
+    format!("%T.COptionVector_{}", cabi_vector_payload_type_tag(inner))
+}
+
+/// Named C-ABI row type of a vector-payload `Result[V1, V2]` (D421):
+/// `%T.CResultVector_<Ok>_<Err> = { i64, ... }` with
+/// `1 + max(max(2, Ok lanes), max(2, Err lanes))` words.
+fn cabi_vector_result_llvm_name(ty: &Ty) -> String {
+    let Ty::Result(ok, err) = ty else {
+        unreachable!("vector shaped result expected")
+    };
+    format!(
+        "%T.CResultVector_{}_{}",
+        cabi_vector_payload_type_tag(ok),
+        cabi_vector_payload_type_tag(err)
+    )
+}
+
 fn cabi_option_llvm(ty: &Ty, defs: TypeDefs<'_>) -> String {
     if is_c_abi_nested_scalar_option_type(ty) {
         cabi_nested_scalar_option_llvm(ty)
@@ -1395,6 +1462,8 @@ fn cabi_option_llvm(ty: &Ty, defs: TypeDefs<'_>) -> String {
         cabi_tuple_option_llvm_name(ty)
     } else if is_c_abi_struct_option_type(ty) {
         cabi_struct_option_llvm_name(ty, defs)
+    } else if is_c_abi_vector_option_type(ty) {
+        cabi_vector_option_llvm_name(ty)
     } else if is_c_abi_mixed_result_option_type(ty) {
         "%T.COptionMixedResult".to_string()
     } else if is_c_abi_str_result_option_type(ty) {
@@ -1425,6 +1494,8 @@ fn cabi_result_llvm(ty: &Ty, defs: TypeDefs<'_>) -> String {
         cabi_tuple_result_llvm_name(ty)
     } else if is_c_abi_struct_result_type(ty) {
         cabi_struct_result_llvm_name(ty, defs)
+    } else if is_c_abi_vector_result_type(ty) {
+        cabi_vector_result_llvm_name(ty)
     } else if is_c_abi_enum_result_type(ty) {
         cabi_enum_result_llvm_name(ty, defs)
     } else if is_c_abi_option_str_result_type(ty) {
@@ -1988,6 +2059,50 @@ fn collect_tuple_result_type_uses(ty: &Ty, legacy: &mut bool, wide: &mut BTreeMa
         Ty::Result(ok, err) => {
             collect_tuple_result_type_uses(ok, legacy, wide);
             collect_tuple_result_type_uses(err, legacy, wide);
+        }
+        _ => {}
+    }
+}
+
+/// Collect vector-payload `Option[V]` named-type uses (D421): every scalar
+/// vector payload uses `%T.COptionVector_<N>` sized to
+/// `1 + max(2, N)` words.
+fn collect_vector_option_type_uses(ty: &Ty, wide: &mut BTreeMap<String, usize>) {
+    if is_c_abi_vector_option_type(ty) {
+        if let Some(words) = c_abi_vector_option_c_words(ty) {
+            wide.insert(cabi_vector_option_llvm_name(ty), words);
+        }
+        return;
+    }
+    match ty {
+        Ty::List(inner) | Ty::Option(inner) => {
+            collect_vector_option_type_uses(inner, wide);
+        }
+        Ty::Result(ok, err) => {
+            collect_vector_option_type_uses(ok, wide);
+            collect_vector_option_type_uses(err, wide);
+        }
+        _ => {}
+    }
+}
+
+/// Collect vector-payload `Result[V1, V2]` named-type uses (D421): every
+/// scalar vector payload uses `%T.CResultVector_<Ok>_<Err>` sized to
+/// `1 + max(max(2, ok lanes), max(2, err lanes))` words.
+fn collect_vector_result_type_uses(ty: &Ty, wide: &mut BTreeMap<String, usize>) {
+    if is_c_abi_vector_result_type(ty) {
+        if let Some(words) = c_abi_vector_result_c_words(ty) {
+            wide.insert(cabi_vector_result_llvm_name(ty), words);
+        }
+        return;
+    }
+    match ty {
+        Ty::List(inner) | Ty::Option(inner) => {
+            collect_vector_result_type_uses(inner, wide);
+        }
+        Ty::Result(ok, err) => {
+            collect_vector_result_type_uses(ok, wide);
+            collect_vector_result_type_uses(err, wide);
         }
         _ => {}
     }
@@ -4639,6 +4754,8 @@ impl Codegen<'_> {
             cabi_tuple_option_llvm_name(inner_ty)
         } else if is_c_abi_struct_option_type(inner_ty) {
             cabi_struct_option_llvm_name(inner_ty, self.defs)
+        } else if is_c_abi_vector_option_type(inner_ty) {
+            cabi_vector_option_llvm_name(inner_ty)
         } else if is_c_abi_mixed_result_option_type(inner_ty) {
             "%T.COptionMixedResult".to_string()
         } else if is_c_abi_str_result_option_type(inner_ty) {
@@ -4657,6 +4774,8 @@ impl Codegen<'_> {
             cabi_tuple_result_llvm_name(inner_ty)
         } else if is_c_abi_struct_result_type(inner_ty) {
             cabi_struct_result_llvm_name(inner_ty, self.defs)
+        } else if is_c_abi_vector_result_type(inner_ty) {
+            cabi_vector_result_llvm_name(inner_ty)
         } else if is_c_abi_enum_result_type(inner_ty) {
             cabi_enum_result_llvm_name(inner_ty, self.defs)
         } else if is_c_abi_option_str_result_type(inner_ty) {
@@ -4983,6 +5102,8 @@ impl Codegen<'_> {
             cabi_tuple_option_llvm_name(inner_ty)
         } else if is_c_abi_struct_option_type(inner_ty) {
             cabi_struct_option_llvm_name(inner_ty, self.defs)
+        } else if is_c_abi_vector_option_type(inner_ty) {
+            cabi_vector_option_llvm_name(inner_ty)
         } else if is_c_abi_mixed_result_option_type(inner_ty) {
             "%T.COptionMixedResult".to_string()
         } else if is_c_abi_str_result_option_type(inner_ty) {
@@ -5001,6 +5122,8 @@ impl Codegen<'_> {
             cabi_tuple_result_llvm_name(inner_ty)
         } else if is_c_abi_struct_result_type(inner_ty) {
             cabi_struct_result_llvm_name(inner_ty, self.defs)
+        } else if is_c_abi_vector_result_type(inner_ty) {
+            cabi_vector_result_llvm_name(inner_ty)
         } else if is_c_abi_enum_result_type(inner_ty) {
             cabi_enum_result_llvm_name(inner_ty, self.defs)
         } else if is_c_abi_option_str_result_type(inner_ty) {
@@ -6112,6 +6235,417 @@ impl Codegen<'_> {
             current = next;
         }
         current
+    }
+
+    /// Extract the normalized `i64` lanes of an internal fixed-width scalar
+    /// vector (D421): `Int` lanes pass through and `Bool` lanes are
+    /// zero-extended from `i1`.
+    fn emit_cabi_scalar_vector_words(&mut self, ty: &Ty, value: &str) -> Vec<String> {
+        let Ty::Vector(elem, lanes) = ty else {
+            unreachable!("C ABI scalar vector conversion requires a vector type");
+        };
+        let ll = llvm_ty(ty);
+        let mut words = Vec::with_capacity(*lanes as usize);
+        for lane in 0..*lanes {
+            let raw = self.new_temp();
+            self.ins(Instruction::extract_element(
+                raw.clone(),
+                Type::from(ll.clone()),
+                Value::from(value),
+                lane,
+            ));
+            if **elem == Ty::Bool {
+                let extended = self.new_temp();
+                self.ins(Instruction::zext(
+                    extended.clone(),
+                    Type::I1,
+                    Value::from(raw),
+                    Type::I64,
+                ));
+                words.push(extended);
+            } else {
+                words.push(raw);
+            }
+        }
+        words
+    }
+
+    /// Rebuild an internal fixed-width scalar vector from C-ABI `i64` lane
+    /// words (D421), normalizing non-zero `Bool` lanes to `true`.
+    fn emit_octo_scalar_vector_from_words(&mut self, ty: &Ty, words: &[String]) -> String {
+        let Ty::Vector(elem, lanes) = ty else {
+            unreachable!("C ABI scalar vector conversion requires a vector type");
+        };
+        let ll = llvm_ty(ty);
+        let mut current = "undef".to_string();
+        for lane in 0..*lanes {
+            let raw = words[lane as usize].clone();
+            let (elem_ty, elem_value) = if **elem == Ty::Bool {
+                let flag = self.new_temp();
+                self.ins(Instruction::icmp(
+                    flag.clone(),
+                    CmpPred::Ne,
+                    Type::I64,
+                    Value::from(raw),
+                    Value::from("0"),
+                ));
+                (Type::I1, flag)
+            } else {
+                (Type::I64, raw)
+            };
+            let next = self.new_temp();
+            self.ins(Instruction::insert_element(
+                next.clone(),
+                Type::from(ll.clone()),
+                Value::from(current),
+                elem_ty,
+                Value::from(elem_value),
+                lane,
+            ));
+            current = next;
+        }
+        current
+    }
+
+    /// Convert an internal scalar-vector-payload `Option[Vector[Int|Bool, N]]`
+    /// to its flat C-ABI row (D421), `%T.COptionVector_<N> { i64, ... }` with
+    /// `1 + max(2, N)` words. Tag 0 is `Some` and tag 1 is `None`; an inactive
+    /// `None` payload and any one-lane padding word are zeroed.
+    fn emit_cabi_vector_option_from_octo(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Option(inner) = ty else {
+            unreachable!("C ABI vector option conversion requires an option type");
+        };
+        let inner_ty = inner.as_ref();
+        let row_ll = cabi_vector_option_llvm_name(ty);
+        let payload_words = c_abi_vector_payload_c_words(inner_ty).expect("vector payload");
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            tag.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            0,
+        ));
+        let payload = self.new_temp();
+        self.ins(Instruction::extract_value(
+            payload.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            1,
+        ));
+        let vector = self.new_temp();
+        self.ins(Instruction::extract_value(
+            vector.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(payload),
+            0,
+        ));
+        let mut fields = self.emit_cabi_scalar_vector_words(inner_ty, &vector);
+        while fields.len() < payload_words {
+            fields.push("0".to_string());
+        }
+        let is_some = self.new_temp();
+        self.ins(Instruction::icmp(
+            is_some.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(tag),
+            Value::from("0"),
+        ));
+        let norm_tag = self.new_temp();
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_some.clone()),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
+        let mut words = Vec::with_capacity(payload_words + 1);
+        words.push(norm_tag);
+        for field in &fields {
+            let word = self.new_temp();
+            self.ins(Instruction::select(
+                word.clone(),
+                Value::from(is_some.clone()),
+                Type::I64,
+                Value::from(field.clone()),
+                Value::from("0"),
+            ));
+            words.push(word);
+        }
+        self.emit_build_cabi_flat_row(&row_ll, &words)
+    }
+
+    /// Convert a C-ABI vector-payload `Option[Vector[Int|Bool, N]]` row to
+    /// an internal `Option[Vector[...]]` (D421). Non-zero tags become `None`;
+    /// any one-lane padding word is ignored.
+    fn emit_octo_vector_option_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Option(inner) = ty else {
+            unreachable!("C ABI vector option conversion requires an option type");
+        };
+        let inner_ty = inner.as_ref();
+        let Ty::Vector(_, lanes) = inner_ty else {
+            unreachable!("vector payload expected");
+        };
+        let row_ll = cabi_vector_option_llvm_name(ty);
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let raw_tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw_tag.clone(),
+            Type::named(row_ll.clone()),
+            Value::from(value),
+            0,
+        ));
+        let mut words = Vec::with_capacity(*lanes as usize);
+        for lane in 0..*lanes {
+            words.push(self.emit_extract_cabi_flat_word(&row_ll, value, 1 + lane as usize));
+        }
+        let inner_vector = self.emit_octo_scalar_vector_from_words(inner_ty, &words);
+        let is_some = self.new_temp();
+        self.ins(Instruction::icmp(
+            is_some.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(raw_tag),
+            Value::from("0"),
+        ));
+        let norm_tag = self.new_temp();
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_some),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
+        let payload0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            payload0.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from("undef"),
+            Type::from(llvm_ty(inner_ty)),
+            Value::from(inner_vector),
+            0,
+        ));
+        let r0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r0.clone(),
+            Type::from(ll.clone()),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag),
+            0,
+        ));
+        let r1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r1.clone(),
+            Type::from(ll.clone()),
+            Value::from(r0),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(payload0),
+            1,
+        ));
+        r1
+    }
+
+    /// Convert an internal scalar-vector-payload
+    /// `Result[Vector[..], Vector[..]]` to its flat C-ABI row (D421),
+    /// `%T.CResultVector_<Ok>_<Err> { i64, ... }` with
+    /// `1 + max(max(2, Ok lanes), max(2, Err lanes))` words. Tag 0 is `Ok`
+    /// and tag 1 is `Err`; inactive and short-side words are zeroed.
+    fn emit_cabi_vector_result_from_octo(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Result(ok, err) = ty else {
+            unreachable!("C ABI vector result conversion requires a result type");
+        };
+        let ok_ty = ok.as_ref();
+        let err_ty = err.as_ref();
+        let ok_words = c_abi_vector_payload_c_words(ok_ty).expect("vector payload");
+        let err_words = c_abi_vector_payload_c_words(err_ty).expect("vector payload");
+        let max_words = ok_words.max(err_words);
+        let row_ll = cabi_vector_result_llvm_name(ty);
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            tag.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            0,
+        ));
+        let ok_payload = self.new_temp();
+        self.ins(Instruction::extract_value(
+            ok_payload.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            1,
+        ));
+        let err_payload = self.new_temp();
+        self.ins(Instruction::extract_value(
+            err_payload.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            2,
+        ));
+        let ok_vector = self.new_temp();
+        self.ins(Instruction::extract_value(
+            ok_vector.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(ok_payload),
+            0,
+        ));
+        let err_vector = self.new_temp();
+        self.ins(Instruction::extract_value(
+            err_vector.clone(),
+            Type::from(format!("%T.P_{}_1", key)),
+            Value::from(err_payload),
+            0,
+        ));
+        let ok_fields = self.emit_cabi_scalar_vector_words(ok_ty, &ok_vector);
+        let err_fields = self.emit_cabi_scalar_vector_words(err_ty, &err_vector);
+        let is_ok = self.new_temp();
+        self.ins(Instruction::icmp(
+            is_ok.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(tag),
+            Value::from("0"),
+        ));
+        let norm_tag = self.new_temp();
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_ok.clone()),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
+        let mut words = Vec::with_capacity(max_words + 1);
+        words.push(norm_tag);
+        for index in 0..max_words {
+            let ok_word = ok_fields
+                .get(index)
+                .cloned()
+                .unwrap_or_else(|| "0".to_string());
+            let err_word = err_fields
+                .get(index)
+                .cloned()
+                .unwrap_or_else(|| "0".to_string());
+            let word = self.new_temp();
+            self.ins(Instruction::select(
+                word.clone(),
+                Value::from(is_ok.clone()),
+                Type::I64,
+                Value::from(ok_word),
+                Value::from(err_word),
+            ));
+            words.push(word);
+        }
+        self.emit_build_cabi_flat_row(&row_ll, &words)
+    }
+
+    /// Convert a C-ABI vector-payload `Result[Vector[..], Vector[..]]` row
+    /// to an internal `Result[...]` (D421). Tag 0 is `Ok` and any non-zero
+    /// tag is `Err`; each side reads its own leading lane words.
+    fn emit_octo_vector_result_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Result(ok, err) = ty else {
+            unreachable!("C ABI vector result conversion requires a result type");
+        };
+        let ok_ty = ok.as_ref();
+        let err_ty = err.as_ref();
+        let Ty::Vector(_, ok_lanes) = ok_ty else {
+            unreachable!("vector payload expected");
+        };
+        let Ty::Vector(_, err_lanes) = err_ty else {
+            unreachable!("vector payload expected");
+        };
+        let ok_words = c_abi_vector_payload_c_words(ok_ty).expect("vector payload");
+        let err_words = c_abi_vector_payload_c_words(err_ty).expect("vector payload");
+        let max_words = ok_words.max(err_words);
+        let row_ll = cabi_vector_result_llvm_name(ty);
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let raw_tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            raw_tag.clone(),
+            Type::named(row_ll.clone()),
+            Value::from(value),
+            0,
+        ));
+        let mut ok_fields = Vec::with_capacity(*ok_lanes as usize);
+        let mut err_fields = Vec::with_capacity(*err_lanes as usize);
+        for index in 0..max_words {
+            let word = self.emit_extract_cabi_flat_word(&row_ll, value, 1 + index);
+            if index < *ok_lanes as usize {
+                ok_fields.push(word.clone());
+            }
+            if index < *err_lanes as usize {
+                err_fields.push(word);
+            }
+        }
+        let is_ok = self.new_temp();
+        self.ins(Instruction::icmp(
+            is_ok.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(raw_tag),
+            Value::from("0"),
+        ));
+        let norm_tag = self.new_temp();
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_ok),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
+        let ok_vector = self.emit_octo_scalar_vector_from_words(ok_ty, &ok_fields);
+        let err_vector = self.emit_octo_scalar_vector_from_words(err_ty, &err_fields);
+        let ok_payload0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            ok_payload0.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from("undef"),
+            Type::from(llvm_ty(ok_ty)),
+            Value::from(ok_vector),
+            0,
+        ));
+        let err_payload0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            err_payload0.clone(),
+            Type::from(format!("%T.P_{}_1", key)),
+            Value::from("undef"),
+            Type::from(llvm_ty(err_ty)),
+            Value::from(err_vector),
+            0,
+        ));
+        let r0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r0.clone(),
+            Type::from(ll.clone()),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag),
+            0,
+        ));
+        let r1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r1.clone(),
+            Type::from(ll.clone()),
+            Value::from(r0),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(ok_payload0),
+            1,
+        ));
+        let r2 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r2.clone(),
+            Type::from(ll.clone()),
+            Value::from(r1),
+            Type::from(format!("%T.P_{}_1", key)),
+            Value::from(err_payload0),
+            2,
+        ));
+        r2
     }
 
     /// Convert an internal `Option[(Int|Bool, Int|Bool)]` to the 24-byte
@@ -8927,6 +9461,9 @@ impl Codegen<'_> {
         if is_c_abi_struct_option_type(ty) {
             return self.emit_cabi_struct_option_from_octo(ty, value);
         }
+        if is_c_abi_vector_option_type(ty) {
+            return self.emit_cabi_vector_option_from_octo(ty, value);
+        }
         if is_c_abi_mixed_result_option_type(ty) {
             return self.emit_cabi_mixed_result_option_from_octo(ty, value);
         }
@@ -9046,6 +9583,9 @@ impl Codegen<'_> {
         }
         if is_c_abi_struct_option_type(ty) {
             return self.emit_octo_struct_option_from_cabi(ty, value);
+        }
+        if is_c_abi_vector_option_type(ty) {
+            return self.emit_octo_vector_option_from_cabi(ty, value);
         }
         if is_c_abi_mixed_result_option_type(ty) {
             return self.emit_octo_mixed_result_option_from_cabi(ty, value);
@@ -9167,6 +9707,9 @@ impl Codegen<'_> {
         }
         if is_c_abi_struct_result_type(ty) {
             return self.emit_cabi_struct_result_from_octo(ty, value);
+        }
+        if is_c_abi_vector_result_type(ty) {
+            return self.emit_cabi_vector_result_from_octo(ty, value);
         }
         if is_c_abi_enum_result_type(ty) {
             return self.emit_cabi_enum_result_from_octo(ty, value);
@@ -9298,6 +9841,9 @@ impl Codegen<'_> {
         }
         if is_c_abi_struct_result_type(ty) {
             return self.emit_octo_struct_result_from_cabi(ty, value);
+        }
+        if is_c_abi_vector_result_type(ty) {
+            return self.emit_octo_vector_result_from_cabi(ty, value);
         }
         if is_c_abi_enum_result_type(ty) {
             return self.emit_octo_enum_result_from_cabi(ty, value);
@@ -15263,6 +15809,47 @@ mod tests {
         );
         assert!(
             wasm_library.contains("declare %T.COptionTuple_3 @host_tup_opt(%T.COptionTuple_3)")
+        );
+    }
+
+    #[test]
+    fn emits_c_abi_scalar_vector_option_result_values_and_rows() {
+        let program = crate::compile_to_mir(
+            "extern \"C\":\n    def host_opt(x: Option[Vector[Int, 4]]) -> Option[Vector[Int, 4]]\n    def host_bool_opt(x: Option[Vector[Bool, 1]]) -> Option[Vector[Bool, 1]]\n    def host_res(x: Result[Vector[Int, 4], Vector[Bool, 2]]) -> Result[Vector[Int, 4], Vector[Bool, 2]]\n    def host_res11(x: Result[Vector[Bool, 1], Vector[Bool, 1]]) -> Result[Vector[Bool, 1], Vector[Bool, 1]]\n    def host_opt_rows(xs: List[Option[Vector[Int, 4]]]) -> List[Option[Vector[Int, 4]]]\n    def host_bool_rows(xs: List[Option[Vector[Bool, 1]]]) -> List[Option[Vector[Bool, 1]]]\n    def host_res_rows(xs: List[Result[Vector[Int, 4], Vector[Bool, 2]]]) -> List[Result[Vector[Int, 4], Vector[Bool, 2]]]\n    def host_res11_rows(xs: List[Result[Vector[Bool, 1], Vector[Bool, 1]]]) -> List[Result[Vector[Bool, 1], Vector[Bool, 1]]]\n\nexport \"C\" def echo_opt(x: Option[Vector[Int, 4]]) -> Option[Vector[Int, 4]]:\n    return x\n\nexport \"C\" def make_opt() -> Option[Vector[Int, 4]]:\n    return Some([7, -2, 3, 4])\n\nexport \"C\" def make_none() -> Option[Vector[Int, 4]]:\n    none_opt: Option[Vector[Int, 4]] = None\n    return none_opt\n\nexport \"C\" def bool_echo_opt(x: Option[Vector[Bool, 1]]) -> Option[Vector[Bool, 1]]:\n    return x\n\nexport \"C\" def bool_make_none() -> Option[Vector[Bool, 1]]:\n    none_opt: Option[Vector[Bool, 1]] = None\n    return none_opt\n\nexport \"C\" def echo_res(x: Result[Vector[Int, 4], Vector[Bool, 2]]) -> Result[Vector[Int, 4], Vector[Bool, 2]]:\n    return x\n\nexport \"C\" def make_res_ok() -> Result[Vector[Int, 4], Vector[Bool, 2]]:\n    return Ok([1, 2, 3, 4])\n\nexport \"C\" def make_res_err() -> Result[Vector[Int, 4], Vector[Bool, 2]]:\n    return Err([True, False])\n\nexport \"C\" def res11_echo(x: Result[Vector[Bool, 1], Vector[Bool, 1]]) -> Result[Vector[Bool, 1], Vector[Bool, 1]]:\n    return x\n\nexport \"C\" def res11_make_ok() -> Result[Vector[Bool, 1], Vector[Bool, 1]]:\n    v: Vector[Bool, 1] = [True]\n    return Ok(v)\n\nexport \"C\" def echo_opt_rows(xs: List[Option[Vector[Int, 4]]]) -> List[Option[Vector[Int, 4]]]:\n    return xs\n\nexport \"C\" def make_opt_rows() -> List[Option[Vector[Int, 4]]]:\n    none_opt: Option[Vector[Int, 4]] = None\n    return [Some([1, 2, 3, 4]), none_opt]\n\nexport \"C\" def bool_echo_rows(xs: List[Option[Vector[Bool, 1]]]) -> List[Option[Vector[Bool, 1]]]:\n    return xs\n\nexport \"C\" def res_echo_rows(xs: List[Result[Vector[Int, 4], Vector[Bool, 2]]]) -> List[Result[Vector[Int, 4], Vector[Bool, 2]]]:\n    return xs\n\nexport \"C\" def res11_echo_rows(xs: List[Result[Vector[Bool, 1], Vector[Bool, 1]]]) -> List[Result[Vector[Bool, 1], Vector[Bool, 1]]]:\n    return xs\n\ndef main():\n    o: Option[Vector[Int, 4]] = host_opt(Some([1, 2, 3, 4]))\n    match o:\n        case Some(v):\n            print(v[0])\n        case None:\n            print(-1)\n    bo: Option[Vector[Bool, 1]] = host_bool_opt(Some([True]))\n    match bo:\n        case Some(v):\n            print(1)\n        case None:\n            print(2)\n    r: Result[Vector[Int, 4], Vector[Bool, 2]] = host_res(Ok([1, 2, 3, 4]))\n    match r:\n        case Ok(v):\n            print(v[0])\n        case Err(m):\n            print(-2)\n    r11: Result[Vector[Bool, 1], Vector[Bool, 1]] = host_res11(Err([False]))\n    match r11:\n        case Ok(v):\n            print(3)\n        case Err(m):\n            print(4)\n    os: List[Option[Vector[Int, 4]]] = host_opt_rows([None])\n    print(len(os))\n    bs: List[Option[Vector[Bool, 1]]] = host_bool_rows([None])\n    print(len(bs))\n    rs: List[Result[Vector[Int, 4], Vector[Bool, 2]]] = host_res_rows([Err([True, False])])\n    print(len(rs))\n    r11s: List[Result[Vector[Bool, 1], Vector[Bool, 1]]] = host_res11_rows([Err([False])])\n    print(len(r11s))\n",
+            "test.octo",
+        )
+        .expect("compile scalar vector option/result C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.COptionVector_4 = type { i64, i64, i64, i64, i64 }"));
+        assert!(library.contains("%T.COptionVector_1 = type { i64, i64, i64 }"));
+        assert!(library.contains("%T.CResultVector_4_2 = type { i64, i64, i64, i64, i64 }"));
+        assert!(library.contains("%T.CResultVector_1_1 = type { i64, i64, i64 }"));
+        assert!(library.contains("sret(%T.COptionVector_4)"));
+        assert!(library.contains("byval(%T.COptionVector_4)"));
+        assert!(library.contains("sret(%T.COptionVector_1)"));
+        assert!(library.contains("sret(%T.CResultVector_4_2)"));
+        assert!(library.contains("sret(%T.CResultVector_1_1)"));
+        assert!(library.contains("declare void @host_opt(ptr sret(%T.COptionVector_4)"));
+        assert!(library.contains("declare void @host_res(ptr sret(%T.CResultVector_4_2)"));
+        assert!(library.contains("define void @echo_opt(ptr sret(%T.COptionVector_4)"));
+        assert!(library.contains("define void @echo_res(ptr sret(%T.CResultVector_4_2)"));
+        for line in [
+            "getelementptr %T.COptionVector_4, ptr null",
+            "getelementptr %T.COptionVector_1, ptr null",
+            "getelementptr %T.CResultVector_4_2, ptr null",
+            "getelementptr %T.CResultVector_1_1, ptr null",
+        ] {
+            assert!(
+                library.lines().any(|candidate| candidate.contains(line)),
+                "missing list element array allocation for {line}"
+            );
+        }
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(wasm_library.contains("%T.COptionVector_4 = type { i64, i64, i64, i64, i64 }"));
+        assert!(wasm_library.contains("%T.CResultVector_4_2 = type { i64, i64, i64, i64, i64 }"));
+        assert!(wasm_library.contains("declare %T.COptionVector_4 @host_opt(%T.COptionVector_4)"));
+        assert!(
+            wasm_library.contains("declare %T.CResultVector_4_2 @host_res(%T.CResultVector_4_2)")
         );
     }
 

@@ -136,6 +136,15 @@
     payload `Bool` fields and zeroed inactive/short-side words; `abi.rs` owns
     widened row sizing and `byval`/hidden-`sret` memory placement, and
     LLVM/owned/wasm share matching list strides.
+  - D421 extends C-ABI `Option`/`Result` payload values and list rows over
+    fixed-width scalar vectors `Vector[Int|Bool, N]` (`1..=16`): payloads
+    carry `lanes.max(2)` C words (one-lane padding zeroed), rows use
+    `%T.COptionVector_<N>`/`%T.CResultVector_<OkN>_<ErrN>` of
+    `1 + max(payload C words)` `i64` words with normalized outer tags,
+    normalized `Bool` lanes, and zeroed padding/inactive/short-side words;
+    `abi.rs` owns payload/row sizing and `byval`/hidden-`sret` memory
+    placement, and LLVM/owned/wasm share matching C (`1 + max(2, N)`) and
+    internal (`1 + N`) list strides.
   - pinned native Rust ABI: `extern "Rust":` / `export "Rust"` and
     `build --rust-crate` generated Rust crates (D026–D028), pinned to the
     measured `rust-1.96.0-x86_64-unknown-linux-gnu` profile (no aggregates or

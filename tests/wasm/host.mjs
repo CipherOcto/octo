@@ -6632,6 +6632,186 @@ console.log(`wasm_ntup_res_rows_make=${ntupResRowsMakeRendered}`);
 if (ntupResRowsMake.ptr) e.octo_free(ntupResRowsMake.ptr);
 e.octo_free(ntupResRowsMakeOut);
 
+// D424: mixed plain scalar and enum-shaped scalar Result payloads and rows.
+const mixedResOut = e.octo_alloc(24n);
+e.wasm_mixed_res_ok(mixedResOut);
+const mixedResOk = readCWordsRow(mixedResOut, 3);
+check(mixedResOk.join(",") === "0,0,5", `mixed res ok ${mixedResOk}`);
+console.log(`wasm_mixed_res_ok=${mixedResOk.join(",")}`);
+e.wasm_mixed_res_none(mixedResOut);
+const mixedResNone = readCWordsRow(mixedResOut, 3);
+check(mixedResNone.join(",") === "0,1,0", `mixed res none ${mixedResNone}`);
+console.log(`wasm_mixed_res_none=${mixedResNone.join(",")}`);
+e.wasm_mixed_res_err(mixedResOut);
+const mixedResErr = readCWordsRow(mixedResOut, 3);
+check(mixedResErr.join(",") === "1,-7,0", `mixed res err ${mixedResErr}`);
+console.log(`wasm_mixed_res_err=${mixedResErr.join(",")}`);
+e.wasm_mixed_res_echo(mixedResOut, 0n, 0n, 9n);
+const mixedResEchoSome = readCWordsRow(mixedResOut, 3);
+check(mixedResEchoSome.join(",") === "0,0,9", `mixed res echo some ${mixedResEchoSome}`);
+console.log(`wasm_mixed_res_echo_some=${mixedResEchoSome.join(",")}`);
+e.wasm_mixed_res_echo(mixedResOut, 0n, 9n, 99n);
+const mixedResEchoNone = readCWordsRow(mixedResOut, 3);
+check(mixedResEchoNone.join(",") === "0,1,0", `mixed res echo none ${mixedResEchoNone}`);
+console.log(`wasm_mixed_res_echo_none=${mixedResEchoNone.join(",")}`);
+e.wasm_mixed_res_echo(mixedResOut, 5n, -4n, 99n);
+const mixedResEchoErr = readCWordsRow(mixedResOut, 3);
+check(mixedResEchoErr.join(",") === "1,-4,0", `mixed res echo err ${mixedResEchoErr}`);
+console.log(`wasm_mixed_res_echo_err=${mixedResEchoErr.join(",")}`);
+e.octo_free(mixedResOut);
+
+const mixedWideOut = e.octo_alloc(48n);
+e.wasm_mixed_wide_ok(mixedWideOut);
+const mixedWideOk = readCWideRow(mixedWideOut);
+check(mixedWideOk.join(",") === "0,3,4,1,-5,0", `mixed wide ok ${mixedWideOk}`);
+console.log(`wasm_mixed_wide_ok=${mixedWideOk.join(",")}`);
+e.wasm_mixed_wide_err(mixedWideOut);
+const mixedWideErr = readCWideRow(mixedWideOut);
+check(mixedWideErr.join(",") === "1,1,0,0,0,0", `mixed wide err ${mixedWideErr}`);
+console.log(`wasm_mixed_wide_err=${mixedWideErr.join(",")}`);
+e.wasm_mixed_wide_err_false(mixedWideOut);
+const mixedWideErrFalse = readCWideRow(mixedWideOut);
+check(mixedWideErrFalse.join(",") === "1,0,0,0,0,0", `mixed wide err false ${mixedWideErrFalse}`);
+console.log(`wasm_mixed_wide_err_false=${mixedWideErrFalse.join(",")}`);
+e.wasm_mixed_wide_echo(mixedWideOut, 0n, 2n, 1n, -2n, 8n, 99n);
+const mixedWideEchoTriple = readCWideRow(mixedWideOut);
+check(
+  mixedWideEchoTriple.join(",") === "0,2,1,-2,8,0",
+  `mixed wide echo triple ${mixedWideEchoTriple}`,
+);
+console.log(`wasm_mixed_wide_echo_triple=${mixedWideEchoTriple.join(",")}`);
+e.wasm_mixed_wide_echo(mixedWideOut, 5n, 3n, 4n, 1n, -5n, 0n);
+const mixedWideEchoErr = readCWideRow(mixedWideOut);
+check(mixedWideEchoErr.join(",") === "1,1,0,0,0,0", `mixed wide echo err ${mixedWideEchoErr}`);
+console.log(`wasm_mixed_wide_echo_bad_outer=${mixedWideEchoErr.join(",")}`);
+e.octo_free(mixedWideOut);
+
+const mixedIntWideOut = e.octo_alloc(48n);
+e.wasm_mixed_int_wide_ok(mixedIntWideOut);
+const mixedIntWideOk = readCWideRow(mixedIntWideOut);
+check(mixedIntWideOk.join(",") === "0,-9,0,0,0,0", `mixed int wide ok ${mixedIntWideOk}`);
+console.log(`wasm_mixed_int_wide_ok=${mixedIntWideOk.join(",")}`);
+e.wasm_mixed_int_wide_err(mixedIntWideOut);
+const mixedIntWideErr = readCWideRow(mixedIntWideOut);
+check(mixedIntWideErr.join(",") === "1,3,4,1,-5,0", `mixed int wide err ${mixedIntWideErr}`);
+console.log(`wasm_mixed_int_wide_err=${mixedIntWideErr.join(",")}`);
+e.wasm_mixed_int_wide_echo(mixedIntWideOut, 0n, 12n, 99n, 99n, 99n, 99n);
+const mixedIntWideEchoOk = readCWideRow(mixedIntWideOut);
+check(mixedIntWideEchoOk.join(",") === "0,12,0,0,0,0", `mixed int wide echo ok ${mixedIntWideEchoOk}`);
+console.log(`wasm_mixed_int_wide_echo_ok=${mixedIntWideEchoOk.join(",")}`);
+e.wasm_mixed_int_wide_echo(mixedIntWideOut, 1n, 1n, 7n, 5n, 99n, 99n);
+const mixedIntWideEchoErr = readCWideRow(mixedIntWideOut);
+check(
+  mixedIntWideEchoErr.join(",") === "1,1,7,1,0,0",
+  `mixed int wide echo err ${mixedIntWideEchoErr}`,
+);
+console.log(`wasm_mixed_int_wide_echo_err=${mixedIntWideEchoErr.join(",")}`);
+e.octo_free(mixedIntWideOut);
+
+const mixedWideRowsEchoOut = e.octo_alloc(16n);
+const mixedWideRowsEchoInput = e.octo_alloc(144n);
+const mixedWideRowsEchoRaw = [
+  [0, 2, 1, 6, 7, 99],
+  [5, -3, 99, 99, 99, 99],
+  [1, 0, 0, 0, 0, 0],
+];
+for (const [index, row] of mixedWideRowsEchoRaw.entries()) {
+  for (const [word, value] of row.entries()) {
+    dv().setBigInt64(Number(mixedWideRowsEchoInput) + index * 48 + word * 8, BigInt(value), true);
+  }
+}
+e.wasm_mixed_wide_rows_echo(mixedWideRowsEchoOut, mixedWideRowsEchoInput, 3n);
+const mixedWideRowsEcho = readCList(mixedWideRowsEchoOut);
+const mixedWideRowsEchoRendered = readCWordsRowList(mixedWideRowsEcho, 6);
+check(
+  mixedWideRowsEchoRendered === "3:[0,2,1,6,7,0];[1,-3,0,0,0,0];[1,0,0,0,0,0]",
+  `mixed wide rows echo ${mixedWideRowsEchoRendered}`,
+);
+console.log(`wasm_mixed_wide_rows_echo=${mixedWideRowsEchoRendered}`);
+if (mixedWideRowsEcho.ptr) e.octo_free(mixedWideRowsEcho.ptr);
+e.octo_free(mixedWideRowsEchoOut);
+
+const mixedWideRowsMakeOut = e.octo_alloc(16n);
+e.wasm_mixed_wide_rows_make(mixedWideRowsMakeOut);
+const mixedWideRowsMake = readCList(mixedWideRowsMakeOut);
+const mixedWideRowsMakeRendered = readCWordsRowList(mixedWideRowsMake, 6);
+check(
+  mixedWideRowsMakeRendered === "3:[0,2,1,6,7,0];[1,-3,0,0,0,0];[1,0,0,0,0,0]",
+  `mixed wide rows make ${mixedWideRowsMakeRendered}`,
+);
+console.log(`wasm_mixed_wide_rows_make=${mixedWideRowsMakeRendered}`);
+if (mixedWideRowsMake.ptr) e.octo_free(mixedWideRowsMake.ptr);
+e.octo_free(mixedWideRowsMakeOut);
+
+const mixedIntRowsEchoOut = e.octo_alloc(16n);
+const mixedIntRowsEchoInput = e.octo_alloc(96n);
+const mixedIntRowsEchoRaw = [
+  [5, 1, 7, 1, 0, 0],
+  [0, 9, 99, 99, 99, 99],
+];
+for (const [index, row] of mixedIntRowsEchoRaw.entries()) {
+  for (const [word, value] of row.entries()) {
+    dv().setBigInt64(Number(mixedIntRowsEchoInput) + index * 48 + word * 8, BigInt(value), true);
+  }
+}
+e.wasm_mixed_int_rows_echo(mixedIntRowsEchoOut, mixedIntRowsEchoInput, 2n);
+const mixedIntRowsEcho = readCList(mixedIntRowsEchoOut);
+const mixedIntRowsEchoRendered = readCWordsRowList(mixedIntRowsEcho, 6);
+check(
+  mixedIntRowsEchoRendered === "2:[1,1,7,1,0,0];[0,9,0,0,0,0]",
+  `mixed int rows echo ${mixedIntRowsEchoRendered}`,
+);
+console.log(`wasm_mixed_int_rows_echo=${mixedIntRowsEchoRendered}`);
+if (mixedIntRowsEcho.ptr) e.octo_free(mixedIntRowsEcho.ptr);
+e.octo_free(mixedIntRowsEchoOut);
+
+const mixedIntRowsMakeOut = e.octo_alloc(16n);
+e.wasm_mixed_int_rows_make(mixedIntRowsMakeOut);
+const mixedIntRowsMake = readCList(mixedIntRowsMakeOut);
+const mixedIntRowsMakeRendered = readCWordsRowList(mixedIntRowsMake, 6);
+check(
+  mixedIntRowsMakeRendered === "3:[0,2,0,0,0,0];[1,1,5,1,0,0];[1,2,0,8,9,0]",
+  `mixed int rows make ${mixedIntRowsMakeRendered}`,
+);
+console.log(`wasm_mixed_int_rows_make=${mixedIntRowsMakeRendered}`);
+if (mixedIntRowsMake.ptr) e.octo_free(mixedIntRowsMake.ptr);
+e.octo_free(mixedIntRowsMakeOut);
+
+const mixedResRowsEchoOut = e.octo_alloc(16n);
+const mixedResRowsEchoInput = e.octo_alloc(72n);
+const mixedResRowsEchoRaw = [
+  [0, 0, 9],
+  [0, 1, 99],
+  [5, -4, 99],
+];
+for (const [index, row] of mixedResRowsEchoRaw.entries()) {
+  for (const [word, value] of row.entries()) {
+    dv().setBigInt64(Number(mixedResRowsEchoInput) + index * 24 + word * 8, BigInt(value), true);
+  }
+}
+e.wasm_mixed_res_rows_echo(mixedResRowsEchoOut, mixedResRowsEchoInput, 3n);
+const mixedResRowsEcho = readCList(mixedResRowsEchoOut);
+const mixedResRowsEchoRendered = readCWordsRowList(mixedResRowsEcho, 3);
+check(
+  mixedResRowsEchoRendered === "3:[0,0,9];[0,1,0];[1,-4,0]",
+  `mixed res rows echo ${mixedResRowsEchoRendered}`,
+);
+console.log(`wasm_mixed_res_rows_echo=${mixedResRowsEchoRendered}`);
+if (mixedResRowsEcho.ptr) e.octo_free(mixedResRowsEcho.ptr);
+e.octo_free(mixedResRowsEchoOut);
+
+const mixedResRowsMakeOut = e.octo_alloc(16n);
+e.wasm_mixed_res_rows_make(mixedResRowsMakeOut);
+const mixedResRowsMake = readCList(mixedResRowsMakeOut);
+const mixedResRowsMakeRendered = readCWordsRowList(mixedResRowsMake, 3);
+check(
+  mixedResRowsMakeRendered === "3:[0,0,5];[0,1,0];[1,-7,0]",
+  `mixed res rows make ${mixedResRowsMakeRendered}`,
+);
+console.log(`wasm_mixed_res_rows_make=${mixedResRowsMakeRendered}`);
+if (mixedResRowsMake.ptr) e.octo_free(mixedResRowsMake.ptr);
+e.octo_free(mixedResRowsMakeOut);
+
 e.octo_runtime_finish();
 console.log("wasm_finish=ok");
 

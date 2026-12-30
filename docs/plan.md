@@ -1124,7 +1124,10 @@ semantics, tests, and measurements.
      admits recursively nested scalar structural tuples in standalone,
      list-element, and `Option`/`Result` payload/row C-ABI positions by
      flattening each tuple to its scalar leaves and widening nested-tuple
-     payload rows by leaf count.
+     payload rows by leaf count, and D424 admits C-ABI `Result` values and
+     list rows mixing plain `Int`/`Bool` sides with enum-shaped scalar sides,
+     using two-word plain side rows and `%T.CResultEnum_<OkTag>_<ErrTag>`
+     widened rows while reusing the `%T.CResultEnum` row family.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

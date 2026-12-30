@@ -23706,6 +23706,400 @@ fn main() {
 }
 
 #[test]
+fn owned_library_exports_mixed_plain_enum_shaped_results_and_lists() {
+    let temp = TempDir::new("library-mixed-plain-enum-results");
+    let source = temp.path().join("owned_mixed_plain_enum_results.octo");
+    fs::write(
+        &source,
+        r#"enum Wide:
+    Empty
+    Pair(Int, Bool)
+    Triple(Bool, Int, Int)
+    Quad(Int, Bool, Int, Bool)
+
+enum Unit:
+    A
+    B
+
+export "C" def echo_opt(x: Result[Option[Int], Int]) -> Result[Option[Int], Int]:
+    return x
+
+export "C" def make_opt_some() -> Result[Option[Bool], Int]:
+    return Ok(Some(True))
+
+export "C" def make_opt_none() -> Result[Option[Int], Int]:
+    return Err(-7)
+
+export "C" def echo_wide(x: Result[Wide, Bool]) -> Result[Wide, Bool]:
+    return x
+
+export "C" def make_int() -> Result[Int, Wide]:
+    return Err(Wide.Quad(4, True, -5, False))
+
+export "C" def make_int_ok() -> Result[Int, Wide]:
+    return Ok(-9)
+
+export "C" def echo_rows(xs: List[Result[Wide, Int]]) -> List[Result[Wide, Int]]:
+    return xs
+
+export "C" def make_rows() -> List[Result[Wide, Int]]:
+    return [Ok(Wide.Triple(True, 6, 7)), Err(-3), Err(0)]
+
+export "C" def echo_unit_rows(xs: List[Result[Unit, Int]]) -> List[Result[Unit, Int]]:
+    return xs
+"#,
+    )
+    .expect("write mixed plain/enum-shaped result library fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let owned_archive = temp.path().join("libmixedplainenumown.a");
+    let llvm_archive = temp.path().join("libmixedplainenumllvm.a");
+    for (backend, archive) in [(Some("owned"), &owned_archive), (None, &llvm_archive)] {
+        let build = octo(backend)
+            .args([
+                "build",
+                source_str,
+                "--library",
+                "-o",
+                archive.to_str().unwrap(),
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "library build failed: {}",
+            stderr(&build)
+        );
+    }
+    let runtime = temp.path().join("libocto_runtime_host.a");
+    let runtime_build = octo(None)
+        .args(["runtime", "--host", "-o"])
+        .arg(&runtime)
+        .output()
+        .expect("octo runtime starts");
+    assert!(
+        runtime_build.status.success(),
+        "host runtime write failed: {}",
+        stderr(&runtime_build)
+    );
+    let host_source = temp.path().join("host.rs");
+    fs::write(
+        &host_source,
+        r#"#[repr(C)]
+#[derive(Clone, Copy)]
+struct CRes3 { outer: i64, a: i64, b: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CRes6 { outer: i64, a: i64, b: i64, c: i64, d: i64, e: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CList { ptr: *mut u8, len: i64 }
+unsafe extern "C" {
+    fn echo_opt(x: CRes3) -> CRes3;
+    fn make_opt_some() -> CRes3;
+    fn make_opt_none() -> CRes3;
+    fn echo_wide(x: CRes6) -> CRes6;
+    fn make_int() -> CRes6;
+    fn make_int_ok() -> CRes6;
+    fn echo_rows(xs: CList) -> CList;
+    fn make_rows() -> CList;
+    fn echo_unit_rows(xs: CList) -> CList;
+    fn octo_alloc(size: i64) -> *mut u8;
+    fn octo_free(ptr: *mut u8);
+    fn octo_runtime_finish();
+}
+fn show3(v: CRes3) -> String { format!("{},{},{}", v.outer, v.a, v.b) }
+fn show6(v: CRes6) -> String { format!("{},{},{},{},{},{}", v.outer, v.a, v.b, v.c, v.d, v.e) }
+fn take_rows<T: Copy>(list: CList) -> Vec<T> {
+    let rows = if list.len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(list.ptr as *const T, list.len as usize) }.to_vec()
+    };
+    if !list.ptr.is_null() {
+        unsafe { octo_free(list.ptr) };
+    }
+    rows
+}
+fn rows_text<T: Copy>(rows: &[T], render: fn(T) -> String) -> String {
+    format!(
+        "{}:{}",
+        rows.len(),
+        rows.iter().map(|r| render(*r)).collect::<Vec<_>>().join(";")
+    )
+}
+fn main() {
+    unsafe {
+        println!("opt_some={}", show3(echo_opt(CRes3 { outer: 0, a: 0, b: 5 })));
+        println!("opt_none={}", show3(echo_opt(CRes3 { outer: 7, a: 1, b: 9 })));
+        println!("opt_err={}", show3(echo_opt(CRes3 { outer: 9, a: 5, b: 99 })));
+        println!("make_opt_some={}", show3(make_opt_some()));
+        println!("make_opt_none={}", show3(make_opt_none()));
+        println!("wide_quad={}", show6(echo_wide(CRes6 { outer: 0, a: 3, b: 4, c: 9, d: -5, e: 0 })));
+        println!("wide_err={}", show6(echo_wide(CRes6 { outer: 5, a: 5, b: 9, c: 9, d: 9, e: 9 })));
+        println!("make_int={}", show6(make_int()));
+        println!("make_int_ok={}", show6(make_int_ok()));
+        let ptr = octo_alloc(3 * std::mem::size_of::<CRes6>() as i64);
+        (ptr as *mut CRes6).write(CRes6 { outer: 0, a: 2, b: 5, c: 6, d: 7, e: 99 });
+        (ptr.add(std::mem::size_of::<CRes6>()) as *mut CRes6).write(CRes6 { outer: 1, a: -3, b: 99, c: 99, d: 99, e: 99 });
+        (ptr.add(2 * std::mem::size_of::<CRes6>()) as *mut CRes6).write(CRes6 { outer: 1, a: 0, b: 0, c: 0, d: 0, e: 0 });
+        let out = take_rows::<CRes6>(echo_rows(CList { ptr, len: 3 }));
+        println!("echo_rows={}", rows_text(&out, show6));
+        let out = take_rows::<CRes6>(make_rows());
+        println!("make_rows={}", rows_text(&out, show6));
+        let ptr = octo_alloc(3 * std::mem::size_of::<CRes3>() as i64);
+        (ptr as *mut CRes3).write(CRes3 { outer: 0, a: 1, b: 99 });
+        (ptr.add(std::mem::size_of::<CRes3>()) as *mut CRes3).write(CRes3 { outer: 1, a: 5, b: 99 });
+        (ptr.add(2 * std::mem::size_of::<CRes3>()) as *mut CRes3).write(CRes3 { outer: 0, a: 9, b: 99 });
+        let out = take_rows::<CRes3>(echo_unit_rows(CList { ptr, len: 3 }));
+        println!("echo_unit_rows={}", rows_text(&out, show3));
+        octo_runtime_finish();
+    }
+}
+"#,
+    )
+    .expect("write mixed plain/enum-shaped result host fixture");
+    let owned_host = compile_host_exe(
+        &host_source,
+        &temp,
+        "static=mixedplainenumown",
+        "host-owned",
+    );
+    let llvm_host = compile_host_exe(
+        &host_source,
+        &temp,
+        "static=mixedplainenumllvm",
+        "host-llvm",
+    );
+    let owned_ran = Command::new(&owned_host).output().expect("owned host runs");
+    let llvm_ran = Command::new(&llvm_host).output().expect("llvm host runs");
+    assert_eq!(
+        owned_ran.status.code(),
+        Some(0),
+        "owned stderr: {}",
+        stderr(&owned_ran)
+    );
+    assert_eq!(stderr(&owned_ran), "");
+    assert_eq!(
+        llvm_ran.status.code(),
+        Some(0),
+        "llvm stderr: {}",
+        stderr(&llvm_ran)
+    );
+    assert_eq!(stderr(&llvm_ran), "");
+    assert_eq!(
+        stdout(&owned_ran),
+        stdout(&llvm_ran),
+        "owned and LLVM library host outputs differ"
+    );
+    let expected = "opt_some=0,0,5\nopt_none=1,1,0\nopt_err=1,5,0\nmake_opt_some=0,0,1\nmake_opt_none=1,-7,0\nwide_quad=0,3,4,1,-5,0\nwide_err=1,1,0,0,0,0\nmake_int=1,3,4,1,-5,0\nmake_int_ok=0,-9,0,0,0,0\necho_rows=3:0,2,1,6,7,0;1,-3,0,0,0,0;1,0,0,0,0,0\nmake_rows=3:0,2,1,6,7,0;1,-3,0,0,0,0;1,0,0,0,0,0\necho_unit_rows=3:0,1,0;1,5,0;0,1,0\n";
+    assert_eq!(stdout(&owned_ran), expected);
+    assert_eq!(stdout(&llvm_ran), expected);
+}
+
+#[test]
+fn owned_extern_c_mixed_plain_enum_shaped_results_match_llvm() {
+    let temp = TempDir::new("extern-mixed-plain-enum-results");
+    let bridge_source = temp.path().join("bridge.rs");
+    fs::write(
+        &bridge_source,
+        r#"#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CRes3 { pub outer: i64, pub a: i64, pub b: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CRes6 { pub outer: i64, pub a: i64, pub b: i64, pub c: i64, pub d: i64, pub e: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CList { pub ptr: *mut u8, pub len: i64 }
+unsafe extern "C" {
+    fn octo_alloc(size: i64) -> *mut u8;
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_make_ok() -> CRes3 { CRes3 { outer: 0, a: 0, b: 5 } }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_make_none() -> CRes3 { CRes3 { outer: 0, a: 1, b: 99 } }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_make_err() -> CRes3 { CRes3 { outer: 7, a: -7, b: 99 } }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_echo(x: CRes3) -> CRes3 { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_wide_make() -> CRes6 {
+    CRes6 { outer: 5, a: 3, b: 4, c: 9, d: -5, e: 0 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_int_make() -> CRes6 {
+    CRes6 { outer: 0, a: -9, b: 99, c: 99, d: 99, e: 99 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_int_wide_make() -> CRes6 {
+    CRes6 { outer: 5, a: 3, b: 4, c: 9, d: -5, e: 0 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_wide_echo(x: CRes6) -> CRes6 { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rows_make() -> CList {
+    let rows = [
+        CRes6 { outer: 0, a: 2, b: 0, c: 0, d: 0, e: 0 },
+        CRes6 { outer: 1, a: 3, b: 6, c: 1, d: -3, e: 0 },
+        CRes6 { outer: 1, a: 0, b: 0, c: 0, d: 0, e: 0 },
+    ];
+    let ptr = unsafe { octo_alloc((rows.len() * std::mem::size_of::<CRes6>()) as i64) };
+    for (index, row) in rows.iter().enumerate() {
+        unsafe { (ptr.add(index * std::mem::size_of::<CRes6>()) as *mut CRes6).write(*row) };
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+"#,
+    )
+    .expect("write mixed plain/enum-shaped result bridge");
+    let bridge = temp.path().join("libocto_mixed_plain_enum_bridge.so");
+    compile_bridge_cdylib(&bridge_source, &bridge);
+    let source = temp.path().join("extern_mixed_plain_enum_results.octo");
+    fs::write(
+        &source,
+        r#"enum Wide:
+    Empty
+    Pair(Int, Bool)
+    Triple(Bool, Int, Int)
+    Quad(Int, Bool, Int, Bool)
+
+extern "C":
+    def rs_opt_make_ok() -> Result[Option[Int], Int]
+    def rs_opt_make_none() -> Result[Option[Int], Int]
+    def rs_opt_make_err() -> Result[Option[Int], Int]
+    def rs_opt_echo(x: Result[Option[Int], Int]) -> Result[Option[Int], Int]
+    def rs_wide_make() -> Result[Wide, Bool]
+    def rs_int_make() -> Result[Int, Wide]
+    def rs_int_wide_make() -> Result[Int, Wide]
+    def rs_wide_echo(x: Result[Wide, Bool]) -> Result[Wide, Bool]
+    def rs_rows_make() -> List[Result[Int, Wide]]
+
+def bit(value: Bool) -> Int:
+    if value:
+        return 1
+    return 0
+
+def show_optres(r: Result[Option[Int], Int]):
+    match r:
+        case Ok(o):
+            match o:
+                case Some(v):
+                    print(0)
+                    print(0)
+                    print(v)
+                case None:
+                    print(0)
+                    print(1)
+                    print(0)
+        case Err(e):
+            print(1)
+            print(e)
+
+def show_wide_result(r: Result[Wide, Bool]):
+    match r:
+        case Ok(w):
+            print(0)
+            match w:
+                case Wide.Empty:
+                    print(0)
+                    print(0)
+                    print(0)
+                    print(0)
+                    print(0)
+                case Wide.Pair(a, b):
+                    print(1)
+                    print(a)
+                    print(bit(b))
+                    print(0)
+                    print(0)
+                case Wide.Triple(a, b, c):
+                    print(2)
+                    print(bit(a))
+                    print(b)
+                    print(c)
+                    print(0)
+                case Wide.Quad(a, b, c, d):
+                    print(3)
+                    print(a)
+                    print(bit(b))
+                    print(c)
+                    print(bit(d))
+        case Err(b):
+            print(1)
+            print(bit(b))
+
+def show_int_wide(r: Result[Int, Wide]):
+    match r:
+        case Ok(v):
+            print(0)
+            print(v)
+        case Err(w):
+            print(1)
+            match w:
+                case Wide.Empty:
+                    print(0)
+                    print(0)
+                    print(0)
+                    print(0)
+                    print(0)
+                case Wide.Pair(a, b):
+                    print(1)
+                    print(a)
+                    print(bit(b))
+                    print(0)
+                    print(0)
+                case Wide.Triple(a, b, c):
+                    print(2)
+                    print(bit(a))
+                    print(b)
+                    print(c)
+                    print(0)
+                case Wide.Quad(a, b, c, d):
+                    print(3)
+                    print(a)
+                    print(bit(b))
+                    print(c)
+                    print(bit(d))
+
+def main():
+    show_optres(rs_opt_make_ok())
+    show_optres(rs_opt_make_none())
+    show_optres(rs_opt_make_err())
+    show_optres(rs_opt_echo(Ok(Some(9))))
+    show_optres(rs_opt_echo(Err(-4)))
+    show_wide_result(rs_wide_make())
+    show_wide_result(rs_wide_echo(Ok(Wide.Quad(4, True, -5, False))))
+    show_int_wide(rs_int_make())
+    show_int_wide(rs_int_wide_make())
+    rows: List[Result[Int, Wide]] = rs_rows_make()
+    for i in 0..len(rows):
+        show_int_wide(rows[i])
+"#,
+    )
+    .expect("write extern mixed plain/enum-shaped result fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let bridge_str = bridge.to_str().expect("utf-8 path");
+    let llvm_run = octo(None)
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("llvm run starts");
+    let owned_run = octo(Some("owned"))
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("owned run starts");
+    assert_eq!(
+        owned_run.status.code(),
+        llvm_run.status.code(),
+        "exit mismatch; owned stderr: {}",
+        stderr(&owned_run)
+    );
+    assert_eq!(stdout(&owned_run), stdout(&llvm_run), "stdout mismatch");
+    assert_eq!(stderr(&owned_run), stderr(&llvm_run), "stderr mismatch");
+    let expected = "0\n0\n5\n0\n1\n0\n1\n-7\n0\n0\n9\n1\n-4\n1\n1\n0\n3\n4\n1\n-5\n0\n0\n-9\n1\n3\n4\n1\n-5\n0\n0\n2\n1\n3\n6\n1\n-3\n0\n1\n0\n0\n0\n0\n0\n";
+    assert_eq!(stdout(&llvm_run), expected);
+}
+
+#[test]
 fn owned_extern_c_nested_scalar_tuples_match_llvm() {
     let temp = TempDir::new("extern-nested-scalar-tuples");
     let bridge_source = temp.path().join("bridge.rs");

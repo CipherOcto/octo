@@ -288,7 +288,13 @@ recursively nested scalar structural tuples in standalone, list-element, and
 scalar leaves (depth-first, one C word per leaf) and widening nested-tuple
 payload rows by leaf count with shared `abi.rs` boolean-leaf and SysV memory
 placement plus LLVM/owned/wasm conversions, differential tests, and wasm
-fixtures.
+fixtures, and D424 admits C-ABI `Result` values and list rows mixing plain
+`Int`/`Bool` sides with enum-shaped scalar sides: plain sides occupy
+conceptual two-word `{value, 0}` rows with `Bool` normalization, narrow
+both-enum-shaped pairs keep `%T.CResultEnum`, wider pairs use
+`%T.CResultEnum_<OkTag>_<ErrTag>` rows sized `1 + max(payload C words)`, and
+shared `abi.rs` SysV placement plus LLVM/owned/wasm conversions, differential
+tests, and wasm fixtures cover the mixed shapes.
 
 The canonical pipeline is:
 
@@ -302,7 +308,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-30, current D423 suite):
+Measured on the current host (2026-12-30, current D424 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -322,13 +328,13 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 533 |
+| compiler unit tests | 536 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
 | trace cases | 48 |
 | prove cases | 240 |
-| wasm C exports | 274 |
+| wasm C exports | 291 |
 <!-- octo-dev counts end -->
 
 Self-contained verification commands:
@@ -1276,7 +1282,9 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   elements, nested affine enum leaf lists, scalar-payload user-enum list
   elements with any number of `Int`/`Bool` fields per variant (D343/D418),
   standalone scalar-payload user-enum values (D344/D418), `Option`/`Result`
-  values and list rows over scalar user enums of any width (D419),
+  values and list rows over scalar user enums of any width (D419), mixed
+  plain `Int`/`Bool` and enum-shaped scalar `Result` values and list rows
+  (D424),
   struct- and tuple-payload `Option`/`Result` values and list rows over any
   scalar struct field count or scalar tuple arity, including recursively
   nested scalar structured tuples flattened to their scalar leaves (D420/D423),
@@ -1862,8 +1870,19 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   `Option[Option[Int|Bool]]` on its `NestedScalarOption`/`%T.COptionOption`
   path: `abi.rs`/`machine_ir.rs` rely on arm order while the owned
   `c_abi_enum_option_ty` must explicitly exclude
-  `c_abi_nested_scalar_option_ty`. Both `Result` sides must be enum-shaped;
-  mixing with plain `Int`/`Bool` stays rejected. LLVM dispatches inner
+  `c_abi_nested_scalar_option_ty` and `c_abi_scalar_option_ty`; owned
+  `c_abi_enum_result_ty` likewise excludes `c_abi_scalar_result_ty` so
+  plain/plain `Result[Int|Bool, Int|Bool]` keeps `%T.CResult`. D424 admits
+  `Result` sides mixing plain `Int`/`Bool` with enum-shaped scalar sides:
+  plain sides use conceptual two-word `{value, 0}` side rows (`Bool`
+  normalized non-zero-to-true, padding zeroed), narrow both-enum-shaped
+  pairs keep the 24-byte `%T.CResultEnum`, wider mixed pairs use
+  `%T.CResultEnum_<OkTag>_<ErrTag>` rows sized
+  `1 + max(payload C words)` with `Int`/`Bool`/enum-name/`Option`/`Result`
+  tags, and LLVM helper side conversions (`emit_cabi_enum_side_words_from_octo`/
+  `emit_octo_enum_side_from_words`) feed the same named-row conversion in
+  both directions. Nested built-in options such as
+  `Result[Option[Option[Int]], Int]` stay rejected. LLVM dispatches inner
   conversions through `emit_cabi_enum_shape_from_octo`/
   `emit_octo_enum_shape_from_cabi`, selecting `%T.CEnum`/`%T.COption`/
   `%T.CResult` extraction via `cabi_enum_payload_llvm`, and
@@ -2279,7 +2298,9 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   `%T.CResultMixed` rows behind `%T.CList` and normalize tags and `Bool`
   payloads, transfer/clone the active string, and zero inactive words in both
   directions; standalone enum-shaped `Option`/`Result` exports over built-in
-  scalar `Option`/`Result` payloads (D361) use the same 24-byte out buffer and
+  scalar `Option`/`Result` payloads (D361), mixed plain/enum-shaped scalar
+  `Result` exports (D424: three-word or widened out buffers with two-word
+  plain side rows), use the same 24-byte or widened out buffer convention and
   flattened `(tag, inner tag, payload)` JS arguments, normalizing outer/inner
   tags and `Bool` payloads and zeroing inactive `None` inner words in both
   directions; built-in-payload `Option`/`Result` list rows (D362) use fixed
@@ -2761,14 +2782,20 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D423 is the latest recorded slice (recursively nested scalar structural-tuple
-C-ABI values, list elements, and `Option`/`Result` payloads/rows: recursive
-classification and flattened scalar-leaf arity/bool-flag helpers in `abi.rs`,
-depth-first C flattening and recursive internal LLVM struct rebuilding in
-`llvm_ir.rs`, leaf-aware conversion/strides in owned `x86_64.rs`, resolver
-hint updates, compiler/LLVM/owned unit tests, LLVM/owned CLI differential
-fixtures, and 14 wasm nested-tuple exports with host checks and refreshed
-snapshots), following D422 (raising the shared direct nested
+D424 is the latest recorded slice (mixed plain `Int`/`Bool` and enum-shaped
+scalar `Result` C-ABI values and list rows: plain two-word `{value, 0}` side
+rows with `Bool` normalization, `%T.CResultEnum_<OkTag>_<ErrTag>` widened rows
+and existing `%T.CResultEnum` reuse in `abi.rs`/`llvm_ir.rs`/`x86_64.rs`,
+resolver hint updates, compiler/LLVM/owned unit tests, LLVM/owned CLI
+differential fixtures, and 17 `wasm_mixed_*` exports with host checks and
+refreshed snapshots), following D423 (recursively nested scalar
+structural-tuple C-ABI values, list elements, and `Option`/`Result`
+payloads/rows: recursive classification and flattened scalar-leaf arity/
+bool-flag helpers in `abi.rs`, depth-first C flattening and recursive internal
+LLVM struct rebuilding in `llvm_ir.rs`, leaf-aware conversion/strides in
+owned `x86_64.rs`, resolver hint updates, compiler/LLVM/owned unit tests,
+LLVM/owned CLI differential fixtures, and 14 wasm nested-tuple exports with
+host checks and refreshed snapshots), following D422 (raising the shared direct nested
 scalar/affine-string `Option` C-ABI chain depth bound from 31 to 63 via
 `abi.rs::MAX_NESTED_OPTION_CHAIN_DEPTH`, depth-63 boundary and codegen tests,
 a depth-32 CLI differential fixture, and wasm depth-32 value/row exports with

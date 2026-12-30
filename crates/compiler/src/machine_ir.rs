@@ -336,11 +336,11 @@ fn is_c_abi_scalar_vector_payload(ty: &Type) -> bool {
     is_c_abi_scalar_vector(ty)
 }
 
-/// True for a scalar enum-shaped 2-qword C-ABI payload (D361): a user enum
-/// with the D343 scalar profile, a scalar `Option[Int|Bool]`, or a scalar
-/// `Result[Int|Bool, Int|Bool]`. Such payloads share the `{ i64 tag, i64
-/// payload }` shape and can be nested inside a standalone enum-shaped
-/// `Option`/`Result`.
+/// True for a scalar enum-shaped C-ABI payload (D361, D424): a user enum
+/// with the D343 scalar profile, a scalar `Option[Int|Bool]`, a scalar
+/// `Result[Int|Bool, Int|Bool]`, or a plain `Int`/`Bool` mixed-`Result` side.
+/// Such payloads share the enum-shaped side-row profile and can be nested
+/// inside a standalone enum-shaped `Option`/`Result`.
 /// True for a scalar nested option chain `Option^d(Int|Bool)` for
 /// `2..=MAX_NESTED_OPTION_CHAIN_DEPTH` (D327, D328, D363–D365, D422).
 fn is_c_abi_nested_scalar_option(ty: &Type) -> bool {
@@ -407,7 +407,8 @@ fn is_c_abi_option_str_result_option(ty: &Type) -> bool {
 }
 
 fn is_c_abi_scalar_enum_payload(ty: &Type) -> bool {
-    is_c_abi_scalar_user_enum_payload(ty)
+    matches!(ty, Type::Int | Type::Bool)
+        || is_c_abi_scalar_user_enum_payload(ty)
         || matches!(
             ty,
             Type::Option(inner) if matches!(inner.as_ref(), Type::Int | Type::Bool)
@@ -424,7 +425,8 @@ fn is_c_abi_scalar_enum_payload(ty: &Type) -> bool {
 /// rows over scalar user-enum `Option`/`Result` payloads accept any width,
 /// matching standalone values.
 fn is_c_abi_scalar_enum_list_payload(ty: &Type) -> bool {
-    is_c_abi_scalar_user_enum_list_payload(ty)
+    matches!(ty, Type::Int | Type::Bool)
+        || is_c_abi_scalar_user_enum_list_payload(ty)
         || matches!(
             ty,
             Type::Option(inner) if matches!(inner.as_ref(), Type::Int | Type::Bool)
@@ -3959,9 +3961,31 @@ mod tests {
                 terminator: Terminator::Return(None),
             }],
         };
+        let mixed_plain_sig = mixed_plain_result
+            .export_signature(AbiFlavor::C, "mixed_plain_result")
+            .expect("mixed plain/enum-shaped Result C signature");
+        assert_eq!(mixed_plain_sig.params[0].abi_class, AbiClass::EnumResult);
+        assert_eq!(mixed_plain_sig.params[0].ownership, AbiOwnership::Copy);
+        let bad_mixed_result = Function {
+            symbol: "octo_fn_bad_mixed_result".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::Result(
+                    Box::new(Type::Option(Box::new(Type::Option(Box::new(Type::Int))))),
+                    Box::new(Type::Int),
+                ),
+            )],
+            ret_ty: Type::Unit,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
         assert!(
-            mixed_plain_result
-                .export_signature(AbiFlavor::C, "mixed_plain_result")
+            bad_mixed_result
+                .export_signature(AbiFlavor::C, "bad_mixed_result")
                 .is_err()
         );
         // D359: standalone mixed scalar/Str Result values are owned affine
@@ -4060,7 +4084,10 @@ mod tests {
             entry: 0,
             params: vec![(
                 VReg(0),
-                Type::Result(Box::new(shape_ty()), Box::new(Type::Int)),
+                Type::Result(
+                    Box::new(Type::Option(Box::new(Type::Option(Box::new(Type::Int))))),
+                    Box::new(Type::Int),
+                ),
             )],
             ret_ty: Type::Unit,
             blocks: vec![Block {

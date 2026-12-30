@@ -2868,7 +2868,11 @@ changes them.
    `MAX_NESTED_OPTION_CHAIN_DEPTH`; D423 admits recursively nested scalar
    structural tuples in standalone, list-element, and `Option`/`Result`
    payload/row C-ABI positions by flattening each tuple to its scalar leaves
-   and widening nested-tuple payload rows by leaf count. D393
+   and widening nested-tuple payload rows by leaf count; D424 admits C-ABI
+   `Result` values and list rows mixing plain `Int`/`Bool` sides with
+   enum-shaped scalar sides, using two-word plain side rows and
+   `%T.CResultEnum_<OkTag>_<ErrTag>` widened rows while reusing the
+   `%T.CResultEnum` row family. D393
    removes the six-GP
    parameter limit for the existing classified C shapes through the shared
    SysV planner (scalar stack arguments, memory aggregates, whole-value
@@ -3754,7 +3758,10 @@ the worker execution breakdown.
    depth-63 unit/backend coverage and wasm depth-32 fixtures; D423 admits
    recursively nested scalar structural tuples in standalone, list-element,
    and `Option`/`Result` payload/row C-ABI positions by flattening each tuple
-   to its scalar leaves and widening nested-tuple payload rows by leaf count.
+   to its scalar leaves and widening nested-tuple payload rows by leaf count;
+   D424 admits `Result` C-ABI values and list rows that mix plain `Int`/`Bool`
+   sides with enum-shaped scalar sides, using two-word plain side rows and
+   `%T.CResultEnum_<OkTag>_<ErrTag>` widened rows.
 3. **C8.3 profiles, targets, modules, native tests (P5–P8).** Forward
    `TargetProfile::clang_flags()` through owned assembly exe/library/link/
    rust-crate paths in `driver.rs` and remove owned profile gates in
@@ -3848,7 +3855,10 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    admits recursively nested scalar structural tuples in standalone,
    list-element, and `Option`/`Result` payload/row C-ABI positions by
    flattening each tuple to its scalar leaves and widening nested-tuple
-   payload rows by leaf count.
+   payload rows by leaf count; D424 admits mixed plain `Int`/`Bool` and
+   enum-shaped scalar `Result` C-ABI values and list rows with two-word
+   plain side rows, `%T.CResultEnum_<OkTag>_<ErrTag>` widened named rows, and
+   shared `abi.rs` SysV placement.
 2. **C9.2 widen parameter/return budgets across backends.** Add SysV stack
    argument/return handling through shared `FnAbi` descriptors in LLVM and
    owned wrappers/calls, keep wasm flattening consistent, and remove
@@ -3921,7 +3931,16 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    `wasm_ntup_res_err`, `wasm_ntup_opt_rows_echo`, `wasm_ntup_opt_rows_make`,
    `wasm_ntup_res_rows_echo`, and `wasm_ntup_res_rows_make` exports for
    nested scalar structural-tuple values, `Option`/`Result` payloads, and
-   list rows with host checks and refreshed snapshots.
+   list rows with host checks and refreshed snapshots; D424 adds
+   `wasm_mixed_res_echo`, `wasm_mixed_res_ok`, `wasm_mixed_res_none`,
+   `wasm_mixed_res_err`, `wasm_mixed_wide_echo`, `wasm_mixed_wide_ok`,
+   `wasm_mixed_wide_err`, `wasm_mixed_wide_err_false`,
+   `wasm_mixed_int_wide_echo`, `wasm_mixed_int_wide_ok`,
+   `wasm_mixed_int_wide_err`, `wasm_mixed_wide_rows_echo`,
+   `wasm_mixed_wide_rows_make`, `wasm_mixed_int_rows_echo`,
+   `wasm_mixed_int_rows_make`, `wasm_mixed_res_rows_echo`, and
+   `wasm_mixed_res_rows_make` exports for mixed plain/enum-shaped scalar
+   `Result` values and list rows with host checks and refreshed snapshots.
 
 ### C10 — Tooling, context interfaces, verification, benchmarks, and rollout
 

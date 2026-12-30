@@ -1467,3 +1467,56 @@ export "C" def wasm_ntup_res_rows_echo(xs: List[Result[(Int, (Bool, Int)), ((Boo
 
 export "C" def wasm_ntup_res_rows_make() -> List[Result[(Int, (Bool, Int)), ((Bool, Int), Int)]]:
     return [Ok((2, (False, -3))), Err(((True, 7), 4))]
+
+export "C" def wasm_mixed_res_echo(x: Result[Option[Int], Int]) -> Result[Option[Int], Int]:
+    return x
+
+export "C" def wasm_mixed_res_ok() -> Result[Option[Int], Int]:
+    return Ok(Some(5))
+
+export "C" def wasm_mixed_res_none() -> Result[Option[Int], Int]:
+    o: Option[Int] = None
+    return Ok(o)
+
+export "C" def wasm_mixed_res_err() -> Result[Option[Int], Int]:
+    return Err(-7)
+
+export "C" def wasm_mixed_wide_echo(x: Result[WEnum, Bool]) -> Result[WEnum, Bool]:
+    return x
+
+export "C" def wasm_mixed_wide_ok() -> Result[WEnum, Bool]:
+    return Ok(WEnum.Quad(4, True, -5, False))
+
+export "C" def wasm_mixed_wide_err() -> Result[WEnum, Bool]:
+    return Err(True)
+
+export "C" def wasm_mixed_wide_err_false() -> Result[WEnum, Bool]:
+    return Err(False)
+
+export "C" def wasm_mixed_int_wide_echo(x: Result[Int, WEnum]) -> Result[Int, WEnum]:
+    return x
+
+export "C" def wasm_mixed_int_wide_ok() -> Result[Int, WEnum]:
+    return Ok(-9)
+
+export "C" def wasm_mixed_int_wide_err() -> Result[Int, WEnum]:
+    return Err(WEnum.Quad(4, True, -5, False))
+
+export "C" def wasm_mixed_wide_rows_echo(xs: List[Result[WEnum, Int]]) -> List[Result[WEnum, Int]]:
+    return xs
+
+export "C" def wasm_mixed_wide_rows_make() -> List[Result[WEnum, Int]]:
+    return [Ok(WEnum.Triple(True, 6, 7)), Err(-3), Err(0)]
+
+export "C" def wasm_mixed_int_rows_echo(xs: List[Result[Int, WEnum]]) -> List[Result[Int, WEnum]]:
+    return xs
+
+export "C" def wasm_mixed_int_rows_make() -> List[Result[Int, WEnum]]:
+    return [Ok(2), Err(WEnum.Pair(5, True)), Err(WEnum.Triple(False, 8, 9))]
+
+export "C" def wasm_mixed_res_rows_echo(xs: List[Result[Option[Int], Int]]) -> List[Result[Option[Int], Int]]:
+    return xs
+
+export "C" def wasm_mixed_res_rows_make() -> List[Result[Option[Int], Int]]:
+    o: Option[Int] = None
+    return [Ok(Some(5)), Ok(o), Err(-7)]

@@ -558,15 +558,18 @@ c_abi_class_predicates! {
     is_c_abi_enum_result_type => EnumResult,
 }
 
-/// True for a scalar enum-shaped 2-qword C-ABI payload (D361): a user enum
+/// True for a scalar enum-shaped C-ABI payload (D361, D424): a user enum
 /// (syntactically; the resolver validates the scalar-payload profile), a
-/// scalar `Option[Int|Bool]` (`%T.COption`), or a scalar
-/// `Result[Int|Bool, Int|Bool]` (`%T.CResult`). Such payloads map to the same
-/// `{ i64 tag, i64 payload }` shape as user enums (`%T.CEnum`) and can be
-/// nested inside a standalone enum-shaped `Option`/`Result` (D361).
+/// scalar `Option[Int|Bool]` (`%T.COption`), a scalar
+/// `Result[Int|Bool, Int|Bool]` (`%T.CResult`), or a plain `Int`/`Bool`
+/// side of a mixed enum-shaped `Result` (D424). Enum-shaped aggregates share
+/// the `{ i64 tag, i64 payload }` profile and can be nested inside a
+/// standalone enum-shaped `Option`/`Result` (D361); plain `Int`/`Bool` sides
+/// use the normalized two-word side row `{value, 0}` when mixed with an
+/// enum-shaped `Result` side (D424).
 fn is_c_abi_scalar_enum_payload_type(ty: &Ty) -> bool {
     match ty {
-        Ty::Enum(_) => true,
+        Ty::Int | Ty::Bool | Ty::Enum(_) => true,
         Ty::Option(inner) => matches!(inner.as_ref(), Ty::Int | Ty::Bool),
         Ty::Result(ok, err) => {
             matches!(ok.as_ref(), Ty::Int | Ty::Bool) && matches!(err.as_ref(), Ty::Int | Ty::Bool)
@@ -666,11 +669,13 @@ pub(crate) fn is_c_abi_scalar_user_enum_list_payload_type(ty: &Ty, defs: TypeDef
 }
 
 /// C-row qword count of a scalar enum-shaped payload stored inside an
-/// `Option`/`Result` C-ABI row (D361, D419): a user enum uses its D418 C row
-/// width (`%T.CEnum` or `%T.CEnum_<Name>`), while built-in scalar
-/// `Option`/`Result` payloads use their two-word row.
+/// `Option`/`Result` C-ABI row (D361, D419, D424): a user enum uses its D418
+/// C row width (`%T.CEnum` or `%T.CEnum_<Name>`), while built-in scalar
+/// `Option`/`Result` payloads and plain `Int`/`Bool` mixed-`Result` sides
+/// use their conceptual two-word side row (`{value, 0}` for plain scalars).
 pub(crate) fn c_abi_enum_payload_c_words(ty: &Ty, defs: TypeDefs<'_>) -> Option<usize> {
     match ty {
+        Ty::Int | Ty::Bool => Some(2),
         Ty::Enum(_) => {
             c_abi_scalar_user_enum_max_fields(ty, defs).map(c_abi_scalar_user_enum_c_words)
         }
@@ -1766,7 +1771,27 @@ mod tests {
         assert!(is_c_abi_option_type(&shape_opt));
         assert!(is_c_abi_result_type(&shape_res));
         assert!(!is_c_abi_enum_option_type(&option(Ty::Int)));
-        assert!(!is_c_abi_enum_result_type(&result(shape.clone(), Ty::Int)));
+        // D424: plain Int/Bool sides mixed with enum-shaped sides classify as
+        // EnumResult, while plain/plain Results stay ScalarResult.
+        assert_eq!(
+            c_abi_class(&result(shape.clone(), Ty::Int)),
+            CAbiClass::EnumResult
+        );
+        assert!(is_c_abi_enum_result_type(&result(shape.clone(), Ty::Int)));
+        assert_eq!(
+            c_abi_class(&result(Ty::Int, shape.clone())),
+            CAbiClass::EnumResult
+        );
+        assert_eq!(
+            c_abi_class(&result(Ty::Int, Ty::Bool)),
+            CAbiClass::ScalarResult
+        );
+        assert_eq!(c_abi_enum_payload_c_words(&Ty::Int, defs), Some(2));
+        assert_eq!(c_abi_enum_payload_c_words(&Ty::Bool, defs), Some(2));
+        assert_eq!(
+            c_abi_enum_result_c_words(&result(Ty::Int, shape.clone()), defs),
+            Some(3)
+        );
         // D361: built-in scalar Option/Result payloads are enum-shaped too,
         // while nested scalar Option[Option[Int]] keeps its own class.
         let opt_res = option(result(Ty::Int, Ty::Bool));
@@ -1801,7 +1826,7 @@ mod tests {
         assert!(is_c_abi_enum_result_type(&res_opt2));
         assert_eq!(
             c_abi_class(&result(option(Ty::Int), Ty::Int)),
-            CAbiClass::Unsupported
+            CAbiClass::EnumResult
         );
         assert_eq!(
             c_abi_class(&result(option(option(Ty::Int)), option(option(Ty::Int)))),

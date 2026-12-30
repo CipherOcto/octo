@@ -1463,6 +1463,10 @@ explicit `E0001` diagnostic and keeps user type names program-global
     (D361: `Option[Result[...]]`, `Result[Option[...], ...]`, and
     `Result[Result[...], ...]` over `Int`/`Bool` scalar payloads sharing the
     D357 24-byte aggregates with centered outer/inner normalization), and
+    standalone and list-row mixed plain `Int`/`Bool` and enum-shaped scalar
+    `Result` values (D424: `%T.CResultEnum_<OkTag>_<ErrTag>` widened rows
+    with two-word plain `{value, 0}` side rows and existing enum-shaped side
+    conversion, normalization, and zeroing), and
     C-ABI list rows of those built-in enum-shaped `Option`/`Result` payloads
     (D362: `List[Option[Result[...]]]`, `List[Result[Option[...], ...]]`,
     `List[Result[Result[...], ...]]`, and combinations with user-enum
@@ -1730,8 +1734,17 @@ explicit `E0001` diagnostic and keeps user type names program-global
     tags, normalized `Bool` payloads, and zeroed inactive `Option` `None`
     inner words, delegating the inner two-word aggregate conversion to the
     existing scalar `Option`/`Result` paths. Both `Result` sides must be
-    enum-shaped (user enum or built-in scalar `Option`/`Result`), so mixing an
-    enum-shaped side with a plain `Int`/`Bool` stays rejected, and
+    enum-shaped (user enum or built-in scalar `Option`/`Result`). D424
+    admits `Result` values and list rows that mix a plain `Int`/`Bool` side
+    with an enum-shaped scalar side: the plain side occupies a conceptual
+    two-word `{value, 0}` side row (`Bool` normalized non-zero-to-true,
+    padding zeroed), narrow both-enum-shaped pairs keep the 24-byte
+    `%T.CResultEnum` row, and widened pairs use
+    `%T.CResultEnum_<OkTag>_<ErrTag>` rows sized
+    `1 + max(payload C words)` with tags `Int`, `Bool`, enum name, `Option`,
+    or `Result` (plain/plain `Result[Int|Bool, Int|Bool]` keeps `%T.CResult`
+    and plain `Option[Int|Bool]` keeps `%T.COption`). Nested built-in options
+    such as `Result[Option[Option[Int]], Int]` stay rejected, and
     `Option[Option[Int|Bool]]` keeps its separate D327
     `%T.COptionOption` mapping, and depth-three and deeper scalar options keep
     the D363–D365 dynamically named `%T.COption...` mappings. D362 also maps these built-in-payload

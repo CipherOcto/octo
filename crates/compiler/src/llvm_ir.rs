@@ -1293,6 +1293,8 @@ fn c_abi_nested_str_option_llvm_name(depth: usize) -> String {
 /// enum-payload `Option`/`Result` row (D419).
 fn cabi_enum_payload_type_tag(ty: &Ty) -> String {
     match ty {
+        Ty::Int => "Int".to_string(),
+        Ty::Bool => "Bool".to_string(),
         Ty::Enum(name) => name.clone(),
         Ty::Option(_) => "Option".to_string(),
         Ty::Result(_, _) => "Result".to_string(),
@@ -7260,6 +7262,86 @@ impl Codegen<'_> {
         }
     }
 
+    /// Convert one scalar enum-shaped payload side to its C-row words
+    /// (D424): enum/Option/Result sides produce their named C-row words,
+    /// while plain `Int` and `Bool` sides occupy the conceptual two-word
+    /// side row `{value, 0}` (with `Bool` zero-extended from `i1`).
+    fn emit_cabi_enum_side_words_from_octo(&mut self, ty: &Ty, value: &str) -> Vec<String> {
+        match ty {
+            Ty::Int => vec![value.to_string(), String::from("0")],
+            Ty::Bool => {
+                let extended = self.new_temp();
+                self.ins(Instruction::zext(
+                    extended.clone(),
+                    Type::I1,
+                    Value::from(value),
+                    Type::I64,
+                ));
+                vec![extended, String::from("0")]
+            }
+            Ty::Enum(_) | Ty::Option(_) | Ty::Result(_, _) => {
+                let converted = self.emit_cabi_enum_shape_from_octo(ty, value);
+                let c_ll = cabi_enum_payload_llvm(ty, self.defs);
+                let words = c_abi_enum_payload_c_words(ty, self.defs)
+                    .expect("validated enum-shaped payload");
+                (0..words)
+                    .map(|word_index| {
+                        let word = self.new_temp();
+                        self.ins(Instruction::extract_value(
+                            word.clone(),
+                            Type::named(c_ll.clone()),
+                            Value::from(converted.clone()),
+                            word_index as u32,
+                        ));
+                        word
+                    })
+                    .collect()
+            }
+            _ => unreachable!("C ABI enum-shaped payload words require a scalar payload"),
+        }
+    }
+
+    /// Rebuild one scalar enum-shaped payload side from its C-row words
+    /// (D424): plain `Int` copies word 0 and `Bool` normalizes non-zero word
+    /// 0 to `i1`; enum/Option/Result sides rebuild their named C row and use
+    /// the existing reverse conversion.
+    fn emit_octo_enum_side_from_words(&mut self, ty: &Ty, words: &[String]) -> String {
+        match ty {
+            Ty::Int => words[0].clone(),
+            Ty::Bool => {
+                let normalized = self.new_temp();
+                self.ins(Instruction::icmp(
+                    normalized.clone(),
+                    CmpPred::Ne,
+                    Type::I64,
+                    Value::from(words[0].clone()),
+                    Value::from("0"),
+                ));
+                normalized
+            }
+            Ty::Enum(_) | Ty::Option(_) | Ty::Result(_, _) => {
+                let c_ll = cabi_enum_payload_llvm(ty, self.defs);
+                let count = c_abi_enum_payload_c_words(ty, self.defs)
+                    .expect("validated enum-shaped payload");
+                let mut row = String::from("undef");
+                for word_index in 0..count {
+                    let next = self.new_temp();
+                    self.ins(Instruction::insert_value(
+                        next.clone(),
+                        Type::named(c_ll.clone()),
+                        Value::from(row),
+                        Type::I64,
+                        Value::from(words[word_index].clone()),
+                        word_index as u32,
+                    ));
+                    row = next;
+                }
+                self.emit_octo_enum_shape_from_cabi(ty, &row)
+            }
+            _ => unreachable!("C ABI enum-shaped payload words require a scalar payload"),
+        }
+    }
+
     /// Convert a 2-word C-ABI enum-shaped aggregate back to its internal
     /// value (D361): `%T.CEnum` user enum, `%T.COption` scalar Option, or
     /// `%T.CResult` scalar Result.
@@ -9027,10 +9109,8 @@ impl Codegen<'_> {
             Value::from(err_payload),
             0,
         ));
-        let ok_c = self.emit_cabi_enum_shape_from_octo(ok_ty, &ok_enum);
-        let err_c = self.emit_cabi_enum_shape_from_octo(err_ty, &err_enum);
-        let ok_c_ll = cabi_enum_payload_llvm(ok_ty, self.defs);
-        let err_c_ll = cabi_enum_payload_llvm(err_ty, self.defs);
+        let ok_side = self.emit_cabi_enum_side_words_from_octo(ok_ty, &ok_enum);
+        let err_side = self.emit_cabi_enum_side_words_from_octo(err_ty, &err_enum);
         let is_ok = self.new_temp();
         self.ins(Instruction::icmp(
             is_ok.clone(),
@@ -9056,31 +9136,16 @@ impl Codegen<'_> {
             Value::from(norm_tag),
             0,
         ));
+        let _ = (ok_words, err_words);
         for word_index in 0..max_words {
-            let ok_word = if word_index < ok_words {
-                let word = self.new_temp();
-                self.ins(Instruction::extract_value(
-                    word.clone(),
-                    Type::named(ok_c_ll.clone()),
-                    Value::from(ok_c.clone()),
-                    word_index as u32,
-                ));
-                word
-            } else {
-                String::from("0")
-            };
-            let err_word = if word_index < err_words {
-                let word = self.new_temp();
-                self.ins(Instruction::extract_value(
-                    word.clone(),
-                    Type::named(err_c_ll.clone()),
-                    Value::from(err_c.clone()),
-                    word_index as u32,
-                ));
-                word
-            } else {
-                String::from("0")
-            };
+            let ok_word = ok_side
+                .get(word_index)
+                .cloned()
+                .unwrap_or_else(|| String::from("0"));
+            let err_word = err_side
+                .get(word_index)
+                .cloned()
+                .unwrap_or_else(|| String::from("0"));
             let selected = self.new_temp();
             self.ins(Instruction::select(
                 selected.clone(),
@@ -9158,36 +9223,8 @@ impl Codegen<'_> {
             Value::from("0"),
             Value::from("1"),
         ));
-        let ok_c_ll = cabi_enum_payload_llvm(ok_ty, self.defs);
-        let err_c_ll = cabi_enum_payload_llvm(err_ty, self.defs);
-        let mut ok_row = String::from("undef");
-        for word_index in 0..ok_words {
-            let next = self.new_temp();
-            self.ins(Instruction::insert_value(
-                next.clone(),
-                Type::named(ok_c_ll.clone()),
-                Value::from(ok_row),
-                Type::I64,
-                Value::from(raw_words[word_index].clone()),
-                word_index as u32,
-            ));
-            ok_row = next;
-        }
-        let mut err_row = String::from("undef");
-        for word_index in 0..err_words {
-            let next = self.new_temp();
-            self.ins(Instruction::insert_value(
-                next.clone(),
-                Type::named(err_c_ll.clone()),
-                Value::from(err_row),
-                Type::I64,
-                Value::from(raw_words[word_index].clone()),
-                word_index as u32,
-            ));
-            err_row = next;
-        }
-        let ok_enum = self.emit_octo_enum_shape_from_cabi(ok_ty, &ok_row);
-        let err_enum = self.emit_octo_enum_shape_from_cabi(err_ty, &err_row);
+        let ok_enum = self.emit_octo_enum_side_from_words(ok_ty, &raw_words[..ok_words]);
+        let err_enum = self.emit_octo_enum_side_from_words(err_ty, &raw_words[..err_words]);
         let ok_payload0 = self.new_temp();
         self.ins(Instruction::insert_value(
             ok_payload0.clone(),
@@ -15996,6 +16033,47 @@ mod tests {
         assert!(wasm_library.contains("declare %T.CResultEnum @host_res(%T.CResultEnum)"));
         assert!(wasm_library.contains("define %T.COptionEnum @echo_opt(%T.COptionEnum %arg0)"));
         assert!(wasm_library.contains("define %T.CResultEnum @echo_res(%T.CResultEnum %arg0)"));
+    }
+
+    #[test]
+    fn emits_c_abi_mixed_plain_enum_shaped_results() {
+        let program = crate::compile_to_mir(
+            "enum Wide:\n    Empty\n    Pair(Int, Bool)\n    Triple(Bool, Int, Int)\n    Quad(Int, Bool, Int, Bool)\n\nenum Unit:\n    A\n    B\n\nextern \"C\":\n    def host_opt(x: Result[Option[Int], Int]) -> Result[Option[Int], Int]\n    def host_wide(x: Result[Wide, Bool]) -> Result[Wide, Bool]\n    def host_int(x: Result[Int, Wide]) -> Result[Int, Wide]\n\nexport \"C\" def echo_opt(x: Result[Option[Int], Int]) -> Result[Option[Int], Int]:\n    return x\n\nexport \"C\" def make_opt() -> Result[Option[Bool], Int]:\n    return Ok(Some(True))\n\nexport \"C\" def echo_wide(x: Result[Wide, Bool]) -> Result[Wide, Bool]:\n    return x\n\nexport \"C\" def make_int() -> Result[Int, Wide]:\n    return Err(Wide.Quad(4, True, -5, False))\n\nexport \"C\" def echo_rows(xs: List[Result[Wide, Int]]) -> List[Result[Wide, Int]]:\n    return xs\n\nexport \"C\" def echo_unit_rows(xs: List[Result[Unit, Int]]) -> List[Result[Unit, Int]]:\n    return xs\n\ndef main():\n    r: Result[Option[Int], Int] = Ok(Some(5))\n    q: Result[Option[Int], Int] = host_opt(r)\n    match q:\n        case Ok(o):\n            match o:\n                case Some(v):\n                    print(v)\n                case None:\n                    print(0)\n        case Err(e):\n            print(e)\n    w: Result[Wide, Bool] = Ok(Wide.Pair(1, True))\n    z: Result[Wide, Bool] = host_wide(w)\n    print(1)\n    v: Result[Int, Wide] = Err(Wide.Pair(2, False))\n    u: Result[Int, Wide] = host_int(v)\n    print(2)\n",
+            "test.octo",
+        )
+        .expect("compile mixed plain/enum-shaped result fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.CResultEnum = type { i64, i64, i64 }"));
+        assert!(
+            library.contains("%T.CResultEnum_Wide_Bool = type { i64, i64, i64, i64, i64, i64 }")
+        );
+        assert!(
+            library.contains("%T.CResultEnum_Int_Wide = type { i64, i64, i64, i64, i64, i64 }")
+        );
+        assert!(library.contains("%T.COption = type { i64, i64 }"));
+        assert!(library.contains("sret(%T.CResultEnum)"));
+        assert!(library.contains("byval(%T.CResultEnum)"));
+        assert!(library.contains("sret(%T.CResultEnum_Wide_Bool)"));
+        assert!(library.contains("byval(%T.CResultEnum_Wide_Bool)"));
+        assert!(library.contains("sret(%T.CResultEnum_Int_Wide)"));
+        assert!(library.contains("byval(%T.CResultEnum_Int_Wide)"));
+        assert!(library.contains("declare void @host_opt(ptr sret(%T.CResultEnum)"));
+        assert!(library.contains("declare void @host_wide(ptr sret(%T.CResultEnum_Wide_Bool)"));
+        assert!(library.contains("declare void @host_int(ptr sret(%T.CResultEnum_Int_Wide)"));
+        assert!(library.contains("define void @echo_opt(ptr sret(%T.CResultEnum)"));
+        assert!(library.contains("define void @echo_wide(ptr sret(%T.CResultEnum_Wide_Bool)"));
+        assert!(library.contains("define %T.CList @echo_rows(%T.CList %arg0)"));
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(wasm_library.contains("%T.CResultEnum = type { i64, i64, i64 }"));
+        assert!(
+            wasm_library
+                .contains("%T.CResultEnum_Wide_Bool = type { i64, i64, i64, i64, i64, i64 }")
+        );
+        assert!(wasm_library.contains("declare %T.CResultEnum @host_opt(%T.CResultEnum)"));
+        assert!(wasm_library.contains("define %T.CResultEnum @echo_opt(%T.CResultEnum %arg0)"));
+        assert!(wasm_library.contains(
+            "define %T.CResultEnum_Wide_Bool @echo_wide(%T.CResultEnum_Wide_Bool %arg0)"
+        ));
     }
 
     #[test]

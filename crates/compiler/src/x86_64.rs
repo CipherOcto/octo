@@ -485,6 +485,7 @@ fn c_abi_scalar_user_enum_payload_ty(program: &mir::Program, ty: &Ty) -> bool {
 /// built-in scalar `Option`/`Result` payloads use their two-word row (D419).
 fn c_abi_enum_payload_c_qwords(program: &mir::Program, ty: &Ty) -> usize {
     match ty {
+        Ty::Int | Ty::Bool => 2,
         Ty::Enum(_) => c_abi_scalar_user_enum_c_qwords(program, ty),
         Ty::Option(inner) if matches!(inner.as_ref(), Ty::Int | Ty::Bool) => 2,
         Ty::Result(ok, err)
@@ -760,7 +761,8 @@ fn c_abi_struct_result_ty(program: &mir::Program, ty: &Ty) -> bool {
 /// scalar-payload user enum, a scalar `Option[Int|Bool]`, or a scalar
 /// `Result[Int|Bool, Int|Bool]`.
 fn c_abi_scalar_enum_payload_ty(program: &mir::Program, ty: &Ty) -> bool {
-    c_abi_scalar_user_enum_payload_ty(program, ty)
+    matches!(ty, Ty::Int | Ty::Bool)
+        || c_abi_scalar_user_enum_payload_ty(program, ty)
         || c_abi_scalar_option_ty(ty)
         || c_abi_scalar_result_ty(ty)
 }
@@ -771,6 +773,7 @@ fn c_abi_scalar_enum_payload_ty(program: &mir::Program, ty: &Ty) -> bool {
 /// (D327).
 fn c_abi_enum_option_ty(program: &mir::Program, ty: &Ty) -> bool {
     !c_abi_nested_scalar_option_ty(ty)
+        && !c_abi_scalar_option_ty(ty)
         && matches!(ty, Ty::Option(inner) if c_abi_scalar_enum_payload_ty(program, inner))
 }
 
@@ -778,8 +781,10 @@ fn c_abi_enum_option_ty(program: &mir::Program, ty: &Ty) -> bool {
 /// user enum payloads of any width; D361 built-in scalar `Option`/`Result`
 /// payloads).
 fn c_abi_enum_result_ty(program: &mir::Program, ty: &Ty) -> bool {
-    matches!(ty, Ty::Result(ok, err)
-        if c_abi_scalar_enum_payload_ty(program, ok) && c_abi_scalar_enum_payload_ty(program, err))
+    !c_abi_scalar_result_ty(ty)
+        && matches!(ty, Ty::Result(ok, err)
+            if c_abi_scalar_enum_payload_ty(program, ok)
+                && c_abi_scalar_enum_payload_ty(program, err))
 }
 
 /// Bool normalization flags for the two flattened leaves of a legacy
@@ -13002,6 +13007,17 @@ impl<'a> Emitter<'a> {
     /// outside `0..variant_count-1` normalize to the last variant. This is
     /// shared by standalone C-ABI conversions in both directions.
     fn emit_user_enum_normalize(&mut self, elem_ty: &Ty, prefix: &str) {
+        if matches!(elem_ty, Ty::Int | Ty::Bool) {
+            if *elem_ty == Ty::Bool {
+                let _ = writeln!(self.out, "  test r9, r9");
+                let _ = writeln!(self.out, "  setne r11b");
+                let _ = writeln!(self.out, "  movzx r11d, r11b");
+            } else {
+                let _ = writeln!(self.out, "  mov r11, r9");
+            }
+            let _ = writeln!(self.out, "  xor esi, esi");
+            return;
+        }
         let info = enum_info_ty(self.program, elem_ty).expect("validated");
         let variants: Vec<Vec<Ty>> = info
             .variants
@@ -13470,6 +13486,13 @@ impl<'a> Emitter<'a> {
     /// built-in scalar `Option`/`Result` payloads normalize their two-word
     /// `{tag, payload}` row. `rax` is preserved.
     fn emit_enum_payload_row_norm(&mut self, payload_ty: &Ty, src: &str, dst: &str, prefix: &str) {
+        if matches!(payload_ty, Ty::Int | Ty::Bool) {
+            let _ = writeln!(self.out, "  mov r9, qword ptr [{src}]");
+            self.emit_user_enum_normalize(payload_ty, prefix);
+            let _ = writeln!(self.out, "  mov qword ptr [{dst}], r11");
+            let _ = writeln!(self.out, "  mov qword ptr [{dst} + 8], 0");
+            return;
+        }
         if c_abi_scalar_user_enum_wide(self.program, payload_ty) {
             self.emit_wide_scalar_user_enum_row(payload_ty, src, dst, prefix);
             return;
@@ -21331,6 +21354,47 @@ mod tests {
         assert!(executable.contains("extern_optenum_none_"));
         assert!(executable.contains("extern_optenum_ready_"));
         assert!(executable.contains("extern_optenum_ret_none_"));
+        assert!(executable.contains("extern_resenum_err_"));
+        assert!(executable.contains("extern_resenum_ret_err_"));
+    }
+
+    #[test]
+    fn lowers_c_abi_mixed_plain_enum_shaped_results_deterministically() {
+        let source = "enum Wide:\n    Empty\n    Pair(Int, Bool)\n    Triple(Bool, Int, Int)\n    Quad(Int, Bool, Int, Bool)\n\nenum Unit:\n    A\n    B\n\nextern \"C\":\n    def host_opt(x: Result[Option[Int], Int]) -> Result[Option[Int], Int]\n    def host_wide(x: Result[Wide, Bool]) -> Result[Wide, Bool]\n    def host_int(x: Result[Int, Wide]) -> Result[Int, Wide]\n\nexport \"C\" def echo_opt(x: Result[Option[Int], Int]) -> Result[Option[Int], Int]:\n    return x\n\nexport \"C\" def make_opt() -> Result[Option[Bool], Int]:\n    return Ok(Some(True))\n\nexport \"C\" def echo_wide(x: Result[Wide, Bool]) -> Result[Wide, Bool]:\n    return x\n\nexport \"C\" def make_int() -> Result[Int, Wide]:\n    return Err(Wide.Quad(4, True, -5, False))\n\nexport \"C\" def echo_rows(xs: List[Result[Wide, Int]]) -> List[Result[Wide, Int]]:\n    return xs\n\nexport \"C\" def echo_unit_rows(xs: List[Result[Unit, Int]]) -> List[Result[Unit, Int]]:\n    return xs\n\ndef main():\n    r: Result[Option[Int], Int] = Ok(Some(5))\n    q: Result[Option[Int], Int] = host_opt(r)\n    print(1)\n    w: Result[Wide, Bool] = Ok(Wide.Pair(1, True))\n    z: Result[Wide, Bool] = host_wide(w)\n    print(2)\n    v: Result[Int, Wide] = Err(Wide.Pair(2, False))\n    u: Result[Int, Wide] = host_int(v)\n    print(3)\n";
+        let program = compile(source);
+        let library =
+            lower_library(&program).expect("mixed plain/enum-shaped result exports lower");
+        let second =
+            lower_library(&program).expect("mixed plain/enum-shaped result exports lower twice");
+        assert_eq!(library, second);
+        for name in [
+            "echo_opt",
+            "make_opt",
+            "echo_wide",
+            "make_int",
+            "echo_rows",
+            "echo_unit_rows",
+        ] {
+            assert!(
+                library.contains(&format!(".globl {name}\n.type {name}, @function\n{name}:")),
+                "missing wrapper {name}"
+            );
+        }
+        assert!(library.contains("export_resenum_err_"));
+        assert!(library.contains("export_resenum_ret_err_"));
+        assert!(library.contains("setne sil"));
+        assert!(library.contains("setne al"));
+        assert!(!library.contains("call octo_str_clone@PLT"));
+        let executable = lower(&program).expect("mixed plain/enum-shaped result externs lower");
+        let executable_second =
+            lower(&program).expect("mixed plain/enum-shaped result externs lower twice");
+        assert_eq!(executable, executable_second);
+        for symbol in ["host_opt", "host_wide", "host_int"] {
+            assert!(
+                executable.contains(&format!("call {symbol}@PLT")),
+                "missing extern call {symbol}"
+            );
+        }
         assert!(executable.contains("extern_resenum_err_"));
         assert!(executable.contains("extern_resenum_ret_err_"));
     }

@@ -165,6 +165,21 @@
     through `byval`/hidden `sret` (any nested tuple has at least three
     leaves). Wasm32 exports flatten standalone nested tuples to their leaf
     words.
+  - D424 admits C-ABI `Result` values and `List[Result[...]]` rows mixing
+    plain scalar `Int`/`Bool` sides with enum-shaped scalar sides (user enum,
+    scalar `Option[Int|Bool]`, or scalar `Result[Int|Bool, Int|Bool]`):
+    plain sides use conceptual two-word `{value, 0}` side rows with `Bool`
+    non-zero-to-true normalization and zeroed padding, narrow
+    both-enum-shaped pairs keep `%T.CResultEnum`, and widened pairs use
+    `%T.CResultEnum_<OkTag>_<ErrTag>` rows of `1 + max(payload C words)`
+    words with `Int`/`Bool`/enum-name/`Option`/`Result` tags; `abi.rs` owns
+    classification/sizing/SysV placement, LLVM side conversion helpers feed
+    the existing named-row conversion, owned `x86_64.rs` excludes
+    `ScalarOption`/`ScalarResult` from enum-shaped classes and emits matching
+    two-word side rows, and wasm32 uses the same widened out-buffer/list
+    layout. Plain/plain `Result[Int|Bool, Int|Bool]` keeps `%T.CResult`,
+    plain `Option[Int|Bool]` keeps `%T.COption`, and nested built-in options
+    inside `Result` sides stay rejected (`E0009`).
   - pinned native Rust ABI: `extern "Rust":` / `export "Rust"` and
     `build --rust-crate` generated Rust crates (D026–D028), pinned to the
     measured `rust-1.96.0-x86_64-unknown-linux-gnu` profile (no aggregates or

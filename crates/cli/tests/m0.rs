@@ -83,61 +83,93 @@ fn run_suite_compiles_natively_and_matches_expected_output() {
         );
 
         let backends_path = dir.join("backends");
-        if backends_path.is_file() {
-            let directives = fs::read_to_string(&backends_path).unwrap_or_else(|error| {
-                panic!("cannot read `{}`: {error}", backends_path.display())
-            });
-            for (line_index, line) in directives.lines().enumerate() {
-                let directive = line.split('#').next().unwrap_or("").trim();
-                if directive.is_empty() {
-                    continue;
-                }
-                match directive {
-                    "owned" => {
-                        let owned = octo()
-                            .env("OCTO_BACKEND", "owned")
-                            .args(["run", &input])
-                            .output()
-                            .expect("owned octo run starts");
-                        assert_eq!(
-                            String::from_utf8_lossy(&owned.stdout),
-                            expected_stdout,
-                            "owned stdout mismatch for run case `{name}`"
-                        );
-                        assert_eq!(
-                            String::from_utf8_lossy(&owned.stderr),
-                            expected_stderr,
-                            "owned stderr mismatch for run case `{name}`"
-                        );
-                        assert_eq!(
-                            owned.status.code(),
-                            Some(expected_exit),
-                            "owned exit code mismatch for run case `{name}`"
-                        );
-                    }
-                    "owned-unsupported" => {
-                        let owned = octo()
-                            .env("OCTO_BACKEND", "owned")
-                            .args(["run", &input])
-                            .output()
-                            .expect("owned octo run starts");
-                        assert!(
-                            !owned.status.success(),
-                            "owned run unexpectedly accepted `{name}`"
-                        );
-                        let stderr = String::from_utf8_lossy(&owned.stderr);
-                        assert!(
-                            stderr.contains("unsupported:"),
-                            "owned run for `{name}` did not report an unsupported diagnostic: {stderr}"
-                        );
-                    }
-                    other => panic!(
-                        "unknown backends directive `{other}` in tests/run/{name}/backends line {}",
+        let directives = fs::read_to_string(&backends_path).unwrap_or_else(|error| {
+            panic!(
+                "missing or unreadable backends file `{}` for run case `{name}`: {error}",
+                backends_path.display()
+            )
+        });
+        let mut seen_owned = false;
+        let mut seen_unsupported = false;
+        for (line_index, line) in directives.lines().enumerate() {
+            let (directive_part, comment) = match line.split_once('#') {
+                Some((directive, comment)) => (directive, Some(comment.trim())),
+                None => (line, None),
+            };
+            let directive = directive_part.trim();
+            if directive.is_empty() {
+                continue;
+            }
+            match directive {
+                "owned" => {
+                    assert!(
+                        !seen_owned,
+                        "repeated `owned` directive in tests/run/{name}/backends line {}",
                         line_index + 1
-                    ),
+                    );
+                    seen_owned = true;
+                    let owned = octo()
+                        .env("OCTO_BACKEND", "owned")
+                        .args(["run", &input])
+                        .output()
+                        .expect("owned octo run starts");
+                    assert_eq!(
+                        String::from_utf8_lossy(&owned.stdout),
+                        expected_stdout,
+                        "owned stdout mismatch for run case `{name}`"
+                    );
+                    assert_eq!(
+                        String::from_utf8_lossy(&owned.stderr),
+                        expected_stderr,
+                        "owned stderr mismatch for run case `{name}`"
+                    );
+                    assert_eq!(
+                        owned.status.code(),
+                        Some(expected_exit),
+                        "owned exit code mismatch for run case `{name}`"
+                    );
                 }
+                "owned-unsupported" => {
+                    assert!(
+                        !seen_unsupported,
+                        "repeated `owned-unsupported` directive in tests/run/{name}/backends line {}",
+                        line_index + 1
+                    );
+                    assert!(
+                        comment.is_some_and(|comment| !comment.is_empty()),
+                        "tests/run/{name}/backends must explain `owned-unsupported` with a `#` comment on line {}",
+                        line_index + 1
+                    );
+                    seen_unsupported = true;
+                    let owned = octo()
+                        .env("OCTO_BACKEND", "owned")
+                        .args(["run", &input])
+                        .output()
+                        .expect("owned octo run starts");
+                    assert!(
+                        !owned.status.success(),
+                        "owned run unexpectedly accepted `{name}`"
+                    );
+                    let stderr = String::from_utf8_lossy(&owned.stderr);
+                    assert!(
+                        stderr.contains("unsupported:"),
+                        "owned run for `{name}` did not report an unsupported diagnostic: {stderr}"
+                    );
+                }
+                other => panic!(
+                    "unknown backends directive `{other}` in tests/run/{name}/backends line {}",
+                    line_index + 1
+                ),
             }
         }
+        assert!(
+            !(seen_owned && seen_unsupported),
+            "tests/run/{name}/backends cannot combine `owned` and `owned-unsupported`"
+        );
+        assert!(
+            seen_owned || seen_unsupported,
+            "tests/run/{name}/backends has no directives"
+        );
     }
 }
 

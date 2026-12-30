@@ -21168,3 +21168,51 @@ Solution implemented in the driver/compiler:
   `docs/forward-design.md` §14 C6.1, `docs/plan.md` history,
   `docs/handover.md` current state, pitfalls, and immediate next slice,
   `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D399 — Required per-fixture owned backend declarations — 2026-12-30 — accepted
+
+- **Context:** D382 added optional `tests/run/*/backends` directives
+  (`owned`, `owned-unsupported`) and audit validation for files that existed,
+  but 56 of the 81 run fixtures had no `backends` file, so the run suite did
+  not exercise the owned x86-64 backend on them and a missing declaration was
+  invisible to `octo-dev audit`. A three-way `octo-dev differential` sweep
+  showed all 56 unmarked fixtures already matched interpreter/LLVM/owned
+  output and exit behavior.
+- **Decision:** every `tests/run` fixture must carry a `backends` directive
+  file declaring exactly one of:
+  - `owned` — the fixture must produce interpreter-identical stdout/stderr/
+    exit on `OCTO_BACKEND=owned`; all 56 previously unmarked fixtures now
+    declare `owned` (80 of 81 run fixtures total).
+  - `owned-unsupported` — owned must reject the fixture with an
+    `unsupported:` diagnostic, and the directive line must carry a `#`
+    rationale comment explaining the deliberate rejection (the existing
+    `owned_unsupported_export` fixture explains its pinned Rust ABI export
+    signature rejection).
+  Missing files, empty directive lists, unknown directives, repeated
+  directives, combined `owned`/`owned-unsupported`, and unexplained
+  `owned-unsupported` are audit findings. The `m0` run harness now requires
+  the file and applies the same directive validation before executing owned
+  parity or negative expectations.
+- **Implementation:** `crates/devtool/src/lib.rs` (`audit_backends` extracted
+  from `audit_fixtures`, missing-file finding, `owned-unsupported` rationale
+  requirement), `crates/cli/tests/m0.rs` (required backends parsing and
+  validation), and `tests/run/<name>/backends` for the 56 previously
+  unmarked fixtures.
+- **Tests and measured evidence (2026-12-30):**
+  - Devtool unit test
+    `backends_directives_require_owned_or_explained_unsupported` covers
+    accepted `owned` and explained `owned-unsupported`, missing rationale,
+    combined directives, empty directives, and unknown directives.
+  - CLI `m0` run suite now executes owned parity for all 80 `owned`
+    fixtures and the negative `owned-unsupported` expectation for the
+    remaining fixture; `octo-dev audit`, `counts --check`, and
+    `refresh --check` are clean; canonical counts are unchanged in the
+    generated handover block.
+- **Non-goals kept:** no new backend directive names or fixture file
+  formats, no change to owned backend lowering/ABI/optimizer behavior, no
+  change to differential/fuzz generation or replay tokens, and no
+  language/CLI syntax changes.
+- **Canonical docs:** `docs/forward-design.md` §13 P9 and §14 C10.3,
+  `docs/plan.md` history and cross-cutting testing rules,
+  `docs/handover.md` current state, pitfalls, and immediate next slice,
+  `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

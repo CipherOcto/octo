@@ -2912,7 +2912,14 @@ changes them.
    place combinations to distinguish unreachable invariants from deferred
    lowering gaps, then close real gaps in bulk with shared fixtures. Exit:
    every reachable label is either covered by parity tests or documented as a
-   language/invariant rejection with a negative test.
+   language/invariant rejection with a negative test. Implemented in D399:
+   every `tests/run` fixture now declares an audited `backends` file (`owned`
+   for all 80 supported fixtures, including the 56 previously unmarked ones
+   verified by a three-way differential sweep, and `owned-unsupported` with a
+   required `#` rationale for the pinned Rust ABI export fixture), and
+   `octo-dev audit`/the `m0` harness reject missing, empty, repeated, unknown,
+   combined, or unexplained directives; residual labels stay explicit
+   rejection paths with no fallback.
 10. **P10 — Owned optimizer and check optimization (S5).** The standalone
     transactional optimizer prototype exists with selection disabled; owned
     emission uses no simplification, dead-code elimination, inlining,
@@ -3719,7 +3726,8 @@ stabilizes.
    feature families (scalar/vector, structs/methods/operators, enums/patterns/
    match, generics, contracts/loops), and optional `tests/run/*/backends`
    directives (`owned`, `owned-unsupported`) with audit validation and
-   regression fixtures.
+   regression fixtures; D399 makes those declarations required for every run
+   fixture with enforced `owned` parity or explained `owned-unsupported`.
 4. **C10.4 benchmark and gate discipline.** Keep baseline harness timings in
    `docs/benchmarks.md`; add measured comparisons before any optimizer/profile
    claim; keep Clang 19/20/23 matrix marker and generated counts refreshed

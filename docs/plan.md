@@ -1010,7 +1010,12 @@ semantics, tests, and measurements.
      conditional symbols with exact partition reads, read-cache invalidation
      on writes, vector conditional equality, and partitioned-list
      summary-export rejection, plus a `conflicting_symbolic_keys` prove
-     fixture and precision golden updates.
+     fixture and precision golden updates, and D399 requires every
+     `tests/run` fixture to declare an audited `backends` directive (`owned`
+     parity for all 80 supported fixtures, including the 56 previously
+     unmarked fixtures verified three-way, and explained
+     `owned-unsupported` for the pinned Rust ABI export fixture) with audit
+     and `m0` harness enforcement.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module
@@ -1119,8 +1124,10 @@ added to normal language features. Repository automation stays in
 - **UI tests:** each case directory has one source file plus expected
   diagnostics/IR snapshot; expected records carry a stable diagnostic code.
 - **Run tests:** compile natively, execute, compare stdout, stderr, exit code.
-  Optional `backends` directive lines add `owned` parity runs or
-  `owned-unsupported` negative expectations without duplicating fixtures.
+  Every fixture has a `backends` file declaring either `owned` parity runs or
+  `owned-unsupported # rationale` negative expectations without duplicating
+  fixtures; `octo-dev audit` and the `m0` harness require and validate it
+  (D399).
 - **Oracle tests:** run interpreter and native, compare observable behavior
   including error kind and source line.
 - **Fuzz/no-panic:** parser/checker takes arbitrary bytes without panicking.

@@ -2782,6 +2782,59 @@ fn scan_error_codes(
     }
 }
 
+fn audit_backends(name: &str, text: &str, findings: &mut Vec<String>) {
+    let mut seen_owned = false;
+    let mut seen_unsupported = false;
+    for (line_index, line) in text.lines().enumerate() {
+        let (directive_part, comment) = match line.split_once('#') {
+            Some((directive, comment)) => (directive, Some(comment.trim())),
+            None => (line, None),
+        };
+        let directive = directive_part.trim();
+        if directive.is_empty() {
+            continue;
+        }
+        match directive {
+            "owned" => {
+                if seen_owned {
+                    findings.push(format!(
+                        "tests/run/{name}/backends repeats `owned` on line {}",
+                        line_index + 1
+                    ));
+                }
+                seen_owned = true;
+            }
+            "owned-unsupported" => {
+                if seen_unsupported {
+                    findings.push(format!(
+                        "tests/run/{name}/backends repeats `owned-unsupported` on line {}",
+                        line_index + 1
+                    ));
+                }
+                if comment.is_none_or(str::is_empty) {
+                    findings.push(format!(
+                        "tests/run/{name}/backends must explain `owned-unsupported` with a `#` comment on line {}",
+                        line_index + 1
+                    ));
+                }
+                seen_unsupported = true;
+            }
+            other => findings.push(format!(
+                "tests/run/{name}/backends has unknown directive `{other}` on line {}",
+                line_index + 1
+            )),
+        }
+    }
+    if seen_owned && seen_unsupported {
+        findings.push(format!(
+            "tests/run/{name}/backends cannot combine `owned` and `owned-unsupported`"
+        ));
+    }
+    if !seen_owned && !seen_unsupported {
+        findings.push(format!("tests/run/{name}/backends has no directives"));
+    }
+}
+
 fn audit_fixtures(root: &Path, findings: &mut Vec<String>) {
     if let Ok(names) = case_names(&root.join("tests/ui")) {
         for name in names {
@@ -2810,52 +2863,11 @@ fn audit_fixtures(root: &Path, findings: &mut Vec<String>) {
                 }
                 if rel == "tests/run" {
                     let path = dir.join("backends");
-                    if path.is_file() {
+                    if !path.is_file() {
+                        findings.push(format!("tests/run/{name} is missing backends"));
+                    } else {
                         match fs::read_to_string(&path) {
-                            Ok(text) => {
-                                let mut seen_owned = false;
-                                let mut seen_unsupported = false;
-                                for (line_index, line) in text.lines().enumerate() {
-                                    let directive = line.split('#').next().unwrap_or("").trim();
-                                    if directive.is_empty() {
-                                        continue;
-                                    }
-                                    match directive {
-                                        "owned" => {
-                                            if seen_owned {
-                                                findings.push(format!(
-                                                    "tests/run/{name}/backends repeats `owned` on line {}",
-                                                    line_index + 1
-                                                ));
-                                            }
-                                            seen_owned = true;
-                                        }
-                                        "owned-unsupported" => {
-                                            if seen_unsupported {
-                                                findings.push(format!(
-                                                    "tests/run/{name}/backends repeats `owned-unsupported` on line {}",
-                                                    line_index + 1
-                                                ));
-                                            }
-                                            seen_unsupported = true;
-                                        }
-                                        other => findings.push(format!(
-                                            "tests/run/{name}/backends has unknown directive `{other}` on line {}",
-                                            line_index + 1
-                                        )),
-                                    }
-                                }
-                                if seen_owned && seen_unsupported {
-                                    findings.push(format!(
-                                        "tests/run/{name}/backends cannot combine `owned` and `owned-unsupported`"
-                                    ));
-                                }
-                                if !seen_owned && !seen_unsupported {
-                                    findings.push(format!(
-                                        "tests/run/{name}/backends has no directives"
-                                    ));
-                                }
-                            }
+                            Ok(text) => audit_backends(&name, &text, findings),
                             Err(error) => findings
                                 .push(format!("cannot read `tests/run/{name}/backends`: {error}")),
                         }
@@ -2947,6 +2959,59 @@ mod tests {
         assert!(updated.ends_with("\nafter\n"));
         assert!(updated.contains("| UI cases | 98 |"));
         assert!(!updated.contains("| compiler unit tests | 80 |"));
+    }
+
+    #[test]
+    fn backends_directives_require_owned_or_explained_unsupported() {
+        let mut findings = Vec::new();
+        audit_backends("ok", "owned\n", &mut findings);
+        assert!(findings.is_empty(), "{findings:?}");
+        audit_backends(
+            "unsupported",
+            "owned-unsupported # pinned Rust ABI export\n",
+            &mut findings,
+        );
+        assert!(findings.is_empty(), "{findings:?}");
+
+        let mut findings = Vec::new();
+        audit_backends("missing-rationale", "owned-unsupported\n", &mut findings);
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.contains("must explain `owned-unsupported`")),
+            "{findings:?}"
+        );
+
+        let mut findings = Vec::new();
+        audit_backends(
+            "combined",
+            "owned\nowned-unsupported # reason\n",
+            &mut findings,
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.contains("cannot combine")),
+            "{findings:?}"
+        );
+
+        let mut findings = Vec::new();
+        audit_backends("empty", "# no directive\n", &mut findings);
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.contains("no directives")),
+            "{findings:?}"
+        );
+
+        let mut findings = Vec::new();
+        audit_backends("unknown", "wasm\n", &mut findings);
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.contains("unknown directive `wasm`")),
+            "{findings:?}"
+        );
     }
 
     #[test]

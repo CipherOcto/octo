@@ -35,9 +35,9 @@ devtool audits, and the formatter fixture sweep.
   it has not run on a hosted GitHub remote (none is configured in this
   workspace), so hosted-CI results must not be claimed.
 
-## Measured matrix (2026-12-29)
+## Measured matrix (2026-12-30)
 
-Workspace at `D398`; Rust 1.96.0 for every leg (no external crates);
+Workspace at `D399`; Rust 1.96.0 for every leg (no external crates);
 `cargo fmt --all -- --check` clean on each leg. Each row ran the full workspace
 suite through `./scripts/ci.sh` at the current commit.
 

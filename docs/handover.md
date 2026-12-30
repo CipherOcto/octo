@@ -183,7 +183,10 @@ trap/exit behavior and a selected-entry-symbol fix in the LLVM `@main`
 wrapper, and D398 models conflicting parameter-backed list keys as fresh
 piecewise conditional symbols with exact constant/symbolic partition reads,
 cache invalidation on writes, vector conditional equality, and summary-export
-rejection for partitioned lists (see the latest decision entries).
+rejection for partitioned lists, and D399 requires every `tests/run` fixture
+to declare an audited `backends` directive (`owned` parity for all 80
+supported fixtures and explained `owned-unsupported` for the pinned Rust ABI
+export fixture), with audit and `m0` harness enforcement.
 
 The canonical pipeline is:
 
@@ -197,7 +200,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-30, current D398 suite):
+Measured on the current host (2026-12-30, current D399 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -2385,6 +2388,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   cached symbolic reads for the list base, including summary constant writes
   passed through `apply_constant_list_write`. Parameter-backed nested list
   element conflict shapes remain conservative `unknown`.
+- **Required `backends` declarations (D399):** every `tests/run` fixture must
+  have a `backends` file with exactly one of `owned` or
+  `owned-unsupported # rationale` (rationale comment required on the same
+  line); audit and the `m0` harness reject missing, empty, repeated, unknown,
+  combined, or unexplained declarations. All 81 run fixtures declare one (80
+  `owned`, 1 `owned-unsupported`).
 - **Measured vs target:** counts above are measured; timing results are
   measured in `docs/benchmarks.md` (no timing budgets are asserted), and
   matrix results are measured in `docs/ci-matrix.md`. Do not state unmeasured
@@ -2392,7 +2401,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D398 is the latest recorded slice (proof-lite conflicting symbolic/constant
+D399 is the latest recorded slice (every `tests/run` fixture declares an
+audited `backends` directive: 80 `owned` parity fixtures including the 56
+previously unmarked fixtures verified three-way, and one explained
+`owned-unsupported` fixture; `octo-dev audit` and the `m0` harness require and
+validate the file, directive exclusivity, and `owned-unsupported` rationale),
+following D398 (proof-lite conflicting symbolic/constant
 parameter-backed list keys modeled as fresh piecewise conditional symbols with
 exact partition reads, write-side read-cache invalidation, vector conditional
 equality, summary-export rejection for partitioned lists, a new
@@ -3048,30 +3062,12 @@ rows reusing that aggregate, and D374 adds
 `Option[Result[Option[Str], Option[Str]]]`,
 `Option[Result[Option[Str], Str]]`, and
 `Option[Result[Str, Option[Str]]]` values and list rows with 40-byte
-`%T.COptionOptionStrResult` aggregates. The
-owned subset
-currently covers 72/72 `tests/run`
-fixtures (`hello`, `const_values`, `helper`,
-`m3_contracts`,
-`m3_import`, `module_reexport`, `modules_public`, `module_alias_access`,
-`associated_functions`, `operator_reverse`, `operator_compound`,
-`operator_compound_fallback`, `forward_boolean_short_circuit`,
-`operator_boolean`, `operator_overloading`, `operator_reverse_boolean`,
-`generic_operators`, `reverse_boolean_ref_short_circuit`,
-`reverse_boolean_short_circuit`, `reverse_inplace`, `compound_reverse`,
-`tuples`, `tuple_equality`, `tuple_ordering`, `tuple_destructure`,
-`match_tuple`, `match_tuple_guard`, `enum_methods`, `methods`,
-`generic_type_args_run`, `generic_methods_run`, `swap`, `place_assign`,
-`compound_assign`, `custom_index`, `place_compound`,
-`parallel_map_run`, `parallel_map_ctx_run`, `parallel_map_trap_large`,
-`parallel_map_trap_negative`, `parallel_map_trap_worker`, `parallel_assign`,
-`generic_modules`, `generic_functions`, `match_enum_tuple_pattern`, `generic_adts`, `affine_match_loop_views`, `nested_affine_enum_fields`, `struct_enum_fields`, `struct_tuple_fields`, `tuple_container_elements`, `struct_tuple_elements`, `affine_struct_lists`, `enum_struct_fields`, `nested_struct_lists`, `nested_enum_list_leaves`, `vector_enum_fields`, `tuple_lists`, `nested_vector_lists`, and the ten vector fixtures
-`vector_index_trap_bounds`, `vector_lane_assign_trap_bounds`,
-`vector_len_reduce_run`, `vector_min_max_reverse_run`, `vector_print_run`,
-`vector_trap_div`, `vector_trap_lane`, `vector_trap_overflow`,
-`vector_trap_reduce_overflow`, and `vector_trap_with_lane`, plus
-`vector_run`, `vector_index_run`, and `vector_lane_assign_run`) and rejects
-all other constructs with stable diagnostics; next work
+`%T.COptionOptionStrResult` aggregates. Every `tests/run`
+fixture declares an audited `backends` file: 80 declare `owned` parity
+(including the 56 previously unmarked fixtures verified by a three-way
+differential sweep) and `owned_unsupported_export` declares
+`owned-unsupported` with its pinned Rust ABI export rationale; the owned
+backend rejects any other construct with stable diagnostics; next work
 is further gated S3/S4 coverage (remaining export/ABI and extern signature
 parity such as aggregate structs/enums/vectors/tuples, standalone affine
 user-enum values, and wasm paths under `owned`), S5 optimizer

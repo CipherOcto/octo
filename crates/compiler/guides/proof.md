@@ -163,9 +163,15 @@
   non-disjoint entries conditionally (D398). Writes invalidate cached symbolic
   reads for the list base, and lists marked `symbolic_partitioned` are
   rejected from result/effect summaries so partition bounds are not dropped
-  across calls. Incompatible parameter-backed nested list element shapes and
+  across calls. Shape-backed parameter/nested list conditional equality
+  requires equal element shapes, relates lengths under the condition, and
+  relates constant slots written on either side via exact writes or
+  deterministic/cached base elements so nested conflicting keys partition at
+  arbitrary shape depth and through struct fields, while inner havoc,
+  symbolic-write, or partitioned lists and unwritten slots stay conservative
+  (D400). Incompatible parameter-backed nested list element shapes and
   unrelated symbolic writes remain conservative `unknown`, while genuine
-  mismatches still fail (D142/D173/D398).
+  mismatches still fail (D142/D173/D398/D400).
   Proved call summaries apply only to same-program value- or immutable-`ref`-
   parameter functions (no `mut ref`) in a monotone fixpoint; call results are
   tainted so dependent counterexamples stay `unknown`, return-`None` functions

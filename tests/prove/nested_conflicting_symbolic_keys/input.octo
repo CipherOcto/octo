@@ -1,0 +1,135 @@
+struct Cell:
+    xs: List[Int]
+
+def nested_alias_second(xs: List[List[Int]], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    requires len(xs[i]) >= 2
+    requires i == j
+    ensures result == 2
+    xs[i][0] = 1
+    xs[j][1] = 2
+    return xs[i][1]
+
+def nested_alias_first(xs: List[List[Int]], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    requires len(xs[i]) >= 2
+    requires i == j
+    ensures result == 1
+    xs[i][0] = 1
+    xs[j][1] = 2
+    return xs[i][0]
+
+def nested_disjoint_first(xs: List[List[Int]], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    requires len(xs[i]) >= 2
+    requires i != j
+    ensures result == 1
+    xs[i][0] = 1
+    xs[j][1] = 2
+    return xs[i][0]
+
+def nested_same_slot(xs: List[List[Int]], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    requires len(xs[i]) >= 2
+    requires i == j
+    ensures result == 7
+    xs[i][0] = 1
+    xs[j][0] = 7
+    return xs[i][0]
+
+def nested_or(xs: List[List[Int]], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    requires len(xs[i]) >= 2
+    ensures result == 1 or i == j
+    xs[i][0] = 1
+    xs[j][1] = 2
+    return xs[i][0]
+
+def nested_field_alias(cs: List[Cell], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(cs)
+    requires j >= 0 and j < len(cs)
+    requires len(cs[i].xs) >= 2
+    requires i == j
+    ensures result == 2
+    cs[i].xs[0] = 1
+    cs[j].xs[1] = 2
+    return cs[i].xs[1]
+
+def nested_field_disjoint(cs: List[Cell], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(cs)
+    requires j >= 0 and j < len(cs)
+    requires len(cs[i].xs) >= 2
+    requires i != j
+    ensures result == 1
+    cs[i].xs[0] = 1
+    cs[j].xs[1] = 2
+    return cs[i].xs[0]
+
+def nested_depth3_alias(xs: List[List[List[Int]]], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    requires len(xs[i]) >= 2
+    requires len(xs[i][0]) >= 2
+    requires len(xs[i][1]) >= 2
+    requires i == j
+    ensures result == 2
+    xs[i][0][0] = 1
+    xs[j][1][1] = 2
+    return xs[i][1][1]
+
+def nested_depth3_same(xs: List[List[List[Int]]], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    requires len(xs[i]) >= 1
+    requires len(xs[i][0]) >= 1
+    requires i == j
+    ensures result == 9
+    xs[i][0][0] = 1
+    xs[j][0][0] = 9
+    return xs[i][0][0]
+
+def nested_const_outer(xs: List[List[Int]], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires len(xs[i]) >= 2
+    ensures result == 2 or i != 0
+    xs[0][0] = 1
+    xs[i][1] = 2
+    return xs[0][1]
+
+def nested_mut_fill(xs: mut ref List[List[Int]], i: Int, j: Int) -> None:
+    xs[i][0] = 1
+    xs[j][1] = 2
+
+def nested_mut_caller(xs: mut ref List[List[Int]], i: Int, j: Int) -> Int:
+    requires i == j
+    ensures result == 2
+    xs[i][0] = 1
+    nested_mut_fill(xs, i, j)
+    return xs[i][1]
+
+def wrong_constant(xs: List[List[Int]]) -> Int:
+    requires len(xs) >= 2
+    requires len(xs[0]) >= 2
+    requires len(xs[1]) >= 2
+    ensures result == 6
+    xs[0][0] = 1
+    xs[1][1] = 2
+    return xs[0][0]
+
+def wrong_alias(xs: List[List[Int]], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    requires len(xs[i]) >= 2
+    requires i == j
+    ensures result == 7
+    xs[i][0] = 1
+    xs[j][1] = 2
+    return xs[i][1]
+
+def main():
+    return

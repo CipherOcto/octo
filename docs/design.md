@@ -1041,7 +1041,14 @@ def main():
   value or deterministic base element, and symbolic reads relate tracked
   non-disjoint entries conditionally while partitioned lists are rejected from
   function summary export so bound facts are never dropped across calls
-  (D398). Compatible mixed summary transfers remain exact, while incompatible
+  (D398). Conditional equality also covers shape-backed nested/parameter-backed
+  lists: equal shapes relate lengths under the condition and relate every
+  constant slot written on either side through its exact write or
+  deterministic/cached base element, so nested conflicting outer keys over
+  inner constant slots and struct-field lists partition at arbitrary shape
+  depth (D400); inner lists with symbolic writes, havoc, or partitions stay
+  out of conditional equality, and unwritten nested slots remain arbitrary.
+  Compatible mixed summary transfers remain exact, while incompatible
   parameter-backed nested list element shapes stay out of fragment; symbolic
   reads at unrelated keys use fresh arbitrary tainted elements whose
   counterexamples stay `unknown` (D142). For a call to a same-program function
@@ -1220,7 +1227,9 @@ def main():
   symbolic-index writes stay within the deterministic cube cap (D245);
   conflicting symbolic/constant keys update aliasing entries as piecewise
   conditional symbols over scalar/string/struct/enum/literal-list/vector
-  leaves while partitioned lists stay out of summary export (D398), with
+  leaves while partitioned lists stay out of summary export (D398), and
+  shape-backed nested lists relate lengths and tracked constant slots
+  conditionally for nested conflict partitions (D400), with
   cross-literal string content equality that
   remains on the opaque-content boundary reported `unknown`; obligations
   beyond

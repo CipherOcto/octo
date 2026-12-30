@@ -3453,8 +3453,14 @@ metadata, `interface.rs` (C4), `tests/prove/`, `octo-dev` legality evidence.
    `key != new_index => old_value`), constant and symbolic reads select
    through those partitions, cached reads are invalidated on writes, vector
    leaves support conditional equality, and partitioned lists are rejected
-   from summary export. Parameter-backed nested list element conflict
-   partitions and remaining aggregate leaf shapes stay open.
+   from summary export. Implemented in D400: shape-backed parameter/nested
+   list symbols participate in piecewise conditional equality (equal element
+   shapes relate lengths and constant slots written on either side), so
+   conflicting nested outer keys over inner constant slots, struct-field
+   lists, and depth-3 nested lists partition with positive/negative/unknown
+   fixture coverage while inner havoc, symbolic-write, or partitioned lists
+   and unwritten slots stay conservative. Remaining aggregate leaf shapes
+   stay open.
 2. **C6.2 loop invariants and summary preservation.** Implement explicit
    invariant base/entry and step/preservation obligation checking in
    `prove.rs` using CFG loop regions and the C5.1 dataflow engine; havoc locals

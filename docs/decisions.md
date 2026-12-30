@@ -21216,3 +21216,53 @@ Solution implemented in the driver/compiler:
   `docs/plan.md` history and cross-cutting testing rules,
   `docs/handover.md` current state, pitfalls, and immediate next slice,
   `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D400 — Proof-lite nested parameter-backed list conflict partitions — 2026-12-30 — accepted
+
+- **Context:** D398 modeled conflicting parameter-backed list keys through
+  piecewise conditional symbols, but its conditional equality and fresh
+  piecewise constructor required explicit literal `items`, so parameter-backed
+  and freshly modeled nested list symbols (`items: None`, shape plus constant
+  `writes`) could not participate: writing conflicting outer keys below
+  `xs[i][0]`/`xs[j][1]` and reading nested places still fell out to `unknown`.
+- **Decision:** extend the partition representation to shape-backed nested
+  list symbols:
+  - The fresh piecewise constructor recursively builds literal-backed
+    structures and gives shape-backed lists a fresh same-shape list with a new
+    length variable and empty writes; lists marked `symbolic_havoc`,
+    carrying symbolic writes, or marked `symbolic_partitioned` stay out of
+    fragment.
+  - Conditional equality between two shape-backed lists requires equal
+    `elem_shape` and rejects havoc/symbolic-write/partitioned inner lists,
+    emits `condition => left.len == right.len`, and relates every constant
+    write slot present on either side by using the exact tracked write or the
+    deterministic/cached arbitrary base element read for that slot before
+    recursing on the element symbols. Unwritten slots stay unrelated.
+  - This lets `symbolic_element_current`, constant/symbolic list stores, and
+    constant reads compose nested conflicting outer keys over inner constant
+    slots at arbitrary shape depth and through struct fields while preserving
+    tainted counterexample conservatism and existing summary-export rejection
+    for partitioned lists.
+- **Implementation:** `crates/compiler/src/prove.rs`
+  (`fresh_conditional_like` recursive shape-backed list/struct handling,
+  `conditional_symbol_equal` shape-backed list arm,
+  `shape_list_constant_element`).
+- **Tests and measured evidence (2026-12-30):**
+  - Compiler unit test
+    `prove::tests::models_nested_conflicting_symbolic_key_partitions` covers
+    alias/disjoint/same-slot nested writes, struct-field lists, depth-3
+    nested lists, constant-outer/symbolic-inner partitions, failed wrong
+    constants, conservative unknown wrong alias, and unknown summary caller.
+  - New prove fixture `nested_conflicting_symbolic_keys` (10 proved, 1
+    failed, 2 unknown; exit 1); existing prove fixture and unit goldens are
+    unchanged. Canonical counts live in the generated handover block; matrix
+    results are in `docs/ci-matrix.md`.
+- **Non-goals kept:** no new syntax, CLI, runtime, cache, or backend behavior;
+  no conditional equality or summary export for inner symbolic-write or
+  partitioned lists; no relation for unwritten arbitrary nested slots; no
+  change to literal caps, DNF budgets, or taint rules.
+- **Canonical docs:** `docs/design.md` proof list-write/read rules,
+  `crates/compiler/guides/proof.md` symbolic-list invariants,
+  `docs/forward-design.md` §14 C6.1, `docs/plan.md` history,
+  `docs/handover.md` current state, pitfalls, and immediate next slice,
+  `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

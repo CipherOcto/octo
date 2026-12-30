@@ -1015,7 +1015,12 @@ semantics, tests, and measurements.
      parity for all 80 supported fixtures, including the 56 previously
      unmarked fixtures verified three-way, and explained
      `owned-unsupported` for the pinned Rust ABI export fixture) with audit
-     and `m0` harness enforcement.
+     and `m0` harness enforcement, and D400 extends proof-lite conditional
+     partitions to shape-backed nested/parameter-backed list symbols (equal
+     shapes relate lengths and tracked constant slots), closing nested
+     conflicting-key, struct-field list, and depth-3 partition proofs while
+     keeping inner symbolic-write/partitioned lists and unwritten slots
+     conservative.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

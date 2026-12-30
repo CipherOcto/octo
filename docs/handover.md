@@ -186,7 +186,11 @@ cache invalidation on writes, vector conditional equality, and summary-export
 rejection for partitioned lists, and D399 requires every `tests/run` fixture
 to declare an audited `backends` directive (`owned` parity for all 80
 supported fixtures and explained `owned-unsupported` for the pinned Rust ABI
-export fixture), with audit and `m0` harness enforcement.
+export fixture), with audit and `m0` harness enforcement, and D400 extends
+proof-lite conditional partitions to shape-backed nested/parameter-backed list
+symbols by relating lengths and tracked constant slots under conditions for
+nested conflicting keys, struct-field lists, and depth-3 lists while keeping
+inner symbolic-write/partitioned lists and unwritten slots conservative.
 
 The canonical pipeline is:
 
@@ -200,7 +204,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-30, current D399 suite):
+Measured on the current host (2026-12-30, current D400 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -220,12 +224,12 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 500 |
+| compiler unit tests | 501 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
 | trace cases | 48 |
-| prove cases | 236 |
+| prove cases | 237 |
 | wasm C exports | 192 |
 <!-- octo-dev counts end -->
 
@@ -2388,6 +2392,14 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   cached symbolic reads for the list base, including summary constant writes
   passed through `apply_constant_list_write`. Parameter-backed nested list
   element conflict shapes remain conservative `unknown`.
+- **Nested list conflict partitions (D400):** shape-backed parameter/nested
+  list symbols (`items: None`) conditionally equate lengths and every
+  constant write slot present on either side via exact writes or
+  deterministic/cached base elements; inner lists with symbolic writes,
+  havoc, or partitions are rejected from conditional equality (stay
+  conservative), and unwritten nested slots remain unrelated/tainted. Nested
+  conflicting writes can prove alias/disjoint/same-slot/struct-field/depth-3
+  claims; partitioned lists still cannot be exported in summaries.
 - **Required `backends` declarations (D399):** every `tests/run` fixture must
   have a `backends` file with exactly one of `owned` or
   `owned-unsupported # rationale` (rationale comment required on the same
@@ -2401,7 +2413,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D399 is the latest recorded slice (every `tests/run` fixture declares an
+D400 is the latest recorded slice (proof-lite conditional partitions extended
+to shape-backed parameter/nested list symbols: equal shapes relate lengths and
+constant slots written on either side, proving nested conflicting-key,
+struct-field list, and depth-3 partitions while keeping inner symbolic-write/
+partitioned lists and unwritten slots conservative; new
+`nested_conflicting_symbolic_keys` prove fixture and unit coverage), following
+D399 (every `tests/run` fixture declares an
 audited `backends` directive: 80 `owned` parity fixtures including the 56
 previously unmarked fixtures verified three-way, and one explained
 `owned-unsupported` fixture; `octo-dev audit` and the `m0` harness require and

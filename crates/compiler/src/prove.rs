@@ -5923,6 +5923,35 @@ fn conditional_symbol_equal(
             Some(())
         }
         (Sym::List(rs), Sym::List(is)) => {
+            if rs.items.is_none() && is.items.is_none() {
+                // D400: parameter-backed and freshly modeled nested list
+                // symbols carry a shape and constant-index writes rather than
+                // explicit item slots. Conditional equality relates their
+                // lengths and every constant slot written on either side;
+                // unwritten arbitrary slots stay unrelated and symbolic /
+                // partitioned inner lists stay out of fragment.
+                if rs.elem_shape != is.elem_shape
+                    || rs.symbolic_havoc
+                    || is.symbolic_havoc
+                    || !rs.symbolic_writes.is_empty()
+                    || !is.symbolic_writes.is_empty()
+                    || rs.symbolic_partitioned
+                    || is.symbolic_partitioned
+                {
+                    return None;
+                }
+                let len_equal = lin_equality_bf(&rs.len, &is.len)?;
+                bounds.push(bf_or(vec![bf_not(condition.clone()), len_equal]));
+                let mut keys = BTreeSet::new();
+                keys.extend(rs.writes.keys().copied());
+                keys.extend(is.writes.keys().copied());
+                for key in keys {
+                    let result_item = shape_list_constant_element(rs, key, fresh)?;
+                    let item = shape_list_constant_element(is, key, fresh)?;
+                    conditional_symbol_equal(&result_item, &item, condition, bounds, fresh)?;
+                }
+                return Some(());
+            }
             let result_items = rs.items.as_ref()?;
             let item_items = is.items.as_ref()?;
             // D242: ragged selection unions model up to the widest alternative
@@ -6154,12 +6183,67 @@ fn invalidate_symbolic_reads(fresh: &mut Fresh, list: &ListVal) {
     }
 }
 
+/// Constant-index element symbol used by shape-backed list conditional
+/// equality (D400): an exact tracked write when present, otherwise the same
+/// deterministic/cached arbitrary element read used by place reads.
+fn shape_list_constant_element(list: &ListVal, index: usize, fresh: &mut Fresh) -> Option<Sym> {
+    if let Some(value) = list.writes.get(&index) {
+        return Some(value.clone());
+    }
+    fresh
+        .read_list_element(list, index)
+        .or_else(|| fresh.read_fresh_shape_element(list, index))
+}
+
 /// Fresh piecewise value symbol with the same modeled shape as `old`
-/// (D398). Literal-backed/list/scalar/string/struct/enum/vector shapes reuse
-/// the literal selection constructors; parameter-backed list element shapes
-/// stay out of fragment until they can be constrained.
+/// (D398/D400). Literal-backed structures reuse the literal selection
+/// constructors recursively; shape-backed parameter/nested lists get a fresh
+/// bounded list shape whose constant slots are constrained by conditional
+/// equality. Dynamic/partitioned inner lists stay out of fragment.
 fn fresh_conditional_like(old: &Sym, fresh: &mut Fresh) -> Option<Sym> {
-    fresh.fresh_literal_like(old)
+    match old {
+        Sym::List(list) => {
+            if let Some(items) = &list.items {
+                if items.len() > LITERAL_SYMBOLIC_READ_MAX {
+                    return None;
+                }
+                let mut fresh_items = Vec::with_capacity(items.len());
+                for item in items {
+                    fresh_items.push(Some(fresh_conditional_like(item.as_ref()?, fresh)?));
+                }
+                Some(Sym::List(ListVal {
+                    len: Lin::constant(items.len() as i128),
+                    items: Some(fresh_items),
+                    elem_shape: None,
+                    writes: BTreeMap::new(),
+                    symbolic_writes: BTreeMap::new(),
+                    symbolic_havoc: false,
+                    symbolic_initial: BTreeMap::new(),
+                    symbolic_partitioned: false,
+                }))
+            } else {
+                if list.symbolic_havoc
+                    || !list.symbolic_writes.is_empty()
+                    || list.symbolic_partitioned
+                {
+                    return None;
+                }
+                let shape = list.elem_shape.clone()?;
+                fresh.fresh_for_shape(&FieldShape::List(Box::new(shape)))
+            }
+        }
+        Sym::Struct(container) => {
+            let mut fields = Vec::with_capacity(container.fields.len());
+            for field in &container.fields {
+                fields.push(match field {
+                    Some(field) => Some(fresh_conditional_like(field, fresh)?),
+                    None => None,
+                });
+            }
+            Some(Sym::Struct(StructVal { fields }))
+        }
+        _ => fresh.fresh_literal_like(old),
+    }
 }
 
 /// Build a fresh symbol equal to `new_value` when `equal` holds and to `old`
@@ -15381,6 +15465,31 @@ def main():
         assert_eq!(
             summary.provenance.unknown_causes,
             vec![UnknownCause::OutOfFragment]
+        );
+    }
+
+    #[test]
+    fn models_nested_conflicting_symbolic_key_partitions() {
+        let report = report_for(
+            "struct Cell:\n    xs: List[Int]\n\ndef nested_alias_second(xs: List[List[Int]], i: Int, j: Int) -> Int:\n    requires i >= 0 and i < len(xs)\n    requires j >= 0 and j < len(xs)\n    requires len(xs[i]) >= 2\n    requires i == j\n    ensures result == 2\n    xs[i][0] = 1\n    xs[j][1] = 2\n    return xs[i][1]\n\ndef nested_alias_first(xs: List[List[Int]], i: Int, j: Int) -> Int:\n    requires i >= 0 and i < len(xs)\n    requires j >= 0 and j < len(xs)\n    requires len(xs[i]) >= 2\n    requires i == j\n    ensures result == 1\n    xs[i][0] = 1\n    xs[j][1] = 2\n    return xs[i][0]\n\ndef nested_disjoint_first(xs: List[List[Int]], i: Int, j: Int) -> Int:\n    requires i >= 0 and i < len(xs)\n    requires j >= 0 and j < len(xs)\n    requires len(xs[i]) >= 2\n    requires i != j\n    ensures result == 1\n    xs[i][0] = 1\n    xs[j][1] = 2\n    return xs[i][0]\n\ndef nested_same_slot(xs: List[List[Int]], i: Int, j: Int) -> Int:\n    requires i >= 0 and i < len(xs)\n    requires j >= 0 and j < len(xs)\n    requires len(xs[i]) >= 2\n    requires i == j\n    ensures result == 7\n    xs[i][0] = 1\n    xs[j][0] = 7\n    return xs[i][0]\n\ndef nested_field_alias(cs: List[Cell], i: Int, j: Int) -> Int:\n    requires i >= 0 and i < len(cs)\n    requires j >= 0 and j < len(cs)\n    requires len(cs[i].xs) >= 2\n    requires i == j\n    ensures result == 2\n    cs[i].xs[0] = 1\n    cs[j].xs[1] = 2\n    return cs[i].xs[1]\n\ndef nested_depth3_alias(xs: List[List[List[Int]]], i: Int, j: Int) -> Int:\n    requires i >= 0 and i < len(xs)\n    requires j >= 0 and j < len(xs)\n    requires len(xs[i]) >= 2\n    requires len(xs[i][0]) >= 2\n    requires len(xs[i][1]) >= 2\n    requires i == j\n    ensures result == 2\n    xs[i][0][0] = 1\n    xs[j][1][1] = 2\n    return xs[i][1][1]\n\ndef nested_const_outer(xs: List[List[Int]], i: Int) -> Int:\n    requires i >= 0 and i < len(xs)\n    requires len(xs[i]) >= 2\n    ensures result == 2 or i != 0\n    xs[0][0] = 1\n    xs[i][1] = 2\n    return xs[0][1]\n\ndef nested_mut_fill(xs: mut ref List[List[Int]], i: Int, j: Int) -> None:\n    xs[i][0] = 1\n    xs[j][1] = 2\n\ndef nested_mut_caller(xs: mut ref List[List[Int]], i: Int, j: Int) -> Int:\n    requires i == j\n    ensures result == 2\n    xs[i][0] = 1\n    nested_mut_fill(xs, i, j)\n    return xs[i][1]\n\ndef wrong_constant(xs: List[List[Int]]) -> Int:\n    requires len(xs) >= 2\n    requires len(xs[0]) >= 2\n    requires len(xs[1]) >= 2\n    ensures result == 6\n    xs[0][0] = 1\n    xs[1][1] = 2\n    return xs[0][0]\n\ndef wrong_alias(xs: List[List[Int]], i: Int, j: Int) -> Int:\n    requires i >= 0 and i < len(xs)\n    requires j >= 0 and j < len(xs)\n    requires len(xs[i]) >= 2\n    requires i == j\n    ensures result == 7\n    xs[i][0] = 1\n    xs[j][1] = 2\n    return xs[i][1]\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "nested_alias_second",
+            "nested_alias_first",
+            "nested_disjoint_first",
+            "nested_same_slot",
+            "nested_field_alias",
+            "nested_depth3_alias",
+            "nested_const_outer",
+        ] {
+            let got = clause(&report, function);
+            assert_eq!(got.verdict, Verdict::Proved, "{function}: {}", got.text);
+        }
+        assert_eq!(clause(&report, "wrong_constant").verdict, Verdict::Failed);
+        assert_eq!(clause(&report, "wrong_alias").verdict, Verdict::Unknown);
+        assert_eq!(
+            clause(&report, "nested_mut_caller").verdict,
+            Verdict::Unknown
         );
     }
 

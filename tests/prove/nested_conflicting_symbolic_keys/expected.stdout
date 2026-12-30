@@ -1,0 +1,14 @@
+nested_alias_second: ensures `result == 2`: proved
+nested_alias_first: ensures `result == 1`: proved
+nested_disjoint_first: ensures `result == 1`: proved
+nested_same_slot: ensures `result == 7`: proved
+nested_or: ensures `result == 1 or i == j`: proved
+nested_field_alias: ensures `result == 2`: proved
+nested_field_disjoint: ensures `result == 1`: proved
+nested_depth3_alias: ensures `result == 2`: proved
+nested_depth3_same: ensures `result == 9`: proved
+nested_const_outer: ensures `result == 2 or i != 0`: proved
+nested_mut_caller: ensures `result == 2`: unknown
+wrong_constant: ensures `result == 6`: failed
+wrong_alias: ensures `result == 7`: unknown
+summary: 10 proved, 1 failed, 2 unknown

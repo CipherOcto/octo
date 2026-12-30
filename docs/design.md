@@ -2044,13 +2044,21 @@ source(s) + imports/prelude
   declarations/functions; repeated queries hit the session cache and proof
   evidence is cached per proof-report digest, without changing default IR or
   codegen. A named MIR pass framework (`pass.rs`, D403) provides an explicit
-  ordered pass list (`PassManager` currently `proved-check-elimination` only),
-  validate-after-pass through the single verifier-minted opaque
-  `VerifiedProgram` token (no bypass constructor or flag), a `PassContext`
-  carrying only proof-lite-minted `ProvedCheckFacts`, and deterministic
-  before/after MIR/CFG/machine-IR dumps (`MACHINE_IR_VIEW_UNAVAILABLE` while
-  the standalone S2 prototype has no canonical MIR lowering). Passes are not
-  selected by the default pipeline and change no default IR or codegen;
+  ordered pass list, validate-after-pass through the single verifier-minted
+  opaque `VerifiedProgram` token (no bypass constructor or flag), a
+  `PassContext` carrying only proof-lite-minted `ProvedCheckFacts`, and
+  deterministic before/after MIR/CFG/machine-IR dumps
+  (`MACHINE_IR_VIEW_UNAVAILABLE` while the standalone S2 prototype has no
+  canonical MIR lowering). D406 sets the repository opt-in order to
+  `constant-folding`, `dead-code-elimination`, then
+  `proved-check-elimination`, operating on post-monomorphization MIR: safe
+  checked scalar constant folding with conservative local propagation and
+  boolean branch flattening that keeps trapping spans/operands intact, and
+  fixed-point dead-code elimination limited to unread copy locals without
+  drops and pure `Expr(Copy(_))` statements. `octo build`/`run`/`emit`
+  accept an explicit ordered `--mir-passes <list>` opt-in with a stderr note;
+  passes are never selected by the default pipeline, `--opt` behavior stays
+  unchanged, and the machine-IR view remains the honest unavailable note.
   `octo-dev pass-dump <file>` renders canonical dumps and `--bless` is the
   only snapshot-bless path for `tests/pass/<case>/expected.dump` (D403).
   Optimizer transactions (`optimizer.rs`, D404) are the only apply/validate/

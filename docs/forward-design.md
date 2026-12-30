@@ -3585,7 +3585,15 @@ C5.1 CFG facts. No default transform changes without a decision.
    unchanged unless the decision changes them. Evaluate whether each pass runs
    on pre-monomorphization generic MIR (so all concrete instances benefit) or
    only post-mono, recording the boundary; keep evaluation order and trap/drop
-   semantics explicit.
+   semantics explicit. Implemented in D406: the repository opt-in order is
+   `constant-folding`, `dead-code-elimination`, `proved-check-elimination`
+   over post-monomorphization MIR (resolver monomorphizes before lowering),
+   with an explicit ordered `--mir-passes <list>` surface on `emit`/`build`/
+   `run`, stderr reporting, no default pass selection or `--opt` snapshot
+   change, conservative trap/drop/effect preservation, refreshed `tests/pass`
+   snapshots, and interpreter/LLVM/owned differential parity tests; recipe
+   emitters, measured cost thresholds, and automatic selection remain under
+   C7.3/later work.
 5. **C7.5 V3 predication gate.** Revisit masks/EVL only with a concrete legal
    candidate or measured workload; define one IR-boundary representation,
    `llvm_version.rs` feature gate, interpreter/proof semantics, and

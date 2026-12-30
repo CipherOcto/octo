@@ -21511,3 +21511,85 @@ Solution implemented in the driver/compiler:
   history, `docs/handover.md` current state, pitfalls, and immediate next
   slice, `docs/ci-matrix.md` workspace marker,
   `crates/devtool/guides/tooling.md`, and `README.md` decision range.
+
+## D406 — Opt-in MIR constant folding, DCE, and activation surface — 2026-12-30 — accepted
+
+- **Context:** C7.4 requires an explicit pass list/order and opt-in activation
+  surface for safe simplification, DCE, and proof-guided check elimination,
+  with snapshot and differential parity coverage and unchanged `--opt`/default
+  pipeline output. C7.3 recipe emission and measured cost selection remain
+  later work, so activation stays limited to verified, semantics-preserving
+  scalar/local passes.
+- **Decision:** add two safe passes to `crates/compiler/src/pass.rs` and an
+  explicit CLI opt-in surface (D406):
+  - `ConstantFolding` (`constant-folding`) performs conservative intra-
+    procedural scalar constant propagation and folding of literal `Unary`/
+    `Binary` expressions using the interpreter's checked semantics: checked
+    `Int` `+`/`-`/`*`/`/`/`%` (division/remainder by zero and overflow are
+    never folded), literal comparisons/equality, and boolean negation. It
+    substitutes only known scalar literal locals, merges branch environments
+    by equality, drops constants for loop-written locals, invalidates locals
+    on mutable-reference calls/writes, and flattens `If` statements whose
+    condition folds to a literal boolean. Trapping operations keep their
+    original span and operands so evaluation order and runtime traps are
+    unchanged.
+  - `DeadCodeElimination` (`dead-code-elimination`) removes assignments to
+    copy-typed, non-parameter locals that are never read and have no drop,
+    removes side-effect-free `Expr(Copy(_))` statements, and iterates locally
+    to a fixed point. Affine locals, parameters, drop statements, reads,
+    places, and all effectful/trapping rvalues are preserved.
+  - The repository pass order is explicit:
+    `OPT_IN_PASS_ORDER = ["constant-folding", "dead-code-elimination",
+    "proved-check-elimination"]`; `PassManager::canonical()` uses this order
+    and `PassManager::from_names` validates an explicit ordered list, rejecting
+    empty lists, duplicates, and unknown names. Every pass still runs only
+    through `PassManager`/`pass::verify` tokens with `PassContext` carrying
+    proof-lite-minted `ProvedCheckFacts`.
+  - Passes operate on post-monomorphization MIR: `compile_to_hir` resolves and
+    monomorphizes generics before owner lowering, so every concrete instance
+    is processed and no pre-monomorphization template pass exists (the D406
+    boundary decision).
+  - The opt-in surface is an explicit `--mir-passes <list>` flag on
+    `emit`/`build`/`run`: a comma-separated ordered list of registered pass
+    names, validated before compilation (usage errors exit 2), applied after
+    lowering and optional `--strip-checks` through
+    `compile_to_mir_with_passes_profiled`, with a deterministic stderr note
+    `note: --mir-passes=<list> ran <N> pass(es) (<changed> changed)`. No pass
+    is selected by default, `--opt` behavior/snapshots are unchanged, and
+    compiler self-profile reports the new `mir_passes` phase.
+- **Implementation:** `crates/compiler/src/pass.rs` (`ConstantFolding`,
+  `DeadCodeElimination`, `OPT_IN_PASS_ORDER`, `PassManager::from_names`,
+  `UnknownPass`), `crates/compiler/src/lib.rs`
+  (`compile_to_mir_with_passes_profiled`, `CompileFailure`, `CompileProfile`
+  `mir_passes`), `crates/cli/src/main.rs` (`--mir-passes` on `emit`/`build`/
+  `run`, validation/note, self-profile), `crates/devtool` pass-dump corpus
+  tests/fixtures `tests/pass/{constant_folding,dead_code}` and updated
+  `tests/pass/{proved_ensures,unproved_ensures}` snapshots.
+- **Tests and measured evidence (2026-12-30):**
+  - Compiler unit tests `pass::tests::opt_in_pass_names_validate_and_canonical_order_is_explicit`
+    (canonical order, custom order, empty/duplicate/unknown rejection),
+    `pass::tests::constant_folding_simplifies_safe_scalars_and_preserves_traps`
+    (scalar folding, branch flattening, preserved division-by-zero/overflow
+    traps), and
+    `pass::tests::dead_code_elimination_removes_dead_copy_chains_and_keeps_affine_drops`
+    (fixed-point dead copy removal while retaining affine string assignment/
+    drop).
+  - CLI integration suite `crates/cli/tests/mir_passes.rs` covers help listing,
+    deterministic emit note/IR change vs default, proved-check elimination via
+    the pass surface, exit-2 usage errors (missing/unknown/duplicate/empty/
+    repeated), interpreter/LLVM/owned parity for folding/DCE/short-circuit/
+    loops/strings, runtime division/overflow trap parity, and `build` with
+    explicit passes. Devtool integration test
+    `pass_dump_matches_corpus_and_blesses_only_tests_pass` checks the new
+    canonical order and blessed `tests/pass` snapshots. Canonical counts live
+    in the generated handover block; matrix results are in
+    `docs/ci-matrix.md`.
+- **Non-goals kept:** no default pass activation or `--opt` snapshot change, no
+  new semantics/opcode, no recipe emitters/cost thresholds/automatic optimizer
+  selection, no folding of trapping or affine/effectful operations, no
+  pre-monomorphization pass framework, and no fabricated verifier/fact tokens.
+- **Canonical docs:** `docs/design.md` pass framework/pipeline, `docs/forward-design.md`
+  §14 C7.4, `docs/plan.md` history, `docs/handover.md` current state, pitfalls,
+  and immediate next slice, `docs/ci-matrix.md` workspace marker,
+  `crates/compiler/guides/proof.md`, `crates/devtool/guides/tooling.md`, and
+  `README.md` decision range.

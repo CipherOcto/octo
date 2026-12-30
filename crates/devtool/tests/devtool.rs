@@ -99,7 +99,7 @@ fn counts_prints_derived_facts() {
     assert!(output.stderr.is_empty());
     let stdout = String::from_utf8_lossy(&output.stdout);
     for line in [
-        "compiler unit tests: 508",
+        "compiler unit tests: 511",
         "UI cases: 204",
         "run cases: 81",
         "oracle cases: 80",
@@ -519,9 +519,9 @@ fn pass_dump_matches_corpus_and_blesses_only_tests_pass() {
             .expect("expected.dump readable");
         assert_eq!(first.stdout, expected, "snapshot drift for {target}");
         let text = String::from_utf8_lossy(&first.stdout);
-        assert!(
-            text.starts_with("pass-run order=[proved-check-elimination] steps=1 verified=true\n")
-        );
+        assert!(text.starts_with(
+            "pass-run order=[constant-folding,dead-code-elimination,proved-check-elimination] steps=3 verified=true\n"
+        ));
         assert!(
             text.contains(
                 "machine-ir: none (standalone S2 prototype has no canonical MIR lowering)"

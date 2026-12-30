@@ -1,0 +1,6 @@
+def main():
+    a: Int = 1
+    b: Int = a
+    c: Int = b
+    s: Str = "hi"
+    print(0)

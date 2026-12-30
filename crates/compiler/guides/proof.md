@@ -27,7 +27,12 @@
   only from a `VerifiedProgram`, apply named `MirPass` steps, and reject any
   removed check that is not an `Ensures` check backed by minted
   `ProvedCheckFacts`; never allow raw MIR or fabricated facts into a
-  transaction.
+  transaction. D406 adds opt-in `constant-folding` and `dead-code-elimination`
+  ahead of `proved-check-elimination` in the canonical pass order and exposes
+  them only through `emit`/`build`/`run` `--mir-passes`; folding must keep
+  trapping arithmetic/division/remainder and evaluation order intact, and DCE
+  must preserve affine assignments/drops, parameters, reads, places, and
+  effectful/trapping rvalues.
   Clause reports keep
   internal rule/unknown-cause provenance with deterministic budget caps while
   the user report format stays unchanged (D139); never turn a solver cap or

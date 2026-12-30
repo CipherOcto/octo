@@ -13,12 +13,13 @@ use octo_compiler::driver;
 use octo_compiler::formatter;
 use octo_compiler::interp;
 use octo_compiler::mir::Program;
+use octo_compiler::pass;
 use octo_compiler::prove;
 use octo_compiler::target::{CpuProfile, OptLevel, TargetKind, TargetProfile};
 use octo_compiler::x86_64;
 use octo_compiler::{
     CompileProfile, StripChecksMode, code_module_names, compile_to_hir, compile_to_mir_profiled,
-    compile_to_mir_stripping_profiled, emit_library_ll, emit_library_modules_ll,
+    compile_to_mir_with_passes_profiled, emit_library_ll, emit_library_modules_ll,
     emit_library_modules_owned, emit_ll, emit_modules_ll, emit_modules_owned, emit_wasm_library_ll,
     emit_wasm_library_modules_ll, generate_rust_crate,
 };
@@ -62,6 +63,11 @@ Options:
                   `ensures` checks, `all` strips every contract/assert/invariant
                   check (bounds/overflow/leak traps stay). A note is written to
                   stderr whenever this switch is used.
+  --mir-passes <list>  With `build`/`run`/`emit`: explicitly apply an ordered
+                  comma-separated list of opt-in MIR passes
+                  (`constant-folding`, `dead-code-elimination`,
+                  `proved-check-elimination`); default pipeline applies none.
+                  A note is written to stderr whenever this switch is used.
   -k <text>       With `test`: only run/list tests whose name contains <text>
                   (case-sensitive substring)
   --list          With `test`: list matching test names without running them
@@ -198,6 +204,7 @@ fn cmd_emit(args: &[String]) -> ExitCode {
     let mut library = false;
     let mut target: Option<BuildTarget> = None;
     let mut strip_checks: Option<StripChecksMode> = None;
+    let mut mir_passes: Option<Vec<String>> = None;
     let mut self_profile = false;
     let mut index = 0;
     while index < args.len() {
@@ -224,6 +231,25 @@ fn cmd_emit(args: &[String]) -> ExitCode {
             }
             match parse_strip_checks_mode(value) {
                 Ok(mode) => strip_checks = Some(mode),
+                Err(message) => {
+                    eprintln!("error: {message}");
+                    return ExitCode::from(2);
+                }
+            }
+        } else if arg == "--mir-passes" {
+            index += 1;
+            let Some(value) = args.get(index) else {
+                eprintln!(
+                    "error: `--mir-passes` requires a comma-separated list (constant-folding, dead-code-elimination, proved-check-elimination)"
+                );
+                return ExitCode::from(2);
+            };
+            if mir_passes.is_some() {
+                eprintln!("error: `--mir-passes` specified more than once");
+                return ExitCode::from(2);
+            }
+            match parse_mir_passes(value) {
+                Ok(names) => mir_passes = Some(names),
                 Err(message) => {
                     eprintln!("error: {message}");
                     return ExitCode::from(2);
@@ -276,9 +302,10 @@ fn cmd_emit(args: &[String]) -> ExitCode {
         return ExitCode::from(2);
     }
 
-    match load_and_check_stripping_profiled(&path, strip_checks) {
-        Ok((program, removed, mut profile)) => {
+    match load_and_check_stripping_profiled(&path, strip_checks, mir_passes.as_deref()) {
+        Ok((program, removed, mut profile, pass_steps)) => {
             report_strip(strip_checks, removed);
+            report_mir_passes(mir_passes.as_deref(), &pass_steps);
             if target == Some(BuildTarget::Wasm32) {
                 if let Err(message) = validate_wasm_program(&program) {
                     eprintln!("error: {message}");
@@ -654,6 +681,7 @@ fn cmd_build(args: &[String]) -> ExitCode {
     let mut rust_crate: Option<PathBuf> = None;
     let mut target: Option<BuildTarget> = None;
     let mut strip_checks: Option<StripChecksMode> = None;
+    let mut mir_passes: Option<Vec<String>> = None;
     let mut opt: Option<OptLevel> = None;
     let mut cpu: Option<CpuProfile> = None;
     let mut index = 0;
@@ -673,6 +701,25 @@ fn cmd_build(args: &[String]) -> ExitCode {
             }
             match parse_strip_checks_mode(value) {
                 Ok(mode) => strip_checks = Some(mode),
+                Err(message) => {
+                    eprintln!("error: {message}");
+                    return ExitCode::from(2);
+                }
+            }
+        } else if arg == "--mir-passes" {
+            index += 1;
+            let Some(value) = args.get(index) else {
+                eprintln!(
+                    "error: `--mir-passes` requires a comma-separated list (constant-folding, dead-code-elimination, proved-check-elimination)"
+                );
+                return ExitCode::from(2);
+            };
+            if mir_passes.is_some() {
+                eprintln!("error: `--mir-passes` specified more than once");
+                return ExitCode::from(2);
+            }
+            match parse_mir_passes(value) {
+                Ok(names) => mir_passes = Some(names),
                 Err(message) => {
                     eprintln!("error: {message}");
                     return ExitCode::from(2);
@@ -837,11 +884,13 @@ fn cmd_build(args: &[String]) -> ExitCode {
         None => PathBuf::from("a.out"),
     };
 
-    let (program, removed) = match load_and_check_stripping(&path, strip_checks) {
-        Ok(loaded) => loaded,
-        Err(code) => return code,
-    };
+    let (program, removed, pass_steps) =
+        match load_and_check_stripping_profiled(&path, strip_checks, mir_passes.as_deref()) {
+            Ok((program, removed, _, pass_steps)) => (program, removed, pass_steps),
+            Err(code) => return code,
+        };
     report_strip(strip_checks, removed);
+    report_mir_passes(mir_passes.as_deref(), &pass_steps);
     if backend == BackendKind::OwnedX86_64 {
         if let Some(crate_dir) = rust_crate.as_deref() {
             let crate_stem = match &manifest {
@@ -1028,7 +1077,7 @@ fn build_rust_crate(
 }
 
 fn cmd_run(args: &[String]) -> ExitCode {
-    let (file, links, strip_checks, profile) = match parse_run_args(args) {
+    let (file, links, strip_checks, profile, mir_passes) = match parse_run_args(args) {
         Ok(parsed) => parsed,
         Err(code) => return code,
     };
@@ -1040,11 +1089,13 @@ fn cmd_run(args: &[String]) -> ExitCode {
         Ok(resolved) => resolved,
         Err(code) => return code,
     };
-    let (program, removed) = match load_and_check_stripping(&path, strip_checks) {
-        Ok(loaded) => loaded,
-        Err(code) => return code,
-    };
+    let (program, removed, pass_steps) =
+        match load_and_check_stripping_profiled(&path, strip_checks, mir_passes.as_deref()) {
+            Ok((program, removed, _, pass_steps)) => (program, removed, pass_steps),
+            Err(code) => return code,
+        };
     report_strip(strip_checks, removed);
+    report_mir_passes(mir_passes.as_deref(), &pass_steps);
     if backend == BackendKind::OwnedX86_64 {
         let separate_modules = code_module_names(&program).len() > 1;
         let modules = if separate_modules {
@@ -1222,7 +1273,7 @@ fn owned_assembly_result<T>(result: Result<T, Vec<x86_64::Unsupported>>) -> Resu
     })
 }
 
-/// Parse `run <file> [--link <archive>]... [--strip-checks <mode>] [--opt <level>] [--cpu <profile>]`.
+/// Parse `run <file> [--link <archive>]... [--strip-checks <mode>] [--mir-passes <list>] [--opt <level>] [--cpu <profile>]`.
 fn parse_run_args(
     args: &[String],
 ) -> Result<
@@ -1231,12 +1282,14 @@ fn parse_run_args(
         Vec<PathBuf>,
         Option<StripChecksMode>,
         TargetProfile,
+        Option<Vec<String>>,
     ),
     ExitCode,
 > {
     let mut file: Option<&str> = None;
     let mut links = Vec::new();
     let mut strip_checks: Option<StripChecksMode> = None;
+    let mut mir_passes: Option<Vec<String>> = None;
     let mut opt: Option<OptLevel> = None;
     let mut cpu: Option<CpuProfile> = None;
     let mut index = 0;
@@ -1261,6 +1314,25 @@ fn parse_run_args(
             }
             match parse_strip_checks_mode(value) {
                 Ok(mode) => strip_checks = Some(mode),
+                Err(message) => {
+                    eprintln!("error: {message}");
+                    return Err(ExitCode::from(2));
+                }
+            }
+        } else if arg == "--mir-passes" {
+            index += 1;
+            let Some(value) = args.get(index) else {
+                eprintln!(
+                    "error: `--mir-passes` requires a comma-separated list (constant-folding, dead-code-elimination, proved-check-elimination)"
+                );
+                return Err(ExitCode::from(2));
+            };
+            if mir_passes.is_some() {
+                eprintln!("error: `--mir-passes` specified more than once");
+                return Err(ExitCode::from(2));
+            }
+            match parse_mir_passes(value) {
+                Ok(names) => mir_passes = Some(names),
                 Err(message) => {
                     eprintln!("error: {message}");
                     return Err(ExitCode::from(2));
@@ -1318,7 +1390,7 @@ fn parse_run_args(
             return Err(ExitCode::from(2));
         }
     };
-    Ok((file, links, strip_checks, profile))
+    Ok((file, links, strip_checks, profile, mir_passes))
 }
 
 fn resolve_profile(
@@ -1347,6 +1419,17 @@ fn parse_strip_checks_mode(value: &str) -> Result<StripChecksMode, String> {
     }
 }
 
+/// Parse and validate a comma-separated explicit opt-in MIR pass list (D406).
+fn parse_mir_passes(value: &str) -> Result<Vec<String>, String> {
+    let names: Vec<String> = value
+        .split(',')
+        .map(|part| part.trim().to_string())
+        .collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    pass::PassManager::from_names(&refs).map_err(|error| error.render())?;
+    Ok(names)
+}
+
 fn report_strip(mode: Option<StripChecksMode>, removed: usize) {
     if let Some(mode) = mode {
         eprintln!(
@@ -1356,15 +1439,28 @@ fn report_strip(mode: Option<StripChecksMode>, removed: usize) {
     }
 }
 
+fn report_mir_passes(passes: Option<&[String]>, steps: &[pass::PassStep]) {
+    if let Some(names) = passes {
+        let changed = steps.iter().filter(|step| step.changed).count();
+        eprintln!(
+            "note: --mir-passes={} ran {} pass(es) ({changed} changed)",
+            names.join(","),
+            steps.len()
+        );
+    }
+}
+
 /// Print measured compiler self-profile phase timings in a stable format
-/// (D386). Timings are observations only and are not asserted by tests.
+/// (D386; extended with the opt-in MIR pass phase in D406). Timings are
+/// observations only and are not asserted by tests.
 fn report_self_profile(profile: &CompileProfile) {
     eprintln!(
-        "self-profile: front_resolve={:.3}ms borrow={:.3}ms lower={:.3}ms strip={:.3}ms emit_ll={:.3}ms total={:.3}ms",
+        "self-profile: front_resolve={:.3}ms borrow={:.3}ms lower={:.3}ms strip={:.3}ms mir_passes={:.3}ms emit_ll={:.3}ms total={:.3}ms",
         profile.front_resolve.as_secs_f64() * 1000.0,
         profile.borrow.as_secs_f64() * 1000.0,
         profile.lower.as_secs_f64() * 1000.0,
         profile.strip.as_secs_f64() * 1000.0,
+        profile.mir_passes.as_secs_f64() * 1000.0,
         profile.emit_ll.as_secs_f64() * 1000.0,
         profile.total().as_secs_f64() * 1000.0,
     );
@@ -1469,21 +1565,17 @@ fn load_and_check_stripping(
     path: &str,
     strip: Option<StripChecksMode>,
 ) -> Result<(Program, usize), ExitCode> {
-    load_and_check_stripping_profiled(path, strip).map(|(program, removed, _)| (program, removed))
+    load_and_check_stripping_profiled(path, strip, None)
+        .map(|(program, removed, _, _)| (program, removed))
 }
 
 fn load_and_check_stripping_profiled(
     path: &str,
     strip: Option<StripChecksMode>,
-) -> Result<(Program, usize, CompileProfile), ExitCode> {
+    mir_passes: Option<&[String]>,
+) -> Result<(Program, usize, CompileProfile, Vec<pass::PassStep>), ExitCode> {
     let source = read_source(path)?;
-    match strip {
-        Some(mode) => compile_to_mir_stripping_profiled(&source, path, mode),
-        None => {
-            compile_to_mir_profiled(&source, path).map(|(program, profile)| (program, 0, profile))
-        }
-    }
-    .map_err(|error| {
+    compile_to_mir_with_passes_profiled(&source, path, strip, mir_passes).map_err(|error| {
         eprint!("{}", error.render());
         ExitCode::from(1)
     })

@@ -103,13 +103,32 @@ pub struct CompileProfile {
     pub lower: Duration,
     /// Explicit proof-lite check stripping (`--strip-checks`).
     pub strip: Duration,
+    /// Explicit opt-in MIR pass application (`--mir-passes`, D406).
+    pub mir_passes: Duration,
     /// MIR to textual LLVM IR emission.
     pub emit_ll: Duration,
 }
 
 impl CompileProfile {
     pub fn total(&self) -> Duration {
-        self.front_resolve + self.borrow + self.lower + self.strip + self.emit_ll
+        self.front_resolve + self.borrow + self.lower + self.strip + self.mir_passes + self.emit_ll
+    }
+}
+
+/// Failure from the compiling pipeline: either a front-end/borrow/lowering
+/// diagnostic set or a fail-closed MIR pass error (D406).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CompileFailure {
+    Compile(CompileError),
+    Pass(pass::PassError),
+}
+
+impl CompileFailure {
+    pub fn render(&self) -> String {
+        match self {
+            CompileFailure::Compile(error) => error.render(),
+            CompileFailure::Pass(error) => error.render(),
+        }
     }
 }
 
@@ -124,29 +143,12 @@ pub fn compile_to_mir_profiled(
     source: &str,
     source_name: &str,
 ) -> Result<(mir::Program, CompileProfile), CompileError> {
-    let started = Instant::now();
-    let hir = compile_to_hir(source, source_name)?;
-    let front_resolve = started.elapsed();
-    let started = Instant::now();
-    if let Err(diagnostics) = borrow::check(&hir) {
-        return Err(CompileError {
-            sources: hir.sources.clone(),
-            diagnostics,
-        });
-    }
-    let borrow = started.elapsed();
-    let started = Instant::now();
-    let program = lower::lower(&hir);
-    let lower = started.elapsed();
-    Ok((
-        program,
-        CompileProfile {
-            front_resolve,
-            borrow,
-            lower,
-            ..CompileProfile::default()
-        },
-    ))
+    compile_to_mir_with_passes_profiled(source, source_name, None, None)
+        .map(|(program, _, profile, _)| (program, profile))
+        .map_err(|failure| match failure {
+            CompileFailure::Compile(error) => error,
+            CompileFailure::Pass(_) => unreachable!("no passes requested"),
+        })
 }
 
 /// How `--strip-checks` removes lowered runtime checks (D032).
@@ -187,26 +189,61 @@ pub fn compile_to_mir_stripping_profiled(
     source_name: &str,
     mode: StripChecksMode,
 ) -> Result<(mir::Program, usize, CompileProfile), CompileError> {
+    compile_to_mir_with_passes_profiled(source, source_name, Some(mode), None)
+        .map(|(program, removed, profile, _)| (program, removed, profile))
+        .map_err(|failure| match failure {
+            CompileFailure::Compile(error) => error,
+            CompileFailure::Pass(_) => unreachable!("no passes requested"),
+        })
+}
+
+/// Full canonical pipeline through MIR with explicit D032 stripping and
+/// explicit verifier-token-gated opt-in MIR passes (D406). Passes run after
+/// lowering (and after optional `--strip-checks`) in the caller-supplied order;
+/// a pass error or failed verification fails closed.
+pub fn compile_to_mir_with_passes_profiled(
+    source: &str,
+    source_name: &str,
+    strip: Option<StripChecksMode>,
+    passes: Option<&[String]>,
+) -> Result<(mir::Program, usize, CompileProfile, Vec<pass::PassStep>), CompileFailure> {
     let started = Instant::now();
-    let hir = compile_to_hir(source, source_name)?;
+    let hir = compile_to_hir(source, source_name).map_err(CompileFailure::Compile)?;
     let front_resolve = started.elapsed();
     let started = Instant::now();
     if let Err(diagnostics) = borrow::check(&hir) {
-        return Err(CompileError {
+        return Err(CompileFailure::Compile(CompileError {
             sources: hir.sources.clone(),
             diagnostics,
-        });
+        }));
     }
     let borrow = started.elapsed();
     let started = Instant::now();
     let mut program = lower::lower(&hir);
     let lower = started.elapsed();
     let started = Instant::now();
-    let removed = match mode {
-        StripChecksMode::Proved => prove::strip_proved_checks(&hir, &mut program),
-        StripChecksMode::All => strip_all_checks(&mut program),
+    let removed = match strip {
+        Some(StripChecksMode::Proved) => prove::strip_proved_checks(&hir, &mut program),
+        Some(StripChecksMode::All) => strip_all_checks(&mut program),
+        None => 0,
     };
     let strip = started.elapsed();
+    let started = Instant::now();
+    let (program, pass_steps) = if let Some(names) = passes {
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let manager = pass::PassManager::from_names(&refs).map_err(CompileFailure::Pass)?;
+        let facts = prove::proved_check_facts(&hir);
+        let context = pass::PassContext::new().with_proved_checks(&facts);
+        let verified = pass::verify(program).map_err(CompileFailure::Pass)?;
+        let run = manager
+            .run(verified, &context)
+            .map_err(CompileFailure::Pass)?;
+        let program = run.program.into_program();
+        (program, run.steps)
+    } else {
+        (program, Vec::new())
+    };
+    let mir_passes = started.elapsed();
     Ok((
         program,
         removed,
@@ -215,8 +252,10 @@ pub fn compile_to_mir_stripping_profiled(
             borrow,
             lower,
             strip,
+            mir_passes,
             emit_ll: Duration::ZERO,
         },
+        pass_steps,
     ))
 }
 

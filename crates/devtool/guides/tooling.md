@@ -48,14 +48,20 @@
   saved-baseline tolerance ratchet regresses (D386). Regenerate snapshots
   with `octo-dev refresh` and the counts block with `octo-dev counts
   --write`; `octo-dev pass-dump <file>` prints canonical pass before/after
-  MIR/CFG/machine-IR dumps and `--bless` is the only snapshot-bless path for
-  `tests/pass/<case>/expected.dump` (D403; never hand-edit pass snapshots);
+  MIR/CFG/machine-IR dumps in the D406 order
+  (`constant-folding`, `dead-code-elimination`, `proved-check-elimination`) and
+  `--bless` is the only snapshot-bless path for
+  `tests/pass/<case>/expected.dump` (D403/D406; never hand-edit pass snapshots;
+  add corpus cases for new pass behavior and bless them);
   `differential-fuzz` now runs seven deterministic families
   (`scalar`/`structs`/`enums`/`generics`/`contracts`/`traits`/`patterns`) with
   `octo-fuzz-v1` replay tokens and level minimization (D382/D405); keep new
   generators compiling across deterministic seeds and replay-tested on all
   three engines;
   `octo-dev audit` must pass and validates `tests/pass` input/dump presence.
+  The public `octo emit/build/run --mir-passes <list>` surface is an explicit
+  ordered opt-in over the registered pass names and must print the stderr note;
+  keep the default pipeline and `--opt` snapshots unchanged (D406).
   Decision file order is not enforced
   because backfilled decisions (D051/D052 after D053) may be out of order.
 - **Package manifest (`octo.toml`, D033):** current directory only and only

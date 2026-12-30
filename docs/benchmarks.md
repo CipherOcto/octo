@@ -306,10 +306,10 @@ Observations:
   (ac68faa20 2026-05-25)`, and `clang=Ubuntu clang version 19.1.7` with every
   number; comparisons print both baseline and current context and per-metric
   deltas.
-- `octo check --self-profile` reports front/borrow/lower phases (strip and
-  emit are `0.000ms` for `check`); `octo emit --self-profile` adds strip and
-  LLVM text emission. Both write the profile line to stderr so `emit` stdout
-  stays pure IR.
+- `octo check --self-profile` reports front/borrow/lower phases (strip,
+  mir_passes, and emit are `0.000ms` for `check`); `octo emit --self-profile`
+  adds strip, opt-in MIR pass application (D406), and LLVM text emission. Both
+  write the profile line to stderr so `emit` stdout stays pure IR.
 - `bench compare` exits 1 when any metric exceeds the tolerance percentage
   (default 10%); no test asserts timings or enforces a performance budget, and
   these are development-loop observations only.

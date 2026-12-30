@@ -1039,7 +1039,12 @@ semantics, tests, and measurements.
      expands deterministic three-way differential fuzzing with trait/impl/
      bound-dispatch and tuple/or-pattern/guard/let-pattern families while
      preserving `octo-fuzz-v1` replay tokens, minimization, and seed
-     determinism.
+     determinism, and D406 activates opt-in post-monomorphization MIR passes
+     (`constant-folding`, `dead-code-elimination`, `proved-check-elimination`)
+     through an explicit ordered `--mir-passes` flag on `emit`/`build`/`run`
+     with trap/drop-preserving semantics, refreshed `tests/pass` snapshots,
+     CLI usage/note coverage, and interpreter/LLVM/owned differential parity
+     while default IR/code and `--opt` remain unchanged.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

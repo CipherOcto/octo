@@ -1,0 +1,14 @@
+def main():
+    x: Int = 2 + 3 * 4
+    flag: Bool = x == 14
+    if flag:
+        print(x)
+    else:
+        print(0)
+    if True:
+        print(7)
+    else:
+        print(8)
+    z: Int = 1 / 0
+    if z == 0:
+        print(9)

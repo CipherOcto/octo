@@ -139,8 +139,12 @@ def main():
   private declarations, tests, synthetic monomorphized items, and export-only
   private functions from re-exports; interfaces feed
   separate-compilation module/executable cache keys through own and direct
-  import fingerprints (D135) and are not yet consumed by linking (D129, D132,
-  D133, D135). Imports may bind a qualifier alias with
+  import fingerprints plus an ordered dependency-trace closure (D135, D395),
+  and are not yet consumed by linking (D129, D132, D133, D135). Persisted
+  `iface-<key>` module artifacts use the canonical
+  `octo-interface-artifact-v1` format carrying the rendered interface, its
+  ordered `dep` closure trace, and an authenticating digest (D395). Imports
+  may bind a qualifier alias with
   `import "relative/path.octo" as alias` or `import prelude as alias` (D131):
   the alias occupies the importing module's top-level namespace while the
   import keeps its existing unqualified public-name behavior (so user type
@@ -2138,11 +2142,14 @@ source(s) + imports/prelude
   modules, and emits `@main` only in the entry module. Module objects compile
   with `clang -O0 -g -c` and cache as `obj-<digest>` keyed by the module
   object cache format, module IR, semantic cache identity (the module's
-  interface fingerprint plus its sorted direct-import fingerprints, D135),
-  Clang path/version, and compile flags; each cached module object also
-  persists a canonical `iface-<key>` interface text artifact validated through
-  `ModuleInterface::parse` on cache hits, and missing/corrupted artifacts
-  force recompilation of only that module object (D218). Multi-module native
+  interface fingerprint plus its sorted direct-import fingerprints and
+  ordered dependency-trace closure, D135/D395), Clang path/version, and
+  compile flags; each cached module object also persists a canonical
+  `iface-<key>` interface artifact validated through `InterfaceArtifact::parse`
+  (embedded `ModuleInterface::parse`, digest, and ordered imported-interface
+  closure trace) on cache hits, and missing/corrupted/digest-invalid/
+  closure-mismatched artifacts force recompilation of only that module object
+  (D218, D395). Multi-module native
   static libraries (`build --library`) use the same scoped per-module path
   (`emit_library_module`/`emit_library_modules`): each module object compiles
   with `-fPIC` and caches as `lobj-<digest>` plus validated `iface-<key>`,

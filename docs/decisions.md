@@ -20912,3 +20912,73 @@ Solution implemented in the driver/compiler:
   `docs/forward-design.md` §14 C10.1, `docs/plan.md` history,
   `docs/handover.md` current state, pitfalls, and immediate next slice,
   `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D395 — Interface artifact digest, dependency closure, and module query keys — 2026-12-29 — accepted
+
+- **Context:** D218 persisted each cached module's rendered interface text as
+  `iface-<key>` and validated it by re-parsing on cache hits, while cache
+  identity carried only the module's own fingerprint plus sorted direct-import
+  fingerprints. C4.1 requires persisted interface artifacts that validate
+  their own digest and imported-interface closure before linking, plus
+  per-module query keys with ordered dependency traces and deterministic
+  red-green reuse checks.
+- **Decision:** add an explicit canonical interface artifact format and
+  ordered dependency-trace query keys in `interface.rs`, and use them in the
+  separate-compilation module cache:
+  - `dependency_trace(interfaces, module)` performs deterministic DFS
+    post-order over the module's canonical sorted imports, recording every
+    reachable dependency once with its interface fingerprint or `missing`;
+    interface import cycles return an error. `module_query_key(interfaces,
+    module)` renders `query <own fingerprint>` plus ordered `dep <module>
+    <fingerprint>` lines and propagates missing-module/cycle errors.
+  - `cache_identity` keeps its existing `iface`/`import` lines and appends
+    the ordered `dep` trace lines (or `dep-cycle` to stay total), so changing
+    a transitive dependency interface invalidates importer cache identities
+    even when intermediate interfaces and IR are unchanged.
+  - `InterfaceArtifact` (`octo-interface-artifact-v1`) wraps the rendered
+    interface with module/fingerprint headers, ordered `trace` entries, and a
+    `schema::canonical_digest_128` digest (`octo-iface-artifact-v1:`).
+    `parse`/`render` enforce canonical text, embedded
+    `ModuleInterface::parse`/`validate`, header consistency, digest equality,
+    and exact round-trip; `new` rejects malformed trace entries and
+    `matches_closure` compares the recorded closure.
+  - Driver `build_module_objects` parses the project's interfaces, builds the
+    expected artifact (interface + ordered trace + digest) per module, and
+    reuses a cached module object only when the persisted `iface-<key>`
+    artifact matches that expected text and re-parses/validates. Missing,
+    corrupted, digest-invalid, or closure-mismatched artifacts recompile only
+    that module object. Interfaces remain unconsumed for linking; `--link`
+    batching rules and cache controls are unchanged.
+- **Implementation:** `crates/compiler/src/interface.rs`
+  (`dependency_trace`, `visit_dependency`, `module_query_key`,
+  `InterfaceArtifact`, extended `cache_identity`),
+  `crates/compiler/src/driver.rs` (`collect_module_interfaces`,
+  `module_interface_artifact_text`, artifact-aware
+  `module_interface_artifact_matches`, `iface-<key>` write path).
+- **Tests and measured evidence (2026-12-29):**
+  - Compiler unit tests (`interface::tests`):
+    `dependency_trace_is_ordered_deduped_and_detects_cycles_and_missing`
+    (diamond/transitive post-order, missing marker, cycle errors, total cache
+    identity), `module_query_keys_track_transitive_interface_changes`
+    (deterministic key, transitive base change changes query key and cache
+    identity), and
+    `interface_artifacts_authenticate_digest_and_dependency_closure`
+    (round-trip, optional final newline, digest/trace/interface/version
+    tampering, malformed trace rejection, closure matching).
+  - CLI integration tests: `modules::module_objects_validate_persisted_interface_artifacts`
+    now requires `octo-interface-artifact-v1` artifacts and adds a
+    closure-mismatch case (a canonical artifact with valid digest/interface
+    but wrong trace recompiles only its module and is repaired); the full
+    `modules` and `cache` CLI suites pass. Workspace counts are in the
+    generated handover block and matrix results in `docs/ci-matrix.md`.
+- **Non-goals kept:** no interface-driven linking or interface-only
+  compilation (interfaces remain derived in-process and unconsumed for
+  linking), no generic-template body digests or cross-module generic
+  linkage (C4.2), no glob imports or qualified type names (C4.3), no
+  cross-module proof summaries (C4.4), and no cache-control or `--link`
+  bypass changes.
+- **Canonical docs:** `docs/design.md` module-interface and module-object
+  cache paragraphs, `crates/compiler/guides/frontend.md` module-interface
+  invariants, `docs/forward-design.md` §14 C4.1, `docs/plan.md` history,
+  `docs/handover.md` current state, pitfalls, and immediate next slice,
+  `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

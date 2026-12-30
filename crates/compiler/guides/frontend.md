@@ -271,13 +271,22 @@
   cross-module called functions external and other user functions/helpers
   internal (D219/D220/D221).
   `interface::cache_identity` combines a module's own fingerprint with its
-  sorted direct-import fingerprints and feeds separate-compilation module
-  object/executable cache keys (D135). `ModuleInterface::parse` accepts only
-  byte-canonical current-version rendered text (optional final newline),
-  reconstructs/validates items, and rejects tampered, unsorted, or malformed
-  text without changing persistence/link behavior (D216). Do not consume
-  interfaces for linking or other separate-compilation behavior without a new
-  recorded decision and tests.
+  sorted direct-import fingerprints and the ordered dependency-trace closure
+  (D135, D395) and feeds separate-compilation module object/executable cache
+  keys. `dependency_trace`/`module_query_key` give deterministic DFS
+  post-order dependency traces (rejecting cycles and missing modules) for
+  per-module query keys. Persisted `iface-<key>` module artifacts are
+  canonical `octo-interface-artifact-v1` records wrapping the rendered
+  interface plus ordered trace lines and a `schema::canonical_digest_128`
+  digest (`InterfaceArtifact::parse`/`render` enforce digest, embedded
+  interface, header, and exact canonical text; reuse requires an artifact
+  matching the current interface and closure or only that module recompiles,
+  D395). `ModuleInterface::parse` accepts only byte-canonical current-version
+  rendered text (optional final newline), reconstructs/validates items, and
+  rejects tampered, unsorted, or malformed text without changing
+  persistence/link behavior (D216). Do not consume interfaces for linking or
+  other separate-compilation behavior without a new recorded decision and
+  tests.
 - **Pure compile-time constants (D113):** top-level `const NAME: Type = expr`
   and `pub const ...` support scalar `Int`/`Bool`/`Str` annotations only.
   Expressions are pure and acyclic: literals, unary `-`/`not`, binary

@@ -3275,6 +3275,17 @@ resolve for import forms.
    unchanged modules skip recompilation without reading dependency order out
    of order. Add cache-hit/miss, read-order, and tampered-interface rejection
    tests; keep `--link` bypass rules and load-order determinism tests.
+   Partially implemented in D395: persisted `iface-<key>` artifacts are
+   canonical `octo-interface-artifact-v1` records with an embedded rendered
+   interface, ordered imported-interface closure trace, and
+   `schema::canonical_digest_128` digest; `dependency_trace`/`module_query_key`
+   provide ordered dependency traces with cycle/missing detection; cache
+   identity includes the ordered closure; module reuse requires the artifact
+   to match the current interface and closure (missing/corrupted/digest/
+   closure mismatches recompile only that module) with unit and CLI cache
+   fixture coverage. Public traits/impls/bounds, symbols, and contract clauses
+   already appear in interface v6; generic template body digests and
+   interface consumption for linking remain for C4.1/C4.2.
 2. **C4.2 cross-module generic instantiation/linkage.** Choose and record one
    linkage rule (proposed: consumers emit concrete instances with canonical
    `octo_fn_m<len>_<module>_<name>`-style mangling and link-time deduplication

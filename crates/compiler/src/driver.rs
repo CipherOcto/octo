@@ -1275,8 +1275,10 @@ fn build_module_objects(
         paths: Vec::with_capacity(modules.len()),
         temporary: Vec::new(),
     };
+    let interfaces = collect_module_interfaces(modules)?;
     let pic = matches!(kind, ModuleObjectKind::Library);
     for (name, ir, identity, interface_text) in modules {
+        let expected_artifact = module_interface_artifact_text(name, interface_text, &interfaces)?;
         if let Some(root) = cache_root {
             let key = match (kind, language) {
                 (ModuleObjectKind::Executable, ModuleLanguage::Llvm) => {
@@ -1311,7 +1313,10 @@ fn build_module_objects(
             let target = root.join(format!("{prefix}{key}"));
             let interface_artifact = root.join(format!("iface-{key}"));
             if target.is_file()
-                && module_interface_artifact_matches(&interface_artifact, interface_text)
+                && module_interface_artifact_matches(
+                    &interface_artifact,
+                    expected_artifact.as_deref().unwrap_or(interface_text),
+                )
             {
                 objects.paths.push(target);
                 continue;
@@ -1348,9 +1353,11 @@ fn build_module_objects(
                 }
             };
             if object_ok {
-                if let Err(error) =
-                    write_module_interface_artifact(&interface_artifact, interface_text, &key)
-                {
+                if let Err(error) = write_module_interface_artifact(
+                    &interface_artifact,
+                    expected_artifact.as_deref().unwrap_or(interface_text),
+                    &key,
+                ) {
                     objects.cleanup();
                     return Err(error);
                 }
@@ -1379,6 +1386,45 @@ fn build_module_objects(
     Ok(objects)
 }
 
+fn collect_module_interfaces(
+    modules: &[(String, String, String, String)],
+) -> Result<Vec<crate::interface::ModuleInterface>, String> {
+    let mut interfaces = Vec::new();
+    for (name, _, _, text) in modules {
+        if text.is_empty() {
+            continue;
+        }
+        let interface = crate::interface::ModuleInterface::parse(text)
+            .map_err(|error| format!("module `{name}` interface: {error}"))?;
+        interfaces.push(interface);
+    }
+    Ok(interfaces)
+}
+
+/// Expected persisted interface artifact text for a module (D395): a canonical
+/// [`crate::interface::InterfaceArtifact`] carrying the rendered interface, its
+/// ordered imported-interface closure trace, and an authenticating digest.
+/// Modules without a canonical interface text keep the legacy raw-interface
+/// artifact path.
+fn module_interface_artifact_text(
+    name: &str,
+    interface_text: &str,
+    interfaces: &[crate::interface::ModuleInterface],
+) -> Result<Option<String>, String> {
+    if interface_text.is_empty() {
+        return Ok(None);
+    }
+    let interface = interfaces
+        .iter()
+        .find(|interface| interface.module == name)
+        .ok_or_else(|| format!("module `{name}` has no parsed interface"))?;
+    let trace = crate::interface::dependency_trace(interfaces, name)
+        .map_err(|error| format!("module `{name}`: {error}"))?;
+    let artifact = crate::interface::InterfaceArtifact::new(interface.clone(), trace)
+        .map_err(|error| format!("module `{name}` interface artifact: {error}"))?;
+    Ok(Some(artifact.render()))
+}
+
 fn module_interface_artifact_matches(path: &Path, expected: &str) -> bool {
     let Ok(text) = std::fs::read_to_string(path) else {
         return false;
@@ -1386,10 +1432,17 @@ fn module_interface_artifact_matches(path: &Path, expected: &str) -> bool {
     if text != expected {
         return false;
     }
-    matches!(
-        crate::interface::ModuleInterface::parse(&text),
-        Ok(interface) if interface.render() == expected
-    )
+    if expected.starts_with(crate::interface::INTERFACE_ARTIFACT_FORMAT) {
+        matches!(
+            crate::interface::InterfaceArtifact::parse(&text),
+            Ok(artifact) if artifact.render() == expected
+        )
+    } else {
+        matches!(
+            crate::interface::ModuleInterface::parse(&text),
+            Ok(interface) if interface.render() == expected
+        )
+    }
 }
 
 fn write_module_interface_artifact(path: &Path, text: &str, key: &str) -> Result<(), String> {
@@ -2214,7 +2267,9 @@ fn install_cached_artifact(cached: &Path, output: &Path, what: &str) -> Result<(
 
 /// Compile separate-compilation freestanding wasm32 library IR modules to one
 /// zero-import wasm module (D220). Per-module objects cache as `wobj-<digest>`
-/// with validated `iface-<key>` artifacts; the linked module caches as
+/// with validated `iface-<key>` artifacts (D395: canonical artifact with
+/// interface digest and ordered imported-interface closure trace); the linked
+/// module caches as
 /// `wasm-<digest>` keyed by ordered module-object keys, target/toolchain,
 /// embedded runtime digest, profile flags, and runtime export symbols.
 pub fn compile_modules_to_wasm_library_with_profile(

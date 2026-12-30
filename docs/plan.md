@@ -994,7 +994,12 @@ semantics, tests, and measurements.
      guide into package-local compiler/tooling worker guides that link
      canonical docs, keeps the root file under the 32 KiB runtime context
      budget, and adds `octo-dev audit` budget/link enforcement with unit and
-     integration tests.
+     integration tests, and D395 adds canonical `octo-interface-artifact-v1`
+     persisted module artifacts with embedded interfaces, ordered dependency
+     closure traces, and digests, ordered `dependency_trace`/`module_query_key`
+     query keys and cache-identity closure lines, and artifact/closure
+     validation before module-object reuse with interface unit and CLI
+     modules/cache fixture tests.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

@@ -166,10 +166,15 @@ interface v6 trait/impl generic parameters, and D393 adds shared SysV C-ABI
 argument placement in `abi.rs` driving LLVM and owned x86-64 export/extern
 wrappers and calls (six-GP-slot stack arguments, 16-byte-aligned stack areas,
 `byval`/inline stack-spilled aggregates, signed 32-bit stack budget, pinned
-Rust ABI kept six-slot), and D394 splits the root `AGENTS.md` into a concise
+Rust ABI kept six-slot), D394 splits the root `AGENTS.md` into a concise
 index under the 32 KiB runtime context budget with package-local
 compiler/tooling worker guides linked from it and `octo-dev audit`
-enforcement (see the latest decision entries).
+enforcement, and D395 wraps persisted `iface-<key>` module artifacts in
+canonical `octo-interface-artifact-v1` records with an embedded interface,
+ordered imported-interface closure trace, and digest, adds ordered
+dependency-trace query keys and cache-identity closure lines, and validates
+artifacts/closures before module-object reuse (see the latest decision
+entries).
 
 The canonical pipeline is:
 
@@ -183,7 +188,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-29, current D394 suite):
+Measured on the current host (2026-12-29, current D395 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -203,7 +208,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 494 |
+| compiler unit tests | 497 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -2341,6 +2346,15 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   its canonical docs, must not claim a canonical role or duplicate suite-total
   labels, and joins the decision/error-code audit scans; register any new
   guide in `WORKER_GUIDES` in `crates/devtool/src/lib.rs`.
+- **Interface artifact closure (D395):** `iface-<key>` files are
+  `octo-interface-artifact-v1` records, not bare interface text; parse/compare
+  through `InterfaceArtifact` (embedded `ModuleInterface::parse`, trace,
+  digest, exact canonical text). `cache_identity` now appends ordered `dep`
+  trace lines (or `dep-cycle`); a transitive dependency-interface change
+  invalidates importer cache identities and artifacts. `dependency_trace` is
+  DFS post-order with dedup; cycles error, missing imports record `missing`.
+  Interfaces remain derived in-process and are still not consumed for
+  linking.
 - **Measured vs target:** counts above are measured; timing results are
   measured in `docs/benchmarks.md` (no timing budgets are asserted), and
   matrix results are measured in `docs/ci-matrix.md`. Do not state unmeasured
@@ -2348,11 +2362,17 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D394 is the latest recorded slice (root `AGENTS.md` reduced to a concise index
-under the 32 KiB runtime context budget, detailed invariants split into five
-package-local compiler/tooling worker guides linking canonical docs, and
-`octo-dev audit` enforcing the budget, guide presence/links, and guide
-content constraints with unit and integration tests), following D393 (shared
+D395 is the latest recorded slice (canonical `octo-interface-artifact-v1`
+module artifacts with embedded interface, ordered dependency closure trace,
+and digest; `dependency_trace`/`module_query_key` ordered traces with
+cycle/missing handling; closure lines in cache identity; artifact/digest/
+closure validation before module-object reuse, with interface unit tests and
+CLI modules/cache fixture coverage), following D394 (root `AGENTS.md` reduced
+to a concise index under the 32 KiB runtime context budget, detailed
+invariants split into five package-local compiler/tooling worker guides
+linking canonical docs, and `octo-dev audit` enforcing the budget, guide
+presence/links, and guide content constraints with unit and integration
+tests), following D393 (shared
 SysV C-ABI argument placement in `abi.rs` driving LLVM and owned x86-64
 export/extern wrappers and calls, wide scalar/`Bool`/`Str`/`Option[Str]`/`sret`
 differential tests, and `byval` stack aggregates), with D392 immediately

@@ -569,7 +569,249 @@ pub fn cache_identity(interfaces: &[ModuleInterface], module: &str) -> String {
         );
         out.push('\n');
     }
+    match dependency_trace(interfaces, module) {
+        Ok(trace) => {
+            for (dep, fingerprint) in trace {
+                out.push_str("dep ");
+                out.push_str(&dep);
+                out.push(' ');
+                out.push_str(&fingerprint);
+                out.push('\n');
+            }
+        }
+        Err(_) => out.push_str("dep-cycle\n"),
+    }
     out
+}
+
+/// Deterministic ordered dependency trace for `module`'s interface closure
+/// (D395): depth-first post-order over each module's canonical sorted imports,
+/// recording every reachable dependency once with its interface fingerprint or
+/// `missing`. Returns an error for an interface import cycle.
+pub fn dependency_trace(
+    interfaces: &[ModuleInterface],
+    module: &str,
+) -> Result<Vec<(String, String)>, String> {
+    let by_name: BTreeMap<&str, &ModuleInterface> = interfaces
+        .iter()
+        .map(|interface| (interface.module.as_str(), interface))
+        .collect();
+    let root = by_name
+        .get(module)
+        .ok_or_else(|| format!("module `{module}` has no interface"))?;
+    let mut visited: BTreeSet<String> = BTreeSet::new();
+    let mut visiting: Vec<String> = vec![module.to_string()];
+    let mut trace: Vec<(String, String)> = Vec::new();
+    for import in &root.imports {
+        visit_dependency(import, &by_name, &mut visited, &mut visiting, &mut trace)?;
+    }
+    Ok(trace)
+}
+
+fn visit_dependency(
+    name: &str,
+    by_name: &BTreeMap<&str, &ModuleInterface>,
+    visited: &mut BTreeSet<String>,
+    visiting: &mut Vec<String>,
+    trace: &mut Vec<(String, String)>,
+) -> Result<(), String> {
+    if visited.contains(name) {
+        return Ok(());
+    }
+    if visiting.iter().any(|active| active == name) {
+        return Err(format!(
+            "module interface dependency cycle involving `{name}`"
+        ));
+    }
+    let Some(interface) = by_name.get(name) else {
+        visited.insert(name.to_string());
+        trace.push((name.to_string(), "missing".to_string()));
+        return Ok(());
+    };
+    visiting.push(name.to_string());
+    for import in &interface.imports {
+        visit_dependency(import, by_name, visited, visiting, trace)?;
+    }
+    visiting.pop();
+    visited.insert(name.to_string());
+    trace.push((name.to_string(), interface.fingerprint.clone()));
+    Ok(())
+}
+
+/// Canonical per-module query key with its ordered dependency trace (D395).
+/// Unlike [`cache_identity`], this returns an error for a missing module
+/// interface or a dependency cycle instead of emitting a marker.
+pub fn module_query_key(interfaces: &[ModuleInterface], module: &str) -> Result<String, String> {
+    let interface = interfaces
+        .iter()
+        .find(|interface| interface.module == module)
+        .ok_or_else(|| format!("module `{module}` has no interface"))?;
+    let trace = dependency_trace(interfaces, module)?;
+    let mut out = String::new();
+    out.push_str("query ");
+    out.push_str(&interface.fingerprint);
+    out.push('\n');
+    for (dep, fingerprint) in trace {
+        out.push_str("dep ");
+        out.push_str(&dep);
+        out.push(' ');
+        out.push_str(&fingerprint);
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+/// Canonical format for persisted per-module interface artifacts (D395): the
+/// rendered module interface plus its ordered imported-interface closure trace
+/// and a digest authenticating the whole payload.
+pub const INTERFACE_ARTIFACT_FORMAT: &str = "octo-interface-artifact-v1";
+/// Prefix used for deterministic 128-bit interface artifact digests.
+pub const ARTIFACT_DIGEST_PREFIX: &str = "octo-iface-artifact-v1:";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InterfaceArtifact {
+    pub interface: ModuleInterface,
+    pub trace: Vec<(String, String)>,
+    pub digest: String,
+}
+
+impl InterfaceArtifact {
+    fn digest_payload(&self) -> String {
+        let mut out = String::new();
+        out.push_str(INTERFACE_ARTIFACT_FORMAT);
+        out.push('\n');
+        out.push_str(&format!("module {}\n", self.interface.module));
+        out.push_str(&format!("fingerprint {}\n", self.interface.fingerprint));
+        self.push_trace(&mut out);
+        out.push_str("interface\n");
+        out.push_str(&self.interface.render());
+        out
+    }
+
+    fn push_trace(&self, out: &mut String) {
+        for (dep, fingerprint) in &self.trace {
+            out.push_str(&format!("trace {dep} {fingerprint}\n"));
+        }
+    }
+
+    fn computed_digest(&self) -> String {
+        format!(
+            "{ARTIFACT_DIGEST_PREFIX}{:032x}",
+            crate::schema::canonical_digest_128(self.digest_payload().as_bytes())
+        )
+    }
+
+    /// Build a canonical artifact for a validated interface and trace.
+    pub fn new(interface: ModuleInterface, trace: Vec<(String, String)>) -> Result<Self, String> {
+        interface.validate()?;
+        for (dep, fingerprint) in &trace {
+            if dep.is_empty()
+                || fingerprint.is_empty()
+                || dep.chars().any(char::is_whitespace)
+                || fingerprint.chars().any(char::is_whitespace)
+            {
+                return Err("malformed interface artifact trace entry".to_string());
+            }
+        }
+        let mut artifact = InterfaceArtifact {
+            interface,
+            trace,
+            digest: String::new(),
+        };
+        artifact.digest = artifact.computed_digest();
+        Ok(artifact)
+    }
+
+    /// Full canonical artifact text including the digest line and embedded
+    /// interface section.
+    pub fn render(&self) -> String {
+        let mut out = String::new();
+        out.push_str(INTERFACE_ARTIFACT_FORMAT);
+        out.push('\n');
+        out.push_str(&format!("module {}\n", self.interface.module));
+        out.push_str(&format!("fingerprint {}\n", self.interface.fingerprint));
+        self.push_trace(&mut out);
+        out.push_str(&format!("digest {}\n", self.digest));
+        out.push_str("interface\n");
+        out.push_str(&self.interface.render());
+        out
+    }
+
+    /// Parse canonical artifact text produced by [`InterfaceArtifact::render`]
+    /// (D395). The embedded interface, header consistency, digest, and exact
+    /// canonical rendering are validated; malformed or tampered text is
+    /// rejected.
+    pub fn parse(text: &str) -> Result<InterfaceArtifact, String> {
+        let normalized = if text.ends_with('\n') {
+            text.to_string()
+        } else {
+            format!("{text}\n")
+        };
+        let marker = "\ninterface\n";
+        let split = normalized
+            .find(marker)
+            .ok_or_else(|| "interface artifact is missing the `interface` section".to_string())?;
+        let header = &normalized[..split];
+        let interface_text = &normalized[split + marker.len()..];
+        let lines: Vec<&str> = header.split('\n').collect();
+        if lines.first().copied() != Some(INTERFACE_ARTIFACT_FORMAT) {
+            return Err(format!(
+                "unsupported interface artifact format: expected `{INTERFACE_ARTIFACT_FORMAT}`"
+            ));
+        }
+        if lines.len() < 4 {
+            return Err("interface artifact header is truncated".to_string());
+        }
+        let module = lines[1]
+            .strip_prefix("module ")
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| "interface artifact has a malformed module line".to_string())?;
+        let fingerprint = lines[2]
+            .strip_prefix("fingerprint ")
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| "interface artifact has a malformed fingerprint line".to_string())?;
+        let mut trace = Vec::new();
+        for line in &lines[3..lines.len() - 1] {
+            let entry = line
+                .strip_prefix("trace ")
+                .ok_or_else(|| "interface artifact has a malformed trace line".to_string())?;
+            let mut parts = entry.split(' ');
+            let dep = parts.next().filter(|value| !value.is_empty());
+            let digest = parts.next().filter(|value| !value.is_empty());
+            let (Some(dep), Some(digest)) = (dep, digest) else {
+                return Err("interface artifact has a malformed trace line".to_string());
+            };
+            if parts.next().is_some() {
+                return Err("interface artifact has a malformed trace line".to_string());
+            }
+            trace.push((dep.to_string(), digest.to_string()));
+        }
+        let digest = lines[lines.len() - 1]
+            .strip_prefix("digest ")
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| "interface artifact is missing a digest line".to_string())?;
+        let interface = ModuleInterface::parse(interface_text)?;
+        if interface.module != module || interface.fingerprint != fingerprint {
+            return Err("interface artifact header does not match its interface".to_string());
+        }
+        let artifact = InterfaceArtifact {
+            interface,
+            trace,
+            digest: digest.to_string(),
+        };
+        if artifact.digest != artifact.computed_digest() {
+            return Err("interface artifact digest mismatch".to_string());
+        }
+        if artifact.render() != normalized {
+            return Err("interface artifact text is not canonical".to_string());
+        }
+        Ok(artifact)
+    }
+
+    /// Whether this artifact records the expected ordered dependency closure.
+    pub fn matches_closure(&self, expected: &[(String, String)]) -> bool {
+        self.trace == expected
+    }
 }
 
 struct ModuleBuildData {
@@ -2227,6 +2469,33 @@ mod tests {
         }
     }
 
+    fn synthetic_interface(
+        module: &str,
+        imports: &[&str],
+        constant: Option<(&str, &str)>,
+    ) -> ModuleInterface {
+        let mut imports: Vec<String> = imports.iter().map(|name| name.to_string()).collect();
+        imports.sort();
+        let items = constant
+            .map(|(name, value)| InterfaceItem::Constant {
+                name: name.to_string(),
+                ty: "Int".to_string(),
+                value: value.to_string(),
+            })
+            .into_iter()
+            .collect();
+        let mut interface = ModuleInterface {
+            module: module.to_string(),
+            imports,
+            re_exports: Vec::new(),
+            items,
+            fingerprint: String::new(),
+        };
+        interface.fingerprint = interface.computed_fingerprint();
+        interface.validate().expect("synthetic interface validates");
+        interface
+    }
+
     fn sample_source() -> &'static str {
         r#"module app
 pub const LIMIT: Int = 10
@@ -2738,6 +3007,142 @@ def main():
         assert!(
             contract_app.contains(&contract_lib["iface ".len()..contract_lib.find('\n').unwrap()])
         );
+    }
+
+    #[test]
+    fn dependency_trace_is_ordered_deduped_and_detects_cycles_and_missing() {
+        let base = synthetic_interface("base", &[], None);
+        let prelude = synthetic_interface("prelude", &[], None);
+        let mid = synthetic_interface("mid", &["base", "prelude"], None);
+        let zebra = synthetic_interface("zebra", &["base"], None);
+        let app = synthetic_interface("app", &["mid", "zebra"], None);
+        let interfaces = vec![
+            app.clone(),
+            mid.clone(),
+            zebra,
+            base.clone(),
+            prelude.clone(),
+        ];
+        let trace = dependency_trace(&interfaces, "app").expect("acyclic trace");
+        let names: Vec<&str> = trace.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, vec!["base", "prelude", "mid", "zebra"]);
+        assert!(
+            trace
+                .iter()
+                .any(|(name, fp)| name == "base" && fp == &base.fingerprint)
+        );
+        assert!(
+            trace
+                .iter()
+                .any(|(name, fp)| name == "prelude" && fp == &prelude.fingerprint)
+        );
+        assert!(
+            trace
+                .iter()
+                .any(|(name, fp)| name == "mid" && fp == &mid.fingerprint)
+        );
+        assert!(dependency_trace(&interfaces, "base").unwrap().is_empty());
+
+        let missing = synthetic_interface("uses_missing", &["ghost"], None);
+        let mut with_missing = interfaces.clone();
+        with_missing.push(missing);
+        assert_eq!(
+            dependency_trace(&with_missing, "uses_missing").unwrap(),
+            vec![("ghost".to_string(), "missing".to_string())]
+        );
+
+        let cycle_a = synthetic_interface("cycle_a", &["cycle_b"], None);
+        let cycle_b = synthetic_interface("cycle_b", &["cycle_a"], None);
+        let cyclic = vec![cycle_a, cycle_b];
+        let error = dependency_trace(&cyclic, "cycle_a").unwrap_err();
+        assert!(error.contains("cycle"), "{error}");
+        assert!(module_query_key(&cyclic, "cycle_a").is_err());
+        assert!(module_query_key(&interfaces, "absent").is_err());
+        assert!(
+            cache_identity(&cyclic, "cycle_a").contains("dep-cycle"),
+            "cache identity must stay total on cycles"
+        );
+    }
+
+    #[test]
+    fn module_query_keys_track_transitive_interface_changes() {
+        let base = synthetic_interface("base", &[], Some(("LIMIT", "1")));
+        let mid = synthetic_interface("mid", &["base"], None);
+        let app = synthetic_interface("app", &["mid"], None);
+        let interfaces = vec![app.clone(), mid, base.clone()];
+        let key = module_query_key(&interfaces, "app").unwrap();
+        assert!(key.contains(&format!("query {}\n", app.fingerprint)));
+        assert!(key.contains(&format!("dep base {}\n", base.fingerprint)));
+        assert!(key.contains("dep mid "));
+
+        // Changing only the transitive base interface changes app's ordered
+        // query key and cache identity even though mid and app are unchanged.
+        let base_changed = synthetic_interface("base", &[], Some(("LIMIT", "2")));
+        let changed = vec![app.clone(), interfaces[1].clone(), base_changed.clone()];
+        let changed_key = module_query_key(&changed, "app").unwrap();
+        assert_ne!(key, changed_key);
+        assert!(changed_key.contains(&format!("dep base {}\n", base_changed.fingerprint)));
+        assert_ne!(
+            cache_identity(&interfaces, "app"),
+            cache_identity(&changed, "app")
+        );
+
+        // Unchanged interfaces produce byte-identical ordered keys.
+        assert_eq!(key, module_query_key(&interfaces, "app").unwrap());
+    }
+
+    #[test]
+    fn interface_artifacts_authenticate_digest_and_dependency_closure() {
+        let base = synthetic_interface("base", &[], None);
+        let app = synthetic_interface("app", &["base"], None);
+        let interfaces = vec![app.clone(), base.clone()];
+        let trace = dependency_trace(&interfaces, "app").unwrap();
+        let artifact = InterfaceArtifact::new(app.clone(), trace.clone()).unwrap();
+        let text = artifact.render();
+        assert!(text.starts_with(INTERFACE_ARTIFACT_FORMAT));
+        assert!(text.contains("digest octo-iface-artifact-v1:"));
+        assert!(text.contains("interface\nocto-module-interface-v6\nmodule app\n"));
+        let parsed = InterfaceArtifact::parse(&text).expect("artifact roundtrip");
+        assert_eq!(parsed, artifact);
+        assert!(parsed.matches_closure(&trace));
+        assert!(!parsed.matches_closure(&[]));
+        assert!(parsed.interface.validate().is_ok());
+        assert!(
+            InterfaceArtifact::parse(text.trim_end_matches('\n'))
+                .expect("artifact accepts a missing final newline")
+                == artifact
+        );
+
+        assert!(InterfaceArtifact::parse(&format!("{text}extra")).is_err());
+        assert!(
+            InterfaceArtifact::parse(&text.replacen("digest ", "digest 0", 1)).is_err(),
+            "tampered digest must be rejected"
+        );
+        let tampered_trace = text.replacen("trace base ", "trace other ", 1);
+        assert!(
+            InterfaceArtifact::parse(&tampered_trace).is_err(),
+            "tampered trace must fail digest validation"
+        );
+        let tampered_interface = text.replacen("module app\n", "module other\n", 1);
+        assert!(
+            InterfaceArtifact::parse(&tampered_interface).is_err(),
+            "tampered interface text must be rejected"
+        );
+        assert!(InterfaceArtifact::parse("").is_err());
+        assert!(
+            InterfaceArtifact::parse(
+                &text.replace(INTERFACE_ARTIFACT_FORMAT, "octo-interface-artifact-v2")
+            )
+            .is_err()
+        );
+        assert!(
+            InterfaceArtifact::new(app.clone(), vec![("".to_string(), "x".to_string())]).is_err()
+        );
+        assert!(
+            InterfaceArtifact::new(app, vec![("dep".to_string(), "has space".to_string())])
+                .is_err()
+        );
+        assert!(InterfaceArtifact::new(base, vec![]).is_ok());
     }
 
     #[test]

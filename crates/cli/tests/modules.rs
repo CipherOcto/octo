@@ -361,9 +361,14 @@ fn module_objects_validate_persisted_interface_artifacts() {
     assert_eq!(cache_count(&cache, "iface-"), 3);
     for path in files_with_prefix(&cache, "iface-") {
         let text = fs::read_to_string(&path).expect("read interface artifact");
-        assert!(text.starts_with("octo-module-interface-v6\nmodule "));
-        octo_compiler::interface::ModuleInterface::parse(&text)
+        assert!(text.starts_with("octo-interface-artifact-v1\nmodule "));
+        let artifact = octo_compiler::interface::InterfaceArtifact::parse(&text)
             .expect("persisted interface artifact is canonical");
+        artifact
+            .interface
+            .validate()
+            .expect("embedded interface validates");
+        assert!(artifact.digest.starts_with("octo-iface-artifact-v1:"));
     }
 
     // Removing the executable cache forces module-object reuse. A missing
@@ -420,8 +425,53 @@ fn module_objects_validate_persisted_interface_artifacts() {
     for path in files_with_prefix(&cache, "iface-") {
         let text = fs::read_to_string(&path).expect("read repaired interface artifact");
         assert_ne!(text, "octo-module-interface-v6\nmodule tampered\n");
-        octo_compiler::interface::ModuleInterface::parse(&text)
+        octo_compiler::interface::InterfaceArtifact::parse(&text)
             .expect("repaired interface artifact is canonical");
+    }
+
+    // A canonical artifact with a valid digest and interface but the wrong
+    // imported-interface closure is rejected as stale and repaired by
+    // recompiling only that module object (D395).
+    for path in files_with_prefix(&cache, "exe-") {
+        fs::remove_file(path).expect("remove executable cache");
+    }
+    let stale = files_with_prefix(&cache, "iface-").remove(0);
+    let stale_text = fs::read_to_string(&stale).expect("read stale artifact");
+    let parsed = octo_compiler::interface::InterfaceArtifact::parse(&stale_text)
+        .expect("parse artifact before closure tamper");
+    let rewritten = octo_compiler::interface::InterfaceArtifact::new(
+        parsed.interface.clone(),
+        vec![("bogus".to_string(), "missing".to_string())],
+    )
+    .expect("build closure-mismatched artifact")
+    .render();
+    fs::write(&stale, rewritten).expect("write stale closure artifact");
+    clear_log(&log);
+    let out4 = dir.path().join("app4");
+    let fourth = octo_with(&cache, &wrapper, &log)
+        .args(["build"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&out4)
+        .output()
+        .expect("octo build starts");
+    assert!(fourth.status.success());
+    assert_eq!(run_program(&out4), expected);
+    assert_eq!(
+        compile_count(&log_lines(&log)),
+        1,
+        "only the module with a stale interface closure should recompile: {:?}",
+        log_lines(&log)
+    );
+    assert_eq!(cache_count(&cache, "iface-"), 3);
+    for path in files_with_prefix(&cache, "iface-") {
+        let text = fs::read_to_string(&path).expect("read repaired artifact");
+        let artifact = octo_compiler::interface::InterfaceArtifact::parse(&text)
+            .expect("repaired closure artifact is canonical");
+        assert!(
+            !artifact.trace.iter().any(|(name, _)| name == "bogus"),
+            "closure mismatch should be repaired"
+        );
     }
 }
 

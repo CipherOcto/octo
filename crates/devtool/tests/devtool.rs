@@ -744,6 +744,34 @@ fn differential_fuzz_command_is_deterministic_and_matches_oracles() {
 }
 
 #[test]
+fn differential_fuzz_covers_traits_and_patterns_families() {
+    for token in ["octo-fuzz-v1:31:0:traits:3", "octo-fuzz-v1:37:0:patterns:3"] {
+        let first = dev()
+            .args(["differential-fuzz", "--replay", token])
+            .output()
+            .expect("differential-fuzz replay starts");
+        assert_success_no_stderr(&first, "differential-fuzz replay");
+        let second = dev()
+            .args(["differential-fuzz", "--replay", token])
+            .output()
+            .expect("differential-fuzz replay starts");
+        assert_eq!(first.stdout, second.stdout);
+        let report = String::from_utf8_lossy(&first.stdout);
+        assert!(report.contains(&format!("fuzz replay={token}")));
+        assert!(report.contains(&format!("case 0: ok replay={token}")));
+        assert!(report.contains("summary: matched=1 failed=0"));
+    }
+
+    let error = dev()
+        .args(["differential-fuzz", "--replay", "octo-fuzz-v1:1:0:nope:2"])
+        .output()
+        .expect("differential-fuzz replay starts");
+    assert_eq!(error.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&error.stderr);
+    assert!(stderr.contains("traits, patterns"), "{stderr}");
+}
+
+#[test]
 fn differential_fuzz_replay_and_seed_range_are_deterministic() {
     let range = dev()
         .args(["differential-fuzz", "19-20", "1"])

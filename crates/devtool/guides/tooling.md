@@ -50,6 +50,11 @@
   --write`; `octo-dev pass-dump <file>` prints canonical pass before/after
   MIR/CFG/machine-IR dumps and `--bless` is the only snapshot-bless path for
   `tests/pass/<case>/expected.dump` (D403; never hand-edit pass snapshots);
+  `differential-fuzz` now runs seven deterministic families
+  (`scalar`/`structs`/`enums`/`generics`/`contracts`/`traits`/`patterns`) with
+  `octo-fuzz-v1` replay tokens and level minimization (D382/D405); keep new
+  generators compiling across deterministic seeds and replay-tested on all
+  three engines;
   `octo-dev audit` must pass and validates `tests/pass` input/dump presence.
   Decision file order is not enforced
   because backfilled decisions (D051/D052 after D053) may be out of order.

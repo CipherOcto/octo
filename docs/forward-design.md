@@ -3765,6 +3765,11 @@ stabilizes.
    directives (`owned`, `owned-unsupported`) with audit validation and
    regression fixtures; D399 makes those declarations required for every run
    fixture with enforced `owned` parity or explained `owned-unsupported`.
+   D405 expands deterministic fuzzing from five to seven families by adding
+   trait/impl/bound/qualified-dispatch (`traits`) and tuple/or-pattern/guard/
+   let-destructuring (`patterns`) generators, keeping `octo-fuzz-v1` replay
+   tokens, level-based minimization, deterministic generation, and compile/
+   three-way replay coverage across seeds.
 4. **C10.4 benchmark and gate discipline.** Keep baseline harness timings in
    `docs/benchmarks.md`; add measured comparisons before any optimizer/profile
    claim; keep Clang 19/20/23 matrix marker and generated counts refreshed

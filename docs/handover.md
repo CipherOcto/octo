@@ -206,7 +206,10 @@ verifier-minted `VerifiedProgram` tokens and named `MirPass` steps,
 strengthens MIR/CFG/trap/drop/move/order verification, re-checks legality and
 proved-fact check removal, records deterministic change-log spans, and reverts
 atomically with failure-injection/idempotence tests while automatic selection
-and default IR/code stay unchanged.
+and default IR/code stay unchanged, and D405 expands deterministic
+differential fuzzing from five to seven families by adding trait/impl/bound/
+qualified-dispatch and tuple/or-pattern/guard/let-destructuring generators
+with compile and replay parity coverage.
 
 The canonical pipeline is:
 
@@ -220,7 +223,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-30, current D404 suite):
+Measured on the current host (2026-12-30, current D405 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -2408,6 +2411,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   cached symbolic reads for the list base, including summary constant writes
   passed through `apply_constant_list_write`. Parameter-backed nested list
   element conflict shapes remain conservative `unknown`.
+- **Differential-fuzz families (D405):** `FuzzFamily::ALL` now has seven
+  deterministic families (`scalar`, `structs`, `enums`, `generics`,
+  `contracts`, `traits`, `patterns`); keep generators valid for every level
+  and seed, keep `octo-fuzz-v1` token parsing and the expanded family error
+  list in sync, and keep level-0..3 source growth valid for the level-scoped
+  work assertion. New generators must compile under `compile_to_mir` across
+  deterministic seeds before CLI replay coverage is added.
 - **Transactional MIR invariants (D404):** transactions enter only through
   `pass::verify`-minted `VerifiedProgram` and named `MirPass` steps; do not add
   raw-MIR constructors or arbitrary apply closures. Validation must keep
@@ -2458,12 +2468,17 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D404 is the latest recorded slice (verifier-minted optimizer transactions
-starting only from `VerifiedProgram`, named `MirPass` steps through
-`PassContext`, strengthened MIR/CFG/trap/drop/move/order verification,
-legality and proved-fact check-integrity re-checks, deterministic change-log
-spans, atomic revert with failure-injection/idempotence tests, and unchanged
-`selection-disabled`/default IR/code), following D403 (deterministic named MIR
+D405 is the latest recorded slice (deterministic differential fuzzing expanded
+from five to seven families with trait/impl/bound/qualified-dispatch and
+tuple/or-pattern/guard/let-destructuring generators, compile-across-seeds unit
+coverage, replay determinism tests, expanded family parse errors, and
+unchanged `octo-fuzz-v1` tokens/minimization), following D404
+(verifier-minted optimizer transactions starting only from `VerifiedProgram`,
+named `MirPass` steps through `PassContext`, strengthened MIR/CFG/trap/drop/
+move/order verification, legality and proved-fact check-integrity re-checks,
+deterministic change-log spans, atomic revert with failure-injection/
+idempotence tests, and unchanged `selection-disabled`/default IR/code),
+following D403 (deterministic named MIR
 pass manager with explicit order, verify-after-pass minting of opaque
 `VerifiedProgram` tokens without bypass, proof-lite-fact-gated proved-check
 elimination, deterministic MIR/CFG/machine-IR dumps, and `octo-dev pass-dump

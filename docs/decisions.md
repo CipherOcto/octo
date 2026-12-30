@@ -21468,3 +21468,46 @@ Solution implemented in the driver/compiler:
   `docs/plan.md` history, `docs/handover.md` current state, pitfalls, and
   immediate next slice, `docs/ci-matrix.md` workspace marker,
   `crates/compiler/guides/proof.md`, and `README.md` decision range.
+
+## D405 — Differential-fuzz trait and pattern families — 2026-12-30 — accepted
+
+- **Context:** C10.3 asks the deterministic three-way differential fuzzer to
+  cover generics/traits and tuples/patterns in addition to the existing five
+  scalar/struct/enum/generic/contract families, keeping seeded determinism,
+  replay tokens, minimization, and interpreter/LLVM/owned parity.
+- **Decision:** add `traits` and `patterns` to `FuzzFamily` (seven families
+  total) and extend the deterministic generators:
+  - `traits` exercises named traits, `impl Trait for Type`, mutable-receiver
+    trait methods, bounded generic functions, generic impls on bounded
+    wrapper structs, trait-qualified calls, and multi-bounded helpers across
+    levels 0–3.
+  - `patterns` exercises tuple or-patterns, enum guards, or-pattern bindings,
+    enum variant guards, `Option` tuple payload guards, `let` bindings and
+    tuple destructuring, enum-in-tuple and mode-or-pattern matches, and
+    nested guarded tuple matches across levels 0–3.
+  - Replay tokens keep the `octo-fuzz-v1:<seed>:<index>:<family>:<level>`
+    format; parse errors list the expanded family set. Generation stays
+    deterministic per `(seed, index, family, level)` with level-scoped work
+    growth, and minimization/replay/seed-range behavior is unchanged.
+- **Implementation:** `crates/devtool/src/lib.rs` (`FuzzFamily`,
+  `generate_trait_family`, `generate_pattern_family`, expanded family list),
+  `crates/devtool/tests/devtool.rs`.
+- **Tests and measured evidence (2026-12-30):**
+  - Devtool unit test `tests::fuzz_families_generate_compiling_programs_across_seeds`
+    compiles generated sources for every family and level across seeds 0–5,
+    checks new family replay token parsing, and checks the expanded error
+    family list. Existing deterministic/level-scoped generation test covers
+    all seven families.
+  - Devtool integration test `differential_fuzz_covers_traits_and_patterns_families`
+    replays `traits:3` and `patterns:3` tokens twice each for deterministic
+    `ok` reports and rejects an unknown family name with the expanded list.
+    Canonical counts live in the generated handover block; matrix results are
+    in `docs/ci-matrix.md`.
+- **Non-goals kept:** no compiler, language, IR, backend, CLI flag, cache, or
+  snapshot change; no new fuzz family name outside the documented list; no
+  change to replay token version or minimization rules; no unmeasured parity
+  claims beyond replay-tested families.
+- **Canonical docs:** `docs/forward-design.md` §14 C10.3, `docs/plan.md`
+  history, `docs/handover.md` current state, pitfalls, and immediate next
+  slice, `docs/ci-matrix.md` workspace marker,
+  `crates/devtool/guides/tooling.md`, and `README.md` decision range.

@@ -1265,15 +1265,19 @@ enum FuzzFamily {
     Enums,
     Generics,
     Contracts,
+    Traits,
+    Patterns,
 }
 
 impl FuzzFamily {
-    const ALL: [FuzzFamily; 5] = [
+    const ALL: [FuzzFamily; 7] = [
         FuzzFamily::Scalar,
         FuzzFamily::Structs,
         FuzzFamily::Enums,
         FuzzFamily::Generics,
         FuzzFamily::Contracts,
+        FuzzFamily::Traits,
+        FuzzFamily::Patterns,
     ];
 
     fn name(self) -> &'static str {
@@ -1283,6 +1287,8 @@ impl FuzzFamily {
             FuzzFamily::Enums => "enums",
             FuzzFamily::Generics => "generics",
             FuzzFamily::Contracts => "contracts",
+            FuzzFamily::Traits => "traits",
+            FuzzFamily::Patterns => "patterns",
         }
     }
 
@@ -1297,6 +1303,8 @@ impl FuzzFamily {
             FuzzFamily::Enums => 0x3333_3333_3333_3333,
             FuzzFamily::Generics => 0x4444_4444_4444_4444,
             FuzzFamily::Contracts => 0x5555_5555_5555_5555,
+            FuzzFamily::Traits => 0x6666_6666_6666_6666,
+            FuzzFamily::Patterns => 0x7777_7777_7777_7777,
         }
     }
 }
@@ -1339,7 +1347,7 @@ impl FuzzCase {
             .map_err(|_| format!("invalid fuzz replay index `{}` in `{token}`", parts[2]))?;
         let family = FuzzFamily::parse(parts[3]).ok_or_else(|| {
             format!(
-                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts)",
+                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns)",
                 parts[3]
             )
         })?;
@@ -1676,6 +1684,8 @@ fn generate_case_source(case: &FuzzCase) -> String {
         FuzzFamily::Enums => generate_enum_family(&mut rng, case.level),
         FuzzFamily::Generics => generate_generic_family(&mut rng, case.level),
         FuzzFamily::Contracts => generate_contract_family(&mut rng, case.level),
+        FuzzFamily::Traits => generate_trait_family(&mut rng, case.level),
+        FuzzFamily::Patterns => generate_pattern_family(&mut rng, case.level),
     }
 }
 
@@ -1872,6 +1882,92 @@ fn generate_contract_family(rng: &mut FuzzRng, level: u32) -> String {
         );
     }
     out
+}
+
+fn generate_trait_family(rng: &mut FuzzRng, level: u32) -> String {
+    let x = rng.below(9) + 1;
+    let y = rng.below(9) + 1;
+    let c0 = rng.below(9) + 1;
+    let c1 = rng.below(5) + 1;
+    let c2 = rng.below(5) + 1;
+    let mut decls = String::new();
+    let mut body = String::new();
+    let _ = writeln!(
+        decls,
+        "trait Score:\n    def score(self: ref Self) -> Int:\n\ntrait Bump:\n    def bump(self: mut ref Self, by: Int):\n    def total(self: ref Self) -> Int:\n\nstruct Pair:\n    a: Int\n    b: Int\n\nstruct Cell:\n    n: Int\n\nstruct Wrap[T: Score]:\n    value: T\n\nimpl Score for Pair:\n    def Pair.score(self: ref Pair) -> Int:\n        return self.a + self.b\n\nimpl Score for Cell:\n    def Cell.score(self: ref Cell) -> Int:\n        return self.n\n\nimpl Bump for Cell:\n    def Cell.bump(self: mut ref Cell, by: Int):\n        self.n += by\n    def Cell.total(self: ref Cell) -> Int:\n        return self.n\n\nimpl[T: Score] Score for Wrap[T]:\n    def Wrap.score(self: ref Wrap[T]) -> Int:\n        inner = self.value.clone()\n        return Score.score(inner) + {c0}\n\ndef describe[T: Score](v: ref T) -> Int:\n    return v.score() + 1\n\ndef bump_twice[T: Bump](v: mut ref T):\n    v.bump({c1})\n    v.bump({c2})\n"
+    );
+    let _ = writeln!(
+        body,
+        "    p = Pair({x}, {y})\n    print(describe(p))\n    c = Cell({x})\n    print(describe(c))\n    bump_twice(c)\n    print(c.total())"
+    );
+    if level >= 1 {
+        decls.push_str(
+            "\nstruct Label:\n    text: Str\n\nimpl Score for Label:\n    def Label.score(self: ref Label) -> Int:\n        return len(self.text)\n",
+        );
+        body.push_str(
+            "\n    print(Score.score(p))\n    l = Label(\"ab\" + \"\")\n    print(describe(l))",
+        );
+    }
+    if level >= 2 {
+        let _ = writeln!(
+            body,
+            "\n    w = Wrap(p)\n    print(describe(w))\n    print(Score.score(w))\n    c.bump({c0})\n    print(c.total())"
+        );
+    }
+    if level >= 3 {
+        decls.push_str(
+            "\ndef score_two[A: Score, B: Score](a: ref A, b: ref B) -> Int:\n    return a.score() + b.score()\n",
+        );
+        let _ = writeln!(
+            body,
+            "\n    wc = Wrap(c.clone())\n    print(describe(wc))\n    print(score_two(p, l))\n    print(score_two(w, c))"
+        );
+    }
+    format!("{decls}\ndef main():\n{body}\n")
+}
+
+fn generate_pattern_family(rng: &mut FuzzRng, level: u32) -> String {
+    let x = rng.below(9) + 1;
+    let y = rng.below(9) + 1;
+    let c0 = rng.below(9) + 1;
+    let c1 = rng.below(9) + 1;
+    let c2 = rng.below(9) + 1;
+    let field_bool = fuzz_bool_expr(rng, &[], 1);
+    let mut decls = String::new();
+    let mut body = String::new();
+    let _ = writeln!(
+        decls,
+        "enum Shape:\n    Circle(Int)\n    Rect(Int, Int)\n    Empty\n\ndef classify(p: (Int, Bool)) -> Int:\n    match p:\n        case (1 | 2, True):\n            return {c0}\n        case (3 | 4, _):\n            return {c1}\n        case (x, b) if b:\n            return x + {c2}\n        case (_, _):\n            return 0\n\ndef bind(p: (Int, Int)) -> Int:\n    match p:\n        case (1, x) | (2, x):\n            return x\n        case (y, _):\n            return y\n\ndef shape(s: Shape) -> Int:\n    match s:\n        case Shape.Circle(r) if r > 3:\n            return r * 2\n        case Shape.Circle(r):\n            return r + 1\n        case Shape.Rect(a, b):\n            return a * b\n        case Shape.Empty:\n            return -1\n\ndef nested(o: Option[(Int, Bool)]) -> Int:\n    match o:\n        case Some((v, b)) if b:\n            return v + 10\n        case Some((v, b)):\n            return v - 1\n        case None:\n            return 0\n\ndef sum_pair(pair: (Int, Int)) -> Int:\n    let (a, b) = pair\n    return a + b\n"
+    );
+    let _ = writeln!(
+        body,
+        "    let x: Int = {x}\n    let y: Int = {y}\n    let t: (Int, Int) = (x, y)\n    print(classify((1, True)))\n    print(classify((2, True)))\n    print(classify((4, False)))\n    print(classify((5, {field_bool})))\n    print(bind((1, x)))\n    print(bind((x + 1, y)))\n    print(shape(Shape.Circle(4)))\n    print(shape(Shape.Circle(x)))\n    print(shape(Shape.Rect(x, y)))\n    print(shape(Shape.Empty))\n    print(sum_pair(t))"
+    );
+    if level >= 1 {
+        let _ = writeln!(
+            body,
+            "\n    print(nested(Some((x, {field_bool}))))\n    miss: Option[(Int, Bool)] = None\n    print(nested(miss))"
+        );
+    }
+    if level >= 2 {
+        decls.push_str(
+            "\nenum Mode:\n    Big(Int)\n    Small(Int)\n    Zero\n\ndef mode_value(m: (Mode, Int)) -> Int:\n    match m:\n        case (Mode.Big(v) | Mode.Small(v), k) if v > 0:\n            return v + k\n        case (Mode.Big(v) | Mode.Small(v), _):\n            return -v\n        case (Mode.Zero, k):\n            return k\n",
+        );
+        let _ = writeln!(
+            body,
+            "\n    print(mode_value((Mode.Big({x}), {y})))\n    print(mode_value((Mode.Small(-{y}), {x})))\n    print(mode_value((Mode.Zero, {c0})))"
+        );
+    }
+    if level >= 3 {
+        decls.push_str(
+            "\ndef shapes(p: (Shape, Bool)) -> Int:\n    match p:\n        case (Shape.Circle(r), True):\n            return r * 3\n        case (Shape.Circle(r), False):\n            return r\n        case (Shape.Rect(a, b), True):\n            return a + b\n        case (Shape.Rect(a, b), False):\n            return a - b\n        case (Shape.Empty, True):\n            return 1\n        case (Shape.Empty, False):\n            return 0\n\ndef deep(p: ((Option[Int], Int), Int)) -> Int:\n    match p:\n        case ((Some(v), a), b) if v == a:\n            return v + b\n        case ((Some(v), a), b):\n            return a + b\n        case ((None, a), b):\n            return a - b\n",
+        );
+        let _ = writeln!(
+            body,
+            "\n    print(shapes((Shape.Circle({x}), True)))\n    print(shapes((Shape.Rect({x}, {y}), False)))\n    print(shapes((Shape.Empty, False)))\n    print(deep(((Some({x}), {x}), {y})))\n    print(deep(((Some({x}), {y}), {c0})))\n    print(deep(((None, {y}), {c0})))"
+        );
+    }
+    format!("{decls}\ndef main():\n{body}\n")
 }
 
 static TEMP_DIFF_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -3485,6 +3581,35 @@ mod tests {
                 "case planning not index-dependent"
             );
         }
+    }
+
+    #[test]
+    fn fuzz_families_generate_compiling_programs_across_seeds() {
+        for family in FuzzFamily::ALL {
+            for level in 0..=FUZZ_MAX_LEVEL {
+                for seed in 0..6u64 {
+                    let case = FuzzCase {
+                        seed,
+                        index: seed as u32,
+                        family,
+                        level,
+                    };
+                    let source = generate_case_source(&case);
+                    let target = format!("fuzz_{}_{}.octo", case.seed, case.index);
+                    compile_to_mir(&source, &target).unwrap_or_else(|error| {
+                        panic!(
+                            "{} level {level} seed {seed} failed to compile:\n{}\nsource:\n{source}",
+                            family.name(),
+                            error.render()
+                        )
+                    });
+                }
+            }
+        }
+        assert!(FuzzCase::parse("octo-fuzz-v1:1:0:traits:3").is_ok());
+        assert!(FuzzCase::parse("octo-fuzz-v1:1:0:patterns:2").is_ok());
+        let error = FuzzCase::parse("octo-fuzz-v1:1:0:nope:2").unwrap_err();
+        assert!(error.contains("traits, patterns"), "{error}");
     }
 
     #[test]

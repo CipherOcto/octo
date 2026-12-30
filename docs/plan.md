@@ -1035,7 +1035,11 @@ semantics, tests, and measurements.
      passes, strengthen MIR/CFG/trap/drop/move/order verification, re-check
      legality and proved-fact check integrity, record deterministic change-log
      spans, and revert atomically with failure-injection/idempotence tests
-     while automatic selection and default IR/code stay unchanged.
+     while automatic selection and default IR/code stay unchanged, and D405
+     expands deterministic three-way differential fuzzing with trait/impl/
+     bound-dispatch and tuple/or-pattern/guard/let-pattern families while
+     preserving `octo-fuzz-v1` replay tokens, minimization, and seed
+     determinism.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

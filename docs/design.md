@@ -1375,10 +1375,11 @@ explicit `E0001` diagnostic and keeps user type names program-global
     `List[Option[Vector[...]]]`/`List[Result[Vector[...], Vector[...]]]` rows
     over `Vector[Int|Bool, N]` with `N` in `1..=16` (D421; widened rows
     described below), struct- and tuple-payload `Option`/`Result` values over
-    any scalar struct field count or any at-least-two-element scalar tuple
-    arity (standalone D351/D355/D420 and
-    `List[Option[...]]`/`List[Result[...]]` rows D352/D356/D420; widened rows
-    described below),
+    any scalar struct field count or any recursively nested scalar tuple
+    with at least two `Int`/`Bool`/nested-scalar-tuple fields at every level
+    (standalone D351/D355/D420/D423 and
+    `List[Option[...]]`/`List[Result[...]]` rows D352/D356/D420/D423; widened
+    rows described below),
     direct nested scalar `Option[Option[Int]]`/`Option[Option[Bool]]`
     (D328/D363–D365), affine `Option[Str]`/`Result[Str, Str]` and
     direct nested affine `Str` option chains of depths two through
@@ -1415,7 +1416,8 @@ explicit `E0001` diagnostic and keeps user type names program-global
     values (D343–D348, D418 for multi-field scalar user enums), enum-payload
     `Option`/`Result` values and rows over multi-field scalar user enums
     (D419), struct- and tuple-payload `Option`/`Result` values and rows over
-    any scalar struct field count or scalar tuple arity (D420), standalone
+    any scalar struct field count or scalar tuple arity and recursively
+    nested scalar tuples (D420/D423), standalone
     fixed-width scalar vectors and their list
     rows (D415), vector-payload `Option`/`Result` values and their list rows
     over scalar vectors (D421), and scalar structural tuples with `Int`/`Bool` elements
@@ -1879,10 +1881,12 @@ explicit `E0001` diagnostic and keeps user type names program-global
     other mixed payloads (`Str`/list, `Str`/struct) remain rejected;
     internal `Result` layout is unchanged.
   - Standalone and list-element scalar structural tuples
-    (D349/D350/D417, C ABI only) admit any arity of at least two elements
-    that are each `Bool` or `Int` as extern/export parameters and returns and
-    as C-ABI list elements (`List[T]`, recursively nested lists, and
-    `Option[List[...]]` compositions). D351 additionally accepts standalone
+    (D349/D350/D417/D423, C ABI only) admit any arity of at least two elements
+    that are each `Bool` or `Int` or another scalar structural tuple of the
+    same profile (recursively flattened by D423 to one C word per scalar leaf;
+    every level needs at least two fields) as extern/export parameters and
+    returns and as C-ABI list elements (`List[T]`, recursively nested lists,
+    and `Option[List[...]]` compositions). D351 additionally accepts standalone
     `Option`/`Result` payloads of exactly two-element scalar tuples
     (`Option[(Int|Bool, Int|Bool)]` and
     `Result[(Int|Bool, Int|Bool), (Int|Bool, Int|Bool)]`), and D352 accepts
@@ -1895,24 +1899,32 @@ explicit `E0001` diagnostic and keeps user type names program-global
     `1 + max(payload tuple words)` `i64` words that mirror the D351 legacy
     layout (normalized outer tag, active tuple words, zeroed inactive and
     short-side words, `Bool` normalization in both directions), while
-    two-element payloads keep the legacy 24-byte
+    flat two-element payloads keep the legacy 24-byte
     `%T.COptionTuple`/`%T.CResultTuple = type { i64, %T.CTuple2 }` rows.
-    Other tuple positions, nested tuples, and non-scalar elements stay
-    rejected. Each value
+    D423 extends those payload rows and standalone/list values to nested
+    scalar tuples, with each payload or standalone tuple width equal to its
+    flattened scalar-leaf count (a nested tuple has at least three leaves, so
+    it always uses the widened named rows keyed by leaf count). Other tuple
+    positions and non-scalar leaves stay rejected. Each value
     and plain list row maps to a named `%T.CTuple<N> = type { i64, ... }`
-    row with one word per element, emitted only when used, with `Int` fields
-    copied directly and `Bool` fields normalized to `0`/`1` in both
-    directions (`zext i1` outward, non-zero-to-true inward at standalone and
-    list conversion sites); list rows use the same `N`-word stride on both
-    sides. Native SysV placement is owned by the shared `abi.rs` planner:
-    two-element tuples pass and return two GP words directly (without
-    `byval`/`sret` when both words fit the remaining GP slots, otherwise
-    whole-value `byval`/inline stack spill per D393), while three-or-more
-    element tuples are memory-passed (`byval` parameter and hidden `sret`
-    return) through the shared planner. Internal wide tuple returns use
+    row with one word per flattened scalar leaf (`N` is the recursive leaf
+    count, D423), emitted only when used, with `Int` leaves copied directly
+    and `Bool` leaves normalized to `0`/`1` in both directions (`zext i1`
+    outward, non-zero-to-true inward at standalone and list conversion
+    sites); nested tuples are flattened in depth-first field order on the C
+    side and rebuilt recursively into their internal nested LLVM structs on
+    the octo side; list rows use the same `N`-word stride on both sides.
+    Native SysV placement is owned by the shared `abi.rs` planner:
+    tuples with two flattened scalar leaves pass and return two GP words
+    directly (without `byval`/`sret` when both words fit the remaining GP
+    slots, otherwise whole-value `byval`/inline stack spill per D393), while
+    tuples with three-or-more flattened leaves (including every nested
+    tuple) are memory-passed (`byval` parameter and hidden `sret` return)
+    through the shared planner. Internal wide tuple returns use
     internal `sret`, and `%T.CTuple2` rows stay 16 bytes. wasm32 lowers
     standalone values to a flattened out-pointer-plus-`N`-`i64` JS
-    convention and list rows through the shared `%T.CList` conversions. D351
+    convention (flattened scalar leaves, D423) and list rows through the
+    shared `%T.CList` conversions. D351
     standalone tuple-backed options/results map to 24-byte
     `%T.COptionTuple`/`%T.CResultTuple = type { i64, %T.CTuple2 }`
     aggregates with tag `0`/`1` normalization, zeroed inactive `Option`

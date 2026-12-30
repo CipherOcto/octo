@@ -1423,3 +1423,47 @@ export "C" def wasm_opt32_echo(x: Option[Option[Option[Option[Option[Option[Opti
 
 export "C" def wasm_opt32_rows_echo(xs: List[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Int]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]) -> List[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Int]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]:
     return xs
+
+export "C" def wasm_ntup_echo(x: (Int, (Bool, Int))) -> (Int, (Bool, Int)):
+    return x
+
+export "C" def wasm_ntup_make() -> ((Int, Bool), (Bool, Int)):
+    return ((7, True), (False, -2))
+
+export "C" def wasm_ntup_rows_echo(xs: List[(Int, (Bool, Int))]) -> List[(Int, (Bool, Int))]:
+    return xs
+
+export "C" def wasm_ntup_rows_make() -> List[(Int, (Bool, Int))]:
+    return [(1, (True, 2)), (-3, (False, 4))]
+
+export "C" def wasm_ntup_opt_echo(x: Option[(Int, (Bool, Int))]) -> Option[(Int, (Bool, Int))]:
+    return x
+
+export "C" def wasm_ntup_opt_make() -> Option[(Int, (Bool, Int))]:
+    return Some((7, (True, -3)))
+
+export "C" def wasm_ntup_opt_none() -> Option[(Int, (Bool, Int))]:
+    o: Option[(Int, (Bool, Int))] = None
+    return o
+
+export "C" def wasm_ntup_res_echo(x: Result[(Int, (Bool, Int)), ((Bool, Int), Int)]) -> Result[(Int, (Bool, Int)), ((Bool, Int), Int)]:
+    return x
+
+export "C" def wasm_ntup_res_ok() -> Result[(Int, (Bool, Int)), ((Bool, Int), Int)]:
+    return Ok((1, (False, 2)))
+
+export "C" def wasm_ntup_res_err() -> Result[(Int, (Bool, Int)), ((Bool, Int), Int)]:
+    return Err(((True, -4), 9))
+
+export "C" def wasm_ntup_opt_rows_echo(xs: List[Option[(Int, (Bool, Int))]]) -> List[Option[(Int, (Bool, Int))]]:
+    return xs
+
+export "C" def wasm_ntup_opt_rows_make() -> List[Option[(Int, (Bool, Int))]]:
+    o: Option[(Int, (Bool, Int))] = None
+    return [Some((1, (True, 2))), o]
+
+export "C" def wasm_ntup_res_rows_echo(xs: List[Result[(Int, (Bool, Int)), ((Bool, Int), Int)]]) -> List[Result[(Int, (Bool, Int)), ((Bool, Int), Int)]]:
+    return xs
+
+export "C" def wasm_ntup_res_rows_make() -> List[Result[(Int, (Bool, Int)), ((Bool, Int), Int)]]:
+    return [Ok((2, (False, -3))), Err(((True, 7), 4))]

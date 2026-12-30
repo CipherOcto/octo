@@ -1336,10 +1336,13 @@ fn cabi_enum_result_llvm_name(ty: &Ty, defs: TypeDefs<'_>) -> String {
 }
 
 /// Short shape token for one scalar structural tuple payload inside a named
-/// wide tuple-payload `Option`/`Result` row (D420): its arity.
+/// wide tuple-payload `Option`/`Result` row (D420, D423): its flattened
+/// scalar-leaf count.
 fn cabi_tuple_payload_type_tag(ty: &Ty) -> String {
     match ty {
-        Ty::Tuple(elems) if is_c_abi_scalar_tuple_payload_type(ty) => elems.len().to_string(),
+        Ty::Tuple(_) if is_c_abi_scalar_tuple_payload_type(ty) => {
+            crate::abi::c_abi_scalar_tuple_arity(ty).to_string()
+        }
         _ => unreachable!("scalar tuple payload expected"),
     }
 }
@@ -1536,13 +1539,13 @@ fn cabi_enum_payload_llvm(ty: &Ty, defs: TypeDefs<'_>) -> String {
     }
 }
 
-/// Named C-ABI row type for a scalar structural tuple (D417):
-/// `%T.CTuple<N> = { i64, ... }` with one word per element and `Bool`
-/// fields normalized to 0/1.
+/// Named C-ABI row type for a scalar structural tuple (D417, D423):
+/// `%T.CTuple<N> = { i64, ... }` with one word per flattened scalar leaf and
+/// `Bool` leaves normalized to 0/1.
 fn cabi_scalar_tuple_llvm(ty: &Ty) -> String {
     match ty {
-        Ty::Tuple(elems) if is_c_abi_scalar_tuple_type(ty) => {
-            format!("%T.CTuple{}", elems.len())
+        Ty::Tuple(_) if is_c_abi_scalar_tuple_type(ty) => {
+            format!("%T.CTuple{}", crate::abi::c_abi_scalar_tuple_arity(ty))
         }
         _ => unreachable!("C ABI scalar tuple conversion requires a scalar tuple type"),
     }
@@ -2252,11 +2255,12 @@ fn collect_c_abi_scalar_structs(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<S
     }
 }
 
-/// Collect every scalar structural tuple arity used by a C-ABI type (D417).
+/// Collect every scalar structural tuple flattened width used by a C-ABI
+/// type (D417, D423).
 fn collect_c_abi_scalar_tuples(ty: &Ty, set: &mut HashSet<usize>) {
     match ty {
-        Ty::Tuple(elems) if is_c_abi_scalar_tuple_type(ty) => {
-            set.insert(elems.len());
+        Ty::Tuple(_) if is_c_abi_scalar_tuple_type(ty) => {
+            set.insert(crate::abi::c_abi_scalar_tuple_arity(ty));
         }
         Ty::List(inner) | Ty::Option(inner) => collect_c_abi_scalar_tuples(inner, set),
         Ty::Result(ok, err) => {
@@ -3720,94 +3724,76 @@ impl Codegen<'_> {
         }
         self.finish_function(header);
     }
-    /// Convert an internal scalar structural tuple (D349, D417) to its C-ABI
-    /// `%T.CTuple<N> { i64, ... }` row, zero-extending `Bool` fields.
+    /// Convert an internal scalar structural tuple (D349, D417, D423) to its
+    /// flattened C-ABI `%T.CTuple<N> { i64, ... }` row, zero-extending `Bool`
+    /// leaves through nested tuples.
     fn emit_cabi_scalar_tuple_from_octo(&mut self, ty: &Ty, value: &str) -> String {
-        let Ty::Tuple(elems) = ty else {
-            unreachable!("C ABI scalar tuple conversion requires a tuple type");
-        };
-        let ll = llvm_ty(ty);
         let cabi = cabi_scalar_tuple_llvm(ty);
-        let mut fields = Vec::with_capacity(elems.len());
-        for (index, elem) in elems.iter().enumerate() {
-            let extracted = self.new_temp();
-            self.ins(Instruction::extract_value(
-                extracted.clone(),
-                Type::from(ll.clone()),
-                Value::from(value),
-                index as u32,
-            ));
-            if *elem == Ty::Bool {
-                let extended = self.new_temp();
-                self.ins(Instruction::zext(
-                    extended.clone(),
-                    Type::I1,
-                    Value::from(extracted),
-                    Type::I64,
-                ));
-                fields.push(extended);
-            } else {
-                fields.push(extracted);
-            }
-        }
-        let mut current = "undef".to_string();
-        for (index, field) in fields.iter().enumerate() {
-            let next = self.new_temp();
-            self.ins(Instruction::insert_value(
-                next.clone(),
-                Type::named(cabi.clone()),
-                Value::from(current.clone()),
-                Type::I64,
-                Value::from(field.clone()),
-                index as u32,
-            ));
-            current = next;
-        }
-        current
+        let fields = self.emit_cabi_scalar_tuple_fields(ty, value);
+        self.emit_build_cabi_flat_row(&cabi, &fields)
     }
 
     /// Convert a C-ABI `%T.CTuple<N> { i64, ... }` row to an internal scalar
-    /// structural tuple (D349, D417), normalizing non-zero `Bool` fields to
-    /// `true`.
+    /// structural tuple (D349, D417, D423), normalizing non-zero `Bool` leaves
+    /// to `true` while rebuilding nested tuple structs.
     fn emit_octo_scalar_tuple_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
+        let cabi = cabi_scalar_tuple_llvm(ty);
+        let arity = crate::abi::c_abi_scalar_tuple_arity(ty);
+        let mut words = Vec::with_capacity(arity);
+        for index in 0..arity {
+            words.push(self.emit_extract_cabi_flat_word(&cabi, value, index));
+        }
+        let mut offset = 0usize;
+        self.emit_octo_scalar_tuple_from_words(ty, &words, &mut offset)
+    }
+
+    /// Rebuild an internal scalar structural tuple from its flattened C-ABI
+    /// words (D423), normalizing `Bool` leaves and recursing into nested
+    /// tuples.
+    fn emit_octo_scalar_tuple_from_words(
+        &mut self,
+        ty: &Ty,
+        words: &[String],
+        offset: &mut usize,
+    ) -> String {
         let Ty::Tuple(elems) = ty else {
             unreachable!("C ABI scalar tuple conversion requires a tuple type");
         };
         let ll = llvm_ty(ty);
-        let cabi = cabi_scalar_tuple_llvm(ty);
-        let mut fields = Vec::with_capacity(elems.len());
-        for (index, elem) in elems.iter().enumerate() {
-            let raw = self.new_temp();
-            self.ins(Instruction::extract_value(
-                raw.clone(),
-                Type::named(cabi.clone()),
-                Value::from(value),
-                index as u32,
-            ));
-            let field_ty = if *elem == Ty::Bool {
-                let flag = self.new_temp();
-                self.ins(Instruction::icmp(
-                    flag.clone(),
-                    CmpPred::Ne,
-                    Type::I64,
-                    Value::from(raw),
-                    Value::from("0"),
-                ));
-                (Type::I1, flag)
-            } else {
-                (Type::I64, raw)
-            };
-            fields.push(field_ty);
-        }
         let mut current = "undef".to_string();
-        for (index, (field_ty, field)) in fields.iter().enumerate() {
+        for (index, elem) in elems.iter().enumerate() {
+            let (field_ty, field) = match elem {
+                Ty::Bool => {
+                    let raw = words[*offset].clone();
+                    *offset += 1;
+                    let flag = self.new_temp();
+                    self.ins(Instruction::icmp(
+                        flag.clone(),
+                        CmpPred::Ne,
+                        Type::I64,
+                        Value::from(raw),
+                        Value::from("0"),
+                    ));
+                    (Type::I1, flag)
+                }
+                Ty::Int => {
+                    let raw = words[*offset].clone();
+                    *offset += 1;
+                    (Type::I64, raw)
+                }
+                Ty::Tuple(_) => {
+                    let nested = self.emit_octo_scalar_tuple_from_words(elem, words, offset);
+                    (Type::from(llvm_ty(elem)), nested)
+                }
+                _ => unreachable!("validated scalar tuple element"),
+            };
             let next = self.new_temp();
             self.ins(Instruction::insert_value(
                 next.clone(),
                 Type::from(ll.clone()),
-                Value::from(current.clone()),
-                field_ty.clone(),
-                Value::from(field.clone()),
+                Value::from(current),
+                field_ty,
+                Value::from(field),
                 index as u32,
             ));
             current = next;
@@ -6138,15 +6124,16 @@ impl Codegen<'_> {
         self.emit_build_internal_nested_scalar_option(ty, &internal_fields)
     }
 
-    /// Extract the normalized `i64` fields of an internal scalar structural
-    /// tuple (D351, D420): `Int` fields pass through and `Bool` fields are
-    /// zero-extended from `i1`.
+    /// Extract the normalized flattened `i64` fields of an internal scalar
+    /// structural tuple (D351, D420, D423): `Int` leaves pass through, `Bool`
+    /// leaves are zero-extended from `i1`, and nested tuples recurse in
+    /// flattening order.
     fn emit_cabi_scalar_tuple_fields(&mut self, ty: &Ty, value: &str) -> Vec<String> {
         let Ty::Tuple(elems) = ty else {
             unreachable!("C ABI scalar tuple conversion requires a tuple type");
         };
         let ll = llvm_ty(ty);
-        let mut fields = Vec::with_capacity(elems.len());
+        let mut fields = Vec::with_capacity(crate::abi::c_abi_scalar_tuple_arity(ty));
         for (index, elem) in elems.iter().enumerate() {
             let raw = self.new_temp();
             self.ins(Instruction::extract_value(
@@ -6155,17 +6142,20 @@ impl Codegen<'_> {
                 Value::from(value),
                 index as u32,
             ));
-            if *elem == Ty::Bool {
-                let extended = self.new_temp();
-                self.ins(Instruction::zext(
-                    extended.clone(),
-                    Type::I1,
-                    Value::from(raw),
-                    Type::I64,
-                ));
-                fields.push(extended);
-            } else {
-                fields.push(raw);
+            match elem {
+                Ty::Bool => {
+                    let extended = self.new_temp();
+                    self.ins(Instruction::zext(
+                        extended.clone(),
+                        Type::I1,
+                        Value::from(raw),
+                        Type::I64,
+                    ));
+                    fields.push(extended);
+                }
+                Ty::Int => fields.push(raw),
+                Ty::Tuple(_) => fields.extend(self.emit_cabi_scalar_tuple_fields(elem, &raw)),
+                _ => unreachable!("validated scalar tuple element"),
             }
         }
         fields
@@ -15400,6 +15390,50 @@ mod tests {
         assert!(wasm_library.contains("define %T.CTuple3 @echo_triple(%T.CTuple3 %arg0)"));
         assert!(wasm_library.contains("declare %T.CTuple4 @host_quad(%T.CTuple4)"));
         assert!(wasm_library.contains("define %T.CTuple4 @echo_quad(%T.CTuple4 %arg0)"));
+    }
+
+    #[test]
+    fn emits_c_abi_nested_scalar_tuple_values() {
+        let program = crate::compile_to_mir(
+            "extern \"C\":\n    def host_nested(x: (Int, (Bool, Int))) -> ((Bool, Int), Int)\n    def host_nested_rows(xs: List[(Int, (Bool, Int))]) -> List[((Bool, Int), Int)]\n    def host_nested_opt(x: Option[(Int, (Bool, Int))]) -> Option[((Bool, Int), Int)]\n    def host_nested_res(x: Result[(Int, (Bool, Int)), ((Bool, Int), Int)]) -> Result[(Int, (Bool, Int)), ((Bool, Int), Int)]\n\nexport \"C\" def echo_nested(x: (Int, (Bool, Int))) -> (Int, (Bool, Int)):\n    return x\n\nexport \"C\" def make_nested() -> ((Int, Bool), (Bool, Int)):\n    return ((1, True), (False, 7))\n\nexport \"C\" def echo_nested_rows(xs: List[(Int, (Bool, Int))]) -> List[(Int, (Bool, Int))]:\n    return xs\n\nexport \"C\" def echo_nested_opt(x: Option[(Int, (Bool, Int))]) -> Option[(Int, (Bool, Int))]:\n    return x\n\nexport \"C\" def echo_nested_res(x: Result[(Int, (Bool, Int)), ((Bool, Int), Int)]) -> Result[(Int, (Bool, Int)), ((Bool, Int), Int)]:\n    return x\n\nexport \"C\" def echo_nested4_opt(x: Option[((Int, Bool), (Bool, Int))]) -> Option[((Int, Bool), (Bool, Int))]:\n    return x\n\ndef main():\n    y: ((Bool, Int), Int) = host_nested((1, (True, 2)))\n    print(y.1)\n",
+            "test.octo",
+        )
+        .expect("compile nested scalar tuple C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.CTuple3 = type { i64, i64, i64 }"));
+        assert!(library.contains("%T.CTuple4 = type { i64, i64, i64, i64 }"));
+        assert!(library.contains("%T.T_2_Int__T_2_Bool__Int = type { i64, %T.T_2_Bool__Int }"));
+        assert!(library.contains("%T.T_2_Bool__Int = type { i1, i64 }"));
+        assert!(library.contains("%T.T_2_T_2_Int__Bool__T_2_Bool__Int"));
+        assert!(library.contains("%T.COptionTuple_3 = type { i64, i64, i64, i64 }"));
+        assert!(library.contains("%T.COptionTuple_4 = type { i64, i64, i64, i64, i64 }"));
+        assert!(library.contains("%T.CResultTuple_3_3 = type { i64, i64, i64, i64 }"));
+        assert!(library.contains("declare void @host_nested(ptr sret(%T.CTuple3)"));
+        assert!(library.contains("byval(%T.CTuple3)"));
+        assert!(library.contains("define void @echo_nested(ptr sret(%T.CTuple3)"));
+        assert!(library.contains("byval(%T.CTuple3)"));
+        assert!(library.contains("define void @make_nested(ptr sret(%T.CTuple4)"));
+        assert!(library.contains("declare %T.CList @host_nested_rows(%T.CList)"));
+        assert!(library.contains("define %T.CList @echo_nested_rows(%T.CList %arg0)"));
+        assert!(library.contains("define void @echo_nested_opt(ptr sret(%T.COptionTuple_3)"));
+        assert!(library.contains("define void @echo_nested_res(ptr sret(%T.CResultTuple_3_3)"));
+        assert!(library.contains("define void @echo_nested4_opt(ptr sret(%T.COptionTuple_4)"));
+        assert!(library.contains("extractvalue %T.T_2_Int__T_2_Bool__Int"));
+        assert!(library.contains("extractvalue %T.T_2_Bool__Int"));
+        assert!(library.contains("insertvalue %T.T_2_Bool__Int"));
+        assert!(library.contains("insertvalue %T.T_2_Int__T_2_Bool__Int"));
+        assert!(library.contains("zext i1"));
+        assert!(library.contains("icmp ne i64"));
+        let executable = emit(&program);
+        assert!(executable.contains("%T.CTuple3 = type { i64, i64, i64 }"));
+        assert!(executable.contains("call void @host_nested(ptr sret(%T.CTuple3)"));
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(wasm_library.contains("%T.CTuple3 = type { i64, i64, i64 }"));
+        assert!(wasm_library.contains("%T.CTuple4 = type { i64, i64, i64, i64 }"));
+        assert!(wasm_library.contains("%T.COptionTuple_3 = type { i64, i64, i64, i64 }"));
+        assert!(wasm_library.contains("declare %T.CTuple3 @host_nested(%T.CTuple3)"));
+        assert!(wasm_library.contains("define %T.CTuple3 @echo_nested(%T.CTuple3 %arg0)"));
+        assert!(wasm_library.contains("define %T.CTuple4 @make_nested()"));
     }
 
     #[test]

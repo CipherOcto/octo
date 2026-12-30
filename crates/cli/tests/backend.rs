@@ -23504,3 +23504,397 @@ fn main() {
     assert_eq!(stdout(&owned_ran), expected);
     assert_eq!(stdout(&llvm_ran), expected);
 }
+
+#[test]
+fn owned_library_exports_nested_scalar_tuples_and_lists() {
+    let temp = TempDir::new("library-nested-scalar-tuples");
+    let source = temp.path().join("owned_nested_scalar_tuples.octo");
+    fs::write(
+        &source,
+        r#"export "C" def echo_nested(x: (Int, (Bool, Int))) -> (Int, (Bool, Int)):
+    return x
+
+export "C" def make_nested() -> ((Int, Bool), (Bool, Int)):
+    return ((7, True), (False, -2))
+
+export "C" def echo_nested_rows(xs: List[(Int, (Bool, Int))]) -> List[(Int, (Bool, Int))]:
+    return xs
+
+export "C" def make_nested_rows() -> List[(Int, (Bool, Int))]:
+    return [(1, (True, 2)), (-3, (False, 4))]
+
+export "C" def echo_nested_opt(x: Option[(Int, (Bool, Int))]) -> Option[(Int, (Bool, Int))]:
+    return x
+
+export "C" def make_nested_opt() -> Option[(Int, (Bool, Int))]:
+    return Some((7, (True, -3)))
+
+export "C" def make_nested_none() -> Option[(Int, (Bool, Int))]:
+    none_opt: Option[(Int, (Bool, Int))] = None
+    return none_opt
+
+export "C" def echo_nested_res(x: Result[(Int, (Bool, Int)), ((Bool, Int), Int)]) -> Result[(Int, (Bool, Int)), ((Bool, Int), Int)]:
+    return x
+
+export "C" def make_nested_res_ok() -> Result[(Int, (Bool, Int)), ((Bool, Int), Int)]:
+    return Ok((1, (False, 2)))
+
+export "C" def make_nested_res_err() -> Result[(Int, (Bool, Int)), ((Bool, Int), Int)]:
+    return Err(((True, -4), 9))
+
+export "C" def echo_nested_opt_rows(xs: List[Option[(Int, (Bool, Int))]]) -> List[Option[(Int, (Bool, Int))]]:
+    return xs
+
+export "C" def make_nested_opt_rows() -> List[Option[(Int, (Bool, Int))]]:
+    none_opt: Option[(Int, (Bool, Int))] = None
+    return [Some((1, (True, 2))), none_opt]
+
+export "C" def echo_nested_res_rows(xs: List[Result[(Int, (Bool, Int)), ((Bool, Int), Int)]]) -> List[Result[(Int, (Bool, Int)), ((Bool, Int), Int)]]:
+    return xs
+
+export "C" def make_nested_res_rows() -> List[Result[(Int, (Bool, Int)), ((Bool, Int), Int)]]:
+    return [Ok((2, (False, -3))), Err(((True, 7), 4))]
+"#,
+    )
+    .expect("write nested scalar tuple library fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let owned_archive = temp.path().join("libnestedown.a");
+    let llvm_archive = temp.path().join("libnestedllvm.a");
+    for (backend, archive) in [(Some("owned"), &owned_archive), (None, &llvm_archive)] {
+        let build = octo(backend)
+            .args([
+                "build",
+                source_str,
+                "--library",
+                "-o",
+                archive.to_str().unwrap(),
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "library build failed: {}",
+            stderr(&build)
+        );
+    }
+    host_runtime(&temp);
+    let host_source = temp.path().join("host.rs");
+    fs::write(
+        &host_source,
+        r#"#[repr(C)]
+#[derive(Clone, Copy)]
+struct Nested3 { w0: i64, w1: i64, w2: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Nested4 { w0: i64, w1: i64, w2: i64, w3: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct OptNested3 { outer: i64, w0: i64, w1: i64, w2: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ResNested33 { outer: i64, w0: i64, w1: i64, w2: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CList { ptr: *mut u8, len: i64 }
+unsafe extern "C" {
+    fn echo_nested(x: Nested3) -> Nested3;
+    fn make_nested() -> Nested4;
+    fn echo_nested_rows(xs: CList) -> CList;
+    fn make_nested_rows() -> CList;
+    fn echo_nested_opt(x: OptNested3) -> OptNested3;
+    fn make_nested_opt() -> OptNested3;
+    fn make_nested_none() -> OptNested3;
+    fn echo_nested_res(x: ResNested33) -> ResNested33;
+    fn make_nested_res_ok() -> ResNested33;
+    fn make_nested_res_err() -> ResNested33;
+    fn echo_nested_opt_rows(xs: CList) -> CList;
+    fn make_nested_opt_rows() -> CList;
+    fn echo_nested_res_rows(xs: CList) -> CList;
+    fn make_nested_res_rows() -> CList;
+    fn octo_alloc(size: i64) -> *mut u8;
+    fn octo_free(ptr: *mut u8);
+    fn octo_runtime_finish();
+}
+fn show3(v: Nested3) -> String { format!("{},{},{}", v.w0, v.w1, v.w2) }
+fn show4(v: Nested4) -> String { format!("{},{},{},{}", v.w0, v.w1, v.w2, v.w3) }
+fn showo(v: OptNested3) -> String { format!("{},{},{},{}", v.outer, v.w0, v.w1, v.w2) }
+fn showr(v: ResNested33) -> String { format!("{},{},{},{}", v.outer, v.w0, v.w1, v.w2) }
+fn take_rows<T: Copy>(list: CList) -> Vec<T> {
+    let rows = if list.len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(list.ptr as *const T, list.len as usize) }.to_vec()
+    };
+    if !list.ptr.is_null() {
+        unsafe { octo_free(list.ptr) };
+    }
+    rows
+}
+fn rows_text<T: Copy>(rows: &[T], render: fn(T) -> String) -> String {
+    format!(
+        "{}:{}",
+        rows.len(),
+        rows.iter().map(|r| render(*r)).collect::<Vec<_>>().join(";")
+    )
+}
+fn main() {
+    unsafe {
+        println!("echo_norm={}", show3(echo_nested(Nested3 { w0: 5, w1: 7, w2: 9 })));
+        println!("echo_false={}", show3(echo_nested(Nested3 { w0: 1, w1: 0, w2: 2 })));
+        println!("make_nested={}", show4(make_nested()));
+        let ptr = octo_alloc(2 * std::mem::size_of::<Nested3>() as i64);
+        (ptr as *mut Nested3).write(Nested3 { w0: 3, w1: 7, w2: -2 });
+        (ptr.add(std::mem::size_of::<Nested3>()) as *mut Nested3).write(Nested3 { w0: 4, w1: 0, w2: 8 });
+        let out = take_rows::<Nested3>(echo_nested_rows(CList { ptr, len: 2 }));
+        println!("echo_rows={}", rows_text(&out, show3));
+        let out = take_rows::<Nested3>(make_nested_rows());
+        println!("make_rows={}", rows_text(&out, show3));
+        println!("opt_some={}", showo(echo_nested_opt(OptNested3 { outer: 0, w0: 5, w1: 7, w2: 9 })));
+        println!("opt_none={}", showo(echo_nested_opt(OptNested3 { outer: 6, w0: 5, w1: 7, w2: 9 })));
+        println!("make_opt={}", showo(make_nested_opt()));
+        println!("make_none={}", showo(make_nested_none()));
+        println!("res_ok={}", showr(echo_nested_res(ResNested33 { outer: 0, w0: 1, w1: 7, w2: 2 })));
+        println!("res_err={}", showr(echo_nested_res(ResNested33 { outer: 5, w0: 0, w1: 7, w2: 9 })));
+        println!("make_res_ok={}", showr(make_nested_res_ok()));
+        println!("make_res_err={}", showr(make_nested_res_err()));
+        let ptr = octo_alloc(2 * std::mem::size_of::<OptNested3>() as i64);
+        (ptr as *mut OptNested3).write(OptNested3 { outer: 0, w0: 1, w1: 7, w2: 2 });
+        (ptr.add(std::mem::size_of::<OptNested3>()) as *mut OptNested3).write(OptNested3 { outer: 1, w0: 9, w1: 9, w2: 9 });
+        let out = take_rows::<OptNested3>(echo_nested_opt_rows(CList { ptr, len: 2 }));
+        println!("echo_opt_rows={}", rows_text(&out, showo));
+        let out = take_rows::<OptNested3>(make_nested_opt_rows());
+        println!("make_opt_rows={}", rows_text(&out, showo));
+        let ptr = octo_alloc(2 * std::mem::size_of::<ResNested33>() as i64);
+        (ptr as *mut ResNested33).write(ResNested33 { outer: 0, w0: 1, w1: 7, w2: 2 });
+        (ptr.add(std::mem::size_of::<ResNested33>()) as *mut ResNested33).write(ResNested33 { outer: 5, w0: 0, w1: 7, w2: 9 });
+        let out = take_rows::<ResNested33>(echo_nested_res_rows(CList { ptr, len: 2 }));
+        println!("echo_res_rows={}", rows_text(&out, showr));
+        let out = take_rows::<ResNested33>(make_nested_res_rows());
+        println!("make_res_rows={}", rows_text(&out, showr));
+        octo_runtime_finish();
+    }
+}
+"#,
+    )
+    .expect("write nested scalar tuple host fixture");
+    let owned_host = compile_host_exe(&host_source, &temp, "static=nestedown", "host-owned");
+    let llvm_host = compile_host_exe(&host_source, &temp, "static=nestedllvm", "host-llvm");
+    let owned_ran = Command::new(&owned_host).output().expect("owned host runs");
+    let llvm_ran = Command::new(&llvm_host).output().expect("llvm host runs");
+    assert_eq!(
+        owned_ran.status.code(),
+        Some(0),
+        "owned stderr: {}",
+        stderr(&owned_ran)
+    );
+    assert_eq!(stderr(&owned_ran), "");
+    assert_eq!(
+        llvm_ran.status.code(),
+        Some(0),
+        "llvm stderr: {}",
+        stderr(&llvm_ran)
+    );
+    assert_eq!(stderr(&llvm_ran), "");
+    assert_eq!(
+        stdout(&owned_ran),
+        stdout(&llvm_ran),
+        "owned and LLVM library host outputs differ"
+    );
+    let expected = "echo_norm=5,1,9\necho_false=1,0,2\nmake_nested=7,1,0,-2\necho_rows=2:3,1,-2;4,0,8\nmake_rows=2:1,1,2;-3,0,4\nopt_some=0,5,1,9\nopt_none=1,0,0,0\nmake_opt=0,7,1,-3\nmake_none=1,0,0,0\nres_ok=0,1,1,2\nres_err=1,0,7,9\nmake_res_ok=0,1,0,2\nmake_res_err=1,1,-4,9\necho_opt_rows=2:0,1,1,2;1,0,0,0\nmake_opt_rows=2:0,1,1,2;1,0,0,0\necho_res_rows=2:0,1,1,2;1,0,7,9\nmake_res_rows=2:0,2,0,-3;1,1,7,4\n";
+    assert_eq!(stdout(&owned_ran), expected);
+    assert_eq!(stdout(&llvm_ran), expected);
+}
+
+#[test]
+fn owned_extern_c_nested_scalar_tuples_match_llvm() {
+    let temp = TempDir::new("extern-nested-scalar-tuples");
+    let bridge_source = temp.path().join("bridge.rs");
+    fs::write(
+        &bridge_source,
+        r#"#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Nested3 { pub w0: i64, pub w1: i64, pub w2: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Nested4 { pub w0: i64, pub w1: i64, pub w2: i64, pub w3: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct OptNested3 { pub outer: i64, pub w0: i64, pub w1: i64, pub w2: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ResNested33 { pub outer: i64, pub w0: i64, pub w1: i64, pub w2: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CList { pub ptr: *mut u8, pub len: i64 }
+unsafe extern "C" {
+    fn octo_alloc(size: i64) -> *mut u8;
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_nested_make() -> Nested4 {
+    Nested4 { w0: 5, w1: 7, w2: 0, w3: 9 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_nested_echo(x: Nested3) -> Nested3 {
+    Nested3 { w0: x.w0 + 1, w1: x.w1, w2: x.w2 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_nested_rows_make() -> CList {
+    let rows = [
+        Nested3 { w0: 3, w1: 7, w2: -2 },
+        Nested3 { w0: 4, w1: 0, w2: 8 },
+    ];
+    let ptr = unsafe { octo_alloc((rows.len() * std::mem::size_of::<Nested3>()) as i64) };
+    for (index, row) in rows.iter().enumerate() {
+        unsafe { (ptr.add(index * std::mem::size_of::<Nested3>()) as *mut Nested3).write(*row) };
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_nested_opt_make() -> OptNested3 {
+    OptNested3 { outer: 0, w0: 7, w1: 9, w2: -3 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_nested_opt_none() -> OptNested3 {
+    OptNested3 { outer: 4, w0: 7, w1: 9, w2: -3 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_nested_opt_echo(x: OptNested3) -> OptNested3 {
+    x
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_nested_res_ok() -> ResNested33 {
+    ResNested33 { outer: 0, w0: 1, w1: 7, w2: 2 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_nested_res_err() -> ResNested33 {
+    ResNested33 { outer: 5, w0: 0, w1: 7, w2: 9 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_nested_res_echo(x: ResNested33) -> ResNested33 {
+    x
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_nested_opt_rows_make() -> CList {
+    let rows = [
+        OptNested3 { outer: 0, w0: 1, w1: 7, w2: 2 },
+        OptNested3 { outer: 1, w0: 9, w1: 9, w2: 9 },
+    ];
+    let ptr = unsafe { octo_alloc((rows.len() * std::mem::size_of::<OptNested3>()) as i64) };
+    for (index, row) in rows.iter().enumerate() {
+        unsafe { (ptr.add(index * std::mem::size_of::<OptNested3>()) as *mut OptNested3).write(*row) };
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_nested_res_rows_make() -> CList {
+    let rows = [
+        ResNested33 { outer: 0, w0: 1, w1: 7, w2: 2 },
+        ResNested33 { outer: 5, w0: 0, w1: 7, w2: 9 },
+    ];
+    let ptr = unsafe { octo_alloc((rows.len() * std::mem::size_of::<ResNested33>()) as i64) };
+    for (index, row) in rows.iter().enumerate() {
+        unsafe { (ptr.add(index * std::mem::size_of::<ResNested33>()) as *mut ResNested33).write(*row) };
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+"#,
+    )
+    .expect("write nested scalar tuple bridge");
+    let bridge = temp.path().join("libocto_nested_bridge.so");
+    compile_bridge_cdylib(&bridge_source, &bridge);
+    let source = temp.path().join("extern_nested_scalar_tuples.octo");
+    fs::write(
+        &source,
+        r#"extern "C":
+    def rs_nested_make() -> ((Int, Bool), (Bool, Int))
+    def rs_nested_echo(x: (Int, (Bool, Int))) -> (Int, (Bool, Int))
+    def rs_nested_rows_make() -> List[(Int, (Bool, Int))]
+    def rs_nested_opt_make() -> Option[(Int, (Bool, Int))]
+    def rs_nested_opt_none() -> Option[(Int, (Bool, Int))]
+    def rs_nested_opt_echo(x: Option[(Int, (Bool, Int))]) -> Option[(Int, (Bool, Int))]
+    def rs_nested_res_ok() -> Result[(Int, (Bool, Int)), ((Bool, Int), Int)]
+    def rs_nested_res_err() -> Result[(Int, (Bool, Int)), ((Bool, Int), Int)]
+    def rs_nested_res_echo(x: Result[(Int, (Bool, Int)), ((Bool, Int), Int)]) -> Result[(Int, (Bool, Int)), ((Bool, Int), Int)]
+    def rs_nested_opt_rows_make() -> List[Option[(Int, (Bool, Int))]]
+    def rs_nested_res_rows_make() -> List[Result[(Int, (Bool, Int)), ((Bool, Int), Int)]]
+
+def bit(value: Bool) -> Int:
+    if value:
+        return 1
+    return 0
+
+def show_nested(x: (Int, (Bool, Int))):
+    print(x.0)
+    print(bit(x.1.0))
+    print(x.1.1)
+
+def show_nested_outer(x: ((Int, Bool), (Bool, Int))):
+    print(x.0.0)
+    print(bit(x.0.1))
+    print(bit(x.1.0))
+    print(x.1.1)
+
+def show_opt(o: Option[(Int, (Bool, Int))]):
+    match o:
+        case Some(v):
+            print(0)
+            show_nested(v)
+        case None:
+            print(1)
+            print(0)
+            print(0)
+            print(0)
+
+def show_res(r: Result[(Int, (Bool, Int)), ((Bool, Int), Int)]):
+    match r:
+        case Ok(v):
+            print(0)
+            show_nested(v)
+        case Err(e):
+            print(1)
+            print(bit(e.0.0))
+            print(e.0.1)
+            print(e.1)
+
+def main():
+    show_nested_outer(rs_nested_make())
+    show_nested(rs_nested_echo((9, (True, -2))))
+    rows: List[(Int, (Bool, Int))] = rs_nested_rows_make()
+    for i in 0..len(rows):
+        show_nested(rows[i])
+    show_opt(rs_nested_opt_make())
+    show_opt(rs_nested_opt_none())
+    show_opt(rs_nested_opt_echo(Some((7, (True, 2)))))
+    show_res(rs_nested_res_ok())
+    show_res(rs_nested_res_err())
+    show_res(rs_nested_res_echo(Err(((True, -4), 9))))
+    opt_rows: List[Option[(Int, (Bool, Int))]] = rs_nested_opt_rows_make()
+    for i in 0..len(opt_rows):
+        show_opt(opt_rows[i])
+    res_rows: List[Result[(Int, (Bool, Int)), ((Bool, Int), Int)]] = rs_nested_res_rows_make()
+    for i in 0..len(res_rows):
+        show_res(res_rows[i])
+"#,
+    )
+    .expect("write extern nested scalar tuple fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let bridge_str = bridge.to_str().expect("utf-8 path");
+    let llvm_run = octo(None)
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("llvm run starts");
+    let owned_run = octo(Some("owned"))
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("owned run starts");
+    assert_eq!(
+        owned_run.status.code(),
+        llvm_run.status.code(),
+        "exit mismatch; owned stderr: {}",
+        stderr(&owned_run)
+    );
+    assert_eq!(stdout(&owned_run), stdout(&llvm_run), "stdout mismatch");
+    assert_eq!(stderr(&owned_run), stderr(&llvm_run), "stderr mismatch");
+    let expected = "5\n1\n0\n9\n10\n1\n-2\n3\n1\n-2\n4\n0\n8\n0\n7\n1\n-3\n1\n0\n0\n0\n0\n7\n1\n2\n0\n1\n1\n2\n1\n0\n7\n9\n1\n1\n-4\n9\n0\n1\n1\n2\n1\n0\n0\n0\n0\n1\n1\n2\n1\n0\n7\n9\n";
+    assert_eq!(stdout(&llvm_run), expected);
+}

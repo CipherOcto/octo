@@ -6473,6 +6473,165 @@ console.log(`wasm_opt32_rows_echo=${opt32RowsEchoRendered}`);
 if (opt32RowsEcho.ptr) e.octo_free(opt32RowsEcho.ptr);
 e.octo_free(opt32RowsEchoOut);
 
+// D423: nested scalar structural tuples flatten to one C word per scalar leaf
+// and recurse through standalones, list rows, Option/Result rows, and rows of
+// Option/Result values.
+const ntupOut = e.octo_alloc(32n);
+e.wasm_ntup_echo(ntupOut, 5n, 7n, 9n);
+const ntupEchoNorm = readCWordsRow(ntupOut, 3);
+check(ntupEchoNorm.join(",") === "5,1,9", `ntup echo norm ${ntupEchoNorm}`);
+console.log(`wasm_ntup_echo_norm=${ntupEchoNorm.join(",")}`);
+e.wasm_ntup_echo(ntupOut, 1n, 0n, 2n);
+const ntupEchoFalse = readCWordsRow(ntupOut, 3);
+check(ntupEchoFalse.join(",") === "1,0,2", `ntup echo false ${ntupEchoFalse}`);
+console.log(`wasm_ntup_echo_false=${ntupEchoFalse.join(",")}`);
+e.wasm_ntup_make(ntupOut);
+const ntupMade = readCWordsRow(ntupOut, 4);
+check(ntupMade.join(",") === "7,1,0,-2", `ntup make ${ntupMade}`);
+console.log(`wasm_ntup_make=${ntupMade.join(",")}`);
+e.octo_free(ntupOut);
+
+const ntupRowsEchoOut = e.octo_alloc(16n);
+const ntupRowsEchoInput = e.octo_alloc(72n);
+writeCWordsRow(Number(ntupRowsEchoInput), [3, 7, -2]);
+writeCWordsRow(Number(ntupRowsEchoInput) + 24, [4, 0, 8]);
+writeCWordsRow(Number(ntupRowsEchoInput) + 48, [9, 5, 1]);
+e.wasm_ntup_rows_echo(ntupRowsEchoOut, ntupRowsEchoInput, 3n);
+const ntupRowsEcho = readCList(ntupRowsEchoOut);
+const ntupRowsEchoRendered = readCWordsRowList(ntupRowsEcho, 3);
+check(
+  ntupRowsEchoRendered === "3:[3,1,-2];[4,0,8];[9,1,1]",
+  `ntup rows echo ${ntupRowsEchoRendered}`,
+);
+console.log(`wasm_ntup_rows_echo=${ntupRowsEchoRendered}`);
+if (ntupRowsEcho.ptr) e.octo_free(ntupRowsEcho.ptr);
+e.octo_free(ntupRowsEchoOut);
+
+const ntupRowsMakeOut = e.octo_alloc(16n);
+e.wasm_ntup_rows_make(ntupRowsMakeOut);
+const ntupRowsMake = readCList(ntupRowsMakeOut);
+const ntupRowsMakeRendered = readCWordsRowList(ntupRowsMake, 3);
+check(
+  ntupRowsMakeRendered === "2:[1,1,2];[-3,0,4]",
+  `ntup rows make ${ntupRowsMakeRendered}`,
+);
+console.log(`wasm_ntup_rows_make=${ntupRowsMakeRendered}`);
+if (ntupRowsMake.ptr) e.octo_free(ntupRowsMake.ptr);
+e.octo_free(ntupRowsMakeOut);
+
+const ntupOptOut = e.octo_alloc(32n);
+e.wasm_ntup_opt_echo(ntupOptOut, 0n, 5n, 7n, 9n);
+const ntupOptSome = readCWordsRow(ntupOptOut, 4);
+check(ntupOptSome.join(",") === "0,5,1,9", `ntup opt some ${ntupOptSome}`);
+console.log(`wasm_ntup_opt_echo_some=${ntupOptSome.join(",")}`);
+e.wasm_ntup_opt_echo(ntupOptOut, 6n, 5n, 7n, 9n);
+const ntupOptNone = readCWordsRow(ntupOptOut, 4);
+check(ntupOptNone.join(",") === "1,0,0,0", `ntup opt none ${ntupOptNone}`);
+console.log(`wasm_ntup_opt_echo_none=${ntupOptNone.join(",")}`);
+e.wasm_ntup_opt_make(ntupOptOut);
+const ntupOptMade = readCWordsRow(ntupOptOut, 4);
+check(ntupOptMade.join(",") === "0,7,1,-3", `ntup opt make ${ntupOptMade}`);
+console.log(`wasm_ntup_opt_make=${ntupOptMade.join(",")}`);
+e.wasm_ntup_opt_none(ntupOptOut);
+const ntupOptMadeNone = readCWordsRow(ntupOptOut, 4);
+check(
+  ntupOptMadeNone.join(",") === "1,0,0,0",
+  `ntup opt none make ${ntupOptMadeNone}`,
+);
+console.log(`wasm_ntup_opt_none=${ntupOptMadeNone.join(",")}`);
+e.octo_free(ntupOptOut);
+
+const ntupResOut = e.octo_alloc(32n);
+e.wasm_ntup_res_echo(ntupResOut, 0n, 1n, 7n, 2n);
+const ntupResOk = readCWordsRow(ntupResOut, 4);
+check(ntupResOk.join(",") === "0,1,1,2", `ntup res ok ${ntupResOk}`);
+console.log(`wasm_ntup_res_echo_ok=${ntupResOk.join(",")}`);
+e.wasm_ntup_res_echo(ntupResOut, 5n, 0n, 7n, 9n);
+const ntupResErr = readCWordsRow(ntupResOut, 4);
+check(ntupResErr.join(",") === "1,0,7,9", `ntup res err ${ntupResErr}`);
+console.log(`wasm_ntup_res_echo_err=${ntupResErr.join(",")}`);
+e.wasm_ntup_res_ok(ntupResOut);
+const ntupResMadeOk = readCWordsRow(ntupResOut, 4);
+check(ntupResMadeOk.join(",") === "0,1,0,2", `ntup res make ok ${ntupResMadeOk}`);
+console.log(`wasm_ntup_res_ok=${ntupResMadeOk.join(",")}`);
+e.wasm_ntup_res_err(ntupResOut);
+const ntupResMadeErr = readCWordsRow(ntupResOut, 4);
+check(
+  ntupResMadeErr.join(",") === "1,1,-4,9",
+  `ntup res make err ${ntupResMadeErr}`,
+);
+console.log(`wasm_ntup_res_err=${ntupResMadeErr.join(",")}`);
+e.octo_free(ntupResOut);
+
+const ntupOptRowsEchoOut = e.octo_alloc(16n);
+const ntupOptRowsEchoInput = e.octo_alloc(96n);
+const ntupOptRowsEchoRaw = [
+  [0, 1, 7, 2],
+  [1, 9, 9, 9],
+  [0, 5, 0, 6],
+];
+for (const [index, row] of ntupOptRowsEchoRaw.entries()) {
+  for (const [word, value] of row.entries()) {
+    dv().setBigInt64(Number(ntupOptRowsEchoInput) + index * 32 + word * 8, BigInt(value), true);
+  }
+}
+e.wasm_ntup_opt_rows_echo(ntupOptRowsEchoOut, ntupOptRowsEchoInput, 3n);
+const ntupOptRowsEcho = readCList(ntupOptRowsEchoOut);
+const ntupOptRowsEchoRendered = readCWordsRowList(ntupOptRowsEcho, 4);
+check(
+  ntupOptRowsEchoRendered === "3:[0,1,1,2];[1,0,0,0];[0,5,0,6]",
+  `ntup opt rows echo ${ntupOptRowsEchoRendered}`,
+);
+console.log(`wasm_ntup_opt_rows_echo=${ntupOptRowsEchoRendered}`);
+if (ntupOptRowsEcho.ptr) e.octo_free(ntupOptRowsEcho.ptr);
+e.octo_free(ntupOptRowsEchoOut);
+
+const ntupOptRowsMakeOut = e.octo_alloc(16n);
+e.wasm_ntup_opt_rows_make(ntupOptRowsMakeOut);
+const ntupOptRowsMake = readCList(ntupOptRowsMakeOut);
+const ntupOptRowsMakeRendered = readCWordsRowList(ntupOptRowsMake, 4);
+check(
+  ntupOptRowsMakeRendered === "2:[0,1,1,2];[1,0,0,0]",
+  `ntup opt rows make ${ntupOptRowsMakeRendered}`,
+);
+console.log(`wasm_ntup_opt_rows_make=${ntupOptRowsMakeRendered}`);
+if (ntupOptRowsMake.ptr) e.octo_free(ntupOptRowsMake.ptr);
+e.octo_free(ntupOptRowsMakeOut);
+
+const ntupResRowsEchoOut = e.octo_alloc(16n);
+const ntupResRowsEchoInput = e.octo_alloc(64n);
+const ntupResRowsEchoRaw = [
+  [0, 2, 0, -3],
+  [5, 1, 1, -9],
+];
+for (const [index, row] of ntupResRowsEchoRaw.entries()) {
+  for (const [word, value] of row.entries()) {
+    dv().setBigInt64(Number(ntupResRowsEchoInput) + index * 32 + word * 8, BigInt(value), true);
+  }
+}
+e.wasm_ntup_res_rows_echo(ntupResRowsEchoOut, ntupResRowsEchoInput, 2n);
+const ntupResRowsEcho = readCList(ntupResRowsEchoOut);
+const ntupResRowsEchoRendered = readCWordsRowList(ntupResRowsEcho, 4);
+check(
+  ntupResRowsEchoRendered === "2:[0,2,0,-3];[1,1,1,-9]",
+  `ntup res rows echo ${ntupResRowsEchoRendered}`,
+);
+console.log(`wasm_ntup_res_rows_echo=${ntupResRowsEchoRendered}`);
+if (ntupResRowsEcho.ptr) e.octo_free(ntupResRowsEcho.ptr);
+e.octo_free(ntupResRowsEchoOut);
+
+const ntupResRowsMakeOut = e.octo_alloc(16n);
+e.wasm_ntup_res_rows_make(ntupResRowsMakeOut);
+const ntupResRowsMake = readCList(ntupResRowsMakeOut);
+const ntupResRowsMakeRendered = readCWordsRowList(ntupResRowsMake, 4);
+check(
+  ntupResRowsMakeRendered === "2:[0,2,0,-3];[1,1,7,4]",
+  `ntup res rows make ${ntupResRowsMakeRendered}`,
+);
+console.log(`wasm_ntup_res_rows_make=${ntupResRowsMakeRendered}`);
+if (ntupResRowsMake.ptr) e.octo_free(ntupResRowsMake.ptr);
+e.octo_free(ntupResRowsMakeOut);
+
 e.octo_runtime_finish();
 console.log("wasm_finish=ok");
 

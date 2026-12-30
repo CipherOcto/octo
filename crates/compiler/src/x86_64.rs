@@ -14,9 +14,9 @@ use crate::abi::{
     c_abi_option_str_result_err_is_option, c_abi_option_str_result_ok_is_option,
     c_abi_option_str_result_option_err_is_option, c_abi_option_str_result_option_ok_is_option,
     c_abi_scalar_struct_c_words, c_abi_scalar_struct_is_memory, c_abi_scalar_struct_passing,
-    c_abi_scalar_tuple_arity, c_abi_scalar_tuple_c_words, c_abi_scalar_tuple_is_memory,
-    c_abi_scalar_tuple_passing, c_abi_scalar_user_enum_c_words, c_abi_scalar_user_enum_is_memory,
-    c_abi_scalar_user_enum_passing,
+    c_abi_scalar_tuple_arity, c_abi_scalar_tuple_bool_leaves, c_abi_scalar_tuple_c_words,
+    c_abi_scalar_tuple_is_memory, c_abi_scalar_tuple_passing, c_abi_scalar_user_enum_c_words,
+    c_abi_scalar_user_enum_is_memory, c_abi_scalar_user_enum_passing,
     is_c_abi_mixed_result_option_type as c_abi_mixed_result_option_ty,
     is_c_abi_mixed_str_result_type as c_abi_mixed_str_result_ty,
     is_c_abi_nested_scalar_option_type as c_abi_nested_scalar_option_ty,
@@ -736,13 +736,10 @@ fn c_abi_scalar_struct_field_bools(program: &mir::Program, ty: &Ty) -> Vec<bool>
         .collect()
 }
 
-/// Bool normalization flags for the elements of a scalar structural tuple
-/// (D420); one flag per element, in order.
+/// Bool normalization flags for the flattened scalar leaves of a scalar
+/// structural tuple (D420, D423); one flag per C word, in flattening order.
 fn c_abi_scalar_tuple_elem_bools(ty: &Ty) -> Vec<bool> {
-    let Ty::Tuple(elems) = ty else {
-        unreachable!("scalar tuple type expected")
-    };
-    elems.iter().map(|elem| *elem == Ty::Bool).collect()
+    c_abi_scalar_tuple_bool_leaves(ty)
 }
 
 /// True for a standalone `Option[S]` C-ABI value where `S` is a validated
@@ -785,13 +782,12 @@ fn c_abi_enum_result_ty(program: &mir::Program, ty: &Ty) -> bool {
         if c_abi_scalar_enum_payload_ty(program, ok) && c_abi_scalar_enum_payload_ty(program, err))
 }
 
-/// Bool normalization flags for the two elements of a scalar tuple
-/// `Option`/`Result` payload type (D351).
+/// Bool normalization flags for the two flattened leaves of a legacy
+/// two-element scalar tuple `Option`/`Result` payload type (D351, D423).
 fn c_abi_scalar_tuple_bools(ty: &Ty) -> (bool, bool) {
-    let Ty::Tuple(elems) = ty else {
-        unreachable!("scalar tuple type expected")
-    };
-    (elems[0] == Ty::Bool, elems[1] == Ty::Bool)
+    let leaves = c_abi_scalar_tuple_bool_leaves(ty);
+    assert_eq!(leaves.len(), 2, "legacy scalar tuple payload must be flat");
+    (leaves[0], leaves[1])
 }
 
 /// True for a standalone scalar user struct with at least one field, each
@@ -8559,12 +8555,10 @@ impl<'a> Emitter<'a> {
                         let CallArg::Value(operand) = arg else {
                             unreachable!("validated")
                         };
-                        let Ty::Tuple(elems) = ty else {
-                            unreachable!("validated")
-                        };
+                        let bools = c_abi_scalar_tuple_elem_bools(ty);
                         self.emit_copy_value_to_block(function, ty, operand, block, 0);
-                        for (index, elem) in elems.iter().enumerate() {
-                            if *elem == Ty::Bool {
+                        for (index, is_bool) in bools.iter().enumerate() {
+                            if *is_bool {
                                 let slot = self.scratch_slot(block, index);
                                 let _ = writeln!(self.out, "  mov rax, qword ptr {slot}");
                                 let _ = writeln!(self.out, "  test rax, rax");
@@ -9837,14 +9831,12 @@ impl<'a> Emitter<'a> {
                 }
             }
             ty if c_abi_scalar_tuple_ty(ty) => {
-                let Ty::Tuple(elems) = ty else {
-                    unreachable!("validated")
-                };
-                if c_abi_scalar_tuple_is_memory(elems.len()) {
+                let bools = c_abi_scalar_tuple_elem_bools(ty);
+                if c_abi_scalar_tuple_is_memory(c_abi_scalar_tuple_arity(ty)) {
                     // Wide tuple returns arrive in scratch block 0 through the
-                    // hidden `sret` pointer; normalize active Bool fields.
-                    for (index, elem) in elems.iter().enumerate() {
-                        if *elem == Ty::Bool {
+                    // hidden `sret` pointer; normalize active Bool leaves.
+                    for (index, is_bool) in bools.iter().enumerate() {
+                        if *is_bool {
                             let slot = self.scratch_slot(0, index);
                             self.emit_x86_copy_qword_norm(
                                 &format!("qword ptr {slot}"),
@@ -9855,14 +9847,14 @@ impl<'a> Emitter<'a> {
                     }
                 } else {
                     let _ = writeln!(self.out, "  mov r10, rax");
-                    if elems[0] == Ty::Bool {
+                    if bools[0] {
                         let _ = writeln!(self.out, "  test r10, r10");
                         let _ = writeln!(self.out, "  setne r10b");
                         let _ = writeln!(self.out, "  movzx r10d, r10b");
                     }
                     let _ = writeln!(self.out, "  mov qword ptr {}, r10", self.scratch_slot(0, 0));
                     let _ = writeln!(self.out, "  mov r10, rdx");
-                    if elems[1] == Ty::Bool {
+                    if bools[1] {
                         let _ = writeln!(self.out, "  test r10, r10");
                         let _ = writeln!(self.out, "  setne r10b");
                         let _ = writeln!(self.out, "  movzx r10d, r10b");
@@ -13698,12 +13690,11 @@ impl<'a> Emitter<'a> {
     /// `Int` copies, `Bool` normalizes to `0`/`1`, and an active `Str` variant
     /// transfers its buffer with the owned flag set.
     /// Convert a C `%T.CTuple<N>` row array to internal `N`-qword scalar
-    /// tuple rows (D350, D417), normalizing non-zero `Bool` fields to 0/1.
+    /// tuple rows (D350, D417, D423), normalizing non-zero `Bool` leaves to
+    /// 0/1 across nested scalar tuples.
     fn emit_c_scalar_tuple_list_row(&mut self, elem_ty: &Ty, src_ptr: &str, dst_ptr: &str) {
-        let Ty::Tuple(elems) = elem_ty else {
-            unreachable!("validated")
-        };
-        let stride = c_abi_scalar_tuple_c_words(elems.len()) * 8;
+        let bools = c_abi_scalar_tuple_elem_bools(elem_ty);
+        let stride = c_abi_scalar_tuple_c_words(bools.len()) * 8;
         let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
         let _ = writeln!(self.out, "  mov rcx, rax");
         let _ = writeln!(self.out, "  imul rcx, rcx, {stride}");
@@ -13712,28 +13703,24 @@ impl<'a> Emitter<'a> {
         let _ = writeln!(self.out, "  mov rcx, rax");
         let _ = writeln!(self.out, "  imul rcx, rcx, {stride}");
         let _ = writeln!(self.out, "  add r9, rcx");
-        for (index, elem) in elems.iter().enumerate() {
+        for (index, is_bool) in bools.iter().enumerate() {
             let offset = index * 8;
-            if *elem == Ty::Bool {
-                let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + {offset}]");
+            let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + {offset}]");
+            if *is_bool {
                 let _ = writeln!(self.out, "  test r10, r10");
                 let _ = writeln!(self.out, "  setne r10b");
                 let _ = writeln!(self.out, "  movzx r10d, r10b");
-                let _ = writeln!(self.out, "  mov qword ptr [r9 + {offset}], r10");
-            } else {
-                let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + {offset}]");
-                let _ = writeln!(self.out, "  mov qword ptr [r9 + {offset}], r10");
             }
+            let _ = writeln!(self.out, "  mov qword ptr [r9 + {offset}], r10");
         }
     }
 
     /// Convert internal `N`-qword scalar tuple rows to C `%T.CTuple<N>` rows
-    /// (D350, D417), masking `Bool` fields to 0/1.
+    /// (D350, D417, D423), masking `Bool` leaves to 0/1 across nested scalar
+    /// tuples.
     fn emit_internal_scalar_tuple_list_row(&mut self, elem_ty: &Ty, src_ptr: &str, dst_ptr: &str) {
-        let Ty::Tuple(elems) = elem_ty else {
-            unreachable!("validated")
-        };
-        let stride = c_abi_scalar_tuple_c_words(elems.len()) * 8;
+        let bools = c_abi_scalar_tuple_elem_bools(elem_ty);
+        let stride = c_abi_scalar_tuple_c_words(bools.len()) * 8;
         let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
         let _ = writeln!(self.out, "  mov rcx, rax");
         let _ = writeln!(self.out, "  imul rcx, rcx, {stride}");
@@ -13742,10 +13729,10 @@ impl<'a> Emitter<'a> {
         let _ = writeln!(self.out, "  mov rcx, rax");
         let _ = writeln!(self.out, "  imul rcx, rcx, {stride}");
         let _ = writeln!(self.out, "  add r9, rcx");
-        for (index, elem) in elems.iter().enumerate() {
+        for (index, is_bool) in bools.iter().enumerate() {
             let offset = index * 8;
             let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + {offset}]");
-            if *elem == Ty::Bool {
+            if *is_bool {
                 let _ = writeln!(self.out, "  and r10, 1");
             }
             let _ = writeln!(self.out, "  mov qword ptr [r9 + {offset}], r10");
@@ -17598,24 +17585,22 @@ impl<'a> Emitter<'a> {
                     }
                 }
                 ty if c_abi_scalar_tuple_ty(ty) => {
-                    let Ty::Tuple(elems) = ty else {
-                        unreachable!("validated")
-                    };
-                    if c_abi_scalar_tuple_is_memory(elems.len()) {
-                        for (i, elem) in elems.iter().enumerate() {
+                    let bools = c_abi_scalar_tuple_elem_bools(ty);
+                    if c_abi_scalar_tuple_is_memory(c_abi_scalar_tuple_arity(ty)) {
+                        for (i, is_bool) in bools.iter().enumerate() {
                             let src = format!("qword ptr [rbp + {}]", stack_off + i * 8);
-                            self.emit_x86_copy_qword_norm(&src, &field_slots[i], *elem == Ty::Bool);
+                            self.emit_x86_copy_qword_norm(&src, &field_slots[i], *is_bool);
                         }
                     } else {
                         let _ = writeln!(self.out, "  mov r10, qword ptr {raw0}");
-                        if elems[0] == Ty::Bool {
+                        if bools[0] {
                             let _ = writeln!(self.out, "  test r10, r10");
                             let _ = writeln!(self.out, "  setne r10b");
                             let _ = writeln!(self.out, "  movzx r10d, r10b");
                         }
                         let _ = writeln!(self.out, "  mov qword ptr {field0}, r10");
                         let _ = writeln!(self.out, "  mov r10, qword ptr {raw1}");
-                        if elems[1] == Ty::Bool {
+                        if bools[1] {
                             let _ = writeln!(self.out, "  test r10, r10");
                             let _ = writeln!(self.out, "  setne r10b");
                             let _ = writeln!(self.out, "  movzx r10d, r10b");
@@ -18735,22 +18720,20 @@ impl<'a> Emitter<'a> {
                 }
             }
             ty if c_abi_scalar_tuple_ty(ty) => {
-                let Ty::Tuple(elems) = ty else {
-                    unreachable!("validated")
-                };
-                if c_abi_scalar_tuple_is_memory(elems.len()) {
+                let bools = c_abi_scalar_tuple_elem_bools(ty);
+                if c_abi_scalar_tuple_is_memory(c_abi_scalar_tuple_arity(ty)) {
                     // Wide tuple returns use the caller's hidden `sret`
                     // pointer; internal returns wrote their `N` qwords to the
                     // wide internal sret buffer.
                     let base_offset = top_base + wide_sret_bytes;
                     let _ = writeln!(self.out, "  mov r11, qword ptr {}", Self::wrapper_slot(56));
-                    for (i, elem) in elems.iter().enumerate() {
+                    for (i, is_bool) in bools.iter().enumerate() {
                         let _ = writeln!(
                             self.out,
                             "  mov r10, qword ptr [rbp - {}]",
                             base_offset - i * 8
                         );
-                        if *elem == Ty::Bool {
+                        if *is_bool {
                             let _ = writeln!(self.out, "  test r10, r10");
                             let _ = writeln!(self.out, "  setne r10b");
                             let _ = writeln!(self.out, "  movzx r10d, r10b");
@@ -18760,13 +18743,13 @@ impl<'a> Emitter<'a> {
                     let _ = writeln!(self.out, "  mov rax, r11");
                 } else {
                     let _ = writeln!(self.out, "  mov rax, qword ptr [rbp - 16]");
-                    if elems[0] == Ty::Bool {
+                    if bools[0] {
                         let _ = writeln!(self.out, "  test rax, rax");
                         let _ = writeln!(self.out, "  setne al");
                         let _ = writeln!(self.out, "  movzx eax, al");
                     }
                     let _ = writeln!(self.out, "  mov rdx, qword ptr [rbp - 8]");
-                    if elems[1] == Ty::Bool {
+                    if bools[1] {
                         let _ = writeln!(self.out, "  test rdx, rdx");
                         let _ = writeln!(self.out, "  setne dl");
                         let _ = writeln!(self.out, "  movzx edx, dl");
@@ -20952,6 +20935,49 @@ mod tests {
             );
         }
         assert!(executable.contains("setne r10b"));
+    }
+
+    #[test]
+    fn lowers_c_abi_nested_scalar_tuple_values_and_rows_deterministically() {
+        let source = "extern \"C\":\n    def host_nested(x: (Int, (Bool, Int))) -> ((Bool, Int), Int)\n    def host_nested_rows(xs: List[(Int, (Bool, Int))]) -> List[((Bool, Int), Int)]\n    def host_nested_opt(x: Option[(Int, (Bool, Int))]) -> Option[((Bool, Int), Int)]\n    def host_nested_res(x: Result[(Int, (Bool, Int)), ((Bool, Int), Int)]) -> Result[(Int, (Bool, Int)), ((Bool, Int), Int)]\n\nexport \"C\" def echo_nested(x: (Int, (Bool, Int))) -> (Int, (Bool, Int)):\n    return x\n\nexport \"C\" def make_nested() -> ((Int, Bool), (Bool, Int)):\n    return ((1, True), (False, 7))\n\nexport \"C\" def echo_nested_rows(xs: List[(Int, (Bool, Int))]) -> List[(Int, (Bool, Int))]:\n    return xs\n\nexport \"C\" def echo_nested_opt(x: Option[(Int, (Bool, Int))]) -> Option[(Int, (Bool, Int))]:\n    return x\n\nexport \"C\" def echo_nested_res(x: Result[(Int, (Bool, Int)), ((Bool, Int), Int)]) -> Result[(Int, (Bool, Int)), ((Bool, Int), Int)]:\n    return x\n\ndef main():\n    y: ((Bool, Int), Int) = host_nested((1, (True, 2)))\n    print(y.1)\n    rs: List[((Bool, Int), Int)] = host_nested_rows([(1, (True, 2))])\n    print(len(rs))\n    o: Option[((Bool, Int), Int)] = host_nested_opt(Some((1, (True, 2))))\n    match o:\n        case Some(v):\n            print(v.1)\n        case None:\n            print(-1)\n    r: Result[(Int, (Bool, Int)), ((Bool, Int), Int)] = host_nested_res(Ok((1, (True, 2))))\n    match r:\n        case Ok(v):\n            print(v.0)\n        case Err(e):\n            print(e.1)\n";
+        let program = compile(source);
+        let library = lower_library(&program).expect("nested scalar tuple exports lower");
+        let second = lower_library(&program).expect("nested scalar tuple exports lower twice");
+        assert_eq!(library, second);
+        for name in [
+            "echo_nested",
+            "make_nested",
+            "echo_nested_rows",
+            "echo_nested_opt",
+            "echo_nested_res",
+        ] {
+            assert!(
+                library.contains(&format!(".globl {name}\n.type {name}, @function\n{name}:")),
+                "missing wrapper {name}"
+            );
+        }
+        assert!(library.contains("setne r10b"));
+        assert!(library.contains("movzx r10d, r10b"));
+        assert!(library.contains("imul rcx, rcx, 24"));
+        assert!(library.contains("call octo_alloc@PLT"));
+        assert!(library.contains("call octo_free@PLT"));
+        assert!(!library.contains("call octo_str_clone@PLT"));
+        let executable = lower(&program).expect("nested scalar tuple externs lower");
+        let executable_second = lower(&program).expect("nested scalar tuple externs lower twice");
+        assert_eq!(executable, executable_second);
+        for symbol in [
+            "host_nested",
+            "host_nested_rows",
+            "host_nested_opt",
+            "host_nested_res",
+        ] {
+            assert!(
+                executable.contains(&format!("call {symbol}@PLT")),
+                "missing extern call {symbol}"
+            );
+        }
+        assert!(executable.contains("setne r10b"));
+        assert!(executable.contains("imul rcx, rcx, 24"));
     }
 
     #[test]

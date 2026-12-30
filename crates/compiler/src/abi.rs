@@ -352,36 +352,71 @@ pub(crate) fn c_abi_class(ty: &Ty) -> CAbiClass {
 }
 
 /// True when `ty` is a structural tuple with at least two fields, each
-/// `Int` or `Bool` (D349/D350, D417). Such tuples map to the C-ABI
-/// `%T.CTuple<N> = { i64, ... }` row with `N` words and `Bool` fields
-/// normalized to 0/1. Other element types remain unsupported; nested tuples
-/// remain rejected, while list elements (D350), arbitrary-arity standalone
-/// values (D417), and `Option`/`Result` payloads (D351, D420) are supported.
+/// `Int`, `Bool`, or a nested scalar structural tuple of the same profile
+/// (D349/D350, D417, D423). Such tuples flatten to the C-ABI
+/// `%T.CTuple<N> = { i64, ... }` row with one word per scalar leaf and
+/// `Bool` leaves normalized to 0/1. Other element types remain unsupported,
+/// while list elements (D350), arbitrary-arity standalone values (D417),
+/// nested scalar tuples (D423), and `Option`/`Result` payloads (D351, D420)
+/// are supported.
 pub(crate) fn is_c_abi_scalar_tuple_type(ty: &Ty) -> bool {
     let Ty::Tuple(elems) = ty else {
         return false;
     };
-    elems.len() >= 2 && elems.iter().all(|elem| matches!(elem, Ty::Int | Ty::Bool))
+    elems.len() >= 2
+        && elems
+            .iter()
+            .all(|elem| matches!(elem, Ty::Int | Ty::Bool) || is_c_abi_scalar_tuple_type(elem))
 }
 
 /// True when `ty` is a scalar structural tuple admissible as an
-/// `Option`/`Result` C-ABI payload: at least two `Int`/`Bool` elements
-/// (D351, D420). Wide scalar tuples use widened `1 + max(payload C words)`
-/// `Option`/`Result` rows.
+/// `Option`/`Result` C-ABI payload: at least two `Int`/`Bool` leaves with
+/// nested scalar tuples flattened (D351, D420, D423). Wide scalar tuples use
+/// widened `1 + max(payload C words)` `Option`/`Result` rows.
 pub(crate) fn is_c_abi_scalar_tuple_payload_type(ty: &Ty) -> bool {
     is_c_abi_scalar_tuple_type(ty)
 }
 
-/// Element count of a classified scalar tuple C-ABI value (D417).
+/// Flattened scalar-leaf count of a classified scalar tuple C-ABI value
+/// (D417, D423): one C word per `Int`/`Bool` leaf, recursively through
+/// nested scalar tuples.
 pub(crate) fn c_abi_scalar_tuple_arity(ty: &Ty) -> usize {
     match ty {
-        Ty::Tuple(elems) if is_c_abi_scalar_tuple_type(ty) => elems.len(),
+        Ty::Tuple(elems) if is_c_abi_scalar_tuple_type(ty) => elems
+            .iter()
+            .map(|elem| match elem {
+                Ty::Int | Ty::Bool => 1,
+                Ty::Tuple(_) => c_abi_scalar_tuple_arity(elem),
+                _ => unreachable!("validated scalar tuple element"),
+            })
+            .sum(),
         _ => unreachable!("scalar tuple type expected"),
     }
 }
 
-/// C-ABI qword count of a scalar structural tuple with `arity` elements
-/// (D417): one qword per element (tuples have at least two elements).
+/// Bool normalization flags for the flattened scalar leaves of a classified
+/// scalar structural tuple (D423): one flag per C word, in flattening order.
+pub(crate) fn c_abi_scalar_tuple_bool_leaves(ty: &Ty) -> Vec<bool> {
+    match ty {
+        Ty::Tuple(elems) if is_c_abi_scalar_tuple_type(ty) => {
+            let mut leaves = Vec::new();
+            for elem in elems {
+                match elem {
+                    Ty::Int => leaves.push(false),
+                    Ty::Bool => leaves.push(true),
+                    Ty::Tuple(_) => leaves.extend(c_abi_scalar_tuple_bool_leaves(elem)),
+                    _ => unreachable!("validated scalar tuple element"),
+                }
+            }
+            leaves
+        }
+        _ => unreachable!("scalar tuple type expected"),
+    }
+}
+
+/// C-ABI qword count of a scalar structural tuple with `arity` flattened
+/// scalar leaves (D417, D423): one qword per leaf (tuples have at least two
+/// leaves).
 pub(crate) fn c_abi_scalar_tuple_c_words(arity: usize) -> usize {
     arity.max(2)
 }
@@ -700,10 +735,7 @@ pub(crate) fn c_abi_tuple_payload_c_words(ty: &Ty) -> Option<usize> {
     if !is_c_abi_scalar_tuple_type(ty) {
         return None;
     }
-    let Ty::Tuple(elems) = ty else {
-        return None;
-    };
-    Some(c_abi_scalar_tuple_c_words(elems.len()))
+    Some(c_abi_scalar_tuple_c_words(c_abi_scalar_tuple_arity(ty)))
 }
 
 /// C-row qword count of a struct-payload `Option[S]` C-ABI value (D355,
@@ -1629,9 +1661,45 @@ mod tests {
             Ty::Int,
             Ty::Str
         ])));
+        // D423: nested scalar structural tuples flatten recursively.
+        let nested = Ty::Tuple(vec![Ty::Int, Ty::Tuple(vec![Ty::Bool, Ty::Int])]);
+        assert!(is_c_abi_scalar_tuple_type(&nested));
+        assert!(is_c_abi_scalar_tuple_payload_type(&nested));
+        assert_eq!(c_abi_class(&nested), CAbiClass::ScalarTuple);
+        assert!(is_c_abi_type(&nested));
+        assert_eq!(c_abi_scalar_tuple_arity(&nested), 3);
+        assert_eq!(
+            c_abi_scalar_tuple_bool_leaves(&nested),
+            vec![false, true, false]
+        );
+        assert_eq!(
+            c_abi_scalar_tuple_passing(c_abi_scalar_tuple_arity(&nested)),
+            CAbiArgPassing::Memory(24)
+        );
+        assert_eq!(c_abi_class(&list(nested.clone())), CAbiClass::List);
+        assert_eq!(c_abi_class(&option(nested.clone())), CAbiClass::TupleOption);
+        assert_eq!(c_abi_tuple_option_c_words(&option(nested.clone())), Some(4));
+        assert_eq!(
+            c_abi_class(&result(nested.clone(), nested.clone())),
+            CAbiClass::TupleResult
+        );
+        let deep = Ty::Tuple(vec![
+            Ty::Tuple(vec![Ty::Bool, Ty::Int]),
+            Ty::Tuple(vec![Ty::Int, Ty::Tuple(vec![Ty::Bool, Ty::Bool])]),
+        ]);
+        assert_eq!(c_abi_scalar_tuple_arity(&deep), 5);
+        assert_eq!(
+            c_abi_scalar_tuple_bool_leaves(&deep),
+            vec![true, false, false, true, true]
+        );
+        assert_eq!(c_abi_tuple_option_c_words(&option(deep.clone())), Some(6));
         assert!(!is_c_abi_scalar_tuple_type(&Ty::Tuple(vec![
             Ty::Int,
-            Ty::Tuple(vec![Ty::Int, Ty::Bool])
+            Ty::Tuple(vec![Ty::Int, Ty::Str])
+        ])));
+        assert!(!is_c_abi_scalar_tuple_type(&Ty::Tuple(vec![
+            Ty::Int,
+            Ty::Tuple(vec![Ty::Int])
         ])));
     }
 
@@ -2055,7 +2123,7 @@ mod tests {
             ),
             Ty::Tuple(vec![Ty::Int, Ty::Str]),
             Ty::Tuple(vec![Ty::Int]),
-            Ty::Tuple(vec![Ty::Int, Ty::Tuple(vec![Ty::Bool, Ty::Bool])]),
+            Ty::Tuple(vec![Ty::Int, Ty::Tuple(vec![Ty::Bool, Ty::Str])]),
             deep_str_option.clone(),
             list(deep_str_option),
         ];

@@ -282,7 +282,13 @@ vectors `Vector[Int|Bool, N]` (`1..=16`) with
 memory placement, LLVM/owned/wasm conversions, and differential/wasm fixtures,
 and D422 raises the shared direct nested scalar/affine-string `Option` C-ABI
 chain depth bound from 31 to 63 via `MAX_NESTED_OPTION_CHAIN_DEPTH` with
-depth-63 unit/backend coverage and wasm depth-32 fixtures.
+depth-63 unit/backend coverage and wasm depth-32 fixtures, and D423 admits
+recursively nested scalar structural tuples in standalone, list-element, and
+`Option`/`Result` payload/row C-ABI positions by flattening each tuple to its
+scalar leaves (depth-first, one C word per leaf) and widening nested-tuple
+payload rows by leaf count with shared `abi.rs` boolean-leaf and SysV memory
+placement plus LLVM/owned/wasm conversions, differential tests, and wasm
+fixtures.
 
 The canonical pipeline is:
 
@@ -296,7 +302,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-30, current D422 suite):
+Measured on the current host (2026-12-30, current D423 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -316,13 +322,13 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 531 |
+| compiler unit tests | 533 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
 | trace cases | 48 |
 | prove cases | 240 |
-| wasm C exports | 260 |
+| wasm C exports | 274 |
 <!-- octo-dev counts end -->
 
 Self-contained verification commands:
@@ -1272,7 +1278,9 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   standalone scalar-payload user-enum values (D344/D418), `Option`/`Result`
   values and list rows over scalar user enums of any width (D419),
   struct- and tuple-payload `Option`/`Result` values and list rows over any
-  scalar struct field count or scalar tuple arity (D420), scalar-vector
+  scalar struct field count or scalar tuple arity, including recursively
+  nested scalar structured tuples flattened to their scalar leaves (D420/D423),
+  scalar-vector
   `Option`/`Result` values and list rows over `Vector[Int|Bool, N]`
   (`1..=16`, D421), affine-payload
   user-enum list elements (D346), standalone affine-payload
@@ -2101,22 +2109,30 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 - **C-ABI scalar tuple pitfalls (D349–D352/D417):**
   `is_c_abi_scalar_tuple_type` (resolver/LLVM) and owned
   `c_abi_scalar_tuple_ty` accept scalar structural tuples with at least two
-  `Int`/`Bool` elements as standalone parameters, returns, and list elements
+  `Int`/`Bool` elements and recursively nested scalar tuples (D423: each level
+  at least two `Int`/`Bool`/nested-tuple fields, flattened to one C word per
+  scalar leaf) as standalone parameters, returns, and list elements
   (`List[T]`, nested lists, `Option[List[...]]` compositions);
   `is_c_abi_scalar_tuple_payload_type` and owned
-  `c_abi_scalar_tuple_payload_ty` accept any scalar tuple arity for
-  standalone `Option`/`Result` payloads (D351/D420) and list rows of
-  tuple-backed `Option`/`Result` elements (D352/D420); two-element payloads
-  keep the legacy 24-byte rows and wider tuples widen to
-  `%T.COptionTuple_<N>`/`%T.CResultTuple_<Ok>_<Err>` rows of
-  `1 + max(payload words)` `i64` words (D420). Other tuple positions, nested
-  tuples, and non-scalar elements remain rejected. Native LLVM emits named `%T.CTuple<N> = { i64,
-  ... }` rows (one word per element) only when used; two-element tuples pass
-  directly in two GP slots (no `byval`/`sret`) while three-or-more-element
-  tuples use memory placement (`byval` parameter and hidden `sret` return)
-  through the shared `abi.rs` helpers `c_abi_scalar_tuple_arity`,
-  `c_abi_scalar_tuple_c_words`, `c_abi_scalar_tuple_passing`, and
-  `c_abi_scalar_tuple_is_memory`. Owned x86-64 stages extern/export
+  `c_abi_scalar_tuple_payload_ty` accept any scalar tuple arity and recursive
+  nested scalar tuples for standalone `Option`/`Result` payloads
+  (D351/D420/D423) and list rows of tuple-backed `Option`/`Result` elements
+  (D352/D420/D423); flat two-element payloads keep the legacy 24-byte rows
+  and wider or nested tuples widen to
+  `%T.COptionTuple_<leaves>`/`%T.CResultTuple_<OkLeaves>_<ErrLeaves>` rows
+  keyed by flattened scalar-leaf count of `1 + max(payload words)` `i64` words
+  (D420/D423; nested tuples always have at least three leaves). Other tuple
+  positions, one-element nested tuples, and non-scalar leaves remain rejected.
+  Native LLVM emits named `%T.CTuple<N> = { i64, ... }` rows (one word per
+  flattened scalar leaf) only when used; nested tuples flatten depth-first on
+  the C side and rebuild recursively into internal LLVM structs on the octo
+  side; tuples with two flattened leaves pass directly in two GP slots (no
+  `byval`/`sret`) while tuples with three or more flattened leaves (including
+  all nested tuples) use memory placement (`byval` parameter and hidden `sret`
+  return) through the shared `abi.rs` helpers `c_abi_scalar_tuple_arity`,
+  `c_abi_scalar_tuple_c_words`, `c_abi_scalar_tuple_passing`,
+  `c_abi_scalar_tuple_is_memory`, and `c_abi_scalar_tuple_bool_leaves` (the
+  single `Bool`-normalization flag source shared with LLVM and owned x86-64). Owned x86-64 stages extern/export
   conversions through scratch staging blocks sized to the tuple arity and
   internal wide-return buffers; list conversions use `N`-word row loops and
   allocation strides (`list_elem_stride_bytes` / `c_abi_scalar_tuple_c_words
@@ -2745,7 +2761,14 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D422 is the latest recorded slice (raising the shared direct nested
+D423 is the latest recorded slice (recursively nested scalar structural-tuple
+C-ABI values, list elements, and `Option`/`Result` payloads/rows: recursive
+classification and flattened scalar-leaf arity/bool-flag helpers in `abi.rs`,
+depth-first C flattening and recursive internal LLVM struct rebuilding in
+`llvm_ir.rs`, leaf-aware conversion/strides in owned `x86_64.rs`, resolver
+hint updates, compiler/LLVM/owned unit tests, LLVM/owned CLI differential
+fixtures, and 14 wasm nested-tuple exports with host checks and refreshed
+snapshots), following D422 (raising the shared direct nested
 scalar/affine-string `Option` C-ABI chain depth bound from 31 to 63 via
 `abi.rs::MAX_NESTED_OPTION_CHAIN_DEPTH`, depth-63 boundary and codegen tests,
 a depth-32 CLI differential fixture, and wasm depth-32 value/row exports with

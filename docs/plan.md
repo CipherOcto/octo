@@ -1120,7 +1120,11 @@ semantics, tests, and measurements.
      `abi.rs` SysV memory placement, LLVM/owned/wasm conversions, and
      differential/wasm tests, and D422 raises the shared direct nested
      scalar/affine-string `Option` C-ABI chain depth bound from 31 to 63 with
-     depth-63 unit/backend coverage and wasm depth-32 fixtures.
+     depth-63 unit/backend coverage and wasm depth-32 fixtures, and D423
+     admits recursively nested scalar structural tuples in standalone,
+     list-element, and `Option`/`Result` payload/row C-ABI positions by
+     flattening each tuple to its scalar leaves and widening nested-tuple
+     payload rows by leaf count.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

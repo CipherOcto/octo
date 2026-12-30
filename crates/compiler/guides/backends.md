@@ -103,10 +103,17 @@
     `%T.CTuple<N>` rows carry one `i64` word per element, `Bool` elements
     normalize to `0`/`1` in both directions, and `abi.rs` owns SysV placement
     (two elements in two GP slots, three or more memory-passed with
-    `byval`/hidden `sret`). `Option`/`Result` payloads and their list rows
-    remain limited to exactly two-element scalar tuples; other tuple
-    positions, nested tuples, and non-`Int`/`Bool` elements stay rejected
-    (`E0009`).
+    `byval`/hidden `sret`). D423 extends scalar structural tuples to nested
+    scalar tuples (each level at least two `Int`/`Bool`/nested-tuple fields):
+    widths are recursively flattened scalar-leaf counts, nested tuples are
+    flattened depth-first to `%T.CTuple<N>` rows and rebuilt into internal
+    LLVM structs, `c_abi_scalar_tuple_bool_leaves` is the single `Bool`
+    normalization source across `abi.rs`/`llvm_ir.rs`/`x86_64.rs`, and
+    `Option`/`Result` payload rows key widened `%T.COptionTuple_<leaves>`/
+    `%T.CResultTuple_<OkLeaves>_<ErrLeaves>` rows by flattened leaf count
+    while flat two-element payloads keep the legacy 24-byte rows. Non-scalar
+    leaves, one-element nested tuples, and other tuple positions stay
+    rejected (`E0009`).
   - D418 generalizes standalone and C-ABI list-element scalar-payload user
     enums to any number of `Int`/`Bool` fields per variant: zero-/one-field
     enums keep 16-byte `%T.CEnum` rows and two GP slots, multi-field enums use
@@ -150,6 +157,14 @@
     `abi.rs::MAX_NESTED_OPTION_CHAIN_DEPTH` (consumed by `machine_ir.rs` and
     `llvm_ir.rs`); depth 64 and deeper stay rejected, layouts/normalization
     are unchanged, and owned scratch/staging stays dynamically sized (D379).
+  - D423 admits recursively nested scalar structural tuples in every scalar
+    tuple C-ABI position (standalone values, list elements, and `Option`/
+    `Result` payloads and rows): each level has at least two
+    `Int`/`Bool`/nested-tuple fields, C widths use flattened leaf counts,
+    `Bool` leaves normalize at every depth, and nested tuples pass/return
+    through `byval`/hidden `sret` (any nested tuple has at least three
+    leaves). Wasm32 exports flatten standalone nested tuples to their leaf
+    words.
   - pinned native Rust ABI: `extern "Rust":` / `export "Rust"` and
     `build --rust-crate` generated Rust crates (D026–D028), pinned to the
     measured `rust-1.96.0-x86_64-unknown-linux-gnu` profile (no aggregates or

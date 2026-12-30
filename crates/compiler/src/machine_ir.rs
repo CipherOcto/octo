@@ -280,9 +280,10 @@ impl ExportSignature {
     }
 }
 
-/// True for a standalone scalar structural tuple (D349, D417): at least two
-/// fields, each `Int` or `Bool`. Such tuples map to a `%T.CTuple<N>` C-ABI
-/// row with one qword per element.
+/// True for a standalone scalar structural tuple (D349, D417, D423): at
+/// least two fields, each `Int`, `Bool`, or a nested scalar structural tuple
+/// of the same profile. Such tuples flatten to a `%T.CTuple<N>` C-ABI row
+/// with one qword per scalar leaf.
 fn is_c_abi_scalar_tuple(ty: &Type) -> bool {
     matches!(
         ty,
@@ -290,12 +291,13 @@ fn is_c_abi_scalar_tuple(ty: &Type) -> bool {
             if elems.len() >= 2
                 && elems
                     .iter()
-                    .all(|elem| matches!(elem, Type::Int | Type::Bool))
+                    .all(|elem| matches!(elem, Type::Int | Type::Bool) || is_c_abi_scalar_tuple(elem))
     )
 }
 
 /// Scalar structural tuple admissible as an `Option`/`Result` C-ABI payload
-/// (D351, D420): at least two `Int`/`Bool` elements.
+/// (D351, D420, D423): at least two `Int`/`Bool` leaves with nested scalar
+/// tuples flattened.
 fn is_c_abi_scalar_tuple_payload(ty: &Type) -> bool {
     is_c_abi_scalar_tuple(ty)
 }

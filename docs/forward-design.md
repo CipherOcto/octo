@@ -2865,7 +2865,10 @@ changes them.
    `%T.COptionVector_<N>`/`%T.CResultVector_<OkN>_<ErrN>` rows and shared
    SysV memory placement; D422 raises the direct nested scalar/affine-string
    `Option` chain C-ABI depth bound from 31 to 63 via shared
-   `MAX_NESTED_OPTION_CHAIN_DEPTH`. D393
+   `MAX_NESTED_OPTION_CHAIN_DEPTH`; D423 admits recursively nested scalar
+   structural tuples in standalone, list-element, and `Option`/`Result`
+   payload/row C-ABI positions by flattening each tuple to its scalar leaves
+   and widening nested-tuple payload rows by leaf count. D393
    removes the six-GP
    parameter limit for the existing classified C shapes through the shared
    SysV planner (scalar stack arguments, memory aggregates, whole-value
@@ -3748,7 +3751,10 @@ the worker execution breakdown.
    `Vector[Int|Bool, N]` (`1..=16`) with per-shape widened rows and shared
    SysV memory placement; D422 raises the shared direct nested
    scalar/affine-string `Option` chain C-ABI depth bound from 31 to 63 with
-   depth-63 unit/backend coverage and wasm depth-32 fixtures.
+   depth-63 unit/backend coverage and wasm depth-32 fixtures; D423 admits
+   recursively nested scalar structural tuples in standalone, list-element,
+   and `Option`/`Result` payload/row C-ABI positions by flattening each tuple
+   to its scalar leaves and widening nested-tuple payload rows by leaf count.
 3. **C8.3 profiles, targets, modules, native tests (P5–P8).** Forward
    `TargetProfile::clang_flags()` through owned assembly exe/library/link/
    rust-crate paths in `driver.rs` and remove owned profile gates in
@@ -3838,7 +3844,11 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    `1 + max(payload C words)` words and shared SysV memory placement; D422
    raises the shared direct nested scalar/affine-string `Option` chain C-ABI
    depth bound from 31 to 63 (`MAX_NESTED_OPTION_CHAIN_DEPTH`), updating
-   boundary acceptance/rejection tests and wasm depth-32 fixtures.
+   boundary acceptance/rejection tests and wasm depth-32 fixtures; D423
+   admits recursively nested scalar structural tuples in standalone,
+   list-element, and `Option`/`Result` payload/row C-ABI positions by
+   flattening each tuple to its scalar leaves and widening nested-tuple
+   payload rows by leaf count.
 2. **C9.2 widen parameter/return budgets across backends.** Add SysV stack
    argument/return handling through shared `FnAbi` descriptors in LLVM and
    owned wrappers/calls, keep wasm flattening consistent, and remove
@@ -3904,7 +3914,14 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    exports for scalar-vector `Option`/`Result` values and list rows with host
    checks and refreshed snapshots; D422 adds `wasm_opt32_echo` and
    `wasm_opt32_rows_echo` exports for depth-32 nested scalar `Option` values
-   and 33-word list rows with host checks and refreshed snapshots.
+   and 33-word list rows with host checks and refreshed snapshots; D423 adds
+   `wasm_ntup_echo`, `wasm_ntup_make`, `wasm_ntup_rows_echo`,
+   `wasm_ntup_rows_make`, `wasm_ntup_opt_echo`, `wasm_ntup_opt_make`,
+   `wasm_ntup_opt_none`, `wasm_ntup_res_echo`, `wasm_ntup_res_ok`,
+   `wasm_ntup_res_err`, `wasm_ntup_opt_rows_echo`, `wasm_ntup_opt_rows_make`,
+   `wasm_ntup_res_rows_echo`, and `wasm_ntup_res_rows_make` exports for
+   nested scalar structural-tuple values, `Option`/`Result` payloads, and
+   list rows with host checks and refreshed snapshots.
 
 ### C10 — Tooling, context interfaces, verification, benchmarks, and rollout
 

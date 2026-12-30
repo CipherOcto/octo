@@ -22205,3 +22205,597 @@ def main():
     let expected = "0\n1\n3\n1\n0\n0\n1\n0\n0\n0\n0\n0\n1\n0\n0\n0\n0\n0\n0\n3\n1\n1\n2\n0\n0\n3\n7\n1\n-3\n0\n1\n2\n1\n-4\n9\n0\n1\n1\n5\n1\n0\n0\n0\n3\n2\n0\n-5\n1\n1\n2\n0\n-1\n4\n0\n0\n1\n2\n0\n0\n0\n1\n0\n0\n0\n0\n0\n0\n1\n2\n1\n0\n0\n1\n0\n0\n0\n0\n0\n0\n3\n6\n1\n-2\n0\n0\n3\n1\n1\n2\n0\n1\n1\n4\n0\n0\n0\n0\n3\n3\n1\n-4\n1\n1\n2\n1\n7\n-8\n0\n1\n0\n0\n0\n0\n0\n";
     assert_eq!(stdout(&llvm_run), expected);
 }
+
+#[test]
+fn owned_library_exports_wide_scalar_struct_and_tuple_option_results_and_lists() {
+    let temp = TempDir::new("library-wide-scalar-struct-tuple-option-results");
+    let source = temp
+        .path()
+        .join("owned_wide_scalar_struct_tuple_option_results.octo");
+    fs::write(
+        &source,
+        r#"struct Wide:
+    a: Int
+    b: Bool
+    c: Int
+    d: Bool
+
+struct Narrow:
+    a: Int
+    b: Bool
+    c: Int
+
+export "C" def echo_opt(x: Option[Wide]) -> Option[Wide]:
+    return x
+
+export "C" def make_opt() -> Option[Wide]:
+    return Some(Wide(7, True, -3, False))
+
+export "C" def make_none() -> Option[Wide]:
+    none_opt: Option[Wide] = None
+    return none_opt
+
+export "C" def echo_res(x: Result[Wide, Narrow]) -> Result[Wide, Narrow]:
+    return x
+
+export "C" def make_res_ok() -> Result[Wide, Narrow]:
+    return Ok(Wide(1, False, 2, True))
+
+export "C" def make_res_err() -> Result[Wide, Narrow]:
+    return Err(Narrow(-4, True, 9))
+
+export "C" def echo_opt_rows(xs: List[Option[Wide]]) -> List[Option[Wide]]:
+    return xs
+
+export "C" def make_opt_rows() -> List[Option[Wide]]:
+    return [Some(Wide(1, True, 2, False)), None]
+
+export "C" def echo_res_rows(xs: List[Result[Wide, Narrow]]) -> List[Result[Wide, Narrow]]:
+    return xs
+
+export "C" def make_res_rows() -> List[Result[Wide, Narrow]]:
+    return [Ok(Wide(2, False, -3, True)), Err(Narrow(7, True, 0))]
+
+export "C" def tup_echo_opt(x: Option[(Int, Bool, Int)]) -> Option[(Int, Bool, Int)]:
+    return x
+
+export "C" def tup_make_opt() -> Option[(Int, Bool, Int)]:
+    return Some((7, True, -3))
+
+export "C" def tup_make_none() -> Option[(Int, Bool, Int)]:
+    none_opt: Option[(Int, Bool, Int)] = None
+    return none_opt
+
+export "C" def tup_echo_res(x: Result[(Int, Bool, Int), (Bool, Int)]) -> Result[(Int, Bool, Int), (Bool, Int)]:
+    return x
+
+export "C" def tup_make_res_ok() -> Result[(Int, Bool, Int), (Bool, Int)]:
+    return Ok((1, False, 2))
+
+export "C" def tup_make_res_err() -> Result[(Int, Bool, Int), (Bool, Int)]:
+    return Err((True, -4))
+
+export "C" def tup_echo_opt_rows(xs: List[Option[(Int, Bool, Int)]]) -> List[Option[(Int, Bool, Int)]]:
+    return xs
+
+export "C" def tup_make_opt_rows() -> List[Option[(Int, Bool, Int)]]:
+    return [Some((1, True, 2)), None]
+
+export "C" def tup_echo_res_rows(xs: List[Result[(Int, Bool, Int), (Bool, Int)]]) -> List[Result[(Int, Bool, Int), (Bool, Int)]]:
+    return xs
+
+export "C" def tup_make_res_rows() -> List[Result[(Int, Bool, Int), (Bool, Int)]]:
+    return [Ok((2, False, -3)), Err((True, 7))]
+"#,
+    )
+    .expect("write wide scalar struct/tuple option/result library fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let owned_archive = temp.path().join("libwidestructoptown.a");
+    let llvm_archive = temp.path().join("libwidestructoptllvm.a");
+    for (backend, archive) in [(Some("owned"), &owned_archive), (None, &llvm_archive)] {
+        let build = octo(backend)
+            .args([
+                "build",
+                source_str,
+                "--library",
+                "-o",
+                archive.to_str().unwrap(),
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "library build failed: {}",
+            stderr(&build)
+        );
+    }
+    let runtime = temp.path().join("libocto_runtime_host.a");
+    let runtime_build = octo(None)
+        .args(["runtime", "--host", "-o"])
+        .arg(&runtime)
+        .output()
+        .expect("octo runtime starts");
+    assert!(
+        runtime_build.status.success(),
+        "host runtime write failed: {}",
+        stderr(&runtime_build)
+    );
+    let host_source = temp.path().join("host.rs");
+    fs::write(
+        &host_source,
+        r#"#[repr(C)]
+#[derive(Clone, Copy)]
+struct CStructOpt { outer: i64, a: i64, b: i64, c: i64, d: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CStructRes { outer: i64, a: i64, b: i64, c: i64, d: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CTupleOpt { outer: i64, a: i64, b: i64, c: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CTupleRes { outer: i64, a: i64, b: i64, c: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CList { ptr: *mut u8, len: i64 }
+unsafe extern "C" {
+    fn echo_opt(x: CStructOpt) -> CStructOpt;
+    fn make_opt() -> CStructOpt;
+    fn make_none() -> CStructOpt;
+    fn echo_res(x: CStructRes) -> CStructRes;
+    fn make_res_ok() -> CStructRes;
+    fn make_res_err() -> CStructRes;
+    fn echo_opt_rows(xs: CList) -> CList;
+    fn make_opt_rows() -> CList;
+    fn echo_res_rows(xs: CList) -> CList;
+    fn make_res_rows() -> CList;
+    fn tup_echo_opt(x: CTupleOpt) -> CTupleOpt;
+    fn tup_make_opt() -> CTupleOpt;
+    fn tup_make_none() -> CTupleOpt;
+    fn tup_echo_res(x: CTupleRes) -> CTupleRes;
+    fn tup_make_res_ok() -> CTupleRes;
+    fn tup_make_res_err() -> CTupleRes;
+    fn tup_echo_opt_rows(xs: CList) -> CList;
+    fn tup_make_opt_rows() -> CList;
+    fn tup_echo_res_rows(xs: CList) -> CList;
+    fn tup_make_res_rows() -> CList;
+    fn octo_alloc(size: i64) -> *mut u8;
+    fn octo_free(ptr: *mut u8);
+    fn octo_runtime_finish();
+}
+fn take_rows<T: Copy>(list: CList) -> Vec<T> {
+    let rows = if list.len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(list.ptr as *const T, list.len as usize) }.to_vec()
+    };
+    if !list.ptr.is_null() {
+        unsafe { octo_free(list.ptr) };
+    }
+    rows
+}
+fn struct_opt_text(o: CStructOpt) -> String {
+    format!("{},{},{},{},{}", o.outer, o.a, o.b, o.c, o.d)
+}
+fn struct_res_text(r: CStructRes) -> String {
+    format!("{},{},{},{},{}", r.outer, r.a, r.b, r.c, r.d)
+}
+fn tuple_opt_text(o: CTupleOpt) -> String {
+    format!("{},{},{},{}", o.outer, o.a, o.b, o.c)
+}
+fn tuple_res_text(r: CTupleRes) -> String {
+    format!("{},{},{},{}", r.outer, r.a, r.b, r.c)
+}
+fn rows_text<T: Copy>(rows: &[T], render: fn(T) -> String) -> String {
+    format!(
+        "{}:{}",
+        rows.len(),
+        rows.iter().map(|r| render(*r)).collect::<Vec<_>>().join(";")
+    )
+}
+fn main() {
+    unsafe {
+        let o = echo_opt(CStructOpt { outer: 0, a: 9, b: 2, c: -2, d: 5 });
+        println!("echo_opt_some={}", struct_opt_text(o));
+        let o = echo_opt(CStructOpt { outer: 7, a: 5, b: 1, c: 2, d: 3 });
+        println!("echo_opt_none={}", struct_opt_text(o));
+        println!("make_opt={}", struct_opt_text(make_opt()));
+        println!("make_none={}", struct_opt_text(make_none()));
+        println!("echo_res_ok={}", struct_res_text(echo_res(CStructRes { outer: 0, a: 2, b: 0, c: -3, d: 1 })));
+        println!("echo_res_err={}", struct_res_text(echo_res(CStructRes { outer: 2, a: 5, b: -7, c: 8, d: 99 })));
+        println!("make_res_ok={}", struct_res_text(make_res_ok()));
+        println!("make_res_err={}", struct_res_text(make_res_err()));
+        let ptr = octo_alloc(3 * std::mem::size_of::<CStructOpt>() as i64);
+        (ptr as *mut CStructOpt).write(CStructOpt { outer: 0, a: 1, b: 1, c: 99, d: 99 });
+        (ptr.add(std::mem::size_of::<CStructOpt>()) as *mut CStructOpt).write(CStructOpt { outer: 1, a: 2, b: 3, c: 4, d: 5 });
+        (ptr.add(2 * std::mem::size_of::<CStructOpt>()) as *mut CStructOpt).write(CStructOpt { outer: 0, a: 9, b: 4, c: 0, d: -5 });
+        let out = take_rows::<CStructOpt>(echo_opt_rows(CList { ptr, len: 3 }));
+        println!("echo_opt_rows={}", rows_text(&out, struct_opt_text));
+        let out = take_rows::<CStructOpt>(make_opt_rows());
+        println!("make_opt_rows={}", rows_text(&out, struct_opt_text));
+        let ptr = octo_alloc(2 * std::mem::size_of::<CStructRes>() as i64);
+        (ptr as *mut CStructRes).write(CStructRes { outer: 0, a: 2, b: 0, c: 6, d: 7 });
+        (ptr.add(std::mem::size_of::<CStructRes>()) as *mut CStructRes).write(CStructRes { outer: 5, a: 2, b: 9, c: 1, d: -3 });
+        let out = take_rows::<CStructRes>(echo_res_rows(CList { ptr, len: 2 }));
+        println!("echo_res_rows={}", rows_text(&out, struct_res_text));
+        let out = take_rows::<CStructRes>(make_res_rows());
+        println!("make_res_rows={}", rows_text(&out, struct_res_text));
+        let o = tup_echo_opt(CTupleOpt { outer: 0, a: 9, b: 2, c: -3 });
+        println!("echo_tup_opt_some={}", tuple_opt_text(o));
+        let o = tup_echo_opt(CTupleOpt { outer: 7, a: 1, b: 1, c: 1 });
+        println!("echo_tup_opt_none={}", tuple_opt_text(o));
+        println!("make_tup_opt={}", tuple_opt_text(tup_make_opt()));
+        println!("make_tup_none={}", tuple_opt_text(tup_make_none()));
+        println!("echo_tup_res_ok={}", tuple_res_text(tup_echo_res(CTupleRes { outer: 0, a: 2, b: 0, c: -3 })));
+        println!("echo_tup_res_err={}", tuple_res_text(tup_echo_res(CTupleRes { outer: 5, a: 1, b: -7, c: 99 })));
+        println!("make_tup_res_ok={}", tuple_res_text(tup_make_res_ok()));
+        println!("make_tup_res_err={}", tuple_res_text(tup_make_res_err()));
+        let ptr = octo_alloc(3 * std::mem::size_of::<CTupleOpt>() as i64);
+        (ptr as *mut CTupleOpt).write(CTupleOpt { outer: 0, a: 1, b: 1, c: 99 });
+        (ptr.add(std::mem::size_of::<CTupleOpt>()) as *mut CTupleOpt).write(CTupleOpt { outer: 1, a: 2, b: 3, c: 4 });
+        (ptr.add(2 * std::mem::size_of::<CTupleOpt>()) as *mut CTupleOpt).write(CTupleOpt { outer: 0, a: 9, b: 4, c: -5 });
+        let out = take_rows::<CTupleOpt>(tup_echo_opt_rows(CList { ptr, len: 3 }));
+        println!("echo_tup_opt_rows={}", rows_text(&out, tuple_opt_text));
+        let out = take_rows::<CTupleOpt>(tup_make_opt_rows());
+        println!("make_tup_opt_rows={}", rows_text(&out, tuple_opt_text));
+        let ptr = octo_alloc(2 * std::mem::size_of::<CTupleRes>() as i64);
+        (ptr as *mut CTupleRes).write(CTupleRes { outer: 0, a: 2, b: 0, c: -3 });
+        (ptr.add(std::mem::size_of::<CTupleRes>()) as *mut CTupleRes).write(CTupleRes { outer: 5, a: 1, b: 1, c: -9 });
+        let out = take_rows::<CTupleRes>(tup_echo_res_rows(CList { ptr, len: 2 }));
+        println!("echo_tup_res_rows={}", rows_text(&out, tuple_res_text));
+        let out = take_rows::<CTupleRes>(tup_make_res_rows());
+        println!("make_tup_res_rows={}", rows_text(&out, tuple_res_text));
+        octo_runtime_finish();
+    }
+}
+"#,
+    )
+    .expect("write wide scalar struct/tuple option/result host fixture");
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+    let compile_host = |library: &str, name: &str| {
+        let exe = temp.path().join(name);
+        let compile = Command::new(&rustc)
+            .args(["--edition=2024", "-C", "opt-level=2"])
+            .arg(&host_source)
+            .arg("-L")
+            .arg(format!("native={}", temp.path().display()))
+            .args(["-l", library, "-l", "static=octo_runtime_host", "-o"])
+            .arg(&exe)
+            .output()
+            .expect("rustc starts");
+        assert!(
+            compile.status.success(),
+            "host compile failed for {library}: {}",
+            stderr(&compile)
+        );
+        exe
+    };
+    let owned_host = compile_host("static=widestructoptown", "host-owned");
+    let llvm_host = compile_host("static=widestructoptllvm", "host-llvm");
+    let owned_ran = Command::new(&owned_host).output().expect("owned host runs");
+    let llvm_ran = Command::new(&llvm_host).output().expect("llvm host runs");
+    assert_eq!(
+        owned_ran.status.code(),
+        Some(0),
+        "owned stderr: {}",
+        stderr(&owned_ran)
+    );
+    assert_eq!(stderr(&owned_ran), "");
+    assert_eq!(
+        llvm_ran.status.code(),
+        Some(0),
+        "llvm stderr: {}",
+        stderr(&llvm_ran)
+    );
+    assert_eq!(stderr(&llvm_ran), "");
+    assert_eq!(
+        stdout(&owned_ran),
+        stdout(&llvm_ran),
+        "owned and LLVM library host outputs differ"
+    );
+    let expected = "echo_opt_some=0,9,1,-2,1\necho_opt_none=1,0,0,0,0\nmake_opt=0,7,1,-3,0\nmake_none=1,0,0,0,0\necho_res_ok=0,2,0,-3,1\necho_res_err=1,5,1,8,0\nmake_res_ok=0,1,0,2,1\nmake_res_err=1,-4,1,9,0\necho_opt_rows=3:0,1,1,99,1;1,0,0,0,0;0,9,1,0,1\nmake_opt_rows=2:0,1,1,2,0;1,0,0,0,0\necho_res_rows=2:0,2,0,6,1;1,2,1,1,0\nmake_res_rows=2:0,2,0,-3,1;1,7,1,0,0\necho_tup_opt_some=0,9,1,-3\necho_tup_opt_none=1,0,0,0\nmake_tup_opt=0,7,1,-3\nmake_tup_none=1,0,0,0\necho_tup_res_ok=0,2,0,-3\necho_tup_res_err=1,1,-7,0\nmake_tup_res_ok=0,1,0,2\nmake_tup_res_err=1,1,-4,0\necho_tup_opt_rows=3:0,1,1,99;1,0,0,0;0,9,1,-5\nmake_tup_opt_rows=2:0,1,1,2;1,0,0,0\necho_tup_res_rows=2:0,2,0,-3;1,1,1,0\nmake_tup_res_rows=2:0,2,0,-3;1,1,7,0\n";
+    assert_eq!(stdout(&owned_ran), expected);
+    assert_eq!(stdout(&llvm_ran), expected);
+}
+
+#[test]
+fn owned_extern_c_wide_scalar_struct_and_tuple_option_results_match_llvm() {
+    let temp = TempDir::new("extern-wide-scalar-struct-tuple-option-results");
+    let bridge_source = temp.path().join("bridge.rs");
+    fs::write(
+        &bridge_source,
+        r#"#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CStructOpt { pub outer: i64, pub a: i64, pub b: i64, pub c: i64, pub d: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CStructRes { pub outer: i64, pub a: i64, pub b: i64, pub c: i64, pub d: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CTupleOpt { pub outer: i64, pub a: i64, pub b: i64, pub c: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CTupleRes { pub outer: i64, pub a: i64, pub b: i64, pub c: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CList { pub ptr: *mut u8, pub len: i64 }
+unsafe extern "C" {
+    fn octo_alloc(size: i64) -> *mut u8;
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_make() -> CStructOpt {
+    CStructOpt { outer: 0, a: 7, b: 1, c: -3, d: 0 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_none() -> CStructOpt {
+    CStructOpt { outer: 1, a: 0, b: 0, c: 0, d: 0 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_echo(x: CStructOpt) -> CStructOpt {
+    x
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_ok() -> CStructRes {
+    CStructRes { outer: 0, a: 1, b: 0, c: 2, d: 1 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_err() -> CStructRes {
+    CStructRes { outer: 1, a: -4, b: 1, c: 9, d: 0 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_echo(x: CStructRes) -> CStructRes {
+    x
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_rows_echo(xs: CList) -> CList {
+    xs
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_rows_make() -> CList {
+    let rows = [
+        CStructOpt { outer: 0, a: 1, b: 1, c: 2, d: 0 },
+        CStructOpt { outer: 1, a: 0, b: 0, c: 0, d: 0 },
+    ];
+    let ptr = unsafe { octo_alloc((rows.len() * std::mem::size_of::<CStructOpt>()) as i64) };
+    for (index, row) in rows.iter().enumerate() {
+        unsafe {
+            (ptr.add(index * std::mem::size_of::<CStructOpt>()) as *mut CStructOpt).write(*row)
+        };
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_rows_make() -> CList {
+    let rows = [
+        CStructRes { outer: 0, a: 2, b: 0, c: -3, d: 1 },
+        CStructRes { outer: 1, a: 7, b: 1, c: 0, d: 0 },
+    ];
+    let ptr = unsafe { octo_alloc((rows.len() * std::mem::size_of::<CStructRes>()) as i64) };
+    for (index, row) in rows.iter().enumerate() {
+        unsafe {
+            (ptr.add(index * std::mem::size_of::<CStructRes>()) as *mut CStructRes).write(*row)
+        };
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_tup_opt_make() -> CTupleOpt {
+    CTupleOpt { outer: 0, a: 7, b: 1, c: -3 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_tup_opt_echo(x: CTupleOpt) -> CTupleOpt {
+    x
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_tup_res_ok() -> CTupleRes {
+    CTupleRes { outer: 0, a: 1, b: 0, c: 2 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_tup_res_err() -> CTupleRes {
+    CTupleRes { outer: 1, a: 1, b: -4, c: 0 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_tup_res_echo(x: CTupleRes) -> CTupleRes {
+    x
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_tup_opt_rows_make() -> CList {
+    let rows = [
+        CTupleOpt { outer: 0, a: 1, b: 1, c: 2 },
+        CTupleOpt { outer: 1, a: 0, b: 0, c: 0 },
+    ];
+    let ptr = unsafe { octo_alloc((rows.len() * std::mem::size_of::<CTupleOpt>()) as i64) };
+    for (index, row) in rows.iter().enumerate() {
+        unsafe {
+            (ptr.add(index * std::mem::size_of::<CTupleOpt>()) as *mut CTupleOpt).write(*row)
+        };
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_tup_res_rows_make() -> CList {
+    let rows = [
+        CTupleRes { outer: 0, a: 2, b: 0, c: -3 },
+        CTupleRes { outer: 1, a: 1, b: 7, c: 0 },
+    ];
+    let ptr = unsafe { octo_alloc((rows.len() * std::mem::size_of::<CTupleRes>()) as i64) };
+    for (index, row) in rows.iter().enumerate() {
+        unsafe {
+            (ptr.add(index * std::mem::size_of::<CTupleRes>()) as *mut CTupleRes).write(*row)
+        };
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+"#,
+    )
+    .expect("write wide scalar struct/tuple option/result bridge");
+    let bridge = temp
+        .path()
+        .join("libocto_wide_scalar_struct_tuple_optres_bridge.so");
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+    let cdylib = Command::new(&rustc)
+        .args([
+            "--edition=2024",
+            "-C",
+            "panic=abort",
+            "-C",
+            "opt-level=2",
+            "--crate-type=cdylib",
+            "-o",
+        ])
+        .arg(&bridge)
+        .arg(&bridge_source)
+        .output()
+        .expect("rustc starts");
+    assert!(
+        cdylib.status.success(),
+        "failed to build bridge cdylib: {}",
+        stderr(&cdylib)
+    );
+    let source = temp
+        .path()
+        .join("extern_wide_scalar_struct_tuple_option_results.octo");
+    fs::write(
+        &source,
+        r#"struct Wide:
+    a: Int
+    b: Bool
+    c: Int
+    d: Bool
+
+struct Narrow:
+    a: Int
+    b: Bool
+    c: Int
+
+extern "C":
+    def rs_opt_make() -> Option[Wide]
+    def rs_opt_none() -> Option[Wide]
+    def rs_opt_echo(x: Option[Wide]) -> Option[Wide]
+    def rs_res_ok() -> Result[Wide, Narrow]
+    def rs_res_err() -> Result[Wide, Narrow]
+    def rs_res_echo(x: Result[Wide, Narrow]) -> Result[Wide, Narrow]
+    def rs_opt_rows_echo(xs: List[Option[Wide]]) -> List[Option[Wide]]
+    def rs_opt_rows_make() -> List[Option[Wide]]
+    def rs_res_rows_make() -> List[Result[Wide, Narrow]]
+    def rs_tup_opt_make() -> Option[(Int, Bool, Int)]
+    def rs_tup_opt_echo(x: Option[(Int, Bool, Int)]) -> Option[(Int, Bool, Int)]
+    def rs_tup_res_ok() -> Result[(Int, Bool, Int), (Bool, Int)]
+    def rs_tup_res_err() -> Result[(Int, Bool, Int), (Bool, Int)]
+    def rs_tup_res_echo(x: Result[(Int, Bool, Int), (Bool, Int)]) -> Result[(Int, Bool, Int), (Bool, Int)]
+    def rs_tup_opt_rows_make() -> List[Option[(Int, Bool, Int)]]
+    def rs_tup_res_rows_make() -> List[Result[(Int, Bool, Int), (Bool, Int)]]
+
+def bit(value: Bool) -> Int:
+    if value:
+        return 1
+    return 0
+
+def show_struct_opt(o: Option[Wide]):
+    match o:
+        case Some(w):
+            print(0)
+            print(w.a)
+            print(bit(w.b))
+            print(w.c)
+            print(bit(w.d))
+        case None:
+            print(1)
+            print(0)
+            print(0)
+            print(0)
+            print(0)
+
+def show_struct_res(r: Result[Wide, Narrow]):
+    match r:
+        case Ok(w):
+            print(0)
+            print(w.a)
+            print(bit(w.b))
+            print(w.c)
+            print(bit(w.d))
+        case Err(e):
+            print(1)
+            print(e.a)
+            print(bit(e.b))
+            print(e.c)
+            print(0)
+
+def show_tuple_opt(o: Option[(Int, Bool, Int)]):
+    match o:
+        case Some(p):
+            print(0)
+            print(p.0)
+            print(bit(p.1))
+            print(p.2)
+        case None:
+            print(1)
+            print(0)
+            print(0)
+            print(0)
+
+def show_tuple_res(r: Result[(Int, Bool, Int), (Bool, Int)]):
+    match r:
+        case Ok(p):
+            print(0)
+            print(p.0)
+            print(bit(p.1))
+            print(p.2)
+        case Err(q):
+            print(1)
+            print(bit(q.0))
+            print(q.1)
+            print(0)
+
+def main():
+    show_struct_opt(rs_opt_make())
+    show_struct_opt(rs_opt_none())
+    show_struct_opt(rs_opt_echo(Some(Wide(9, True, -2, False))))
+    show_struct_res(rs_res_ok())
+    show_struct_res(rs_res_err())
+    show_struct_res(rs_res_echo(Err(Narrow(5, False, 8))))
+    os: List[Option[Wide]] = [Some(Wide(1, True, 2, False)), None]
+    oy: List[Option[Wide]] = rs_opt_rows_echo(os)
+    for i in 0..len(oy):
+        show_struct_opt(oy[i])
+    oz: List[Option[Wide]] = rs_opt_rows_make()
+    for i in 0..len(oz):
+        show_struct_opt(oz[i])
+    rz: List[Result[Wide, Narrow]] = rs_res_rows_make()
+    for i in 0..len(rz):
+        show_struct_res(rz[i])
+    show_tuple_opt(rs_tup_opt_make())
+    show_tuple_opt(rs_tup_opt_echo(Some((9, True, -2))))
+    show_tuple_res(rs_tup_res_ok())
+    show_tuple_res(rs_tup_res_err())
+    show_tuple_res(rs_tup_res_echo(Ok((2, False, -3))))
+    tz: List[Option[(Int, Bool, Int)]] = rs_tup_opt_rows_make()
+    for i in 0..len(tz):
+        show_tuple_opt(tz[i])
+    tr: List[Result[(Int, Bool, Int), (Bool, Int)]] = rs_tup_res_rows_make()
+    for i in 0..len(tr):
+        show_tuple_res(tr[i])
+"#,
+    )
+    .expect("write extern wide scalar struct/tuple option/result fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let bridge_str = bridge.to_str().expect("utf-8 path");
+    let llvm_run = octo(None)
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("llvm run starts");
+    let owned_run = octo(Some("owned"))
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("owned run starts");
+    assert_eq!(
+        owned_run.status.code(),
+        llvm_run.status.code(),
+        "exit mismatch; owned stderr: {}",
+        stderr(&owned_run)
+    );
+    assert_eq!(stdout(&owned_run), stdout(&llvm_run), "stdout mismatch");
+    assert_eq!(stderr(&owned_run), stderr(&llvm_run), "stderr mismatch");
+    let expected = "0\n7\n1\n-3\n0\n1\n0\n0\n0\n0\n0\n9\n1\n-2\n0\n0\n1\n0\n2\n1\n1\n-4\n1\n9\n0\n1\n5\n0\n8\n0\n0\n1\n1\n2\n0\n1\n0\n0\n0\n0\n0\n1\n1\n2\n0\n1\n0\n0\n0\n0\n0\n2\n0\n-3\n1\n1\n7\n1\n0\n0\n0\n7\n1\n-3\n0\n9\n1\n-2\n0\n1\n0\n2\n1\n1\n-4\n0\n0\n2\n0\n-3\n0\n1\n1\n2\n1\n0\n0\n0\n0\n2\n0\n-3\n1\n1\n7\n0\n";
+    assert_eq!(stdout(&llvm_run), expected);
+}

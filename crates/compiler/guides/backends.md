@@ -125,6 +125,17 @@
     normalized `Bool` fields, and zeroed inactive/short-side words; `abi.rs`
     owns defs-aware row sizing and `byval`/hidden-`sret` memory placement,
     and LLVM/owned/wasm share matching list strides.
+  - D420 extends C-ABI `Option`/`Result` payload values and list rows over
+    scalar user structs and scalar structural tuples to any field/element
+    count: one-/two-field struct and two-element tuple payloads keep the
+    legacy 24-byte `%T.COptionStruct`/`%T.CResultStruct`/
+    `%T.COptionTuple`/`%T.CResultTuple` rows, while wider payloads use
+    `%T.COptionStruct_<Name>`/`%T.CResultStruct_<Ok>_<Err>` and flattened
+    `%T.COptionTuple_<N>`/`%T.CResultTuple_<Ok>_<Err>` rows of
+    `1 + max(payload C words)` `i64` words with normalized outer tags and
+    payload `Bool` fields and zeroed inactive/short-side words; `abi.rs` owns
+    widened row sizing and `byval`/hidden-`sret` memory placement, and
+    LLVM/owned/wasm share matching list strides.
   - pinned native Rust ABI: `extern "Rust":` / `export "Rust"` and
     `build --rust-crate` generated Rust crates (D026–D028), pinned to the
     measured `rust-1.96.0-x86_64-unknown-linux-gnu` profile (no aggregates or

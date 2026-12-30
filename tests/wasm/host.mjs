@@ -6004,6 +6004,231 @@ console.log(`wasm_wide_res_rows_make=${wideResRowsMakeRendered}`);
 if (wideResRowsMake.ptr) e.octo_free(wideResRowsMake.ptr);
 e.octo_free(wideResRowsMakeOut);
 
+
+// D420: wide scalar struct Option/Result rows (5 words) and wide scalar
+// tuple Option/Result rows (4 words).
+function readCWordsRow(out, words) {
+  const base = Number(out);
+  return Array.from({ length: words }, (_, index) =>
+    Number(dv().getBigInt64(base + index * 8, true)),
+  );
+}
+
+function readCWordsRowList(list, words) {
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    const base = list.ptr + index * words * 8;
+    rows.push(
+      Array.from({ length: words }, (_, word) =>
+        Number(dv().getBigInt64(base + word * 8, true)),
+      ),
+    );
+  }
+  return `${list.len}:${rows.map((row) => `[${row.join(",")}]`).join(";")}`;
+}
+
+const wstructOptOut = e.octo_alloc(40n);
+e.wasm_wstruct_opt_make(wstructOptOut);
+const wstructOptMade = readCWordsRow(wstructOptOut, 5);
+check(wstructOptMade.join(",") === "0,7,1,-3,0", `wstruct opt make ${wstructOptMade}`);
+console.log(`wasm_wstruct_opt_make=${wstructOptMade.join(",")}`);
+e.wasm_wstruct_opt_none(wstructOptOut);
+const wstructOptNone = readCWordsRow(wstructOptOut, 5);
+check(wstructOptNone.join(",") === "1,0,0,0,0", `wstruct opt none ${wstructOptNone}`);
+console.log(`wasm_wstruct_opt_none=${wstructOptNone.join(",")}`);
+e.wasm_wstruct_opt_echo(wstructOptOut, 0n, 9n, 2n, -2n, 5n);
+const wstructOptSome = readCWordsRow(wstructOptOut, 5);
+check(wstructOptSome.join(",") === "0,9,1,-2,1", `wstruct opt some ${wstructOptSome}`);
+console.log(`wasm_wstruct_opt_echo_some=${wstructOptSome.join(",")}`);
+e.wasm_wstruct_opt_echo(wstructOptOut, 7n, 5n, 1n, 2n, 3n);
+const wstructOptBad = readCWordsRow(wstructOptOut, 5);
+check(wstructOptBad.join(",") === "1,0,0,0,0", `wstruct opt bad ${wstructOptBad}`);
+console.log(`wasm_wstruct_opt_echo_bad_outer=${wstructOptBad.join(",")}`);
+e.octo_free(wstructOptOut);
+
+const wstructResOut = e.octo_alloc(40n);
+e.wasm_wstruct_res_ok(wstructResOut);
+const wstructResOk = readCWordsRow(wstructResOut, 5);
+check(wstructResOk.join(",") === "0,1,0,2,1", `wstruct res ok ${wstructResOk}`);
+console.log(`wasm_wstruct_res_ok=${wstructResOk.join(",")}`);
+e.wasm_wstruct_res_err(wstructResOut);
+const wstructResErr = readCWordsRow(wstructResOut, 5);
+check(wstructResErr.join(",") === "1,-4,1,9,0", `wstruct res err ${wstructResErr}`);
+console.log(`wasm_wstruct_res_err=${wstructResErr.join(",")}`);
+e.wasm_wstruct_res_echo(wstructResOut, 2n, 5n, -7n, 8n, 99n);
+const wstructResEcho = readCWordsRow(wstructResOut, 5);
+check(wstructResEcho.join(",") === "1,5,1,8,0", `wstruct res echo ${wstructResEcho}`);
+console.log(`wasm_wstruct_res_echo_err=${wstructResEcho.join(",")}`);
+e.octo_free(wstructResOut);
+
+const wstructOptRowsEchoOut = e.octo_alloc(16n);
+const wstructOptRowsEchoInput = e.octo_alloc(120n);
+const wstructOptRowsEchoRaw = [
+  [0, 1, 1, 99, 99],
+  [1, 2, 3, 4, 5],
+  [0, 9, 4, 0, -5],
+];
+for (const [index, row] of wstructOptRowsEchoRaw.entries()) {
+  for (const [word, value] of row.entries()) {
+    dv().setBigInt64(Number(wstructOptRowsEchoInput) + index * 40 + word * 8, BigInt(value), true);
+  }
+}
+e.wasm_wstruct_opt_rows_echo(wstructOptRowsEchoOut, wstructOptRowsEchoInput, 3n);
+const wstructOptRowsEcho = readCList(wstructOptRowsEchoOut);
+const wstructOptRowsEchoRendered = readCWordsRowList(wstructOptRowsEcho, 5);
+check(
+  wstructOptRowsEchoRendered === "3:[0,1,1,99,1];[1,0,0,0,0];[0,9,1,0,1]",
+  `wstruct opt rows echo ${wstructOptRowsEchoRendered}`,
+);
+console.log(`wasm_wstruct_opt_rows_echo=${wstructOptRowsEchoRendered}`);
+if (wstructOptRowsEcho.ptr) e.octo_free(wstructOptRowsEcho.ptr);
+e.octo_free(wstructOptRowsEchoOut);
+
+const wstructOptRowsMakeOut = e.octo_alloc(16n);
+e.wasm_wstruct_opt_rows_make(wstructOptRowsMakeOut);
+const wstructOptRowsMake = readCList(wstructOptRowsMakeOut);
+const wstructOptRowsMakeRendered = readCWordsRowList(wstructOptRowsMake, 5);
+check(
+  wstructOptRowsMakeRendered === "2:[0,1,1,2,0];[1,0,0,0,0]",
+  `wstruct opt rows make ${wstructOptRowsMakeRendered}`,
+);
+console.log(`wasm_wstruct_opt_rows_make=${wstructOptRowsMakeRendered}`);
+if (wstructOptRowsMake.ptr) e.octo_free(wstructOptRowsMake.ptr);
+e.octo_free(wstructOptRowsMakeOut);
+
+const wstructResRowsEchoOut = e.octo_alloc(16n);
+const wstructResRowsEchoInput = e.octo_alloc(80n);
+const wstructResRowsEchoRaw = [
+  [0, 2, 0, 6, 7],
+  [5, 2, 9, 1, -3],
+];
+for (const [index, row] of wstructResRowsEchoRaw.entries()) {
+  for (const [word, value] of row.entries()) {
+    dv().setBigInt64(Number(wstructResRowsEchoInput) + index * 40 + word * 8, BigInt(value), true);
+  }
+}
+e.wasm_wstruct_res_rows_echo(wstructResRowsEchoOut, wstructResRowsEchoInput, 2n);
+const wstructResRowsEcho = readCList(wstructResRowsEchoOut);
+const wstructResRowsEchoRendered = readCWordsRowList(wstructResRowsEcho, 5);
+check(
+  wstructResRowsEchoRendered === "2:[0,2,0,6,1];[1,2,1,1,0]",
+  `wstruct res rows echo ${wstructResRowsEchoRendered}`,
+);
+console.log(`wasm_wstruct_res_rows_echo=${wstructResRowsEchoRendered}`);
+if (wstructResRowsEcho.ptr) e.octo_free(wstructResRowsEcho.ptr);
+e.octo_free(wstructResRowsEchoOut);
+
+const wstructResRowsMakeOut = e.octo_alloc(16n);
+e.wasm_wstruct_res_rows_make(wstructResRowsMakeOut);
+const wstructResRowsMake = readCList(wstructResRowsMakeOut);
+const wstructResRowsMakeRendered = readCWordsRowList(wstructResRowsMake, 5);
+check(
+  wstructResRowsMakeRendered === "2:[0,2,0,-3,1];[1,7,1,0,0]",
+  `wstruct res rows make ${wstructResRowsMakeRendered}`,
+);
+console.log(`wasm_wstruct_res_rows_make=${wstructResRowsMakeRendered}`);
+if (wstructResRowsMake.ptr) e.octo_free(wstructResRowsMake.ptr);
+e.octo_free(wstructResRowsMakeOut);
+
+const wtupleOptOut = e.octo_alloc(32n);
+e.wasm_wtuple_opt_make(wtupleOptOut);
+const wtupleOptMade = readCWordsRow(wtupleOptOut, 4);
+check(wtupleOptMade.join(",") === "0,7,1,-3", `wtuple opt make ${wtupleOptMade}`);
+console.log(`wasm_wtuple_opt_make=${wtupleOptMade.join(",")}`);
+e.wasm_wtuple_opt_none(wtupleOptOut);
+const wtupleOptNone = readCWordsRow(wtupleOptOut, 4);
+check(wtupleOptNone.join(",") === "1,0,0,0", `wtuple opt none ${wtupleOptNone}`);
+console.log(`wasm_wtuple_opt_none=${wtupleOptNone.join(",")}`);
+e.wasm_wtuple_opt_echo(wtupleOptOut, 0n, 9n, 2n, -3n);
+const wtupleOptSome = readCWordsRow(wtupleOptOut, 4);
+check(wtupleOptSome.join(",") === "0,9,1,-3", `wtuple opt some ${wtupleOptSome}`);
+console.log(`wasm_wtuple_opt_echo_some=${wtupleOptSome.join(",")}`);
+e.octo_free(wtupleOptOut);
+
+const wtupleResOut = e.octo_alloc(32n);
+e.wasm_wtuple_res_ok(wtupleResOut);
+const wtupleResOk = readCWordsRow(wtupleResOut, 4);
+check(wtupleResOk.join(",") === "0,1,0,2", `wtuple res ok ${wtupleResOk}`);
+console.log(`wasm_wtuple_res_ok=${wtupleResOk.join(",")}`);
+e.wasm_wtuple_res_err(wtupleResOut);
+const wtupleResErr = readCWordsRow(wtupleResOut, 4);
+check(wtupleResErr.join(",") === "1,1,-4,0", `wtuple res err ${wtupleResErr}`);
+console.log(`wasm_wtuple_res_err=${wtupleResErr.join(",")}`);
+e.wasm_wtuple_res_echo(wtupleResOut, 5n, 1n, -7n, 99n);
+const wtupleResEcho = readCWordsRow(wtupleResOut, 4);
+check(wtupleResEcho.join(",") === "1,1,-7,0", `wtuple res echo ${wtupleResEcho}`);
+console.log(`wasm_wtuple_res_echo_err=${wtupleResEcho.join(",")}`);
+e.octo_free(wtupleResOut);
+
+const wtupleOptRowsEchoOut = e.octo_alloc(16n);
+const wtupleOptRowsEchoInput = e.octo_alloc(96n);
+const wtupleOptRowsEchoRaw = [
+  [0, 1, 1, 99],
+  [1, 2, 3, 4],
+  [0, 9, 4, -5],
+];
+for (const [index, row] of wtupleOptRowsEchoRaw.entries()) {
+  for (const [word, value] of row.entries()) {
+    dv().setBigInt64(Number(wtupleOptRowsEchoInput) + index * 32 + word * 8, BigInt(value), true);
+  }
+}
+e.wasm_wtuple_opt_rows_echo(wtupleOptRowsEchoOut, wtupleOptRowsEchoInput, 3n);
+const wtupleOptRowsEcho = readCList(wtupleOptRowsEchoOut);
+const wtupleOptRowsEchoRendered = readCWordsRowList(wtupleOptRowsEcho, 4);
+check(
+  wtupleOptRowsEchoRendered === "3:[0,1,1,99];[1,0,0,0];[0,9,1,-5]",
+  `wtuple opt rows echo ${wtupleOptRowsEchoRendered}`,
+);
+console.log(`wasm_wtuple_opt_rows_echo=${wtupleOptRowsEchoRendered}`);
+if (wtupleOptRowsEcho.ptr) e.octo_free(wtupleOptRowsEcho.ptr);
+e.octo_free(wtupleOptRowsEchoOut);
+
+const wtupleOptRowsMakeOut = e.octo_alloc(16n);
+e.wasm_wtuple_opt_rows_make(wtupleOptRowsMakeOut);
+const wtupleOptRowsMake = readCList(wtupleOptRowsMakeOut);
+const wtupleOptRowsMakeRendered = readCWordsRowList(wtupleOptRowsMake, 4);
+check(
+  wtupleOptRowsMakeRendered === "2:[0,1,1,2];[1,0,0,0]",
+  `wtuple opt rows make ${wtupleOptRowsMakeRendered}`,
+);
+console.log(`wasm_wtuple_opt_rows_make=${wtupleOptRowsMakeRendered}`);
+if (wtupleOptRowsMake.ptr) e.octo_free(wtupleOptRowsMake.ptr);
+e.octo_free(wtupleOptRowsMakeOut);
+
+const wtupleResRowsEchoOut = e.octo_alloc(16n);
+const wtupleResRowsEchoInput = e.octo_alloc(64n);
+const wtupleResRowsEchoRaw = [
+  [0, 2, 0, -3],
+  [5, 1, 1, -9],
+];
+for (const [index, row] of wtupleResRowsEchoRaw.entries()) {
+  for (const [word, value] of row.entries()) {
+    dv().setBigInt64(Number(wtupleResRowsEchoInput) + index * 32 + word * 8, BigInt(value), true);
+  }
+}
+e.wasm_wtuple_res_rows_echo(wtupleResRowsEchoOut, wtupleResRowsEchoInput, 2n);
+const wtupleResRowsEcho = readCList(wtupleResRowsEchoOut);
+const wtupleResRowsEchoRendered = readCWordsRowList(wtupleResRowsEcho, 4);
+check(
+  wtupleResRowsEchoRendered === "2:[0,2,0,-3];[1,1,1,0]",
+  `wtuple res rows echo ${wtupleResRowsEchoRendered}`,
+);
+console.log(`wasm_wtuple_res_rows_echo=${wtupleResRowsEchoRendered}`);
+if (wtupleResRowsEcho.ptr) e.octo_free(wtupleResRowsEcho.ptr);
+e.octo_free(wtupleResRowsEchoOut);
+
+const wtupleResRowsMakeOut = e.octo_alloc(16n);
+e.wasm_wtuple_res_rows_make(wtupleResRowsMakeOut);
+const wtupleResRowsMake = readCList(wtupleResRowsMakeOut);
+const wtupleResRowsMakeRendered = readCWordsRowList(wtupleResRowsMake, 4);
+check(
+  wtupleResRowsMakeRendered === "2:[0,2,0,-3];[1,1,7,0]",
+  `wtuple res rows make ${wtupleResRowsMakeRendered}`,
+);
+console.log(`wasm_wtuple_res_rows_make=${wtupleResRowsMakeRendered}`);
+if (wtupleResRowsMake.ptr) e.octo_free(wtupleResRowsMake.ptr);
+e.octo_free(wtupleResRowsMakeOut);
+
 e.octo_runtime_finish();
 console.log("wasm_finish=ok");
 

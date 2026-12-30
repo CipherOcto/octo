@@ -607,14 +607,106 @@ fn c_abi_affine_user_enum_ty(program: &mir::Program, ty: &Ty) -> bool {
             .any(|variant| matches!(variant.fields.as_slice(), [Ty::Str]))
 }
 
+/// C-ABI qword count of a scalar user struct payload inside an
+/// `Option`/`Result` row (D420): its D416 C row width.
+fn c_abi_struct_payload_c_qwords(program: &mir::Program, ty: &Ty) -> usize {
+    c_abi_scalar_struct_c_words(c_abi_scalar_struct_fields(program, ty).len())
+}
+
+/// C-ABI qword count of a scalar structural tuple payload inside an
+/// `Option`/`Result` row (D420): its D417 C row width.
+fn c_abi_tuple_payload_c_qwords(ty: &Ty) -> usize {
+    c_abi_scalar_tuple_c_words(c_abi_scalar_tuple_arity(ty))
+}
+
+/// C-ABI qword count of a struct-payload `Option[S]` row (D355, D420): one
+/// outer tag word plus the struct C row words.
+fn c_abi_struct_option_qwords(program: &mir::Program, ty: &Ty) -> usize {
+    let Ty::Option(inner) = ty else {
+        unreachable!("C ABI struct option type expected")
+    };
+    1 + c_abi_struct_payload_c_qwords(program, inner)
+}
+
+/// C-ABI qword count of a struct-payload `Result[S1, S2]` row (D355, D420):
+/// one outer tag word plus the wider side's struct C row words.
+fn c_abi_struct_result_qwords(program: &mir::Program, ty: &Ty) -> usize {
+    let Ty::Result(ok, err) = ty else {
+        unreachable!("C ABI struct result type expected")
+    };
+    1 + c_abi_struct_payload_c_qwords(program, ok).max(c_abi_struct_payload_c_qwords(program, err))
+}
+
+/// C-ABI qword count of a tuple-payload `Option[T]` row (D351, D420): one
+/// outer tag word plus the tuple C row words.
+fn c_abi_tuple_option_qwords(program: &mir::Program, ty: &Ty) -> usize {
+    let _ = program;
+    let Ty::Option(inner) = ty else {
+        unreachable!("C ABI tuple option type expected")
+    };
+    1 + c_abi_tuple_payload_c_qwords(inner)
+}
+
+/// C-ABI qword count of a tuple-payload `Result[T1, T2]` row (D351, D420):
+/// one outer tag word plus the wider side's tuple C row words.
+fn c_abi_tuple_result_qwords(program: &mir::Program, ty: &Ty) -> usize {
+    let _ = program;
+    let Ty::Result(ok, err) = ty else {
+        unreachable!("C ABI tuple result type expected")
+    };
+    1 + c_abi_tuple_payload_c_qwords(ok).max(c_abi_tuple_payload_c_qwords(err))
+}
+
+/// True when a struct-payload `Option[S]` row is wider than the legacy
+/// three-word row (D420).
+fn c_abi_struct_option_wide(program: &mir::Program, ty: &Ty) -> bool {
+    c_abi_struct_option_ty(program, ty) && c_abi_struct_option_qwords(program, ty) > 3
+}
+
+/// True when a struct-payload `Result[S1, S2]` row is wider than the legacy
+/// three-word row (D420).
+fn c_abi_struct_result_wide(program: &mir::Program, ty: &Ty) -> bool {
+    c_abi_struct_result_ty(program, ty) && c_abi_struct_result_qwords(program, ty) > 3
+}
+
+/// True when a tuple-payload `Option[T]` row is wider than the legacy
+/// three-word row (D420).
+fn c_abi_tuple_option_wide(program: &mir::Program, ty: &Ty) -> bool {
+    c_abi_tuple_option_ty(ty) && c_abi_tuple_option_qwords(program, ty) > 3
+}
+
+/// True when a tuple-payload `Result[T1, T2]` row is wider than the legacy
+/// three-word row (D420).
+fn c_abi_tuple_result_wide(program: &mir::Program, ty: &Ty) -> bool {
+    c_abi_tuple_result_ty(ty) && c_abi_tuple_result_qwords(program, ty) > 3
+}
+
+/// Bool normalization flags for the payload fields of a scalar user struct
+/// (D420); one flag per field, in declaration order.
+fn c_abi_scalar_struct_field_bools(program: &mir::Program, ty: &Ty) -> Vec<bool> {
+    c_abi_scalar_struct_fields(program, ty)
+        .iter()
+        .map(|field| *field == Ty::Bool)
+        .collect()
+}
+
+/// Bool normalization flags for the elements of a scalar structural tuple
+/// (D420); one flag per element, in order.
+fn c_abi_scalar_tuple_elem_bools(ty: &Ty) -> Vec<bool> {
+    let Ty::Tuple(elems) = ty else {
+        unreachable!("scalar tuple type expected")
+    };
+    elems.iter().map(|elem| *elem == Ty::Bool).collect()
+}
+
 /// True for a standalone `Option[S]` C-ABI value where `S` is a validated
-/// one- or two-field scalar user struct (D355).
+/// scalar user struct (D355, D420).
 fn c_abi_struct_option_ty(program: &mir::Program, ty: &Ty) -> bool {
     matches!(ty, Ty::Option(inner) if c_abi_scalar_struct_payload_ty(program, inner))
 }
 
 /// True for a standalone `Result[S1, S2]` C-ABI value where both sides are
-/// validated one- or two-field scalar user structs (D355).
+/// validated scalar user structs (D355, D420).
 fn c_abi_struct_result_ty(program: &mir::Program, ty: &Ty) -> bool {
     matches!(ty, Ty::Result(ok, err)
         if c_abi_scalar_struct_payload_ty(program, ok)
@@ -674,19 +766,9 @@ fn c_abi_scalar_struct_ty(program: &mir::Program, ty: &Ty) -> bool {
 }
 
 /// True for a scalar user struct admissible as an `Option`/`Result` C-ABI
-/// payload: one or two `Int`/`Bool` fields (D355).
+/// payload: any number of `Int`/`Bool` fields (D355, D420).
 fn c_abi_scalar_struct_payload_ty(program: &mir::Program, ty: &Ty) -> bool {
-    let Ty::Struct(name) = ty else {
-        return false;
-    };
-    let Some(def) = program.structs.iter().find(|def| &def.name == name) else {
-        return false;
-    };
-    (1..=2).contains(&def.fields.len())
-        && def
-            .fields
-            .iter()
-            .all(|field| matches!(field.ty, Ty::Int | Ty::Bool))
+    c_abi_scalar_struct_ty(program, ty)
 }
 
 /// Field types of a validated C-ABI scalar user struct.
@@ -1070,6 +1152,18 @@ fn c_abi_param_passing(program: &mir::Program, ty: &Ty) -> Option<CAbiArgPassing
         )),
         ty if c_abi_enum_result_ty(program, ty) => Some(CAbiArgPassing::Memory(
             c_abi_enum_result_qwords(program, ty) * 8,
+        )),
+        ty if c_abi_struct_option_ty(program, ty) => Some(CAbiArgPassing::Memory(
+            c_abi_struct_option_qwords(program, ty) * 8,
+        )),
+        ty if c_abi_struct_result_ty(program, ty) => Some(CAbiArgPassing::Memory(
+            c_abi_struct_result_qwords(program, ty) * 8,
+        )),
+        ty if c_abi_tuple_option_ty(ty) => Some(CAbiArgPassing::Memory(
+            c_abi_tuple_option_qwords(program, ty) * 8,
+        )),
+        ty if c_abi_tuple_result_ty(ty) => Some(CAbiArgPassing::Memory(
+            c_abi_tuple_result_qwords(program, ty) * 8,
         )),
         ty if c_abi_large_ty(program, ty) => Some(CAbiArgPassing::Memory(c_abi_large_bytes(ty))),
         _ => None,
@@ -3116,6 +3210,15 @@ fn type_scratch_qwords(
 ) {
     if let Some(qwords) = layout::payload_qwords(program, ty) {
         *max = (*max).max(qwords);
+    }
+    if c_abi_struct_option_ty(program, ty) {
+        *max = (*max).max(c_abi_struct_option_qwords(program, ty));
+    } else if c_abi_struct_result_ty(program, ty) {
+        *max = (*max).max(c_abi_struct_result_qwords(program, ty));
+    } else if c_abi_tuple_option_ty(ty) {
+        *max = (*max).max(c_abi_tuple_option_qwords(program, ty));
+    } else if c_abi_tuple_result_ty(ty) {
+        *max = (*max).max(c_abi_tuple_result_qwords(program, ty));
     }
     match ty {
         Ty::List(inner) | Ty::Option(inner) => {
@@ -8417,129 +8520,165 @@ impl<'a> Emitter<'a> {
                         let CallArg::Value(operand) = arg else {
                             unreachable!("validated")
                         };
-                        let Ty::Option(inner) = ty else {
-                            unreachable!("validated")
-                        };
-                        let (bool0, bool1) = c_abi_scalar_tuple_bools(inner);
-                        let none = self.label("extern_opttuple_none");
-                        let ready = self.label("extern_opttuple_ready");
-                        let field2 = self.scratch_slot(block, 2);
-                        self.emit_enum_operand_base(function, operand, "r11");
-                        let _ = writeln!(self.out, "  mov rax, qword ptr [r11]");
-                        let _ = writeln!(self.out, "  test rax, rax");
-                        let _ = writeln!(self.out, "  setne al");
-                        let _ = writeln!(self.out, "  movzx eax, al");
-                        let _ = writeln!(self.out, "  mov qword ptr {field0}, rax");
-                        let _ = writeln!(self.out, "  test rax, rax");
-                        let _ = writeln!(self.out, "  jne {none}");
-                        self.emit_x86_copy_qword_norm("qword ptr [r11 + 8]", &field1, bool0);
-                        self.emit_x86_copy_qword_norm("qword ptr [r11 + 16]", &field2, bool1);
-                        let _ = writeln!(self.out, "  jmp {ready}");
-                        let _ = writeln!(self.out, "{none}:");
-                        let _ = writeln!(self.out, "  mov qword ptr {field1}, 0");
-                        let _ = writeln!(self.out, "  mov qword ptr {field2}, 0");
-                        let _ = writeln!(self.out, "{ready}:");
+                        if c_abi_tuple_option_wide(self.program, ty) {
+                            self.emit_enum_operand_base(function, operand, "rdi");
+                            let addr = self.scratch_lea(block);
+                            let _ = writeln!(self.out, "  lea rsi, {addr}");
+                            self.emit_tuple_option_row(ty, "rdi", "rsi", "extern_opttuple_arg");
+                        } else {
+                            let Ty::Option(inner) = ty else {
+                                unreachable!("validated")
+                            };
+                            let (bool0, bool1) = c_abi_scalar_tuple_bools(inner);
+                            let none = self.label("extern_opttuple_none");
+                            let ready = self.label("extern_opttuple_ready");
+                            let field2 = self.scratch_slot(block, 2);
+                            self.emit_enum_operand_base(function, operand, "r11");
+                            let _ = writeln!(self.out, "  mov rax, qword ptr [r11]");
+                            let _ = writeln!(self.out, "  test rax, rax");
+                            let _ = writeln!(self.out, "  setne al");
+                            let _ = writeln!(self.out, "  movzx eax, al");
+                            let _ = writeln!(self.out, "  mov qword ptr {field0}, rax");
+                            let _ = writeln!(self.out, "  test rax, rax");
+                            let _ = writeln!(self.out, "  jne {none}");
+                            self.emit_x86_copy_qword_norm("qword ptr [r11 + 8]", &field1, bool0);
+                            self.emit_x86_copy_qword_norm("qword ptr [r11 + 16]", &field2, bool1);
+                            let _ = writeln!(self.out, "  jmp {ready}");
+                            let _ = writeln!(self.out, "{none}:");
+                            let _ = writeln!(self.out, "  mov qword ptr {field1}, 0");
+                            let _ = writeln!(self.out, "  mov qword ptr {field2}, 0");
+                            let _ = writeln!(self.out, "{ready}:");
+                        }
                     }
                     ty if c_abi_tuple_result_ty(ty) => {
                         let CallArg::Value(operand) = arg else {
                             unreachable!("validated")
                         };
-                        let Ty::Result(ok, err) = ty else {
-                            unreachable!("validated")
-                        };
-                        let (ok0, ok1) = c_abi_scalar_tuple_bools(ok);
-                        let (err0, err1) = c_abi_scalar_tuple_bools(err);
-                        let err_label = self.label("extern_restuple_err");
-                        let ready = self.label("extern_restuple_ready");
-                        let field2 = self.scratch_slot(block, 2);
-                        self.emit_enum_operand_base(function, operand, "r11");
-                        let _ = writeln!(self.out, "  mov rax, qword ptr [r11]");
-                        let _ = writeln!(self.out, "  test rax, rax");
-                        let _ = writeln!(self.out, "  setne al");
-                        let _ = writeln!(self.out, "  movzx eax, al");
-                        let _ = writeln!(self.out, "  mov qword ptr {field0}, rax");
-                        let _ = writeln!(self.out, "  test rax, rax");
-                        let _ = writeln!(self.out, "  jne {err_label}");
-                        self.emit_x86_copy_qword_norm("qword ptr [r11 + 8]", &field1, ok0);
-                        self.emit_x86_copy_qword_norm("qword ptr [r11 + 16]", &field2, ok1);
-                        let _ = writeln!(self.out, "  jmp {ready}");
-                        let _ = writeln!(self.out, "{err_label}:");
-                        self.emit_x86_copy_qword_norm("qword ptr [r11 + 8]", &field1, err0);
-                        self.emit_x86_copy_qword_norm("qword ptr [r11 + 16]", &field2, err1);
-                        let _ = writeln!(self.out, "{ready}:");
+                        if c_abi_tuple_result_wide(self.program, ty) {
+                            self.emit_enum_operand_base(function, operand, "rdi");
+                            let addr = self.scratch_lea(block);
+                            let _ = writeln!(self.out, "  lea rsi, {addr}");
+                            self.emit_tuple_result_row(ty, "rdi", "rsi", "extern_restuple_arg");
+                        } else {
+                            let Ty::Result(ok, err) = ty else {
+                                unreachable!("validated")
+                            };
+                            let (ok0, ok1) = c_abi_scalar_tuple_bools(ok);
+                            let (err0, err1) = c_abi_scalar_tuple_bools(err);
+                            let err_label = self.label("extern_restuple_err");
+                            let ready = self.label("extern_restuple_ready");
+                            let field2 = self.scratch_slot(block, 2);
+                            self.emit_enum_operand_base(function, operand, "r11");
+                            let _ = writeln!(self.out, "  mov rax, qword ptr [r11]");
+                            let _ = writeln!(self.out, "  test rax, rax");
+                            let _ = writeln!(self.out, "  setne al");
+                            let _ = writeln!(self.out, "  movzx eax, al");
+                            let _ = writeln!(self.out, "  mov qword ptr {field0}, rax");
+                            let _ = writeln!(self.out, "  test rax, rax");
+                            let _ = writeln!(self.out, "  jne {err_label}");
+                            self.emit_x86_copy_qword_norm("qword ptr [r11 + 8]", &field1, ok0);
+                            self.emit_x86_copy_qword_norm("qword ptr [r11 + 16]", &field2, ok1);
+                            let _ = writeln!(self.out, "  jmp {ready}");
+                            let _ = writeln!(self.out, "{err_label}:");
+                            self.emit_x86_copy_qword_norm("qword ptr [r11 + 8]", &field1, err0);
+                            self.emit_x86_copy_qword_norm("qword ptr [r11 + 16]", &field2, err1);
+                            let _ = writeln!(self.out, "{ready}:");
+                        }
                     }
                     ty if c_abi_struct_option_ty(self.program, ty) => {
                         let CallArg::Value(operand) = arg else {
                             unreachable!("validated")
                         };
-                        let Ty::Option(inner) = ty else {
-                            unreachable!("validated")
-                        };
-                        let inner_ty = inner.as_ref();
-                        let qwords = c_abi_scalar_struct_qwords(self.program, inner_ty);
-                        let (bool0, bool1) = c_abi_scalar_struct_bools(self.program, inner_ty);
-                        let none = self.label("extern_optstruct_none");
-                        let ready = self.label("extern_optstruct_ready");
-                        let field2 = self.scratch_slot(block, 2);
-                        self.emit_enum_operand_base(function, operand, "r11");
-                        let _ = writeln!(self.out, "  mov rax, qword ptr [r11]");
-                        let _ = writeln!(self.out, "  test rax, rax");
-                        let _ = writeln!(self.out, "  setne al");
-                        let _ = writeln!(self.out, "  movzx eax, al");
-                        let _ = writeln!(self.out, "  mov qword ptr {field0}, rax");
-                        let _ = writeln!(self.out, "  test rax, rax");
-                        let _ = writeln!(self.out, "  jne {none}");
-                        self.emit_x86_copy_qword_norm("qword ptr [r11 + 8]", &field1, bool0);
-                        if qwords >= 2 {
-                            self.emit_x86_copy_qword_norm("qword ptr [r11 + 16]", &field2, bool1);
+                        if c_abi_struct_option_wide(self.program, ty) {
+                            self.emit_enum_operand_base(function, operand, "rdi");
+                            let addr = self.scratch_lea(block);
+                            let _ = writeln!(self.out, "  lea rsi, {addr}");
+                            self.emit_struct_option_row(ty, "rdi", "rsi", "extern_optstruct_arg");
                         } else {
+                            let Ty::Option(inner) = ty else {
+                                unreachable!("validated")
+                            };
+                            let inner_ty = inner.as_ref();
+                            let qwords = c_abi_scalar_struct_qwords(self.program, inner_ty);
+                            let (bool0, bool1) = c_abi_scalar_struct_bools(self.program, inner_ty);
+                            let none = self.label("extern_optstruct_none");
+                            let ready = self.label("extern_optstruct_ready");
+                            let field2 = self.scratch_slot(block, 2);
+                            self.emit_enum_operand_base(function, operand, "r11");
+                            let _ = writeln!(self.out, "  mov rax, qword ptr [r11]");
+                            let _ = writeln!(self.out, "  test rax, rax");
+                            let _ = writeln!(self.out, "  setne al");
+                            let _ = writeln!(self.out, "  movzx eax, al");
+                            let _ = writeln!(self.out, "  mov qword ptr {field0}, rax");
+                            let _ = writeln!(self.out, "  test rax, rax");
+                            let _ = writeln!(self.out, "  jne {none}");
+                            self.emit_x86_copy_qword_norm("qword ptr [r11 + 8]", &field1, bool0);
+                            if qwords >= 2 {
+                                self.emit_x86_copy_qword_norm(
+                                    "qword ptr [r11 + 16]",
+                                    &field2,
+                                    bool1,
+                                );
+                            } else {
+                                let _ = writeln!(self.out, "  mov qword ptr {field2}, 0");
+                            }
+                            let _ = writeln!(self.out, "  jmp {ready}");
+                            let _ = writeln!(self.out, "{none}:");
+                            let _ = writeln!(self.out, "  mov qword ptr {field1}, 0");
                             let _ = writeln!(self.out, "  mov qword ptr {field2}, 0");
+                            let _ = writeln!(self.out, "{ready}:");
                         }
-                        let _ = writeln!(self.out, "  jmp {ready}");
-                        let _ = writeln!(self.out, "{none}:");
-                        let _ = writeln!(self.out, "  mov qword ptr {field1}, 0");
-                        let _ = writeln!(self.out, "  mov qword ptr {field2}, 0");
-                        let _ = writeln!(self.out, "{ready}:");
                     }
                     ty if c_abi_struct_result_ty(self.program, ty) => {
                         let CallArg::Value(operand) = arg else {
                             unreachable!("validated")
                         };
-                        let Ty::Result(ok, err) = ty else {
-                            unreachable!("validated")
-                        };
-                        let ok_ty = ok.as_ref();
-                        let err_ty = err.as_ref();
-                        let ok_qwords = c_abi_scalar_struct_qwords(self.program, ok_ty);
-                        let (ok0, ok1) = c_abi_scalar_struct_bools(self.program, ok_ty);
-                        let err_qwords = c_abi_scalar_struct_qwords(self.program, err_ty);
-                        let (err0, err1) = c_abi_scalar_struct_bools(self.program, err_ty);
-                        let err_label = self.label("extern_resstruct_err");
-                        let ready = self.label("extern_resstruct_ready");
-                        let field2 = self.scratch_slot(block, 2);
-                        self.emit_enum_operand_base(function, operand, "r11");
-                        let _ = writeln!(self.out, "  mov rax, qword ptr [r11]");
-                        let _ = writeln!(self.out, "  test rax, rax");
-                        let _ = writeln!(self.out, "  setne al");
-                        let _ = writeln!(self.out, "  movzx eax, al");
-                        let _ = writeln!(self.out, "  mov qword ptr {field0}, rax");
-                        let _ = writeln!(self.out, "  test rax, rax");
-                        let _ = writeln!(self.out, "  jne {err_label}");
-                        self.emit_x86_copy_qword_norm("qword ptr [r11 + 8]", &field1, ok0);
-                        if ok_qwords >= 2 {
-                            self.emit_x86_copy_qword_norm("qword ptr [r11 + 16]", &field2, ok1);
+                        if c_abi_struct_result_wide(self.program, ty) {
+                            self.emit_enum_operand_base(function, operand, "rdi");
+                            let addr = self.scratch_lea(block);
+                            let _ = writeln!(self.out, "  lea rsi, {addr}");
+                            self.emit_struct_result_row(ty, "rdi", "rsi", "extern_resstruct_arg");
                         } else {
-                            let _ = writeln!(self.out, "  mov qword ptr {field2}, 0");
+                            let Ty::Result(ok, err) = ty else {
+                                unreachable!("validated")
+                            };
+                            let ok_ty = ok.as_ref();
+                            let err_ty = err.as_ref();
+                            let ok_qwords = c_abi_scalar_struct_qwords(self.program, ok_ty);
+                            let (ok0, ok1) = c_abi_scalar_struct_bools(self.program, ok_ty);
+                            let err_qwords = c_abi_scalar_struct_qwords(self.program, err_ty);
+                            let (err0, err1) = c_abi_scalar_struct_bools(self.program, err_ty);
+                            let err_label = self.label("extern_resstruct_err");
+                            let ready = self.label("extern_resstruct_ready");
+                            let field2 = self.scratch_slot(block, 2);
+                            self.emit_enum_operand_base(function, operand, "r11");
+                            let _ = writeln!(self.out, "  mov rax, qword ptr [r11]");
+                            let _ = writeln!(self.out, "  test rax, rax");
+                            let _ = writeln!(self.out, "  setne al");
+                            let _ = writeln!(self.out, "  movzx eax, al");
+                            let _ = writeln!(self.out, "  mov qword ptr {field0}, rax");
+                            let _ = writeln!(self.out, "  test rax, rax");
+                            let _ = writeln!(self.out, "  jne {err_label}");
+                            self.emit_x86_copy_qword_norm("qword ptr [r11 + 8]", &field1, ok0);
+                            if ok_qwords >= 2 {
+                                self.emit_x86_copy_qword_norm("qword ptr [r11 + 16]", &field2, ok1);
+                            } else {
+                                let _ = writeln!(self.out, "  mov qword ptr {field2}, 0");
+                            }
+                            let _ = writeln!(self.out, "  jmp {ready}");
+                            let _ = writeln!(self.out, "{err_label}:");
+                            self.emit_x86_copy_qword_norm("qword ptr [r11 + 8]", &field1, err0);
+                            if err_qwords >= 2 {
+                                self.emit_x86_copy_qword_norm(
+                                    "qword ptr [r11 + 16]",
+                                    &field2,
+                                    err1,
+                                );
+                            } else {
+                                let _ = writeln!(self.out, "  mov qword ptr {field2}, 0");
+                            }
+                            let _ = writeln!(self.out, "{ready}:");
                         }
-                        let _ = writeln!(self.out, "  jmp {ready}");
-                        let _ = writeln!(self.out, "{err_label}:");
-                        self.emit_x86_copy_qword_norm("qword ptr [r11 + 8]", &field1, err0);
-                        if err_qwords >= 2 {
-                            self.emit_x86_copy_qword_norm("qword ptr [r11 + 16]", &field2, err1);
-                        } else {
-                            let _ = writeln!(self.out, "  mov qword ptr {field2}, 0");
-                        }
-                        let _ = writeln!(self.out, "{ready}:");
                     }
                     ty if c_abi_enum_option_ty(self.program, ty) => {
                         let CallArg::Value(operand) = arg else {
@@ -9611,124 +9750,160 @@ impl<'a> Emitter<'a> {
                 }
             }
             ty if c_abi_tuple_option_ty(ty) => {
-                let Ty::Option(inner) = ty else {
-                    unreachable!("validated")
-                };
-                let (bool0, bool1) = c_abi_scalar_tuple_bools(inner);
-                let tag = self.scratch_slot(0, 0);
-                let field0 = self.scratch_slot(0, 1);
-                let field1 = self.scratch_slot(0, 2);
-                let none = self.label("extern_opttuple_ret_none");
-                let ready = self.label("extern_opttuple_ret_ready");
-                let _ = writeln!(self.out, "  mov rax, qword ptr {tag}");
-                let _ = writeln!(self.out, "  test rax, rax");
-                let _ = writeln!(self.out, "  setne al");
-                let _ = writeln!(self.out, "  movzx eax, al");
-                let _ = writeln!(self.out, "  mov qword ptr {tag}, rax");
-                let _ = writeln!(self.out, "  test rax, rax");
-                let _ = writeln!(self.out, "  jne {none}");
-                self.emit_x86_copy_qword_norm(&format!("qword ptr {field0}"), &field0, bool0);
-                self.emit_x86_copy_qword_norm(&format!("qword ptr {field1}"), &field1, bool1);
-                let _ = writeln!(self.out, "  jmp {ready}");
-                let _ = writeln!(self.out, "{none}:");
-                let _ = writeln!(self.out, "  mov qword ptr {field0}, 0");
-                let _ = writeln!(self.out, "  mov qword ptr {field1}, 0");
-                let _ = writeln!(self.out, "{ready}:");
+                if c_abi_tuple_option_wide(self.program, ty) {
+                    let addr = self.scratch_lea(0);
+                    let _ = writeln!(self.out, "  lea rdi, {addr}");
+                    let _ = writeln!(self.out, "  lea rsi, {addr}");
+                    self.emit_tuple_option_row(ty, "rdi", "rsi", "extern_opttuple_ret");
+                } else {
+                    let Ty::Option(inner) = ty else {
+                        unreachable!("validated")
+                    };
+                    let (bool0, bool1) = c_abi_scalar_tuple_bools(inner);
+                    let tag = self.scratch_slot(0, 0);
+                    let field0 = self.scratch_slot(0, 1);
+                    let field1 = self.scratch_slot(0, 2);
+                    let none = self.label("extern_opttuple_ret_none");
+                    let ready = self.label("extern_opttuple_ret_ready");
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {tag}");
+                    let _ = writeln!(self.out, "  test rax, rax");
+                    let _ = writeln!(self.out, "  setne al");
+                    let _ = writeln!(self.out, "  movzx eax, al");
+                    let _ = writeln!(self.out, "  mov qword ptr {tag}, rax");
+                    let _ = writeln!(self.out, "  test rax, rax");
+                    let _ = writeln!(self.out, "  jne {none}");
+                    self.emit_x86_copy_qword_norm(&format!("qword ptr {field0}"), &field0, bool0);
+                    self.emit_x86_copy_qword_norm(&format!("qword ptr {field1}"), &field1, bool1);
+                    let _ = writeln!(self.out, "  jmp {ready}");
+                    let _ = writeln!(self.out, "{none}:");
+                    let _ = writeln!(self.out, "  mov qword ptr {field0}, 0");
+                    let _ = writeln!(self.out, "  mov qword ptr {field1}, 0");
+                    let _ = writeln!(self.out, "{ready}:");
+                }
             }
             ty if c_abi_tuple_result_ty(ty) => {
-                let Ty::Result(ok, err) = ty else {
-                    unreachable!("validated")
-                };
-                let (ok0, ok1) = c_abi_scalar_tuple_bools(ok);
-                let (err0, err1) = c_abi_scalar_tuple_bools(err);
-                let tag = self.scratch_slot(0, 0);
-                let field0 = self.scratch_slot(0, 1);
-                let field1 = self.scratch_slot(0, 2);
-                let err_label = self.label("extern_restuple_ret_err");
-                let ready = self.label("extern_restuple_ret_ready");
-                let _ = writeln!(self.out, "  mov rax, qword ptr {tag}");
-                let _ = writeln!(self.out, "  test rax, rax");
-                let _ = writeln!(self.out, "  setne al");
-                let _ = writeln!(self.out, "  movzx eax, al");
-                let _ = writeln!(self.out, "  mov qword ptr {tag}, rax");
-                let _ = writeln!(self.out, "  test rax, rax");
-                let _ = writeln!(self.out, "  jne {err_label}");
-                self.emit_x86_copy_qword_norm(&format!("qword ptr {field0}"), &field0, ok0);
-                self.emit_x86_copy_qword_norm(&format!("qword ptr {field1}"), &field1, ok1);
-                let _ = writeln!(self.out, "  jmp {ready}");
-                let _ = writeln!(self.out, "{err_label}:");
-                self.emit_x86_copy_qword_norm(&format!("qword ptr {field0}"), &field0, err0);
-                self.emit_x86_copy_qword_norm(&format!("qword ptr {field1}"), &field1, err1);
-                let _ = writeln!(self.out, "{ready}:");
+                if c_abi_tuple_result_wide(self.program, ty) {
+                    let addr = self.scratch_lea(0);
+                    let _ = writeln!(self.out, "  lea rdi, {addr}");
+                    let _ = writeln!(self.out, "  lea rsi, {addr}");
+                    self.emit_tuple_result_row(ty, "rdi", "rsi", "extern_restuple_ret");
+                } else {
+                    let Ty::Result(ok, err) = ty else {
+                        unreachable!("validated")
+                    };
+                    let (ok0, ok1) = c_abi_scalar_tuple_bools(ok);
+                    let (err0, err1) = c_abi_scalar_tuple_bools(err);
+                    let tag = self.scratch_slot(0, 0);
+                    let field0 = self.scratch_slot(0, 1);
+                    let field1 = self.scratch_slot(0, 2);
+                    let err_label = self.label("extern_restuple_ret_err");
+                    let ready = self.label("extern_restuple_ret_ready");
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {tag}");
+                    let _ = writeln!(self.out, "  test rax, rax");
+                    let _ = writeln!(self.out, "  setne al");
+                    let _ = writeln!(self.out, "  movzx eax, al");
+                    let _ = writeln!(self.out, "  mov qword ptr {tag}, rax");
+                    let _ = writeln!(self.out, "  test rax, rax");
+                    let _ = writeln!(self.out, "  jne {err_label}");
+                    self.emit_x86_copy_qword_norm(&format!("qword ptr {field0}"), &field0, ok0);
+                    self.emit_x86_copy_qword_norm(&format!("qword ptr {field1}"), &field1, ok1);
+                    let _ = writeln!(self.out, "  jmp {ready}");
+                    let _ = writeln!(self.out, "{err_label}:");
+                    self.emit_x86_copy_qword_norm(&format!("qword ptr {field0}"), &field0, err0);
+                    self.emit_x86_copy_qword_norm(&format!("qword ptr {field1}"), &field1, err1);
+                    let _ = writeln!(self.out, "{ready}:");
+                }
             }
             ty if c_abi_struct_option_ty(self.program, ty) => {
-                let Ty::Option(inner) = ty else {
-                    unreachable!("validated")
-                };
-                let inner_ty = inner.as_ref();
-                let qwords = c_abi_scalar_struct_qwords(self.program, inner_ty);
-                let (bool0, bool1) = c_abi_scalar_struct_bools(self.program, inner_ty);
-                let tag = self.scratch_slot(0, 0);
-                let field0 = self.scratch_slot(0, 1);
-                let field1 = self.scratch_slot(0, 2);
-                let none = self.label("extern_optstruct_ret_none");
-                let ready = self.label("extern_optstruct_ret_ready");
-                let _ = writeln!(self.out, "  mov rax, qword ptr {tag}");
-                let _ = writeln!(self.out, "  test rax, rax");
-                let _ = writeln!(self.out, "  setne al");
-                let _ = writeln!(self.out, "  movzx eax, al");
-                let _ = writeln!(self.out, "  mov qword ptr {tag}, rax");
-                let _ = writeln!(self.out, "  test rax, rax");
-                let _ = writeln!(self.out, "  jne {none}");
-                self.emit_x86_copy_qword_norm(&format!("qword ptr {field0}"), &field0, bool0);
-                if qwords >= 2 {
-                    self.emit_x86_copy_qword_norm(&format!("qword ptr {field1}"), &field1, bool1);
+                if c_abi_struct_option_wide(self.program, ty) {
+                    let addr = self.scratch_lea(0);
+                    let _ = writeln!(self.out, "  lea rdi, {addr}");
+                    let _ = writeln!(self.out, "  lea rsi, {addr}");
+                    self.emit_struct_option_row(ty, "rdi", "rsi", "extern_optstruct_ret");
                 } else {
+                    let Ty::Option(inner) = ty else {
+                        unreachable!("validated")
+                    };
+                    let inner_ty = inner.as_ref();
+                    let qwords = c_abi_scalar_struct_qwords(self.program, inner_ty);
+                    let (bool0, bool1) = c_abi_scalar_struct_bools(self.program, inner_ty);
+                    let tag = self.scratch_slot(0, 0);
+                    let field0 = self.scratch_slot(0, 1);
+                    let field1 = self.scratch_slot(0, 2);
+                    let none = self.label("extern_optstruct_ret_none");
+                    let ready = self.label("extern_optstruct_ret_ready");
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {tag}");
+                    let _ = writeln!(self.out, "  test rax, rax");
+                    let _ = writeln!(self.out, "  setne al");
+                    let _ = writeln!(self.out, "  movzx eax, al");
+                    let _ = writeln!(self.out, "  mov qword ptr {tag}, rax");
+                    let _ = writeln!(self.out, "  test rax, rax");
+                    let _ = writeln!(self.out, "  jne {none}");
+                    self.emit_x86_copy_qword_norm(&format!("qword ptr {field0}"), &field0, bool0);
+                    if qwords >= 2 {
+                        self.emit_x86_copy_qword_norm(
+                            &format!("qword ptr {field1}"),
+                            &field1,
+                            bool1,
+                        );
+                    } else {
+                        let _ = writeln!(self.out, "  mov qword ptr {field1}, 0");
+                    }
+                    let _ = writeln!(self.out, "  jmp {ready}");
+                    let _ = writeln!(self.out, "{none}:");
+                    let _ = writeln!(self.out, "  mov qword ptr {field0}, 0");
                     let _ = writeln!(self.out, "  mov qword ptr {field1}, 0");
+                    let _ = writeln!(self.out, "{ready}:");
                 }
-                let _ = writeln!(self.out, "  jmp {ready}");
-                let _ = writeln!(self.out, "{none}:");
-                let _ = writeln!(self.out, "  mov qword ptr {field0}, 0");
-                let _ = writeln!(self.out, "  mov qword ptr {field1}, 0");
-                let _ = writeln!(self.out, "{ready}:");
             }
             ty if c_abi_struct_result_ty(self.program, ty) => {
-                let Ty::Result(ok, err) = ty else {
-                    unreachable!("validated")
-                };
-                let ok_ty = ok.as_ref();
-                let err_ty = err.as_ref();
-                let ok_qwords = c_abi_scalar_struct_qwords(self.program, ok_ty);
-                let (ok0, ok1) = c_abi_scalar_struct_bools(self.program, ok_ty);
-                let err_qwords = c_abi_scalar_struct_qwords(self.program, err_ty);
-                let (err0, err1) = c_abi_scalar_struct_bools(self.program, err_ty);
-                let tag = self.scratch_slot(0, 0);
-                let field0 = self.scratch_slot(0, 1);
-                let field1 = self.scratch_slot(0, 2);
-                let err_label = self.label("extern_resstruct_ret_err");
-                let ready = self.label("extern_resstruct_ret_ready");
-                let _ = writeln!(self.out, "  mov rax, qword ptr {tag}");
-                let _ = writeln!(self.out, "  test rax, rax");
-                let _ = writeln!(self.out, "  setne al");
-                let _ = writeln!(self.out, "  movzx eax, al");
-                let _ = writeln!(self.out, "  mov qword ptr {tag}, rax");
-                let _ = writeln!(self.out, "  test rax, rax");
-                let _ = writeln!(self.out, "  jne {err_label}");
-                self.emit_x86_copy_qword_norm(&format!("qword ptr {field0}"), &field0, ok0);
-                if ok_qwords >= 2 {
-                    self.emit_x86_copy_qword_norm(&format!("qword ptr {field1}"), &field1, ok1);
+                if c_abi_struct_result_wide(self.program, ty) {
+                    let addr = self.scratch_lea(0);
+                    let _ = writeln!(self.out, "  lea rdi, {addr}");
+                    let _ = writeln!(self.out, "  lea rsi, {addr}");
+                    self.emit_struct_result_row(ty, "rdi", "rsi", "extern_resstruct_ret");
                 } else {
-                    let _ = writeln!(self.out, "  mov qword ptr {field1}, 0");
+                    let Ty::Result(ok, err) = ty else {
+                        unreachable!("validated")
+                    };
+                    let ok_ty = ok.as_ref();
+                    let err_ty = err.as_ref();
+                    let ok_qwords = c_abi_scalar_struct_qwords(self.program, ok_ty);
+                    let (ok0, ok1) = c_abi_scalar_struct_bools(self.program, ok_ty);
+                    let err_qwords = c_abi_scalar_struct_qwords(self.program, err_ty);
+                    let (err0, err1) = c_abi_scalar_struct_bools(self.program, err_ty);
+                    let tag = self.scratch_slot(0, 0);
+                    let field0 = self.scratch_slot(0, 1);
+                    let field1 = self.scratch_slot(0, 2);
+                    let err_label = self.label("extern_resstruct_ret_err");
+                    let ready = self.label("extern_resstruct_ret_ready");
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {tag}");
+                    let _ = writeln!(self.out, "  test rax, rax");
+                    let _ = writeln!(self.out, "  setne al");
+                    let _ = writeln!(self.out, "  movzx eax, al");
+                    let _ = writeln!(self.out, "  mov qword ptr {tag}, rax");
+                    let _ = writeln!(self.out, "  test rax, rax");
+                    let _ = writeln!(self.out, "  jne {err_label}");
+                    self.emit_x86_copy_qword_norm(&format!("qword ptr {field0}"), &field0, ok0);
+                    if ok_qwords >= 2 {
+                        self.emit_x86_copy_qword_norm(&format!("qword ptr {field1}"), &field1, ok1);
+                    } else {
+                        let _ = writeln!(self.out, "  mov qword ptr {field1}, 0");
+                    }
+                    let _ = writeln!(self.out, "  jmp {ready}");
+                    let _ = writeln!(self.out, "{err_label}:");
+                    self.emit_x86_copy_qword_norm(&format!("qword ptr {field0}"), &field0, err0);
+                    if err_qwords >= 2 {
+                        self.emit_x86_copy_qword_norm(
+                            &format!("qword ptr {field1}"),
+                            &field1,
+                            err1,
+                        );
+                    } else {
+                        let _ = writeln!(self.out, "  mov qword ptr {field1}, 0");
+                    }
+                    let _ = writeln!(self.out, "{ready}:");
                 }
-                let _ = writeln!(self.out, "  jmp {ready}");
-                let _ = writeln!(self.out, "{err_label}:");
-                self.emit_x86_copy_qword_norm(&format!("qword ptr {field0}"), &field0, err0);
-                if err_qwords >= 2 {
-                    self.emit_x86_copy_qword_norm(&format!("qword ptr {field1}"), &field1, err1);
-                } else {
-                    let _ = writeln!(self.out, "  mov qword ptr {field1}, 0");
-                }
-                let _ = writeln!(self.out, "{ready}:");
             }
             ty if c_abi_enum_option_ty(self.program, ty) => {
                 if c_abi_enum_option_wide(self.program, ty) {
@@ -12715,6 +12890,186 @@ impl<'a> Emitter<'a> {
         let _ = writeln!(self.out, "{done}:");
     }
 
+    /// Copy and normalize one payload field word from `src` row pointer into
+    /// `dst` row pointer (D420). `Int` copies and `Bool` normalizes non-zero
+    /// to 0/1; `rax` and `rcx` are preserved.
+    fn emit_row_word_norm(&mut self, bool_field: bool, src: &str, src_off: usize, dst_off: usize) {
+        let _ = writeln!(self.out, "  mov r11, qword ptr [{src} + {src_off}]");
+        if bool_field {
+            let _ = writeln!(self.out, "  test r11, r11");
+            let _ = writeln!(self.out, "  setne r11b");
+            let _ = writeln!(self.out, "  movzx r11d, r11b");
+        }
+        let _ = writeln!(self.out, "  mov qword ptr [rdx + {dst_off}], r11");
+    }
+
+    /// Normalize a struct-payload `Option[S]` row (D355, D420). Word 0 is
+    /// the normalized outer tag (`0` Some, `1` None), followed by the
+    /// payload's normalized C row words; inactive `None` rows zero the whole
+    /// payload. `src` and `dst` are row pointers in registers; `rax` is
+    /// preserved.
+    fn emit_struct_option_row(&mut self, elem_ty: &Ty, src: &str, dst: &str, prefix: &str) {
+        let Ty::Option(inner) = elem_ty else {
+            unreachable!("validated struct option")
+        };
+        let inner_ty = inner.as_ref();
+        let bools = c_abi_scalar_struct_field_bools(self.program, inner_ty);
+        let words = c_abi_struct_payload_c_qwords(self.program, inner_ty);
+        let none = self.label(&format!("{prefix}_optstruct_none"));
+        let done = self.label(&format!("{prefix}_optstruct_done"));
+        let _ = writeln!(self.out, "  mov rdx, {dst}");
+        let _ = writeln!(self.out, "  mov r8, qword ptr [{src}]");
+        let _ = writeln!(self.out, "  test r8, r8");
+        let _ = writeln!(self.out, "  setne r9b");
+        let _ = writeln!(self.out, "  movzx r9d, r9b");
+        let _ = writeln!(self.out, "  mov qword ptr [rdx], r9");
+        let _ = writeln!(self.out, "  test r9, r9");
+        let _ = writeln!(self.out, "  jne {none}");
+        let _ = writeln!(self.out, "  mov rdi, {src}");
+        let _ = writeln!(self.out, "  add rdi, 8");
+        let _ = writeln!(self.out, "  add rdx, 8");
+        for (index, bool_field) in bools.iter().enumerate() {
+            self.emit_row_word_norm(*bool_field, "rdi", index * 8, index * 8);
+        }
+        for index in bools.len()..words {
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], 0", index * 8);
+        }
+        let _ = writeln!(self.out, "  jmp {done}");
+        let _ = writeln!(self.out, "{none}:");
+        for word in 0..words {
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], 0", 8 + word * 8);
+        }
+        let _ = writeln!(self.out, "{done}:");
+    }
+
+    /// Normalize a struct-payload `Result[S1, S2]` row (D355, D420). Word 0
+    /// is the normalized outer tag (`0` Ok, `1` Err), followed by the active
+    /// side's normalized struct words; short/inactive side words are zeroed.
+    /// `src` and `dst` are row pointers in registers; `rax` is preserved.
+    fn emit_struct_result_row(&mut self, elem_ty: &Ty, src: &str, dst: &str, prefix: &str) {
+        let Ty::Result(ok, err) = elem_ty else {
+            unreachable!("validated struct result")
+        };
+        let ok_ty = ok.as_ref();
+        let err_ty = err.as_ref();
+        let ok_bools = c_abi_scalar_struct_field_bools(self.program, ok_ty);
+        let err_bools = c_abi_scalar_struct_field_bools(self.program, err_ty);
+        let ok_words = c_abi_struct_payload_c_qwords(self.program, ok_ty);
+        let err_words = c_abi_struct_payload_c_qwords(self.program, err_ty);
+        let max_words = ok_words.max(err_words);
+        let err_label = self.label(&format!("{prefix}_resstruct_err"));
+        let done = self.label(&format!("{prefix}_resstruct_done"));
+        let _ = writeln!(self.out, "  mov rdx, {dst}");
+        let _ = writeln!(self.out, "  mov r8, qword ptr [{src}]");
+        let _ = writeln!(self.out, "  test r8, r8");
+        let _ = writeln!(self.out, "  setne r9b");
+        let _ = writeln!(self.out, "  movzx r9d, r9b");
+        let _ = writeln!(self.out, "  mov qword ptr [rdx], r9");
+        let _ = writeln!(self.out, "  test r9, r9");
+        let _ = writeln!(self.out, "  jne {err_label}");
+        let _ = writeln!(self.out, "  mov rdi, {src}");
+        let _ = writeln!(self.out, "  add rdi, 8");
+        let _ = writeln!(self.out, "  add rdx, 8");
+        for (index, bool_field) in ok_bools.iter().enumerate() {
+            self.emit_row_word_norm(*bool_field, "rdi", index * 8, index * 8);
+        }
+        for index in ok_bools.len()..max_words {
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], 0", index * 8);
+        }
+        let _ = writeln!(self.out, "  jmp {done}");
+        let _ = writeln!(self.out, "{err_label}:");
+        let _ = writeln!(self.out, "  mov rdi, {src}");
+        let _ = writeln!(self.out, "  add rdi, 8");
+        let _ = writeln!(self.out, "  add rdx, 8");
+        for (index, bool_field) in err_bools.iter().enumerate() {
+            self.emit_row_word_norm(*bool_field, "rdi", index * 8, index * 8);
+        }
+        for index in err_bools.len()..max_words {
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], 0", index * 8);
+        }
+        let _ = writeln!(self.out, "{done}:");
+    }
+
+    /// Normalize a tuple-payload `Option[T]` row (D351, D420). Word 0 is the
+    /// normalized outer tag (`0` Some, `1` None), followed by the tuple's
+    /// normalized C words; inactive `None` rows zero the payload. `src` and
+    /// `dst` are row pointers in registers; `rax` is preserved.
+    fn emit_tuple_option_row(&mut self, elem_ty: &Ty, src: &str, dst: &str, prefix: &str) {
+        let Ty::Option(inner) = elem_ty else {
+            unreachable!("validated tuple option")
+        };
+        let inner_ty = inner.as_ref();
+        let bools = c_abi_scalar_tuple_elem_bools(inner_ty);
+        let none = self.label(&format!("{prefix}_opttuple_none"));
+        let done = self.label(&format!("{prefix}_opttuple_done"));
+        let _ = writeln!(self.out, "  mov rdx, {dst}");
+        let _ = writeln!(self.out, "  mov r8, qword ptr [{src}]");
+        let _ = writeln!(self.out, "  test r8, r8");
+        let _ = writeln!(self.out, "  setne r9b");
+        let _ = writeln!(self.out, "  movzx r9d, r9b");
+        let _ = writeln!(self.out, "  mov qword ptr [rdx], r9");
+        let _ = writeln!(self.out, "  test r9, r9");
+        let _ = writeln!(self.out, "  jne {none}");
+        let _ = writeln!(self.out, "  mov rdi, {src}");
+        let _ = writeln!(self.out, "  add rdi, 8");
+        let _ = writeln!(self.out, "  add rdx, 8");
+        for (index, bool_field) in bools.iter().enumerate() {
+            self.emit_row_word_norm(*bool_field, "rdi", index * 8, index * 8);
+        }
+        let _ = writeln!(self.out, "  jmp {done}");
+        let _ = writeln!(self.out, "{none}:");
+        for word in 0..bools.len() {
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], 0", 8 + word * 8);
+        }
+        let _ = writeln!(self.out, "{done}:");
+    }
+
+    /// Normalize a tuple-payload `Result[T1, T2]` row (D351, D420). Word 0 is
+    /// the normalized outer tag (`0` Ok, `1` Err), followed by the active
+    /// side's normalized tuple words; short/inactive side words are zeroed.
+    /// `src` and `dst` are row pointers in registers; `rax` is preserved.
+    fn emit_tuple_result_row(&mut self, elem_ty: &Ty, src: &str, dst: &str, prefix: &str) {
+        let Ty::Result(ok, err) = elem_ty else {
+            unreachable!("validated tuple result")
+        };
+        let ok_ty = ok.as_ref();
+        let err_ty = err.as_ref();
+        let ok_bools = c_abi_scalar_tuple_elem_bools(ok_ty);
+        let err_bools = c_abi_scalar_tuple_elem_bools(err_ty);
+        let max_words = ok_bools.len().max(err_bools.len());
+        let err_label = self.label(&format!("{prefix}_restuple_err"));
+        let done = self.label(&format!("{prefix}_restuple_done"));
+        let _ = writeln!(self.out, "  mov rdx, {dst}");
+        let _ = writeln!(self.out, "  mov r8, qword ptr [{src}]");
+        let _ = writeln!(self.out, "  test r8, r8");
+        let _ = writeln!(self.out, "  setne r9b");
+        let _ = writeln!(self.out, "  movzx r9d, r9b");
+        let _ = writeln!(self.out, "  mov qword ptr [rdx], r9");
+        let _ = writeln!(self.out, "  test r9, r9");
+        let _ = writeln!(self.out, "  jne {err_label}");
+        let _ = writeln!(self.out, "  mov rdi, {src}");
+        let _ = writeln!(self.out, "  add rdi, 8");
+        let _ = writeln!(self.out, "  add rdx, 8");
+        for (index, bool_field) in ok_bools.iter().enumerate() {
+            self.emit_row_word_norm(*bool_field, "rdi", index * 8, index * 8);
+        }
+        for index in ok_bools.len()..max_words {
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], 0", index * 8);
+        }
+        let _ = writeln!(self.out, "  jmp {done}");
+        let _ = writeln!(self.out, "{err_label}:");
+        let _ = writeln!(self.out, "  mov rdi, {src}");
+        let _ = writeln!(self.out, "  add rdi, 8");
+        let _ = writeln!(self.out, "  add rdx, 8");
+        for (index, bool_field) in err_bools.iter().enumerate() {
+            self.emit_row_word_norm(*bool_field, "rdi", index * 8, index * 8);
+        }
+        for index in err_bools.len()..max_words {
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], 0", index * 8);
+        }
+        let _ = writeln!(self.out, "{done}:");
+    }
+
     /// Normalize a multi-field scalar user-enum row (D418). `src` and `dst`
     /// are registers holding pointers to matching `1 + max_fields`-qword rows.
     /// The normalized tag is the variant index with out-of-range tags mapped
@@ -13210,6 +13565,31 @@ impl<'a> Emitter<'a> {
     ) {
         let list_ty = Ty::List(Box::new(elem_ty.clone()));
         let dst_stride = list_elem_stride_bytes(self.program, &list_ty).expect("validated");
+        if c_abi_struct_option_wide(self.program, elem_ty)
+            || c_abi_struct_result_wide(self.program, elem_ty)
+        {
+            let c_stride = if c_abi_struct_option_ty(self.program, elem_ty) {
+                c_abi_struct_option_qwords(self.program, elem_ty) * 8
+            } else {
+                c_abi_struct_result_qwords(self.program, elem_ty) * 8
+            };
+            let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
+            let _ = writeln!(self.out, "  mov rcx, rax");
+            let _ = writeln!(self.out, "  imul rcx, rcx, {c_stride}");
+            let _ = writeln!(self.out, "  add r8, rcx");
+            let _ = writeln!(self.out, "  mov r9, qword ptr {dst_ptr}");
+            let _ = writeln!(self.out, "  mov rcx, rax");
+            let _ = writeln!(self.out, "  imul rcx, rcx, {dst_stride}");
+            let _ = writeln!(self.out, "  add r9, rcx");
+            let _ = writeln!(self.out, "  mov rdi, r8");
+            let _ = writeln!(self.out, "  mov rsi, r9");
+            if c_abi_struct_option_ty(self.program, elem_ty) {
+                self.emit_struct_option_row(elem_ty, "rdi", "rsi", prefix);
+            } else {
+                self.emit_struct_result_row(elem_ty, "rdi", "rsi", prefix);
+            }
+            return;
+        }
         let store = self.label(&format!("{prefix}_structenum_store"));
         let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
         let _ = writeln!(self.out, "  mov rcx, rax");
@@ -13306,6 +13686,31 @@ impl<'a> Emitter<'a> {
     ) {
         let list_ty = Ty::List(Box::new(elem_ty.clone()));
         let src_stride = list_elem_stride_bytes(self.program, &list_ty).expect("validated");
+        if c_abi_struct_option_wide(self.program, elem_ty)
+            || c_abi_struct_result_wide(self.program, elem_ty)
+        {
+            let c_stride = if c_abi_struct_option_ty(self.program, elem_ty) {
+                c_abi_struct_option_qwords(self.program, elem_ty) * 8
+            } else {
+                c_abi_struct_result_qwords(self.program, elem_ty) * 8
+            };
+            let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
+            let _ = writeln!(self.out, "  mov rcx, rax");
+            let _ = writeln!(self.out, "  imul rcx, rcx, {src_stride}");
+            let _ = writeln!(self.out, "  add r8, rcx");
+            let _ = writeln!(self.out, "  mov r9, qword ptr {dst_ptr}");
+            let _ = writeln!(self.out, "  mov rcx, rax");
+            let _ = writeln!(self.out, "  imul rcx, rcx, {c_stride}");
+            let _ = writeln!(self.out, "  add r9, rcx");
+            let _ = writeln!(self.out, "  mov rdi, r8");
+            let _ = writeln!(self.out, "  mov rsi, r9");
+            if c_abi_struct_option_ty(self.program, elem_ty) {
+                self.emit_struct_option_row(elem_ty, "rdi", "rsi", prefix);
+            } else {
+                self.emit_struct_result_row(elem_ty, "rdi", "rsi", prefix);
+            }
+            return;
+        }
         let store = self.label(&format!("{prefix}_structenum_store"));
         let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
         let _ = writeln!(self.out, "  mov rcx, rax");
@@ -15848,10 +16253,7 @@ impl<'a> Emitter<'a> {
         } else if c_abi_nested_scalar_option_list_ty(list_ty) {
             let stride = c_abi_nested_scalar_option_row_stride(&elem_ty);
             let _ = writeln!(self.out, "  imul rdi, rdi, {stride}");
-        } else if c_abi_option_list_elems_ty(self.program, list_ty)
-            || c_abi_tuple_option_list_ty(list_ty)
-            || c_abi_tuple_result_list_ty(list_ty)
-        {
+        } else if c_abi_option_list_elems_ty(self.program, list_ty) {
             let _ = writeln!(self.out, "  imul rdi, rdi, 24");
         } else if c_abi_user_enum_list_ty(list_ty) {
             let stride = enum_info_ty(self.program, &elem_ty)
@@ -15868,6 +16270,8 @@ impl<'a> Emitter<'a> {
             let _ = writeln!(self.out, "  imul rdi, rdi, {stride}");
         } else if c_abi_struct_option_list_ty(self.program, list_ty)
             || c_abi_struct_result_list_ty(self.program, list_ty)
+            || c_abi_tuple_option_list_ty(list_ty)
+            || c_abi_tuple_result_list_ty(list_ty)
             || c_abi_enum_option_list_ty(self.program, list_ty)
             || c_abi_enum_result_list_ty(self.program, list_ty)
             || c_abi_mixed_str_result_list_ty(list_ty)
@@ -16036,13 +16440,25 @@ impl<'a> Emitter<'a> {
             let _ = writeln!(self.out, "  imul rdi, rdi, {stride}");
             let _ = writeln!(self.out, "  call octo_alloc@PLT");
         } else if c_abi_option_list_elems_ty(self.program, list_ty)
-            || c_abi_tuple_option_list_ty(list_ty)
-            || c_abi_tuple_result_list_ty(list_ty)
-            || c_abi_struct_option_list_ty(self.program, list_ty)
-            || c_abi_struct_result_list_ty(self.program, list_ty)
             || c_abi_mixed_str_result_list_ty(list_ty)
         {
             let _ = writeln!(self.out, "  imul rdi, rdi, 24");
+            let _ = writeln!(self.out, "  call octo_alloc@PLT");
+        } else if c_abi_tuple_option_list_ty(list_ty)
+            || c_abi_tuple_result_list_ty(list_ty)
+            || c_abi_struct_option_list_ty(self.program, list_ty)
+            || c_abi_struct_result_list_ty(self.program, list_ty)
+        {
+            let stride = if c_abi_tuple_option_ty(&elem_ty) {
+                c_abi_tuple_option_qwords(self.program, &elem_ty) * 8
+            } else if c_abi_tuple_result_ty(&elem_ty) {
+                c_abi_tuple_result_qwords(self.program, &elem_ty) * 8
+            } else if c_abi_struct_option_ty(self.program, &elem_ty) {
+                c_abi_struct_option_qwords(self.program, &elem_ty) * 8
+            } else {
+                c_abi_struct_result_qwords(self.program, &elem_ty) * 8
+            };
+            let _ = writeln!(self.out, "  imul rdi, rdi, {stride}");
             let _ = writeln!(self.out, "  call octo_alloc@PLT");
         } else if c_abi_enum_option_list_ty(self.program, list_ty)
             || c_abi_enum_result_list_ty(self.program, list_ty)
@@ -16213,6 +16629,33 @@ impl<'a> Emitter<'a> {
         src_ptr: &str,
         dst_ptr: &str,
     ) {
+        if c_abi_tuple_option_wide(self.program, elem_ty)
+            || c_abi_tuple_result_wide(self.program, elem_ty)
+        {
+            let c_stride = if c_abi_tuple_option_ty(elem_ty) {
+                c_abi_tuple_option_qwords(self.program, elem_ty) * 8
+            } else {
+                c_abi_tuple_result_qwords(self.program, elem_ty) * 8
+            };
+            let list_ty = Ty::List(Box::new(elem_ty.clone()));
+            let other_stride = list_elem_stride_bytes(self.program, &list_ty).expect("validated");
+            let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
+            let _ = writeln!(self.out, "  mov rcx, rax");
+            let _ = writeln!(self.out, "  imul rcx, rcx, {c_stride}");
+            let _ = writeln!(self.out, "  add r8, rcx");
+            let _ = writeln!(self.out, "  mov r9, qword ptr {dst_ptr}");
+            let _ = writeln!(self.out, "  mov rcx, rax");
+            let _ = writeln!(self.out, "  imul rcx, rcx, {other_stride}");
+            let _ = writeln!(self.out, "  add r9, rcx");
+            let _ = writeln!(self.out, "  mov rdi, r8");
+            let _ = writeln!(self.out, "  mov rsi, r9");
+            if c_abi_tuple_option_ty(elem_ty) {
+                self.emit_tuple_option_row(elem_ty, "rdi", "rsi", prefix);
+            } else {
+                self.emit_tuple_result_row(elem_ty, "rdi", "rsi", prefix);
+            }
+            return;
+        }
         let store = self.label(&format!("{prefix}_tupenum_store"));
         let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
         let _ = writeln!(self.out, "  mov rcx, rax");
@@ -16383,6 +16826,18 @@ impl<'a> Emitter<'a> {
             }
             if c_abi_scalar_tuple_ty(&local.ty) {
                 block_qwords = block_qwords.max(c_abi_scalar_tuple_arity(&local.ty));
+            }
+            if c_abi_struct_option_ty(program, &local.ty) {
+                block_qwords = block_qwords.max(c_abi_struct_option_qwords(program, &local.ty));
+            }
+            if c_abi_struct_result_ty(program, &local.ty) {
+                block_qwords = block_qwords.max(c_abi_struct_result_qwords(program, &local.ty));
+            }
+            if c_abi_tuple_option_ty(&local.ty) {
+                block_qwords = block_qwords.max(c_abi_tuple_option_qwords(program, &local.ty));
+            }
+            if c_abi_tuple_result_ty(&local.ty) {
+                block_qwords = block_qwords.max(c_abi_tuple_result_qwords(program, &local.ty));
             }
         }
         let block_qwords = block_qwords.max(nested_qwords);
@@ -16649,75 +17104,89 @@ impl<'a> Emitter<'a> {
                     let _ = writeln!(self.out, "  mov qword ptr {field1}, rdx");
                 }
                 ty if c_abi_tuple_option_ty(ty) => {
-                    let Ty::Option(inner) = ty else {
-                        unreachable!("validated")
-                    };
-                    let (bool0, bool1) = c_abi_scalar_tuple_bools(inner);
-                    let none = self.label("export_opttuple_none");
-                    let ready = self.label("export_opttuple_ready");
-                    let tag_off = stack_off;
-                    let _ = writeln!(self.out, "  mov rax, qword ptr [rbp + {tag_off}]");
-                    let _ = writeln!(self.out, "  test rax, rax");
-                    let _ = writeln!(self.out, "  setne al");
-                    let _ = writeln!(self.out, "  movzx eax, al");
-                    let _ = writeln!(self.out, "  mov qword ptr {field0}, rax");
-                    let _ = writeln!(self.out, "  test rax, rax");
-                    let _ = writeln!(self.out, "  jne {none}");
-                    self.emit_x86_copy_qword_norm(
-                        &format!("qword ptr [rbp + {}]", tag_off + 8),
-                        &field1,
-                        bool0,
-                    );
-                    self.emit_x86_copy_qword_norm(
-                        &format!("qword ptr [rbp + {}]", tag_off + 16),
-                        &field2,
-                        bool1,
-                    );
-                    let _ = writeln!(self.out, "  jmp {ready}");
-                    let _ = writeln!(self.out, "{none}:");
-                    let _ = writeln!(self.out, "  mov qword ptr {field1}, 0");
-                    let _ = writeln!(self.out, "  mov qword ptr {field2}, 0");
-                    let _ = writeln!(self.out, "{ready}:");
+                    if c_abi_tuple_option_wide(self.program, ty) {
+                        let _ = writeln!(self.out, "  lea rdi, [rbp + {stack_off}]");
+                        let addr = Self::wrapper_slot(block_off);
+                        let _ = writeln!(self.out, "  lea rsi, {addr}");
+                        self.emit_tuple_option_row(ty, "rdi", "rsi", "export_opttuple_arg");
+                    } else {
+                        let Ty::Option(inner) = ty else {
+                            unreachable!("validated")
+                        };
+                        let (bool0, bool1) = c_abi_scalar_tuple_bools(inner);
+                        let none = self.label("export_opttuple_none");
+                        let ready = self.label("export_opttuple_ready");
+                        let tag_off = stack_off;
+                        let _ = writeln!(self.out, "  mov rax, qword ptr [rbp + {tag_off}]");
+                        let _ = writeln!(self.out, "  test rax, rax");
+                        let _ = writeln!(self.out, "  setne al");
+                        let _ = writeln!(self.out, "  movzx eax, al");
+                        let _ = writeln!(self.out, "  mov qword ptr {field0}, rax");
+                        let _ = writeln!(self.out, "  test rax, rax");
+                        let _ = writeln!(self.out, "  jne {none}");
+                        self.emit_x86_copy_qword_norm(
+                            &format!("qword ptr [rbp + {}]", tag_off + 8),
+                            &field1,
+                            bool0,
+                        );
+                        self.emit_x86_copy_qword_norm(
+                            &format!("qword ptr [rbp + {}]", tag_off + 16),
+                            &field2,
+                            bool1,
+                        );
+                        let _ = writeln!(self.out, "  jmp {ready}");
+                        let _ = writeln!(self.out, "{none}:");
+                        let _ = writeln!(self.out, "  mov qword ptr {field1}, 0");
+                        let _ = writeln!(self.out, "  mov qword ptr {field2}, 0");
+                        let _ = writeln!(self.out, "{ready}:");
+                    }
                 }
                 ty if c_abi_tuple_result_ty(ty) => {
-                    let Ty::Result(ok, err) = ty else {
-                        unreachable!("validated")
-                    };
-                    let (ok0, ok1) = c_abi_scalar_tuple_bools(ok);
-                    let (err0, err1) = c_abi_scalar_tuple_bools(err);
-                    let err_label = self.label("export_restuple_err");
-                    let ready = self.label("export_restuple_ready");
-                    let tag_off = stack_off;
-                    let _ = writeln!(self.out, "  mov rax, qword ptr [rbp + {tag_off}]");
-                    let _ = writeln!(self.out, "  test rax, rax");
-                    let _ = writeln!(self.out, "  setne al");
-                    let _ = writeln!(self.out, "  movzx eax, al");
-                    let _ = writeln!(self.out, "  mov qword ptr {field0}, rax");
-                    let _ = writeln!(self.out, "  test rax, rax");
-                    let _ = writeln!(self.out, "  jne {err_label}");
-                    self.emit_x86_copy_qword_norm(
-                        &format!("qword ptr [rbp + {}]", tag_off + 8),
-                        &field1,
-                        ok0,
-                    );
-                    self.emit_x86_copy_qword_norm(
-                        &format!("qword ptr [rbp + {}]", tag_off + 16),
-                        &field2,
-                        ok1,
-                    );
-                    let _ = writeln!(self.out, "  jmp {ready}");
-                    let _ = writeln!(self.out, "{err_label}:");
-                    self.emit_x86_copy_qword_norm(
-                        &format!("qword ptr [rbp + {}]", tag_off + 8),
-                        &field1,
-                        err0,
-                    );
-                    self.emit_x86_copy_qword_norm(
-                        &format!("qword ptr [rbp + {}]", tag_off + 16),
-                        &field2,
-                        err1,
-                    );
-                    let _ = writeln!(self.out, "{ready}:");
+                    if c_abi_tuple_result_wide(self.program, ty) {
+                        let _ = writeln!(self.out, "  lea rdi, [rbp + {stack_off}]");
+                        let addr = Self::wrapper_slot(block_off);
+                        let _ = writeln!(self.out, "  lea rsi, {addr}");
+                        self.emit_tuple_result_row(ty, "rdi", "rsi", "export_restuple_arg");
+                    } else {
+                        let Ty::Result(ok, err) = ty else {
+                            unreachable!("validated")
+                        };
+                        let (ok0, ok1) = c_abi_scalar_tuple_bools(ok);
+                        let (err0, err1) = c_abi_scalar_tuple_bools(err);
+                        let err_label = self.label("export_restuple_err");
+                        let ready = self.label("export_restuple_ready");
+                        let tag_off = stack_off;
+                        let _ = writeln!(self.out, "  mov rax, qword ptr [rbp + {tag_off}]");
+                        let _ = writeln!(self.out, "  test rax, rax");
+                        let _ = writeln!(self.out, "  setne al");
+                        let _ = writeln!(self.out, "  movzx eax, al");
+                        let _ = writeln!(self.out, "  mov qword ptr {field0}, rax");
+                        let _ = writeln!(self.out, "  test rax, rax");
+                        let _ = writeln!(self.out, "  jne {err_label}");
+                        self.emit_x86_copy_qword_norm(
+                            &format!("qword ptr [rbp + {}]", tag_off + 8),
+                            &field1,
+                            ok0,
+                        );
+                        self.emit_x86_copy_qword_norm(
+                            &format!("qword ptr [rbp + {}]", tag_off + 16),
+                            &field2,
+                            ok1,
+                        );
+                        let _ = writeln!(self.out, "  jmp {ready}");
+                        let _ = writeln!(self.out, "{err_label}:");
+                        self.emit_x86_copy_qword_norm(
+                            &format!("qword ptr [rbp + {}]", tag_off + 8),
+                            &field1,
+                            err0,
+                        );
+                        self.emit_x86_copy_qword_norm(
+                            &format!("qword ptr [rbp + {}]", tag_off + 16),
+                            &field2,
+                            err1,
+                        );
+                        let _ = writeln!(self.out, "{ready}:");
+                    }
                 }
                 ty if c_abi_scalar_user_enum_ty(self.program, ty) => {
                     if c_abi_scalar_user_enum_wide(self.program, ty) {
@@ -16799,93 +17268,107 @@ impl<'a> Emitter<'a> {
                     self.emit_c_affine_user_enum_dispatch(ty, "export_affenum_arg");
                 }
                 ty if c_abi_struct_option_ty(program, ty) => {
-                    let Ty::Option(inner) = ty else {
-                        unreachable!("validated")
-                    };
-                    let inner_ty = inner.as_ref();
-                    let qwords = c_abi_scalar_struct_qwords(program, inner_ty);
-                    let (bool0, bool1) = c_abi_scalar_struct_bools(program, inner_ty);
-                    let tag_off = stack_off;
-                    let none = self.label("export_optstruct_none");
-                    let ready = self.label("export_optstruct_ready");
-                    let _ = writeln!(self.out, "  mov rax, qword ptr [rbp + {tag_off}]");
-                    let _ = writeln!(self.out, "  test rax, rax");
-                    let _ = writeln!(self.out, "  setne al");
-                    let _ = writeln!(self.out, "  movzx eax, al");
-                    let _ = writeln!(self.out, "  mov qword ptr {field0}, rax");
-                    let _ = writeln!(self.out, "  test rax, rax");
-                    let _ = writeln!(self.out, "  jne {none}");
-                    self.emit_x86_copy_qword_norm(
-                        &format!("qword ptr [rbp + {}]", tag_off + 8),
-                        &field1,
-                        bool0,
-                    );
-                    if qwords >= 2 {
-                        self.emit_x86_copy_qword_norm(
-                            &format!("qword ptr [rbp + {}]", tag_off + 16),
-                            &field2,
-                            bool1,
-                        );
+                    if c_abi_struct_option_wide(program, ty) {
+                        let _ = writeln!(self.out, "  lea rdi, [rbp + {stack_off}]");
+                        let addr = Self::wrapper_slot(block_off);
+                        let _ = writeln!(self.out, "  lea rsi, {addr}");
+                        self.emit_struct_option_row(ty, "rdi", "rsi", "export_optstruct_arg");
                     } else {
+                        let Ty::Option(inner) = ty else {
+                            unreachable!("validated")
+                        };
+                        let inner_ty = inner.as_ref();
+                        let qwords = c_abi_scalar_struct_qwords(program, inner_ty);
+                        let (bool0, bool1) = c_abi_scalar_struct_bools(program, inner_ty);
+                        let tag_off = stack_off;
+                        let none = self.label("export_optstruct_none");
+                        let ready = self.label("export_optstruct_ready");
+                        let _ = writeln!(self.out, "  mov rax, qword ptr [rbp + {tag_off}]");
+                        let _ = writeln!(self.out, "  test rax, rax");
+                        let _ = writeln!(self.out, "  setne al");
+                        let _ = writeln!(self.out, "  movzx eax, al");
+                        let _ = writeln!(self.out, "  mov qword ptr {field0}, rax");
+                        let _ = writeln!(self.out, "  test rax, rax");
+                        let _ = writeln!(self.out, "  jne {none}");
+                        self.emit_x86_copy_qword_norm(
+                            &format!("qword ptr [rbp + {}]", tag_off + 8),
+                            &field1,
+                            bool0,
+                        );
+                        if qwords >= 2 {
+                            self.emit_x86_copy_qword_norm(
+                                &format!("qword ptr [rbp + {}]", tag_off + 16),
+                                &field2,
+                                bool1,
+                            );
+                        } else {
+                            let _ = writeln!(self.out, "  mov qword ptr {field2}, 0");
+                        }
+                        let _ = writeln!(self.out, "  jmp {ready}");
+                        let _ = writeln!(self.out, "{none}:");
+                        let _ = writeln!(self.out, "  mov qword ptr {field1}, 0");
                         let _ = writeln!(self.out, "  mov qword ptr {field2}, 0");
+                        let _ = writeln!(self.out, "{ready}:");
                     }
-                    let _ = writeln!(self.out, "  jmp {ready}");
-                    let _ = writeln!(self.out, "{none}:");
-                    let _ = writeln!(self.out, "  mov qword ptr {field1}, 0");
-                    let _ = writeln!(self.out, "  mov qword ptr {field2}, 0");
-                    let _ = writeln!(self.out, "{ready}:");
                 }
                 ty if c_abi_struct_result_ty(program, ty) => {
-                    let Ty::Result(ok, err) = ty else {
-                        unreachable!("validated")
-                    };
-                    let ok_ty = ok.as_ref();
-                    let err_ty = err.as_ref();
-                    let ok_qwords = c_abi_scalar_struct_qwords(program, ok_ty);
-                    let (ok0, ok1) = c_abi_scalar_struct_bools(program, ok_ty);
-                    let err_qwords = c_abi_scalar_struct_qwords(program, err_ty);
-                    let (err0, err1) = c_abi_scalar_struct_bools(program, err_ty);
-                    let tag_off = stack_off;
-                    let err_label = self.label("export_resstruct_err");
-                    let ready = self.label("export_resstruct_ready");
-                    let _ = writeln!(self.out, "  mov rax, qword ptr [rbp + {tag_off}]");
-                    let _ = writeln!(self.out, "  test rax, rax");
-                    let _ = writeln!(self.out, "  setne al");
-                    let _ = writeln!(self.out, "  movzx eax, al");
-                    let _ = writeln!(self.out, "  mov qword ptr {field0}, rax");
-                    let _ = writeln!(self.out, "  test rax, rax");
-                    let _ = writeln!(self.out, "  jne {err_label}");
-                    self.emit_x86_copy_qword_norm(
-                        &format!("qword ptr [rbp + {}]", tag_off + 8),
-                        &field1,
-                        ok0,
-                    );
-                    if ok_qwords >= 2 {
-                        self.emit_x86_copy_qword_norm(
-                            &format!("qword ptr [rbp + {}]", tag_off + 16),
-                            &field2,
-                            ok1,
-                        );
+                    if c_abi_struct_result_wide(program, ty) {
+                        let _ = writeln!(self.out, "  lea rdi, [rbp + {stack_off}]");
+                        let addr = Self::wrapper_slot(block_off);
+                        let _ = writeln!(self.out, "  lea rsi, {addr}");
+                        self.emit_struct_result_row(ty, "rdi", "rsi", "export_resstruct_arg");
                     } else {
-                        let _ = writeln!(self.out, "  mov qword ptr {field2}, 0");
-                    }
-                    let _ = writeln!(self.out, "  jmp {ready}");
-                    let _ = writeln!(self.out, "{err_label}:");
-                    self.emit_x86_copy_qword_norm(
-                        &format!("qword ptr [rbp + {}]", tag_off + 8),
-                        &field1,
-                        err0,
-                    );
-                    if err_qwords >= 2 {
+                        let Ty::Result(ok, err) = ty else {
+                            unreachable!("validated")
+                        };
+                        let ok_ty = ok.as_ref();
+                        let err_ty = err.as_ref();
+                        let ok_qwords = c_abi_scalar_struct_qwords(program, ok_ty);
+                        let (ok0, ok1) = c_abi_scalar_struct_bools(program, ok_ty);
+                        let err_qwords = c_abi_scalar_struct_qwords(program, err_ty);
+                        let (err0, err1) = c_abi_scalar_struct_bools(program, err_ty);
+                        let tag_off = stack_off;
+                        let err_label = self.label("export_resstruct_err");
+                        let ready = self.label("export_resstruct_ready");
+                        let _ = writeln!(self.out, "  mov rax, qword ptr [rbp + {tag_off}]");
+                        let _ = writeln!(self.out, "  test rax, rax");
+                        let _ = writeln!(self.out, "  setne al");
+                        let _ = writeln!(self.out, "  movzx eax, al");
+                        let _ = writeln!(self.out, "  mov qword ptr {field0}, rax");
+                        let _ = writeln!(self.out, "  test rax, rax");
+                        let _ = writeln!(self.out, "  jne {err_label}");
                         self.emit_x86_copy_qword_norm(
-                            &format!("qword ptr [rbp + {}]", tag_off + 16),
-                            &field2,
-                            err1,
+                            &format!("qword ptr [rbp + {}]", tag_off + 8),
+                            &field1,
+                            ok0,
                         );
-                    } else {
-                        let _ = writeln!(self.out, "  mov qword ptr {field2}, 0");
+                        if ok_qwords >= 2 {
+                            self.emit_x86_copy_qword_norm(
+                                &format!("qword ptr [rbp + {}]", tag_off + 16),
+                                &field2,
+                                ok1,
+                            );
+                        } else {
+                            let _ = writeln!(self.out, "  mov qword ptr {field2}, 0");
+                        }
+                        let _ = writeln!(self.out, "  jmp {ready}");
+                        let _ = writeln!(self.out, "{err_label}:");
+                        self.emit_x86_copy_qword_norm(
+                            &format!("qword ptr [rbp + {}]", tag_off + 8),
+                            &field1,
+                            err0,
+                        );
+                        if err_qwords >= 2 {
+                            self.emit_x86_copy_qword_norm(
+                                &format!("qword ptr [rbp + {}]", tag_off + 16),
+                                &field2,
+                                err1,
+                            );
+                        } else {
+                            let _ = writeln!(self.out, "  mov qword ptr {field2}, 0");
+                        }
+                        let _ = writeln!(self.out, "{ready}:");
                     }
-                    let _ = writeln!(self.out, "{ready}:");
                 }
                 ty if c_abi_enum_option_ty(self.program, ty) => {
                     if c_abi_enum_option_wide(self.program, ty) {
@@ -17930,229 +18413,317 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(self.out, "  mov rax, rcx");
             }
             ty if c_abi_tuple_option_ty(ty) => {
-                let Ty::Option(inner) = ty else {
-                    unreachable!("validated")
-                };
-                let (bool0, bool1) = c_abi_scalar_tuple_bools(inner);
-                let tag_slot = Self::wrapper_slot(64);
-                let field0_slot = Self::wrapper_slot(72);
-                let field1_slot = Self::wrapper_slot(80);
-                let sret_slot = Self::wrapper_slot(56);
-                let none = self.label("export_opttuple_ret_none");
-                let ready = self.label("export_opttuple_ret_ready");
-                let _ = writeln!(self.out, "  mov qword ptr {tag_slot}, rax");
-                let _ = writeln!(self.out, "  mov qword ptr {field0_slot}, rdx");
-                let _ = writeln!(self.out, "  mov qword ptr {field1_slot}, rcx");
-                let _ = writeln!(self.out, "  mov rax, qword ptr {tag_slot}");
-                let _ = writeln!(self.out, "  test rax, rax");
-                let _ = writeln!(self.out, "  setne al");
-                let _ = writeln!(self.out, "  movzx eax, al");
-                let _ = writeln!(self.out, "  mov qword ptr {tag_slot}, rax");
-                let _ = writeln!(self.out, "  test rax, rax");
-                let _ = writeln!(self.out, "  jne {none}");
-                self.emit_x86_copy_qword_norm(
-                    &format!("qword ptr {field0_slot}"),
-                    &field0_slot,
-                    bool0,
-                );
-                self.emit_x86_copy_qword_norm(
-                    &format!("qword ptr {field1_slot}"),
-                    &field1_slot,
-                    bool1,
-                );
-                let _ = writeln!(self.out, "  jmp {ready}");
-                let _ = writeln!(self.out, "{none}:");
-                let _ = writeln!(self.out, "  mov qword ptr {field0_slot}, 0");
-                let _ = writeln!(self.out, "  mov qword ptr {field1_slot}, 0");
-                let _ = writeln!(self.out, "{ready}:");
-                let _ = writeln!(self.out, "  mov rcx, qword ptr {sret_slot}");
-                let _ = writeln!(self.out, "  mov rax, qword ptr {tag_slot}");
-                let _ = writeln!(self.out, "  mov qword ptr [rcx], rax");
-                let _ = writeln!(self.out, "  mov rax, qword ptr {field0_slot}");
-                let _ = writeln!(self.out, "  mov qword ptr [rcx + 8], rax");
-                let _ = writeln!(self.out, "  mov rax, qword ptr {field1_slot}");
-                let _ = writeln!(self.out, "  mov qword ptr [rcx + 16], rax");
-                let _ = writeln!(self.out, "  mov rax, rcx");
-            }
-            ty if c_abi_tuple_result_ty(ty) => {
-                let Ty::Result(ok, err) = ty else {
-                    unreachable!("validated")
-                };
-                let (ok0, ok1) = c_abi_scalar_tuple_bools(ok);
-                let (err0, err1) = c_abi_scalar_tuple_bools(err);
-                let tag_slot = Self::wrapper_slot(64);
-                let field0_slot = Self::wrapper_slot(72);
-                let field1_slot = Self::wrapper_slot(80);
-                let sret_slot = Self::wrapper_slot(56);
-                let err_label = self.label("export_restuple_ret_err");
-                let ready = self.label("export_restuple_ret_ready");
-                let _ = writeln!(self.out, "  mov qword ptr {tag_slot}, rax");
-                let _ = writeln!(self.out, "  mov qword ptr {field0_slot}, rdx");
-                let _ = writeln!(self.out, "  mov qword ptr {field1_slot}, rcx");
-                let _ = writeln!(self.out, "  mov rax, qword ptr {tag_slot}");
-                let _ = writeln!(self.out, "  test rax, rax");
-                let _ = writeln!(self.out, "  setne al");
-                let _ = writeln!(self.out, "  movzx eax, al");
-                let _ = writeln!(self.out, "  mov qword ptr {tag_slot}, rax");
-                let _ = writeln!(self.out, "  test rax, rax");
-                let _ = writeln!(self.out, "  jne {err_label}");
-                self.emit_x86_copy_qword_norm(
-                    &format!("qword ptr {field0_slot}"),
-                    &field0_slot,
-                    ok0,
-                );
-                self.emit_x86_copy_qword_norm(
-                    &format!("qword ptr {field1_slot}"),
-                    &field1_slot,
-                    ok1,
-                );
-                let _ = writeln!(self.out, "  jmp {ready}");
-                let _ = writeln!(self.out, "{err_label}:");
-                self.emit_x86_copy_qword_norm(
-                    &format!("qword ptr {field0_slot}"),
-                    &field0_slot,
-                    err0,
-                );
-                self.emit_x86_copy_qword_norm(
-                    &format!("qword ptr {field1_slot}"),
-                    &field1_slot,
-                    err1,
-                );
-                let _ = writeln!(self.out, "{ready}:");
-                let _ = writeln!(self.out, "  mov rcx, qword ptr {sret_slot}");
-                let _ = writeln!(self.out, "  mov rax, qword ptr {tag_slot}");
-                let _ = writeln!(self.out, "  mov qword ptr [rcx], rax");
-                let _ = writeln!(self.out, "  mov rax, qword ptr {field0_slot}");
-                let _ = writeln!(self.out, "  mov qword ptr [rcx + 8], rax");
-                let _ = writeln!(self.out, "  mov rax, qword ptr {field1_slot}");
-                let _ = writeln!(self.out, "  mov qword ptr [rcx + 16], rax");
-                let _ = writeln!(self.out, "  mov rax, rcx");
-            }
-            ty if c_abi_struct_option_ty(self.program, ty) => {
-                let Ty::Option(inner) = ty else {
-                    unreachable!("validated")
-                };
-                let inner_ty = inner.as_ref();
-                let qwords = c_abi_scalar_struct_qwords(self.program, inner_ty);
-                let (bool0, bool1) = c_abi_scalar_struct_bools(self.program, inner_ty);
-                let tag_slot = Self::wrapper_slot(64);
-                let field0_slot = Self::wrapper_slot(72);
-                let field1_slot = Self::wrapper_slot(80);
-                let sret_slot = Self::wrapper_slot(56);
-                let none = self.label("export_optstruct_ret_none");
-                let ready = self.label("export_optstruct_ret_ready");
-                let _ = writeln!(self.out, "  mov qword ptr {tag_slot}, rax");
-                let _ = writeln!(self.out, "  mov qword ptr {field0_slot}, rdx");
-                if qwords >= 2 {
-                    let _ = writeln!(self.out, "  mov qword ptr {field1_slot}, rcx");
+                if c_abi_tuple_option_wide(self.program, ty) {
+                    let qwords = enum_info_ty(self.program, ty)
+                        .map(|info| info.qwords)
+                        .unwrap_or(0);
+                    let base_offset = top_base + wide_sret_bytes;
+                    if !enum_uses_sret(self.program, ty) {
+                        let regs = ["rax", "rdx", "rcx", "r8"];
+                        for (i, reg) in regs.iter().enumerate().take(qwords) {
+                            let _ = writeln!(
+                                self.out,
+                                "  mov qword ptr [rbp - {}], {reg}",
+                                base_offset - i * 8
+                            );
+                        }
+                    }
+                    let sret_slot = Self::wrapper_slot(56);
+                    let _ = writeln!(self.out, "  lea rdi, [rbp - {base_offset}]");
+                    let _ = writeln!(self.out, "  mov rsi, qword ptr {sret_slot}");
+                    self.emit_tuple_option_row(ty, "rdi", "rsi", "export_opttuple_ret");
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {sret_slot}");
                 } else {
-                    let _ = writeln!(self.out, "  mov qword ptr {field1_slot}, 0");
-                }
-                let _ = writeln!(self.out, "  mov rax, qword ptr {tag_slot}");
-                let _ = writeln!(self.out, "  test rax, rax");
-                let _ = writeln!(self.out, "  setne al");
-                let _ = writeln!(self.out, "  movzx eax, al");
-                let _ = writeln!(self.out, "  mov qword ptr {tag_slot}, rax");
-                let _ = writeln!(self.out, "  test rax, rax");
-                let _ = writeln!(self.out, "  jne {none}");
-                self.emit_x86_copy_qword_norm(
-                    &format!("qword ptr {field0_slot}"),
-                    &field0_slot,
-                    bool0,
-                );
-                if qwords >= 2 {
+                    let Ty::Option(inner) = ty else {
+                        unreachable!("validated")
+                    };
+                    let (bool0, bool1) = c_abi_scalar_tuple_bools(inner);
+                    let tag_slot = Self::wrapper_slot(64);
+                    let field0_slot = Self::wrapper_slot(72);
+                    let field1_slot = Self::wrapper_slot(80);
+                    let sret_slot = Self::wrapper_slot(56);
+                    let none = self.label("export_opttuple_ret_none");
+                    let ready = self.label("export_opttuple_ret_ready");
+                    let _ = writeln!(self.out, "  mov qword ptr {tag_slot}, rax");
+                    let _ = writeln!(self.out, "  mov qword ptr {field0_slot}, rdx");
+                    let _ = writeln!(self.out, "  mov qword ptr {field1_slot}, rcx");
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {tag_slot}");
+                    let _ = writeln!(self.out, "  test rax, rax");
+                    let _ = writeln!(self.out, "  setne al");
+                    let _ = writeln!(self.out, "  movzx eax, al");
+                    let _ = writeln!(self.out, "  mov qword ptr {tag_slot}, rax");
+                    let _ = writeln!(self.out, "  test rax, rax");
+                    let _ = writeln!(self.out, "  jne {none}");
+                    self.emit_x86_copy_qword_norm(
+                        &format!("qword ptr {field0_slot}"),
+                        &field0_slot,
+                        bool0,
+                    );
                     self.emit_x86_copy_qword_norm(
                         &format!("qword ptr {field1_slot}"),
                         &field1_slot,
                         bool1,
                     );
-                } else {
+                    let _ = writeln!(self.out, "  jmp {ready}");
+                    let _ = writeln!(self.out, "{none}:");
+                    let _ = writeln!(self.out, "  mov qword ptr {field0_slot}, 0");
                     let _ = writeln!(self.out, "  mov qword ptr {field1_slot}, 0");
+                    let _ = writeln!(self.out, "{ready}:");
+                    let _ = writeln!(self.out, "  mov rcx, qword ptr {sret_slot}");
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {tag_slot}");
+                    let _ = writeln!(self.out, "  mov qword ptr [rcx], rax");
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {field0_slot}");
+                    let _ = writeln!(self.out, "  mov qword ptr [rcx + 8], rax");
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {field1_slot}");
+                    let _ = writeln!(self.out, "  mov qword ptr [rcx + 16], rax");
+                    let _ = writeln!(self.out, "  mov rax, rcx");
                 }
-                let _ = writeln!(self.out, "  jmp {ready}");
-                let _ = writeln!(self.out, "{none}:");
-                let _ = writeln!(self.out, "  mov qword ptr {field0_slot}, 0");
-                let _ = writeln!(self.out, "  mov qword ptr {field1_slot}, 0");
-                let _ = writeln!(self.out, "{ready}:");
-                let _ = writeln!(self.out, "  mov rcx, qword ptr {sret_slot}");
-                let _ = writeln!(self.out, "  mov rax, qword ptr {tag_slot}");
-                let _ = writeln!(self.out, "  mov qword ptr [rcx], rax");
-                let _ = writeln!(self.out, "  mov rax, qword ptr {field0_slot}");
-                let _ = writeln!(self.out, "  mov qword ptr [rcx + 8], rax");
-                let _ = writeln!(self.out, "  mov rax, qword ptr {field1_slot}");
-                let _ = writeln!(self.out, "  mov qword ptr [rcx + 16], rax");
-                let _ = writeln!(self.out, "  mov rax, rcx");
             }
-            ty if c_abi_struct_result_ty(self.program, ty) => {
-                let Ty::Result(ok, err) = ty else {
-                    unreachable!("validated")
-                };
-                let ok_ty = ok.as_ref();
-                let err_ty = err.as_ref();
-                let ok_qwords = c_abi_scalar_struct_qwords(self.program, ok_ty);
-                let (ok0, ok1) = c_abi_scalar_struct_bools(self.program, ok_ty);
-                let err_qwords = c_abi_scalar_struct_qwords(self.program, err_ty);
-                let (err0, err1) = c_abi_scalar_struct_bools(self.program, err_ty);
-                let tag_slot = Self::wrapper_slot(64);
-                let field0_slot = Self::wrapper_slot(72);
-                let field1_slot = Self::wrapper_slot(80);
-                let sret_slot = Self::wrapper_slot(56);
-                let err_label = self.label("export_resstruct_ret_err");
-                let ready = self.label("export_resstruct_ret_ready");
-                let max_qwords = ok_qwords.max(err_qwords);
-                let _ = writeln!(self.out, "  mov qword ptr {tag_slot}, rax");
-                let _ = writeln!(self.out, "  mov qword ptr {field0_slot}, rdx");
-                if max_qwords >= 2 {
-                    let _ = writeln!(self.out, "  mov qword ptr {field1_slot}, rcx");
+            ty if c_abi_tuple_result_ty(ty) => {
+                if c_abi_tuple_result_wide(self.program, ty) {
+                    let qwords = enum_info_ty(self.program, ty)
+                        .map(|info| info.qwords)
+                        .unwrap_or(0);
+                    let base_offset = top_base + wide_sret_bytes;
+                    if !enum_uses_sret(self.program, ty) {
+                        let regs = ["rax", "rdx", "rcx", "r8"];
+                        for (i, reg) in regs.iter().enumerate().take(qwords) {
+                            let _ = writeln!(
+                                self.out,
+                                "  mov qword ptr [rbp - {}], {reg}",
+                                base_offset - i * 8
+                            );
+                        }
+                    }
+                    let sret_slot = Self::wrapper_slot(56);
+                    let _ = writeln!(self.out, "  lea rdi, [rbp - {base_offset}]");
+                    let _ = writeln!(self.out, "  mov rsi, qword ptr {sret_slot}");
+                    self.emit_tuple_result_row(ty, "rdi", "rsi", "export_restuple_ret");
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {sret_slot}");
                 } else {
-                    let _ = writeln!(self.out, "  mov qword ptr {field1_slot}, 0");
-                }
-                let _ = writeln!(self.out, "  mov rax, qword ptr {tag_slot}");
-                let _ = writeln!(self.out, "  test rax, rax");
-                let _ = writeln!(self.out, "  setne al");
-                let _ = writeln!(self.out, "  movzx eax, al");
-                let _ = writeln!(self.out, "  mov qword ptr {tag_slot}, rax");
-                let _ = writeln!(self.out, "  test rax, rax");
-                let _ = writeln!(self.out, "  jne {err_label}");
-                self.emit_x86_copy_qword_norm(
-                    &format!("qword ptr {field0_slot}"),
-                    &field0_slot,
-                    ok0,
-                );
-                if ok_qwords >= 2 {
+                    let Ty::Result(ok, err) = ty else {
+                        unreachable!("validated")
+                    };
+                    let (ok0, ok1) = c_abi_scalar_tuple_bools(ok);
+                    let (err0, err1) = c_abi_scalar_tuple_bools(err);
+                    let tag_slot = Self::wrapper_slot(64);
+                    let field0_slot = Self::wrapper_slot(72);
+                    let field1_slot = Self::wrapper_slot(80);
+                    let sret_slot = Self::wrapper_slot(56);
+                    let err_label = self.label("export_restuple_ret_err");
+                    let ready = self.label("export_restuple_ret_ready");
+                    let _ = writeln!(self.out, "  mov qword ptr {tag_slot}, rax");
+                    let _ = writeln!(self.out, "  mov qword ptr {field0_slot}, rdx");
+                    let _ = writeln!(self.out, "  mov qword ptr {field1_slot}, rcx");
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {tag_slot}");
+                    let _ = writeln!(self.out, "  test rax, rax");
+                    let _ = writeln!(self.out, "  setne al");
+                    let _ = writeln!(self.out, "  movzx eax, al");
+                    let _ = writeln!(self.out, "  mov qword ptr {tag_slot}, rax");
+                    let _ = writeln!(self.out, "  test rax, rax");
+                    let _ = writeln!(self.out, "  jne {err_label}");
+                    self.emit_x86_copy_qword_norm(
+                        &format!("qword ptr {field0_slot}"),
+                        &field0_slot,
+                        ok0,
+                    );
                     self.emit_x86_copy_qword_norm(
                         &format!("qword ptr {field1_slot}"),
                         &field1_slot,
                         ok1,
                     );
-                } else {
-                    let _ = writeln!(self.out, "  mov qword ptr {field1_slot}, 0");
-                }
-                let _ = writeln!(self.out, "  jmp {ready}");
-                let _ = writeln!(self.out, "{err_label}:");
-                self.emit_x86_copy_qword_norm(
-                    &format!("qword ptr {field0_slot}"),
-                    &field0_slot,
-                    err0,
-                );
-                if err_qwords >= 2 {
+                    let _ = writeln!(self.out, "  jmp {ready}");
+                    let _ = writeln!(self.out, "{err_label}:");
+                    self.emit_x86_copy_qword_norm(
+                        &format!("qword ptr {field0_slot}"),
+                        &field0_slot,
+                        err0,
+                    );
                     self.emit_x86_copy_qword_norm(
                         &format!("qword ptr {field1_slot}"),
                         &field1_slot,
                         err1,
                     );
-                } else {
-                    let _ = writeln!(self.out, "  mov qword ptr {field1_slot}, 0");
+                    let _ = writeln!(self.out, "{ready}:");
+                    let _ = writeln!(self.out, "  mov rcx, qword ptr {sret_slot}");
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {tag_slot}");
+                    let _ = writeln!(self.out, "  mov qword ptr [rcx], rax");
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {field0_slot}");
+                    let _ = writeln!(self.out, "  mov qword ptr [rcx + 8], rax");
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {field1_slot}");
+                    let _ = writeln!(self.out, "  mov qword ptr [rcx + 16], rax");
+                    let _ = writeln!(self.out, "  mov rax, rcx");
                 }
-                let _ = writeln!(self.out, "{ready}:");
-                let _ = writeln!(self.out, "  mov rcx, qword ptr {sret_slot}");
-                let _ = writeln!(self.out, "  mov rax, qword ptr {tag_slot}");
-                let _ = writeln!(self.out, "  mov qword ptr [rcx], rax");
-                let _ = writeln!(self.out, "  mov rax, qword ptr {field0_slot}");
-                let _ = writeln!(self.out, "  mov qword ptr [rcx + 8], rax");
-                let _ = writeln!(self.out, "  mov rax, qword ptr {field1_slot}");
-                let _ = writeln!(self.out, "  mov qword ptr [rcx + 16], rax");
-                let _ = writeln!(self.out, "  mov rax, rcx");
+            }
+            ty if c_abi_struct_option_ty(self.program, ty) => {
+                if c_abi_struct_option_wide(self.program, ty) {
+                    let qwords = enum_info_ty(self.program, ty)
+                        .map(|info| info.qwords)
+                        .unwrap_or(0);
+                    let base_offset = top_base + wide_sret_bytes;
+                    if !enum_uses_sret(self.program, ty) {
+                        let regs = ["rax", "rdx", "rcx", "r8"];
+                        for (i, reg) in regs.iter().enumerate().take(qwords) {
+                            let _ = writeln!(
+                                self.out,
+                                "  mov qword ptr [rbp - {}], {reg}",
+                                base_offset - i * 8
+                            );
+                        }
+                    }
+                    let sret_slot = Self::wrapper_slot(56);
+                    let _ = writeln!(self.out, "  lea rdi, [rbp - {base_offset}]");
+                    let _ = writeln!(self.out, "  mov rsi, qword ptr {sret_slot}");
+                    self.emit_struct_option_row(ty, "rdi", "rsi", "export_optstruct_ret");
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {sret_slot}");
+                } else {
+                    let Ty::Option(inner) = ty else {
+                        unreachable!("validated")
+                    };
+                    let inner_ty = inner.as_ref();
+                    let qwords = c_abi_scalar_struct_qwords(self.program, inner_ty);
+                    let (bool0, bool1) = c_abi_scalar_struct_bools(self.program, inner_ty);
+                    let tag_slot = Self::wrapper_slot(64);
+                    let field0_slot = Self::wrapper_slot(72);
+                    let field1_slot = Self::wrapper_slot(80);
+                    let sret_slot = Self::wrapper_slot(56);
+                    let none = self.label("export_optstruct_ret_none");
+                    let ready = self.label("export_optstruct_ret_ready");
+                    let _ = writeln!(self.out, "  mov qword ptr {tag_slot}, rax");
+                    let _ = writeln!(self.out, "  mov qword ptr {field0_slot}, rdx");
+                    if qwords >= 2 {
+                        let _ = writeln!(self.out, "  mov qword ptr {field1_slot}, rcx");
+                    } else {
+                        let _ = writeln!(self.out, "  mov qword ptr {field1_slot}, 0");
+                    }
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {tag_slot}");
+                    let _ = writeln!(self.out, "  test rax, rax");
+                    let _ = writeln!(self.out, "  setne al");
+                    let _ = writeln!(self.out, "  movzx eax, al");
+                    let _ = writeln!(self.out, "  mov qword ptr {tag_slot}, rax");
+                    let _ = writeln!(self.out, "  test rax, rax");
+                    let _ = writeln!(self.out, "  jne {none}");
+                    self.emit_x86_copy_qword_norm(
+                        &format!("qword ptr {field0_slot}"),
+                        &field0_slot,
+                        bool0,
+                    );
+                    if qwords >= 2 {
+                        self.emit_x86_copy_qword_norm(
+                            &format!("qword ptr {field1_slot}"),
+                            &field1_slot,
+                            bool1,
+                        );
+                    } else {
+                        let _ = writeln!(self.out, "  mov qword ptr {field1_slot}, 0");
+                    }
+                    let _ = writeln!(self.out, "  jmp {ready}");
+                    let _ = writeln!(self.out, "{none}:");
+                    let _ = writeln!(self.out, "  mov qword ptr {field0_slot}, 0");
+                    let _ = writeln!(self.out, "  mov qword ptr {field1_slot}, 0");
+                    let _ = writeln!(self.out, "{ready}:");
+                    let _ = writeln!(self.out, "  mov rcx, qword ptr {sret_slot}");
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {tag_slot}");
+                    let _ = writeln!(self.out, "  mov qword ptr [rcx], rax");
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {field0_slot}");
+                    let _ = writeln!(self.out, "  mov qword ptr [rcx + 8], rax");
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {field1_slot}");
+                    let _ = writeln!(self.out, "  mov qword ptr [rcx + 16], rax");
+                    let _ = writeln!(self.out, "  mov rax, rcx");
+                }
+            }
+            ty if c_abi_struct_result_ty(self.program, ty) => {
+                if c_abi_struct_result_wide(self.program, ty) {
+                    let qwords = enum_info_ty(self.program, ty)
+                        .map(|info| info.qwords)
+                        .unwrap_or(0);
+                    let base_offset = top_base + wide_sret_bytes;
+                    if !enum_uses_sret(self.program, ty) {
+                        let regs = ["rax", "rdx", "rcx", "r8"];
+                        for (i, reg) in regs.iter().enumerate().take(qwords) {
+                            let _ = writeln!(
+                                self.out,
+                                "  mov qword ptr [rbp - {}], {reg}",
+                                base_offset - i * 8
+                            );
+                        }
+                    }
+                    let sret_slot = Self::wrapper_slot(56);
+                    let _ = writeln!(self.out, "  lea rdi, [rbp - {base_offset}]");
+                    let _ = writeln!(self.out, "  mov rsi, qword ptr {sret_slot}");
+                    self.emit_struct_result_row(ty, "rdi", "rsi", "export_resstruct_ret");
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {sret_slot}");
+                } else {
+                    let Ty::Result(ok, err) = ty else {
+                        unreachable!("validated")
+                    };
+                    let ok_ty = ok.as_ref();
+                    let err_ty = err.as_ref();
+                    let ok_qwords = c_abi_scalar_struct_qwords(self.program, ok_ty);
+                    let (ok0, ok1) = c_abi_scalar_struct_bools(self.program, ok_ty);
+                    let err_qwords = c_abi_scalar_struct_qwords(self.program, err_ty);
+                    let (err0, err1) = c_abi_scalar_struct_bools(self.program, err_ty);
+                    let tag_slot = Self::wrapper_slot(64);
+                    let field0_slot = Self::wrapper_slot(72);
+                    let field1_slot = Self::wrapper_slot(80);
+                    let sret_slot = Self::wrapper_slot(56);
+                    let err_label = self.label("export_resstruct_ret_err");
+                    let ready = self.label("export_resstruct_ret_ready");
+                    let max_qwords = ok_qwords.max(err_qwords);
+                    let _ = writeln!(self.out, "  mov qword ptr {tag_slot}, rax");
+                    let _ = writeln!(self.out, "  mov qword ptr {field0_slot}, rdx");
+                    if max_qwords >= 2 {
+                        let _ = writeln!(self.out, "  mov qword ptr {field1_slot}, rcx");
+                    } else {
+                        let _ = writeln!(self.out, "  mov qword ptr {field1_slot}, 0");
+                    }
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {tag_slot}");
+                    let _ = writeln!(self.out, "  test rax, rax");
+                    let _ = writeln!(self.out, "  setne al");
+                    let _ = writeln!(self.out, "  movzx eax, al");
+                    let _ = writeln!(self.out, "  mov qword ptr {tag_slot}, rax");
+                    let _ = writeln!(self.out, "  test rax, rax");
+                    let _ = writeln!(self.out, "  jne {err_label}");
+                    self.emit_x86_copy_qword_norm(
+                        &format!("qword ptr {field0_slot}"),
+                        &field0_slot,
+                        ok0,
+                    );
+                    if ok_qwords >= 2 {
+                        self.emit_x86_copy_qword_norm(
+                            &format!("qword ptr {field1_slot}"),
+                            &field1_slot,
+                            ok1,
+                        );
+                    } else {
+                        let _ = writeln!(self.out, "  mov qword ptr {field1_slot}, 0");
+                    }
+                    let _ = writeln!(self.out, "  jmp {ready}");
+                    let _ = writeln!(self.out, "{err_label}:");
+                    self.emit_x86_copy_qword_norm(
+                        &format!("qword ptr {field0_slot}"),
+                        &field0_slot,
+                        err0,
+                    );
+                    if err_qwords >= 2 {
+                        self.emit_x86_copy_qword_norm(
+                            &format!("qword ptr {field1_slot}"),
+                            &field1_slot,
+                            err1,
+                        );
+                    } else {
+                        let _ = writeln!(self.out, "  mov qword ptr {field1_slot}, 0");
+                    }
+                    let _ = writeln!(self.out, "{ready}:");
+                    let _ = writeln!(self.out, "  mov rcx, qword ptr {sret_slot}");
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {tag_slot}");
+                    let _ = writeln!(self.out, "  mov qword ptr [rcx], rax");
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {field0_slot}");
+                    let _ = writeln!(self.out, "  mov qword ptr [rcx + 8], rax");
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {field1_slot}");
+                    let _ = writeln!(self.out, "  mov qword ptr [rcx + 16], rax");
+                    let _ = writeln!(self.out, "  mov rax, rcx");
+                }
             }
             ty if c_abi_enum_option_ty(self.program, ty) => {
                 if c_abi_enum_option_wide(self.program, ty) {
@@ -19970,6 +20541,109 @@ mod tests {
             );
         }
         assert!(executable.contains("setne r10b"));
+    }
+
+    #[test]
+    fn lowers_c_abi_wide_scalar_struct_option_result_values_and_rows_deterministically() {
+        let source = "struct Wide:\n    a: Int\n    b: Bool\n    c: Int\n    d: Bool\n\nstruct Narrow:\n    a: Int\n    b: Bool\n    c: Int\n\nextern \"C\":\n    def host_opt(x: Option[Wide]) -> Option[Wide]\n    def host_res(x: Result[Wide, Narrow]) -> Result[Wide, Narrow]\n    def host_opt_rows(xs: List[Option[Wide]]) -> List[Option[Wide]]\n    def host_res_rows(xs: List[Result[Wide, Narrow]]) -> List[Result[Wide, Narrow]]\n\nexport \"C\" def echo_opt(x: Option[Wide]) -> Option[Wide]:\n    return x\n\nexport \"C\" def make_opt() -> Option[Wide]:\n    return Some(Wide(7, True, -3, False))\n\nexport \"C\" def make_none() -> Option[Wide]:\n    none_opt: Option[Wide] = None\n    return none_opt\n\nexport \"C\" def echo_res(x: Result[Wide, Narrow]) -> Result[Wide, Narrow]:\n    return x\n\nexport \"C\" def make_res_ok() -> Result[Wide, Narrow]:\n    return Ok(Wide(1, False, 2, True))\n\nexport \"C\" def make_res_err() -> Result[Wide, Narrow]:\n    return Err(Narrow(-4, True, 9))\n\nexport \"C\" def echo_opt_rows(xs: List[Option[Wide]]) -> List[Option[Wide]]:\n    return xs\n\nexport \"C\" def make_opt_rows() -> List[Option[Wide]]:\n    return [Some(Wide(1, True, 2, False)), None]\n\nexport \"C\" def echo_res_rows(xs: List[Result[Wide, Narrow]]) -> List[Result[Wide, Narrow]]:\n    return xs\n\nexport \"C\" def make_res_rows() -> List[Result[Wide, Narrow]]:\n    return [Ok(Wide(2, False, -3, True)), Err(Narrow(7, True, 0))]\n\ndef main():\n    o: Option[Wide] = host_opt(Some(Wide(1, True, 2, False)))\n    match o:\n        case Some(w):\n            print(w.a)\n        case None:\n            print(-1)\n    r: Result[Wide, Narrow] = host_res(Ok(Wide(1, True, 2, False)))\n    match r:\n        case Ok(w):\n            print(2)\n        case Err(e):\n            print(3)\n    os: List[Option[Wide]] = host_opt_rows([None, Some(Wide(1, True, 2, False))])\n    print(len(os))\n    rs: List[Result[Wide, Narrow]] = host_res_rows([Err(Narrow(1, True, 2))])\n    print(len(rs))\n";
+        let program = compile(source);
+        let library = lower_library(&program).expect("wide struct option/result exports lower");
+        let second =
+            lower_library(&program).expect("wide struct option/result exports lower twice");
+        assert_eq!(library, second);
+        for name in [
+            "echo_opt",
+            "make_opt",
+            "make_none",
+            "echo_res",
+            "make_res_ok",
+            "make_res_err",
+            "echo_opt_rows",
+            "make_opt_rows",
+            "echo_res_rows",
+            "make_res_rows",
+        ] {
+            assert!(
+                library.contains(&format!(".globl {name}\n.type {name}, @function\n{name}:")),
+                "missing wrapper {name}"
+            );
+        }
+        assert!(library.contains("export_optstruct_arg_optstruct_none_"));
+        assert!(library.contains("export_optstruct_ret_optstruct_none_"));
+        assert!(library.contains("export_resstruct_arg_resstruct_err_"));
+        assert!(library.contains("export_resstruct_ret_resstruct_err_"));
+        assert!(library.contains("imul rcx, rcx, 40"));
+        assert!(library.contains("imul rdi, rdi, 40"));
+        assert!(library.contains("setne r11b"));
+        assert!(library.contains("movzx r11d, r11b"));
+        assert!(library.contains("call octo_alloc@PLT"));
+        assert!(library.contains("call octo_free@PLT"));
+        assert!(!library.contains("call octo_str_clone@PLT"));
+        let executable = lower(&program).expect("wide struct option/result externs lower");
+        let executable_second =
+            lower(&program).expect("wide struct option/result externs lower twice");
+        assert_eq!(executable, executable_second);
+        for symbol in ["host_opt", "host_res", "host_opt_rows", "host_res_rows"] {
+            assert!(
+                executable.contains(&format!("call {symbol}@PLT")),
+                "missing extern call {symbol}"
+            );
+        }
+        assert!(executable.contains("extern_optstruct_arg_optstruct_none_"));
+        assert!(executable.contains("extern_optstruct_ret_optstruct_none_"));
+        assert!(executable.contains("extern_resstruct_arg_resstruct_err_"));
+        assert!(executable.contains("extern_resstruct_ret_resstruct_err_"));
+    }
+
+    #[test]
+    fn lowers_c_abi_wide_scalar_tuple_option_result_values_and_rows_deterministically() {
+        let source = "extern \"C\":\n    def host_opt(x: Option[(Int, Bool, Int)]) -> Option[(Int, Bool, Int)]\n    def host_res(x: Result[(Int, Bool, Int), (Bool, Int)]) -> Result[(Int, Bool, Int), (Bool, Int)]\n    def host_opt_rows(xs: List[Option[(Int, Bool, Int)]]) -> List[Option[(Int, Bool, Int)]]\n    def host_res_rows(xs: List[Result[(Int, Bool, Int), (Bool, Int)]]) -> List[Result[(Int, Bool, Int), (Bool, Int)]]\n\nexport \"C\" def echo_opt(x: Option[(Int, Bool, Int)]) -> Option[(Int, Bool, Int)]:\n    return x\n\nexport \"C\" def make_opt() -> Option[(Int, Bool, Int)]:\n    return Some((7, True, -3))\n\nexport \"C\" def make_none() -> Option[(Int, Bool, Int)]:\n    none_opt: Option[(Int, Bool, Int)] = None\n    return none_opt\n\nexport \"C\" def echo_res(x: Result[(Int, Bool, Int), (Bool, Int)]) -> Result[(Int, Bool, Int), (Bool, Int)]:\n    return x\n\nexport \"C\" def make_res_ok() -> Result[(Int, Bool, Int), (Bool, Int)]:\n    return Ok((1, False, 2))\n\nexport \"C\" def make_res_err() -> Result[(Int, Bool, Int), (Bool, Int)]:\n    return Err((True, -4))\n\nexport \"C\" def echo_opt_rows(xs: List[Option[(Int, Bool, Int)]]) -> List[Option[(Int, Bool, Int)]]:\n    return xs\n\nexport \"C\" def make_opt_rows() -> List[Option[(Int, Bool, Int)]]:\n    return [Some((1, True, 2)), None]\n\nexport \"C\" def echo_res_rows(xs: List[Result[(Int, Bool, Int), (Bool, Int)]]) -> List[Result[(Int, Bool, Int), (Bool, Int)]]:\n    return xs\n\nexport \"C\" def make_res_rows() -> List[Result[(Int, Bool, Int), (Bool, Int)]]:\n    return [Ok((2, False, -3)), Err((True, 7))]\n\ndef main():\n    o: Option[(Int, Bool, Int)] = host_opt(Some((1, True, 2)))\n    match o:\n        case Some(p):\n            print(p.0)\n        case None:\n            print(-1)\n    r: Result[(Int, Bool, Int), (Bool, Int)] = host_res(Ok((1, True, 2)))\n    match r:\n        case Ok(p):\n            print(2)\n        case Err(q):\n            print(3)\n    os: List[Option[(Int, Bool, Int)]] = host_opt_rows([None, Some((1, True, 2))])\n    print(len(os))\n    rs: List[Result[(Int, Bool, Int), (Bool, Int)]] = host_res_rows([Err((True, 2))])\n    print(len(rs))\n";
+        let program = compile(source);
+        let library = lower_library(&program).expect("wide tuple option/result exports lower");
+        let second = lower_library(&program).expect("wide tuple option/result exports lower twice");
+        assert_eq!(library, second);
+        for name in [
+            "echo_opt",
+            "make_opt",
+            "make_none",
+            "echo_res",
+            "make_res_ok",
+            "make_res_err",
+            "echo_opt_rows",
+            "make_opt_rows",
+            "echo_res_rows",
+            "make_res_rows",
+        ] {
+            assert!(
+                library.contains(&format!(".globl {name}\n.type {name}, @function\n{name}:")),
+                "missing wrapper {name}"
+            );
+        }
+        assert!(library.contains("export_opttuple_arg_opttuple_none_"));
+        assert!(library.contains("export_opttuple_ret_opttuple_none_"));
+        assert!(library.contains("export_restuple_arg_restuple_err_"));
+        assert!(library.contains("export_restuple_ret_restuple_err_"));
+        assert!(library.contains("imul rcx, rcx, 32"));
+        assert!(library.contains("imul rdi, rdi, 32"));
+        assert!(library.contains("setne r11b"));
+        assert!(library.contains("movzx r11d, r11b"));
+        assert!(library.contains("call octo_alloc@PLT"));
+        assert!(library.contains("call octo_free@PLT"));
+        assert!(!library.contains("call octo_str_clone@PLT"));
+        let executable = lower(&program).expect("wide tuple option/result externs lower");
+        let executable_second =
+            lower(&program).expect("wide tuple option/result externs lower twice");
+        assert_eq!(executable, executable_second);
+        for symbol in ["host_opt", "host_res", "host_opt_rows", "host_res_rows"] {
+            assert!(
+                executable.contains(&format!("call {symbol}@PLT")),
+                "missing extern call {symbol}"
+            );
+        }
+        assert!(executable.contains("extern_opttuple_arg_opttuple_none_"));
+        assert!(executable.contains("extern_opttuple_ret_opttuple_none_"));
+        assert!(executable.contains("extern_restuple_arg_restuple_err_"));
+        assert!(executable.contains("extern_restuple_ret_restuple_err_"));
     }
 
     #[test]

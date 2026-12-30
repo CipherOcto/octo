@@ -2856,7 +2856,11 @@ changes them.
    per-wide-enum `%T.CEnum_<Name>` rows and memory-passed wide enums; D419
    lifts the `Option`/`Result` payload and list-row limit to any-width scalar
    user enums with widened `%T.COptionEnum_<Name>`/
-   `%T.CResultEnum_<Ok>_<Err>` rows. D393
+   `%T.CResultEnum_<Ok>_<Err>` rows; D420 lifts the `Option`/`Result` payload
+   and list-row limit to any-width scalar user structs and any-arity scalar
+   structural tuples with widened `%T.COptionStruct_<Name>`/
+   `%T.CResultStruct_<Ok>_<Err>`/`%T.COptionTuple_<N>`/
+   `%T.CResultTuple_<Ok>_<Err>` rows. D393
    removes the six-GP
    parameter limit for the existing classified C shapes through the shared
    SysV planner (scalar stack arguments, memory aggregates, whole-value
@@ -3732,7 +3736,9 @@ the worker execution breakdown.
    `%T.CEnum_<Name>` rows and SysV memory placement for multi-field enums;
    D419 widens `Option`/`Result` payload values and list rows over any-width
    scalar user enums with per-shape widened rows and shared SysV memory
-   placement.
+   placement; D420 widens `Option`/`Result` payload values and list rows over
+   any-width scalar user structs and any-arity scalar structural tuples with
+   per-shape widened rows and shared SysV memory placement.
 3. **C8.3 profiles, targets, modules, native tests (P5–P8).** Forward
    `TargetProfile::clang_flags()` through owned assembly exe/library/link/
    rust-crate paths in `driver.rs` and remove owned profile gates in
@@ -3810,7 +3816,12 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    extends `Option`/`Result` payload values and recursive list rows to
    any-width scalar user enums with `%T.COptionEnum_<Name>`/
    `%T.CResultEnum_<Ok>_<Err>` rows of `1 + max(payload C words)` words and
-   shared SysV memory placement.
+   shared SysV memory placement; D420 extends `Option`/`Result` payload
+   values and recursive list rows to any-width scalar user structs and
+   any-arity scalar structural tuples with
+   `%T.COptionStruct_<Name>`/`%T.CResultStruct_<Ok>_<Err>`/
+   `%T.COptionTuple_<N>`/`%T.CResultTuple_<Ok>_<Err>` rows of
+   `1 + max(payload C words)` words and shared SysV memory placement.
 2. **C9.2 widen parameter/return budgets across backends.** Add SysV stack
    argument/return handling through shared `FnAbi` descriptors in LLVM and
    owned wrappers/calls, keep wasm flattening consistent, and remove
@@ -3857,7 +3868,17 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    `wasm_wide_opt_rows_echo`, `wasm_wide_opt_rows_make`,
    `wasm_wide_res_rows_echo`, and `wasm_wide_res_rows_make` exports for
    wide scalar user-enum `Option`/`Result` values and list rows with host
-   checks and refreshed snapshots.
+   checks and refreshed snapshots; D420 adds `wasm_wstruct_opt_echo`,
+   `wasm_wstruct_opt_make`, `wasm_wstruct_opt_none`, `wasm_wstruct_res_echo`,
+   `wasm_wstruct_res_ok`, `wasm_wstruct_res_err`, `wasm_wstruct_opt_rows_echo`,
+   `wasm_wstruct_opt_rows_make`, `wasm_wstruct_res_rows_echo`,
+   `wasm_wstruct_res_rows_make`, `wasm_wtuple_opt_echo`, `wasm_wtuple_opt_make`,
+   `wasm_wtuple_opt_none`, `wasm_wtuple_res_echo`, `wasm_wtuple_res_ok`,
+   `wasm_wtuple_res_err`, `wasm_wtuple_opt_rows_echo`,
+   `wasm_wtuple_opt_rows_make`, `wasm_wtuple_res_rows_echo`, and
+   `wasm_wtuple_res_rows_make` exports for wide scalar struct and structural
+   tuple `Option`/`Result` values and list rows with host checks and
+   refreshed snapshots.
 
 ### C10 — Tooling, context interfaces, verification, benchmarks, and rollout
 

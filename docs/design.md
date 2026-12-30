@@ -1370,6 +1370,10 @@ explicit `E0001` diagnostic and keeps user type names program-global
     per variant (D343/D418), scalar-user-enum-payload `Option`/`Result` values
     over any number of `Int`/`Bool` fields per variant (standalone D357/D419
     and `List[Option[E]]`/`List[Result[E1, E2]]` rows D358/D419; widened rows
+    described below), struct- and tuple-payload `Option`/`Result` values over
+    any scalar struct field count or any at-least-two-element scalar tuple
+    arity (standalone D351/D355/D420 and
+    `List[Option[...]]`/`List[Result[...]]` rows D352/D356/D420; widened rows
     described below),
     direct nested scalar `Option[Option[Int]]`/`Option[Option[Bool]]`
     (D328/D363–D365), affine `Option[Str]`/`Result[Str, Str]` and
@@ -1406,22 +1410,28 @@ explicit `E0001` diagnostic and keeps user type names program-global
     user-enum list rows, standalone scalar- and affine-payload user-enum
     values (D343–D348, D418 for multi-field scalar user enums), enum-payload
     `Option`/`Result` values and rows over multi-field scalar user enums
-    (D419), standalone
+    (D419), struct- and tuple-payload `Option`/`Result` values and rows over
+    any scalar struct field count or scalar tuple arity (D420), standalone
     fixed-width scalar vectors and their list
     rows (D415), and scalar structural tuples with `Int`/`Bool` elements
     (at least two elements) as standalone values or list elements (D349/D350,
-    D417; two-element tuples also as standalone `Option`/`Result` payloads
-    (D351) and as `Option`/`Result` elements of C-ABI lists and nested lists
-    (D352)), standalone and list-element scalar
+    D417; two-element tuples keep the legacy standalone `Option`/`Result`
+    payloads (D351) and D352 rows while wider tuples use widened D420 rows),
+    standalone and list-element scalar
     user structs with any non-empty count of `Int`/`Bool` fields (D353,
-    D354, D416), one- or two-field scalar user structs as standalone
-    `Option[S]`/`Result[S1, S2]` C-ABI payloads
+    D354, D416), one- or two-field scalar user structs keeping the legacy
+    standalone `Option[S]`/`Result[S1, S2]` C-ABI payloads
     (D355: 24-byte `%T.COptionStruct`/`%T.CResultStruct` aggregates with tag
-    and struct-word normalization and zeroed inactive payloads), and those
-    struct-payload `Option`/`Result` values as C-ABI list rows (D356:
-    `List[Option[S]]`/`List[Result[S1, S2]]`, nested lists, and
-    `Option[List[...]]` compositions with fixed 24-byte C rows and
-    stride-aware internal rows), and standalone `Option[E]`/`Result[E1, E2]`
+    and struct-word normalization and zeroed inactive payloads), wide scalar
+    user structs as `Option[S]`/`Result[S1, S2]` payloads with
+    `%T.COptionStruct_<Name>`/`%T.CResultStruct_<Ok>_<Err>` rows of
+    `1 + max(struct C words)` `i64` words (D420: normalized outer tag,
+    normalized active-side `%T.CStruct_<Name>` words, zeroed inactive and
+    short-side words), and those struct-payload `Option`/`Result` values as
+    C-ABI list rows (D356: `List[Option[S]]`/`List[Result[S1, S2]]`, nested
+    lists, and `Option[List[...]]` compositions with fixed 24-byte C rows for
+    narrow payloads, widened rows for wide scalar structs (D420), and
+    matching stride-aware internal rows), and standalone `Option[E]`/`Result[E1, E2]`
     payloads of scalar-payload user enums (D357: 24-byte
     `%T.COptionEnum`/`%T.CResultEnum` aggregates for zero-/one-field payloads
     with outer/inner tag and `Bool` normalization and zeroed inactive `None`
@@ -1872,9 +1882,17 @@ explicit `E0001` diagnostic and keeps user type names program-global
     `Result[(Int|Bool, Int|Bool), (Int|Bool, Int|Bool)]`), and D352 accepts
     those tuple-backed `Option`/`Result` values as C-ABI list elements
     (`List[Option[...]]`, `List[Result[...]]`, recursively nested lists, and
-    `Option[List[...]]` compositions). Other tuple positions, nested tuples,
-    non-scalar elements, and wider-than-two-element tuples as
-    `Option`/`Result` payloads or their list rows stay rejected. Each value
+    `Option[List[...]]` compositions). D420 lifts the payload bound to any
+    scalar tuple arity: wider tuples act as standalone `Option`/`Result`
+    payloads and as `List[Option[...]]`/`List[Result[...]]` rows using
+    `%T.COptionTuple_<N>`/`%T.CResultTuple_<Ok>_<Err>` rows of
+    `1 + max(payload tuple words)` `i64` words that mirror the D351 legacy
+    layout (normalized outer tag, active tuple words, zeroed inactive and
+    short-side words, `Bool` normalization in both directions), while
+    two-element payloads keep the legacy 24-byte
+    `%T.COptionTuple`/`%T.CResultTuple = type { i64, %T.CTuple2 }` rows.
+    Other tuple positions, nested tuples, and non-scalar elements stay
+    rejected. Each value
     and plain list row maps to a named `%T.CTuple<N> = type { i64, ... }`
     row with one word per element, emitted only when used, with `Int` fields
     copied directly and `Bool` fields normalized to `0`/`1` in both
@@ -1920,7 +1938,15 @@ explicit `E0001` diagnostic and keeps user type names program-global
     parameter and hidden `sret` return). Internal owned returns keep
     registers through three qwords and use internal `sret` above that.
     wasm32 lowers a scalar struct value to an out-pointer plus one flattened
-    `i64` JS argument per C row word (`max(2, field_count)`). D354/D416 also map these scalar structs as
+    `i64` JS argument per C row word (`max(2, field_count)`). D420 lifts the
+    `Option`/`Result` payload bound to any scalar struct field count: wide
+    structs act as standalone `Option`/`Result` payloads and as
+    `List[Option[...]]`/`List[Result[...]]` rows using
+    `%T.COptionStruct_<Name>`/`%T.CResultStruct_<Ok>_<Err>` rows of
+    `1 + max(struct C words)` `i64` words (normalized outer tag, normalized
+    active-side `%T.CStruct_<Name>` words, zeroed inactive and short-side
+    words), while one-/two-field payloads keep the legacy 24-byte
+    `%T.COptionStruct`/`%T.CResultStruct` rows. D354/D416 also map these scalar structs as
     C-ABI list elements (`List[S]`, recursively nested lists, and
     `Option[List[S]]` compositions): C rows use the
     `max(2, field_count)`-word `%T.CStruct_<Name>` layout while internal
@@ -1943,11 +1969,10 @@ explicit `E0001` diagnostic and keeps user type names program-global
     owned rows use the enum layout stride (16 bytes when the widest variant
     payload is a one-field struct, 24 bytes for a two-field payload), so
     conversion is stride-aware and normalizes tags/`Bool` fields and zeroes
-    inactive/absent words in both directions. Zero-field structs and
-    non-scalar fields remain rejected; three-or-more-field scalar structs are
-    standalone/list-element values only and stay rejected as
-    `Option`/`Result` payloads and in `List[Option[...]]`/`List[Result[...]]`
-    rows (D416).
+    inactive/absent words in both directions. D420 widens struct-payload
+    `Option`/`Result` rows over structs with three or more fields to
+    `1 + max(struct C words)` words with matching list strides. Zero-field
+    structs and non-scalar fields remain rejected.
   Standalone and list-element fixed-width scalar vectors (D415, C ABI only)
     admit `Vector[Int, N]` and `Vector[Bool, N]` with lane count `N` in
     `1..=16` as extern/export parameters and returns and as C-ABI list
@@ -1994,8 +2019,9 @@ explicit `E0001` diagnostic and keeps user type names program-global
   for compiler-generated optimization libcalls (D348).
   Structs other than standalone scalar user structs with `Int`/`Bool` fields
   and list elements of those structs (D353/D354/D416), standalone
-  `Option`/`Result` payloads of one- or two-field scalar structs (D355), and
-  list rows of those struct-payload `Option`/`Result` values (D356),
+  `Option`/`Result` payloads of scalar user structs of any field count
+  (D355/D420), and list rows of those struct-payload `Option`/`Result`
+  values (D356/D420),
   standalone `Option`/`Result` payloads of
   scalar-payload user enums or built-in scalar `Option`/`Result` payloads
   (D357/D361), list rows of those enum-payload `Option`/`Result` values
@@ -2006,8 +2032,8 @@ explicit `E0001` diagnostic and keeps user type names program-global
   other than
   standalone/list-element scalar tuples with at least two `Int`/`Bool`
   elements and standalone/`List[Option[...]]`/`List[Result[...]]`
-  `Option`/`Result` payloads of exactly two-element scalar tuples
-  (D349–D352, D417), mixed
+  `Option`/`Result` payloads of scalar tuples of any arity
+  (D349–D352, D417, D420), mixed
   scalar/`Str` `Result` values beyond standalone signatures,
   `List[Result[...]]` rows, standalone `Option[Result[Int|Bool, Str]]`/
   `Option[Result[Str, Int|Bool]]` values (D366), their

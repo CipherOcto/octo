@@ -290,16 +290,9 @@ fn is_c_abi_scalar_tuple(ty: &Type) -> bool {
 }
 
 /// Scalar structural tuple admissible as an `Option`/`Result` C-ABI payload
-/// (D351): exactly two `Int`/`Bool` elements.
+/// (D351, D420): at least two `Int`/`Bool` elements.
 fn is_c_abi_scalar_tuple_payload(ty: &Type) -> bool {
-    matches!(
-        ty,
-        Type::Tuple(elems)
-            if elems.len() == 2
-                && elems
-                    .iter()
-                    .all(|elem| matches!(elem, Type::Int | Type::Bool))
-    )
+    is_c_abi_scalar_tuple(ty)
 }
 
 /// True for a standalone scalar user struct (D353, D416): at least one
@@ -317,15 +310,9 @@ fn is_c_abi_scalar_struct(ty: &Type) -> bool {
 }
 
 /// Scalar user struct admissible as an `Option`/`Result` C-ABI payload
-/// (D355): one or two scalar fields.
+/// (D355, D420): at least one scalar field.
 fn is_c_abi_scalar_struct_payload(ty: &Type) -> bool {
-    let Type::Struct { fields, .. } = ty else {
-        return false;
-    };
-    (1..=2).contains(&fields.len())
-        && fields
-            .iter()
-            .all(|field| matches!(field, Type::Int | Type::Bool))
+    is_c_abi_scalar_struct(ty)
 }
 
 /// True for a fixed-width scalar vector `Vector[Int|Bool, N]` with `N` in
@@ -3433,8 +3420,9 @@ mod tests {
             .expect("wide scalar struct C signature");
         assert_eq!(wide_struct_sig.params[0].abi_class, AbiClass::ScalarStruct);
         assert_eq!(wide_struct_sig.ret_class, AbiClass::ScalarStruct);
-        let bad_struct_payload = Function {
-            symbol: "octo_fn_bad_struct_payload".to_string(),
+        // D420: wide scalar structs are valid Option/Result payloads.
+        let wide_struct_option = Function {
+            symbol: "octo_fn_wide_struct_option".to_string(),
             entry: 0,
             params: vec![(
                 VReg(0),
@@ -3443,18 +3431,24 @@ mod tests {
                     fields: vec![Type::Int, Type::Int, Type::Bool],
                 })),
             )],
-            ret_ty: Type::Unit,
+            ret_ty: Type::Struct {
+                name: "Triple".to_string(),
+                fields: vec![Type::Bool, Type::Int, Type::Int],
+            },
             blocks: vec![Block {
                 id: 0,
                 insts: Vec::new(),
                 terminator: Terminator::Return(None),
             }],
         };
-        assert!(
-            bad_struct_payload
-                .export_signature(AbiFlavor::C, "bad_struct_payload")
-                .is_err()
+        let wide_struct_option_sig = wide_struct_option
+            .export_signature(AbiFlavor::C, "wide_struct_option")
+            .expect("wide scalar struct Option payload C signature");
+        assert_eq!(
+            wide_struct_option_sig.params[0].abi_class,
+            AbiClass::StructOption
         );
+        assert_eq!(wide_struct_option_sig.ret_class, AbiClass::ScalarStruct);
         let struct_list_value = Function {
             symbol: "octo_fn_struct_list_value".to_string(),
             entry: 0,
@@ -3501,8 +3495,8 @@ mod tests {
             .export_signature(AbiFlavor::C, "wide_struct_list_value")
             .expect("wide scalar struct list C signature");
         assert_eq!(wide_list_sig.params[0].abi_class, AbiClass::List);
-        let bad_struct_list_payload = Function {
-            symbol: "octo_fn_bad_struct_list_payload".to_string(),
+        let wide_struct_list_option = Function {
+            symbol: "octo_fn_wide_struct_list_option".to_string(),
             entry: 0,
             params: vec![(
                 VReg(0),
@@ -3518,10 +3512,12 @@ mod tests {
                 terminator: Terminator::Return(None),
             }],
         };
-        assert!(
-            bad_struct_list_payload
-                .export_signature(AbiFlavor::C, "bad_struct_list_payload")
-                .is_err()
+        let wide_struct_list_option_sig = wide_struct_list_option
+            .export_signature(AbiFlavor::C, "wide_struct_list_option")
+            .expect("wide scalar struct Option list-row C signature");
+        assert_eq!(
+            wide_struct_list_option_sig.params[0].abi_class,
+            AbiClass::List
         );
         // D351: standalone tuple Option/Result values are 24-byte copy rows.
         let tuple_option_value = Function {
@@ -3627,14 +3623,75 @@ mod tests {
         assert_eq!(struct_result_sig.params[0].ownership, AbiOwnership::Copy);
         assert_eq!(struct_result_sig.ret_class, AbiClass::StructResult);
         assert_eq!(struct_result_sig.ret_ownership, AbiOwnership::Copy);
+        // D420: wide scalar tuple Option/Result values classify as copy rows.
+        let wide_tuple_option = Function {
+            symbol: "octo_fn_wide_tuple_option".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::Option(Box::new(Type::Tuple(vec![
+                    Type::Int,
+                    Type::Bool,
+                    Type::Int,
+                ]))),
+            )],
+            ret_ty: Type::Result(
+                Box::new(Type::Tuple(vec![Type::Int, Type::Bool, Type::Int])),
+                Box::new(Type::Tuple(vec![Type::Bool, Type::Bool])),
+            ),
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let wide_tuple_option_sig = wide_tuple_option
+            .export_signature(AbiFlavor::C, "wide_tuple_option")
+            .expect("wide scalar tuple Option/Result C signature");
+        assert_eq!(
+            wide_tuple_option_sig.params[0].abi_class,
+            AbiClass::TupleOption
+        );
+        assert_eq!(
+            wide_tuple_option_sig.params[0].ownership,
+            AbiOwnership::Copy
+        );
+        assert_eq!(wide_tuple_option_sig.ret_class, AbiClass::TupleResult);
+        let wide_tuple_list = Function {
+            symbol: "octo_fn_wide_tuple_list".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::List(Box::new(Type::Option(Box::new(Type::Tuple(vec![
+                    Type::Int,
+                    Type::Bool,
+                    Type::Int,
+                ]))))),
+            )],
+            ret_ty: Type::Unit,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        assert_eq!(
+            wide_tuple_list
+                .export_signature(AbiFlavor::C, "wide_tuple_list")
+                .expect("wide scalar tuple Option list C signature")
+                .params[0]
+                .abi_class,
+            AbiClass::List
+        );
+        // Non-scalar struct payloads (Str fields) remain rejected.
         let bad_struct_option = Function {
             symbol: "octo_fn_bad_struct_option".to_string(),
             entry: 0,
             params: vec![(
                 VReg(0),
                 Type::Option(Box::new(Type::Struct {
-                    name: "Triple".to_string(),
-                    fields: vec![Type::Int, Type::Int, Type::Bool],
+                    name: "Label".to_string(),
+                    fields: vec![Type::Str],
                 })),
             )],
             ret_ty: Type::Unit,
@@ -4011,10 +4068,37 @@ mod tests {
             .expect("struct option/result option-list C signature");
         assert_eq!(opt_list_sig.params[0].abi_class, AbiClass::ListOption);
         assert_eq!(opt_list_sig.ret_class, AbiClass::ListOption);
+        // D420: wide scalar struct Option rows are accepted; non-scalar
+        // struct payloads remain rejected.
+        let wide_struct_option_list = Function {
+            symbol: "octo_fn_wide_struct_option_list".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::List(Box::new(Type::Option(Box::new(Type::Struct {
+                    name: "Triple".to_string(),
+                    fields: vec![Type::Int, Type::Int, Type::Bool],
+                })))),
+            )],
+            ret_ty: Type::Unit,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        assert_eq!(
+            wide_struct_option_list
+                .export_signature(AbiFlavor::C, "wide_struct_option_list")
+                .expect("wide struct option list C signature")
+                .params[0]
+                .abi_class,
+            AbiClass::List
+        );
         for bad_ty in [
             Type::List(Box::new(Type::Option(Box::new(Type::Struct {
-                name: "Triple".to_string(),
-                fields: vec![Type::Int, Type::Int, Type::Bool],
+                name: "Label".to_string(),
+                fields: vec![Type::Str],
             })))),
             Type::List(Box::new(Type::Result(
                 Box::new(point_ty()),

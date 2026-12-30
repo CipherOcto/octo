@@ -268,6 +268,12 @@ zero-/one-field `Option`/`Result` payload bounds, and D419 extends C-ABI
 number of `Int`/`Bool` fields per variant with widened
 `%T.COptionEnum_<Name>`/`%T.CResultEnum_<Ok>_<Err>` rows, shared `abi.rs`
 `byval`/hidden-`sret` memory placement, LLVM/owned/wasm conversions,
+differential and wasm fixtures, and updated C-ABI hints, and D420 extends
+C-ABI `Option`/`Result` payload values and list rows over scalar user structs
+and scalar structural tuples to any field/element count with widened
+`%T.COptionStruct_<Name>`/`%T.CResultStruct_<Ok>_<Err>`/
+`%T.COptionTuple_<N>`/`%T.CResultTuple_<Ok>_<Err>` rows, shared `abi.rs`
+`byval`/hidden-`sret` memory placement, LLVM/owned/wasm conversions,
 differential and wasm fixtures, and updated C-ABI hints.
 
 The canonical pipeline is:
@@ -282,7 +288,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-30, current D419 suite):
+Measured on the current host (2026-12-30, current D420 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -302,13 +308,13 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 525 |
+| compiler unit tests | 528 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
 | trace cases | 48 |
 | prove cases | 240 |
-| wasm C exports | 219 |
+| wasm C exports | 239 |
 <!-- octo-dev counts end -->
 
 Self-contained verification commands:
@@ -1256,7 +1262,9 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   elements, nested affine enum leaf lists, scalar-payload user-enum list
   elements with any number of `Int`/`Bool` fields per variant (D343/D418),
   standalone scalar-payload user-enum values (D344/D418), `Option`/`Result`
-  values and list rows over scalar user enums of any width (D419), affine-payload
+  values and list rows over scalar user enums of any width (D419),
+  struct- and tuple-payload `Option`/`Result` values and list rows over any
+  scalar struct field count or scalar tuple arity (D420), affine-payload
   user-enum list elements (D346), standalone affine-payload
   user-enum values (D347), scalar structural tuples with at least two
   `Int`/`Bool` elements as standalone values or list elements (D349/D350,
@@ -2075,11 +2083,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   `Int`/`Bool` elements as standalone parameters, returns, and list elements
   (`List[T]`, nested lists, `Option[List[...]]` compositions);
   `is_c_abi_scalar_tuple_payload_type` and owned
-  `c_abi_scalar_tuple_payload_ty` accept exactly two-element tuples for
-  standalone `Option`/`Result` payloads (D351) and list rows of tuple-backed
-  `Option`/`Result` elements (D352). Other tuple positions, nested tuples,
-  non-scalar elements, and wider-than-two-element tuple `Option`/`Result`
-  payloads remain rejected. Native LLVM emits named `%T.CTuple<N> = { i64,
+  `c_abi_scalar_tuple_payload_ty` accept any scalar tuple arity for
+  standalone `Option`/`Result` payloads (D351/D420) and list rows of
+  tuple-backed `Option`/`Result` elements (D352/D420); two-element payloads
+  keep the legacy 24-byte rows and wider tuples widen to
+  `%T.COptionTuple_<N>`/`%T.CResultTuple_<Ok>_<Err>` rows of
+  `1 + max(payload words)` `i64` words (D420). Other tuple positions, nested
+  tuples, and non-scalar elements remain rejected. Native LLVM emits named `%T.CTuple<N> = { i64,
   ... }` rows (one word per element) only when used; two-element tuples pass
   directly in two GP slots (no `byval`/`sret`) while three-or-more-element
   tuples use memory placement (`byval` parameter and hidden `sret` return)
@@ -2122,12 +2132,15 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   `c_abi_scalar_struct_ty` accept a user struct with any non-empty count of
   `Int`/`Bool` fields as a standalone extern/export parameter or return and
   as a C-ABI list element, nested list element, or `Option[List[S]]`
-  composition (D353/D354/D416); one- or two-field scalar structs are also
-  admitted as a standalone `Option[S]`/`Result[S1, S2]` payload (D355) and
-  inside C-ABI list rows `List[Option[S]]`/`List[Result[S1, S2]]` including
-  nested and `Option[List[...]]` compositions (D356); zero-field and
-  non-scalar-field positions remain rejected, and wider scalar structs stay
-  rejected in `Option`/`Result` payload positions. LLVM emits one `%T.CStruct_<Name> = { i64, ... }` named type with `max(2, field_count)` words per
+  composition (D353/D354/D416); scalar structs of any field count are also
+  admitted as a standalone `Option[S]`/`Result[S1, S2]` payload
+  (D355/D420) and inside C-ABI list rows `List[Option[S]]`/
+  `List[Result[S1, S2]]` including nested and `Option[List[...]]`
+  compositions (D356/D420); zero-field and non-scalar-field positions remain
+  rejected. One-/two-field struct payloads keep the legacy 24-byte
+  `%T.COptionStruct`/`%T.CResultStruct` rows while wider structs widen to
+  `%T.COptionStruct_<Name>`/`%T.CResultStruct_<Ok>_<Err>` rows of
+  `1 + max(struct C words)` `i64` words (D420). LLVM emits one `%T.CStruct_<Name> = { i64, ... }` named type with `max(2, field_count)` words per
   used struct (sorted by name, only when used, collected through
   list/`Option` signatures too); field 0 goes in word 0, field 1 (when
   present) in word 1, and an absent second word is zeroed in both directions.
@@ -2698,12 +2711,19 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D419 is the latest recorded slice (C-ABI `Option`/`Result` payload values
-and list rows over scalar user enums of any number of `Int`/`Bool` fields per
-variant: widened `%T.COptionEnum_<Name>`/`%T.CResultEnum_<Ok>_<Err>` rows,
-shared `abi.rs` `byval`/hidden-`sret` memory placement, LLVM/owned/wasm
-conversions, resolver hint updates, differential and wasm fixtures, and
-refreshed snapshots), following D418 (multi-field scalar-payload user-enum
+D420 is the latest recorded slice (C-ABI `Option`/`Result` payload values
+and list rows over scalar user structs and scalar structural tuples of any
+field/element count: widened
+`%T.COptionStruct_<Name>`/`%T.CResultStruct_<Ok>_<Err>`/
+`%T.COptionTuple_<N>`/`%T.CResultTuple_<Ok>_<Err>` rows, shared `abi.rs`
+`byval`/hidden-`sret` memory placement, LLVM/owned/wasm conversions, resolver
+hint updates, differential and wasm fixtures, and refreshed snapshots),
+following D419 (C-ABI `Option`/`Result` payload values and list rows over
+scalar user enums of any number of `Int`/`Bool` fields per variant: widened
+`%T.COptionEnum_<Name>`/`%T.CResultEnum_<Ok>_<Err>` rows, shared `abi.rs`
+`byval`/hidden-`sret` memory placement, LLVM/owned/wasm conversions,
+resolver hint updates, differential and wasm fixtures, and refreshed
+snapshots), following D418 (multi-field scalar-payload user-enum
 C-ABI values and list elements: any number of `Int`/`Bool` fields per variant
 as standalone extern/export values and recursive C-ABI list elements,
 per-wide-enum `%T.CEnum_<Name>` rows of `(1 + max_fields).max(2)` words,
@@ -2720,7 +2740,7 @@ memory placement for three-or-more-element tuples, owned x86-64 list-row
 allocation/wrapper paths, resolver hint updates, classifier/backend unit and
 differential tests, and wasm three-/four-element tuple exports/host checks
 with refreshed snapshots, while `Option`/`Result` payloads and their list
-rows remain exactly-two-element tuples), following D416 (arbitrary-field
+rows remained exactly-two-element tuples), following D416 (arbitrary-field
 scalar user struct C-ABI values and list elements: any non-empty `Int`/`Bool`
 field count as standalone extern/export values and recursive C-ABI list
 elements, `%T.CStruct_<Name>` rows of `max(2, field_count)` words, shared

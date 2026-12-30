@@ -1108,6 +1108,12 @@ semantics, tests, and measurements.
      number of `Int`/`Bool` fields per variant with widened
      `%T.COptionEnum_<Name>`/`%T.CResultEnum_<Ok>_<Err>` rows, shared
      `abi.rs` SysV memory placement, LLVM/owned/wasm conversions, and
+     differential/wasm tests, and D420 extends C-ABI `Option`/`Result`
+     payloads and list rows over scalar user structs and scalar structural
+     tuples to any field/element count with widened
+     `%T.COptionStruct_<Name>`/`%T.CResultStruct_<Ok>_<Err>`/
+     `%T.COptionTuple_<N>`/`%T.CResultTuple_<Ok>_<Err>` rows, shared `abi.rs`
+     SysV memory placement, LLVM/owned/wasm conversions, and
      differential/wasm tests.
      The complete
      remaining owned-backend completeness inventory (structural capacity,

@@ -24,18 +24,19 @@ use crate::abi::{
     c_abi_nested_str_option_depth, c_abi_scalar_struct_c_words, c_abi_scalar_struct_is_memory,
     c_abi_scalar_struct_passing, c_abi_scalar_tuple_arity, c_abi_scalar_tuple_is_memory,
     c_abi_scalar_tuple_passing, c_abi_scalar_user_enum_c_words, c_abi_scalar_user_enum_is_memory,
-    c_abi_scalar_user_enum_max_fields, c_abi_scalar_user_enum_passing,
+    c_abi_scalar_user_enum_max_fields, c_abi_scalar_user_enum_passing, c_abi_struct_option_c_words,
+    c_abi_struct_result_c_words, c_abi_tuple_option_c_words, c_abi_tuple_result_c_words,
     is_c_abi_affine_user_enum_type, is_c_abi_enum_option_type, is_c_abi_enum_result_type,
     is_c_abi_large_option_type, is_c_abi_large_result_type, is_c_abi_list_element_type,
     is_c_abi_list_option_type, is_c_abi_mixed_result_option_type, is_c_abi_mixed_str_result_type,
     is_c_abi_nested_scalar_option_type, is_c_abi_nested_str_option_type,
     is_c_abi_option_str_result_option_type, is_c_abi_option_str_result_type, is_c_abi_option_type,
     is_c_abi_result_type, is_c_abi_scalar_option_bool_leaf, is_c_abi_scalar_option_type,
-    is_c_abi_scalar_result_type, is_c_abi_scalar_struct_type, is_c_abi_scalar_tuple_type,
-    is_c_abi_scalar_user_enum_type, is_c_abi_scalar_vector_type, is_c_abi_str_option_type,
-    is_c_abi_str_result_option_type, is_c_abi_str_result_type, is_c_abi_struct_option_type,
-    is_c_abi_struct_result_type, is_c_abi_tuple_option_type, is_c_abi_tuple_result_type,
-    sysv_call_layout,
+    is_c_abi_scalar_result_type, is_c_abi_scalar_struct_type, is_c_abi_scalar_tuple_payload_type,
+    is_c_abi_scalar_tuple_type, is_c_abi_scalar_user_enum_type, is_c_abi_scalar_vector_type,
+    is_c_abi_str_option_type, is_c_abi_str_result_option_type, is_c_abi_str_result_type,
+    is_c_abi_struct_option_type, is_c_abi_struct_result_type, is_c_abi_tuple_option_type,
+    is_c_abi_tuple_result_type, sysv_call_layout,
 };
 use crate::diag::Span;
 use crate::hir::{self, BinOp, Callee, FunctionId, LocalId, LocalKind, Ty, TypeDefs, UnaryOp};
@@ -546,30 +547,63 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target, scope: Option<&
             Type::Struct(vec![Type::I64, Type::I64, Type::I64]),
         ));
     }
-    let has_coption_tuple = program.externs.iter().any(|function| {
-        function.abi == "C"
-            && (function.params.iter().any(c_abi_uses_tuple_option)
-                || c_abi_uses_tuple_option(&function.ret_ty))
-    }) || program.functions.iter().any(|function| {
-        function.export_abi.as_deref() == Some("C")
-            && (function
-                .params
-                .iter()
-                .any(|id| c_abi_uses_tuple_option(&function.locals[*id as usize].ty))
-                || c_abi_uses_tuple_option(&function.ret_ty))
-    });
-    let has_cresult_tuple = program.externs.iter().any(|function| {
-        function.abi == "C"
-            && (function.params.iter().any(c_abi_uses_tuple_result)
-                || c_abi_uses_tuple_result(&function.ret_ty))
-    }) || program.functions.iter().any(|function| {
-        function.export_abi.as_deref() == Some("C")
-            && (function
-                .params
-                .iter()
-                .any(|id| c_abi_uses_tuple_result(&function.locals[*id as usize].ty))
-                || c_abi_uses_tuple_result(&function.ret_ty))
-    });
+    let mut has_coption_tuple = false;
+    let mut wide_coption_tuples: BTreeMap<String, usize> = BTreeMap::new();
+    let mut has_cresult_tuple = false;
+    let mut wide_cresult_tuples: BTreeMap<String, usize> = BTreeMap::new();
+    for function in &program.externs {
+        if function.abi == "C" {
+            for ty in &function.params {
+                collect_tuple_option_type_uses(
+                    ty,
+                    &mut has_coption_tuple,
+                    &mut wide_coption_tuples,
+                );
+                collect_tuple_result_type_uses(
+                    ty,
+                    &mut has_cresult_tuple,
+                    &mut wide_cresult_tuples,
+                );
+            }
+            collect_tuple_option_type_uses(
+                &function.ret_ty,
+                &mut has_coption_tuple,
+                &mut wide_coption_tuples,
+            );
+            collect_tuple_result_type_uses(
+                &function.ret_ty,
+                &mut has_cresult_tuple,
+                &mut wide_cresult_tuples,
+            );
+        }
+    }
+    for function in &program.functions {
+        if function.export_abi.as_deref() == Some("C") {
+            for id in &function.params {
+                let ty = &function.locals[*id as usize].ty;
+                collect_tuple_option_type_uses(
+                    ty,
+                    &mut has_coption_tuple,
+                    &mut wide_coption_tuples,
+                );
+                collect_tuple_result_type_uses(
+                    ty,
+                    &mut has_cresult_tuple,
+                    &mut wide_cresult_tuples,
+                );
+            }
+            collect_tuple_option_type_uses(
+                &function.ret_ty,
+                &mut has_coption_tuple,
+                &mut wide_coption_tuples,
+            );
+            collect_tuple_result_type_uses(
+                &function.ret_ty,
+                &mut has_cresult_tuple,
+                &mut wide_cresult_tuples,
+            );
+        }
+    }
     let mut c_scalar_tuples = HashSet::new();
     for function in &program.externs {
         if function.abi == "C" {
@@ -629,47 +663,108 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target, scope: Option<&
             Type::Struct(vec![Type::I64, Type::named("%T.CTuple2")]),
         ));
     }
+    for (name, words) in &wide_coption_tuples {
+        module
+            .types
+            .push(NamedType::new(name, Type::Struct(vec![Type::I64; *words])));
+    }
     if has_cresult_tuple {
         module.types.push(NamedType::new(
             "%T.CResultTuple",
             Type::Struct(vec![Type::I64, Type::named("%T.CTuple2")]),
         ));
     }
-    let has_coption_struct = program.externs.iter().any(|function| {
-        function.abi == "C"
-            && (function.params.iter().any(c_abi_uses_struct_option)
-                || c_abi_uses_struct_option(&function.ret_ty))
-    }) || program.functions.iter().any(|function| {
-        function.export_abi.as_deref() == Some("C")
-            && (function
-                .params
-                .iter()
-                .any(|id| c_abi_uses_struct_option(&function.locals[*id as usize].ty))
-                || c_abi_uses_struct_option(&function.ret_ty))
-    });
-    let has_cresult_struct = program.externs.iter().any(|function| {
-        function.abi == "C"
-            && (function.params.iter().any(c_abi_uses_struct_result)
-                || c_abi_uses_struct_result(&function.ret_ty))
-    }) || program.functions.iter().any(|function| {
-        function.export_abi.as_deref() == Some("C")
-            && (function
-                .params
-                .iter()
-                .any(|id| c_abi_uses_struct_result(&function.locals[*id as usize].ty))
-                || c_abi_uses_struct_result(&function.ret_ty))
-    });
+    for (name, words) in &wide_cresult_tuples {
+        module
+            .types
+            .push(NamedType::new(name, Type::Struct(vec![Type::I64; *words])));
+    }
+    let mut has_coption_struct = false;
+    let mut wide_coption_structs: BTreeMap<String, usize> = BTreeMap::new();
+    let mut has_cresult_struct = false;
+    let mut wide_cresult_structs: BTreeMap<String, usize> = BTreeMap::new();
+    for function in &program.externs {
+        if function.abi == "C" {
+            for ty in &function.params {
+                collect_struct_option_type_uses(
+                    ty,
+                    defs,
+                    &mut has_coption_struct,
+                    &mut wide_coption_structs,
+                );
+                collect_struct_result_type_uses(
+                    ty,
+                    defs,
+                    &mut has_cresult_struct,
+                    &mut wide_cresult_structs,
+                );
+            }
+            collect_struct_option_type_uses(
+                &function.ret_ty,
+                defs,
+                &mut has_coption_struct,
+                &mut wide_coption_structs,
+            );
+            collect_struct_result_type_uses(
+                &function.ret_ty,
+                defs,
+                &mut has_cresult_struct,
+                &mut wide_cresult_structs,
+            );
+        }
+    }
+    for function in &program.functions {
+        if function.export_abi.as_deref() == Some("C") {
+            for id in &function.params {
+                let ty = &function.locals[*id as usize].ty;
+                collect_struct_option_type_uses(
+                    ty,
+                    defs,
+                    &mut has_coption_struct,
+                    &mut wide_coption_structs,
+                );
+                collect_struct_result_type_uses(
+                    ty,
+                    defs,
+                    &mut has_cresult_struct,
+                    &mut wide_cresult_structs,
+                );
+            }
+            collect_struct_option_type_uses(
+                &function.ret_ty,
+                defs,
+                &mut has_coption_struct,
+                &mut wide_coption_structs,
+            );
+            collect_struct_result_type_uses(
+                &function.ret_ty,
+                defs,
+                &mut has_cresult_struct,
+                &mut wide_cresult_structs,
+            );
+        }
+    }
     if has_coption_struct {
         module.types.push(NamedType::new(
             "%T.COptionStruct",
             Type::Struct(vec![Type::I64, Type::I64, Type::I64]),
         ));
     }
+    for (name, words) in &wide_coption_structs {
+        module
+            .types
+            .push(NamedType::new(name, Type::Struct(vec![Type::I64; *words])));
+    }
     if has_cresult_struct {
         module.types.push(NamedType::new(
             "%T.CResultStruct",
             Type::Struct(vec![Type::I64, Type::I64, Type::I64]),
         ));
+    }
+    for (name, words) in &wide_cresult_structs {
+        module
+            .types
+            .push(NamedType::new(name, Type::Struct(vec![Type::I64; *words])));
     }
     let mut has_coption_enum = false;
     let mut wide_coption_enums: BTreeMap<String, usize> = BTreeMap::new();
@@ -1204,13 +1299,102 @@ fn cabi_enum_result_llvm_name(ty: &Ty, defs: TypeDefs<'_>) -> String {
     }
 }
 
+/// Short shape token for one scalar structural tuple payload inside a named
+/// wide tuple-payload `Option`/`Result` row (D420): its arity.
+fn cabi_tuple_payload_type_tag(ty: &Ty) -> String {
+    match ty {
+        Ty::Tuple(elems) if is_c_abi_scalar_tuple_payload_type(ty) => elems.len().to_string(),
+        _ => unreachable!("scalar tuple payload expected"),
+    }
+}
+
+/// Short shape token for one scalar user struct payload inside a named wide
+/// struct-payload `Option`/`Result` row (D420): its type name.
+fn cabi_struct_payload_type_tag(ty: &Ty) -> String {
+    match ty {
+        Ty::Struct(name) => name.clone(),
+        _ => unreachable!("scalar struct payload expected"),
+    }
+}
+
+/// Named C-ABI row type of a tuple-payload `Option[T]` (D351, D420): the
+/// legacy `%T.COptionTuple { i64, %T.CTuple2 }` row for two-element
+/// payloads, or a wider flattened `%T.COptionTuple_<N>` row whose size is
+/// `1 + N` words.
+fn cabi_tuple_option_llvm_name(ty: &Ty) -> String {
+    let words = c_abi_tuple_option_c_words(ty).expect("tuple shaped option");
+    if words == 3 {
+        "%T.COptionTuple".to_string()
+    } else {
+        let Ty::Option(inner) = ty else {
+            unreachable!("tuple shaped option expected")
+        };
+        format!("%T.COptionTuple_{}", cabi_tuple_payload_type_tag(inner))
+    }
+}
+
+/// Named C-ABI row type of a tuple-payload `Result[T1, T2]` (D351, D420):
+/// the legacy `%T.CResultTuple { i64, %T.CTuple2 }` row for two-element
+/// payloads, or a wider flattened `%T.CResultTuple_<Ok>_<Err>` row whose size
+/// is `1 + max(ok words, err words)`.
+fn cabi_tuple_result_llvm_name(ty: &Ty) -> String {
+    let words = c_abi_tuple_result_c_words(ty).expect("tuple shaped result");
+    if words == 3 {
+        "%T.CResultTuple".to_string()
+    } else {
+        let Ty::Result(ok, err) = ty else {
+            unreachable!("tuple shaped result expected")
+        };
+        format!(
+            "%T.CResultTuple_{}_{}",
+            cabi_tuple_payload_type_tag(ok),
+            cabi_tuple_payload_type_tag(err)
+        )
+    }
+}
+
+/// Named C-ABI row type of a struct-payload `Option[S]` (D355, D420): the
+/// legacy `%T.COptionStruct` three-word row for one-/two-field payloads, or a
+/// wider `%T.COptionStruct_<Name>` row whose size is `1 + struct C words`.
+fn cabi_struct_option_llvm_name(ty: &Ty, defs: TypeDefs<'_>) -> String {
+    let words = c_abi_struct_option_c_words(ty, defs).expect("struct shaped option");
+    if words == 3 {
+        "%T.COptionStruct".to_string()
+    } else {
+        let Ty::Option(inner) = ty else {
+            unreachable!("struct shaped option expected")
+        };
+        format!("%T.COptionStruct_{}", cabi_struct_payload_type_tag(inner))
+    }
+}
+
+/// Named C-ABI row type of a struct-payload `Result[S1, S2]` (D355, D420):
+/// the legacy `%T.CResultStruct` three-word row for one-/two-field payloads,
+/// or a wider `%T.CResultStruct_<Ok>_<Err>` row whose size is
+/// `1 + max(ok C words, err C words)`.
+fn cabi_struct_result_llvm_name(ty: &Ty, defs: TypeDefs<'_>) -> String {
+    let words = c_abi_struct_result_c_words(ty, defs).expect("struct shaped result");
+    if words == 3 {
+        "%T.CResultStruct".to_string()
+    } else {
+        let Ty::Result(ok, err) = ty else {
+            unreachable!("struct shaped result expected")
+        };
+        format!(
+            "%T.CResultStruct_{}_{}",
+            cabi_struct_payload_type_tag(ok),
+            cabi_struct_payload_type_tag(err)
+        )
+    }
+}
+
 fn cabi_option_llvm(ty: &Ty, defs: TypeDefs<'_>) -> String {
     if is_c_abi_nested_scalar_option_type(ty) {
         cabi_nested_scalar_option_llvm(ty)
     } else if is_c_abi_tuple_option_type(ty) {
-        "%T.COptionTuple".to_string()
+        cabi_tuple_option_llvm_name(ty)
     } else if is_c_abi_struct_option_type(ty) {
-        "%T.COptionStruct".to_string()
+        cabi_struct_option_llvm_name(ty, defs)
     } else if is_c_abi_mixed_result_option_type(ty) {
         "%T.COptionMixedResult".to_string()
     } else if is_c_abi_str_result_option_type(ty) {
@@ -1238,9 +1422,9 @@ fn cabi_result_llvm(ty: &Ty, defs: TypeDefs<'_>) -> String {
     } else if is_c_abi_mixed_str_result_type(ty) {
         "%T.CResultMixed".to_string()
     } else if is_c_abi_tuple_result_type(ty) {
-        "%T.CResultTuple".to_string()
+        cabi_tuple_result_llvm_name(ty)
     } else if is_c_abi_struct_result_type(ty) {
-        "%T.CResultStruct".to_string()
+        cabi_struct_result_llvm_name(ty, defs)
     } else if is_c_abi_enum_result_type(ty) {
         cabi_enum_result_llvm_name(ty, defs)
     } else if is_c_abi_option_str_result_type(ty) {
@@ -1756,55 +1940,119 @@ fn c_abi_uses_affine_user_enum(ty: &Ty, defs: TypeDefs<'_>) -> bool {
     }
 }
 
-/// True when a C-ABI signature uses `Option[(Int|Bool, Bool)]` (D351),
-/// requiring the `%T.COptionTuple` named type.
-fn c_abi_uses_tuple_option(ty: &Ty) -> bool {
+/// Collect tuple-payload `Option[T]` named-type uses (D351, D420): narrow
+/// two-element payloads use the legacy `%T.COptionTuple` row, while wider
+/// scalar tuples use `%T.COptionTuple_<N>` sized to `1 + N` words.
+fn collect_tuple_option_type_uses(ty: &Ty, legacy: &mut bool, wide: &mut BTreeMap<String, usize>) {
     if is_c_abi_tuple_option_type(ty) {
-        return true;
+        if let Some(words) = c_abi_tuple_option_c_words(ty) {
+            if words == 3 {
+                *legacy = true;
+            } else {
+                wide.insert(cabi_tuple_option_llvm_name(ty), words);
+            }
+        }
+        return;
     }
     match ty {
-        Ty::List(inner) | Ty::Option(inner) => c_abi_uses_tuple_option(inner),
-        Ty::Result(ok, err) => c_abi_uses_tuple_option(ok) || c_abi_uses_tuple_option(err),
-        _ => false,
+        Ty::List(inner) | Ty::Option(inner) => {
+            collect_tuple_option_type_uses(inner, legacy, wide);
+        }
+        Ty::Result(ok, err) => {
+            collect_tuple_option_type_uses(ok, legacy, wide);
+            collect_tuple_option_type_uses(err, legacy, wide);
+        }
+        _ => {}
     }
 }
 
-/// True when a C-ABI signature uses a scalar-tuple `Result` (D351),
-/// requiring the `%T.CResultTuple` named type.
-fn c_abi_uses_tuple_result(ty: &Ty) -> bool {
+/// Collect tuple-payload `Result[T1, T2]` named-type uses (D351, D420):
+/// narrow two-element payloads use the legacy `%T.CResultTuple` row, while
+/// wider scalar tuples use `%T.CResultTuple_<Ok>_<Err>` sized to
+/// `1 + max(ok words, err words)`.
+fn collect_tuple_result_type_uses(ty: &Ty, legacy: &mut bool, wide: &mut BTreeMap<String, usize>) {
     if is_c_abi_tuple_result_type(ty) {
-        return true;
+        if let Some(words) = c_abi_tuple_result_c_words(ty) {
+            if words == 3 {
+                *legacy = true;
+            } else {
+                wide.insert(cabi_tuple_result_llvm_name(ty), words);
+            }
+        }
+        return;
     }
     match ty {
-        Ty::List(inner) | Ty::Option(inner) => c_abi_uses_tuple_result(inner),
-        Ty::Result(ok, err) => c_abi_uses_tuple_result(ok) || c_abi_uses_tuple_result(err),
-        _ => false,
+        Ty::List(inner) | Ty::Option(inner) => {
+            collect_tuple_result_type_uses(inner, legacy, wide);
+        }
+        Ty::Result(ok, err) => {
+            collect_tuple_result_type_uses(ok, legacy, wide);
+            collect_tuple_result_type_uses(err, legacy, wide);
+        }
+        _ => {}
     }
 }
 
-/// True when a C-ABI signature uses `Option[Struct]` (D355), requiring the
-/// `%T.COptionStruct` named type.
-fn c_abi_uses_struct_option(ty: &Ty) -> bool {
+/// Collect struct-payload `Option[S]` named-type uses (D355, D420): narrow
+/// one-/two-field payloads use the legacy `%T.COptionStruct` row, while wider
+/// scalar structs use `%T.COptionStruct_<Name>` sized to `1 + struct C words`.
+fn collect_struct_option_type_uses(
+    ty: &Ty,
+    defs: TypeDefs<'_>,
+    legacy: &mut bool,
+    wide: &mut BTreeMap<String, usize>,
+) {
     if is_c_abi_struct_option_type(ty) {
-        return true;
+        if let Some(words) = c_abi_struct_option_c_words(ty, defs) {
+            if words == 3 {
+                *legacy = true;
+            } else {
+                wide.insert(cabi_struct_option_llvm_name(ty, defs), words);
+            }
+        }
+        return;
     }
     match ty {
-        Ty::List(inner) | Ty::Option(inner) => c_abi_uses_struct_option(inner),
-        Ty::Result(ok, err) => c_abi_uses_struct_option(ok) || c_abi_uses_struct_option(err),
-        _ => false,
+        Ty::List(inner) | Ty::Option(inner) => {
+            collect_struct_option_type_uses(inner, defs, legacy, wide);
+        }
+        Ty::Result(ok, err) => {
+            collect_struct_option_type_uses(ok, defs, legacy, wide);
+            collect_struct_option_type_uses(err, defs, legacy, wide);
+        }
+        _ => {}
     }
 }
 
-/// True when a C-ABI signature uses a struct-payload `Result` (D355),
-/// requiring the `%T.CResultStruct` named type.
-fn c_abi_uses_struct_result(ty: &Ty) -> bool {
+/// Collect struct-payload `Result[S1, S2]` named-type uses (D355, D420):
+/// narrow payloads use the legacy `%T.CResultStruct` row, while wider scalar
+/// structs use `%T.CResultStruct_<Ok>_<Err>` sized to
+/// `1 + max(ok C words, err C words)`.
+fn collect_struct_result_type_uses(
+    ty: &Ty,
+    defs: TypeDefs<'_>,
+    legacy: &mut bool,
+    wide: &mut BTreeMap<String, usize>,
+) {
     if is_c_abi_struct_result_type(ty) {
-        return true;
+        if let Some(words) = c_abi_struct_result_c_words(ty, defs) {
+            if words == 3 {
+                *legacy = true;
+            } else {
+                wide.insert(cabi_struct_result_llvm_name(ty, defs), words);
+            }
+        }
+        return;
     }
     match ty {
-        Ty::List(inner) | Ty::Option(inner) => c_abi_uses_struct_result(inner),
-        Ty::Result(ok, err) => c_abi_uses_struct_result(ok) || c_abi_uses_struct_result(err),
-        _ => false,
+        Ty::List(inner) | Ty::Option(inner) => {
+            collect_struct_result_type_uses(inner, defs, legacy, wide);
+        }
+        Ty::Result(ok, err) => {
+            collect_struct_result_type_uses(ok, defs, legacy, wide);
+            collect_struct_result_type_uses(err, defs, legacy, wide);
+        }
+        _ => {}
     }
 }
 
@@ -4388,9 +4636,9 @@ impl Codegen<'_> {
         } else if is_c_abi_list_option_type(inner_ty) {
             "%T.COptionList".to_string()
         } else if is_c_abi_tuple_option_type(inner_ty) {
-            "%T.COptionTuple".to_string()
+            cabi_tuple_option_llvm_name(inner_ty)
         } else if is_c_abi_struct_option_type(inner_ty) {
-            "%T.COptionStruct".to_string()
+            cabi_struct_option_llvm_name(inner_ty, self.defs)
         } else if is_c_abi_mixed_result_option_type(inner_ty) {
             "%T.COptionMixedResult".to_string()
         } else if is_c_abi_str_result_option_type(inner_ty) {
@@ -4406,9 +4654,9 @@ impl Codegen<'_> {
         } else if is_c_abi_scalar_result_type(inner_ty) {
             "%T.CResult".to_string()
         } else if is_c_abi_tuple_result_type(inner_ty) {
-            "%T.CResultTuple".to_string()
+            cabi_tuple_result_llvm_name(inner_ty)
         } else if is_c_abi_struct_result_type(inner_ty) {
-            "%T.CResultStruct".to_string()
+            cabi_struct_result_llvm_name(inner_ty, self.defs)
         } else if is_c_abi_enum_result_type(inner_ty) {
             cabi_enum_result_llvm_name(inner_ty, self.defs)
         } else if is_c_abi_option_str_result_type(inner_ty) {
@@ -4732,9 +4980,9 @@ impl Codegen<'_> {
         } else if is_c_abi_list_option_type(inner_ty) {
             "%T.COptionList".to_string()
         } else if is_c_abi_tuple_option_type(inner_ty) {
-            "%T.COptionTuple".to_string()
+            cabi_tuple_option_llvm_name(inner_ty)
         } else if is_c_abi_struct_option_type(inner_ty) {
-            "%T.COptionStruct".to_string()
+            cabi_struct_option_llvm_name(inner_ty, self.defs)
         } else if is_c_abi_mixed_result_option_type(inner_ty) {
             "%T.COptionMixedResult".to_string()
         } else if is_c_abi_str_result_option_type(inner_ty) {
@@ -4750,9 +4998,9 @@ impl Codegen<'_> {
         } else if is_c_abi_scalar_result_type(inner_ty) {
             "%T.CResult".to_string()
         } else if is_c_abi_tuple_result_type(inner_ty) {
-            "%T.CResultTuple".to_string()
+            cabi_tuple_result_llvm_name(inner_ty)
         } else if is_c_abi_struct_result_type(inner_ty) {
-            "%T.CResultStruct".to_string()
+            cabi_struct_result_llvm_name(inner_ty, self.defs)
         } else if is_c_abi_enum_result_type(inner_ty) {
             cabi_enum_result_llvm_name(inner_ty, self.defs)
         } else if is_c_abi_option_str_result_type(inner_ty) {
@@ -5765,15 +6013,15 @@ impl Codegen<'_> {
         self.emit_build_internal_nested_scalar_option(ty, &internal_fields)
     }
 
-    /// Extract the two normalized `i64` fields of an internal two-element
-    /// scalar structural tuple (D351): `Int` fields pass through and `Bool`
-    /// fields are zero-extended from `i1`.
-    fn emit_cabi_scalar_tuple_fields(&mut self, ty: &Ty, value: &str) -> (String, String) {
+    /// Extract the normalized `i64` fields of an internal scalar structural
+    /// tuple (D351, D420): `Int` fields pass through and `Bool` fields are
+    /// zero-extended from `i1`.
+    fn emit_cabi_scalar_tuple_fields(&mut self, ty: &Ty, value: &str) -> Vec<String> {
         let Ty::Tuple(elems) = ty else {
             unreachable!("C ABI scalar tuple conversion requires a tuple type");
         };
         let ll = llvm_ty(ty);
-        let mut fields = Vec::with_capacity(2);
+        let mut fields = Vec::with_capacity(elems.len());
         for (index, elem) in elems.iter().enumerate() {
             let raw = self.new_temp();
             self.ins(Instruction::extract_value(
@@ -5795,19 +6043,93 @@ impl Codegen<'_> {
                 fields.push(raw);
             }
         }
-        let second = fields.pop().expect("two tuple fields");
-        let first = fields.pop().expect("two tuple fields");
-        (first, second)
+        fields
+    }
+
+    /// Build a flat `i64`-word C-ABI row from normalized words (D420).
+    fn emit_build_cabi_flat_row(&mut self, row_ll: &str, words: &[String]) -> String {
+        let mut current = "undef".to_string();
+        for (index, word) in words.iter().enumerate() {
+            let next = self.new_temp();
+            self.ins(Instruction::insert_value(
+                next.clone(),
+                Type::named(row_ll.to_string()),
+                Value::from(current),
+                Type::I64,
+                Value::from(word.clone()),
+                index as u32,
+            ));
+            current = next;
+        }
+        current
+    }
+
+    /// Extract one word from a flat `i64`-word C-ABI row (D420).
+    fn emit_extract_cabi_flat_word(&mut self, row_ll: &str, value: &str, index: usize) -> String {
+        let word = self.new_temp();
+        self.ins(Instruction::extract_value(
+            word.clone(),
+            Type::named(row_ll.to_string()),
+            Value::from(value),
+            index as u32,
+        ));
+        word
+    }
+
+    /// Build a `%T.CTuple<N>` aggregate from normalized C-ABI words (D420).
+    fn emit_build_cabi_tuple_row(&mut self, arity: usize, words: &[String]) -> String {
+        let row_ll = format!("%T.CTuple{arity}");
+        let mut current = "undef".to_string();
+        for (index, word) in words.iter().enumerate() {
+            let next = self.new_temp();
+            self.ins(Instruction::insert_value(
+                next.clone(),
+                Type::named(row_ll.clone()),
+                Value::from(current),
+                Type::I64,
+                Value::from(word.clone()),
+                index as u32,
+            ));
+            current = next;
+        }
+        current
+    }
+
+    /// Build a `%T.CStruct_<Name>` aggregate from C-ABI words.
+    fn emit_build_cabi_struct_row(&mut self, ty: &Ty, words: &[String]) -> String {
+        let row_ll = cabi_scalar_struct_llvm(ty);
+        let mut current = "undef".to_string();
+        for (index, word) in words.iter().enumerate() {
+            let next = self.new_temp();
+            self.ins(Instruction::insert_value(
+                next.clone(),
+                Type::named(row_ll.clone()),
+                Value::from(current),
+                Type::I64,
+                Value::from(word.clone()),
+                index as u32,
+            ));
+            current = next;
+        }
+        current
     }
 
     /// Convert an internal `Option[(Int|Bool, Int|Bool)]` to the 24-byte
     /// C-ABI `%T.COptionTuple { i64, %T.CTuple2 }` value (D351). Tag 0 is
     /// `Some` and tag 1 is `None`; an inactive `None` payload is zeroed.
+    /// Convert an internal `Option[T]` for a scalar structural tuple (D351,
+    /// D420) to its C-ABI row. Two-element payloads keep the legacy
+    /// `%T.COptionTuple { i64, %T.CTuple2 }` row, while wider tuples use the
+    /// flattened `%T.COptionTuple_<N> { i64, ... }` row of `1 + N` words. Tag
+    /// 0 is `Some` and tag 1 is `None`; an inactive `None` payload is zeroed.
     fn emit_cabi_tuple_option_from_octo(&mut self, ty: &Ty, value: &str) -> String {
         let Ty::Option(inner) = ty else {
             unreachable!("C ABI tuple option conversion requires an option type");
         };
         let inner_ty = inner.as_ref();
+        let arity = crate::abi::c_abi_scalar_tuple_arity(inner_ty);
+        let row_ll = cabi_tuple_option_llvm_name(ty);
+        let flat = crate::abi::c_abi_tuple_option_c_words(ty).expect("tuple option") != 3;
         let ll = llvm_ty(ty);
         let key = ty_key(ty);
         let tag = self.new_temp();
@@ -5831,7 +6153,7 @@ impl Codegen<'_> {
             Value::from(payload),
             0,
         ));
-        let (field0, field1) = self.emit_cabi_scalar_tuple_fields(inner_ty, &tuple);
+        let fields = self.emit_cabi_scalar_tuple_fields(inner_ty, &tuple);
         let is_some = self.new_temp();
         self.ins(Instruction::icmp(
             is_some.clone(),
@@ -5848,44 +6170,29 @@ impl Codegen<'_> {
             Value::from("0"),
             Value::from("1"),
         ));
-        let selected0 = self.new_temp();
-        self.ins(Instruction::select(
-            selected0.clone(),
-            Value::from(is_some.clone()),
-            Type::I64,
-            Value::from(field0),
-            Value::from("0"),
-        ));
-        let selected1 = self.new_temp();
-        self.ins(Instruction::select(
-            selected1.clone(),
-            Value::from(is_some),
-            Type::I64,
-            Value::from(field1),
-            Value::from("0"),
-        ));
-        let t0 = self.new_temp();
-        self.ins(Instruction::insert_value(
-            t0.clone(),
-            Type::named("%T.CTuple2"),
-            Value::from("undef"),
-            Type::I64,
-            Value::from(selected0),
-            0,
-        ));
-        let t1 = self.new_temp();
-        self.ins(Instruction::insert_value(
-            t1.clone(),
-            Type::named("%T.CTuple2"),
-            Value::from(t0),
-            Type::I64,
-            Value::from(selected1),
-            1,
-        ));
+        let mut selected = Vec::with_capacity(fields.len());
+        for field in &fields {
+            let word = self.new_temp();
+            self.ins(Instruction::select(
+                word.clone(),
+                Value::from(is_some.clone()),
+                Type::I64,
+                Value::from(field.clone()),
+                Value::from("0"),
+            ));
+            selected.push(word);
+        }
+        if flat {
+            let mut words = Vec::with_capacity(selected.len() + 1);
+            words.push(norm_tag);
+            words.extend(selected);
+            return self.emit_build_cabi_flat_row(&row_ll, &words);
+        }
+        let tuple_row = self.emit_build_cabi_tuple_row(arity, &selected);
         let c0 = self.new_temp();
         self.ins(Instruction::insert_value(
             c0.clone(),
-            Type::named("%T.COptionTuple"),
+            Type::named(row_ll.clone()),
             Value::from("undef"),
             Type::I64,
             Value::from(norm_tag),
@@ -5894,10 +6201,10 @@ impl Codegen<'_> {
         let c1 = self.new_temp();
         self.ins(Instruction::insert_value(
             c1.clone(),
-            Type::named("%T.COptionTuple"),
+            Type::named(row_ll),
             Value::from(c0),
-            Type::named("%T.CTuple2"),
-            Value::from(t1),
+            Type::named(format!("%T.CTuple{arity}")),
+            Value::from(tuple_row),
             1,
         ));
         c1
@@ -5905,27 +6212,43 @@ impl Codegen<'_> {
 
     /// Convert a C-ABI `%T.COptionTuple` value to an internal
     /// `Option[(Int|Bool, Int|Bool)]` (D351). Non-zero tags become `None`.
+    /// Convert a C-ABI tuple-payload `Option[T]` value to an internal
+    /// `Option[T]` (D351, D420). Legacy two-element rows read `%T.CTuple2`;
+    /// wider flattened rows rebuild `%T.CTuple<N>` from the stored words.
+    /// Non-zero tags become `None`.
     fn emit_octo_tuple_option_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
         let Ty::Option(inner) = ty else {
             unreachable!("C ABI tuple option conversion requires an option type");
         };
         let inner_ty = inner.as_ref();
+        let arity = crate::abi::c_abi_scalar_tuple_arity(inner_ty);
+        let row_ll = cabi_tuple_option_llvm_name(ty);
+        let flat = crate::abi::c_abi_tuple_option_c_words(ty).expect("tuple option") != 3;
         let ll = llvm_ty(ty);
         let key = ty_key(ty);
         let raw_tag = self.new_temp();
         self.ins(Instruction::extract_value(
             raw_tag.clone(),
-            Type::named("%T.COptionTuple"),
+            Type::named(row_ll.clone()),
             Value::from(value),
             0,
         ));
-        let raw_tuple = self.new_temp();
-        self.ins(Instruction::extract_value(
-            raw_tuple.clone(),
-            Type::named("%T.COptionTuple"),
-            Value::from(value),
-            1,
-        ));
+        let raw_tuple = if flat {
+            let mut words = Vec::with_capacity(arity);
+            for index in 0..arity {
+                words.push(self.emit_extract_cabi_flat_word(&row_ll, value, 1 + index));
+            }
+            self.emit_build_cabi_tuple_row(arity, &words)
+        } else {
+            let raw = self.new_temp();
+            self.ins(Instruction::extract_value(
+                raw.clone(),
+                Type::named(row_ll.clone()),
+                Value::from(value),
+                1,
+            ));
+            raw
+        };
         let is_some = self.new_temp();
         self.ins(Instruction::icmp(
             is_some.clone(),
@@ -5976,12 +6299,24 @@ impl Codegen<'_> {
     /// Convert an internal `Result[(Int|Bool, Int|Bool), (Int|Bool, Int|Bool)]`
     /// to the 24-byte C-ABI `%T.CResultTuple { i64, %T.CTuple2 }` value
     /// (D351). Tag 0 is `Ok` and tag 1 is `Err`.
+    /// Convert an internal `Result[T1, T2]` for scalar structural tuples
+    /// (D351, D420) to its C-ABI row. Two-element payloads keep the legacy
+    /// `%T.CResultTuple { i64, %T.CTuple2 }` row; wider payloads use the
+    /// flattened `%T.CResultTuple_<Ok>_<Err> { i64, ... }` row of
+    /// `1 + max(ok words, err words)` words, zeroing short-side/inactive
+    /// words. Tag 0 is `Ok` and tag 1 is `Err`.
     fn emit_cabi_tuple_result_from_octo(&mut self, ty: &Ty, value: &str) -> String {
         let Ty::Result(ok, err) = ty else {
             unreachable!("C ABI tuple result conversion requires a result type");
         };
         let ok_ty = ok.as_ref();
         let err_ty = err.as_ref();
+        let ok_arity = crate::abi::c_abi_scalar_tuple_arity(ok_ty);
+        let ok_words = crate::abi::c_abi_tuple_payload_c_words(ok_ty).expect("tuple payload");
+        let err_words = crate::abi::c_abi_tuple_payload_c_words(err_ty).expect("tuple payload");
+        let max_words = ok_words.max(err_words);
+        let row_ll = cabi_tuple_result_llvm_name(ty);
+        let flat = crate::abi::c_abi_tuple_result_c_words(ty).expect("tuple result") != 3;
         let ll = llvm_ty(ty);
         let key = ty_key(ty);
         let tag = self.new_temp();
@@ -6019,8 +6354,8 @@ impl Codegen<'_> {
             Value::from(err_payload),
             0,
         ));
-        let (ok0, ok1) = self.emit_cabi_scalar_tuple_fields(ok_ty, &ok_tuple);
-        let (err0, err1) = self.emit_cabi_scalar_tuple_fields(err_ty, &err_tuple);
+        let ok_fields = self.emit_cabi_scalar_tuple_fields(ok_ty, &ok_tuple);
+        let err_fields = self.emit_cabi_scalar_tuple_fields(err_ty, &err_tuple);
         let is_ok = self.new_temp();
         self.ins(Instruction::icmp(
             is_ok.clone(),
@@ -6037,44 +6372,37 @@ impl Codegen<'_> {
             Value::from("0"),
             Value::from("1"),
         ));
-        let selected0 = self.new_temp();
-        self.ins(Instruction::select(
-            selected0.clone(),
-            Value::from(is_ok.clone()),
-            Type::I64,
-            Value::from(ok0),
-            Value::from(err0),
-        ));
-        let selected1 = self.new_temp();
-        self.ins(Instruction::select(
-            selected1.clone(),
-            Value::from(is_ok),
-            Type::I64,
-            Value::from(ok1),
-            Value::from(err1),
-        ));
-        let t0 = self.new_temp();
-        self.ins(Instruction::insert_value(
-            t0.clone(),
-            Type::named("%T.CTuple2"),
-            Value::from("undef"),
-            Type::I64,
-            Value::from(selected0),
-            0,
-        ));
-        let t1 = self.new_temp();
-        self.ins(Instruction::insert_value(
-            t1.clone(),
-            Type::named("%T.CTuple2"),
-            Value::from(t0),
-            Type::I64,
-            Value::from(selected1),
-            1,
-        ));
+        let mut selected = Vec::with_capacity(max_words);
+        for index in 0..max_words {
+            let ok_word = ok_fields
+                .get(index)
+                .cloned()
+                .unwrap_or_else(|| "0".to_string());
+            let err_word = err_fields
+                .get(index)
+                .cloned()
+                .unwrap_or_else(|| "0".to_string());
+            let word = self.new_temp();
+            self.ins(Instruction::select(
+                word.clone(),
+                Value::from(is_ok.clone()),
+                Type::I64,
+                Value::from(ok_word),
+                Value::from(err_word),
+            ));
+            selected.push(word);
+        }
+        if flat {
+            let mut words = Vec::with_capacity(selected.len() + 1);
+            words.push(norm_tag);
+            words.extend(selected);
+            return self.emit_build_cabi_flat_row(&row_ll, &words);
+        }
+        let tuple_row = self.emit_build_cabi_tuple_row(ok_arity, &selected);
         let c0 = self.new_temp();
         self.ins(Instruction::insert_value(
             c0.clone(),
-            Type::named("%T.CResultTuple"),
+            Type::named(row_ll.clone()),
             Value::from("undef"),
             Type::I64,
             Value::from(norm_tag),
@@ -6083,10 +6411,10 @@ impl Codegen<'_> {
         let c1 = self.new_temp();
         self.ins(Instruction::insert_value(
             c1.clone(),
-            Type::named("%T.CResultTuple"),
+            Type::named(row_ll),
             Value::from(c0),
-            Type::named("%T.CTuple2"),
-            Value::from(t1),
+            Type::named(format!("%T.CTuple{ok_arity}")),
+            Value::from(tuple_row),
             1,
         ));
         c1
@@ -6095,28 +6423,58 @@ impl Codegen<'_> {
     /// Convert a C-ABI `%T.CResultTuple` value to an internal
     /// `Result[(Int|Bool, Int|Bool), (Int|Bool, Int|Bool)]` (D351). Tag 0 is
     /// `Ok` and any non-zero tag is `Err`.
+    /// Convert a C-ABI tuple-payload `Result[T1, T2]` value to an internal
+    /// `Result[T1, T2]` (D351, D420). Legacy rows read `%T.CTuple2`; wider
+    /// flattened rows rebuild each side's `%T.CTuple<N>` from the shared
+    /// words. Tag 0 is `Ok` and any non-zero tag is `Err`.
     fn emit_octo_tuple_result_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
         let Ty::Result(ok, err) = ty else {
             unreachable!("C ABI tuple result conversion requires a result type");
         };
         let ok_ty = ok.as_ref();
         let err_ty = err.as_ref();
+        let ok_arity = crate::abi::c_abi_scalar_tuple_arity(ok_ty);
+        let err_arity = crate::abi::c_abi_scalar_tuple_arity(err_ty);
+        let ok_words = crate::abi::c_abi_tuple_payload_c_words(ok_ty).expect("tuple payload");
+        let err_words = crate::abi::c_abi_tuple_payload_c_words(err_ty).expect("tuple payload");
+        let max_words = ok_words.max(err_words);
+        let row_ll = cabi_tuple_result_llvm_name(ty);
+        let flat = crate::abi::c_abi_tuple_result_c_words(ty).expect("tuple result") != 3;
         let ll = llvm_ty(ty);
         let key = ty_key(ty);
         let raw_tag = self.new_temp();
         self.ins(Instruction::extract_value(
             raw_tag.clone(),
-            Type::named("%T.CResultTuple"),
+            Type::named(row_ll.clone()),
             Value::from(value),
             0,
         ));
-        let raw_tuple = self.new_temp();
-        self.ins(Instruction::extract_value(
-            raw_tuple.clone(),
-            Type::named("%T.CResultTuple"),
-            Value::from(value),
-            1,
-        ));
+        let (ok_tuple, err_tuple) = if flat {
+            let mut ok_fields = Vec::with_capacity(ok_words);
+            let mut err_fields = Vec::with_capacity(err_words);
+            for index in 0..max_words {
+                let word = self.emit_extract_cabi_flat_word(&row_ll, value, 1 + index);
+                if index < ok_words {
+                    ok_fields.push(word.clone());
+                }
+                if index < err_words {
+                    err_fields.push(word);
+                }
+            }
+            (
+                self.emit_build_cabi_tuple_row(ok_arity, &ok_fields),
+                self.emit_build_cabi_tuple_row(err_arity, &err_fields),
+            )
+        } else {
+            let raw = self.new_temp();
+            self.ins(Instruction::extract_value(
+                raw.clone(),
+                Type::named(row_ll.clone()),
+                Value::from(value),
+                1,
+            ));
+            (raw.clone(), raw)
+        };
         let is_ok = self.new_temp();
         self.ins(Instruction::icmp(
             is_ok.clone(),
@@ -6133,8 +6491,8 @@ impl Codegen<'_> {
             Value::from("0"),
             Value::from("1"),
         ));
-        let ok_tuple = self.emit_octo_scalar_tuple_from_cabi(ok_ty, &raw_tuple);
-        let err_tuple = self.emit_octo_scalar_tuple_from_cabi(err_ty, &raw_tuple);
+        let ok_tuple = self.emit_octo_scalar_tuple_from_cabi(ok_ty, &ok_tuple);
+        let err_tuple = self.emit_octo_scalar_tuple_from_cabi(err_ty, &err_tuple);
         let ok_payload0 = self.new_temp();
         self.ins(Instruction::insert_value(
             ok_payload0.clone(),
@@ -6186,61 +6544,54 @@ impl Codegen<'_> {
     /// Extract the two C words of a scalar-field user struct value (D355),
     /// converting the internal struct to the 16-byte `%T.CStruct_<Name>` row
     /// and reading word 0/word 1.
-    fn emit_struct_c_words(&mut self, ty: &Ty, value: &str) -> (String, String) {
+    /// Extract the C-ABI `i64` words of a scalar-field user struct value
+    /// (D355, D420) from its `%T.CStruct_<Name>` row.
+    fn emit_struct_c_words(&mut self, ty: &Ty, value: &str) -> Vec<String> {
         let cstruct = self.emit_cabi_scalar_struct_from_octo(ty, value);
         let cabi = cabi_scalar_struct_llvm(ty);
-        let word0 = self.new_temp();
-        self.ins(Instruction::extract_value(
-            word0.clone(),
-            Type::named(cabi.clone()),
-            Value::from(cstruct.clone()),
-            0,
-        ));
-        let word1 = self.new_temp();
-        self.ins(Instruction::extract_value(
-            word1.clone(),
-            Type::named(cabi),
-            Value::from(cstruct),
-            1,
-        ));
-        (word0, word1)
+        let c_words = cabi_scalar_struct_fields(ty, self.defs)
+            .map(crate::abi::c_abi_scalar_struct_c_words)
+            .expect("scalar struct");
+        let mut words = Vec::with_capacity(c_words);
+        for index in 0..c_words {
+            let word = self.new_temp();
+            self.ins(Instruction::extract_value(
+                word.clone(),
+                Type::named(cabi.clone()),
+                Value::from(cstruct.clone()),
+                index as u32,
+            ));
+            words.push(word);
+        }
+        words
     }
 
     /// Convert two C words to an internal scalar-field user struct value
     /// (D355), building a `%T.CStruct_<Name>` row and delegating to the
     /// scalar-struct conversion.
-    fn emit_struct_from_c_words(&mut self, ty: &Ty, word0: &str, word1: &str) -> String {
-        let cabi = cabi_scalar_struct_llvm(ty);
-        let c0 = self.new_temp();
-        self.ins(Instruction::insert_value(
-            c0.clone(),
-            Type::named(cabi.clone()),
-            Value::from("undef"),
-            Type::I64,
-            Value::from(word0),
-            0,
-        ));
-        let c1 = self.new_temp();
-        self.ins(Instruction::insert_value(
-            c1.clone(),
-            Type::named(cabi),
-            Value::from(c0),
-            Type::I64,
-            Value::from(word1),
-            1,
-        ));
-        self.emit_octo_scalar_struct_from_cabi(ty, &c1)
+    /// Convert C-ABI `i64` words to an internal scalar-field user struct value
+    /// (D355, D420), building its `%T.CStruct_<Name>` row first.
+    fn emit_struct_from_c_words(&mut self, ty: &Ty, words: &[String]) -> String {
+        let cabi = self.emit_build_cabi_struct_row(ty, words);
+        self.emit_octo_scalar_struct_from_cabi(ty, &cabi)
     }
 
     /// Convert an internal `Option[S]` for a one-/two-field scalar user
     /// struct to the 24-byte C-ABI `%T.COptionStruct { i64, i64, i64 }` value
     /// (D355). Tag 0 is `Some` and tag 1 is `None`; an inactive `None`
     /// payload is zeroed in both words.
+    /// Convert an internal `Option[S]` for a scalar user struct to its C-ABI
+    /// row (D355, D420). One-/two-field payloads keep the legacy
+    /// `%T.COptionStruct { i64, i64, i64 }` row; wider structs use
+    /// `%T.COptionStruct_<Name> { i64, ... }` with `1 + struct C words`
+    /// words. Tag 0 is `Some` and tag 1 is `None`; inactive `None` payloads
+    /// are zeroed.
     fn emit_cabi_struct_option_from_octo(&mut self, ty: &Ty, value: &str) -> String {
         let Ty::Option(inner) = ty else {
             unreachable!("C ABI struct option conversion requires an option type");
         };
         let inner_ty = inner.as_ref();
+        let row_ll = cabi_struct_option_llvm_name(ty, self.defs);
         let ll = llvm_ty(ty);
         let key = ty_key(ty);
         let tag = self.new_temp();
@@ -6264,7 +6615,7 @@ impl Codegen<'_> {
             Value::from(payload),
             0,
         ));
-        let (word0, word1) = self.emit_struct_c_words(inner_ty, &inner_struct);
+        let fields = self.emit_struct_c_words(inner_ty, &inner_struct);
         let is_some = self.new_temp();
         self.ins(Instruction::icmp(
             is_some.clone(),
@@ -6281,83 +6632,49 @@ impl Codegen<'_> {
             Value::from("0"),
             Value::from("1"),
         ));
-        let selected0 = self.new_temp();
-        self.ins(Instruction::select(
-            selected0.clone(),
-            Value::from(is_some.clone()),
-            Type::I64,
-            Value::from(word0),
-            Value::from("0"),
-        ));
-        let selected1 = self.new_temp();
-        self.ins(Instruction::select(
-            selected1.clone(),
-            Value::from(is_some),
-            Type::I64,
-            Value::from(word1),
-            Value::from("0"),
-        ));
-        let c0 = self.new_temp();
-        self.ins(Instruction::insert_value(
-            c0.clone(),
-            Type::named("%T.COptionStruct"),
-            Value::from("undef"),
-            Type::I64,
-            Value::from(norm_tag),
-            0,
-        ));
-        let c1 = self.new_temp();
-        self.ins(Instruction::insert_value(
-            c1.clone(),
-            Type::named("%T.COptionStruct"),
-            Value::from(c0),
-            Type::I64,
-            Value::from(selected0),
-            1,
-        ));
-        let c2 = self.new_temp();
-        self.ins(Instruction::insert_value(
-            c2.clone(),
-            Type::named("%T.COptionStruct"),
-            Value::from(c1),
-            Type::I64,
-            Value::from(selected1),
-            2,
-        ));
-        c2
+        let mut words = Vec::with_capacity(fields.len() + 1);
+        words.push(norm_tag);
+        for field in &fields {
+            let word = self.new_temp();
+            self.ins(Instruction::select(
+                word.clone(),
+                Value::from(is_some.clone()),
+                Type::I64,
+                Value::from(field.clone()),
+                Value::from("0"),
+            ));
+            words.push(word);
+        }
+        self.emit_build_cabi_flat_row(&row_ll, &words)
     }
 
     /// Convert a C-ABI `%T.COptionStruct` value to an internal `Option[S]`
     /// (D355). Non-zero tags become `None`; the active struct words normalize
     /// `Bool` fields and ignore an absent second word.
+    /// Convert a C-ABI struct-payload `Option[S]` value to an internal
+    /// `Option[S]` (D355, D420). Non-zero tags become `None`; the active
+    /// struct words normalize `Bool` fields and ignore absent pad words.
     fn emit_octo_struct_option_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
         let Ty::Option(inner) = ty else {
             unreachable!("C ABI struct option conversion requires an option type");
         };
         let inner_ty = inner.as_ref();
+        let row_ll = cabi_struct_option_llvm_name(ty, self.defs);
+        let c_words = crate::abi::c_abi_struct_payload_c_words(inner_ty, self.defs)
+            .expect("validated scalar struct payload");
         let ll = llvm_ty(ty);
         let key = ty_key(ty);
         let raw_tag = self.new_temp();
         self.ins(Instruction::extract_value(
             raw_tag.clone(),
-            Type::named("%T.COptionStruct"),
+            Type::named(row_ll.clone()),
             Value::from(value),
             0,
         ));
-        let raw0 = self.new_temp();
-        self.ins(Instruction::extract_value(
-            raw0.clone(),
-            Type::named("%T.COptionStruct"),
-            Value::from(value),
-            1,
-        ));
-        let raw1 = self.new_temp();
-        self.ins(Instruction::extract_value(
-            raw1.clone(),
-            Type::named("%T.COptionStruct"),
-            Value::from(value),
-            2,
-        ));
+        let mut words = Vec::with_capacity(c_words);
+        for index in 0..c_words {
+            words.push(self.emit_extract_cabi_flat_word(&row_ll, value, 1 + index));
+        }
         let is_some = self.new_temp();
         self.ins(Instruction::icmp(
             is_some.clone(),
@@ -6374,7 +6691,7 @@ impl Codegen<'_> {
             Value::from("0"),
             Value::from("1"),
         ));
-        let inner_struct = self.emit_struct_from_c_words(inner_ty, &raw0, &raw1);
+        let inner_struct = self.emit_struct_from_c_words(inner_ty, &words);
         let payload0 = self.new_temp();
         self.ins(Instruction::insert_value(
             payload0.clone(),
@@ -8395,12 +8712,24 @@ impl Codegen<'_> {
     /// the 24-byte C-ABI `%T.CResultStruct { i64, i64, i64 }` value (D355).
     /// Tag 0 is `Ok` and tag 1 is `Err`; the active side's normalized two
     /// words fill fields 1/2.
+    /// Convert an internal `Result[S1, S2]` for scalar user structs to its
+    /// C-ABI row (D355, D420). One-/two-field payloads keep the legacy
+    /// `%T.CResultStruct { i64, i64, i64 }` row; wider structs use
+    /// `%T.CResultStruct_<Ok>_<Err> { i64, ... }` with
+    /// `1 + max(ok C words, err C words)` words, zeroing short-side/inactive
+    /// words. Tag 0 is `Ok` and tag 1 is `Err`.
     fn emit_cabi_struct_result_from_octo(&mut self, ty: &Ty, value: &str) -> String {
         let Ty::Result(ok, err) = ty else {
             unreachable!("C ABI struct result conversion requires a result type");
         };
         let ok_ty = ok.as_ref();
         let err_ty = err.as_ref();
+        let row_ll = cabi_struct_result_llvm_name(ty, self.defs);
+        let ok_words = crate::abi::c_abi_struct_payload_c_words(ok_ty, self.defs)
+            .expect("validated scalar struct payload");
+        let err_words = crate::abi::c_abi_struct_payload_c_words(err_ty, self.defs)
+            .expect("validated scalar struct payload");
+        let max_words = ok_words.max(err_words);
         let ll = llvm_ty(ty);
         let key = ty_key(ty);
         let tag = self.new_temp();
@@ -8438,8 +8767,8 @@ impl Codegen<'_> {
             Value::from(err_payload),
             0,
         ));
-        let (ok0, ok1) = self.emit_struct_c_words(ok_ty, &ok_struct);
-        let (err0, err1) = self.emit_struct_c_words(err_ty, &err_struct);
+        let ok_fields = self.emit_struct_c_words(ok_ty, &ok_struct);
+        let err_fields = self.emit_struct_c_words(err_ty, &err_struct);
         let is_ok = self.new_temp();
         self.ins(Instruction::icmp(
             is_ok.clone(),
@@ -8456,83 +8785,67 @@ impl Codegen<'_> {
             Value::from("0"),
             Value::from("1"),
         ));
-        let selected0 = self.new_temp();
-        self.ins(Instruction::select(
-            selected0.clone(),
-            Value::from(is_ok.clone()),
-            Type::I64,
-            Value::from(ok0),
-            Value::from(err0),
-        ));
-        let selected1 = self.new_temp();
-        self.ins(Instruction::select(
-            selected1.clone(),
-            Value::from(is_ok),
-            Type::I64,
-            Value::from(ok1),
-            Value::from(err1),
-        ));
-        let c0 = self.new_temp();
-        self.ins(Instruction::insert_value(
-            c0.clone(),
-            Type::named("%T.CResultStruct"),
-            Value::from("undef"),
-            Type::I64,
-            Value::from(norm_tag),
-            0,
-        ));
-        let c1 = self.new_temp();
-        self.ins(Instruction::insert_value(
-            c1.clone(),
-            Type::named("%T.CResultStruct"),
-            Value::from(c0),
-            Type::I64,
-            Value::from(selected0),
-            1,
-        ));
-        let c2 = self.new_temp();
-        self.ins(Instruction::insert_value(
-            c2.clone(),
-            Type::named("%T.CResultStruct"),
-            Value::from(c1),
-            Type::I64,
-            Value::from(selected1),
-            2,
-        ));
-        c2
+        let mut words = Vec::with_capacity(max_words + 1);
+        words.push(norm_tag);
+        for index in 0..max_words {
+            let ok_word = ok_fields
+                .get(index)
+                .cloned()
+                .unwrap_or_else(|| "0".to_string());
+            let err_word = err_fields
+                .get(index)
+                .cloned()
+                .unwrap_or_else(|| "0".to_string());
+            let word = self.new_temp();
+            self.ins(Instruction::select(
+                word.clone(),
+                Value::from(is_ok.clone()),
+                Type::I64,
+                Value::from(ok_word),
+                Value::from(err_word),
+            ));
+            words.push(word);
+        }
+        self.emit_build_cabi_flat_row(&row_ll, &words)
     }
 
     /// Convert a C-ABI `%T.CResultStruct` value to an internal
     /// `Result[S1, S2]` (D355). Tag 0 is `Ok` and any non-zero tag is `Err`.
+    /// Convert a C-ABI struct-payload `Result[S1, S2]` value to an internal
+    /// `Result[S1, S2]` (D355, D420). Tag 0 is `Ok` and any non-zero tag is
+    /// `Err`; each side reads its own leading words from the shared row.
     fn emit_octo_struct_result_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
         let Ty::Result(ok, err) = ty else {
             unreachable!("C ABI struct result conversion requires a result type");
         };
         let ok_ty = ok.as_ref();
         let err_ty = err.as_ref();
+        let row_ll = cabi_struct_result_llvm_name(ty, self.defs);
+        let ok_words = crate::abi::c_abi_struct_payload_c_words(ok_ty, self.defs)
+            .expect("validated scalar struct payload");
+        let err_words = crate::abi::c_abi_struct_payload_c_words(err_ty, self.defs)
+            .expect("validated scalar struct payload");
+        let max_words = ok_words.max(err_words);
         let ll = llvm_ty(ty);
         let key = ty_key(ty);
         let raw_tag = self.new_temp();
         self.ins(Instruction::extract_value(
             raw_tag.clone(),
-            Type::named("%T.CResultStruct"),
+            Type::named(row_ll.clone()),
             Value::from(value),
             0,
         ));
-        let raw0 = self.new_temp();
-        self.ins(Instruction::extract_value(
-            raw0.clone(),
-            Type::named("%T.CResultStruct"),
-            Value::from(value),
-            1,
-        ));
-        let raw1 = self.new_temp();
-        self.ins(Instruction::extract_value(
-            raw1.clone(),
-            Type::named("%T.CResultStruct"),
-            Value::from(value),
-            2,
-        ));
+        let mut ok_fields = Vec::with_capacity(ok_words);
+        let mut err_fields = Vec::with_capacity(err_words);
+        for index in 0..max_words {
+            let word = self.emit_extract_cabi_flat_word(&row_ll, value, 1 + index);
+            if index < ok_words {
+                ok_fields.push(word.clone());
+            }
+            if index < err_words {
+                err_fields.push(word);
+            }
+        }
         let is_ok = self.new_temp();
         self.ins(Instruction::icmp(
             is_ok.clone(),
@@ -8549,8 +8862,8 @@ impl Codegen<'_> {
             Value::from("0"),
             Value::from("1"),
         ));
-        let ok_struct = self.emit_struct_from_c_words(ok_ty, &raw0, &raw1);
-        let err_struct = self.emit_struct_from_c_words(err_ty, &raw0, &raw1);
+        let ok_struct = self.emit_struct_from_c_words(ok_ty, &ok_fields);
+        let err_struct = self.emit_struct_from_c_words(err_ty, &err_fields);
         let ok_payload0 = self.new_temp();
         self.ins(Instruction::insert_value(
             ok_payload0.clone(),
@@ -14892,6 +15205,65 @@ mod tests {
         assert!(wasm_library.contains("declare %T.CResultEnum @host_res(%T.CResultEnum)"));
         assert!(wasm_library.contains("define %T.COptionEnum @echo_opt(%T.COptionEnum %arg0)"));
         assert!(wasm_library.contains("define %T.CResultEnum @echo_res(%T.CResultEnum %arg0)"));
+    }
+
+    #[test]
+    fn emits_c_abi_wide_scalar_struct_and_tuple_option_result_values_and_rows() {
+        let program = crate::compile_to_mir(
+            "struct Wide:\n    a: Int\n    b: Bool\n    c: Int\n    d: Bool\n\nstruct Narrow:\n    a: Int\n    b: Bool\n    c: Int\n\nextern \"C\":\n    def host_opt(x: Option[Wide]) -> Option[Wide]\n    def host_res(x: Result[Wide, Narrow]) -> Result[Wide, Narrow]\n    def host_opt_rows(xs: List[Option[Wide]]) -> List[Option[Wide]]\n    def host_res_rows(xs: List[Result[Wide, Narrow]]) -> List[Result[Wide, Narrow]]\n    def host_tup_opt(x: Option[(Int, Bool, Int)]) -> Option[(Int, Bool, Int)]\n    def host_tup_res(x: Result[(Int, Bool, Int), (Bool, Int)]) -> Result[(Int, Bool, Int), (Bool, Int)]\n    def host_tup_opt_rows(xs: List[Option[(Int, Bool, Int)]]) -> List[Option[(Int, Bool, Int)]]\n    def host_tup_res_rows(xs: List[Result[(Int, Bool, Int), (Bool, Int)]]) -> List[Result[(Int, Bool, Int), (Bool, Int)]]\n\nexport \"C\" def echo_opt(x: Option[Wide]) -> Option[Wide]:\n    return x\n\nexport \"C\" def make_opt() -> Option[Wide]:\n    return Some(Wide(7, True, -3, False))\n\nexport \"C\" def make_none() -> Option[Wide]:\n    none_opt: Option[Wide] = None\n    return none_opt\n\nexport \"C\" def echo_res(x: Result[Wide, Narrow]) -> Result[Wide, Narrow]:\n    return x\n\nexport \"C\" def make_res_ok() -> Result[Wide, Narrow]:\n    return Ok(Wide(1, False, 2, True))\n\nexport \"C\" def make_res_err() -> Result[Wide, Narrow]:\n    return Err(Narrow(-4, True, 9))\n\nexport \"C\" def echo_opt_rows(xs: List[Option[Wide]]) -> List[Option[Wide]]:\n    return xs\n\nexport \"C\" def make_opt_rows() -> List[Option[Wide]]:\n    return [Some(Wide(1, True, 2, False)), None]\n\nexport \"C\" def echo_res_rows(xs: List[Result[Wide, Narrow]]) -> List[Result[Wide, Narrow]]:\n    return xs\n\nexport \"C\" def make_res_rows() -> List[Result[Wide, Narrow]]:\n    return [Ok(Wide(2, False, -3, True)), Err(Narrow(7, True, 0))]\n\nexport \"C\" def tup_echo_opt(x: Option[(Int, Bool, Int)]) -> Option[(Int, Bool, Int)]:\n    return x\n\nexport \"C\" def tup_make_opt() -> Option[(Int, Bool, Int)]:\n    return Some((7, True, -3))\n\nexport \"C\" def tup_echo_res(x: Result[(Int, Bool, Int), (Bool, Int)]) -> Result[(Int, Bool, Int), (Bool, Int)]:\n    return x\n\nexport \"C\" def tup_make_res() -> Result[(Int, Bool, Int), (Bool, Int)]:\n    return Ok((1, False, 2))\n\ndef main():\n    o: Option[Wide] = host_opt(Some(Wide(1, True, 2, False)))\n    match o:\n        case Some(w):\n            print(w.a)\n        case None:\n            print(-1)\n    r: Result[Wide, Narrow] = host_res(Ok(Wide(1, True, 2, False)))\n    match r:\n        case Ok(w):\n            print(2)\n        case Err(e):\n            print(3)\n    os: List[Option[Wide]] = host_opt_rows([None, Some(Wide(1, True, 2, False))])\n    print(len(os))\n    rs: List[Result[Wide, Narrow]] = host_res_rows([Err(Narrow(1, True, 2))])\n    print(len(rs))\n    to: Option[(Int, Bool, Int)] = host_tup_opt(Some((1, True, 2)))\n    match to:\n        case Some(p):\n            print(p.0)\n        case None:\n            print(-1)\n    tr: Result[(Int, Bool, Int), (Bool, Int)] = host_tup_res(Ok((1, True, 2)))\n    match tr:\n        case Ok(p):\n            print(4)\n        case Err(q):\n            print(5)\n    tos: List[Option[(Int, Bool, Int)]] = host_tup_opt_rows([None])\n    print(len(tos))\n    trs: List[Result[(Int, Bool, Int), (Bool, Int)]] = host_tup_res_rows([Err((True, 2))])\n    print(len(trs))\n",
+            "test.octo",
+        )
+        .expect("compile wide struct/tuple option/result C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.CStruct_Wide = type { i64, i64, i64, i64 }"));
+        assert!(library.contains("%T.CStruct_Narrow = type { i64, i64, i64 }"));
+        assert!(library.contains("%T.COptionStruct_Wide = type { i64, i64, i64, i64, i64 }"));
+        assert!(
+            library.contains("%T.CResultStruct_Wide_Narrow = type { i64, i64, i64, i64, i64 }")
+        );
+        assert!(!library.contains("%T.COptionStruct = type"));
+        assert!(!library.contains("%T.CResultStruct = type"));
+        assert!(library.contains("%T.CTuple3 = type { i64, i64, i64 }"));
+        assert!(library.contains("%T.CTuple2 = type { i64, i64 }"));
+        assert!(library.contains("%T.COptionTuple_3 = type { i64, i64, i64, i64 }"));
+        assert!(library.contains("%T.CResultTuple_3_2 = type { i64, i64, i64, i64 }"));
+        assert!(!library.contains("%T.COptionTuple = type"));
+        assert!(!library.contains("%T.CResultTuple = type"));
+        assert!(library.contains("sret(%T.COptionStruct_Wide)"));
+        assert!(library.contains("byval(%T.COptionStruct_Wide)"));
+        assert!(library.contains("sret(%T.CResultStruct_Wide_Narrow)"));
+        assert!(library.contains("byval(%T.CResultStruct_Wide_Narrow)"));
+        assert!(library.contains("sret(%T.COptionTuple_3)"));
+        assert!(library.contains("byval(%T.COptionTuple_3)"));
+        assert!(library.contains("sret(%T.CResultTuple_3_2)"));
+        assert!(library.contains("byval(%T.CResultTuple_3_2)"));
+        assert!(library.contains("declare void @host_opt(ptr sret(%T.COptionStruct_Wide)"));
+        assert!(library.contains("declare void @host_res(ptr sret(%T.CResultStruct_Wide_Narrow)"));
+        assert!(library.contains("declare void @host_tup_opt(ptr sret(%T.COptionTuple_3)"));
+        assert!(library.contains("declare void @host_tup_res(ptr sret(%T.CResultTuple_3_2)"));
+        assert!(library.contains("define void @echo_opt(ptr sret(%T.COptionStruct_Wide)"));
+        assert!(library.contains("define void @tup_echo_opt(ptr sret(%T.COptionTuple_3)"));
+        assert!(library.contains("define void @tup_echo_res(ptr sret(%T.CResultTuple_3_2)"));
+        for line in [
+            "getelementptr %T.COptionStruct_Wide, ptr null",
+            "getelementptr %T.CResultStruct_Wide_Narrow, ptr null",
+            "getelementptr %T.COptionTuple_3, ptr null",
+            "getelementptr %T.CResultTuple_3_2, ptr null",
+        ] {
+            assert!(
+                library.lines().any(|candidate| candidate.contains(line)),
+                "missing list element array allocation for {line}"
+            );
+        }
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(wasm_library.contains("%T.COptionStruct_Wide = type { i64, i64, i64, i64, i64 }"));
+        assert!(wasm_library.contains("%T.COptionTuple_3 = type { i64, i64, i64, i64 }"));
+        assert!(
+            wasm_library.contains("declare %T.COptionStruct_Wide @host_opt(%T.COptionStruct_Wide)")
+        );
+        assert!(
+            wasm_library.contains("declare %T.COptionTuple_3 @host_tup_opt(%T.COptionTuple_3)")
+        );
     }
 
     #[test]

@@ -336,8 +336,7 @@ pub(crate) fn c_abi_class(ty: &Ty) -> CAbiClass {
 /// `%T.CTuple<N> = { i64, ... }` row with `N` words and `Bool` fields
 /// normalized to 0/1. Other element types remain unsupported; nested tuples
 /// remain rejected, while list elements (D350), arbitrary-arity standalone
-/// values (D417), and two-element `Option`/`Result` payloads (D351) are
-/// supported.
+/// values (D417), and `Option`/`Result` payloads (D351, D420) are supported.
 pub(crate) fn is_c_abi_scalar_tuple_type(ty: &Ty) -> bool {
     let Ty::Tuple(elems) = ty else {
         return false;
@@ -346,13 +345,11 @@ pub(crate) fn is_c_abi_scalar_tuple_type(ty: &Ty) -> bool {
 }
 
 /// True when `ty` is a scalar structural tuple admissible as an
-/// `Option`/`Result` C-ABI payload: exactly two `Int`/`Bool` elements
-/// (D351). Wider scalar tuples stay rejected inside `Option`/`Result`.
+/// `Option`/`Result` C-ABI payload: at least two `Int`/`Bool` elements
+/// (D351, D420). Wide scalar tuples use widened `1 + max(payload C words)`
+/// `Option`/`Result` rows.
 pub(crate) fn is_c_abi_scalar_tuple_payload_type(ty: &Ty) -> bool {
-    let Ty::Tuple(elems) = ty else {
-        return false;
-    };
-    elems.len() == 2 && elems.iter().all(|elem| matches!(elem, Ty::Int | Ty::Bool))
+    is_c_abi_scalar_tuple_type(ty)
 }
 
 /// Element count of a classified scalar tuple C-ABI value (D417).
@@ -518,20 +515,11 @@ pub(crate) fn is_c_abi_scalar_struct_type(ty: &Ty, defs: TypeDefs<'_>) -> bool {
 }
 
 /// True when `ty` is a scalar user struct admissible as an
-/// `Option`/`Result` C-ABI payload: one or two `Int`/`Bool` fields (D355).
-/// Wider scalar structs stay rejected inside `Option`/`Result`.
+/// `Option`/`Result` C-ABI payload: at least one `Int`/`Bool` field
+/// (D355, D420). Wide scalar structs use widened `1 + max(payload C words)`
+/// `Option`/`Result` rows.
 pub(crate) fn is_c_abi_scalar_struct_payload_type(ty: &Ty, defs: TypeDefs<'_>) -> bool {
-    let Ty::Struct(name) = ty else {
-        return false;
-    };
-    let Some(def) = defs.struct_def(name) else {
-        return false;
-    };
-    (1..=2).contains(&def.fields.len())
-        && def
-            .fields
-            .iter()
-            .all(|field| matches!(field.ty, Ty::Int | Ty::Bool))
+    is_c_abi_scalar_struct_type(ty, defs)
 }
 
 /// C-ABI qword count of a scalar user struct with `field_count` fields
@@ -646,11 +634,100 @@ pub(crate) fn c_abi_enum_result_c_words(ty: &Ty, defs: TypeDefs<'_>) -> Option<u
     Some(1 + ok_words.max(err_words))
 }
 
-/// Byte size of a C-ABI large aggregate, accounting for widened enum-payload
-/// `Option`/`Result` rows (D419).
+/// C-row qword count of a struct-shaped payload stored inside an
+/// `Option`/`Result` C-ABI row (D420): a scalar user struct uses its D416 C
+/// row width (`%T.CStruct_<Name>`).
+pub(crate) fn c_abi_struct_payload_c_words(ty: &Ty, defs: TypeDefs<'_>) -> Option<usize> {
+    if !is_c_abi_scalar_struct_type(ty, defs) {
+        return None;
+    }
+    let Ty::Struct(name) = ty else {
+        return None;
+    };
+    defs.struct_def(name)
+        .map(|def| c_abi_scalar_struct_c_words(def.fields.len()))
+}
+
+/// C-row qword count of a tuple-shaped payload stored inside an
+/// `Option`/`Result` C-ABI row (D420): a scalar structural tuple uses its
+/// D417 C row width (`%T.CTuple<N>`).
+pub(crate) fn c_abi_tuple_payload_c_words(ty: &Ty) -> Option<usize> {
+    if !is_c_abi_scalar_tuple_type(ty) {
+        return None;
+    }
+    let Ty::Tuple(elems) = ty else {
+        return None;
+    };
+    Some(c_abi_scalar_tuple_c_words(elems.len()))
+}
+
+/// C-row qword count of a struct-payload `Option[S]` C-ABI value (D355,
+/// D420): one outer tag word followed by the payload's C row words. Narrow
+/// payloads keep the legacy three-word `%T.COptionStruct` row; wide scalar
+/// structs widen the row to `1 + struct C words`.
+pub(crate) fn c_abi_struct_option_c_words(ty: &Ty, defs: TypeDefs<'_>) -> Option<usize> {
+    let Ty::Option(inner) = ty else {
+        return None;
+    };
+    if c_abi_class(ty) != CAbiClass::StructOption {
+        return None;
+    }
+    c_abi_struct_payload_c_words(inner, defs).map(|words| words + 1)
+}
+
+/// C-row qword count of a struct-payload `Result[S1, S2]` C-ABI value
+/// (D355, D420): one outer tag word followed by the wider payload C row
+/// words. Narrow payloads keep the legacy three-word `%T.CResultStruct` row.
+pub(crate) fn c_abi_struct_result_c_words(ty: &Ty, defs: TypeDefs<'_>) -> Option<usize> {
+    let Ty::Result(ok, err) = ty else {
+        return None;
+    };
+    if c_abi_class(ty) != CAbiClass::StructResult {
+        return None;
+    }
+    let ok_words = c_abi_struct_payload_c_words(ok, defs)?;
+    let err_words = c_abi_struct_payload_c_words(err, defs)?;
+    Some(1 + ok_words.max(err_words))
+}
+
+/// C-row qword count of a tuple-payload `Option[T]` C-ABI value (D351,
+/// D420): one outer tag word followed by the payload's C row words. Narrow
+/// two-element payloads keep the legacy three-word `%T.COptionTuple` row;
+/// wider scalar tuples widen the row to `1 + tuple C words`.
+pub(crate) fn c_abi_tuple_option_c_words(ty: &Ty) -> Option<usize> {
+    let Ty::Option(inner) = ty else {
+        return None;
+    };
+    if c_abi_class(ty) != CAbiClass::TupleOption {
+        return None;
+    }
+    c_abi_tuple_payload_c_words(inner).map(|words| words + 1)
+}
+
+/// C-row qword count of a tuple-payload `Result[T1, T2]` C-ABI value
+/// (D351, D420): one outer tag word followed by the wider payload C row
+/// words. Narrow payloads keep the legacy three-word `%T.CResultTuple` row.
+pub(crate) fn c_abi_tuple_result_c_words(ty: &Ty) -> Option<usize> {
+    let Ty::Result(ok, err) = ty else {
+        return None;
+    };
+    if c_abi_class(ty) != CAbiClass::TupleResult {
+        return None;
+    }
+    let ok_words = c_abi_tuple_payload_c_words(ok)?;
+    let err_words = c_abi_tuple_payload_c_words(err)?;
+    Some(1 + ok_words.max(err_words))
+}
+
+/// Byte size of a C-ABI large aggregate, accounting for widened
+/// enum-, struct-, and tuple-payload `Option`/`Result` rows (D419, D420).
 pub(crate) fn c_abi_large_bytes_with_defs(ty: &Ty, defs: TypeDefs<'_>) -> usize {
-    if let Some(words) =
-        c_abi_enum_option_c_words(ty, defs).or_else(|| c_abi_enum_result_c_words(ty, defs))
+    if let Some(words) = c_abi_enum_option_c_words(ty, defs)
+        .or_else(|| c_abi_enum_result_c_words(ty, defs))
+        .or_else(|| c_abi_struct_option_c_words(ty, defs))
+        .or_else(|| c_abi_struct_result_c_words(ty, defs))
+        .or_else(|| c_abi_tuple_option_c_words(ty))
+        .or_else(|| c_abi_tuple_result_c_words(ty))
     {
         words * 8
     } else {
@@ -1422,17 +1499,35 @@ mod tests {
             c_abi_class(&option(list(triple.clone()))),
             CAbiClass::ListOption
         );
-        assert_eq!(c_abi_class(&option(triple.clone())), CAbiClass::Unsupported);
+        // D420: wide scalar tuples are valid Option/Result payloads and
+        // list-row leaves with widened C rows.
+        assert_eq!(c_abi_class(&option(triple.clone())), CAbiClass::TupleOption);
         assert_eq!(
             c_abi_class(&result(triple.clone(), triple.clone())),
-            CAbiClass::Unsupported
+            CAbiClass::TupleResult
+        );
+        assert_eq!(c_abi_class(&list(option(triple.clone()))), CAbiClass::List);
+        assert_eq!(c_abi_tuple_option_c_words(&option(triple.clone())), Some(4));
+        assert_eq!(
+            c_abi_tuple_result_c_words(&result(triple.clone(), triple.clone())),
+            Some(4)
         );
         assert_eq!(
-            c_abi_class(&list(option(triple.clone()))),
-            CAbiClass::Unsupported
+            c_abi_tuple_option_c_words(&option(tuple_a.clone())),
+            Some(3)
+        );
+        assert_eq!(
+            c_abi_large_bytes_with_defs(
+                &option(triple.clone()),
+                TypeDefs {
+                    structs: &[],
+                    enums: &[]
+                }
+            ),
+            32
         );
         assert!(is_c_abi_scalar_tuple_payload_type(&tuple_a));
-        assert!(!is_c_abi_scalar_tuple_payload_type(&triple));
+        assert!(is_c_abi_scalar_tuple_payload_type(&triple));
         assert!(!is_c_abi_scalar_tuple_type(&Ty::Int));
         assert!(!is_c_abi_scalar_tuple_type(&list(Ty::Int)));
         assert!(!is_c_abi_scalar_tuple_type(&Ty::Tuple(vec![Ty::Int])));
@@ -1847,11 +1942,6 @@ mod tests {
             Ty::Enum("Choice".to_string()),
             list(Ty::Tuple(vec![Ty::Int, Ty::Str])),
             list(Ty::Option(Box::new(Ty::Tuple(vec![Ty::Int, Ty::Str])))),
-            list(Ty::Option(Box::new(Ty::Tuple(vec![
-                Ty::Int,
-                Ty::Int,
-                Ty::Bool,
-            ])))),
             list(Ty::Result(
                 Box::new(Ty::Tuple(vec![Ty::Int, Ty::Bool])),
                 Box::new(Ty::Int),
@@ -1870,11 +1960,6 @@ mod tests {
                 Box::new(Ty::Int),
             ),
             Ty::Tuple(vec![Ty::Int, Ty::Str]),
-            Ty::Option(Box::new(Ty::Tuple(vec![Ty::Int, Ty::Int, Ty::Bool]))),
-            Ty::Result(
-                Box::new(Ty::Tuple(vec![Ty::Int, Ty::Bool, Ty::Int])),
-                Box::new(Ty::Tuple(vec![Ty::Int, Ty::Bool, Ty::Int])),
-            ),
             Ty::Tuple(vec![Ty::Int]),
             Ty::Tuple(vec![Ty::Int, Ty::Tuple(vec![Ty::Bool, Ty::Bool])]),
             deep_str_option.clone(),
@@ -1955,13 +2040,31 @@ mod tests {
             let ty = Ty::Struct(name.to_string());
             assert!(!is_c_abi_scalar_struct_type(&ty, defs), "{name}");
         }
-        for name in ["Point", "Flag"] {
+        for name in ["Point", "Flag", "Triple"] {
             let ty = Ty::Struct(name.to_string());
             assert!(is_c_abi_scalar_struct_payload_type(&ty, defs), "{name}");
         }
-        for name in ["Triple", "Empty", "Label", "Missing"] {
+        for name in ["Empty", "Label", "Missing"] {
             let ty = Ty::Struct(name.to_string());
             assert!(!is_c_abi_scalar_struct_payload_type(&ty, defs), "{name}");
+        }
+        // D420: wide scalar structs widen their Option/Result rows.
+        let triple = Ty::Struct("Triple".to_string());
+        let triple_opt = option(triple.clone());
+        let triple_res = result(triple.clone(), Ty::Struct("Flag".to_string()));
+        assert_eq!(c_abi_class(&triple_opt), CAbiClass::StructOption);
+        assert_eq!(c_abi_class(&triple_res), CAbiClass::StructResult);
+        assert_eq!(c_abi_struct_option_c_words(&triple_opt, defs), Some(4));
+        assert_eq!(c_abi_struct_result_c_words(&triple_res, defs), Some(4));
+        assert_eq!(
+            c_abi_struct_option_c_words(&option(Ty::Struct("Point".to_string())), defs),
+            Some(3)
+        );
+        assert_eq!(c_abi_large_bytes_with_defs(&triple_opt, defs), 32);
+        assert_eq!(c_abi_large_bytes_with_defs(&triple_res, defs), 32);
+        for list_ty in [list(triple_opt.clone()), list(triple_res.clone())] {
+            assert_eq!(c_abi_class(&list_ty), CAbiClass::List, "{list_ty:?}");
+            assert!(is_c_abi_type(&list_ty), "{list_ty:?}");
         }
         assert_eq!(c_abi_scalar_struct_c_words(1), 2);
         assert_eq!(c_abi_scalar_struct_c_words(2), 2);

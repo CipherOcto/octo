@@ -1278,3 +1278,76 @@ export "C" def wasm_wide_res_rows_echo(xs: List[Result[WEnum, WNarrow]]) -> List
 
 export "C" def wasm_wide_res_rows_make() -> List[Result[WEnum, WNarrow]]:
     return [Ok(WEnum.Quad(2, False, -3, True)), Err(WNarrow.Pair(7, True)), Err(WNarrow.Triple(False, 8, 9))]
+
+struct WOptStruct:
+    a: Int
+    b: Bool
+    c: Int
+    d: Bool
+
+struct WOptStruct3:
+    a: Int
+    b: Bool
+    c: Int
+
+export "C" def wasm_wstruct_opt_echo(x: Option[WOptStruct]) -> Option[WOptStruct]:
+    return x
+
+export "C" def wasm_wstruct_opt_make() -> Option[WOptStruct]:
+    return Some(WOptStruct(7, True, -3, False))
+
+export "C" def wasm_wstruct_opt_none() -> Option[WOptStruct]:
+    o: Option[WOptStruct] = None
+    return o
+
+export "C" def wasm_wstruct_res_echo(x: Result[WOptStruct, WOptStruct3]) -> Result[WOptStruct, WOptStruct3]:
+    return x
+
+export "C" def wasm_wstruct_res_ok() -> Result[WOptStruct, WOptStruct3]:
+    return Ok(WOptStruct(1, False, 2, True))
+
+export "C" def wasm_wstruct_res_err() -> Result[WOptStruct, WOptStruct3]:
+    return Err(WOptStruct3(-4, True, 9))
+
+export "C" def wasm_wstruct_opt_rows_echo(xs: List[Option[WOptStruct]]) -> List[Option[WOptStruct]]:
+    return xs
+
+export "C" def wasm_wstruct_opt_rows_make() -> List[Option[WOptStruct]]:
+    return [Some(WOptStruct(1, True, 2, False)), None]
+
+export "C" def wasm_wstruct_res_rows_echo(xs: List[Result[WOptStruct, WOptStruct3]]) -> List[Result[WOptStruct, WOptStruct3]]:
+    return xs
+
+export "C" def wasm_wstruct_res_rows_make() -> List[Result[WOptStruct, WOptStruct3]]:
+    return [Ok(WOptStruct(2, False, -3, True)), Err(WOptStruct3(7, True, 0))]
+
+export "C" def wasm_wtuple_opt_echo(x: Option[(Int, Bool, Int)]) -> Option[(Int, Bool, Int)]:
+    return x
+
+export "C" def wasm_wtuple_opt_make() -> Option[(Int, Bool, Int)]:
+    return Some((7, True, -3))
+
+export "C" def wasm_wtuple_opt_none() -> Option[(Int, Bool, Int)]:
+    o: Option[(Int, Bool, Int)] = None
+    return o
+
+export "C" def wasm_wtuple_res_echo(x: Result[(Int, Bool, Int), (Bool, Int)]) -> Result[(Int, Bool, Int), (Bool, Int)]:
+    return x
+
+export "C" def wasm_wtuple_res_ok() -> Result[(Int, Bool, Int), (Bool, Int)]:
+    return Ok((1, False, 2))
+
+export "C" def wasm_wtuple_res_err() -> Result[(Int, Bool, Int), (Bool, Int)]:
+    return Err((True, -4))
+
+export "C" def wasm_wtuple_opt_rows_echo(xs: List[Option[(Int, Bool, Int)]]) -> List[Option[(Int, Bool, Int)]]:
+    return xs
+
+export "C" def wasm_wtuple_opt_rows_make() -> List[Option[(Int, Bool, Int)]]:
+    return [Some((1, True, 2)), None]
+
+export "C" def wasm_wtuple_res_rows_echo(xs: List[Result[(Int, Bool, Int), (Bool, Int)]]) -> List[Result[(Int, Bool, Int), (Bool, Int)]]:
+    return xs
+
+export "C" def wasm_wtuple_res_rows_make() -> List[Result[(Int, Bool, Int), (Bool, Int)]]:
+    return [Ok((2, False, -3)), Err((True, 7))]

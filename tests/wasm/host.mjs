@@ -2178,6 +2178,105 @@ console.log(`wasm_struct_rows_make=${structRowsMadeRendered}`);
 if (structRowsMade.ptr) e.octo_free(structRowsMade.ptr);
 e.octo_free(structRowsMakeOut);
 
+function readCStruct4(out) {
+  const base = Number(out);
+  return {
+    a: Number(dv().getBigInt64(base, true)),
+    b: Number(dv().getBigInt64(base + 8, true)),
+    c: Number(dv().getBigInt64(base + 16, true)),
+    d: Number(dv().getBigInt64(base + 24, true)),
+  };
+}
+
+function readStruct4Rows(list) {
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    const base = list.ptr + index * 32;
+    rows.push([
+      Number(dv().getBigInt64(base, true)),
+      Number(dv().getBigInt64(base + 8, true)),
+      Number(dv().getBigInt64(base + 16, true)),
+      Number(dv().getBigInt64(base + 24, true)),
+    ]);
+  }
+  return `${list.len}:${rows.map((row) => `[${row[0]},${row[1]},${row[2]},${row[3]}]`).join(';')}`;
+}
+
+const struct4NextOut = e.octo_alloc(32n);
+e.wasm_struct4_next(struct4NextOut, 4n, 1n, 9n, 0n);
+const struct4NextTrue = readCStruct4(struct4NextOut);
+check(
+  struct4NextTrue.a === 5 &&
+    struct4NextTrue.b === 0 &&
+    struct4NextTrue.c === 8 &&
+    struct4NextTrue.d === 0,
+  `struct4 next true ${JSON.stringify(struct4NextTrue)}`,
+);
+console.log(
+  `wasm_struct4_next_true=${struct4NextTrue.a},${struct4NextTrue.b},${struct4NextTrue.c},${struct4NextTrue.d}`,
+);
+e.octo_free(struct4NextOut);
+
+const struct4NextNormOut = e.octo_alloc(32n);
+e.wasm_struct4_next(struct4NextNormOut, 10n, -7n, 2n, 99n);
+const struct4NextNorm = readCStruct4(struct4NextNormOut);
+check(
+  struct4NextNorm.a === 11 &&
+    struct4NextNorm.b === 0 &&
+    struct4NextNorm.c === 1 &&
+    struct4NextNorm.d === 1,
+  `struct4 next norm ${JSON.stringify(struct4NextNorm)}`,
+);
+console.log(
+  `wasm_struct4_next_norm=${struct4NextNorm.a},${struct4NextNorm.b},${struct4NextNorm.c},${struct4NextNorm.d}`,
+);
+e.octo_free(struct4NextNormOut);
+
+const struct4MakeOut = e.octo_alloc(32n);
+e.wasm_struct4_make(struct4MakeOut);
+const struct4Made = readCStruct4(struct4MakeOut);
+check(
+  struct4Made.a === 3 && struct4Made.b === 1 && struct4Made.c === -4 && struct4Made.d === 0,
+  `struct4 make ${JSON.stringify(struct4Made)}`,
+);
+console.log(
+  `wasm_struct4_make=${struct4Made.a},${struct4Made.b},${struct4Made.c},${struct4Made.d}`,
+);
+e.octo_free(struct4MakeOut);
+
+const struct4RowsEchoOut = e.octo_alloc(16n);
+const struct4RowsEchoInput = e.octo_alloc(64n);
+dv().setBigInt64(Number(struct4RowsEchoInput), 4n, true);
+dv().setBigInt64(Number(struct4RowsEchoInput) + 8, 7n, true);
+dv().setBigInt64(Number(struct4RowsEchoInput) + 16, -5n, true);
+dv().setBigInt64(Number(struct4RowsEchoInput) + 24, 0n, true);
+dv().setBigInt64(Number(struct4RowsEchoInput) + 32, 1n, true);
+dv().setBigInt64(Number(struct4RowsEchoInput) + 40, 0n, true);
+dv().setBigInt64(Number(struct4RowsEchoInput) + 48, 2n, true);
+dv().setBigInt64(Number(struct4RowsEchoInput) + 56, 9n, true);
+e.wasm_struct4_rows_echo(struct4RowsEchoOut, struct4RowsEchoInput, 2n);
+const struct4RowsEchoList = readCList(struct4RowsEchoOut);
+const struct4RowsEchoRendered = readStruct4Rows(struct4RowsEchoList);
+check(
+  struct4RowsEchoRendered === "2:[4,1,-5,0];[1,0,2,1]",
+  `struct4 rows echo ${struct4RowsEchoRendered}`,
+);
+console.log(`wasm_struct4_rows_echo=${struct4RowsEchoRendered}`);
+if (struct4RowsEchoList.ptr) e.octo_free(struct4RowsEchoList.ptr);
+e.octo_free(struct4RowsEchoOut);
+
+const struct4RowsMakeOut = e.octo_alloc(16n);
+e.wasm_struct4_rows_make(struct4RowsMakeOut);
+const struct4RowsMakeList = readCList(struct4RowsMakeOut);
+const struct4RowsMakeRendered = readStruct4Rows(struct4RowsMakeList);
+check(
+  struct4RowsMakeRendered === "2:[1,1,2,0];[-3,0,4,1]",
+  `struct4 rows make ${struct4RowsMakeRendered}`,
+);
+console.log(`wasm_struct4_rows_make=${struct4RowsMakeRendered}`);
+if (struct4RowsMakeList.ptr) e.octo_free(struct4RowsMakeList.ptr);
+e.octo_free(struct4RowsMakeOut);
+
 const flagRowsEchoOut = e.octo_alloc(16n);
 const flagRowsEchoInput = e.octo_alloc(32n);
 dv().setBigInt64(Number(flagRowsEchoInput), 7n, true);

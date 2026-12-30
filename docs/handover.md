@@ -252,7 +252,10 @@ scalar vector C-ABI values and list elements
 (`Vector[Int|Bool, N]`, `1..=16`) through shared `abi.rs` classification and
 SysV placement, named `%T.CVector_<N>` LLVM/wasm aggregates,
 owned x86-64 conversions/wrappers, resolver hints, and classifier/backend/wasm
-tests.
+tests, and D416 generalizes standalone and list-element scalar user structs
+to any non-empty `Int`/`Bool` field count with `max(2, field_count)`-word C
+rows, memory-passed wide structs, and unchanged one-/two-field
+`Option`/`Result` payload bounds.
 
 The canonical pipeline is:
 
@@ -266,7 +269,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-30, current D415 suite):
+Measured on the current host (2026-12-30, current D416 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -286,13 +289,13 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 520 |
+| compiler unit tests | 521 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
 | trace cases | 48 |
 | prove cases | 240 |
-| wasm C exports | 196 |
+| wasm C exports | 200 |
 <!-- octo-dev counts end -->
 
 Self-contained verification commands:
@@ -2038,15 +2041,17 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   normalize tags and active `Bool` fields in both directions and zero
   inactive `Option` payloads; `Result` rows use the active variant's tuple
   shape.
-- **C-ABI scalar struct pitfalls (D353/D354/D355/D356):**
+- **C-ABI scalar struct pitfalls (D353/D354/D355/D356/D416):**
   `is_c_abi_scalar_struct_type` (resolver/LLVM) and owned
-  `c_abi_scalar_struct_ty` accept a user struct with one or two fields each
-  `Int` or `Bool` as a standalone extern/export parameter or return (D353),
+  `c_abi_scalar_struct_ty` accept a user struct with any non-empty count of
+  `Int`/`Bool` fields as a standalone extern/export parameter or return and
   as a C-ABI list element, nested list element, or `Option[List[S]]`
-  composition (D354), as a standalone `Option[S]`/`Result[S1, S2]` payload
-  (D355), and inside C-ABI list rows `List[Option[S]]`/`List[Result[S1, S2]]`
-  including nested and `Option[List[...]]` compositions (D356); zero-field,
-  three-plus-field, and non-scalar-field positions remain rejected. LLVM emits one `%T.CStruct_<Name> = { i64, i64 }` named type per
+  composition (D353/D354/D416); one- or two-field scalar structs are also
+  admitted as a standalone `Option[S]`/`Result[S1, S2]` payload (D355) and
+  inside C-ABI list rows `List[Option[S]]`/`List[Result[S1, S2]]` including
+  nested and `Option[List[...]]` compositions (D356); zero-field and
+  non-scalar-field positions remain rejected, and wider scalar structs stay
+  rejected in `Option`/`Result` payload positions. LLVM emits one `%T.CStruct_<Name> = { i64, ... }` named type with `max(2, field_count)` words per
   used struct (sorted by name, only when used, collected through
   list/`Option` signatures too); field 0 goes in word 0, field 1 (when
   present) in word 1, and an absent second word is zeroed in both directions.
@@ -2461,6 +2466,22 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   list in sync, and keep level-0..3 source growth valid for the level-scoped
   work assertion. New generators must compile under `compile_to_mir` across
   deterministic seeds before CLI replay coverage is added.
+- **Wide scalar struct C-ABI pitfalls (D416):** standalone and list-element
+  scalar structs may have any non-empty `Int`/`Bool` field count, while
+  `Option`/`Result` payloads and `List[Option[...]]`/`List[Result[...]]`
+  rows stay limited to one/two fields (D355/D356). C rows use
+  `max(2, field_count)` qwords: keep the zero second word for one-field rows
+  and one word per field for wider rows. Three-or-more-field structs cross
+  native SysV by memory (`byval` parameter and hidden `sret` return) through
+  the shared `abi.rs` helpers; internal owned returns keep registers through
+  three qwords and internal `sret` above that, so the export wrapper reads
+  three-field results from `rax`/`rdx`/`rcx` and wider results from its
+  internal sret buffer. List row conversions must use
+  `max(2, field_count) * 8` bytes on the C side and `field_count * 8` bytes
+  on the owned side, and `wasm32` flattens the C words after an out-pointer.
+  Do not let the one/two-field payload helpers
+  (`c_abi_scalar_struct_bools`/`c_abi_scalar_struct_qwords`) see wide
+  standalone rows.
 - **Scalar vector C-ABI pitfalls (D415):** fixed-width scalar vectors are
   C-ABI eligible only for `Vector[Int|Bool, N]` with `N` in `1..=16` as
   standalone extern/export values and recursively nested C-ABI list elements;
@@ -2601,12 +2622,19 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D415 is the latest recorded slice (fixed-width scalar vector C-ABI values and
-list elements: shared `abi.rs` classification and SysV placement for
-`Vector[Int|Bool, N]` with `N` in `1..=16`, named `%T.CVector_<N>` LLVM/wasm
-mappings, owned x86-64 conversion and wrapper paths, resolver `E0009` hints,
-classifier/backend unit and differential tests, wasm exports/host checks with
-refreshed snapshots), following D414 (fail-closed zero-search proof-lite witness
+D416 is the latest recorded slice (arbitrary-field scalar user struct C-ABI
+values and list elements: any non-empty `Int`/`Bool` field count as
+standalone extern/export values and recursive C-ABI list elements,
+`%T.CStruct_<Name>` rows of `max(2, field_count)` words, shared `abi.rs` SysV
+memory placement for three-or-more-field structs, owned x86-64 list-row and
+wrapper paths, resolver hint updates, classifier/backend unit and differential
+tests, and wasm four-field exports/host checks with refreshed snapshots),
+following D415 (fixed-width scalar vector C-ABI values and list elements:
+shared `abi.rs` classification and SysV placement for `Vector[Int|Bool, N]`
+with `N` in `1..=16`, named `%T.CVector_<N>` LLVM/wasm mappings, owned x86-64
+conversion and wrapper paths, resolver `E0009` hints, classifier/backend unit
+and differential tests, wasm exports/host checks with refreshed snapshots),
+following D414 (fail-closed zero-search proof-lite witness
 minting/replay: unit-propagation contradictions, structural DNF certificates
 with pruned-cube certificates, linear-combination/integer-split cube
 infeasibility certificates, Boolean branch trees, corruption-rejection unit

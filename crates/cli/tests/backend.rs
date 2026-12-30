@@ -20519,3 +20519,389 @@ def main():
     let expected = "36\n113\n24\n32\n3\nok\nnone\n";
     assert_eq!(stdout(&llvm_run), expected);
 }
+#[test]
+fn owned_library_exports_wide_scalar_structs_and_lists() {
+    let temp = TempDir::new("library-wide-scalar-structs");
+    let source = temp.path().join("owned_wide_scalar_structs.octo");
+    fs::write(
+        &source,
+        r#"struct Triple:
+    a: Int
+    b: Bool
+    c: Int
+
+struct Quad:
+    a: Int
+    b: Bool
+    c: Int
+    d: Bool
+
+struct Penta:
+    a: Int
+    b: Bool
+    c: Int
+    d: Bool
+    e: Int
+
+def bit(value: Bool) -> Int:
+    if value:
+        return 1
+    return 0
+
+export "C" def echo_triple(t: Triple) -> Triple:
+    return t
+
+export "C" def make_triple() -> Triple:
+    return Triple(7, True, -3)
+
+export "C" def count_triple(t: Triple) -> Int:
+    return t.a + bit(t.b) + t.c
+
+export "C" def make_quad() -> Quad:
+    return Quad(11, True, -4, False)
+
+export "C" def count_quad(q: Quad) -> Int:
+    return q.a + bit(q.b) + q.c + bit(q.d)
+
+export "C" def count_penta(p: Penta) -> Int:
+    return p.a + bit(p.b) + p.c + bit(p.d) + p.e
+
+export "C" def echo_quads(xs: List[Quad]) -> List[Quad]:
+    return xs
+
+export "C" def make_triples() -> List[Triple]:
+    return [Triple(1, True, 2), Triple(-4, False, 5)]
+"#,
+    )
+    .expect("write wide scalar struct library fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let owned_archive = temp.path().join("libwidestructown.a");
+    let llvm_archive = temp.path().join("libwidestructllvm.a");
+    for (backend, archive) in [(Some("owned"), &owned_archive), (None, &llvm_archive)] {
+        let build = octo(backend)
+            .args([
+                "build",
+                source_str,
+                "--library",
+                "-o",
+                archive.to_str().unwrap(),
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "library build failed: {}",
+            stderr(&build)
+        );
+    }
+    let runtime = temp.path().join("libocto_runtime_host.a");
+    let runtime_build = octo(None)
+        .args(["runtime", "--host", "-o"])
+        .arg(&runtime)
+        .output()
+        .expect("octo runtime starts");
+    assert!(
+        runtime_build.status.success(),
+        "host runtime write failed: {}",
+        stderr(&runtime_build)
+    );
+    let host_source = temp.path().join("host.rs");
+    fs::write(
+        &host_source,
+        r#"#[repr(C)]
+#[derive(Clone, Copy)]
+struct CTriple { a: i64, b: i64, c: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CQuad { a: i64, b: i64, c: i64, d: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CPenta { a: i64, b: i64, c: i64, d: i64, e: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CList { ptr: *mut u8, len: i64 }
+unsafe extern "C" {
+    fn echo_triple(t: CTriple) -> CTriple;
+    fn make_triple() -> CTriple;
+    fn count_triple(t: CTriple) -> i64;
+    fn make_quad() -> CQuad;
+    fn count_quad(q: CQuad) -> i64;
+    fn count_penta(p: CPenta) -> i64;
+    fn echo_quads(xs: CList) -> CList;
+    fn make_triples() -> CList;
+    fn octo_alloc(size: i64) -> *mut u8;
+    fn octo_free(ptr: *mut u8);
+    fn octo_runtime_finish();
+}
+fn take_rows<T: Copy>(list: CList) -> Vec<T> {
+    let rows = if list.len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(list.ptr as *const T, list.len as usize) }.to_vec()
+    };
+    if !list.ptr.is_null() {
+        unsafe { octo_free(list.ptr) };
+    }
+    rows
+}
+fn main() {
+    unsafe {
+        let t = echo_triple(CTriple { a: 5, b: 9, c: -2 });
+        println!("echo_triple={},{},{}", t.a, t.b, t.c);
+        let t = make_triple();
+        println!("make_triple={},{},{}", t.a, t.b, t.c);
+        println!("count_triple={}", count_triple(CTriple { a: 5, b: 7, c: 3 }));
+        let q = make_quad();
+        println!("make_quad={},{},{},{}", q.a, q.b, q.c, q.d);
+        println!("count_quad={}", count_quad(CQuad { a: 2, b: 0, c: 5, d: -9 }));
+        println!("count_penta={}", count_penta(CPenta { a: 1, b: 4, c: 2, d: 0, e: 3 }));
+        let ptr = octo_alloc(2 * std::mem::size_of::<CQuad>() as i64);
+        (ptr as *mut CQuad).write(CQuad { a: 1, b: 0, c: 2, d: 1 });
+        (ptr.add(std::mem::size_of::<CQuad>()) as *mut CQuad)
+            .write(CQuad { a: 3, b: 5, c: 4, d: 0 });
+        let xs = echo_quads(CList { ptr, len: 2 });
+        let out = take_rows::<CQuad>(xs);
+        println!(
+            "echo_quads={}:{}",
+            out.len(),
+            out.iter()
+                .map(|r| format!("{},{},{},{}", r.a, r.b, r.c, r.d))
+                .collect::<Vec<_>>()
+                .join(";")
+        );
+        let ts = take_rows::<CTriple>(make_triples());
+        println!(
+            "make_triples={}:{}",
+            ts.len(),
+            ts.iter()
+                .map(|r| format!("{},{},{}", r.a, r.b, r.c))
+                .collect::<Vec<_>>()
+                .join(";")
+        );
+        octo_runtime_finish();
+    }
+}
+"#,
+    )
+    .expect("write wide scalar struct host fixture");
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+    let compile_host = |library: &str, name: &str| {
+        let exe = temp.path().join(name);
+        let compile = Command::new(&rustc)
+            .args(["--edition=2024", "-C", "opt-level=2"])
+            .arg(&host_source)
+            .arg("-L")
+            .arg(format!("native={}", temp.path().display()))
+            .args(["-l", library, "-l", "static=octo_runtime_host", "-o"])
+            .arg(&exe)
+            .output()
+            .expect("rustc starts");
+        assert!(
+            compile.status.success(),
+            "host compile failed for {library}: {}",
+            stderr(&compile)
+        );
+        exe
+    };
+    let owned_host = compile_host("static=widestructown", "host-owned");
+    let llvm_host = compile_host("static=widestructllvm", "host-llvm");
+    let owned_ran = Command::new(&owned_host).output().expect("owned host runs");
+    let llvm_ran = Command::new(&llvm_host).output().expect("llvm host runs");
+    assert_eq!(
+        owned_ran.status.code(),
+        Some(0),
+        "owned stderr: {}",
+        stderr(&owned_ran)
+    );
+    assert_eq!(stderr(&owned_ran), "");
+    assert_eq!(
+        llvm_ran.status.code(),
+        Some(0),
+        "llvm stderr: {}",
+        stderr(&llvm_ran)
+    );
+    assert_eq!(stderr(&llvm_ran), "");
+    assert_eq!(
+        stdout(&owned_ran),
+        stdout(&llvm_ran),
+        "owned and LLVM library host outputs differ"
+    );
+    let expected = "echo_triple=5,1,-2\nmake_triple=7,1,-3\ncount_triple=9\nmake_quad=11,1,-4,0\ncount_quad=8\ncount_penta=7\necho_quads=2:1,0,2,1;3,1,4,0\nmake_triples=2:1,1,2;-4,0,5\n";
+    assert_eq!(stdout(&owned_ran), expected);
+    assert_eq!(stdout(&llvm_ran), expected);
+}
+
+#[test]
+fn owned_extern_c_wide_scalar_structs_and_lists_match_llvm() {
+    let temp = TempDir::new("extern-wide-scalar-structs");
+    let bridge_source = temp.path().join("bridge.rs");
+    fs::write(
+        &bridge_source,
+        r#"#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CTriple { pub a: i64, pub b: i64, pub c: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CQuad { pub a: i64, pub b: i64, pub c: i64, pub d: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CPenta { pub a: i64, pub b: i64, pub c: i64, pub d: i64, pub e: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CList { pub ptr: *mut u8, pub len: i64 }
+unsafe extern "C" {
+    fn octo_alloc(size: i64) -> *mut u8;
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_triple_next(t: CTriple) -> CTriple {
+    CTriple { a: t.a + 1, b: if t.b != 0 { 0 } else { 5 }, c: t.c - 1 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_triple_make() -> CTriple {
+    CTriple { a: 4, b: 9, c: -2 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_quad_sum(q: CQuad) -> i64 {
+    q.a + q.b + q.c * 2 + q.d
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_quad_make() -> CQuad {
+    CQuad { a: 1, b: 3, c: -2, d: 4 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_penta_make() -> CPenta {
+    CPenta { a: 5, b: 0, c: 2, d: 7, e: -1 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_quad_list_echo(xs: CList) -> CList {
+    xs
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_quad_list_make() -> CList {
+    let rows = [
+        CQuad { a: 2, b: 0, c: 1, d: 3 },
+        CQuad { a: -1, b: 4, c: 5, d: 0 },
+    ];
+    let ptr = unsafe { octo_alloc((rows.len() * std::mem::size_of::<CQuad>()) as i64) };
+    for (index, row) in rows.iter().enumerate() {
+        unsafe {
+            (ptr.add(index * std::mem::size_of::<CQuad>()) as *mut CQuad).write(*row)
+        };
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+"#,
+    )
+    .expect("write wide scalar struct bridge");
+    let bridge = temp.path().join("libocto_wide_scalar_struct_bridge.so");
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+    let cdylib = Command::new(&rustc)
+        .args([
+            "--edition=2024",
+            "-C",
+            "panic=abort",
+            "-C",
+            "opt-level=2",
+            "--crate-type=cdylib",
+            "-o",
+        ])
+        .arg(&bridge)
+        .arg(&bridge_source)
+        .output()
+        .expect("rustc starts");
+    assert!(
+        cdylib.status.success(),
+        "failed to build bridge cdylib: {}",
+        stderr(&cdylib)
+    );
+    let source = temp.path().join("extern_wide_scalar_structs.octo");
+    fs::write(
+        &source,
+        r#"struct Triple:
+    a: Int
+    b: Bool
+    c: Int
+
+struct Quad:
+    a: Int
+    b: Bool
+    c: Int
+    d: Bool
+
+struct Penta:
+    a: Int
+    b: Bool
+    c: Int
+    d: Bool
+    e: Int
+
+extern "C":
+    def rs_triple_next(t: Triple) -> Triple
+    def rs_triple_make() -> Triple
+    def rs_quad_sum(q: Quad) -> Int
+    def rs_quad_make() -> Quad
+    def rs_penta_make() -> Penta
+    def rs_quad_list_echo(xs: List[Quad]) -> List[Quad]
+    def rs_quad_list_make() -> List[Quad]
+
+def bit(value: Bool) -> Int:
+    if value:
+        return 1
+    return 0
+
+def main():
+    t: Triple = rs_triple_next(Triple(1, True, 9))
+    print(t.a)
+    print(bit(t.b))
+    print(t.c)
+    t2: Triple = rs_triple_make()
+    print(t2.a)
+    print(bit(t2.b))
+    print(t2.c)
+    print(rs_quad_sum(Quad(1, True, 3, False)))
+    q: Quad = rs_quad_make()
+    print(q.a)
+    print(bit(q.b))
+    print(q.c)
+    print(bit(q.d))
+    p: Penta = rs_penta_make()
+    print(p.a + bit(p.b) + p.c + bit(p.d) + p.e)
+    xs: List[Quad] = [Quad(1, False, 2, True), Quad(3, True, 4, False)]
+    ys: List[Quad] = rs_quad_list_echo(xs)
+    print(len(ys))
+    for i in 0..len(ys):
+        print(ys[i].a)
+        print(bit(ys[i].b))
+        print(ys[i].c)
+        print(bit(ys[i].d))
+    zs: List[Quad] = rs_quad_list_make()
+    print(len(zs))
+    for i in 0..len(zs):
+        print(zs[i].a)
+        print(bit(zs[i].b))
+        print(zs[i].c)
+        print(bit(zs[i].d))
+"#,
+    )
+    .expect("write extern wide scalar struct fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let bridge_str = bridge.to_str().expect("utf-8 path");
+    let llvm_run = octo(None)
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("llvm run starts");
+    let owned_run = octo(Some("owned"))
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("owned run starts");
+    assert_eq!(
+        owned_run.status.code(),
+        llvm_run.status.code(),
+        "exit mismatch; owned stderr: {}",
+        stderr(&owned_run)
+    );
+    assert_eq!(stdout(&owned_run), stdout(&llvm_run), "stdout mismatch");
+    assert_eq!(stderr(&owned_run), stderr(&llvm_run), "stderr mismatch");
+    let expected = "2\n0\n8\n4\n1\n-2\n8\n1\n1\n-2\n1\n7\n2\n1\n0\n2\n1\n3\n1\n4\n0\n2\n2\n0\n1\n1\n-1\n1\n5\n0\n";
+    assert_eq!(stdout(&llvm_run), expected);
+}

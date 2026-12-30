@@ -1405,11 +1405,10 @@ explicit `E0001` diagnostic and keeps user type names program-global
     rows (D415), and two-element scalar tuples `(Int|Bool, Int|Bool)`
     as standalone values or list elements (D349/D350), as standalone
     `Option`/`Result` payloads (D351), as `Option`/`Result` elements of
-    C-ABI lists and nested lists (D352), standalone one- or two-field
-    scalar user structs (D353), those scalar structs as C-ABI list rows
-    (D354: `List[S]`, nested lists, and `Option[List[S]]` compositions, with
-    fixed 16-byte C rows and stride-aware internal conversion), and those
-    scalar structs as standalone `Option[S]`/`Result[S1, S2]` C-ABI payloads
+    C-ABI lists and nested lists (D352), standalone and list-element scalar
+    user structs with any non-empty count of `Int`/`Bool` fields (D353,
+    D354, D416), one- or two-field scalar user structs as standalone
+    `Option[S]`/`Result[S1, S2]` C-ABI payloads
     (D355: 24-byte `%T.COptionStruct`/`%T.CResultStruct` aggregates with tag
     and struct-word normalization and zeroed inactive payloads), and those
     struct-payload `Option`/`Result` values as C-ABI list rows (D356:
@@ -1863,27 +1862,33 @@ explicit `E0001` diagnostic and keeps user type names program-global
     internal-to-C conversions, zero inactive `Option` payloads, and honor
     differing `Ok`/`Err` tuple shapes. Tuples remain copy values with
     unchanged internal layout and semantics.
-  - Standalone one- or two-field scalar user structs (D353, C ABI only)
-    admit a struct definition with one or two fields, each of type `Int` or
-    `Bool`, as extern/export parameters and returns. Each struct name maps to
-    a 16-byte `%T.CStruct_<Name> = type { i64, i64 }` row emitted only when a
-    C-ABI signature uses it: field 0 occupies word 0, field 1 (when present)
-    occupies word 1, an absent second field is zeroed in both directions, and
-    `Bool` fields normalize to `0`/`1` in both directions (`zext i1` outward,
-    non-zero-to-true inward). Scalar-field structs are copy values with no
-    string or list ownership, and internal struct layout is unchanged. Native
-    SysV passes and returns the two words directly in general-purpose
-    registers without `byval` or hidden `sret` when both words fit the
-    remaining GP slots, and spills the whole 16-byte value as a `byval` stack
-    argument when fewer than two slots remain (D393); wasm32 lowers the aggregate
-    to an out-pointer plus two flattened `i64` JS arguments. D354 also maps
-    these scalar structs as C-ABI list elements (`List[S]`, recursively
-    nested lists, and `Option[List[S]]` compositions): C rows are always
-    the fixed 16-byte `%T.CStruct_<Name>` layout, while internal owned rows
-    keep the struct layout stride (8 bytes for a one-field struct, 16 bytes
-    for a two-field struct), so conversions are stride-aware and normalize
-    `Bool` words and absent second words in both directions. D355 also maps
-    those scalar structs as standalone `Option[S]` and `Result[S1, S2]`
+  - Standalone and list-element scalar user structs (D353/D354/D416, C ABI
+    only) admit a struct definition with at least one field, each of type
+    `Int` or `Bool`, as extern/export parameters and returns and as C-ABI
+    list elements. Each struct name maps to a
+    `%T.CStruct_<Name> = type { i64, ... }` row with `max(2, field_count)`
+    words emitted only when a C-ABI signature uses it: field `i` occupies
+    word `i`, a one-field row keeps an absent second word zeroed in both
+    directions, and `Bool` fields normalize to `0`/`1` in both directions
+    (`zext i1` outward, non-zero-to-true inward). Scalar-field structs are
+    copy values with no string or list ownership, and internal struct layout
+    (one qword per field) is unchanged. Native SysV placement is owned by the
+    shared `abi.rs` planner: one- or two-field structs pass and return their
+    two words directly in general-purpose registers without `byval` or
+    hidden `sret` when both words fit the remaining GP slots, and spill the
+    whole 16-byte value as a `byval` stack argument when fewer than two slots
+    remain (D393); three-or-more-field structs cross by memory (`byval`
+    parameter and hidden `sret` return). Internal owned returns keep
+    registers through three qwords and use internal `sret` above that.
+    wasm32 lowers a scalar struct value to an out-pointer plus one flattened
+    `i64` JS argument per C row word (`max(2, field_count)`). D354/D416 also map these scalar structs as
+    C-ABI list elements (`List[S]`, recursively nested lists, and
+    `Option[List[S]]` compositions): C rows use the
+    `max(2, field_count)`-word `%T.CStruct_<Name>` layout while internal
+    owned rows keep the struct layout stride (`8 * field_count` bytes), so
+    conversions are stride-aware and normalize `Bool` words and absent
+    second words in both directions. D355 also maps one- or two-field scalar
+    structs as standalone `Option[S]` and `Result[S1, S2]`
     C-ABI payloads: each value is a 24-byte
     `%T.COptionStruct`/`%T.CResultStruct = type { i64, i64, i64 }` aggregate
     emitted only when used, with tag `0` for `Some`/`Ok`, non-zero tags
@@ -1899,8 +1904,11 @@ explicit `E0001` diagnostic and keeps user type names program-global
     owned rows use the enum layout stride (16 bytes when the widest variant
     payload is a one-field struct, 24 bytes for a two-field payload), so
     conversion is stride-aware and normalizes tags/`Bool` fields and zeroes
-    inactive/absent words in both directions. Zero-field structs, structs with
-    three or more fields, and non-scalar fields remain rejected.
+    inactive/absent words in both directions. Zero-field structs and
+    non-scalar fields remain rejected; three-or-more-field scalar structs are
+    standalone/list-element values only and stay rejected as
+    `Option`/`Result` payloads and in `List[Option[...]]`/`List[Result[...]]`
+    rows (D416).
   Standalone and list-element fixed-width scalar vectors (D415, C ABI only)
     admit `Vector[Int, N]` and `Vector[Bool, N]` with lane count `N` in
     `1..=16` as extern/export parameters and returns and as C-ABI list
@@ -1945,10 +1953,11 @@ explicit `E0001` diagnostic and keeps user type names program-global
   standalone affine user-enum values and list rows (D348), and the
   freestanding wasm runtime supplies `memset`/`memcpy`/`memmove`/`memcmp`
   for compiler-generated optimization libcalls (D348).
-  Structs other than standalone one- or two-field scalar user structs
-  (D353), list elements of those structs (D354), standalone `Option`/`Result`
-  payloads of those structs (D355), and list rows of those struct-payload
-  `Option`/`Result` values (D356), standalone `Option`/`Result` payloads of
+  Structs other than standalone scalar user structs with `Int`/`Bool` fields
+  and list elements of those structs (D353/D354/D416), standalone
+  `Option`/`Result` payloads of one- or two-field scalar structs (D355), and
+  list rows of those struct-payload `Option`/`Result` values (D356),
+  standalone `Option`/`Result` payloads of
   scalar-payload user enums or built-in scalar `Option`/`Result` payloads
   (D357/D361), list rows of those enum-payload `Option`/`Result` values
   (D358/D362, including built-in scalar `Option`/`Result` payloads),

@@ -22142,3 +22142,85 @@ Solution implemented in the driver/compiler:
   slice, `docs/ci-matrix.md` workspace marker,
   `crates/compiler/guides/backends.md` working invariant, and `README.md`
   decision range.
+
+## D416 — Arbitrary-field scalar user struct C-ABI values and list elements — 2026-12-30 — accepted
+
+- **Context:** D353–D356 mapped one- or two-field `Int`/`Bool` user structs
+  as 16-byte `%T.CStruct_<Name>` C rows (standalone, list elements, `Option`/
+  `Result` payloads, and list rows of those payloads), rejecting structs with
+  three or more scalar fields. The shared `abi.rs` SysV planner and internal
+  owned struct return convention already supported wider payloads, so the
+  field-count limit left standalone/list scalar structs as the main open
+  struct family in C9.1/C8.2.
+- **Decision:**
+  - Standalone C-ABI scalar user structs and C-ABI list elements accept any
+    struct definition with at least one field where every field is `Int` or
+    `Bool` (D416). Zero-field structs and structs with non-`Int`/`Bool`
+    fields remain rejected.
+  - `Option`/`Result` payloads and `List[Option[...]]`/`List[Result[...]]`
+    rows remain limited to one- or two-field scalar structs (D355/D356);
+    wider scalar structs nested in `Option`/`Result` stay rejected with
+    `E0009`, and the C-ABI hints say so.
+  - The C representation is `%T.CStruct_<Name> = type { i64, ... }` with
+    `max(2, field_count)` words: one-field rows keep the D353 zero second
+    word for compatibility, and two-or-more-field rows carry one qword per
+    field. `Bool` fields normalize to `0`/`1` in both directions (non-zero
+    to true inward, zero/one mask outward), pad words are zeroed/ignored,
+    and internal struct layout (one qword per field) and copy semantics are
+    unchanged.
+  - SysV placement stays single-source in `abi.rs`: one- or two-field structs
+    pass and return two GP words directly, while three-or-more-field structs
+    use memory placement (`byval` parameter and hidden `sret` return) through
+    the shared planner. Internal owned struct returns keep registers through
+    three qwords and internal `sret` above that; C-ABI list rows use
+    `max(2, field_count) * 8` bytes on the C side and `field_count * 8` bytes
+    on the owned side. LLVM, owned x86-64, and wasm32 consume the shared
+    helpers without backend-local ABI rules or boolean mode flags; wasm32
+    flattens a scalar struct value to an out-pointer plus one `i64` argument
+    per C row word.
+  - Resolver C-ABI hints describe scalar user structs with `Int`/`Bool`
+    fields as standalone values and list elements, noting that only one- or
+    two-field structs are admissible `Option`/`Result` payloads and list
+    rows.
+- **Implementation:** `crates/compiler/src/abi.rs` splits standalone/list
+  scalar-struct acceptance (`is_c_abi_scalar_struct_type`, any non-empty
+  `Int`/`Bool` fields) from payload acceptance
+  (`is_c_abi_scalar_struct_payload_type`, one/two fields) and adds shared
+  `c_abi_scalar_struct_c_words`/`c_abi_scalar_struct_passing`/
+  `c_abi_scalar_struct_is_memory` helpers; `llvm_ir.rs` emits variable-width
+  named `%T.CStruct_<Name>`, general field/word conversions, memory-passed
+  `byval`/`sret` handling, and export/extern/wasm conversions;
+  `x86_64.rs` generalizes struct helpers, list-element predicates, SysV
+  placement, export wrapper parameter/return arms (including internal sret
+  buffers and three-field register returns), extern call staging/returns,
+  and scalar-struct list-row conversions/strides; `resolve.rs` updates C-ABI
+  hints and payload checks; `machine_ir.rs` generalizes `ScalarStruct`
+  classification while keeping payload checks for `StructOption`/
+  `StructResult` rows.
+- **Tests:** compiler unit tests cover scalar-struct classification and
+  payload rejection (`abi`), generalized Machine IR signatures (`machine_ir`),
+  resolver acceptance/rejection and hints (`resolve`), LLVM named-type and
+  `byval`/`sret` emission for `Triple`/`Quad` standalone and list values
+  (`emits_c_abi_scalar_struct_values`, `emits_c_abi_lists_of_scalar_structs`),
+  and deterministic owned x86-64 lowering
+  (`lowers_c_abi_wide_scalar_structs_deterministically`). CLI backend
+  differential tests `owned_library_exports_wide_scalar_structs_and_lists`
+  and `owned_extern_c_wide_scalar_structs_and_lists_match_llvm` cover
+  three-, four-, and five-field structs, `Bool` normalization, memory
+  passing/returns, and `List[S]` rows on LLVM and owned x86-64. wasm library
+  exports/host checks add `wasm_struct4_next`, `wasm_struct4_make`,
+  `wasm_struct4_rows_echo`, and `wasm_struct4_rows_make` with refreshed
+  `expected.ll`/`expected.stdout`; UI fixtures `generic_adt_abi` and
+  `vector_abi` pin updated hints. Canonical counts live in the generated
+  handover block; matrix results are in `docs/ci-matrix.md`.
+- **Non-goals kept:** no zero-field or non-`Int`/`Bool`-field structs, no
+  wide scalar structs inside `Option`/`Result` payloads or their list rows,
+  no general/multi-field affine structs or enum variants, no arbitrary
+  structural tuples, no internal layout/semantics change, no backend-local
+  ABI rules, and no new CLI surface.
+- **Canonical docs:** `docs/design.md` scalar-struct/ABI text,
+  `docs/forward-design.md` §13 P3 and §14 C8.2/C9.1/C9.5, `docs/plan.md`
+  history, `docs/handover.md` current state, pitfalls, and immediate next
+  slice, `docs/ci-matrix.md` workspace marker,
+  `crates/compiler/guides/backends.md` working invariant, and `README.md`
+  decision range.

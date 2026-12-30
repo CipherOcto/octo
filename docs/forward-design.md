@@ -2837,14 +2837,17 @@ changes them.
 3. **P3 — General aggregate and vector C ABI (OW5).** Owned C-ABI wrappers for
    exports and `extern "C"` calls cover the classified scalar/string/list/
    option/result/struct/enum/tuple shapes but still reject (`extern-signature`,
-   `export-signature`, `call-arg-mode`) general aggregates: structs with three
-   or more fields or affine fields, multi-field user enum variants, arbitrary
+   `export-signature`, `call-arg-mode`) general aggregates: structs with affine
+   or non-scalar fields, multi-field user enum variants, arbitrary
    structural tuples, lists of those shapes, and remaining nested
    option/result compositions (including nested affine string options beyond
    the depth limit). D415 adds fixed-width scalar vectors
    `Vector[Int|Bool, N]` (`1..=16`) as standalone C-ABI values and C-ABI list
    elements through centralized `abi.rs` descriptors, LLVM/owned conversions,
-   and wasm exports. D393 removes the six-GP
+   and wasm exports; D416 generalizes standalone and list-element scalar user
+   structs to any non-empty `Int`/`Bool` field count with memory-passed wide
+   rows while keeping one-/two-field `Option`/`Result` payloads. D393
+   removes the six-GP
    parameter limit for the existing classified C shapes through the shared
    SysV planner (scalar stack arguments, memory aggregates, whole-value
    `byval`/inline stack spill for two-slot aggregates). Direction: extend the
@@ -3708,7 +3711,9 @@ the worker execution breakdown.
    add wasm fixtures where the shape crosses wasm. Represent ABI modes and
    policies with typed enums, not boolean parameters. D415 covers fixed-width
    scalar vector values and list elements in the shared descriptors, owned
-   x86-64 conversions, and wasm exports with LLVM/owned parity.
+   x86-64 conversions, and wasm exports with LLVM/owned parity; D416 extends
+   scalar user structs to arbitrary non-empty `Int`/`Bool` field counts for
+   standalone/list values with shared SysV memory placement for wide rows.
 3. **C8.3 profiles, targets, modules, native tests (P5–P8).** Forward
    `TargetProfile::clang_flags()` through owned assembly exe/library/link/
    rust-crate paths in `driver.rs` and remove owned profile gates in
@@ -3768,7 +3773,12 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    `Vector[Int|Bool, N]` (`1..=16`) as standalone extern/export values and
    recursive C-ABI list elements, with LLVM/owned/wasm mappings and
    classifier/backend tests; other vector element types, out-of-range lanes,
-   `Option`/`Result` over vectors, and Rust-ABI vectors stay rejected.
+   `Option`/`Result` over vectors, and Rust-ABI vectors stay rejected. D416
+   upgrades scalar user structs with arbitrary non-empty `Int`/`Bool` field
+   counts as standalone extern/export values and recursive C-ABI list
+   elements, using `%T.CStruct_<Name>` rows of `max(2, field_count)` words and
+   SysV `byval`/hidden-`sret` placement for three-or-more-field structs;
+   one-/two-field structs remain the only `Option`/`Result` payloads.
 2. **C9.2 widen parameter/return budgets across backends.** Add SysV stack
    argument/return handling through shared `FnAbi` descriptors in LLVM and
    owned wrappers/calls, keep wasm flattening consistent, and remove
@@ -3801,7 +3811,9 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    through the documented tooling; keep C-export counts in the generated
    handover counts block only. D415 adds `wasm_vec4_sum`, `wasm_vec4_make`,
    `wasm_vec_b2_norm`, and `wasm_vec_rows_echo` exports with host checks and
-   refreshed snapshots.
+   refreshed snapshots; D416 adds `wasm_struct4_next`, `wasm_struct4_make`,
+   `wasm_struct4_rows_echo`, and `wasm_struct4_rows_make` exports for
+   four-field scalar structs with host checks and refreshed snapshots.
 
 ### C10 — Tooling, context interfaces, verification, benchmarks, and rollout
 

@@ -20,7 +20,8 @@ use std::collections::HashSet;
 
 use crate::abi::{
     CAbiArgLocation, CAbiArgPassing, c_abi_large_bytes, c_abi_nested_scalar_option_depth,
-    c_abi_nested_str_option_depth, is_c_abi_affine_user_enum_type, is_c_abi_enum_option_type,
+    c_abi_nested_str_option_depth, c_abi_scalar_struct_c_words, c_abi_scalar_struct_is_memory,
+    c_abi_scalar_struct_passing, is_c_abi_affine_user_enum_type, is_c_abi_enum_option_type,
     is_c_abi_enum_result_type, is_c_abi_large_option_type, is_c_abi_large_result_type,
     is_c_abi_list_element_type, is_c_abi_list_option_type, is_c_abi_mixed_result_option_type,
     is_c_abi_mixed_str_result_type, is_c_abi_nested_scalar_option_type,
@@ -797,9 +798,13 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target, scope: Option<&
     let mut c_scalar_struct_names: Vec<String> = c_scalar_structs.into_iter().collect();
     c_scalar_struct_names.sort();
     for name in c_scalar_struct_names {
+        let def = defs
+            .struct_def(&name)
+            .expect("validated C-ABI scalar struct definition");
+        let words = c_abi_scalar_struct_c_words(def.fields.len());
         module.types.push(NamedType::new(
             format!("%T.CStruct_{name}"),
-            Type::Struct(vec![Type::I64, Type::I64]),
+            Type::Struct(vec![Type::I64; words]),
         ));
     }
     emit_type_defs(&registry, defs, &mut module.types);
@@ -1137,12 +1142,23 @@ fn cabi_enum_payload_llvm(ty: &Ty) -> &'static str {
     }
 }
 
-/// Named C-ABI type for a scalar-field user struct (D353).
+/// Named C-ABI type for a scalar-field user struct (D353, D416).
 fn cabi_scalar_struct_llvm(ty: &Ty) -> String {
     match ty {
         Ty::Struct(name) => format!("%T.CStruct_{name}"),
         _ => unreachable!("C ABI scalar struct conversion requires a struct type"),
     }
+}
+
+/// Field count of a validated C-ABI scalar user struct (D416).
+fn cabi_scalar_struct_fields(ty: &Ty, defs: TypeDefs<'_>) -> Option<usize> {
+    if !is_c_abi_scalar_struct_type(ty, defs) {
+        return None;
+    }
+    let Ty::Struct(name) = ty else {
+        return None;
+    };
+    defs.struct_def(name).map(|def| def.fields.len())
 }
 
 /// Named C-ABI row type for a fixed-width scalar vector (D415):
@@ -1163,6 +1179,8 @@ fn cabi_large_value_llvm(ty: &Ty, defs: TypeDefs<'_>) -> Option<String> {
         Some("%T.CEnumAffine".to_string())
     } else if is_c_abi_scalar_vector_type(ty) && crate::abi::c_abi_scalar_vector_is_memory(ty) {
         Some(cabi_scalar_vector_llvm(ty))
+    } else if cabi_scalar_struct_fields(ty, defs).is_some_and(c_abi_scalar_struct_is_memory) {
+        Some(cabi_scalar_struct_llvm(ty))
     } else {
         None
     }
@@ -1179,11 +1197,17 @@ fn c_abi_llvm_arg_passing(ty: &Ty, defs: TypeDefs<'_>) -> CAbiArgPassing {
             crate::abi::c_abi_scalar_vector_passing(ty)
         }
         _ if cabi_large_value_llvm(ty, defs).is_some() => {
-            CAbiArgPassing::Memory(c_abi_large_bytes(ty))
+            let bytes = cabi_scalar_struct_fields(ty, defs)
+                .map(|fields| c_abi_scalar_struct_c_words(fields) * 8)
+                .unwrap_or_else(|| c_abi_large_bytes(ty));
+            CAbiArgPassing::Memory(bytes)
         }
-        Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) | Ty::Tuple(_) | Ty::Struct(_) => {
-            CAbiArgPassing::Gp(2)
+        Ty::Struct(_) => {
+            let fields = cabi_scalar_struct_fields(ty, defs)
+                .expect("resolver restricts C ABI struct parameters to scalar user structs");
+            c_abi_scalar_struct_passing(fields)
         }
+        Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) | Ty::Tuple(_) => CAbiArgPassing::Gp(2),
         _ => unreachable!("resolver restricts C ABI parameter types"),
     }
 }
@@ -3298,9 +3322,9 @@ impl Codegen<'_> {
         current
     }
 
-    /// Convert an internal scalar-field user struct (D353) to the 16-byte
-    /// C-ABI `%T.CStruct_<Name> { i64, i64 }` row, zero-extending `Bool`
-    /// fields and zeroing an absent second field.
+    /// Convert an internal scalar-field user struct (D353, D416) to the
+    /// C-ABI `%T.CStruct_<Name> { i64, ... }` row, zero-extending `Bool`
+    /// fields and zeroing pad words for one-field structs.
     fn emit_cabi_scalar_struct_from_octo(&mut self, ty: &Ty, value: &str) -> String {
         let Ty::Struct(name) = ty else {
             unreachable!("C ABI scalar struct conversion requires a struct type");
@@ -3310,7 +3334,8 @@ impl Codegen<'_> {
             .struct_def(name)
             .expect("validated scalar struct definition");
         let ll = llvm_ty(ty);
-        let mut words = Vec::with_capacity(2);
+        let c_words = c_abi_scalar_struct_c_words(def.fields.len());
+        let mut words = Vec::with_capacity(c_words);
         for (index, field) in def.fields.iter().enumerate() {
             let extracted = self.new_temp();
             self.ins(Instruction::extract_value(
@@ -3332,34 +3357,29 @@ impl Codegen<'_> {
                 words.push(extracted);
             }
         }
-        while words.len() < 2 {
+        while words.len() < c_words {
             words.push("0".to_string());
         }
         let cabi = cabi_scalar_struct_llvm(ty);
-        let c0 = self.new_temp();
-        self.ins(Instruction::insert_value(
-            c0.clone(),
-            Type::named(cabi.clone()),
-            Value::from("undef"),
-            Type::I64,
-            Value::from(words[0].clone()),
-            0,
-        ));
-        let c1 = self.new_temp();
-        self.ins(Instruction::insert_value(
-            c1.clone(),
-            Type::named(cabi),
-            Value::from(c0),
-            Type::I64,
-            Value::from(words[1].clone()),
-            1,
-        ));
-        c1
+        let mut current = "undef".to_string();
+        for (index, word) in words.iter().enumerate() {
+            let next = self.new_temp();
+            self.ins(Instruction::insert_value(
+                next.clone(),
+                Type::named(cabi.clone()),
+                Value::from(current.clone()),
+                Type::I64,
+                Value::from(word.clone()),
+                index as u32,
+            ));
+            current = next;
+        }
+        current
     }
 
-    /// Convert a C-ABI `%T.CStruct_<Name> { i64, i64 }` row to an internal
-    /// scalar-field user struct (D353), normalizing non-zero `Bool` fields to
-    /// `true` and ignoring an absent second word.
+    /// Convert a C-ABI `%T.CStruct_<Name> { i64, ... }` row to an internal
+    /// scalar-field user struct (D353, D416), normalizing non-zero `Bool`
+    /// fields to `true` and ignoring one-field pad words.
     fn emit_octo_scalar_struct_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
         let Ty::Struct(name) = ty else {
             unreachable!("C ABI scalar struct conversion requires a struct type");
@@ -10342,10 +10362,19 @@ impl Codegen<'_> {
                 ));
                 let converted = self.emit_cabi_scalar_struct_from_octo(&function.ret_ty, &result);
                 let cabi = cabi_scalar_struct_llvm(&function.ret_ty);
-                self.ins(Instruction::ret(
-                    Type::named(cabi),
-                    Some(Value::from(converted.clone())),
-                ));
+                if native_large_ret {
+                    self.ins(Instruction::store(
+                        Type::named(cabi),
+                        Value::from(converted.clone()),
+                        Value::from("%sret"),
+                    ));
+                    self.ins(Instruction::ret(Type::Void, None));
+                } else {
+                    self.ins(Instruction::ret(
+                        Type::named(cabi),
+                        Some(Value::from(converted.clone())),
+                    ));
+                }
             }
             _ => unreachable!("resolver restricts export return types"),
         }
@@ -13706,13 +13735,30 @@ impl Codegen<'_> {
                     }
                     Ty::Struct(_) => {
                         let cabi = cabi_scalar_struct_llvm(&ret_ty);
-                        let raw = self.new_temp();
-                        self.ins(Instruction::call(
-                            Some(raw.clone()),
-                            RetType::plain(Type::named(cabi)),
-                            callee_value.clone(),
-                            call_args.clone(),
-                        ));
+                        let raw = if let Some(slot) = &sret_slot {
+                            self.ins(Instruction::call(
+                                None,
+                                RetType::plain(Type::Void),
+                                callee_value.clone(),
+                                call_args.clone(),
+                            ));
+                            let loaded = self.new_temp();
+                            self.ins(Instruction::load(
+                                loaded.clone(),
+                                Type::named(cabi.clone()),
+                                slot.clone(),
+                            ));
+                            loaded
+                        } else {
+                            let raw = self.new_temp();
+                            self.ins(Instruction::call(
+                                Some(raw.clone()),
+                                RetType::plain(Type::named(cabi)),
+                                callee_value.clone(),
+                                call_args.clone(),
+                            ));
+                            raw
+                        };
                         let value = self.emit_octo_scalar_struct_from_cabi(&ret_ty, &raw);
                         Some(Val { ty: ret_ty, value })
                     }
@@ -14194,33 +14240,61 @@ mod tests {
     #[test]
     fn emits_c_abi_scalar_struct_values() {
         let program = crate::compile_to_mir(
-            "struct Point:\n    x: Int\n    y: Bool\n\nstruct Flag:\n    on: Bool\n\nextern \"C\":\n    def host_point(p: Point) -> Point\n\nexport \"C\" def echo_point(p: Point) -> Point:\n    return p\n\nexport \"C\" def make_flag(f: Flag) -> Flag:\n    return f\n\ndef main():\n    p: Point = host_point(Point(1, True))\n    print(p.x)\n",
+            "struct Point:\n    x: Int\n    y: Bool\n\nstruct Flag:\n    on: Bool\n\nstruct Triple:\n    a: Int\n    b: Bool\n    c: Int\n\nstruct Quad:\n    a: Int\n    b: Bool\n    c: Int\n    d: Bool\n\nextern \"C\":\n    def host_point(p: Point) -> Point\n    def host_triple(t: Triple) -> Triple\n    def host_quad(q: Quad) -> Quad\n\nexport \"C\" def echo_point(p: Point) -> Point:\n    return p\n\nexport \"C\" def make_flag(f: Flag) -> Flag:\n    return f\n\nexport \"C\" def echo_triple(t: Triple) -> Triple:\n    return t\n\nexport \"C\" def echo_quad(q: Quad) -> Quad:\n    return q\n\ndef main():\n    p: Point = host_point(Point(1, True))\n    print(p.x)\n    t: Triple = host_triple(Triple(1, True, 2))\n    print(t.a)\n    q: Quad = host_quad(Quad(1, True, 2, False))\n    print(q.c)\n",
             "test.octo",
         )
         .expect("compile scalar struct C ABI fixture");
         let library = emit_library(&program);
         assert!(library.contains("%T.CStruct_Point = type { i64, i64 }"));
         assert!(library.contains("%T.CStruct_Flag = type { i64, i64 }"));
+        assert!(library.contains("%T.CStruct_Triple = type { i64, i64, i64 }"));
+        assert!(library.contains("%T.CStruct_Quad = type { i64, i64, i64, i64 }"));
         assert!(library.contains("%T.S_Point = type { i64, i1 }"));
         assert!(library.contains("%T.S_Flag = type { i1 }"));
+        assert!(library.contains("%T.S_Triple = type { i64, i1, i64 }"));
+        assert!(library.contains("%T.S_Quad = type { i64, i1, i64, i1 }"));
         assert!(!library.contains("sret(%T.CStruct_Point)"));
         assert!(!library.contains("byval(%T.CStruct_Point)"));
         assert!(library.contains("declare %T.CStruct_Point @host_point(%T.CStruct_Point)"));
         assert!(library.contains("call %T.CStruct_Point @host_point(%T.CStruct_Point"));
         assert!(library.contains("define %T.CStruct_Point @echo_point(%T.CStruct_Point %arg0)"));
         assert!(library.contains("define %T.CStruct_Flag @make_flag(%T.CStruct_Flag %arg0)"));
+        assert!(library.contains("declare void @host_triple(ptr sret(%T.CStruct_Triple)"));
+        assert!(library.contains("declare void @host_quad(ptr sret(%T.CStruct_Quad)"));
+        assert!(library.contains("byval(%T.CStruct_Triple)"));
+        assert!(library.contains("byval(%T.CStruct_Quad)"));
+        assert!(library.contains(
+            "define void @echo_triple(ptr sret(%T.CStruct_Triple) align 8 %sret, ptr byval(%T.CStruct_Triple)"
+        ));
+        assert!(library.contains(
+            "define void @echo_quad(ptr sret(%T.CStruct_Quad) align 8 %sret, ptr byval(%T.CStruct_Quad)"
+        ));
+        assert!(library.contains("call void @host_triple(ptr sret(%T.CStruct_Triple)"));
+        assert!(library.contains("call void @host_quad(ptr sret(%T.CStruct_Quad)"));
         assert!(library.contains("zext i1"));
         assert!(library.contains("icmp ne i64"));
         let executable = emit(&program);
         assert!(executable.contains("%T.CStruct_Point = type { i64, i64 }"));
+        assert!(executable.contains("%T.CStruct_Triple = type { i64, i64, i64 }"));
+        assert!(executable.contains("%T.CStruct_Quad = type { i64, i64, i64, i64 }"));
         assert!(executable.contains("call %T.CStruct_Point @host_point(%T.CStruct_Point"));
+        assert!(executable.contains("call void @host_triple(ptr sret(%T.CStruct_Triple)"));
+        assert!(executable.contains("call void @host_quad(ptr sret(%T.CStruct_Quad)"));
         let wasm_library = crate::emit_wasm_library_ll(&program);
         assert!(wasm_library.contains("%T.CStruct_Point = type { i64, i64 }"));
+        assert!(wasm_library.contains("%T.CStruct_Triple = type { i64, i64, i64 }"));
+        assert!(wasm_library.contains("%T.CStruct_Quad = type { i64, i64, i64, i64 }"));
         assert!(wasm_library.contains("declare %T.CStruct_Point @host_point(%T.CStruct_Point)"));
         assert!(
             wasm_library.contains("define %T.CStruct_Point @echo_point(%T.CStruct_Point %arg0)")
         );
         assert!(wasm_library.contains("define %T.CStruct_Flag @make_flag(%T.CStruct_Flag %arg0)"));
+        assert!(wasm_library.contains("declare %T.CStruct_Triple @host_triple(%T.CStruct_Triple)"));
+        assert!(
+            wasm_library.contains("define %T.CStruct_Triple @echo_triple(%T.CStruct_Triple %arg0)")
+        );
+        assert!(wasm_library.contains("declare %T.CStruct_Quad @host_quad(%T.CStruct_Quad)"));
+        assert!(wasm_library.contains("define %T.CStruct_Quad @echo_quad(%T.CStruct_Quad %arg0)"));
     }
 
     #[test]
@@ -14293,21 +14367,25 @@ mod tests {
     #[test]
     fn emits_c_abi_lists_of_scalar_structs() {
         let program = crate::compile_to_mir(
-            "struct Point:\n    x: Int\n    y: Bool\n\nstruct Flag:\n    on: Bool\n\nextern \"C\":\n    def host_points(xs: List[Point]) -> List[Point]\n    def host_flags(xs: List[Flag]) -> List[Flag]\n    def host_nested(xs: List[List[Point]]) -> List[List[Point]]\n    def host_opt(x: Option[List[Point]]) -> Option[List[Point]]\n\nexport \"C\" def echo_points(xs: List[Point]) -> List[Point]:\n    return xs\n\nexport \"C\" def make_points() -> List[Point]:\n    return [Point(4, True), Point(-2, False)]\n\ndef main():\n    xs: List[Point] = [Point(1, True)]\n    ys: List[Point] = host_points(xs)\n    print(len(ys))\n    fs: List[Flag] = host_flags([Flag(True)])\n    print(len(fs))\n    ns: List[List[Point]] = [[Point(1, False)]]\n    n2: List[List[Point]] = host_nested(ns)\n    print(len(n2))\n    os: Option[List[Point]] = Some([Point(2, True)])\n    o2: Option[List[Point]] = host_opt(os)\n    match o2:\n        case Some(vs):\n            print(len(vs))\n        case None:\n            print(-1)\n",
+            "struct Point:\n    x: Int\n    y: Bool\n\nstruct Flag:\n    on: Bool\n\nstruct Triple:\n    a: Int\n    b: Bool\n    c: Int\n\nextern \"C\":\n    def host_points(xs: List[Point]) -> List[Point]\n    def host_flags(xs: List[Flag]) -> List[Flag]\n    def host_nested(xs: List[List[Point]]) -> List[List[Point]]\n    def host_opt(x: Option[List[Point]]) -> Option[List[Point]]\n    def host_triples(xs: List[Triple]) -> List[Triple]\n\nexport \"C\" def echo_points(xs: List[Point]) -> List[Point]:\n    return xs\n\nexport \"C\" def make_points() -> List[Point]:\n    return [Point(4, True), Point(-2, False)]\n\nexport \"C\" def echo_triples(xs: List[Triple]) -> List[Triple]:\n    return xs\n\ndef main():\n    xs: List[Point] = [Point(1, True)]\n    ys: List[Point] = host_points(xs)\n    print(len(ys))\n    fs: List[Flag] = host_flags([Flag(True)])\n    print(len(fs))\n    ns: List[List[Point]] = [[Point(1, False)]]\n    n2: List[List[Point]] = host_nested(ns)\n    print(len(n2))\n    os: Option[List[Point]] = Some([Point(2, True)])\n    o2: Option[List[Point]] = host_opt(os)\n    match o2:\n        case Some(vs):\n            print(len(vs))\n        case None:\n            print(-1)\n    ts: List[Triple] = [Triple(1, True, 2)]\n    t2: List[Triple] = host_triples(ts)\n    print(len(t2))\n",
             "test.octo",
         )
         .expect("compile scalar struct list C ABI fixture");
         let library = emit_library(&program);
         assert!(library.contains("%T.CStruct_Point = type { i64, i64 }"));
         assert!(library.contains("%T.CStruct_Flag = type { i64, i64 }"));
+        assert!(library.contains("%T.CStruct_Triple = type { i64, i64, i64 }"));
         assert!(library.contains("%T.S_Point = type { i64, i1 }"));
         assert!(library.contains("%T.S_Flag = type { i1 }"));
+        assert!(library.contains("%T.S_Triple = type { i64, i1, i64 }"));
         assert!(library.contains("%T.COptionList = type"));
         for elem in [
             "%T.CStruct_Point",
             "%T.CStruct_Flag",
+            "%T.CStruct_Triple",
             "%T.S_Point",
             "%T.S_Flag",
+            "%T.S_Triple",
         ] {
             assert!(
                 library
@@ -14319,16 +14397,21 @@ mod tests {
         assert!(library.contains("declare %T.CList @host_points(%T.CList)"));
         assert!(library.contains("declare %T.CList @host_flags(%T.CList)"));
         assert!(library.contains("declare %T.CList @host_nested(%T.CList)"));
+        assert!(library.contains("declare %T.CList @host_triples(%T.CList)"));
         assert!(library.contains("@host_opt"));
         assert!(library.contains("define %T.CList @echo_points(%T.CList %arg0)"));
+        assert!(library.contains("define %T.CList @echo_triples(%T.CList %arg0)"));
         assert!(library.contains("icmp ne i64"));
         assert!(library.contains("zext i1"));
         let executable = emit(&program);
         assert!(executable.contains("%T.CStruct_Point = type { i64, i64 }"));
+        assert!(executable.contains("%T.CStruct_Triple = type { i64, i64, i64 }"));
         assert!(executable.contains("call %T.CList @host_points(%T.CList"));
+        assert!(executable.contains("call %T.CList @host_triples(%T.CList"));
         let wasm_library = crate::emit_wasm_library_ll(&program);
         assert!(wasm_library.contains("%T.CStruct_Point = type { i64, i64 }"));
         assert!(wasm_library.contains("declare %T.CList @host_points(%T.CList)"));
+        assert!(wasm_library.contains("declare %T.CList @host_triples(%T.CList)"));
     }
 
     #[test]

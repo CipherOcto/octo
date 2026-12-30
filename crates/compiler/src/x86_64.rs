@@ -13,6 +13,7 @@ use crate::abi::{
     CAbiArgLocation, CAbiArgPassing, c_abi_large_bytes, c_abi_nested_scalar_option_depth,
     c_abi_option_str_result_err_is_option, c_abi_option_str_result_ok_is_option,
     c_abi_option_str_result_option_err_is_option, c_abi_option_str_result_option_ok_is_option,
+    c_abi_scalar_struct_c_words, c_abi_scalar_struct_is_memory, c_abi_scalar_struct_passing,
     is_c_abi_mixed_result_option_type as c_abi_mixed_result_option_ty,
     is_c_abi_mixed_str_result_type as c_abi_mixed_str_result_ty,
     is_c_abi_nested_scalar_option_type as c_abi_nested_scalar_option_ty,
@@ -375,7 +376,7 @@ fn c_abi_nested_list_elem_ty(program: &mir::Program, ty: &Ty) -> bool {
                 Ty::Int | Ty::Bool | Ty::Str => true,
                 Ty::Tuple(_) if c_abi_scalar_tuple_ty(elem.as_ref()) => true,
                 Ty::List(_) => c_abi_list_elem_ty(program, elem),
-                Ty::Struct(_) if c_abi_scalar_struct_ty(program, elem) => true,
+                Ty::Struct(_) if c_abi_scalar_struct_payload_ty(program, elem) => true,
                 ty if c_abi_scalar_enum_payload_ty(program, ty) => true,
                 _ => false,
             }
@@ -387,7 +388,8 @@ fn c_abi_nested_list_elem_ty(program: &mir::Program, ty: &Ty) -> bool {
                 || (matches!(ok.as_ref(), Ty::Int | Ty::Bool) && err.as_ref() == &Ty::Str)
                 || (ok.as_ref() == &Ty::Str && matches!(err.as_ref(), Ty::Int | Ty::Bool))
                 || (c_abi_scalar_tuple_ty(ok.as_ref()) && c_abi_scalar_tuple_ty(err.as_ref()))
-                || (c_abi_scalar_struct_ty(program, ok) && c_abi_scalar_struct_ty(program, err))
+                || (c_abi_scalar_struct_payload_ty(program, ok)
+                    && c_abi_scalar_struct_payload_ty(program, err))
                 || (c_abi_scalar_enum_payload_ty(program, ok)
                     && c_abi_scalar_enum_payload_ty(program, err))
                 || c_abi_option_str_result_ty(ty)
@@ -416,7 +418,7 @@ fn c_abi_list_elem_ty(program: &mir::Program, ty: &Ty) -> bool {
                 Ty::Int | Ty::Bool | Ty::Str => true,
                 Ty::Tuple(_) if c_abi_scalar_tuple_ty(elem.as_ref()) => true,
                 Ty::List(_) => c_abi_list_elem_ty(program, elem),
-                Ty::Struct(_) if c_abi_scalar_struct_ty(program, elem) => true,
+                Ty::Struct(_) if c_abi_scalar_struct_payload_ty(program, elem) => true,
                 ty if c_abi_scalar_enum_payload_ty(program, ty) => true,
                 _ => false,
             }
@@ -428,7 +430,8 @@ fn c_abi_list_elem_ty(program: &mir::Program, ty: &Ty) -> bool {
                 || (matches!(ok.as_ref(), Ty::Int | Ty::Bool) && err.as_ref() == &Ty::Str)
                 || (ok.as_ref() == &Ty::Str && matches!(err.as_ref(), Ty::Int | Ty::Bool))
                 || (c_abi_scalar_tuple_ty(ok.as_ref()) && c_abi_scalar_tuple_ty(err.as_ref()))
-                || (c_abi_scalar_struct_ty(program, ok) && c_abi_scalar_struct_ty(program, err))
+                || (c_abi_scalar_struct_payload_ty(program, ok)
+                    && c_abi_scalar_struct_payload_ty(program, err))
                 || (c_abi_scalar_enum_payload_ty(program, ok)
                     && c_abi_scalar_enum_payload_ty(program, err))
                 || c_abi_option_str_result_ty(ty)
@@ -484,14 +487,15 @@ fn c_abi_affine_user_enum_ty(program: &mir::Program, ty: &Ty) -> bool {
 /// True for a standalone `Option[S]` C-ABI value where `S` is a validated
 /// one- or two-field scalar user struct (D355).
 fn c_abi_struct_option_ty(program: &mir::Program, ty: &Ty) -> bool {
-    matches!(ty, Ty::Option(inner) if c_abi_scalar_struct_ty(program, inner))
+    matches!(ty, Ty::Option(inner) if c_abi_scalar_struct_payload_ty(program, inner))
 }
 
 /// True for a standalone `Result[S1, S2]` C-ABI value where both sides are
 /// validated one- or two-field scalar user structs (D355).
 fn c_abi_struct_result_ty(program: &mir::Program, ty: &Ty) -> bool {
     matches!(ty, Ty::Result(ok, err)
-        if c_abi_scalar_struct_ty(program, ok) && c_abi_scalar_struct_ty(program, err))
+        if c_abi_scalar_struct_payload_ty(program, ok)
+            && c_abi_scalar_struct_payload_ty(program, err))
 }
 
 /// True for a scalar enum-shaped 2-qword C-ABI payload (D361): a validated
@@ -526,10 +530,26 @@ fn c_abi_scalar_tuple_bools(ty: &Ty) -> (bool, bool) {
     (elems[0] == Ty::Bool, elems[1] == Ty::Bool)
 }
 
-/// True for a standalone one- or two-field scalar user struct (D353): each
-/// field is `Int` or `Bool`. The C ABI layout is two qwords (`{i64, i64}`)
-/// with `Bool` fields normalized to 0/1 and a missing second field zeroed.
+/// True for a standalone scalar user struct with at least one field, each
+/// `Int` or `Bool` (D353, D416). Its C row has `max(2, fields)` words with
+/// `Bool` fields normalized to `0`/`1`.
 fn c_abi_scalar_struct_ty(program: &mir::Program, ty: &Ty) -> bool {
+    let Ty::Struct(name) = ty else {
+        return false;
+    };
+    let Some(def) = program.structs.iter().find(|def| &def.name == name) else {
+        return false;
+    };
+    !def.fields.is_empty()
+        && def
+            .fields
+            .iter()
+            .all(|field| matches!(field.ty, Ty::Int | Ty::Bool))
+}
+
+/// True for a scalar user struct admissible as an `Option`/`Result` C-ABI
+/// payload: one or two `Int`/`Bool` fields (D355).
+fn c_abi_scalar_struct_payload_ty(program: &mir::Program, ty: &Ty) -> bool {
     let Ty::Struct(name) = ty else {
         return false;
     };
@@ -541,6 +561,31 @@ fn c_abi_scalar_struct_ty(program: &mir::Program, ty: &Ty) -> bool {
             .fields
             .iter()
             .all(|field| matches!(field.ty, Ty::Int | Ty::Bool))
+}
+
+/// Field types of a validated C-ABI scalar user struct.
+fn c_abi_scalar_struct_fields(program: &mir::Program, ty: &Ty) -> Vec<Ty> {
+    let Ty::Struct(name) = ty else {
+        unreachable!("scalar struct type expected")
+    };
+    let def = program
+        .structs
+        .iter()
+        .find(|def| &def.name == name)
+        .expect("validated scalar struct");
+    def.fields.iter().map(|field| field.ty.clone()).collect()
+}
+
+/// C-ABI qword count of a scalar user struct (D416).
+fn c_abi_scalar_struct_c_qwords(program: &mir::Program, ty: &Ty) -> usize {
+    c_abi_scalar_struct_c_words(c_abi_scalar_struct_fields(program, ty).len())
+}
+
+/// True when a scalar user struct row is wider than two qwords (D416).
+fn c_abi_scalar_struct_wide(program: &mir::Program, ty: &Ty) -> bool {
+    matches!(ty, Ty::Struct(_))
+        && c_abi_scalar_struct_ty(program, ty)
+        && c_abi_scalar_struct_is_memory(c_abi_scalar_struct_fields(program, ty).len())
 }
 
 /// Bool normalization flags for the two C words of a scalar user struct
@@ -878,11 +923,22 @@ fn c_abi_param_passing(program: &mir::Program, ty: &Ty) -> Option<CAbiArgPassing
         }
         ty if c_abi_scalar_user_enum_ty(program, ty) => Some(CAbiArgPassing::Gp(2)),
         ty if c_abi_scalar_tuple_ty(ty) => Some(CAbiArgPassing::Gp(2)),
-        ty if c_abi_scalar_struct_ty(program, ty) => Some(CAbiArgPassing::Gp(2)),
+        ty if c_abi_scalar_struct_ty(program, ty) => Some(c_abi_scalar_struct_passing(
+            c_abi_scalar_struct_fields(program, ty).len(),
+        )),
         ty if c_abi_scalar_vector_ty(ty) => Some(crate::abi::c_abi_scalar_vector_passing(ty)),
         ty if c_abi_large_ty(program, ty) => Some(CAbiArgPassing::Memory(c_abi_large_bytes(ty))),
         _ => None,
     }
+}
+
+/// True when a C-ABI return crosses through a hidden `sret` pointer on native
+/// SysV: large option/result/affine-enum rows, wide scalar vectors, and wide
+/// scalar user structs (D393, D415, D416).
+fn c_abi_memory_ret_ty(program: &mir::Program, ty: &Ty) -> bool {
+    c_abi_large_ty(program, ty)
+        || c_abi_scalar_struct_wide(program, ty)
+        || (c_abi_scalar_vector_ty(ty) && crate::abi::c_abi_scalar_vector_is_memory(ty))
 }
 
 fn c_abi_export_ret_ok(program: &mir::Program, ty: &Ty) -> bool {
@@ -926,9 +982,7 @@ fn export_c_abi_signature_ok(program: &mir::Program, function: &mir::Function) -
         };
         passings.push(passing);
     }
-    let large_sret = c_abi_large_ty(program, &function.ret_ty)
-        || (c_abi_scalar_vector_ty(&function.ret_ty)
-            && crate::abi::c_abi_scalar_vector_is_memory(&function.ret_ty));
+    let large_sret = c_abi_memory_ret_ty(program, &function.ret_ty);
     sysv_call_layout(&passings, large_sret).stack_representable()
 }
 
@@ -991,9 +1045,7 @@ fn extern_signature_ok(program: &mir::Program, ext: &mir::ExternFunction) -> boo
         };
         passings.push(passing);
     }
-    let large_ret = c_abi_large_ty(program, &ext.ret_ty)
-        || (c_abi_scalar_vector_ty(&ext.ret_ty)
-            && crate::abi::c_abi_scalar_vector_is_memory(&ext.ret_ty));
+    let large_ret = c_abi_memory_ret_ty(program, &ext.ret_ty);
     if !sysv_call_layout(&passings, large_ret).stack_representable() {
         return false;
     }
@@ -8154,32 +8206,23 @@ impl<'a> Emitter<'a> {
                         let CallArg::Value(operand) = arg else {
                             unreachable!("validated")
                         };
-                        let qwords = c_abi_scalar_struct_qwords(self.program, ty);
+                        let fields = c_abi_scalar_struct_fields(self.program, ty);
+                        let qwords = fields.len();
+                        let c_words = c_abi_scalar_struct_c_qwords(self.program, ty);
                         self.emit_struct_operand_to_block(function, operand, qwords, block);
-                        let (bool0, bool1) = c_abi_scalar_struct_bools(self.program, ty);
-                        if bool0 {
-                            let slot = self.scratch_slot(block, 0);
-                            let _ = writeln!(self.out, "  mov rax, qword ptr {slot}");
-                            let _ = writeln!(self.out, "  test rax, rax");
-                            let _ = writeln!(self.out, "  setne al");
-                            let _ = writeln!(self.out, "  movzx eax, al");
-                            let _ = writeln!(self.out, "  mov qword ptr {slot}, rax");
-                        }
-                        if qwords >= 2 {
-                            if bool1 {
-                                let slot = self.scratch_slot(block, 1);
+                        for (i, field_ty) in fields.iter().enumerate() {
+                            if *field_ty == Ty::Bool {
+                                let slot = self.scratch_slot(block, i);
                                 let _ = writeln!(self.out, "  mov rax, qword ptr {slot}");
                                 let _ = writeln!(self.out, "  test rax, rax");
                                 let _ = writeln!(self.out, "  setne al");
                                 let _ = writeln!(self.out, "  movzx eax, al");
                                 let _ = writeln!(self.out, "  mov qword ptr {slot}, rax");
                             }
-                        } else {
-                            let _ = writeln!(
-                                self.out,
-                                "  mov qword ptr {}, 0",
-                                self.scratch_slot(block, 1)
-                            );
+                        }
+                        for i in qwords..c_words {
+                            let slot = self.scratch_slot(block, i);
+                            let _ = writeln!(self.out, "  mov qword ptr {slot}, 0");
                         }
                     }
                     ty if c_abi_scalar_tuple_ty(ty) => {
@@ -9122,9 +9165,7 @@ impl<'a> Emitter<'a> {
                 }
             }
         }
-        let large_ret = c_abi_large_ty(self.program, ret_ty)
-            || (c_abi_scalar_vector_ty(ret_ty)
-                && crate::abi::c_abi_scalar_vector_is_memory(ret_ty));
+        let large_ret = c_abi_memory_ret_ty(self.program, ret_ty);
         let passings: Vec<CAbiArgPassing> = ext
             .params
             .iter()
@@ -9336,15 +9377,30 @@ impl<'a> Emitter<'a> {
                 }
             }
             ty if c_abi_scalar_struct_ty(self.program, ty) => {
-                let qwords = c_abi_scalar_struct_qwords(self.program, ty);
-                let (bool0, bool1) = c_abi_scalar_struct_bools(self.program, ty);
-                let dst0 = self.scratch_slot(0, 0);
-                self.emit_x86_copy_qword_norm("rax", &dst0, bool0);
-                if qwords >= 2 {
-                    let dst1 = self.scratch_slot(0, 1);
-                    self.emit_x86_copy_qword_norm("rdx", &dst1, bool1);
+                let fields = c_abi_scalar_struct_fields(self.program, ty);
+                if c_abi_scalar_struct_wide(self.program, ty) {
+                    // Wide struct returns arrive in scratch block 0 through the
+                    // hidden `sret` pointer; normalize active Bool fields.
+                    for (i, field_ty) in fields.iter().enumerate() {
+                        if *field_ty == Ty::Bool {
+                            let slot = self.scratch_slot(0, i);
+                            self.emit_x86_copy_qword_norm(
+                                &format!("qword ptr {slot}"),
+                                &slot,
+                                true,
+                            );
+                        }
+                    }
                 } else {
-                    let _ = writeln!(self.out, "  mov qword ptr {}, 0", self.scratch_slot(0, 1));
+                    let dst0 = self.scratch_slot(0, 0);
+                    self.emit_x86_copy_qword_norm("rax", &dst0, fields.first() == Some(&Ty::Bool));
+                    if fields.len() >= 2 {
+                        let dst1 = self.scratch_slot(0, 1);
+                        self.emit_x86_copy_qword_norm("rdx", &dst1, fields[1] == Ty::Bool);
+                    } else {
+                        let _ =
+                            writeln!(self.out, "  mov qword ptr {}, 0", self.scratch_slot(0, 1));
+                    }
                 }
             }
             ty if c_abi_scalar_tuple_ty(ty) => {
@@ -12663,11 +12719,11 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// Convert a 16-byte C scalar-struct row array to internal owned struct
-    /// rows (D354). `rax` holds the element index; C rows are always 16 bytes
-    /// (`{i64, i64}`) while internal rows use the struct layout stride (8
-    /// bytes for one-field structs, 16 bytes for two-field structs). Non-zero
-    /// `Bool` fields normalize to 0/1 and an absent second C word is ignored.
+    /// Convert a C scalar-struct row array to internal owned struct rows
+    /// (D354, D416). `rax` holds the element index; C rows use the
+    /// `max(2, fields)` word layout (`{i64, ...}`) while internal rows use
+    /// the struct layout stride (8 bytes per field). Non-zero `Bool` fields
+    /// normalize to 0/1 and an absent second C word is ignored.
     fn emit_c_scalar_struct_list_row(&mut self, elem_ty: &Ty, src_ptr: &str, dst_ptr: &str) {
         let Ty::Struct(name) = elem_ty else {
             unreachable!("validated")
@@ -12682,18 +12738,15 @@ impl<'a> Emitter<'a> {
             .iter()
             .map(|field| field.ty.clone())
             .collect();
+        let src_stride = c_abi_scalar_struct_c_words(fields.len()) * 8;
         let dst_stride = fields.len() * 8;
         let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
         let _ = writeln!(self.out, "  mov rcx, rax");
-        let _ = writeln!(self.out, "  shl rcx, 4");
+        let _ = writeln!(self.out, "  imul rcx, rcx, {src_stride}");
         let _ = writeln!(self.out, "  add r8, rcx");
         let _ = writeln!(self.out, "  mov r9, qword ptr {dst_ptr}");
         let _ = writeln!(self.out, "  mov rcx, rax");
-        if dst_stride == 8 {
-            let _ = writeln!(self.out, "  shl rcx, 3");
-        } else {
-            let _ = writeln!(self.out, "  shl rcx, 4");
-        }
+        let _ = writeln!(self.out, "  imul rcx, rcx, {dst_stride}");
         let _ = writeln!(self.out, "  add r9, rcx");
         for (index, field_ty) in fields.iter().enumerate() {
             let offset = index * 8;
@@ -12707,9 +12760,9 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// Convert internal owned scalar-struct rows to 16-byte C `{i64, i64}`
-    /// rows (D354), masking `Bool` fields to 0/1 and zeroing an absent second
-    /// word for one-field structs.
+    /// Convert internal owned scalar-struct rows to C `{i64, ...}` rows
+    /// (D354, D416), masking `Bool` fields to 0/1 and zeroing any absent C
+    /// padding word (one-field structs keep a zero second word).
     fn emit_internal_scalar_struct_list_row(&mut self, elem_ty: &Ty, src_ptr: &str, dst_ptr: &str) {
         let Ty::Struct(name) = elem_ty else {
             unreachable!("validated")
@@ -12725,19 +12778,17 @@ impl<'a> Emitter<'a> {
             .map(|field| field.ty.clone())
             .collect();
         let src_stride = fields.len() * 8;
+        let dst_stride = c_abi_scalar_struct_c_words(fields.len()) * 8;
         let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
         let _ = writeln!(self.out, "  mov rcx, rax");
-        if src_stride == 8 {
-            let _ = writeln!(self.out, "  shl rcx, 3");
-        } else {
-            let _ = writeln!(self.out, "  shl rcx, 4");
-        }
+        let _ = writeln!(self.out, "  imul rcx, rcx, {src_stride}");
         let _ = writeln!(self.out, "  add r8, rcx");
         let _ = writeln!(self.out, "  mov r9, qword ptr {dst_ptr}");
         let _ = writeln!(self.out, "  mov rcx, rax");
-        let _ = writeln!(self.out, "  shl rcx, 4");
+        let _ = writeln!(self.out, "  imul rcx, rcx, {dst_stride}");
         let _ = writeln!(self.out, "  add r9, rcx");
-        for index in 0..2 {
+        let c_words = c_abi_scalar_struct_c_words(fields.len());
+        for index in 0..c_words {
             let offset = index * 8;
             if let Some(field_ty) = fields.get(index) {
                 let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + {offset}]");
@@ -15565,6 +15616,10 @@ impl<'a> Emitter<'a> {
             let stride = crate::abi::c_abi_scalar_vector_lanes(&elem_ty) * 8;
             let _ = writeln!(self.out, "  imul rdi, rdi, {stride}");
             let _ = writeln!(self.out, "  call octo_alloc@PLT");
+        } else if c_abi_scalar_struct_list_ty(self.program, list_ty) {
+            let stride = c_abi_scalar_struct_c_qwords(self.program, &elem_ty) * 8;
+            let _ = writeln!(self.out, "  imul rdi, rdi, {stride}");
+            let _ = writeln!(self.out, "  call octo_alloc@PLT");
         } else {
             let _ = writeln!(self.out, "  shl rdi, 4");
             let _ = writeln!(self.out, "  call octo_alloc@PLT");
@@ -15818,10 +15873,9 @@ impl<'a> Emitter<'a> {
         let internal_sret = c_abi_list_ty(program, &function.ret_ty)
             || c_abi_scalar_tuple_ty(&function.ret_ty)
             || c_abi_scalar_vector_ty(&function.ret_ty)
+            || struct_uses_sret(program, &function.ret_ty)
             || enum_uses_sret(program, &function.ret_ty);
-        let large_sret = c_abi_large_ty(self.program, &function.ret_ty)
-            || (c_abi_scalar_vector_ty(&function.ret_ty)
-                && crate::abi::c_abi_scalar_vector_is_memory(&function.ret_ty));
+        let large_sret = c_abi_memory_ret_ty(self.program, &function.ret_ty);
         // Dynamically size the wrapper frame: fixed spill/return-conversion
         // slots first, then a wide hidden-sret buffer for internal enum
         // returns wider than four qwords, then staging blocks sized for the
@@ -15847,6 +15901,13 @@ impl<'a> Emitter<'a> {
             enum_info_ty(program, &function.ret_ty)
                 .map(|info| info.qwords)
                 .unwrap_or(0)
+        } else if struct_uses_sret(program, &function.ret_ty) {
+            let Ty::Struct(name) = &function.ret_ty else {
+                unreachable!("validated")
+            };
+            struct_layout(program, name)
+                .map(|layout| layout.qwords)
+                .unwrap_or(0)
         } else if c_abi_scalar_vector_ty(&function.ret_ty) {
             crate::abi::c_abi_scalar_vector_lanes(&function.ret_ty)
         } else {
@@ -15860,6 +15921,9 @@ impl<'a> Emitter<'a> {
             }
             if c_abi_scalar_vector_ty(&local.ty) {
                 block_qwords = block_qwords.max(crate::abi::c_abi_scalar_vector_lanes(&local.ty));
+            }
+            if c_abi_scalar_struct_ty(program, &local.ty) {
+                block_qwords = block_qwords.max(c_abi_scalar_struct_c_qwords(program, &local.ty));
             }
         }
         let block_qwords = block_qwords.max(nested_qwords);
@@ -16204,13 +16268,31 @@ impl<'a> Emitter<'a> {
                     let _ = writeln!(self.out, "  mov qword ptr {field1}, rsi");
                 }
                 ty if c_abi_scalar_struct_ty(program, ty) => {
-                    let qwords = c_abi_scalar_struct_qwords(program, ty);
-                    let (bool0, bool1) = c_abi_scalar_struct_bools(program, ty);
-                    self.emit_x86_copy_qword_norm(&format!("qword ptr {raw0}"), &field0, bool0);
-                    if qwords >= 2 {
-                        self.emit_x86_copy_qword_norm(&format!("qword ptr {raw1}"), &field1, bool1);
+                    let fields = c_abi_scalar_struct_fields(program, ty);
+                    if c_abi_scalar_struct_wide(program, ty) {
+                        for (i, field_ty) in fields.iter().enumerate() {
+                            let src = format!("qword ptr [rbp + {}]", stack_off + i * 8);
+                            self.emit_x86_copy_qword_norm(
+                                &src,
+                                &field_slots[i],
+                                *field_ty == Ty::Bool,
+                            );
+                        }
                     } else {
-                        let _ = writeln!(self.out, "  mov qword ptr {field1}, 0");
+                        self.emit_x86_copy_qword_norm(
+                            &format!("qword ptr {raw0}"),
+                            &field0,
+                            *fields.first().expect("validated") == Ty::Bool,
+                        );
+                        if fields.len() >= 2 {
+                            self.emit_x86_copy_qword_norm(
+                                &format!("qword ptr {raw1}"),
+                                &field1,
+                                fields[1] == Ty::Bool,
+                            );
+                        } else {
+                            let _ = writeln!(self.out, "  mov qword ptr {field1}, 0");
+                        }
                     }
                 }
                 ty if c_abi_scalar_tuple_ty(ty) => {
@@ -16975,7 +17057,9 @@ impl<'a> Emitter<'a> {
             // Internal list/tuple returns write through the hidden sret
             // pointer in `rdi`; wide internal enum returns use a dedicated
             // five-qword buffer below the wrapper slots.
-            if enum_uses_sret(program, &function.ret_ty) || c_abi_scalar_vector_ty(&function.ret_ty)
+            if enum_uses_sret(program, &function.ret_ty)
+                || struct_uses_sret(program, &function.ret_ty)
+                || c_abi_scalar_vector_ty(&function.ret_ty)
             {
                 let _ = writeln!(
                     self.out,
@@ -17217,25 +17301,53 @@ impl<'a> Emitter<'a> {
                 }
             }
             ty if c_abi_scalar_struct_ty(self.program, ty) => {
-                let qwords = c_abi_scalar_struct_qwords(self.program, ty);
-                let (bool0, bool1) = c_abi_scalar_struct_bools(self.program, ty);
-                let _ = writeln!(self.out, "  mov r10, rax");
-                if bool0 {
-                    let _ = writeln!(self.out, "  test r10, r10");
-                    let _ = writeln!(self.out, "  setne r10b");
-                    let _ = writeln!(self.out, "  movzx r10d, r10b");
-                }
-                let _ = writeln!(self.out, "  mov rax, r10");
-                if qwords >= 2 {
-                    let _ = writeln!(self.out, "  mov r10, rdx");
-                    if bool1 {
+                let fields = c_abi_scalar_struct_fields(self.program, ty);
+                let c_words = c_abi_scalar_struct_c_qwords(self.program, ty);
+                if c_words > 2 {
+                    // C returns wide scalar structs through the caller's
+                    // hidden `sret` pointer; internal returns use registers for
+                    // three fields and a hidden buffer above that.
+                    let internal_sret_src = fields.len() > 3;
+                    let base_offset = top_base + wide_sret_bytes;
+                    let regs = ["rax", "rdx", "rcx"];
+                    let _ = writeln!(self.out, "  mov r11, qword ptr {}", Self::wrapper_slot(56));
+                    for (i, field_ty) in fields.iter().enumerate() {
+                        if internal_sret_src {
+                            let _ = writeln!(
+                                self.out,
+                                "  mov r10, qword ptr [rbp - {}]",
+                                base_offset - i * 8
+                            );
+                        } else {
+                            let _ = writeln!(self.out, "  mov r10, {}", regs[i]);
+                        }
+                        if *field_ty == Ty::Bool {
+                            let _ = writeln!(self.out, "  test r10, r10");
+                            let _ = writeln!(self.out, "  setne r10b");
+                            let _ = writeln!(self.out, "  movzx r10d, r10b");
+                        }
+                        let _ = writeln!(self.out, "  mov qword ptr [r11 + {}], r10", i * 8);
+                    }
+                    let _ = writeln!(self.out, "  mov rax, r11");
+                } else {
+                    let _ = writeln!(self.out, "  mov r10, rax");
+                    if fields.first() == Some(&Ty::Bool) {
                         let _ = writeln!(self.out, "  test r10, r10");
                         let _ = writeln!(self.out, "  setne r10b");
                         let _ = writeln!(self.out, "  movzx r10d, r10b");
                     }
-                    let _ = writeln!(self.out, "  mov rdx, r10");
-                } else {
-                    let _ = writeln!(self.out, "  xor edx, edx");
+                    let _ = writeln!(self.out, "  mov rax, r10");
+                    if fields.len() >= 2 {
+                        let _ = writeln!(self.out, "  mov r10, rdx");
+                        if fields[1] == Ty::Bool {
+                            let _ = writeln!(self.out, "  test r10, r10");
+                            let _ = writeln!(self.out, "  setne r10b");
+                            let _ = writeln!(self.out, "  movzx r10d, r10b");
+                        }
+                        let _ = writeln!(self.out, "  mov rdx, r10");
+                    } else {
+                        let _ = writeln!(self.out, "  xor edx, edx");
+                    }
                 }
             }
             ty if c_abi_scalar_tuple_ty(ty) => {
@@ -19126,6 +19238,36 @@ mod tests {
         let executable_second = lower(&program).expect("scalar struct list externs lower twice");
         assert_eq!(executable, executable_second);
         for symbol in ["host_points", "host_flags", "host_nested", "host_opt"] {
+            assert!(
+                executable.contains(&format!("call {symbol}@PLT")),
+                "missing extern call {symbol}"
+            );
+        }
+        assert!(executable.contains("setne r10b"));
+    }
+
+    #[test]
+    fn lowers_c_abi_wide_scalar_structs_deterministically() {
+        let source = "struct Triple:\n    a: Int\n    b: Bool\n    c: Int\n\nstruct Quad:\n    a: Int\n    b: Bool\n    c: Int\n    d: Bool\n\nextern \"C\":\n    def host_triple(t: Triple) -> Triple\n    def host_quad(q: Quad) -> Quad\n    def host_triples(xs: List[Triple]) -> List[Triple]\n\nexport \"C\" def echo_triple(t: Triple) -> Triple:\n    return t\n\nexport \"C\" def echo_quad(q: Quad) -> Quad:\n    return q\n\nexport \"C\" def make_triple() -> Triple:\n    return Triple(7, True, -3)\n\nexport \"C\" def make_triples() -> List[Triple]:\n    return [Triple(1, False, 2), Triple(-4, True, 5)]\n\ndef main():\n    t: Triple = host_triple(Triple(1, True, 2))\n    print(t.a)\n    q: Quad = host_quad(Quad(1, True, 2, False))\n    print(q.c)\n    xs: List[Triple] = host_triples([Triple(1, False, 3)])\n    print(len(xs))\n";
+        let program = compile(source);
+        let library = lower_library(&program).expect("wide scalar struct exports lower");
+        let second = lower_library(&program).expect("wide scalar struct exports lower twice");
+        assert_eq!(library, second);
+        for name in ["echo_triple", "echo_quad", "make_triple", "make_triples"] {
+            assert!(
+                library.contains(&format!(".globl {name}\n.type {name}, @function\n{name}:")),
+                "missing wrapper {name}"
+            );
+        }
+        assert!(library.contains("setne r10b"));
+        assert!(library.contains("setne al"));
+        assert!(library.contains("movzx r10d, r10b"));
+        assert!(library.contains("call octo_alloc@PLT"));
+        assert!(library.contains("call octo_free@PLT"));
+        let executable = lower(&program).expect("wide scalar struct externs lower");
+        let executable_second = lower(&program).expect("wide scalar struct externs lower twice");
+        assert_eq!(executable, executable_second);
+        for symbol in ["host_triple", "host_quad", "host_triples"] {
             assert!(
                 executable.contains(&format!("call {symbol}@PLT")),
                 "missing extern call {symbol}"

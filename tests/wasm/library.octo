@@ -532,6 +532,24 @@ export "C" def wasm_struct_rows_echo(xs: List[WPoint]) -> List[WPoint]:
 export "C" def wasm_struct_rows_make() -> List[WPoint]:
     return [WPoint(4, True), WPoint(-2, False)]
 
+struct WQuad:
+    a: Int
+    b: Bool
+    c: Int
+    d: Bool
+
+export "C" def wasm_struct4_next(q: WQuad) -> WQuad:
+    return WQuad(q.a + 1, not q.b, q.c - 1, q.d)
+
+export "C" def wasm_struct4_make() -> WQuad:
+    return WQuad(3, True, -4, False)
+
+export "C" def wasm_struct4_rows_echo(xs: List[WQuad]) -> List[WQuad]:
+    return xs
+
+export "C" def wasm_struct4_rows_make() -> List[WQuad]:
+    return [WQuad(1, True, 2, False), WQuad(-3, False, 4, True)]
+
 export "C" def wasm_flag_rows_echo(xs: List[WFlag]) -> List[WFlag]:
     return xs
 

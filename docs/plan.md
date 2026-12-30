@@ -1090,7 +1090,11 @@ semantics, tests, and measurements.
      vector C-ABI values and list elements (`Vector[Int|Bool, N]`, `1..=16`)
      via named `%T.CVector_<N>` aggregates, shared `abi.rs` SysV placement
      (GP slots for one/two lanes, memory for three or more), LLVM/owned/wasm
-     conversions, and classifier/backend/wasm tests.
+     conversions, and classifier/backend/wasm tests, and D416 generalizes
+     standalone and list-element scalar user structs to any non-empty
+     `Int`/`Bool` field count with `max(2, field_count)`-word C rows,
+     memory-passed wide structs, and unchanged one-/two-field
+     `Option`/`Result` payload bounds.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

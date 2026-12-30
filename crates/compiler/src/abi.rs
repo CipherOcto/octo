@@ -453,13 +453,29 @@ fn is_c_abi_scalar_enum_payload_type(ty: &Ty) -> bool {
     }
 }
 
-/// True for a standalone user struct with one or two fields where each field
-/// is `Int` or `Bool` (D353). Such structs map to a 16-byte C-ABI
-/// `%T.CStruct_<Name> = { i64, i64 }` row with `Bool` fields normalized to
-/// `0`/`1` and an absent second field zeroed. Zero-field, three-or-more-field,
-/// and non-scalar-field structs remain unsupported, and structs inside
-/// lists/`Option`/`Result` remain rejected.
+/// True for a standalone scalar user struct with at least one field, each
+/// `Int` or `Bool` (D353, D416). Such structs map to the C-ABI
+/// `%T.CStruct_<Name> = { i64, ... }` row with `max(2, fields)` words and
+/// `Bool` fields normalized to `0`/`1`; a one-field row pads a second zero
+/// word. Zero-field and non-scalar-field structs remain unsupported.
 pub(crate) fn is_c_abi_scalar_struct_type(ty: &Ty, defs: TypeDefs<'_>) -> bool {
+    let Ty::Struct(name) = ty else {
+        return false;
+    };
+    let Some(def) = defs.struct_def(name) else {
+        return false;
+    };
+    !def.fields.is_empty()
+        && def
+            .fields
+            .iter()
+            .all(|field| matches!(field.ty, Ty::Int | Ty::Bool))
+}
+
+/// True when `ty` is a scalar user struct admissible as an
+/// `Option`/`Result` C-ABI payload: one or two `Int`/`Bool` fields (D355).
+/// Wider scalar structs stay rejected inside `Option`/`Result`.
+pub(crate) fn is_c_abi_scalar_struct_payload_type(ty: &Ty, defs: TypeDefs<'_>) -> bool {
     let Ty::Struct(name) = ty else {
         return false;
     };
@@ -471,6 +487,30 @@ pub(crate) fn is_c_abi_scalar_struct_type(ty: &Ty, defs: TypeDefs<'_>) -> bool {
             .fields
             .iter()
             .all(|field| matches!(field.ty, Ty::Int | Ty::Bool))
+}
+
+/// C-ABI qword count of a scalar user struct with `field_count` fields
+/// (D416): one-field rows stay 16 bytes for compatibility, wider rows carry
+/// one qword per field.
+pub(crate) fn c_abi_scalar_struct_c_words(field_count: usize) -> usize {
+    field_count.max(2)
+}
+
+/// Shared SysV placement of a scalar user struct with `field_count` fields
+/// (D416): one/two fields use two GP slots, three or more fields cross by
+/// memory (`byval` parameter and hidden `sret` return).
+pub(crate) fn c_abi_scalar_struct_passing(field_count: usize) -> CAbiArgPassing {
+    if field_count > 2 {
+        CAbiArgPassing::Memory(field_count * 8)
+    } else {
+        CAbiArgPassing::Gp(2)
+    }
+}
+
+/// True when a scalar user struct row is wider than two qwords and therefore
+/// memory-passed/returned (D416).
+pub(crate) fn c_abi_scalar_struct_is_memory(field_count: usize) -> bool {
+    field_count > 2
 }
 
 /// True when `ty` is a user enum whose variants are all C-ABI scalar rows
@@ -1618,14 +1658,30 @@ mod tests {
             structs: &structs,
             enums: &[],
         };
-        for name in ["Point", "Flag"] {
+        for name in ["Point", "Flag", "Triple"] {
             let ty = Ty::Struct(name.to_string());
             assert!(is_c_abi_scalar_struct_type(&ty, defs), "{name}");
         }
-        for name in ["Empty", "Triple", "Label", "Missing"] {
+        for name in ["Empty", "Label", "Missing"] {
             let ty = Ty::Struct(name.to_string());
             assert!(!is_c_abi_scalar_struct_type(&ty, defs), "{name}");
         }
+        for name in ["Point", "Flag"] {
+            let ty = Ty::Struct(name.to_string());
+            assert!(is_c_abi_scalar_struct_payload_type(&ty, defs), "{name}");
+        }
+        for name in ["Triple", "Empty", "Label", "Missing"] {
+            let ty = Ty::Struct(name.to_string());
+            assert!(!is_c_abi_scalar_struct_payload_type(&ty, defs), "{name}");
+        }
+        assert_eq!(c_abi_scalar_struct_c_words(1), 2);
+        assert_eq!(c_abi_scalar_struct_c_words(2), 2);
+        assert_eq!(c_abi_scalar_struct_c_words(3), 3);
+        assert_eq!(c_abi_scalar_struct_passing(1), CAbiArgPassing::Gp(2));
+        assert_eq!(c_abi_scalar_struct_passing(2), CAbiArgPassing::Gp(2));
+        assert_eq!(c_abi_scalar_struct_passing(3), CAbiArgPassing::Memory(24));
+        assert!(!c_abi_scalar_struct_is_memory(2));
+        assert!(c_abi_scalar_struct_is_memory(3));
         let point = Ty::Struct("Point".to_string());
         assert!(!is_c_abi_type(&point));
         assert!(!is_c_abi_scalar_struct_type(&Ty::Int, defs));

@@ -88,6 +88,16 @@
     `byval`/hidden `sret`), and recursive C-ABI list rows. Other element
     types, out-of-range lanes, `Option`/`Result` over vectors, and Rust-ABI
     vectors stay rejected (`E0009`).
+  - D416 generalizes standalone and C-ABI list-element scalar user structs
+    to any non-empty count of `Int`/`Bool` fields: named
+    `%T.CStruct_<Name>` rows carry `max(2, field_count)` `i64` words (one
+    field keeps the zero second word), `Bool` fields normalize to `0`/`1`
+    both directions, and `abi.rs` owns SysV placement (one/two fields in GP
+    slots, three or more memory-passed with `byval`/hidden `sret`). Internal
+    owned struct returns stay register-based through three qwords and use
+    internal `sret` above that. `Option`/`Result` payloads and their list
+    rows remain limited to one- or two-field scalar structs; zero-field and
+    non-`Int`/`Bool`-field structs stay rejected (`E0009`).
   - pinned native Rust ABI: `extern "Rust":` / `export "Rust"` and
     `build --rust-crate` generated Rust crates (D026–D028), pinned to the
     measured `rust-1.96.0-x86_64-unknown-linux-gnu` profile (no aggregates or

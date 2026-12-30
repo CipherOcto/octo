@@ -1367,9 +1367,10 @@ explicit `E0001` diagnostic and keeps user type names program-global
     `Vector[Int|Bool, N]` (`1..=16`, D415), scalar structural tuples with
     at least two `Int`/`Bool` elements (D349/D350/D417), scalar-payload `Option`/`Result`
     (D321), scalar-payload user enums with any number of `Int`/`Bool` fields
-    per variant (D343/D418; zero or one field for `Option`/`Result` payloads,
-    D357), scalar-user-enum-payload `Option`/`Result` values
-    (standalone D357 and `List[Option[E]]`/`List[Result[E1, E2]]` rows D358),
+    per variant (D343/D418), scalar-user-enum-payload `Option`/`Result` values
+    over any number of `Int`/`Bool` fields per variant (standalone D357/D419
+    and `List[Option[E]]`/`List[Result[E1, E2]]` rows D358/D419; widened rows
+    described below),
     direct nested scalar `Option[Option[Int]]`/`Option[Option[Bool]]`
     (D328/D363–D365), affine `Option[Str]`/`Result[Str, Str]` and
     direct nested affine `Str` option chains of depths two through
@@ -1403,7 +1404,9 @@ explicit `E0001` diagnostic and keeps user type names program-global
     flattened/sret aggregates), including affine enum leaves,
     `Option[List[...]]` elements (D323–D326), scalar- and affine-payload
     user-enum list rows, standalone scalar- and affine-payload user-enum
-    values (D343–D348, D418 for multi-field scalar user enums), standalone
+    values (D343–D348, D418 for multi-field scalar user enums), enum-payload
+    `Option`/`Result` values and rows over multi-field scalar user enums
+    (D419), standalone
     fixed-width scalar vectors and their list
     rows (D415), and scalar structural tuples with `Int`/`Bool` elements
     (at least two elements) as standalone values or list elements (D349/D350,
@@ -1420,12 +1423,18 @@ explicit `E0001` diagnostic and keeps user type names program-global
     `Option[List[...]]` compositions with fixed 24-byte C rows and
     stride-aware internal rows), and standalone `Option[E]`/`Result[E1, E2]`
     payloads of scalar-payload user enums (D357: 24-byte
-    `%T.COptionEnum`/`%T.CResultEnum` aggregates with outer/inner tag and
-    `Bool` normalization and zeroed inactive `None` payloads), and those
+    `%T.COptionEnum`/`%T.CResultEnum` aggregates for zero-/one-field payloads
+    with outer/inner tag and `Bool` normalization and zeroed inactive `None`
+    payloads; D419 widens payloads over multi-field scalar user enums to
+    `%T.COptionEnum_<Name>`/`%T.CResultEnum_<Ok>_<Err>` rows of
+    `1 + max(payload C words)` `i64` words with the active payload's full
+    `%T.CEnum`/`%T.CEnum_<Name>` row words, normalized outer/inner tags and
+    `Bool` fields, and zeroed inactive/short-side words), and those
     enum-payload `Option`/`Result` values as C-ABI list rows (D358:
     `List[Option[E]]`/`List[Result[E1, E2]]`, nested lists, and
-    `Option[List[...]]` compositions with fixed 24-byte C rows and
-    stride-aware internal rows), and standalone mixed scalar/`Str` `Result`
+    `Option[List[...]]` compositions with fixed 24-byte C rows for narrow
+    payloads, widened rows for multi-field scalar user enums (D419), and
+    matching stride-aware internal rows), and standalone mixed scalar/`Str` `Result`
     values (D359: `Result[Int|Bool, Str]` and `Result[Str, Int|Bool]` as
     24-byte `%T.CResultMixed` aggregates with normalized tags and zeroed
     inactive payload words), and those mixed scalar/`Str` `Result` values as
@@ -1666,26 +1675,34 @@ explicit `E0001` diagnostic and keeps user type names program-global
     hidden `sret` return); wasm32 flattens standalone multi-field enum values
     to an out-pointer plus one `i64` per C row word and uses the named rows
     for list rows. D357 also maps standalone `Option[E]`/`Result[E1, E2]`
-    C-ABI parameters and returns whose payload enums satisfy the zero- or
-    one-field scalar profile (wider scalar enums stay rejected as
-    `Option`/`Result` payloads) to 24-byte
-    `%T.COptionEnum`/`%T.CResultEnum = type { i64, i64,
-    i64 }` aggregates emitted only when used: field 0 is the normalized outer
-    tag (`0` `Some`/`Ok`, non-zero normalized to `1`), field 1 is the active
-    inner enum variant tag normalized to the last variant when out of range,
-    and field 2 is the active inner `Int` payload or non-zero-to-true `Bool`
-    payload; an inactive `Option` `None` zeroes fields 1 and 2 in both
-    directions. Internal enum layout is unchanged. Native SysV passes and
-    returns these 24-byte values through `byval`/hidden-`sret` memory, while
-    wasm32 uses an out-pointer plus three flattened `i64` JS arguments. D358
-    also maps these enum-payload `Option`/`Result` values as C-ABI list
-    elements (`List[Option[E]]`/`List[Result[E1, E2]]`, recursively nested
-    lists, and `Option[List[...]]` compositions): C rows are fixed 24-byte
-    `%T.COptionEnum`/`%T.CResultEnum` values while internal owned rows use the
-    enum layout stride (16 bytes when both payload enums are unit-only, 24
-    bytes otherwise), so conversion is stride-aware and normalizes outer/inner
-    tags and `Bool` payloads and zeroes inactive `None` inner words in both
-    directions. D361 generalizes the standalone D357 payload predicate from
+    C-ABI parameters and returns whose payload enums satisfy the scalar
+    profile to 24-byte `%T.COptionEnum`/`%T.CResultEnum = type { i64, i64,
+    i64 }` aggregates emitted only when used for zero-/one-field payload
+    enums: field 0 is the normalized outer tag (`0` `Some`/`Ok`, non-zero
+    normalized to `1`), field 1 is the active inner enum variant tag
+    normalized to the last variant when out of range, and field 2 is the
+    active inner `Int` payload or non-zero-to-true `Bool` payload; an
+    inactive `Option` `None` zeroes fields 1 and 2 in both directions. D419
+    extends the payload profile to scalar user enums with any number of
+    `Int`/`Bool` fields per variant: zero-/one-field payloads keep the
+    legacy 24-byte rows, while wider payloads use
+    `%T.COptionEnum_<Name>`/`%T.CResultEnum_<Ok>_<Err> = type { i64, ... }`
+    rows of `1 + max(payload C words)` `i64` words where word 0 is the
+    normalized outer tag, payload word `k` is word `k` of the active inner
+    enum's `%T.CEnum`/`%T.CEnum_<Name>` C row, inactive `None` rows and
+    short/inactive `Result` sides zero remaining words, and inner tags and
+    `Bool` fields normalize exactly as standalone enums. Internal enum layout
+    is unchanged. Native SysV passes and returns these rows through memory
+    (`byval`/hidden-`sret`, sized from the defs-aware `abi.rs` helpers), while
+    wasm32 uses an out-pointer plus one flattened `i64` JS argument per C row
+    word. D358 also maps these enum-payload `Option`/`Result` values as C-ABI
+    list elements (`List[Option[E]]`/`List[Result[E1, E2]]`, recursively
+    nested lists, and `Option[List[...]]` compositions): narrow C rows are
+    fixed 24-byte values, wide rows (D419) have per-shape width, while
+    internal owned rows use the enum layout stride (16 bytes when both payload
+    enums are unit-only, 24 bytes otherwise), so conversion is stride-aware
+    and normalizes outer/inner tags and `Bool` payloads and zeroes inactive
+    `None`/short-side words in both directions. D361 generalizes the standalone D357 payload predicate from
     scalar-payload user enums to any scalar enum-shaped payload: a
     scalar-payload user enum, a scalar `Option[Int|Bool]` (`%T.COption`), or
     a scalar `Result[Int|Bool, Int|Bool]` (`%T.CResult`). Thus
@@ -1982,9 +1999,9 @@ explicit `E0001` diagnostic and keeps user type names program-global
   standalone `Option`/`Result` payloads of
   scalar-payload user enums or built-in scalar `Option`/`Result` payloads
   (D357/D361), list rows of those enum-payload `Option`/`Result` values
-  (D358/D362, including built-in scalar `Option`/`Result` payloads),
-  multi-field scalar user enums as `Option`/`Result` payloads or their list
-  rows, non-`Int`/`Bool` or nested-payload user enums (as list elements,
+  (D358/D362/D419, including built-in scalar `Option`/`Result` payloads and
+  any-width scalar user enums),
+  non-`Int`/`Bool` or nested-payload user enums (as list elements,
   standalone signatures, or `Option`/`Result` payloads), structural tuples
   other than
   standalone/list-element scalar tuples with at least two `Int`/`Bool`

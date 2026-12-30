@@ -5858,6 +5858,152 @@ console.log(`wasm_wide_rows_make=${wideRowsMakeRendered}`);
 if (wideRowsMake.ptr) e.octo_free(wideRowsMake.ptr);
 e.octo_free(wideRowsMakeOut);
 
+function readCWideRow(out) {
+  const base = Number(out);
+  return [0, 1, 2, 3, 4, 5].map((word) =>
+    Number(dv().getBigInt64(base + word * 8, true)),
+  );
+}
+
+function readCWideRowList(list) {
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    const base = list.ptr + index * 48;
+    rows.push(
+      [0, 1, 2, 3, 4, 5].map((word) =>
+        Number(dv().getBigInt64(base + word * 8, true)),
+      ),
+    );
+  }
+  return `${list.len}:${rows.map((row) => `[${row.join(",")}]`).join(";")}`;
+}
+
+const wideOptOut = e.octo_alloc(48n);
+e.wasm_wide_opt_make(wideOptOut);
+const wideOptMade = readCWideRow(wideOptOut);
+check(wideOptMade.join(",") === "0,3,7,1,-3,0", `wide opt make ${wideOptMade}`);
+console.log(`wasm_wide_opt_make=${wideOptMade.join(",")}`);
+e.wasm_wide_opt_none(wideOptOut);
+const wideOptNone = readCWideRow(wideOptOut);
+check(wideOptNone.join(",") === "1,0,0,0,0,0", `wide opt none ${wideOptNone}`);
+console.log(`wasm_wide_opt_none=${wideOptNone.join(",")}`);
+e.wasm_wide_opt_echo(wideOptOut, 0n, 2n, 9n, -2n, 4n, 77n);
+const wideOptTriple = readCWideRow(wideOptOut);
+check(
+  wideOptTriple.join(",") === "0,2,1,-2,4,0",
+  `wide opt triple ${wideOptTriple}`,
+);
+console.log(`wasm_wide_opt_echo_triple=${wideOptTriple.join(",")}`);
+e.wasm_wide_opt_echo(wideOptOut, 7n, 1n, 5n, 1n, 2n, 3n);
+const wideOptBadOuter = readCWideRow(wideOptOut);
+check(
+  wideOptBadOuter.join(",") === "1,0,0,0,0,0",
+  `wide opt bad outer ${wideOptBadOuter}`,
+);
+console.log(`wasm_wide_opt_echo_bad_outer=${wideOptBadOuter.join(",")}`);
+e.wasm_wide_opt_echo(wideOptOut, 0n, 9n, 2n, 0n, -5n, 3n);
+const wideOptBadInner = readCWideRow(wideOptOut);
+check(
+  wideOptBadInner.join(",") === "0,3,2,0,-5,1",
+  `wide opt bad inner ${wideOptBadInner}`,
+);
+console.log(`wasm_wide_opt_echo_bad_inner=${wideOptBadInner.join(",")}`);
+e.octo_free(wideOptOut);
+
+const wideResOut = e.octo_alloc(48n);
+e.wasm_wide_res_ok(wideResOut);
+const wideResOk = readCWideRow(wideResOut);
+check(wideResOk.join(",") === "0,2,1,-2,8,0", `wide res ok ${wideResOk}`);
+console.log(`wasm_wide_res_ok=${wideResOk.join(",")}`);
+e.wasm_wide_res_err(wideResOut);
+const wideResErr = readCWideRow(wideResOut);
+check(wideResErr.join(",") === "1,2,1,-4,9,0", `wide res err ${wideResErr}`);
+console.log(`wasm_wide_res_err=${wideResErr.join(",")}`);
+e.wasm_wide_res_echo(wideResOut, 2n, 2n, 5n, -7n, 8n, 99n);
+const wideResBadOuter = readCWideRow(wideResOut);
+check(
+  wideResBadOuter.join(",") === "1,2,1,-7,8,0",
+  `wide res bad outer ${wideResBadOuter}`,
+);
+console.log(`wasm_wide_res_echo_bad_outer=${wideResBadOuter.join(",")}`);
+e.wasm_wide_res_echo(wideResOut, 0n, 9n, 0n, 4n, -2n, 7n);
+const wideResBadInner = readCWideRow(wideResOut);
+check(
+  wideResBadInner.join(",") === "0,3,0,1,-2,1",
+  `wide res bad inner ${wideResBadInner}`,
+);
+console.log(`wasm_wide_res_echo_bad_inner=${wideResBadInner.join(",")}`);
+e.octo_free(wideResOut);
+
+const wideOptRowsEchoOut = e.octo_alloc(16n);
+const wideOptRowsEchoInput = e.octo_alloc(144n);
+const wideOptRowsEchoRaw = [
+  [0, 1, 1, 1, 99, 99],
+  [1, 2, 3, 4, 5, 6],
+  [0, 9, 4, 0, -5, 2],
+];
+for (const [index, row] of wideOptRowsEchoRaw.entries()) {
+  for (const [word, value] of row.entries()) {
+    dv().setBigInt64(Number(wideOptRowsEchoInput) + index * 48 + word * 8, BigInt(value), true);
+  }
+}
+e.wasm_wide_opt_rows_echo(wideOptRowsEchoOut, wideOptRowsEchoInput, 3n);
+const wideOptRowsEcho = readCList(wideOptRowsEchoOut);
+const wideOptRowsEchoRendered = readCWideRowList(wideOptRowsEcho);
+check(
+  wideOptRowsEchoRendered === "3:[0,1,1,1,0,0];[1,0,0,0,0,0];[0,3,4,0,-5,1]",
+  `wide opt rows echo ${wideOptRowsEchoRendered}`,
+);
+console.log(`wasm_wide_opt_rows_echo=${wideOptRowsEchoRendered}`);
+if (wideOptRowsEcho.ptr) e.octo_free(wideOptRowsEcho.ptr);
+e.octo_free(wideOptRowsEchoOut);
+
+const wideOptRowsMakeOut = e.octo_alloc(16n);
+e.wasm_wide_opt_rows_make(wideOptRowsMakeOut);
+const wideOptRowsMake = readCList(wideOptRowsMakeOut);
+const wideOptRowsMakeRendered = readCWideRowList(wideOptRowsMake);
+check(
+  wideOptRowsMakeRendered === "3:[0,1,1,1,0,0];[1,0,0,0,0,0];[0,3,4,1,5,0]",
+  `wide opt rows make ${wideOptRowsMakeRendered}`,
+);
+console.log(`wasm_wide_opt_rows_make=${wideOptRowsMakeRendered}`);
+if (wideOptRowsMake.ptr) e.octo_free(wideOptRowsMake.ptr);
+e.octo_free(wideOptRowsMakeOut);
+
+const wideResRowsEchoOut = e.octo_alloc(16n);
+const wideResRowsEchoInput = e.octo_alloc(96n);
+const wideResRowsEchoRaw = [
+  [0, 2, 0, 6, 7, 8],
+  [5, 2, 9, 1, -3, 4],
+];
+for (const [index, row] of wideResRowsEchoRaw.entries()) {
+  for (const [word, value] of row.entries()) {
+    dv().setBigInt64(Number(wideResRowsEchoInput) + index * 48 + word * 8, BigInt(value), true);
+  }
+}
+e.wasm_wide_res_rows_echo(wideResRowsEchoOut, wideResRowsEchoInput, 2n);
+const wideResRowsEcho = readCList(wideResRowsEchoOut);
+const wideResRowsEchoRendered = readCWideRowList(wideResRowsEcho);
+check(
+  wideResRowsEchoRendered === "2:[0,2,0,6,7,0];[1,2,1,1,-3,0]",
+  `wide res rows echo ${wideResRowsEchoRendered}`,
+);
+console.log(`wasm_wide_res_rows_echo=${wideResRowsEchoRendered}`);
+if (wideResRowsEcho.ptr) e.octo_free(wideResRowsEcho.ptr);
+e.octo_free(wideResRowsEchoOut);
+
+const wideResRowsMakeOut = e.octo_alloc(16n);
+e.wasm_wide_res_rows_make(wideResRowsMakeOut);
+const wideResRowsMake = readCList(wideResRowsMakeOut);
+const wideResRowsMakeRendered = readCWideRowList(wideResRowsMake);
+check(
+  wideResRowsMakeRendered === "3:[0,3,2,0,-3,1];[1,1,7,1,0,0];[1,2,0,8,9,0]",
+  `wide res rows make ${wideResRowsMakeRendered}`,
+);
+console.log(`wasm_wide_res_rows_make=${wideResRowsMakeRendered}`);
+if (wideResRowsMake.ptr) e.octo_free(wideResRowsMake.ptr);
+e.octo_free(wideResRowsMakeOut);
+
 e.octo_runtime_finish();
 console.log("wasm_finish=ok");
 

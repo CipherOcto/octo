@@ -22384,3 +22384,86 @@ Solution implemented in the driver/compiler:
   slice, `docs/ci-matrix.md` workspace marker,
   `crates/compiler/guides/backends.md` working invariant, and `README.md`
   decision range.
+
+## D419 — Wide scalar user-enum `Option`/`Result` C-ABI payloads and list rows — 2026-12-30 — accepted
+
+- **Context:** D357/D358 mapped standalone and list-row `Option[E]`/`Result[E1, E2]`
+  over scalar-payload user enums as fixed 24-byte `%T.COptionEnum`/
+  `%T.CResultEnum` aggregates with only zero- or one-field payload enums
+  (D418 kept that limit while generalizing standalone and list-element
+  scalar user enums to any field count). Multi-field scalar user enums as
+  `Option`/`Result` payloads and list rows stayed rejected even though D418
+  gave each such enum a widened `%T.CEnum_<Name>` row and memory placement.
+- **Decision:**
+  - C-ABI `Option[P]`/`Result[P, Q]` payloads and their
+    `List[Option[P]]`/`List[Result[P, Q]]` rows accept scalar user enums of
+    any width (every variant field `Int`/`Bool`, no field-count limit), in
+    addition to the existing built-in scalar `Option`/`Result` payloads.
+    Non-scalar or nested-payload enums stay rejected with `E0009`, and the
+    resolver C-ABI hints state that `List[Option[...]]`/`List[Result[...]]`
+    rows accept any number of `Int`/`Bool` fields per variant.
+  - Zero-/one-field payload enums keep the legacy 24-byte
+    `%T.COptionEnum`/`%T.CResultEnum` rows and narrow behavior. Rows over
+    wider scalar user enums widen to `1 + max(payload C words)` `i64` words:
+    `Option[P]` uses `1 + payload_words` (`%T.COptionEnum_<Name>`) and
+    `Result[P, Q]` uses `1 + max(ok_words, err_words)`
+    (`%T.CResultEnum_<Ok>_<Err>`), where each payload's C words are
+    `(1 + max_fields).max(2)` from D418. Word 0 is the normalized outer tag
+    (`0` `Some`/`Ok`, non-zero normalized to `1`), payload word `k` is word
+    `k` of the active side's normalized `%T.CEnum`/`%T.CEnum_<Name>` row,
+    inactive `None` rows and short or inactive `Result` sides zero remaining
+    words, and both outer and inner normalizations happen in both directions.
+  - Native SysV placement remains memory-passed through the shared `abi.rs`
+    descriptors: enum-payload `Option`/`Result` rows are always memory
+    aggregates sized `c_abi_enum_option_c_words`/`c_abi_enum_result_c_words`
+    `* 8` bytes (`byval` parameter and hidden `sret` return), LLVM names
+    widened rows per payload pair, owned x86-64 normalizes wide rows with
+    matching C and internal list strides, and wasm32 flattens the widened
+    rows as an out-pointer plus one `i64` per C row word while list rows use
+    matching wide C and internal strides.
+- **Implementation:** `crates/compiler/src/abi.rs` extends
+  `is_c_abi_scalar_user_enum_payload_type` and
+  `is_c_abi_scalar_user_enum_list_payload_type` to full scalar enums, adds
+  `c_abi_enum_payload_c_words`, `c_abi_enum_option_c_words`,
+  `c_abi_enum_result_c_words`, and `c_abi_large_bytes_with_defs`;
+  `machine_ir.rs` admits wide payloads in `is_c_abi_scalar_enum_payload` and
+  list-row predicates while preserving ownership classification; `resolve.rs`
+  widens payload/list acceptance and updates all four C-ABI hints;
+  `llvm_ir.rs` emits per-shape widened
+  `%T.COptionEnum_<Name>`/`%T.CResultEnum_<Ok>_<Err>` named types only when
+  needed, loops payload conversion over C words with inactive/short-side
+  zeroing, and sizes `byval`/`sret` arguments/returns from defs-aware helpers;
+  `x86_64.rs` adds wide enum-payload row normalization emitters, row-specific
+  list allocation strides, and extern/export staging arms for widened
+  `Option`/`Result` rows.
+- **Tests:** compiler unit tests cover widened payload classification, words,
+  and large-byte sizing (`abi`), wide `Option`/`Result` and list-row
+  classification/ownership (`machine_ir`), resolver acceptance/rejection and
+  hint text (`resolve`), LLVM named types, conversions, and wasm extern/export
+  signatures
+  (`emits_c_abi_wide_scalar_user_enum_option_result_values_and_rows`), and
+  deterministic owned x86-64 lowering
+  (`lowers_c_abi_wide_scalar_user_enum_option_result_values_and_rows_deterministically`).
+  CLI backend differential tests
+  `owned_library_exports_wide_scalar_user_enum_option_results_and_lists` and
+  `owned_extern_c_wide_scalar_user_enums_option_results_match_llvm` cover
+  `Option[Wide]`/`Result[Wide, Wide3]` values and list rows, outer/inner tag
+  normalization, `Bool` masking, zeroed inactive/short-side words, 48-byte
+  list stride, and LLVM/owned parity. wasm exports/host checks add
+  `wasm_wide_opt_echo`, `wasm_wide_opt_make`, `wasm_wide_opt_none`,
+  `wasm_wide_res_echo`, `wasm_wide_res_ok`, `wasm_wide_res_err`,
+  `wasm_wide_opt_rows_echo`, `wasm_wide_opt_rows_make`,
+  `wasm_wide_res_rows_echo`, and `wasm_wide_res_rows_make` with refreshed
+  `expected.ll`/`expected.stdout`; UI fixtures `generic_adt_abi` and
+  `vector_abi` pin the updated hints. Canonical counts live in the generated
+  handover block; matrix results are in `docs/ci-matrix.md`.
+- **Non-goals kept:** no non-`Int`/`Bool` user-enum variant fields in
+  `Option`/`Result` payloads, no wide struct/tuple/vector payloads, no
+  internal layout/semantics change, no backend-local ABI rules, and no new
+  CLI surface.
+- **Canonical docs:** `docs/design.md` enum/ABI text,
+  `docs/forward-design.md` §13 P3 and §14 C8.2/C9.1/C9.5, `docs/plan.md`
+  history, `docs/handover.md` current state, pitfalls, and immediate next
+  slice, `docs/ci-matrix.md` workspace marker,
+  `crates/compiler/guides/backends.md` working invariant, and `README.md`
+  decision range.

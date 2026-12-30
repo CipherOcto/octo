@@ -581,24 +581,81 @@ pub(crate) fn is_c_abi_scalar_user_enum_type(ty: &Ty, defs: TypeDefs<'_>) -> boo
         })
 }
 
-/// True when `ty` is a scalar user enum admissible as an `Option`/`Result`
-/// C-ABI payload: every variant has zero or one `Int`/`Bool` field
-/// (D357/D358). Wider scalar enums stay rejected inside `Option`/`Result`.
+/// True when `ty` is a scalar user enum admissible as a standalone
+/// `Option`/`Result` C-ABI payload: any number of `Int`/`Bool` fields per
+/// variant (D357, D419). `is_c_abi_scalar_user_enum_list_payload_type` is
+/// the list-row counterpart and accepts the same profile.
 pub(crate) fn is_c_abi_scalar_user_enum_payload_type(ty: &Ty, defs: TypeDefs<'_>) -> bool {
-    let Ty::Enum(name) = ty else {
-        return false;
+    is_c_abi_scalar_user_enum_type(ty, defs)
+}
+
+/// True when `ty` is a scalar user enum admissible as an `Option`/`Result`
+/// C-ABI list-row payload: any number of `Int`/`Bool` fields per variant
+/// (D357, D419). List rows widen with the payload's C row words exactly like
+/// standalone values.
+pub(crate) fn is_c_abi_scalar_user_enum_list_payload_type(ty: &Ty, defs: TypeDefs<'_>) -> bool {
+    is_c_abi_scalar_user_enum_type(ty, defs)
+}
+
+/// C-row qword count of a scalar enum-shaped payload stored inside an
+/// `Option`/`Result` C-ABI row (D361, D419): a user enum uses its D418 C row
+/// width (`%T.CEnum` or `%T.CEnum_<Name>`), while built-in scalar
+/// `Option`/`Result` payloads use their two-word row.
+pub(crate) fn c_abi_enum_payload_c_words(ty: &Ty, defs: TypeDefs<'_>) -> Option<usize> {
+    match ty {
+        Ty::Enum(_) => {
+            c_abi_scalar_user_enum_max_fields(ty, defs).map(c_abi_scalar_user_enum_c_words)
+        }
+        Ty::Option(inner) if matches!(inner.as_ref(), Ty::Int | Ty::Bool) => Some(2),
+        Ty::Result(ok, err)
+            if matches!(ok.as_ref(), Ty::Int | Ty::Bool)
+                && matches!(err.as_ref(), Ty::Int | Ty::Bool) =>
+        {
+            Some(2)
+        }
+        _ => None,
+    }
+}
+
+/// C-row qword count of an enum-payload `Option[P]` C-ABI value (D357, D419):
+/// one outer tag word followed by the payload's C row words. Narrow payloads
+/// keep the legacy three-word `%T.COptionEnum` row; multi-field scalar user
+/// enums widen the row to `1 + enum C words`.
+pub(crate) fn c_abi_enum_option_c_words(ty: &Ty, defs: TypeDefs<'_>) -> Option<usize> {
+    let Ty::Option(inner) = ty else {
+        return None;
     };
-    let Some(def) = defs.enum_def(name) else {
-        return false;
+    if c_abi_class(ty) != CAbiClass::EnumOption {
+        return None;
+    }
+    c_abi_enum_payload_c_words(inner, defs).map(|words| words + 1)
+}
+
+/// C-row qword count of an enum-payload `Result[P, Q]` C-ABI value (D357,
+/// D419): one outer tag word followed by the wider payload C row words.
+/// Narrow payloads keep the legacy three-word `%T.CResultEnum` row.
+pub(crate) fn c_abi_enum_result_c_words(ty: &Ty, defs: TypeDefs<'_>) -> Option<usize> {
+    let Ty::Result(ok, err) = ty else {
+        return None;
     };
-    !def.variants.is_empty()
-        && def.variants.iter().all(|variant| variant.fields.len() <= 1)
-        && def.variants.iter().all(|variant| {
-            variant
-                .fields
-                .iter()
-                .all(|field| matches!(field, Ty::Int | Ty::Bool))
-        })
+    if c_abi_class(ty) != CAbiClass::EnumResult {
+        return None;
+    }
+    let ok_words = c_abi_enum_payload_c_words(ok, defs)?;
+    let err_words = c_abi_enum_payload_c_words(err, defs)?;
+    Some(1 + ok_words.max(err_words))
+}
+
+/// Byte size of a C-ABI large aggregate, accounting for widened enum-payload
+/// `Option`/`Result` rows (D419).
+pub(crate) fn c_abi_large_bytes_with_defs(ty: &Ty, defs: TypeDefs<'_>) -> usize {
+    if let Some(words) =
+        c_abi_enum_option_c_words(ty, defs).or_else(|| c_abi_enum_result_c_words(ty, defs))
+    {
+        words * 8
+    } else {
+        c_abi_large_bytes(ty)
+    }
 }
 
 /// Maximum number of fields in any variant of a validated scalar user enum
@@ -1561,10 +1618,38 @@ mod tests {
         };
         let wide = Ty::Enum("Wide".to_string());
         assert!(is_c_abi_scalar_user_enum_type(&wide, wide_defs));
-        assert!(!is_c_abi_scalar_user_enum_payload_type(&wide, wide_defs));
+        // D419: standalone and list-row Option/Result payloads accept
+        // multi-field scalar user enums with widened C rows.
+        assert!(is_c_abi_scalar_user_enum_payload_type(&wide, wide_defs));
+        assert!(is_c_abi_scalar_user_enum_list_payload_type(
+            &wide, wide_defs
+        ));
         assert_eq!(c_abi_scalar_user_enum_max_fields(&wide, wide_defs), Some(3));
         assert_eq!(c_abi_scalar_user_enum_c_words(3), 4);
         assert!(is_c_abi_type(&list(wide.clone())));
+        let wide_opt = option(wide.clone());
+        let wide_res = result(wide.clone(), wide.clone());
+        assert_eq!(c_abi_class(&wide_opt), CAbiClass::EnumOption);
+        assert_eq!(c_abi_class(&wide_res), CAbiClass::EnumResult);
+        assert_eq!(c_abi_enum_option_c_words(&wide_opt, wide_defs), Some(5));
+        assert_eq!(c_abi_enum_result_c_words(&wide_res, wide_defs), Some(5));
+        assert_eq!(c_abi_large_bytes_with_defs(&wide_opt, wide_defs), 40);
+        assert_eq!(c_abi_large_bytes_with_defs(&wide_res, wide_defs), 40);
+        for ty in [
+            option(wide.clone()),
+            result(wide.clone(), shape.clone()),
+            result(wide.clone(), wide.clone()),
+        ] {
+            assert!(is_c_abi_type(&ty), "{ty:?}");
+        }
+        for ty in [
+            list(option(wide.clone())),
+            list(result(wide.clone(), wide.clone())),
+            list(list(option(wide.clone()))),
+        ] {
+            assert_eq!(c_abi_class(&ty), CAbiClass::List, "{ty:?}");
+            assert!(is_c_abi_type(&ty), "{ty:?}");
+        }
         for variants in [
             vec![VariantDef {
                 name: "Text".to_string(),

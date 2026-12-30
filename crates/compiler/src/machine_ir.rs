@@ -420,6 +420,23 @@ fn is_c_abi_scalar_enum_payload(ty: &Type) -> bool {
         )
 }
 
+/// True for a scalar enum-shaped list-row payload (D357/D358, D419): list
+/// rows over scalar user-enum `Option`/`Result` payloads accept any width,
+/// matching standalone values.
+fn is_c_abi_scalar_enum_list_payload(ty: &Type) -> bool {
+    is_c_abi_scalar_user_enum_list_payload(ty)
+        || matches!(
+            ty,
+            Type::Option(inner) if matches!(inner.as_ref(), Type::Int | Type::Bool)
+        )
+        || matches!(
+            ty,
+            Type::Result(ok, err)
+                if matches!(ok.as_ref(), Type::Int | Type::Bool)
+                    && matches!(err.as_ref(), Type::Int | Type::Bool)
+        )
+}
+
 /// True for a user enum with the D418 scalar C-ABI row profile: at least one
 /// variant and every variant field is `Int` or `Bool` (zero or more fields).
 fn is_c_abi_scalar_user_enum(ty: &Type) -> bool {
@@ -434,19 +451,18 @@ fn is_c_abi_scalar_user_enum(ty: &Type) -> bool {
         })
 }
 
-/// True for a scalar user enum admissible as an `Option`/`Result` C-ABI
-/// payload: every variant has zero or one `Int`/`Bool` field (D357).
+/// True for a scalar user enum admissible as a standalone `Option`/`Result`
+/// C-ABI payload: every variant has any number of `Int`/`Bool` fields
+/// (D357, D419).
 fn is_c_abi_scalar_user_enum_payload(ty: &Type) -> bool {
-    let Type::Enum { variants, .. } = ty else {
-        return false;
-    };
-    !variants.is_empty()
-        && variants.iter().all(|fields| {
-            fields.len() <= 1
-                && fields
-                    .iter()
-                    .all(|field| matches!(field, Type::Int | Type::Bool))
-        })
+    is_c_abi_scalar_user_enum(ty)
+}
+
+/// True for a scalar user enum admissible as an `Option`/`Result` C-ABI
+/// list-row payload: any number of `Int`/`Bool` fields per variant (D357,
+/// D419).
+fn is_c_abi_scalar_user_enum_list_payload(ty: &Type) -> bool {
+    is_c_abi_scalar_user_enum(ty)
 }
 
 /// True for a user enum with the D346 affine C-ABI list-row profile: at
@@ -487,7 +503,7 @@ fn is_c_abi_nested_list_elem(ty: &Type) -> bool {
                 ty if is_c_abi_mixed_str_result(ty) => true,
                 ty if is_c_abi_str_result(ty) => true,
                 ty if is_c_abi_option_str_result(ty) => true,
-                ty if is_c_abi_scalar_enum_payload(ty) => true,
+                ty if is_c_abi_scalar_enum_list_payload(ty) => true,
                 _ => false,
             }
         }
@@ -501,8 +517,8 @@ fn is_c_abi_nested_list_elem(ty: &Type) -> bool {
                     && is_c_abi_scalar_tuple_payload(err.as_ref()))
                 || (is_c_abi_scalar_struct_payload(ok.as_ref())
                     && is_c_abi_scalar_struct_payload(err.as_ref()))
-                || (is_c_abi_scalar_enum_payload(ok.as_ref())
-                    && is_c_abi_scalar_enum_payload(err.as_ref()))
+                || (is_c_abi_scalar_enum_list_payload(ok.as_ref())
+                    && is_c_abi_scalar_enum_list_payload(err.as_ref()))
                 || is_c_abi_option_str_result(ty)
         }
         _ => false,
@@ -529,7 +545,7 @@ fn is_c_abi_list_elem(ty: &Type) -> bool {
                 ty if is_c_abi_mixed_str_result(ty) => true,
                 ty if is_c_abi_str_result(ty) => true,
                 ty if is_c_abi_option_str_result(ty) => true,
-                ty if is_c_abi_scalar_enum_payload(ty) => true,
+                ty if is_c_abi_scalar_enum_list_payload(ty) => true,
                 _ => false,
             }
         }
@@ -543,8 +559,8 @@ fn is_c_abi_list_elem(ty: &Type) -> bool {
                     && is_c_abi_scalar_tuple_payload(err.as_ref()))
                 || (is_c_abi_scalar_struct_payload(ok.as_ref())
                     && is_c_abi_scalar_struct_payload(err.as_ref()))
-                || (is_c_abi_scalar_enum_payload(ok.as_ref())
-                    && is_c_abi_scalar_enum_payload(err.as_ref()))
+                || (is_c_abi_scalar_enum_list_payload(ok.as_ref())
+                    && is_c_abi_scalar_enum_list_payload(err.as_ref()))
                 || is_c_abi_option_str_result(ty)
         }
         _ => false,
@@ -3167,8 +3183,8 @@ mod tests {
         assert_eq!(enum_value_sig.params[0].ownership, AbiOwnership::Copy);
         assert_eq!(enum_value_sig.ret_class, AbiClass::ScalarUserEnum);
         assert_eq!(enum_value_sig.ret_ownership, AbiOwnership::Copy);
-        // D418: multi-field scalar user-enum values and list elements are copy
-        // values, while Option/Result payloads stay zero/one-field only.
+        // D418/D419: multi-field scalar user-enum values, list elements, and
+        // Option/Result payloads/rows are copy values.
         let wide_enum = Type::Enum {
             name: "Wide".to_string(),
             variants: vec![
@@ -3213,23 +3229,36 @@ mod tests {
                 .abi_class,
             AbiClass::List
         );
-        for bad in [
+        for payload_ty in [
             Type::Option(Box::new(wide_enum.clone())),
             Type::Result(Box::new(wide_enum.clone()), Box::new(wide_enum.clone())),
             Type::List(Box::new(Type::Option(Box::new(wide_enum.clone())))),
+            Type::List(Box::new(Type::Result(
+                Box::new(wide_enum.clone()),
+                Box::new(wide_enum.clone()),
+            ))),
         ] {
-            let bad = Function {
-                symbol: "octo_fn_bad_wide_enum".to_string(),
+            let good = Function {
+                symbol: "octo_fn_wide_enum_payload".to_string(),
                 entry: 0,
-                params: vec![(VReg(0), bad)],
-                ret_ty: Type::Unit,
+                params: vec![(VReg(0), payload_ty.clone())],
+                ret_ty: payload_ty.clone(),
                 blocks: vec![Block {
                     id: 0,
                     insts: Vec::new(),
                     terminator: Terminator::Return(None),
                 }],
             };
-            assert!(bad.export_signature(AbiFlavor::C, "bad_wide_enum").is_err());
+            let sig = good
+                .export_signature(AbiFlavor::C, "wide_enum_payload")
+                .expect("wide scalar user enum payload/row C signature");
+            if matches!(payload_ty, Type::List(_)) {
+                assert_eq!(sig.params[0].ownership, AbiOwnership::Owned);
+                assert_eq!(sig.ret_ownership, AbiOwnership::CallerOwned);
+            } else {
+                assert_eq!(sig.params[0].ownership, AbiOwnership::Copy);
+                assert_eq!(sig.ret_ownership, AbiOwnership::Copy);
+            }
         }
         // D347: standalone affine-payload user-enum values are owned values.
         let affine_enum_value = Function {

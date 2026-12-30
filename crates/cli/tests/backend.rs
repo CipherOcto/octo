@@ -21691,3 +21691,517 @@ def main():
     let expected = "1\n9\n-4\n11\n0\n-5\n1\n1\n2\n5\n3\n1\n0\n0\n1510\n2123\n1\n1\n3\n1\n4\n0\n1\n1\n0\n2\n3\n4\n1\n5\n0\n4\n0\n5\n1\n0\n6\n-2\n4\n1\n-1\n0\n";
     assert_eq!(stdout(&llvm_run), expected);
 }
+
+#[test]
+fn owned_library_exports_wide_scalar_user_enum_option_results_and_lists() {
+    let temp = TempDir::new("library-wide-scalar-user-enum-option-results");
+    let source = temp
+        .path()
+        .join("owned_wide_scalar_user_enum_option_results.octo");
+    fs::write(
+        &source,
+        r#"enum Wide:
+    Empty
+    Pair(Int, Bool)
+    Triple(Bool, Int, Int)
+    Quad(Int, Bool, Int, Bool)
+
+enum Wide3:
+    Empty
+    Pair(Int, Bool)
+    Triple(Bool, Int, Int)
+
+export "C" def echo_opt(x: Option[Wide]) -> Option[Wide]:
+    return x
+
+export "C" def make_opt() -> Option[Wide]:
+    return Some(Wide.Quad(7, True, -3, False))
+
+export "C" def make_none() -> Option[Wide]:
+    none_opt: Option[Wide] = None
+    return none_opt
+
+export "C" def echo_res(x: Result[Wide, Wide3]) -> Result[Wide, Wide3]:
+    return x
+
+export "C" def make_res_ok() -> Result[Wide, Wide3]:
+    return Ok(Wide.Triple(True, -2, 8))
+
+export "C" def make_res_err() -> Result[Wide, Wide3]:
+    return Err(Wide3.Triple(True, -4, 9))
+
+export "C" def echo_opt_rows(xs: List[Option[Wide]]) -> List[Option[Wide]]:
+    return xs
+
+export "C" def make_opt_rows() -> List[Option[Wide]]:
+    return [Some(Wide.Pair(1, True)), None, Some(Wide.Quad(4, True, 5, False))]
+
+export "C" def echo_res_rows(xs: List[Result[Wide, Wide3]]) -> List[Result[Wide, Wide3]]:
+    return xs
+
+export "C" def make_res_rows() -> List[Result[Wide, Wide3]]:
+    return [Ok(Wide.Quad(2, False, -3, True)), Err(Wide3.Pair(7, True)), Err(Wide3.Triple(False, 8, 9))]
+"#,
+    )
+    .expect("write wide scalar user enum option/result library fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let owned_archive = temp.path().join("libwideenumoptown.a");
+    let llvm_archive = temp.path().join("libwideenumoptllvm.a");
+    for (backend, archive) in [(Some("owned"), &owned_archive), (None, &llvm_archive)] {
+        let build = octo(backend)
+            .args([
+                "build",
+                source_str,
+                "--library",
+                "-o",
+                archive.to_str().unwrap(),
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "library build failed: {}",
+            stderr(&build)
+        );
+    }
+    let runtime = temp.path().join("libocto_runtime_host.a");
+    let runtime_build = octo(None)
+        .args(["runtime", "--host", "-o"])
+        .arg(&runtime)
+        .output()
+        .expect("octo runtime starts");
+    assert!(
+        runtime_build.status.success(),
+        "host runtime write failed: {}",
+        stderr(&runtime_build)
+    );
+    let host_source = temp.path().join("host.rs");
+    fs::write(
+        &host_source,
+        r#"#[repr(C)]
+#[derive(Clone, Copy)]
+struct CWide { tag: i64, a: i64, b: i64, c: i64, d: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct COptWide { outer: i64, w: CWide }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CResWide { outer: i64, w: CWide }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CList { ptr: *mut u8, len: i64 }
+unsafe extern "C" {
+    fn echo_opt(x: COptWide) -> COptWide;
+    fn make_opt() -> COptWide;
+    fn make_none() -> COptWide;
+    fn echo_res(x: CResWide) -> CResWide;
+    fn make_res_ok() -> CResWide;
+    fn make_res_err() -> CResWide;
+    fn echo_opt_rows(xs: CList) -> CList;
+    fn make_opt_rows() -> CList;
+    fn echo_res_rows(xs: CList) -> CList;
+    fn make_res_rows() -> CList;
+    fn octo_alloc(size: i64) -> *mut u8;
+    fn octo_free(ptr: *mut u8);
+    fn octo_runtime_finish();
+}
+fn take_rows<T: Copy>(list: CList) -> Vec<T> {
+    let rows = if list.len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(list.ptr as *const T, list.len as usize) }.to_vec()
+    };
+    if !list.ptr.is_null() {
+        unsafe { octo_free(list.ptr) };
+    }
+    rows
+}
+fn opt_text(o: COptWide) -> String {
+    format!("{},{},{},{},{},{}", o.outer, o.w.tag, o.w.a, o.w.b, o.w.c, o.w.d)
+}
+fn res_text(r: CResWide) -> String {
+    format!("{},{},{},{},{},{}", r.outer, r.w.tag, r.w.a, r.w.b, r.w.c, r.w.d)
+}
+fn rows_text<T: Copy>(rows: &[T], render: fn(T) -> String) -> String {
+    format!(
+        "{}:{}",
+        rows.len(),
+        rows.iter().map(|r| render(*r)).collect::<Vec<_>>().join(";")
+    )
+}
+fn main() {
+    unsafe {
+        let o = echo_opt(COptWide { outer: 0, w: CWide { tag: 2, a: 9, b: -2, c: 4, d: 77 } });
+        println!("echo_opt_triple={}", opt_text(o));
+        let o = echo_opt(COptWide { outer: 7, w: CWide { tag: 1, a: 5, b: 1, c: 2, d: 3 } });
+        println!("echo_opt_none={}", opt_text(o));
+        let o = echo_opt(COptWide { outer: 0, w: CWide { tag: 9, a: 2, b: 0, c: -5, d: 3 } });
+        println!("echo_opt_bad_inner={}", opt_text(o));
+        println!("make_opt={}", opt_text(make_opt()));
+        println!("make_none={}", opt_text(make_none()));
+        let r = echo_res(CResWide { outer: 0, w: CWide { tag: 3, a: 2, b: 0, c: -3, d: 1 } });
+        println!("echo_res_ok={}", res_text(r));
+        let r = echo_res(CResWide { outer: 2, w: CWide { tag: 2, a: 5, b: -7, c: 8, d: 99 } });
+        println!("echo_res_err={}", res_text(r));
+        let r = echo_res(CResWide { outer: 0, w: CWide { tag: 9, a: 0, b: 4, c: -2, d: 7 } });
+        println!("echo_res_bad_inner={}", res_text(r));
+        println!("make_res_ok={}", res_text(make_res_ok()));
+        println!("make_res_err={}", res_text(make_res_err()));
+        let ptr = octo_alloc(3 * std::mem::size_of::<COptWide>() as i64);
+        (ptr as *mut COptWide).write(COptWide {
+            outer: 0,
+            w: CWide { tag: 1, a: 1, b: 1, c: 99, d: 99 },
+        });
+        (ptr.add(std::mem::size_of::<COptWide>()) as *mut COptWide).write(COptWide {
+            outer: 1,
+            w: CWide { tag: 2, a: 3, b: 4, c: 5, d: 6 },
+        });
+        (ptr.add(2 * std::mem::size_of::<COptWide>()) as *mut COptWide).write(COptWide {
+            outer: 0,
+            w: CWide { tag: 9, a: 4, b: 0, c: -5, d: 2 },
+        });
+        let xs = echo_opt_rows(CList { ptr, len: 3 });
+        let out = take_rows::<COptWide>(xs);
+        println!("echo_opt_rows={}", rows_text(&out, opt_text));
+        let out = take_rows::<COptWide>(make_opt_rows());
+        println!("make_opt_rows={}", rows_text(&out, opt_text));
+        let ptr = octo_alloc(2 * std::mem::size_of::<CResWide>() as i64);
+        (ptr as *mut CResWide).write(CResWide {
+            outer: 0,
+            w: CWide { tag: 2, a: 0, b: 6, c: 7, d: 8 },
+        });
+        (ptr.add(std::mem::size_of::<CResWide>()) as *mut CResWide).write(CResWide {
+            outer: 5,
+            w: CWide { tag: 2, a: 9, b: 1, c: -3, d: 4 },
+        });
+        let xs = echo_res_rows(CList { ptr, len: 2 });
+        let out = take_rows::<CResWide>(xs);
+        println!("echo_res_rows={}", rows_text(&out, res_text));
+        let out = take_rows::<CResWide>(make_res_rows());
+        println!("make_res_rows={}", rows_text(&out, res_text));
+        octo_runtime_finish();
+    }
+}
+"#,
+    )
+    .expect("write wide scalar user enum option/result host fixture");
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+    let compile_host = |library: &str, name: &str| {
+        let exe = temp.path().join(name);
+        let compile = Command::new(&rustc)
+            .args(["--edition=2024", "-C", "opt-level=2"])
+            .arg(&host_source)
+            .arg("-L")
+            .arg(format!("native={}", temp.path().display()))
+            .args(["-l", library, "-l", "static=octo_runtime_host", "-o"])
+            .arg(&exe)
+            .output()
+            .expect("rustc starts");
+        assert!(
+            compile.status.success(),
+            "host compile failed for {library}: {}",
+            stderr(&compile)
+        );
+        exe
+    };
+    let owned_host = compile_host("static=wideenumoptown", "host-owned");
+    let llvm_host = compile_host("static=wideenumoptllvm", "host-llvm");
+    let owned_ran = Command::new(&owned_host).output().expect("owned host runs");
+    let llvm_ran = Command::new(&llvm_host).output().expect("llvm host runs");
+    assert_eq!(
+        owned_ran.status.code(),
+        Some(0),
+        "owned stderr: {}",
+        stderr(&owned_ran)
+    );
+    assert_eq!(stderr(&owned_ran), "");
+    assert_eq!(
+        llvm_ran.status.code(),
+        Some(0),
+        "llvm stderr: {}",
+        stderr(&llvm_ran)
+    );
+    assert_eq!(stderr(&llvm_ran), "");
+    assert_eq!(
+        stdout(&owned_ran),
+        stdout(&llvm_ran),
+        "owned and LLVM library host outputs differ"
+    );
+    let expected = "echo_opt_triple=0,2,1,-2,4,0\necho_opt_none=1,0,0,0,0,0\necho_opt_bad_inner=0,3,2,0,-5,1\nmake_opt=0,3,7,1,-3,0\nmake_none=1,0,0,0,0,0\necho_res_ok=0,3,2,0,-3,1\necho_res_err=1,2,1,-7,8,0\necho_res_bad_inner=0,3,0,1,-2,1\nmake_res_ok=0,2,1,-2,8,0\nmake_res_err=1,2,1,-4,9,0\necho_opt_rows=3:0,1,1,1,0,0;1,0,0,0,0,0;0,3,4,0,-5,1\nmake_opt_rows=3:0,1,1,1,0,0;1,0,0,0,0,0;0,3,4,1,5,0\necho_res_rows=2:0,2,0,6,7,0;1,2,1,1,-3,0\nmake_res_rows=3:0,3,2,0,-3,1;1,1,7,1,0,0;1,2,0,8,9,0\n";
+    assert_eq!(stdout(&owned_ran), expected);
+    assert_eq!(stdout(&llvm_ran), expected);
+}
+
+#[test]
+fn owned_extern_c_wide_scalar_user_enums_option_results_match_llvm() {
+    let temp = TempDir::new("extern-wide-scalar-user-enum-option-results");
+    let bridge_source = temp.path().join("bridge.rs");
+    fs::write(
+        &bridge_source,
+        r#"#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CWide { pub tag: i64, pub a: i64, pub b: i64, pub c: i64, pub d: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct COptWide { pub outer: i64, pub w: CWide }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CResWide { pub outer: i64, pub w: CWide }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CList { pub ptr: *mut u8, pub len: i64 }
+unsafe extern "C" {
+    fn octo_alloc(size: i64) -> *mut u8;
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_make() -> COptWide {
+    COptWide { outer: 0, w: CWide { tag: 1, a: 3, b: 1, c: 0, d: 0 } }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_none() -> COptWide {
+    COptWide { outer: 1, w: CWide { tag: 0, a: 0, b: 0, c: 0, d: 0 } }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_bad_outer() -> COptWide {
+    COptWide { outer: 7, w: CWide { tag: 2, a: 5, b: 1, c: 2, d: 3 } }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_echo(x: COptWide) -> COptWide {
+    x
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_make_ok() -> CResWide {
+    CResWide { outer: 0, w: CWide { tag: 3, a: 7, b: 1, c: -3, d: 0 } }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_make_err() -> CResWide {
+    CResWide { outer: 1, w: CWide { tag: 2, a: 1, b: -4, c: 9, d: 0 } }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_bad_outer() -> CResWide {
+    CResWide { outer: 9, w: CWide { tag: 1, a: 5, b: 1, c: 2, d: 3 } }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_bad_inner() -> CResWide {
+    CResWide { outer: 0, w: CWide { tag: 9, a: 2, b: 0, c: -5, d: 3 } }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_echo(x: CResWide) -> CResWide {
+    x
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_rows_echo(xs: CList) -> CList {
+    xs
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_rows_echo(xs: CList) -> CList {
+    xs
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_rows_make() -> CList {
+    let rows = [
+        COptWide { outer: 0, w: CWide { tag: 1, a: 2, b: 9, c: 7, d: 5 } },
+        COptWide { outer: 4, w: CWide { tag: 2, a: 1, b: 2, c: 3, d: 4 } },
+        COptWide { outer: 0, w: CWide { tag: 8, a: 6, b: 1, c: -2, d: 0 } },
+    ];
+    let ptr = unsafe { octo_alloc((rows.len() * std::mem::size_of::<COptWide>()) as i64) };
+    for (index, row) in rows.iter().enumerate() {
+        unsafe {
+            (ptr.add(index * std::mem::size_of::<COptWide>()) as *mut COptWide).write(*row)
+        };
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_rows_make() -> CList {
+    let rows = [
+        CResWide { outer: 0, w: CWide { tag: 3, a: 3, b: 1, c: -4, d: 1 } },
+        CResWide { outer: 1, w: CWide { tag: 2, a: 2, b: 7, c: -8, d: 9 } },
+        CResWide { outer: 3, w: CWide { tag: 0, a: 11, b: 12, c: 13, d: 14 } },
+    ];
+    let ptr = unsafe { octo_alloc((rows.len() * std::mem::size_of::<CResWide>()) as i64) };
+    for (index, row) in rows.iter().enumerate() {
+        unsafe {
+            (ptr.add(index * std::mem::size_of::<CResWide>()) as *mut CResWide).write(*row)
+        };
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+"#,
+    )
+    .expect("write wide scalar user enum option/result bridge");
+    let bridge = temp
+        .path()
+        .join("libocto_wide_scalar_user_enum_optres_bridge.so");
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+    let cdylib = Command::new(&rustc)
+        .args([
+            "--edition=2024",
+            "-C",
+            "panic=abort",
+            "-C",
+            "opt-level=2",
+            "--crate-type=cdylib",
+            "-o",
+        ])
+        .arg(&bridge)
+        .arg(&bridge_source)
+        .output()
+        .expect("rustc starts");
+    assert!(
+        cdylib.status.success(),
+        "failed to build bridge cdylib: {}",
+        stderr(&cdylib)
+    );
+    let source = temp
+        .path()
+        .join("extern_wide_scalar_user_enum_option_results.octo");
+    fs::write(
+        &source,
+        r#"enum Wide:
+    Empty
+    Pair(Int, Bool)
+    Triple(Bool, Int, Int)
+    Quad(Int, Bool, Int, Bool)
+
+enum Wide3:
+    Empty
+    Pair(Int, Bool)
+    Triple(Bool, Int, Int)
+
+extern "C":
+    def rs_opt_make() -> Option[Wide]
+    def rs_opt_none() -> Option[Wide]
+    def rs_opt_bad_outer() -> Option[Wide]
+    def rs_opt_echo(x: Option[Wide]) -> Option[Wide]
+    def rs_res_make_ok() -> Result[Wide, Wide3]
+    def rs_res_make_err() -> Result[Wide, Wide3]
+    def rs_res_bad_outer() -> Result[Wide, Wide3]
+    def rs_res_bad_inner() -> Result[Wide, Wide3]
+    def rs_res_echo(x: Result[Wide, Wide3]) -> Result[Wide, Wide3]
+    def rs_opt_rows_echo(xs: List[Option[Wide]]) -> List[Option[Wide]]
+    def rs_res_rows_echo(xs: List[Result[Wide, Wide3]]) -> List[Result[Wide, Wide3]]
+    def rs_opt_rows_make() -> List[Option[Wide]]
+    def rs_res_rows_make() -> List[Result[Wide, Wide3]]
+
+def bit(value: Bool) -> Int:
+    if value:
+        return 1
+    return 0
+
+def show_wide(w: Wide):
+    match w:
+        case Wide.Empty:
+            print(0)
+            print(0)
+            print(0)
+            print(0)
+            print(0)
+        case Wide.Pair(a, b):
+            print(1)
+            print(a)
+            print(bit(b))
+            print(0)
+            print(0)
+        case Wide.Triple(b, a, c):
+            print(2)
+            print(bit(b))
+            print(a)
+            print(c)
+            print(0)
+        case Wide.Quad(a, b, c, d):
+            print(3)
+            print(a)
+            print(bit(b))
+            print(c)
+            print(bit(d))
+
+def show_wide3(w: Wide3):
+    match w:
+        case Wide3.Empty:
+            print(0)
+            print(0)
+            print(0)
+            print(0)
+        case Wide3.Pair(a, b):
+            print(1)
+            print(a)
+            print(bit(b))
+            print(0)
+        case Wide3.Triple(b, a, c):
+            print(2)
+            print(bit(b))
+            print(a)
+            print(c)
+
+def show_opt(o: Option[Wide]):
+    match o:
+        case Some(w):
+            print(0)
+            show_wide(w)
+        case None:
+            print(1)
+            print(0)
+            print(0)
+            print(0)
+            print(0)
+            print(0)
+
+def show_res(r: Result[Wide, Wide3]):
+    match r:
+        case Ok(w):
+            print(0)
+            show_wide(w)
+        case Err(e):
+            print(1)
+            show_wide3(e)
+            print(0)
+
+def main():
+    show_opt(rs_opt_make())
+    show_opt(rs_opt_none())
+    show_opt(rs_opt_bad_outer())
+    show_opt(rs_opt_echo(Some(Wide.Quad(1, True, 2, False))))
+    show_res(rs_res_make_ok())
+    show_res(rs_res_make_err())
+    show_res(rs_res_bad_outer())
+    show_res(rs_res_bad_inner())
+    show_res(rs_res_echo(Err(Wide3.Triple(False, -1, 4))))
+    os: List[Option[Wide]] = [Some(Wide.Pair(2, False)), None]
+    oy: List[Option[Wide]] = rs_opt_rows_echo(os)
+    for i in 0..len(oy):
+        show_opt(oy[i])
+    oz: List[Option[Wide]] = rs_opt_rows_make()
+    for i in 0..len(oz):
+        show_opt(oz[i])
+    rs: List[Result[Wide, Wide3]] = [Ok(Wide.Quad(1, True, 2, False)), Err(Wide3.Pair(4, False))]
+    ry: List[Result[Wide, Wide3]] = rs_res_rows_echo(rs)
+    for i in 0..len(ry):
+        show_res(ry[i])
+    rz: List[Result[Wide, Wide3]] = rs_res_rows_make()
+    for i in 0..len(rz):
+        show_res(rz[i])
+"#,
+    )
+    .expect("write extern wide scalar user enum option/result fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let bridge_str = bridge.to_str().expect("utf-8 path");
+    let llvm_run = octo(None)
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("llvm run starts");
+    let owned_run = octo(Some("owned"))
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("owned run starts");
+    assert_eq!(
+        owned_run.status.code(),
+        llvm_run.status.code(),
+        "exit mismatch; owned stderr: {}",
+        stderr(&owned_run)
+    );
+    assert_eq!(stdout(&owned_run), stdout(&llvm_run), "stdout mismatch");
+    assert_eq!(stderr(&owned_run), stderr(&llvm_run), "stderr mismatch");
+    let expected = "0\n1\n3\n1\n0\n0\n1\n0\n0\n0\n0\n0\n1\n0\n0\n0\n0\n0\n0\n3\n1\n1\n2\n0\n0\n3\n7\n1\n-3\n0\n1\n2\n1\n-4\n9\n0\n1\n1\n5\n1\n0\n0\n0\n3\n2\n0\n-5\n1\n1\n2\n0\n-1\n4\n0\n0\n1\n2\n0\n0\n0\n1\n0\n0\n0\n0\n0\n0\n1\n2\n1\n0\n0\n1\n0\n0\n0\n0\n0\n0\n3\n6\n1\n-2\n0\n0\n3\n1\n1\n2\n0\n1\n1\n4\n0\n0\n0\n0\n3\n3\n1\n-4\n1\n1\n2\n1\n7\n-8\n0\n1\n0\n0\n0\n0\n0\n";
+    assert_eq!(stdout(&llvm_run), expected);
+}

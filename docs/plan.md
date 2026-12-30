@@ -1103,7 +1103,12 @@ semantics, tests, and measurements.
      number of `Int`/`Bool` fields per variant with per-wide-enum
      `%T.CEnum_<Name>` rows, shared `abi.rs` SysV memory placement for
      multi-field enums, LLVM/owned/wasm conversions, and unchanged
-     zero-/one-field `Option`/`Result` payload bounds.
+     zero-/one-field `Option`/`Result` payload bounds, and D419 extends C-ABI
+     `Option`/`Result` payloads and list rows over scalar user enums to any
+     number of `Int`/`Bool` fields per variant with widened
+     `%T.COptionEnum_<Name>`/`%T.CResultEnum_<Ok>_<Err>` rows, shared
+     `abi.rs` SysV memory placement, LLVM/owned/wasm conversions, and
+     differential/wasm tests.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

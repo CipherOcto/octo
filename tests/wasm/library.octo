@@ -1242,3 +1242,39 @@ export "C" def wasm_wide_rows_echo(xs: List[WEnum]) -> List[WEnum]:
 
 export "C" def wasm_wide_rows_make() -> List[WEnum]:
     return [WEnum.Empty, WEnum.Pair(1, True), WEnum.Triple(False, 2, 3), WEnum.Quad(4, True, 5, False)]
+
+enum WNarrow:
+    Empty
+    Pair(Int, Bool)
+    Triple(Bool, Int, Int)
+
+export "C" def wasm_wide_opt_echo(x: Option[WEnum]) -> Option[WEnum]:
+    return x
+
+export "C" def wasm_wide_opt_make() -> Option[WEnum]:
+    return Some(WEnum.Quad(7, True, -3, False))
+
+export "C" def wasm_wide_opt_none() -> Option[WEnum]:
+    o: Option[WEnum] = None
+    return o
+
+export "C" def wasm_wide_res_echo(x: Result[WEnum, WNarrow]) -> Result[WEnum, WNarrow]:
+    return x
+
+export "C" def wasm_wide_res_ok() -> Result[WEnum, WNarrow]:
+    return Ok(WEnum.Triple(True, -2, 8))
+
+export "C" def wasm_wide_res_err() -> Result[WEnum, WNarrow]:
+    return Err(WNarrow.Triple(True, -4, 9))
+
+export "C" def wasm_wide_opt_rows_echo(xs: List[Option[WEnum]]) -> List[Option[WEnum]]:
+    return xs
+
+export "C" def wasm_wide_opt_rows_make() -> List[Option[WEnum]]:
+    return [Some(WEnum.Pair(1, True)), None, Some(WEnum.Quad(4, True, 5, False))]
+
+export "C" def wasm_wide_res_rows_echo(xs: List[Result[WEnum, WNarrow]]) -> List[Result[WEnum, WNarrow]]:
+    return xs
+
+export "C" def wasm_wide_res_rows_make() -> List[Result[WEnum, WNarrow]]:
+    return [Ok(WEnum.Quad(2, False, -3, True)), Err(WNarrow.Pair(7, True)), Err(WNarrow.Triple(False, 8, 9))]

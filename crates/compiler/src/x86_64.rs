@@ -469,23 +469,60 @@ fn c_abi_scalar_user_enum_ty(program: &mir::Program, ty: &Ty) -> bool {
         })
 }
 
-/// True for a scalar user enum admissible as an `Option`/`Result` C-ABI
-/// payload: every variant has zero or one `Int`/`Bool` field (D357/D358).
+/// True for a scalar user enum admissible as a standalone `Option`/`Result`
+/// C-ABI payload: every variant has any number of `Int`/`Bool` fields
+/// (D357/D358, D419).
 fn c_abi_scalar_user_enum_payload_ty(program: &mir::Program, ty: &Ty) -> bool {
-    let Ty::Enum(name) = ty else {
-        return false;
+    c_abi_scalar_user_enum_ty(program, ty)
+}
+
+/// C-ABI qword count of one enum-shaped payload row inside an
+/// `Option`/`Result`: a scalar user enum uses its D418 C row width, while
+/// built-in scalar `Option`/`Result` payloads use their two-word row (D419).
+fn c_abi_enum_payload_c_qwords(program: &mir::Program, ty: &Ty) -> usize {
+    match ty {
+        Ty::Enum(_) => c_abi_scalar_user_enum_c_qwords(program, ty),
+        Ty::Option(inner) if matches!(inner.as_ref(), Ty::Int | Ty::Bool) => 2,
+        Ty::Result(ok, err)
+            if matches!(ok.as_ref(), Ty::Int | Ty::Bool)
+                && matches!(err.as_ref(), Ty::Int | Ty::Bool) =>
+        {
+            2
+        }
+        _ => unreachable!("C ABI enum-shaped payload expected"),
+    }
+}
+
+/// C-ABI qword count of an enum-payload `Option[P]` row (D357, D419): one
+/// outer tag word plus the payload C row words. Narrow payloads keep the
+/// legacy three-word row.
+fn c_abi_enum_option_qwords(program: &mir::Program, ty: &Ty) -> usize {
+    let Ty::Option(inner) = ty else {
+        unreachable!("C ABI enum option type expected")
     };
-    let Some(def) = program.enums.iter().find(|def| &def.name == name) else {
-        return false;
+    1 + c_abi_enum_payload_c_qwords(program, inner)
+}
+
+/// C-ABI qword count of an enum-payload `Result[P, Q]` row (D357, D419): one
+/// outer tag word plus the wider payload C row words. Narrow payloads keep
+/// the legacy three-word row.
+fn c_abi_enum_result_qwords(program: &mir::Program, ty: &Ty) -> usize {
+    let Ty::Result(ok, err) = ty else {
+        unreachable!("C ABI enum result type expected")
     };
-    !def.variants.is_empty()
-        && def.variants.iter().all(|variant| variant.fields.len() <= 1)
-        && def.variants.iter().all(|variant| {
-            variant
-                .fields
-                .iter()
-                .all(|field| matches!(field, Ty::Int | Ty::Bool))
-        })
+    1 + c_abi_enum_payload_c_qwords(program, ok).max(c_abi_enum_payload_c_qwords(program, err))
+}
+
+/// True when an enum-payload `Option[P]` row is wider than the legacy
+/// three-word row (D419).
+fn c_abi_enum_option_wide(program: &mir::Program, ty: &Ty) -> bool {
+    c_abi_enum_option_ty(program, ty) && c_abi_enum_option_qwords(program, ty) > 3
+}
+
+/// True when an enum-payload `Result[P, Q]` row is wider than the legacy
+/// three-word row (D419).
+fn c_abi_enum_result_wide(program: &mir::Program, ty: &Ty) -> bool {
+    c_abi_enum_result_ty(program, ty) && c_abi_enum_result_qwords(program, ty) > 3
 }
 
 /// Widest-variant field count of a validated scalar user enum (D418).
@@ -593,16 +630,18 @@ fn c_abi_scalar_enum_payload_ty(program: &mir::Program, ty: &Ty) -> bool {
         || c_abi_scalar_result_ty(ty)
 }
 
-/// True for a standalone enum-shaped `Option[P]` C-ABI value (D357 user
-/// enum payload; D361 built-in scalar `Option`/`Result` payload). Nested
-/// scalar `Option[Option[Int|Bool]]` keeps its own class (D327).
+/// True for a standalone enum-shaped `Option[P]` C-ABI value (D357/D419
+/// user enum payloads of any width; D361 built-in scalar `Option`/`Result`
+/// payload). Nested scalar `Option[Option[Int|Bool]]` keeps its own class
+/// (D327).
 fn c_abi_enum_option_ty(program: &mir::Program, ty: &Ty) -> bool {
     !c_abi_nested_scalar_option_ty(ty)
         && matches!(ty, Ty::Option(inner) if c_abi_scalar_enum_payload_ty(program, inner))
 }
 
-/// True for a standalone enum-shaped `Result[P, Q]` C-ABI value (D357 user
-/// enum payloads; D361 built-in scalar `Option`/`Result` payloads).
+/// True for a standalone enum-shaped `Result[P, Q]` C-ABI value (D357/D419
+/// user enum payloads of any width; D361 built-in scalar `Option`/`Result`
+/// payloads).
 fn c_abi_enum_result_ty(program: &mir::Program, ty: &Ty) -> bool {
     matches!(ty, Ty::Result(ok, err)
         if c_abi_scalar_enum_payload_ty(program, ok) && c_abi_scalar_enum_payload_ty(program, err))
@@ -823,17 +862,18 @@ fn c_abi_struct_result_list_ty(program: &mir::Program, ty: &Ty) -> bool {
 }
 
 /// C-ABI lists whose immediate element is `Option[E]` over a validated
-/// scalar-payload user enum (D358); C rows are fixed 24-byte
-/// `{tag, inner tag, payload}` values while internal owned rows use the enum
-/// layout stride (16 or 24 bytes).
+/// scalar user enum (D358, D419); narrow payloads use legacy 24-byte
+/// `{tag, inner tag, payload}` rows while wide scalar enums use matching
+/// `1 + payload C words` C and internal row strides.
 fn c_abi_enum_option_list_ty(program: &mir::Program, ty: &Ty) -> bool {
     matches!(ty, Ty::List(inner) if c_abi_enum_option_ty(program, inner))
 }
 
 /// C-ABI lists whose immediate element is enum-shaped `Result[P, Q]`
-/// (D358 user enums; D362 built-in scalar `Option`/`Result` payloads); C
-/// rows are fixed 24-byte `{tag, inner tag, payload}` values while internal
-/// owned rows use the enum layout stride (16 or 24 bytes).
+/// (D358/D419 user enums; D362 built-in scalar `Option`/`Result` payloads);
+/// narrow payloads use legacy 24-byte `{tag, inner tag, payload}` rows while
+/// wide scalar enums use matching `1 + wider payload C words` C and internal
+/// row strides.
 fn c_abi_enum_result_list_ty(program: &mir::Program, ty: &Ty) -> bool {
     matches!(ty, Ty::List(inner) if c_abi_enum_result_ty(program, inner))
 }
@@ -1025,6 +1065,12 @@ fn c_abi_param_passing(program: &mir::Program, ty: &Ty) -> Option<CAbiArgPassing
             c_abi_scalar_struct_fields(program, ty).len(),
         )),
         ty if c_abi_scalar_vector_ty(ty) => Some(crate::abi::c_abi_scalar_vector_passing(ty)),
+        ty if c_abi_enum_option_ty(program, ty) => Some(CAbiArgPassing::Memory(
+            c_abi_enum_option_qwords(program, ty) * 8,
+        )),
+        ty if c_abi_enum_result_ty(program, ty) => Some(CAbiArgPassing::Memory(
+            c_abi_enum_result_qwords(program, ty) * 8,
+        )),
         ty if c_abi_large_ty(program, ty) => Some(CAbiArgPassing::Memory(c_abi_large_bytes(ty))),
         _ => None,
     }
@@ -1033,7 +1079,7 @@ fn c_abi_param_passing(program: &mir::Program, ty: &Ty) -> Option<CAbiArgPassing
 /// True when a C-ABI return crosses through a hidden `sret` pointer on native
 /// SysV: large option/result/affine-enum rows, wide scalar vectors, wide
 /// scalar user structs, and multi-field scalar user enums (D393, D415,
-/// D416, D418).
+/// D416, D418, D419).
 fn c_abi_memory_ret_ty(program: &mir::Program, ty: &Ty) -> bool {
     c_abi_large_ty(program, ty)
         || c_abi_scalar_struct_wide(program, ty)
@@ -8499,86 +8545,100 @@ impl<'a> Emitter<'a> {
                         let CallArg::Value(operand) = arg else {
                             unreachable!("validated")
                         };
-                        let Ty::Option(inner) = ty else {
-                            unreachable!("validated")
-                        };
-                        let inner_ty = inner.as_ref();
-                        let inner_has_payload = enum_info_ty(self.program, inner_ty)
-                            .map(|info| info.qwords >= 2)
-                            .unwrap_or(false);
-                        let none = self.label("extern_optenum_none");
-                        let ready = self.label("extern_optenum_ready");
-                        let field2 = self.scratch_slot(block, 2);
-                        self.emit_enum_operand_base(function, operand, "r11");
-                        let _ = writeln!(self.out, "  mov rax, qword ptr [r11]");
-                        let _ = writeln!(self.out, "  mov r9, qword ptr [r11 + 8]");
-                        if inner_has_payload {
-                            let _ = writeln!(self.out, "  mov r10, qword ptr [r11 + 16]");
+                        if c_abi_enum_option_wide(self.program, ty) {
+                            self.emit_enum_operand_base(function, operand, "rdi");
+                            let addr = self.scratch_lea(block);
+                            let _ = writeln!(self.out, "  lea rsi, {addr}");
+                            self.emit_wide_enum_option_row(ty, "rdi", "rsi", "extern_optenum_arg");
                         } else {
-                            let _ = writeln!(self.out, "  xor r10d, r10d");
+                            let Ty::Option(inner) = ty else {
+                                unreachable!("validated")
+                            };
+                            let inner_ty = inner.as_ref();
+                            let inner_has_payload = enum_info_ty(self.program, inner_ty)
+                                .map(|info| info.qwords >= 2)
+                                .unwrap_or(false);
+                            let none = self.label("extern_optenum_none");
+                            let ready = self.label("extern_optenum_ready");
+                            let field2 = self.scratch_slot(block, 2);
+                            self.emit_enum_operand_base(function, operand, "r11");
+                            let _ = writeln!(self.out, "  mov rax, qword ptr [r11]");
+                            let _ = writeln!(self.out, "  mov r9, qword ptr [r11 + 8]");
+                            if inner_has_payload {
+                                let _ = writeln!(self.out, "  mov r10, qword ptr [r11 + 16]");
+                            } else {
+                                let _ = writeln!(self.out, "  xor r10d, r10d");
+                            }
+                            let _ = writeln!(self.out, "  test rax, rax");
+                            let _ = writeln!(self.out, "  setne al");
+                            let _ = writeln!(self.out, "  movzx eax, al");
+                            let _ = writeln!(self.out, "  mov qword ptr {field0}, rax");
+                            let _ = writeln!(self.out, "  test rax, rax");
+                            let _ = writeln!(self.out, "  jne {none}");
+                            self.emit_user_enum_normalize(inner_ty, "extern_optenum_arg");
+                            let _ = writeln!(self.out, "  mov qword ptr {field1}, r11");
+                            let _ = writeln!(self.out, "  mov qword ptr {field2}, rsi");
+                            let _ = writeln!(self.out, "  jmp {ready}");
+                            let _ = writeln!(self.out, "{none}:");
+                            let _ = writeln!(self.out, "  mov qword ptr {field1}, 0");
+                            let _ = writeln!(self.out, "  mov qword ptr {field2}, 0");
+                            let _ = writeln!(self.out, "{ready}:");
                         }
-                        let _ = writeln!(self.out, "  test rax, rax");
-                        let _ = writeln!(self.out, "  setne al");
-                        let _ = writeln!(self.out, "  movzx eax, al");
-                        let _ = writeln!(self.out, "  mov qword ptr {field0}, rax");
-                        let _ = writeln!(self.out, "  test rax, rax");
-                        let _ = writeln!(self.out, "  jne {none}");
-                        self.emit_user_enum_normalize(inner_ty, "extern_optenum_arg");
-                        let _ = writeln!(self.out, "  mov qword ptr {field1}, r11");
-                        let _ = writeln!(self.out, "  mov qword ptr {field2}, rsi");
-                        let _ = writeln!(self.out, "  jmp {ready}");
-                        let _ = writeln!(self.out, "{none}:");
-                        let _ = writeln!(self.out, "  mov qword ptr {field1}, 0");
-                        let _ = writeln!(self.out, "  mov qword ptr {field2}, 0");
-                        let _ = writeln!(self.out, "{ready}:");
                     }
                     ty if c_abi_enum_result_ty(self.program, ty) => {
                         let CallArg::Value(operand) = arg else {
                             unreachable!("validated")
                         };
-                        let Ty::Result(ok, err) = ty else {
-                            unreachable!("validated")
-                        };
-                        let ok_ty = ok.as_ref();
-                        let err_ty = err.as_ref();
-                        let ok_has_payload = enum_info_ty(self.program, ok_ty)
-                            .map(|info| info.qwords >= 2)
-                            .unwrap_or(false);
-                        let err_has_payload = enum_info_ty(self.program, err_ty)
-                            .map(|info| info.qwords >= 2)
-                            .unwrap_or(false);
-                        let err_label = self.label("extern_resenum_err");
-                        let ready = self.label("extern_resenum_ready");
-                        let field2 = self.scratch_slot(block, 2);
-                        self.emit_enum_operand_base(function, operand, "r11");
-                        let _ = writeln!(self.out, "  mov rax, qword ptr [r11]");
-                        let _ = writeln!(self.out, "  test rax, rax");
-                        let _ = writeln!(self.out, "  setne al");
-                        let _ = writeln!(self.out, "  movzx eax, al");
-                        let _ = writeln!(self.out, "  mov qword ptr {field0}, rax");
-                        let _ = writeln!(self.out, "  test rax, rax");
-                        let _ = writeln!(self.out, "  jne {err_label}");
-                        let _ = writeln!(self.out, "  mov r9, qword ptr [r11 + 8]");
-                        if ok_has_payload {
-                            let _ = writeln!(self.out, "  mov r10, qword ptr [r11 + 16]");
+                        if c_abi_enum_result_wide(self.program, ty) {
+                            self.emit_enum_operand_base(function, operand, "rdi");
+                            let addr = self.scratch_lea(block);
+                            let _ = writeln!(self.out, "  lea rsi, {addr}");
+                            self.emit_wide_enum_result_row(ty, "rdi", "rsi", "extern_resenum_arg");
                         } else {
-                            let _ = writeln!(self.out, "  xor r10d, r10d");
+                            let Ty::Result(ok, err) = ty else {
+                                unreachable!("validated")
+                            };
+                            let ok_ty = ok.as_ref();
+                            let err_ty = err.as_ref();
+                            let ok_has_payload = enum_info_ty(self.program, ok_ty)
+                                .map(|info| info.qwords >= 2)
+                                .unwrap_or(false);
+                            let err_has_payload = enum_info_ty(self.program, err_ty)
+                                .map(|info| info.qwords >= 2)
+                                .unwrap_or(false);
+                            let err_label = self.label("extern_resenum_err");
+                            let ready = self.label("extern_resenum_ready");
+                            let field2 = self.scratch_slot(block, 2);
+                            self.emit_enum_operand_base(function, operand, "r11");
+                            let _ = writeln!(self.out, "  mov rax, qword ptr [r11]");
+                            let _ = writeln!(self.out, "  test rax, rax");
+                            let _ = writeln!(self.out, "  setne al");
+                            let _ = writeln!(self.out, "  movzx eax, al");
+                            let _ = writeln!(self.out, "  mov qword ptr {field0}, rax");
+                            let _ = writeln!(self.out, "  test rax, rax");
+                            let _ = writeln!(self.out, "  jne {err_label}");
+                            let _ = writeln!(self.out, "  mov r9, qword ptr [r11 + 8]");
+                            if ok_has_payload {
+                                let _ = writeln!(self.out, "  mov r10, qword ptr [r11 + 16]");
+                            } else {
+                                let _ = writeln!(self.out, "  xor r10d, r10d");
+                            }
+                            self.emit_user_enum_normalize(ok_ty, "extern_resenum_ok_arg");
+                            let _ = writeln!(self.out, "  mov qword ptr {field1}, r11");
+                            let _ = writeln!(self.out, "  mov qword ptr {field2}, rsi");
+                            let _ = writeln!(self.out, "  jmp {ready}");
+                            let _ = writeln!(self.out, "{err_label}:");
+                            let _ = writeln!(self.out, "  mov r9, qword ptr [r11 + 8]");
+                            if err_has_payload {
+                                let _ = writeln!(self.out, "  mov r10, qword ptr [r11 + 16]");
+                            } else {
+                                let _ = writeln!(self.out, "  xor r10d, r10d");
+                            }
+                            self.emit_user_enum_normalize(err_ty, "extern_resenum_err_arg");
+                            let _ = writeln!(self.out, "  mov qword ptr {field1}, r11");
+                            let _ = writeln!(self.out, "  mov qword ptr {field2}, rsi");
+                            let _ = writeln!(self.out, "{ready}:");
                         }
-                        self.emit_user_enum_normalize(ok_ty, "extern_resenum_ok_arg");
-                        let _ = writeln!(self.out, "  mov qword ptr {field1}, r11");
-                        let _ = writeln!(self.out, "  mov qword ptr {field2}, rsi");
-                        let _ = writeln!(self.out, "  jmp {ready}");
-                        let _ = writeln!(self.out, "{err_label}:");
-                        let _ = writeln!(self.out, "  mov r9, qword ptr [r11 + 8]");
-                        if err_has_payload {
-                            let _ = writeln!(self.out, "  mov r10, qword ptr [r11 + 16]");
-                        } else {
-                            let _ = writeln!(self.out, "  xor r10d, r10d");
-                        }
-                        self.emit_user_enum_normalize(err_ty, "extern_resenum_err_arg");
-                        let _ = writeln!(self.out, "  mov qword ptr {field1}, r11");
-                        let _ = writeln!(self.out, "  mov qword ptr {field2}, rsi");
-                        let _ = writeln!(self.out, "{ready}:");
                     }
                     ty if c_abi_scalar_option_ty(ty) => {
                         let CallArg::Value(operand) = arg else {
@@ -9671,85 +9731,99 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(self.out, "{ready}:");
             }
             ty if c_abi_enum_option_ty(self.program, ty) => {
-                let Ty::Option(inner) = ty else {
-                    unreachable!("validated")
-                };
-                let inner_ty = inner.as_ref();
-                let inner_has_payload = enum_info_ty(self.program, inner_ty)
-                    .map(|info| info.qwords >= 2)
-                    .unwrap_or(false);
-                let tag = self.scratch_slot(0, 0);
-                let inner_tag = self.scratch_slot(0, 1);
-                let payload = self.scratch_slot(0, 2);
-                let none = self.label("extern_optenum_ret_none");
-                let ready = self.label("extern_optenum_ret_ready");
-                let _ = writeln!(self.out, "  mov rax, qword ptr {tag}");
-                let _ = writeln!(self.out, "  test rax, rax");
-                let _ = writeln!(self.out, "  setne al");
-                let _ = writeln!(self.out, "  movzx eax, al");
-                let _ = writeln!(self.out, "  mov qword ptr {tag}, rax");
-                let _ = writeln!(self.out, "  test rax, rax");
-                let _ = writeln!(self.out, "  jne {none}");
-                let _ = writeln!(self.out, "  mov r9, qword ptr {inner_tag}");
-                if inner_has_payload {
-                    let _ = writeln!(self.out, "  mov r10, qword ptr {payload}");
+                if c_abi_enum_option_wide(self.program, ty) {
+                    let addr = self.scratch_lea(0);
+                    let _ = writeln!(self.out, "  lea rdi, {addr}");
+                    let _ = writeln!(self.out, "  lea rsi, {addr}");
+                    self.emit_wide_enum_option_row(ty, "rdi", "rsi", "extern_optenum_ret");
                 } else {
-                    let _ = writeln!(self.out, "  xor r10d, r10d");
+                    let Ty::Option(inner) = ty else {
+                        unreachable!("validated")
+                    };
+                    let inner_ty = inner.as_ref();
+                    let inner_has_payload = enum_info_ty(self.program, inner_ty)
+                        .map(|info| info.qwords >= 2)
+                        .unwrap_or(false);
+                    let tag = self.scratch_slot(0, 0);
+                    let inner_tag = self.scratch_slot(0, 1);
+                    let payload = self.scratch_slot(0, 2);
+                    let none = self.label("extern_optenum_ret_none");
+                    let ready = self.label("extern_optenum_ret_ready");
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {tag}");
+                    let _ = writeln!(self.out, "  test rax, rax");
+                    let _ = writeln!(self.out, "  setne al");
+                    let _ = writeln!(self.out, "  movzx eax, al");
+                    let _ = writeln!(self.out, "  mov qword ptr {tag}, rax");
+                    let _ = writeln!(self.out, "  test rax, rax");
+                    let _ = writeln!(self.out, "  jne {none}");
+                    let _ = writeln!(self.out, "  mov r9, qword ptr {inner_tag}");
+                    if inner_has_payload {
+                        let _ = writeln!(self.out, "  mov r10, qword ptr {payload}");
+                    } else {
+                        let _ = writeln!(self.out, "  xor r10d, r10d");
+                    }
+                    self.emit_user_enum_normalize(inner_ty, "extern_optenum_ret");
+                    let _ = writeln!(self.out, "  mov qword ptr {inner_tag}, r11");
+                    let _ = writeln!(self.out, "  mov qword ptr {payload}, rsi");
+                    let _ = writeln!(self.out, "  jmp {ready}");
+                    let _ = writeln!(self.out, "{none}:");
+                    let _ = writeln!(self.out, "  mov qword ptr {inner_tag}, 0");
+                    let _ = writeln!(self.out, "  mov qword ptr {payload}, 0");
+                    let _ = writeln!(self.out, "{ready}:");
                 }
-                self.emit_user_enum_normalize(inner_ty, "extern_optenum_ret");
-                let _ = writeln!(self.out, "  mov qword ptr {inner_tag}, r11");
-                let _ = writeln!(self.out, "  mov qword ptr {payload}, rsi");
-                let _ = writeln!(self.out, "  jmp {ready}");
-                let _ = writeln!(self.out, "{none}:");
-                let _ = writeln!(self.out, "  mov qword ptr {inner_tag}, 0");
-                let _ = writeln!(self.out, "  mov qword ptr {payload}, 0");
-                let _ = writeln!(self.out, "{ready}:");
             }
             ty if c_abi_enum_result_ty(self.program, ty) => {
-                let Ty::Result(ok, err) = ty else {
-                    unreachable!("validated")
-                };
-                let ok_ty = ok.as_ref();
-                let err_ty = err.as_ref();
-                let ok_has_payload = enum_info_ty(self.program, ok_ty)
-                    .map(|info| info.qwords >= 2)
-                    .unwrap_or(false);
-                let err_has_payload = enum_info_ty(self.program, err_ty)
-                    .map(|info| info.qwords >= 2)
-                    .unwrap_or(false);
-                let tag = self.scratch_slot(0, 0);
-                let inner_tag = self.scratch_slot(0, 1);
-                let payload = self.scratch_slot(0, 2);
-                let err_label = self.label("extern_resenum_ret_err");
-                let ready = self.label("extern_resenum_ret_ready");
-                let _ = writeln!(self.out, "  mov rax, qword ptr {tag}");
-                let _ = writeln!(self.out, "  test rax, rax");
-                let _ = writeln!(self.out, "  setne al");
-                let _ = writeln!(self.out, "  movzx eax, al");
-                let _ = writeln!(self.out, "  mov qword ptr {tag}, rax");
-                let _ = writeln!(self.out, "  test rax, rax");
-                let _ = writeln!(self.out, "  jne {err_label}");
-                let _ = writeln!(self.out, "  mov r9, qword ptr {inner_tag}");
-                if ok_has_payload {
-                    let _ = writeln!(self.out, "  mov r10, qword ptr {payload}");
+                if c_abi_enum_result_wide(self.program, ty) {
+                    let addr = self.scratch_lea(0);
+                    let _ = writeln!(self.out, "  lea rdi, {addr}");
+                    let _ = writeln!(self.out, "  lea rsi, {addr}");
+                    self.emit_wide_enum_result_row(ty, "rdi", "rsi", "extern_resenum_ret");
                 } else {
-                    let _ = writeln!(self.out, "  xor r10d, r10d");
+                    let Ty::Result(ok, err) = ty else {
+                        unreachable!("validated")
+                    };
+                    let ok_ty = ok.as_ref();
+                    let err_ty = err.as_ref();
+                    let ok_has_payload = enum_info_ty(self.program, ok_ty)
+                        .map(|info| info.qwords >= 2)
+                        .unwrap_or(false);
+                    let err_has_payload = enum_info_ty(self.program, err_ty)
+                        .map(|info| info.qwords >= 2)
+                        .unwrap_or(false);
+                    let tag = self.scratch_slot(0, 0);
+                    let inner_tag = self.scratch_slot(0, 1);
+                    let payload = self.scratch_slot(0, 2);
+                    let err_label = self.label("extern_resenum_ret_err");
+                    let ready = self.label("extern_resenum_ret_ready");
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {tag}");
+                    let _ = writeln!(self.out, "  test rax, rax");
+                    let _ = writeln!(self.out, "  setne al");
+                    let _ = writeln!(self.out, "  movzx eax, al");
+                    let _ = writeln!(self.out, "  mov qword ptr {tag}, rax");
+                    let _ = writeln!(self.out, "  test rax, rax");
+                    let _ = writeln!(self.out, "  jne {err_label}");
+                    let _ = writeln!(self.out, "  mov r9, qword ptr {inner_tag}");
+                    if ok_has_payload {
+                        let _ = writeln!(self.out, "  mov r10, qword ptr {payload}");
+                    } else {
+                        let _ = writeln!(self.out, "  xor r10d, r10d");
+                    }
+                    self.emit_user_enum_normalize(ok_ty, "extern_resenum_ok_ret");
+                    let _ = writeln!(self.out, "  mov qword ptr {inner_tag}, r11");
+                    let _ = writeln!(self.out, "  mov qword ptr {payload}, rsi");
+                    let _ = writeln!(self.out, "  jmp {ready}");
+                    let _ = writeln!(self.out, "{err_label}:");
+                    let _ = writeln!(self.out, "  mov r9, qword ptr {inner_tag}");
+                    if err_has_payload {
+                        let _ = writeln!(self.out, "  mov r10, qword ptr {payload}");
+                    } else {
+                        let _ = writeln!(self.out, "  xor r10d, r10d");
+                    }
+                    self.emit_user_enum_normalize(err_ty, "extern_resenum_err_ret");
+                    let _ = writeln!(self.out, "  mov qword ptr {inner_tag}, r11");
+                    let _ = writeln!(self.out, "  mov qword ptr {payload}, rsi");
+                    let _ = writeln!(self.out, "{ready}:");
                 }
-                self.emit_user_enum_normalize(ok_ty, "extern_resenum_ok_ret");
-                let _ = writeln!(self.out, "  mov qword ptr {inner_tag}, r11");
-                let _ = writeln!(self.out, "  mov qword ptr {payload}, rsi");
-                let _ = writeln!(self.out, "  jmp {ready}");
-                let _ = writeln!(self.out, "{err_label}:");
-                let _ = writeln!(self.out, "  mov r9, qword ptr {inner_tag}");
-                if err_has_payload {
-                    let _ = writeln!(self.out, "  mov r10, qword ptr {payload}");
-                } else {
-                    let _ = writeln!(self.out, "  xor r10d, r10d");
-                }
-                self.emit_user_enum_normalize(err_ty, "extern_resenum_err_ret");
-                let _ = writeln!(self.out, "  mov qword ptr {inner_tag}, r11");
-                let _ = writeln!(self.out, "  mov qword ptr {payload}, rsi");
-                let _ = writeln!(self.out, "{ready}:");
             }
             ty if c_abi_scalar_option_ty(ty) => {
                 let inner_bool = matches!(ty, Ty::Option(inner) if inner.as_ref() == &Ty::Bool);
@@ -12695,6 +12769,101 @@ impl<'a> Emitter<'a> {
         let _ = writeln!(self.out, "{done}:");
     }
 
+    /// Normalize one enum-shaped payload row inside a wide `Option`/`Result`
+    /// row (D419). `src` holds the source row pointer and `dst` the
+    /// destination row pointer (both `rdx`-safe); a wide scalar user enum
+    /// normalizes through its full D418 row, while narrow user enums and
+    /// built-in scalar `Option`/`Result` payloads normalize their two-word
+    /// `{tag, payload}` row. `rax` is preserved.
+    fn emit_enum_payload_row_norm(&mut self, payload_ty: &Ty, src: &str, dst: &str, prefix: &str) {
+        if c_abi_scalar_user_enum_wide(self.program, payload_ty) {
+            self.emit_wide_scalar_user_enum_row(payload_ty, src, dst, prefix);
+            return;
+        }
+        let _ = writeln!(self.out, "  mov r9, qword ptr [{src}]");
+        let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + 8]");
+        self.emit_user_enum_normalize(payload_ty, prefix);
+        let _ = writeln!(self.out, "  mov qword ptr [{dst}], r11");
+        let _ = writeln!(self.out, "  mov qword ptr [{dst} + 8], rsi");
+    }
+
+    /// Normalize a wide enum-payload `Option[E]` C-ABI/internal row (D419).
+    /// Word 0 is the normalized outer tag (`0` Some, `1` None), followed by
+    /// the inner enum's normalized C row words; inactive `None` rows zero the
+    /// whole inner payload. `src` and `dst` are row pointers in registers,
+    /// both kept safe across the callers' register choices; `rax` is
+    /// preserved.
+    fn emit_wide_enum_option_row(&mut self, elem_ty: &Ty, src: &str, dst: &str, prefix: &str) {
+        let Ty::Option(inner) = elem_ty else {
+            unreachable!("validated enum option")
+        };
+        let inner_ty = inner.as_ref();
+        let inner_words = c_abi_enum_payload_c_qwords(self.program, inner_ty);
+        let none = self.label(&format!("{prefix}_opt_none"));
+        let done = self.label(&format!("{prefix}_opt_done"));
+        let _ = writeln!(self.out, "  mov rdx, {dst}");
+        let _ = writeln!(self.out, "  mov r8, qword ptr [{src}]");
+        let _ = writeln!(self.out, "  test r8, r8");
+        let _ = writeln!(self.out, "  setne r9b");
+        let _ = writeln!(self.out, "  movzx r9d, r9b");
+        let _ = writeln!(self.out, "  mov qword ptr [rdx], r9");
+        let _ = writeln!(self.out, "  test r9, r9");
+        let _ = writeln!(self.out, "  jne {none}");
+        let _ = writeln!(self.out, "  mov rdi, {src}");
+        let _ = writeln!(self.out, "  add rdi, 8");
+        let _ = writeln!(self.out, "  add rdx, 8");
+        self.emit_enum_payload_row_norm(inner_ty, "rdi", "rdx", &format!("{prefix}_opt_inner"));
+        let _ = writeln!(self.out, "  jmp {done}");
+        let _ = writeln!(self.out, "{none}:");
+        for word in 0..inner_words {
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], 0", 8 + word * 8);
+        }
+        let _ = writeln!(self.out, "{done}:");
+    }
+
+    /// Normalize a wide enum-payload `Result[P, Q]` C-ABI/internal row
+    /// (D419). Word 0 is the normalized outer tag (`0` Ok, `1` Err),
+    /// followed by the active side's normalized C row words; short/inactive
+    /// side words are zeroed. `src` and `dst` are row pointers in registers;
+    /// `rax` is preserved.
+    fn emit_wide_enum_result_row(&mut self, elem_ty: &Ty, src: &str, dst: &str, prefix: &str) {
+        let Ty::Result(ok, err) = elem_ty else {
+            unreachable!("validated enum result")
+        };
+        let ok_ty = ok.as_ref();
+        let err_ty = err.as_ref();
+        let ok_words = c_abi_enum_payload_c_qwords(self.program, ok_ty);
+        let err_words = c_abi_enum_payload_c_qwords(self.program, err_ty);
+        let max_words = ok_words.max(err_words);
+        let err_label = self.label(&format!("{prefix}_res_err"));
+        let done = self.label(&format!("{prefix}_res_done"));
+        let _ = writeln!(self.out, "  mov rdx, {dst}");
+        let _ = writeln!(self.out, "  mov r8, qword ptr [{src}]");
+        let _ = writeln!(self.out, "  test r8, r8");
+        let _ = writeln!(self.out, "  setne r9b");
+        let _ = writeln!(self.out, "  movzx r9d, r9b");
+        let _ = writeln!(self.out, "  mov qword ptr [rdx], r9");
+        let _ = writeln!(self.out, "  test r9, r9");
+        let _ = writeln!(self.out, "  jne {err_label}");
+        let _ = writeln!(self.out, "  mov rdi, {src}");
+        let _ = writeln!(self.out, "  add rdi, 8");
+        let _ = writeln!(self.out, "  add rdx, 8");
+        self.emit_enum_payload_row_norm(ok_ty, "rdi", "rdx", &format!("{prefix}_res_ok"));
+        for word in ok_words..max_words {
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], 0", word * 8);
+        }
+        let _ = writeln!(self.out, "  jmp {done}");
+        let _ = writeln!(self.out, "{err_label}:");
+        let _ = writeln!(self.out, "  mov rdi, {src}");
+        let _ = writeln!(self.out, "  add rdi, 8");
+        let _ = writeln!(self.out, "  add rdx, 8");
+        self.emit_enum_payload_row_norm(err_ty, "rdi", "rdx", &format!("{prefix}_res_err_side"));
+        for word in err_words..max_words {
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], 0", word * 8);
+        }
+        let _ = writeln!(self.out, "{done}:");
+    }
+
     /// Emit one 16-byte C-ABI scalar user enum row to the internal enum row
     /// (D343). The C row is `{ tag, payload }`; tags outside
     /// `0..variant_count-1` normalize to the last variant, and `Bool` payloads
@@ -13239,6 +13408,31 @@ impl<'a> Emitter<'a> {
     ) {
         let list_ty = Ty::List(Box::new(elem_ty.clone()));
         let dst_stride = list_elem_stride_bytes(self.program, &list_ty).expect("validated");
+        if c_abi_enum_option_wide(self.program, elem_ty)
+            || c_abi_enum_result_wide(self.program, elem_ty)
+        {
+            let c_stride = if c_abi_enum_option_ty(self.program, elem_ty) {
+                c_abi_enum_option_qwords(self.program, elem_ty) * 8
+            } else {
+                c_abi_enum_result_qwords(self.program, elem_ty) * 8
+            };
+            let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
+            let _ = writeln!(self.out, "  mov rcx, rax");
+            let _ = writeln!(self.out, "  imul rcx, rcx, {c_stride}");
+            let _ = writeln!(self.out, "  add r8, rcx");
+            let _ = writeln!(self.out, "  mov r9, qword ptr {dst_ptr}");
+            let _ = writeln!(self.out, "  mov rcx, rax");
+            let _ = writeln!(self.out, "  imul rcx, rcx, {dst_stride}");
+            let _ = writeln!(self.out, "  add r9, rcx");
+            let _ = writeln!(self.out, "  mov rdi, r8");
+            let _ = writeln!(self.out, "  mov rsi, r9");
+            if c_abi_enum_option_ty(self.program, elem_ty) {
+                self.emit_wide_enum_option_row(elem_ty, "rdi", "rsi", prefix);
+            } else {
+                self.emit_wide_enum_result_row(elem_ty, "rdi", "rsi", prefix);
+            }
+            return;
+        }
         let has_payload_slot = dst_stride >= 24;
         let done = self.label(&format!("{prefix}_enumopt_done"));
         let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
@@ -13318,6 +13512,31 @@ impl<'a> Emitter<'a> {
     ) {
         let list_ty = Ty::List(Box::new(elem_ty.clone()));
         let src_stride = list_elem_stride_bytes(self.program, &list_ty).expect("validated");
+        if c_abi_enum_option_wide(self.program, elem_ty)
+            || c_abi_enum_result_wide(self.program, elem_ty)
+        {
+            let c_stride = if c_abi_enum_option_ty(self.program, elem_ty) {
+                c_abi_enum_option_qwords(self.program, elem_ty) * 8
+            } else {
+                c_abi_enum_result_qwords(self.program, elem_ty) * 8
+            };
+            let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
+            let _ = writeln!(self.out, "  mov rcx, rax");
+            let _ = writeln!(self.out, "  imul rcx, rcx, {src_stride}");
+            let _ = writeln!(self.out, "  add r8, rcx");
+            let _ = writeln!(self.out, "  mov r9, qword ptr {dst_ptr}");
+            let _ = writeln!(self.out, "  mov rcx, rax");
+            let _ = writeln!(self.out, "  imul rcx, rcx, {c_stride}");
+            let _ = writeln!(self.out, "  add r9, rcx");
+            let _ = writeln!(self.out, "  mov rdi, r8");
+            let _ = writeln!(self.out, "  mov rsi, r9");
+            if c_abi_enum_option_ty(self.program, elem_ty) {
+                self.emit_wide_enum_option_row(elem_ty, "rdi", "rsi", prefix);
+            } else {
+                self.emit_wide_enum_result_row(elem_ty, "rdi", "rsi", prefix);
+            }
+            return;
+        }
         let done = self.label(&format!("{prefix}_enumopt_store"));
         let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
         let _ = writeln!(self.out, "  mov rcx, rax");
@@ -15821,11 +16040,19 @@ impl<'a> Emitter<'a> {
             || c_abi_tuple_result_list_ty(list_ty)
             || c_abi_struct_option_list_ty(self.program, list_ty)
             || c_abi_struct_result_list_ty(self.program, list_ty)
-            || c_abi_enum_option_list_ty(self.program, list_ty)
-            || c_abi_enum_result_list_ty(self.program, list_ty)
             || c_abi_mixed_str_result_list_ty(list_ty)
         {
             let _ = writeln!(self.out, "  imul rdi, rdi, 24");
+            let _ = writeln!(self.out, "  call octo_alloc@PLT");
+        } else if c_abi_enum_option_list_ty(self.program, list_ty)
+            || c_abi_enum_result_list_ty(self.program, list_ty)
+        {
+            let stride = if c_abi_enum_option_ty(self.program, &elem_ty) {
+                c_abi_enum_option_qwords(self.program, &elem_ty) * 8
+            } else {
+                c_abi_enum_result_qwords(self.program, &elem_ty) * 8
+            };
+            let _ = writeln!(self.out, "  imul rdi, rdi, {stride}");
             let _ = writeln!(self.out, "  call octo_alloc@PLT");
         } else if c_abi_scalar_vector_list_ty(list_ty) {
             let stride = crate::abi::c_abi_scalar_vector_lanes(&elem_ty) * 8;
@@ -16661,81 +16888,98 @@ impl<'a> Emitter<'a> {
                     let _ = writeln!(self.out, "{ready}:");
                 }
                 ty if c_abi_enum_option_ty(self.program, ty) => {
-                    let Ty::Option(inner) = ty else {
-                        unreachable!("validated")
-                    };
-                    let inner_ty = inner.as_ref();
-                    let inner_has_payload = enum_info_ty(self.program, inner_ty)
-                        .map(|info| info.qwords >= 2)
-                        .unwrap_or(false);
-                    let tag_off = stack_off;
-                    let none = self.label("export_optenum_none");
-                    let ready = self.label("export_optenum_ready");
-                    let _ = writeln!(self.out, "  mov rax, qword ptr [rbp + {tag_off}]");
-                    let _ = writeln!(self.out, "  test rax, rax");
-                    let _ = writeln!(self.out, "  setne al");
-                    let _ = writeln!(self.out, "  movzx eax, al");
-                    let _ = writeln!(self.out, "  mov qword ptr {field0}, rax");
-                    let _ = writeln!(self.out, "  test rax, rax");
-                    let _ = writeln!(self.out, "  jne {none}");
-                    let _ = writeln!(self.out, "  mov r9, qword ptr [rbp + {}]", tag_off + 8);
-                    if inner_has_payload {
-                        let _ = writeln!(self.out, "  mov r10, qword ptr [rbp + {}]", tag_off + 16);
+                    if c_abi_enum_option_wide(self.program, ty) {
+                        let _ = writeln!(self.out, "  lea rdi, [rbp + {stack_off}]");
+                        let addr = Self::wrapper_slot(block_off);
+                        let _ = writeln!(self.out, "  lea rsi, {addr}");
+                        self.emit_wide_enum_option_row(ty, "rdi", "rsi", "export_optenum_arg");
                     } else {
-                        let _ = writeln!(self.out, "  xor r10d, r10d");
+                        let Ty::Option(inner) = ty else {
+                            unreachable!("validated")
+                        };
+                        let inner_ty = inner.as_ref();
+                        let inner_has_payload = enum_info_ty(self.program, inner_ty)
+                            .map(|info| info.qwords >= 2)
+                            .unwrap_or(false);
+                        let tag_off = stack_off;
+                        let none = self.label("export_optenum_none");
+                        let ready = self.label("export_optenum_ready");
+                        let _ = writeln!(self.out, "  mov rax, qword ptr [rbp + {tag_off}]");
+                        let _ = writeln!(self.out, "  test rax, rax");
+                        let _ = writeln!(self.out, "  setne al");
+                        let _ = writeln!(self.out, "  movzx eax, al");
+                        let _ = writeln!(self.out, "  mov qword ptr {field0}, rax");
+                        let _ = writeln!(self.out, "  test rax, rax");
+                        let _ = writeln!(self.out, "  jne {none}");
+                        let _ = writeln!(self.out, "  mov r9, qword ptr [rbp + {}]", tag_off + 8);
+                        if inner_has_payload {
+                            let _ =
+                                writeln!(self.out, "  mov r10, qword ptr [rbp + {}]", tag_off + 16);
+                        } else {
+                            let _ = writeln!(self.out, "  xor r10d, r10d");
+                        }
+                        self.emit_user_enum_normalize(inner_ty, "export_optenum_arg");
+                        let _ = writeln!(self.out, "  mov qword ptr {field1}, r11");
+                        let _ = writeln!(self.out, "  mov qword ptr {field2}, rsi");
+                        let _ = writeln!(self.out, "  jmp {ready}");
+                        let _ = writeln!(self.out, "{none}:");
+                        let _ = writeln!(self.out, "  mov qword ptr {field1}, 0");
+                        let _ = writeln!(self.out, "  mov qword ptr {field2}, 0");
+                        let _ = writeln!(self.out, "{ready}:");
                     }
-                    self.emit_user_enum_normalize(inner_ty, "export_optenum_arg");
-                    let _ = writeln!(self.out, "  mov qword ptr {field1}, r11");
-                    let _ = writeln!(self.out, "  mov qword ptr {field2}, rsi");
-                    let _ = writeln!(self.out, "  jmp {ready}");
-                    let _ = writeln!(self.out, "{none}:");
-                    let _ = writeln!(self.out, "  mov qword ptr {field1}, 0");
-                    let _ = writeln!(self.out, "  mov qword ptr {field2}, 0");
-                    let _ = writeln!(self.out, "{ready}:");
                 }
                 ty if c_abi_enum_result_ty(self.program, ty) => {
-                    let Ty::Result(ok, err) = ty else {
-                        unreachable!("validated")
-                    };
-                    let ok_ty = ok.as_ref();
-                    let err_ty = err.as_ref();
-                    let ok_has_payload = enum_info_ty(self.program, ok_ty)
-                        .map(|info| info.qwords >= 2)
-                        .unwrap_or(false);
-                    let err_has_payload = enum_info_ty(self.program, err_ty)
-                        .map(|info| info.qwords >= 2)
-                        .unwrap_or(false);
-                    let tag_off = stack_off;
-                    let err_label = self.label("export_resenum_err");
-                    let ready = self.label("export_resenum_ready");
-                    let _ = writeln!(self.out, "  mov rax, qword ptr [rbp + {tag_off}]");
-                    let _ = writeln!(self.out, "  test rax, rax");
-                    let _ = writeln!(self.out, "  setne al");
-                    let _ = writeln!(self.out, "  movzx eax, al");
-                    let _ = writeln!(self.out, "  mov qword ptr {field0}, rax");
-                    let _ = writeln!(self.out, "  test rax, rax");
-                    let _ = writeln!(self.out, "  jne {err_label}");
-                    let _ = writeln!(self.out, "  mov r9, qword ptr [rbp + {}]", tag_off + 8);
-                    if ok_has_payload {
-                        let _ = writeln!(self.out, "  mov r10, qword ptr [rbp + {}]", tag_off + 16);
+                    if c_abi_enum_result_wide(self.program, ty) {
+                        let _ = writeln!(self.out, "  lea rdi, [rbp + {stack_off}]");
+                        let addr = Self::wrapper_slot(block_off);
+                        let _ = writeln!(self.out, "  lea rsi, {addr}");
+                        self.emit_wide_enum_result_row(ty, "rdi", "rsi", "export_resenum_arg");
                     } else {
-                        let _ = writeln!(self.out, "  xor r10d, r10d");
+                        let Ty::Result(ok, err) = ty else {
+                            unreachable!("validated")
+                        };
+                        let ok_ty = ok.as_ref();
+                        let err_ty = err.as_ref();
+                        let ok_has_payload = enum_info_ty(self.program, ok_ty)
+                            .map(|info| info.qwords >= 2)
+                            .unwrap_or(false);
+                        let err_has_payload = enum_info_ty(self.program, err_ty)
+                            .map(|info| info.qwords >= 2)
+                            .unwrap_or(false);
+                        let tag_off = stack_off;
+                        let err_label = self.label("export_resenum_err");
+                        let ready = self.label("export_resenum_ready");
+                        let _ = writeln!(self.out, "  mov rax, qword ptr [rbp + {tag_off}]");
+                        let _ = writeln!(self.out, "  test rax, rax");
+                        let _ = writeln!(self.out, "  setne al");
+                        let _ = writeln!(self.out, "  movzx eax, al");
+                        let _ = writeln!(self.out, "  mov qword ptr {field0}, rax");
+                        let _ = writeln!(self.out, "  test rax, rax");
+                        let _ = writeln!(self.out, "  jne {err_label}");
+                        let _ = writeln!(self.out, "  mov r9, qword ptr [rbp + {}]", tag_off + 8);
+                        if ok_has_payload {
+                            let _ =
+                                writeln!(self.out, "  mov r10, qword ptr [rbp + {}]", tag_off + 16);
+                        } else {
+                            let _ = writeln!(self.out, "  xor r10d, r10d");
+                        }
+                        self.emit_user_enum_normalize(ok_ty, "export_resenum_ok_arg");
+                        let _ = writeln!(self.out, "  mov qword ptr {field1}, r11");
+                        let _ = writeln!(self.out, "  mov qword ptr {field2}, rsi");
+                        let _ = writeln!(self.out, "  jmp {ready}");
+                        let _ = writeln!(self.out, "{err_label}:");
+                        let _ = writeln!(self.out, "  mov r9, qword ptr [rbp + {}]", tag_off + 8);
+                        if err_has_payload {
+                            let _ =
+                                writeln!(self.out, "  mov r10, qword ptr [rbp + {}]", tag_off + 16);
+                        } else {
+                            let _ = writeln!(self.out, "  xor r10d, r10d");
+                        }
+                        self.emit_user_enum_normalize(err_ty, "export_resenum_err_arg");
+                        let _ = writeln!(self.out, "  mov qword ptr {field1}, r11");
+                        let _ = writeln!(self.out, "  mov qword ptr {field2}, rsi");
+                        let _ = writeln!(self.out, "{ready}:");
                     }
-                    self.emit_user_enum_normalize(ok_ty, "export_resenum_ok_arg");
-                    let _ = writeln!(self.out, "  mov qword ptr {field1}, r11");
-                    let _ = writeln!(self.out, "  mov qword ptr {field2}, rsi");
-                    let _ = writeln!(self.out, "  jmp {ready}");
-                    let _ = writeln!(self.out, "{err_label}:");
-                    let _ = writeln!(self.out, "  mov r9, qword ptr [rbp + {}]", tag_off + 8);
-                    if err_has_payload {
-                        let _ = writeln!(self.out, "  mov r10, qword ptr [rbp + {}]", tag_off + 16);
-                    } else {
-                        let _ = writeln!(self.out, "  xor r10d, r10d");
-                    }
-                    self.emit_user_enum_normalize(err_ty, "export_resenum_err_arg");
-                    let _ = writeln!(self.out, "  mov qword ptr {field1}, r11");
-                    let _ = writeln!(self.out, "  mov qword ptr {field2}, rsi");
-                    let _ = writeln!(self.out, "{ready}:");
                 }
                 ty if c_abi_mixed_str_result_ty(ty) => {
                     let Ty::Result(ok, err) = ty else {
@@ -17911,117 +18155,161 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(self.out, "  mov rax, rcx");
             }
             ty if c_abi_enum_option_ty(self.program, ty) => {
-                let Ty::Option(inner) = ty else {
-                    unreachable!("validated")
-                };
-                let inner_ty = inner.as_ref();
-                let inner_has_payload = enum_info_ty(self.program, inner_ty)
-                    .map(|info| info.qwords >= 2)
-                    .unwrap_or(false);
-                let tag_slot = Self::wrapper_slot(64);
-                let inner_slot = Self::wrapper_slot(72);
-                let payload_slot = Self::wrapper_slot(80);
-                let sret_slot = Self::wrapper_slot(56);
-                let none = self.label("export_optenum_ret_none");
-                let ready = self.label("export_optenum_ret_ready");
-                let _ = writeln!(self.out, "  mov qword ptr {tag_slot}, rax");
-                let _ = writeln!(self.out, "  mov qword ptr {inner_slot}, rdx");
-                if inner_has_payload {
-                    let _ = writeln!(self.out, "  mov qword ptr {payload_slot}, rcx");
+                if c_abi_enum_option_wide(self.program, ty) {
+                    let qwords = enum_info_ty(self.program, ty)
+                        .map(|info| info.qwords)
+                        .unwrap_or(0);
+                    let base_offset = top_base + wide_sret_bytes;
+                    if !enum_uses_sret(self.program, ty) {
+                        let regs = ["rax", "rdx", "rcx", "r8"];
+                        for (i, reg) in regs.iter().enumerate().take(qwords) {
+                            let _ = writeln!(
+                                self.out,
+                                "  mov qword ptr [rbp - {}], {reg}",
+                                base_offset - i * 8
+                            );
+                        }
+                    }
+                    let sret_slot = Self::wrapper_slot(56);
+                    let _ = writeln!(self.out, "  lea rdi, [rbp - {base_offset}]");
+                    let _ = writeln!(self.out, "  mov rsi, qword ptr {sret_slot}");
+                    self.emit_wide_enum_option_row(ty, "rdi", "rsi", "export_optenum_ret");
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {sret_slot}");
                 } else {
+                    let Ty::Option(inner) = ty else {
+                        unreachable!("validated")
+                    };
+                    let inner_ty = inner.as_ref();
+                    let inner_has_payload = enum_info_ty(self.program, inner_ty)
+                        .map(|info| info.qwords >= 2)
+                        .unwrap_or(false);
+                    let tag_slot = Self::wrapper_slot(64);
+                    let inner_slot = Self::wrapper_slot(72);
+                    let payload_slot = Self::wrapper_slot(80);
+                    let sret_slot = Self::wrapper_slot(56);
+                    let none = self.label("export_optenum_ret_none");
+                    let ready = self.label("export_optenum_ret_ready");
+                    let _ = writeln!(self.out, "  mov qword ptr {tag_slot}, rax");
+                    let _ = writeln!(self.out, "  mov qword ptr {inner_slot}, rdx");
+                    if inner_has_payload {
+                        let _ = writeln!(self.out, "  mov qword ptr {payload_slot}, rcx");
+                    } else {
+                        let _ = writeln!(self.out, "  mov qword ptr {payload_slot}, 0");
+                    }
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {tag_slot}");
+                    let _ = writeln!(self.out, "  test rax, rax");
+                    let _ = writeln!(self.out, "  setne al");
+                    let _ = writeln!(self.out, "  movzx eax, al");
+                    let _ = writeln!(self.out, "  mov qword ptr {tag_slot}, rax");
+                    let _ = writeln!(self.out, "  test rax, rax");
+                    let _ = writeln!(self.out, "  jne {none}");
+                    let _ = writeln!(self.out, "  mov r9, qword ptr {inner_slot}");
+                    if inner_has_payload {
+                        let _ = writeln!(self.out, "  mov r10, qword ptr {payload_slot}");
+                    } else {
+                        let _ = writeln!(self.out, "  xor r10d, r10d");
+                    }
+                    self.emit_user_enum_normalize(inner_ty, "export_optenum_ret");
+                    let _ = writeln!(self.out, "  mov qword ptr {inner_slot}, r11");
+                    let _ = writeln!(self.out, "  mov qword ptr {payload_slot}, rsi");
+                    let _ = writeln!(self.out, "  jmp {ready}");
+                    let _ = writeln!(self.out, "{none}:");
+                    let _ = writeln!(self.out, "  mov qword ptr {inner_slot}, 0");
                     let _ = writeln!(self.out, "  mov qword ptr {payload_slot}, 0");
+                    let _ = writeln!(self.out, "{ready}:");
+                    let _ = writeln!(self.out, "  mov rcx, qword ptr {sret_slot}");
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {tag_slot}");
+                    let _ = writeln!(self.out, "  mov qword ptr [rcx], rax");
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {inner_slot}");
+                    let _ = writeln!(self.out, "  mov qword ptr [rcx + 8], rax");
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {payload_slot}");
+                    let _ = writeln!(self.out, "  mov qword ptr [rcx + 16], rax");
+                    let _ = writeln!(self.out, "  mov rax, rcx");
                 }
-                let _ = writeln!(self.out, "  mov rax, qword ptr {tag_slot}");
-                let _ = writeln!(self.out, "  test rax, rax");
-                let _ = writeln!(self.out, "  setne al");
-                let _ = writeln!(self.out, "  movzx eax, al");
-                let _ = writeln!(self.out, "  mov qword ptr {tag_slot}, rax");
-                let _ = writeln!(self.out, "  test rax, rax");
-                let _ = writeln!(self.out, "  jne {none}");
-                let _ = writeln!(self.out, "  mov r9, qword ptr {inner_slot}");
-                if inner_has_payload {
-                    let _ = writeln!(self.out, "  mov r10, qword ptr {payload_slot}");
-                } else {
-                    let _ = writeln!(self.out, "  xor r10d, r10d");
-                }
-                self.emit_user_enum_normalize(inner_ty, "export_optenum_ret");
-                let _ = writeln!(self.out, "  mov qword ptr {inner_slot}, r11");
-                let _ = writeln!(self.out, "  mov qword ptr {payload_slot}, rsi");
-                let _ = writeln!(self.out, "  jmp {ready}");
-                let _ = writeln!(self.out, "{none}:");
-                let _ = writeln!(self.out, "  mov qword ptr {inner_slot}, 0");
-                let _ = writeln!(self.out, "  mov qword ptr {payload_slot}, 0");
-                let _ = writeln!(self.out, "{ready}:");
-                let _ = writeln!(self.out, "  mov rcx, qword ptr {sret_slot}");
-                let _ = writeln!(self.out, "  mov rax, qword ptr {tag_slot}");
-                let _ = writeln!(self.out, "  mov qword ptr [rcx], rax");
-                let _ = writeln!(self.out, "  mov rax, qword ptr {inner_slot}");
-                let _ = writeln!(self.out, "  mov qword ptr [rcx + 8], rax");
-                let _ = writeln!(self.out, "  mov rax, qword ptr {payload_slot}");
-                let _ = writeln!(self.out, "  mov qword ptr [rcx + 16], rax");
-                let _ = writeln!(self.out, "  mov rax, rcx");
             }
             ty if c_abi_enum_result_ty(self.program, ty) => {
-                let Ty::Result(ok, err) = ty else {
-                    unreachable!("validated")
-                };
-                let ok_ty = ok.as_ref();
-                let err_ty = err.as_ref();
-                let ok_has_payload = enum_info_ty(self.program, ok_ty)
-                    .map(|info| info.qwords >= 2)
-                    .unwrap_or(false);
-                let err_has_payload = enum_info_ty(self.program, err_ty)
-                    .map(|info| info.qwords >= 2)
-                    .unwrap_or(false);
-                let tag_slot = Self::wrapper_slot(64);
-                let inner_slot = Self::wrapper_slot(72);
-                let payload_slot = Self::wrapper_slot(80);
-                let sret_slot = Self::wrapper_slot(56);
-                let err_label = self.label("export_resenum_ret_err");
-                let ready = self.label("export_resenum_ret_ready");
-                let _ = writeln!(self.out, "  mov qword ptr {tag_slot}, rax");
-                let _ = writeln!(self.out, "  mov qword ptr {inner_slot}, rdx");
-                if ok_has_payload || err_has_payload {
-                    let _ = writeln!(self.out, "  mov qword ptr {payload_slot}, rcx");
+                if c_abi_enum_result_wide(self.program, ty) {
+                    let qwords = enum_info_ty(self.program, ty)
+                        .map(|info| info.qwords)
+                        .unwrap_or(0);
+                    let base_offset = top_base + wide_sret_bytes;
+                    if !enum_uses_sret(self.program, ty) {
+                        let regs = ["rax", "rdx", "rcx", "r8"];
+                        for (i, reg) in regs.iter().enumerate().take(qwords) {
+                            let _ = writeln!(
+                                self.out,
+                                "  mov qword ptr [rbp - {}], {reg}",
+                                base_offset - i * 8
+                            );
+                        }
+                    }
+                    let sret_slot = Self::wrapper_slot(56);
+                    let _ = writeln!(self.out, "  lea rdi, [rbp - {base_offset}]");
+                    let _ = writeln!(self.out, "  mov rsi, qword ptr {sret_slot}");
+                    self.emit_wide_enum_result_row(ty, "rdi", "rsi", "export_resenum_ret");
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {sret_slot}");
                 } else {
-                    let _ = writeln!(self.out, "  mov qword ptr {payload_slot}, 0");
+                    let Ty::Result(ok, err) = ty else {
+                        unreachable!("validated")
+                    };
+                    let ok_ty = ok.as_ref();
+                    let err_ty = err.as_ref();
+                    let ok_has_payload = enum_info_ty(self.program, ok_ty)
+                        .map(|info| info.qwords >= 2)
+                        .unwrap_or(false);
+                    let err_has_payload = enum_info_ty(self.program, err_ty)
+                        .map(|info| info.qwords >= 2)
+                        .unwrap_or(false);
+                    let tag_slot = Self::wrapper_slot(64);
+                    let inner_slot = Self::wrapper_slot(72);
+                    let payload_slot = Self::wrapper_slot(80);
+                    let sret_slot = Self::wrapper_slot(56);
+                    let err_label = self.label("export_resenum_ret_err");
+                    let ready = self.label("export_resenum_ret_ready");
+                    let _ = writeln!(self.out, "  mov qword ptr {tag_slot}, rax");
+                    let _ = writeln!(self.out, "  mov qword ptr {inner_slot}, rdx");
+                    if ok_has_payload || err_has_payload {
+                        let _ = writeln!(self.out, "  mov qword ptr {payload_slot}, rcx");
+                    } else {
+                        let _ = writeln!(self.out, "  mov qword ptr {payload_slot}, 0");
+                    }
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {tag_slot}");
+                    let _ = writeln!(self.out, "  test rax, rax");
+                    let _ = writeln!(self.out, "  setne al");
+                    let _ = writeln!(self.out, "  movzx eax, al");
+                    let _ = writeln!(self.out, "  mov qword ptr {tag_slot}, rax");
+                    let _ = writeln!(self.out, "  test rax, rax");
+                    let _ = writeln!(self.out, "  jne {err_label}");
+                    let _ = writeln!(self.out, "  mov r9, qword ptr {inner_slot}");
+                    if ok_has_payload {
+                        let _ = writeln!(self.out, "  mov r10, qword ptr {payload_slot}");
+                    } else {
+                        let _ = writeln!(self.out, "  xor r10d, r10d");
+                    }
+                    self.emit_user_enum_normalize(ok_ty, "export_resenum_ok_ret");
+                    let _ = writeln!(self.out, "  mov qword ptr {inner_slot}, r11");
+                    let _ = writeln!(self.out, "  mov qword ptr {payload_slot}, rsi");
+                    let _ = writeln!(self.out, "  jmp {ready}");
+                    let _ = writeln!(self.out, "{err_label}:");
+                    let _ = writeln!(self.out, "  mov r9, qword ptr {inner_slot}");
+                    if err_has_payload {
+                        let _ = writeln!(self.out, "  mov r10, qword ptr {payload_slot}");
+                    } else {
+                        let _ = writeln!(self.out, "  xor r10d, r10d");
+                    }
+                    self.emit_user_enum_normalize(err_ty, "export_resenum_err_ret");
+                    let _ = writeln!(self.out, "  mov qword ptr {inner_slot}, r11");
+                    let _ = writeln!(self.out, "  mov qword ptr {payload_slot}, rsi");
+                    let _ = writeln!(self.out, "{ready}:");
+                    let _ = writeln!(self.out, "  mov rcx, qword ptr {sret_slot}");
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {tag_slot}");
+                    let _ = writeln!(self.out, "  mov qword ptr [rcx], rax");
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {inner_slot}");
+                    let _ = writeln!(self.out, "  mov qword ptr [rcx + 8], rax");
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {payload_slot}");
+                    let _ = writeln!(self.out, "  mov qword ptr [rcx + 16], rax");
+                    let _ = writeln!(self.out, "  mov rax, rcx");
                 }
-                let _ = writeln!(self.out, "  mov rax, qword ptr {tag_slot}");
-                let _ = writeln!(self.out, "  test rax, rax");
-                let _ = writeln!(self.out, "  setne al");
-                let _ = writeln!(self.out, "  movzx eax, al");
-                let _ = writeln!(self.out, "  mov qword ptr {tag_slot}, rax");
-                let _ = writeln!(self.out, "  test rax, rax");
-                let _ = writeln!(self.out, "  jne {err_label}");
-                let _ = writeln!(self.out, "  mov r9, qword ptr {inner_slot}");
-                if ok_has_payload {
-                    let _ = writeln!(self.out, "  mov r10, qword ptr {payload_slot}");
-                } else {
-                    let _ = writeln!(self.out, "  xor r10d, r10d");
-                }
-                self.emit_user_enum_normalize(ok_ty, "export_resenum_ok_ret");
-                let _ = writeln!(self.out, "  mov qword ptr {inner_slot}, r11");
-                let _ = writeln!(self.out, "  mov qword ptr {payload_slot}, rsi");
-                let _ = writeln!(self.out, "  jmp {ready}");
-                let _ = writeln!(self.out, "{err_label}:");
-                let _ = writeln!(self.out, "  mov r9, qword ptr {inner_slot}");
-                if err_has_payload {
-                    let _ = writeln!(self.out, "  mov r10, qword ptr {payload_slot}");
-                } else {
-                    let _ = writeln!(self.out, "  xor r10d, r10d");
-                }
-                self.emit_user_enum_normalize(err_ty, "export_resenum_err_ret");
-                let _ = writeln!(self.out, "  mov qword ptr {inner_slot}, r11");
-                let _ = writeln!(self.out, "  mov qword ptr {payload_slot}, rsi");
-                let _ = writeln!(self.out, "{ready}:");
-                let _ = writeln!(self.out, "  mov rcx, qword ptr {sret_slot}");
-                let _ = writeln!(self.out, "  mov rax, qword ptr {tag_slot}");
-                let _ = writeln!(self.out, "  mov qword ptr [rcx], rax");
-                let _ = writeln!(self.out, "  mov rax, qword ptr {inner_slot}");
-                let _ = writeln!(self.out, "  mov qword ptr [rcx + 8], rax");
-                let _ = writeln!(self.out, "  mov rax, qword ptr {payload_slot}");
-                let _ = writeln!(self.out, "  mov qword ptr [rcx + 16], rax");
-                let _ = writeln!(self.out, "  mov rax, rcx");
             }
             ty if c_abi_mixed_result_option_ty(ty) => {
                 let Ty::Option(inner) = ty else {
@@ -19488,6 +19776,56 @@ mod tests {
             );
         }
         assert!(executable.contains("_wtag_"));
+    }
+
+    #[test]
+    fn lowers_c_abi_wide_scalar_user_enum_option_result_values_and_rows_deterministically() {
+        let source = "enum Wide:\n    Empty\n    Pair(Int, Bool)\n    Triple(Bool, Int, Int)\n    Quad(Int, Bool, Int, Bool)\n\nenum Wide3:\n    Empty\n    Pair(Int, Bool)\n    Triple(Bool, Int, Int)\n\nextern \"C\":\n    def host_opt(x: Option[Wide]) -> Option[Wide]\n    def host_res(x: Result[Wide, Wide3]) -> Result[Wide, Wide3]\n    def host_opt_rows(xs: List[Option[Wide]]) -> List[Option[Wide]]\n    def host_res_rows(xs: List[Result[Wide, Wide3]]) -> List[Result[Wide, Wide3]]\n\nexport \"C\" def echo_opt(x: Option[Wide]) -> Option[Wide]:\n    return x\n\nexport \"C\" def make_opt() -> Option[Wide]:\n    return Some(Wide.Quad(7, True, -3, False))\n\nexport \"C\" def make_none() -> Option[Wide]:\n    none_opt: Option[Wide] = None\n    return none_opt\n\nexport \"C\" def echo_res(x: Result[Wide, Wide3]) -> Result[Wide, Wide3]:\n    return x\n\nexport \"C\" def make_res_ok() -> Result[Wide, Wide3]:\n    return Ok(Wide.Triple(True, -2, 8))\n\nexport \"C\" def make_res_err() -> Result[Wide, Wide3]:\n    return Err(Wide3.Triple(True, -4, 9))\n\nexport \"C\" def echo_opt_rows(xs: List[Option[Wide]]) -> List[Option[Wide]]:\n    return xs\n\nexport \"C\" def make_opt_rows() -> List[Option[Wide]]:\n    return [Some(Wide.Pair(1, True)), None, Some(Wide.Quad(4, True, 5, False))]\n\nexport \"C\" def echo_res_rows(xs: List[Result[Wide, Wide3]]) -> List[Result[Wide, Wide3]]:\n    return xs\n\nexport \"C\" def make_res_rows() -> List[Result[Wide, Wide3]]:\n    return [Ok(Wide.Quad(2, False, -3, True)), Err(Wide3.Pair(7, True))]\n\ndef main():\n    o: Option[Wide] = host_opt(Some(Wide.Triple(False, 1, 2)))\n    match o:\n        case Some(w):\n            print(1)\n        case None:\n            print(-1)\n    r: Result[Wide, Wide3] = host_res(Ok(Wide.Quad(1, True, 2, False)))\n    match r:\n        case Ok(w):\n            print(2)\n        case Err(e):\n            print(3)\n    os: List[Option[Wide]] = host_opt_rows([None, Some(Wide.Pair(1, True))])\n    print(len(os))\n    rs: List[Result[Wide, Wide3]] = host_res_rows([Err(Wide3.Triple(True, 2, 3))])\n    print(len(rs))\n";
+        let program = compile(source);
+        let library = lower_library(&program).expect("wide enum option/result exports lower");
+        let second = lower_library(&program).expect("wide enum option/result exports lower twice");
+        assert_eq!(library, second);
+        for name in [
+            "echo_opt",
+            "make_opt",
+            "make_none",
+            "echo_res",
+            "make_res_ok",
+            "make_res_err",
+            "echo_opt_rows",
+            "make_opt_rows",
+            "echo_res_rows",
+            "make_res_rows",
+        ] {
+            assert!(
+                library.contains(&format!(".globl {name}\n.type {name}, @function\n{name}:")),
+                "missing wrapper {name}"
+            );
+        }
+        assert!(library.contains("export_optenum_arg_opt_none_"));
+        assert!(library.contains("export_optenum_ret_opt_none_"));
+        assert!(library.contains("export_resenum_arg_res_err_"));
+        assert!(library.contains("export_resenum_ret_res_err_"));
+        assert!(library.contains("imul rcx, rcx, 48"));
+        assert!(library.contains("imul rdi, rdi, 48"));
+        assert!(library.contains("setne r11b"));
+        assert!(library.contains("movzx r11d, r11b"));
+        assert!(library.contains("call octo_alloc@PLT"));
+        assert!(library.contains("call octo_free@PLT"));
+        let executable = lower(&program).expect("wide enum option/result externs lower");
+        let executable_second =
+            lower(&program).expect("wide enum option/result externs lower twice");
+        assert_eq!(executable, executable_second);
+        for symbol in ["host_opt", "host_res", "host_opt_rows", "host_res_rows"] {
+            assert!(
+                executable.contains(&format!("call {symbol}@PLT")),
+                "missing extern call {symbol}"
+            );
+        }
+        assert!(executable.contains("extern_optenum_arg_opt_none_"));
+        assert!(executable.contains("extern_optenum_ret_opt_none_"));
+        assert!(executable.contains("extern_resenum_arg_res_err_"));
+        assert!(executable.contains("extern_resenum_ret_res_err_"));
     }
 
     #[test]

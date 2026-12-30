@@ -209,6 +209,91 @@ impl TargetProfile {
         }
         flags
     }
+
+    /// Static target/profile facts shared by plan recipes and cost estimation
+    /// (D407). These are declared profile facts, not measured thresholds.
+    pub fn facts(self) -> TargetFacts {
+        TargetFacts {
+            target: self.target,
+            opt: self.opt,
+            cpu: self.cpu,
+            debug_info: self.opt.includes_debug_info(self.target),
+            vector: VectorTargetFacts {
+                vector_instructions: true,
+                scalar_lanes: true,
+                scalar_backend: self.target == TargetKind::Native,
+                declared_simd_bits: declared_simd_bits(self.target, self.cpu),
+            },
+            parallel: ParallelTargetFacts {
+                max_workers: if self.target == TargetKind::Native {
+                    MAX_PARALLEL_WORKERS
+                } else {
+                    1
+                },
+                dispatch: match self.target {
+                    TargetKind::Native => ParallelDispatch::Pthreads,
+                    TargetKind::Wasm32 => ParallelDispatch::WasmSequential,
+                },
+                context_supported: true,
+            },
+        }
+    }
+}
+
+/// Runtime bound for native `parallel_map` workers (D115/D121, D407).
+pub const MAX_PARALLEL_WORKERS: u32 = 8;
+
+/// Vector lowering capabilities declared by a target profile (D407).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VectorTargetFacts {
+    pub vector_instructions: bool,
+    pub scalar_lanes: bool,
+    pub scalar_backend: bool,
+    pub declared_simd_bits: Option<u32>,
+}
+
+/// Parallel dispatch facts declared by a target profile (D407).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParallelDispatch {
+    Pthreads,
+    WasmSequential,
+}
+
+impl ParallelDispatch {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ParallelDispatch::Pthreads => "pthreads",
+            ParallelDispatch::WasmSequential => "wasm-sequential",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParallelTargetFacts {
+    pub max_workers: u32,
+    pub dispatch: ParallelDispatch,
+    pub context_supported: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TargetFacts {
+    pub target: TargetKind,
+    pub opt: OptLevel,
+    pub cpu: CpuProfile,
+    pub debug_info: bool,
+    pub vector: VectorTargetFacts,
+    pub parallel: ParallelTargetFacts,
+}
+
+fn declared_simd_bits(target: TargetKind, cpu: CpuProfile) -> Option<u32> {
+    match (target, cpu) {
+        (TargetKind::Native, CpuProfile::Generic | CpuProfile::X86_64V2) => Some(128),
+        (TargetKind::Native, CpuProfile::X86_64V3) => Some(256),
+        (TargetKind::Native, CpuProfile::X86_64V4) => Some(512),
+        (TargetKind::Native, CpuProfile::Native) => None,
+        (TargetKind::Wasm32, CpuProfile::WasmSimd128) => Some(128),
+        (TargetKind::Wasm32, _) | (TargetKind::Native, CpuProfile::WasmSimd128) => None,
+    }
 }
 
 #[cfg(test)]
@@ -219,6 +304,36 @@ mod tests {
     fn default_profiles_keep_the_dev_and_wasm_flags() {
         assert_eq!(TargetProfile::native().clang_flags(), ["-O0", "-g"]);
         assert_eq!(TargetProfile::wasm().clang_flags(), ["-O0"]);
+    }
+
+    #[test]
+    fn facts_tables_describe_vector_and_parallel_targets() {
+        let native = TargetProfile::native().facts();
+        assert!(native.debug_info);
+        assert!(native.vector.vector_instructions);
+        assert!(native.vector.scalar_lanes);
+        assert!(native.vector.scalar_backend);
+        assert_eq!(native.vector.declared_simd_bits, Some(128));
+        assert_eq!(native.parallel.max_workers, MAX_PARALLEL_WORKERS);
+        assert_eq!(native.parallel.dispatch, ParallelDispatch::Pthreads);
+        assert!(native.parallel.context_supported);
+
+        let v3 = TargetProfile::native()
+            .with_cpu(CpuProfile::X86_64V3)
+            .facts();
+        assert_eq!(v3.vector.declared_simd_bits, Some(256));
+        let native_cpu = TargetProfile::native().with_cpu(CpuProfile::Native).facts();
+        assert_eq!(native_cpu.vector.declared_simd_bits, None);
+        let wasm = TargetProfile::wasm().facts();
+        assert!(!wasm.debug_info);
+        assert!(!wasm.vector.scalar_backend);
+        assert_eq!(wasm.vector.declared_simd_bits, None);
+        assert_eq!(wasm.parallel.max_workers, 1);
+        assert_eq!(wasm.parallel.dispatch, ParallelDispatch::WasmSequential);
+        let simd = TargetProfile::wasm()
+            .with_cpu(CpuProfile::WasmSimd128)
+            .facts();
+        assert_eq!(simd.vector.declared_simd_bits, Some(128));
     }
 
     #[test]

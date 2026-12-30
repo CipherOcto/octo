@@ -1919,6 +1919,17 @@ fn vector_ir_type(elem: &Ty, lanes: u32) -> ir::Type {
     ir::Type::vector(lanes, vector_elem_ir_type(elem))
 }
 
+/// Canonical textual LLVM vector type used by both lowering and D407 recipe
+/// emissions so plans cannot drift from emitted IR.
+pub(crate) fn vector_type_text(elem: &Ty, lanes: u32) -> String {
+    let elem = match elem {
+        Ty::Int => "i64",
+        Ty::Bool => "i1",
+        _ => unreachable!("resolver restricts vector element types"),
+    };
+    format!("<{lanes} x {elem}>")
+}
+
 fn emit_drop_helper(ty: &Ty, defs: TypeDefs<'_>, internal: bool) -> ir::Function {
     let key = ty_key(ty);
     let ty_ll = octo_type(ty);
@@ -2588,14 +2599,7 @@ fn llvm_ty_name(ty: &Ty) -> String {
             let key = ty_key(ty);
             format!("%T.R_{}", key.strip_prefix("R_").unwrap_or(&key))
         }
-        Ty::Vector(inner, lanes) => {
-            let elem = match inner.as_ref() {
-                Ty::Int => "i64",
-                Ty::Bool => "i1",
-                _ => unreachable!("resolver restricts vector element types"),
-            };
-            format!("<{lanes} x {elem}>")
-        }
+        Ty::Vector(inner, lanes) => vector_type_text(inner, *lanes),
         Ty::Tuple(_) => {
             let key = ty_key(ty);
             format!("%T.T_{}", key.strip_prefix("T_").unwrap_or(&key))

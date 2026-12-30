@@ -2043,7 +2043,15 @@ source(s) + imports/prelude
   kind, target/profile, and a deterministic digest of checked program
   declarations/functions; repeated queries hit the session cache and proof
   evidence is cached per proof-report digest, without changing default IR or
-  codegen. A named MIR pass framework (`pass.rs`, D403) provides an explicit
+  codegen. D407 centralizes declared vector/parallel facts in
+  `target.rs::TargetProfile::facts()` (SIMD bits, vector/scalar backends,
+  native pthreads max workers 8 vs wasm sequential 1, context support, debug
+  info) and gives every plan recipe an emitter alongside its cost estimator:
+  `llvm-vector`, `interpreter-lanes`, and the native owned `scalar-form` for
+  vector candidates, plus `native-pthreads`, `sequential-parallel`, and
+  `wasm-sequential` for `parallel_map`, with deterministic `emit=` fragments
+  tied to actual lowering types/symbols; plans still choose no alternative and
+  derive no thresholds. A named MIR pass framework (`pass.rs`, D403) provides an explicit
   ordered pass list, validate-after-pass through the single verifier-minted
   opaque `VerifiedProgram` token (no bypass constructor or flag), a
   `PassContext` carrying only proof-lite-minted `ProvedCheckFacts`, and

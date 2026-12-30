@@ -3577,7 +3577,15 @@ C5.1 CFG facts. No default transform changes without a decision.
    widths/shapes over D114–D120, `parallel_map` worker/chunking over D115/
    D121, scalar form), record target-profile facts/tables in `target.rs`, and
    add measured before/after runtime/code-size/debug-info baselines before any
-   threshold or selection.
+   threshold or selection. Implemented in D407: `TargetProfile::facts()`
+   declares vector/parallel/debug target facts, every vector recipe carries an
+   `llvm-vector`/`interpreter-lanes`/native `scalar-form` emitter and every
+   `parallel_map` recipe carries a `native-pthreads`/`sequential-parallel`/
+   `wasm-sequential` emitter tied to actual lowering types/symbols, cost
+   inputs consume the target facts with `target.rs` provenance, and
+   `docs/benchmarks.md` records measured runtime/code-size/debug-info
+   baselines; `chosen` stays `None` and no threshold, selection, or default
+   pipeline change is introduced.
 4. **C7.4 opt-in pass activation.** Decide pass list/order and opt-in surface
    (likely repository/dev flag or explicit profile after UX decision); start
    with safe simplification/DCE/proof-guided check elimination, require

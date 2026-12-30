@@ -21593,3 +21593,75 @@ Solution implemented in the driver/compiler:
   and immediate next slice, `docs/ci-matrix.md` workspace marker,
   `crates/compiler/guides/proof.md`, `crates/devtool/guides/tooling.md`, and
   `README.md` decision range.
+
+## D407 — Target profile facts, recipe emitters, and measured baselines — 2026-12-30 — accepted
+
+- **Context:** C7.3 requires each existing legal plan alternative to own an
+  emitter alongside its cost estimator, with target-profile facts/tables
+  centralized in `target.rs` and measured runtime/code-size/debug-info
+  baselines recorded before any threshold or selection. D272 recorded the
+  initial V2 cost inputs and alternative runtime/code-size baselines, and
+  D406 left recipe emitters and profile tables open; selection must remain
+  disabled.
+- **Decision:** extend the V2 recipe model with explicit emitters and
+  centralized target facts, without changing default IR, codegen, or plan
+  selection:
+  - `crates/compiler/src/target.rs` adds `TargetFacts`, `VectorTargetFacts`,
+    `ParallelTargetFacts`, `ParallelDispatch`, `MAX_PARALLEL_WORKERS = 8`, and
+    `TargetProfile::facts()`. The table declares per-profile vector
+    instruction/scalar-lane/scalar-backend availability, declared SIMD bits
+    (`generic`/`x86-64-v2` 128, `x86-64-v3` 256, `x86-64-v4` 512,
+    `wasm-simd128` 128, host-dependent `native`/generic wasm unknown), native
+    pthreads max workers 8, wasm sequential max workers 1, context support,
+    and debug-info presence. These are declared profile facts, not measured
+    thresholds.
+  - `plan.rs` adds `RecipeEmission` (`artifact`, canonical `text`) to every
+    `Recipe` and renders `emit=<artifact>[<text>]` in deterministic plan dumps.
+    Emitters are implemented for every existing legal alternative:
+    `llvm-vector` emits the actual vector type/operation lowering fragment
+    (LLVM Int `+`/`-`/`*` overflow intrinsics, lane-loop div/rem, `icmp`,
+    etc. using the shared `llvm_ir::vector_type_text` helper),
+    `interpreter-lanes` emits the lane-loop binding, and D407 adds the native
+    owned `scalar-form` alternative (`x86_64.rs` lane-array scalar expansion)
+    alongside `llvm-vector`/`interpreter-lanes`; for `parallel_map` the
+    `native-pthreads` emitter emits the actual `@octo_parallel_map[_ctx]` call,
+    `sequential-parallel` emits the ascending-index loop binding, and
+    `wasm-sequential` emits the sequential `@octo_alloc` loop binding.
+  - Cost estimators consume the target facts table: vector recipes include
+    `simd_bits` and `vector_backend`, parallel recipes include
+    `context_supported`, `max_workers`, `effective_workers`, and `dispatch`
+    with `target.rs` provenance, and plan evidence cites the new D407 measured
+    baseline section. `chosen` remains `None`, no threshold is derived, and no
+    pass/transaction/CLI selection is enabled.
+  - `docs/benchmarks.md` records measured 2026-12-30 runtime/code-size/
+    debug-info baselines over the existing scratch `vec_loop`/`par_work`
+    fixtures for `llvm-vector` (`--opt` 0 vs 2), owned `scalar-form`,
+    `interpreter-lanes`, `native-pthreads` (`--opt` 0 vs 2), and
+    `sequential-parallel`, including emitted IR/executable sizes and linked
+    debug-section measurements. No performance budget or selection claim is
+    made.
+- **Implementation:** `crates/compiler/src/target.rs`, `crates/compiler/src/plan.rs`,
+  `crates/compiler/src/llvm_ir.rs` (shared vector type text helper), docs.
+- **Tests and measured evidence (2026-12-30):**
+  - Compiler unit test `target::tests::facts_tables_describe_vector_and_parallel_targets`
+    covers target/CPU/profile fact tables including unknown host-dependent
+    SIMD bits and wasm sequential facts.
+  - Plan unit tests `plan::tests::builds_deterministic_vector_plans`,
+    `plan::tests::builds_parallel_plans_per_target`,
+    `plan::tests::render_snapshot_is_stable`, and
+    `plan::tests::recipe_emissions_are_deterministic_and_tie_to_actual_lowering`
+    cover the new scalar-form alternative, target-fact cost inputs,
+    deterministic emit rendering, and emission fragments matching actual
+    `emit_ll` vector/intrinsic/parallel-map output. Existing devtool
+    legality/plans determinism test passes with the extended recipe lines.
+    Canonical counts live in the generated handover block; matrix results are
+    in `docs/ci-matrix.md`.
+- **Non-goals kept:** no automatic selection or threshold (`chosen=none`), no
+  new language syntax or semantics, no default IR/codegen/`--opt` change, no
+  new public CLI flag, no cost heuristics beyond declared profile facts and
+  recorded observations, and no runtime autotuning.
+- **Canonical docs:** `docs/design.md` plan/recipe facts, `docs/forward-design.md`
+  §12 V2 and §14 C7.3, `docs/benchmarks.md` D407 baselines, `docs/plan.md`
+  history, `docs/handover.md` current state, pitfalls, and immediate next
+  slice, `docs/ci-matrix.md` workspace marker, `crates/devtool/guides/tooling.md`,
+  and `README.md` decision range.

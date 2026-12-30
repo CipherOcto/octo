@@ -212,7 +212,12 @@ qualified-dispatch and tuple/or-pattern/guard/let-destructuring generators
 with compile and replay parity coverage, and D406 adds safe post-monomorphization
 constant-folding and dead-code-elimination MIR passes with an explicit
 `--mir-passes` opt-in surface on `emit`/`build`/`run`, trap/drop parity tests,
-and refreshed `tests/pass` snapshots while default IR/code remains unchanged.
+and refreshed `tests/pass` snapshots while default IR/code remains unchanged,
+and D407 adds centralized target-profile vector/parallel/debug facts, per-
+recipe deterministic emitters tied to actual lowering types/symbols (including
+native owned `scalar-form`), target-derived cost inputs, and measured runtime/
+code-size/debug-info baselines while `chosen=none` and no threshold or
+selection is introduced.
 
 The canonical pipeline is:
 
@@ -226,7 +231,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-30, current D406 suite):
+Measured on the current host (2026-12-30, current D407 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -246,7 +251,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 511 |
+| compiler unit tests | 513 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -2421,6 +2426,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   list in sync, and keep level-0..3 source growth valid for the level-scoped
   work assertion. New generators must compile under `compile_to_mir` across
   deterministic seeds before CLI replay coverage is added.
+- **Recipe emitters and target facts (D407):** `TargetProfile::facts()` is
+  the single declared source for vector/parallel/debug facts feeding plan
+  costs; every recipe carries a deterministic `emit=` fragment tied to actual
+  lowering types/symbols, and native plans include `scalar-form` while wasm
+  plans do not. Keep `chosen=none`, derive no thresholds from baseline
+  observations, and do not select a recipe or change default IR/`--opt`
+  behavior without a later selection decision.
 - **Opt-in MIR passes and activation (D406):** passes run only post-
   monomorphization through `PassManager`/`VerifiedProgram` tokens and
   `PassContext`; the default pipeline selects none and `--opt` snapshots stay
@@ -2481,13 +2493,17 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D406 is the latest recorded slice (safe post-monomorphization MIR
-`constant-folding`, `dead-code-elimination`, and proof-guided
-`proved-check-elimination` in the explicit canonical opt-in order, an ordered
-`--mir-passes <list>` surface on `emit`/`build`/`run` with validation and
-stderr notes, conservative trap/drop/effect preservation, `mir_passes`
-self-profile timing, blessed `tests/pass` snapshots, and interpreter/LLVM/
-owned differential parity tests), following D405 (deterministic differential
+D407 is the latest recorded slice (centralized `target.rs` vector/parallel/
+debug facts, deterministic per-recipe emitters tied to actual lowering types/
+symbols including native owned `scalar-form`, target-fact cost inputs, and
+measured runtime/code-size/debug-info baselines with `chosen=none`), following
+D406 (safe post-monomorphization MIR `constant-folding`,
+`dead-code-elimination`, and proof-guided `proved-check-elimination` in the
+explicit canonical opt-in order, an ordered `--mir-passes <list>` surface on
+`emit`/`build`/`run` with validation and stderr notes, conservative trap/drop/
+effect preservation, `mir_passes` self-profile timing, blessed `tests/pass`
+snapshots, and interpreter/LLVM/owned differential parity tests), following
+D405 (deterministic differential
 fuzzing expanded from five to seven families with trait/impl/bound/qualified-
 dispatch and tuple/or-pattern/guard/let-destructuring generators,
 compile-across-seeds unit coverage, replay determinism tests, expanded family

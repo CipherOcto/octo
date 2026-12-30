@@ -1044,7 +1044,13 @@ semantics, tests, and measurements.
      through an explicit ordered `--mir-passes` flag on `emit`/`build`/`run`
      with trap/drop-preserving semantics, refreshed `tests/pass` snapshots,
      CLI usage/note coverage, and interpreter/LLVM/owned differential parity
-     while default IR/code and `--opt` remain unchanged.
+     while default IR/code and `--opt` remain unchanged, and D407 centralizes
+     target-profile vector/parallel/debug facts in `target.rs`, adds
+     deterministic recipe emitters for every existing legal vector/parallel
+     alternative including native owned `scalar-form`, renders `emit=`
+     fragments tied to actual lowering types/symbols, and records measured
+     runtime/code-size/debug-info baselines in `docs/benchmarks.md` while
+     `chosen=none` and no threshold or selection is introduced.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

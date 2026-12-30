@@ -313,3 +313,51 @@ Observations:
 - `bench compare` exits 1 when any metric exceeds the tolerance percentage
   (default 10%); no test asserts timings or enforces a performance budget, and
   these are development-loop observations only.
+
+## 2026-12-30 — V2 recipe emitters and target-fact baselines (D407)
+
+Host: same Ubuntu 20.04.6 x86-64 host (kernel 5.15.0-139, Intel i9-9900K),
+Rust 1.96.0 debug build (`target/debug/octo`), clang-19 19.1.7, 9 samples
+after one warmup, stdout/stderr discarded. Scratch fixtures live in git-ignored
+`scratch/v2-alt-measure/` (`vec_loop.octo` loop over `Vector[Int, 4]`;
+`par_work.octo` `parallel_map(worker, 64)`), rebuilt at D407; native rows time
+direct executable execution, interpreter rows time the end-to-end
+`octo trace <fixture>` process. These are development-loop observations for
+recipe cost inputs, not selection thresholds or budgets, and `chosen` remains
+`none`.
+
+| alternative / case | fixture | min (ms) | median (ms) | mean (ms) |
+| --- | --- | ---: | ---: | ---: |
+| `llvm-vector` (`--opt 0`) | `vec_loop.octo` | 0.615 | 0.664 | 0.667 |
+| `llvm-vector` (`--opt 2`) | `vec_loop.octo` | 0.416 | 0.456 | 0.459 |
+| `scalar-form` owned (`--opt 0`) | `vec_loop.octo` | 0.601 | 0.628 | 0.727 |
+| `interpreter-lanes` (`octo trace`) | `vec_loop.octo` | 532.007 | 572.040 | 569.293 |
+| `native-pthreads` (`--opt 0`) | `par_work.octo` | 0.644 | 0.713 | 0.711 |
+| `native-pthreads` (`--opt 2`) | `par_work.octo` | 0.593 | 0.614 | 0.621 |
+| `sequential-parallel` (`octo trace`) | `par_work.octo` | 71.409 | 76.292 | 77.445 |
+
+Code-size and debug-section observations (bytes; `readelf -SW` on the linked
+executables, emitted IR from `octo emit --emit=ll`):
+
+| artifact | fixture / flags | IR bytes | executable bytes | `.debug_info` | `.debug_line` |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `llvm-vector` | `vec_loop.octo`, `--opt 0` | 5441 | 878872 | 162327 | 100740 |
+| `llvm-vector` | `vec_loop.octo`, `--opt 2` | 5441 | 878872 | 162327 | 100740 |
+| `scalar-form` owned | `vec_loop.octo`, `--opt 0` | n/a | 883888 | 162578 | 101129 |
+| `native-pthreads` | `par_work.octo`, `--opt 0` | 8764 | 878992 | 162327 | 100740 |
+| `native-pthreads` | `par_work.octo`, `--opt 2` | 8764 | 878992 | 162327 | 100740 |
+
+Observations:
+
+- `target.rs::TargetProfile::facts()` supplies the `simd_bits`, vector backend,
+  `max_workers`, `effective_workers`, `dispatch`, `context_supported`, and
+  debug-info cost inputs used by the D407 recipes; measured `--opt 0` vs
+  `--opt 2` rows show the vector and native-pthreads runtime direction while
+  the linked executable size and debug sections stay dominated by the shared
+  runtime archive (identical at `--opt 0`/`--opt 2` for these fixtures).
+- Decoded debug line tables contain no fixture source line rows for these
+  textual-IR artifacts; D407 records that honest baseline rather than claiming
+  fixture debug-info parity.
+- Interpreter rows include front-end/process startup; no cross-backend speed
+  claim or threshold is derived, no performance budget is enforced, and
+  `chosen=none` stays unchanged.

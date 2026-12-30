@@ -59,6 +59,10 @@
   generators compiling across deterministic seeds and replay-tested on all
   three engines;
   `octo-dev audit` must pass and validates `tests/pass` input/dump presence.
+  `octo-dev plans` renders each recipe's cost inputs and deterministic `emit=`
+  fragment from `TargetProfile::facts()`/recipe emitters; keep `chosen=none`,
+  update `docs/benchmarks.md` when recipe emitter or cost-input behavior
+  changes, and never derive a threshold from a single observation (D407).
   The public `octo emit/build/run --mir-passes <list>` surface is an explicit
   ordered opt-in over the registered pass names and must print the stderr note;
   keep the default pipeline and `--opt` snapshots unchanged (D406).

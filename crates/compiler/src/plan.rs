@@ -11,12 +11,13 @@ use crate::diag::Span;
 use crate::hir::{BinOp, Ty, UnaryOp};
 use crate::legality::{self, CandidateKind, Finding};
 use crate::mir::{self, Operand, Place, RValue, Stmt};
-use crate::target::{TargetKind, TargetProfile};
+use crate::target::TargetProfile;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AlternativeKind {
     LlvmVector,
     InterpreterLanes,
+    ScalarForm,
     NativePthreads,
     SequentialParallel,
     WasmSequential,
@@ -27,6 +28,7 @@ impl AlternativeKind {
         match self {
             AlternativeKind::LlvmVector => "llvm-vector",
             AlternativeKind::InterpreterLanes => "interpreter-lanes",
+            AlternativeKind::ScalarForm => "scalar-form",
             AlternativeKind::NativePthreads => "native-pthreads",
             AlternativeKind::SequentialParallel => "sequential-parallel",
             AlternativeKind::WasmSequential => "wasm-sequential",
@@ -64,6 +66,15 @@ pub struct LoweringRef {
     pub detail: &'static str,
 }
 
+/// Deterministic canonical lowering fragment emitted for one recipe (D407).
+/// The fragment is produced by the recipe's emitter alongside its cost inputs
+/// and is tied to the actual lowering artifact naming/instructions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecipeEmission {
+    pub artifact: &'static str,
+    pub text: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CandidateKey {
     pub function: String,
@@ -79,6 +90,7 @@ pub struct Recipe {
     pub alternative: AlternativeKind,
     pub cost_inputs: Vec<CostInput>,
     pub lower: LoweringRef,
+    pub emission: RecipeEmission,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -127,12 +139,14 @@ impl Plan {
                 .collect();
             let _ = write!(
                 out,
-                "\n  recipe {} alt={} lower={} ({}) cost={}",
+                "\n  recipe {} alt={} lower={} ({}) cost={} emit={}[{}]",
                 recipe.id,
                 recipe.alternative.as_str(),
                 recipe.lower.path,
                 recipe.lower.detail,
-                cost.join(",")
+                cost.join(","),
+                recipe.emission.artifact,
+                recipe.emission.text
             );
         }
         out
@@ -450,6 +464,7 @@ fn build_plan(descriptor: &Descriptor, finding: &Finding, profile: TargetProfile
                 "legality:D263",
                 "benchmarks.md:2026-12-28-v2-plan-cost-inputs",
                 "benchmarks.md:2026-12-28-v2-alternative-measurements",
+                "benchmarks.md:2026-12-30-v2-recipe-emission",
             ],
         ),
         CandidateKind::ParallelMap => (
@@ -459,6 +474,7 @@ fn build_plan(descriptor: &Descriptor, finding: &Finding, profile: TargetProfile
                 "runtime:D115",
                 "benchmarks.md:2026-12-28-v2-plan-cost-inputs",
                 "benchmarks.md:2026-12-28-v2-alternative-measurements",
+                "benchmarks.md:2026-12-30-v2-recipe-emission",
             ],
         ),
         CandidateKind::Loop => (Vec::new(), Vec::new()),
@@ -472,25 +488,34 @@ fn build_plan(descriptor: &Descriptor, finding: &Finding, profile: TargetProfile
 }
 
 fn target_inputs(profile: TargetProfile) -> Vec<CostInput> {
+    let facts = profile.facts();
     vec![
         CostInput {
             name: "target",
-            value: CostValue::Text(profile.target.as_str().to_string()),
+            value: CostValue::Text(facts.target.as_str().to_string()),
             provenance: "target.rs",
         },
         CostInput {
             name: "opt",
-            value: CostValue::Text(profile.opt.as_str().to_string()),
+            value: CostValue::Text(facts.opt.as_str().to_string()),
             provenance: "target.rs",
         },
         CostInput {
             name: "cpu",
-            value: CostValue::Text(profile.cpu.as_str().to_string()),
+            value: CostValue::Text(facts.cpu.as_str().to_string()),
             provenance: "target.rs",
         },
         CostInput {
             name: "debug_info",
-            value: CostValue::Bool(profile.opt.includes_debug_info(profile.target)),
+            value: CostValue::Bool(facts.debug_info),
+            provenance: "target.rs",
+        },
+        CostInput {
+            name: "simd_bits",
+            value: match facts.vector.declared_simd_bits {
+                Some(bits) => CostValue::Int(bits as i64),
+                None => CostValue::Text("host-dependent".to_string()),
+            },
             provenance: "target.rs",
         },
     ]
@@ -501,6 +526,7 @@ fn vector_recipes(
     candidate: &CandidateKey,
     profile: TargetProfile,
 ) -> Vec<Recipe> {
+    let facts = profile.facts();
     let mut base = vec![
         CostInput {
             name: "operation",
@@ -557,20 +583,21 @@ fn vector_recipes(
         provenance: "mir",
     });
     base.extend(target_inputs(profile));
-    let mut llvm_cost = base.clone();
-    llvm_cost.push(CostInput {
-        name: "execution",
-        value: CostValue::Text("vector-instructions".to_string()),
-        provenance: "lowering",
-    });
-    let mut interp_cost = base;
-    interp_cost.push(CostInput {
-        name: "execution",
-        value: CostValue::Text("scalar-lane-loop".to_string()),
-        provenance: "lowering",
-    });
-    vec![
-        Recipe {
+    let fragment = vector_operation_fragment(descriptor);
+    let mut recipes = Vec::new();
+    if facts.vector.vector_instructions {
+        let mut llvm_cost = base.clone();
+        llvm_cost.push(CostInput {
+            name: "execution",
+            value: CostValue::Text("vector-instructions".to_string()),
+            provenance: "lowering",
+        });
+        llvm_cost.push(CostInput {
+            name: "vector_backend",
+            value: CostValue::Text("llvm".to_string()),
+            provenance: "target.rs",
+        });
+        recipes.push(Recipe {
             id: "llvm-vector".to_string(),
             candidate: candidate.clone(),
             alternative: AlternativeKind::LlvmVector,
@@ -579,8 +606,25 @@ fn vector_recipes(
                 path: "crates/compiler/src/llvm_ir.rs",
                 detail: "typed <N x elem> vector value lowering",
             },
-        },
-        Recipe {
+            emission: RecipeEmission {
+                artifact: "llvm-ir",
+                text: fragment.clone(),
+            },
+        });
+    }
+    if facts.vector.scalar_lanes {
+        let mut interp_cost = base.clone();
+        interp_cost.push(CostInput {
+            name: "execution",
+            value: CostValue::Text("scalar-lane-loop".to_string()),
+            provenance: "lowering",
+        });
+        interp_cost.push(CostInput {
+            name: "vector_backend",
+            value: CostValue::Text("interpreter".to_string()),
+            provenance: "target.rs",
+        });
+        recipes.push(Recipe {
             id: "interpreter-lanes".to_string(),
             candidate: candidate.clone(),
             alternative: AlternativeKind::InterpreterLanes,
@@ -589,8 +633,40 @@ fn vector_recipes(
                 path: "crates/compiler/src/interp.rs",
                 detail: "lane-loop vector semantics",
             },
-        },
-    ]
+            emission: RecipeEmission {
+                artifact: "interpreter",
+                text: format!("lane-loop {fragment}"),
+            },
+        });
+    }
+    if facts.vector.scalar_backend {
+        let mut scalar_cost = base;
+        scalar_cost.push(CostInput {
+            name: "execution",
+            value: CostValue::Text("scalar-lane-expansion".to_string()),
+            provenance: "lowering",
+        });
+        scalar_cost.push(CostInput {
+            name: "vector_backend",
+            value: CostValue::Text("owned-x86-64".to_string()),
+            provenance: "target.rs",
+        });
+        recipes.push(Recipe {
+            id: "scalar-form".to_string(),
+            candidate: candidate.clone(),
+            alternative: AlternativeKind::ScalarForm,
+            cost_inputs: scalar_cost,
+            lower: LoweringRef {
+                path: "crates/compiler/src/x86_64.rs",
+                detail: "lane-array scalar expansion",
+            },
+            emission: RecipeEmission {
+                artifact: "owned-asm",
+                text: format!("scalar-lane-expansion {fragment}"),
+            },
+        });
+    }
+    recipes
 }
 
 fn parallel_recipes(
@@ -598,6 +674,7 @@ fn parallel_recipes(
     candidate: &CandidateKey,
     profile: TargetProfile,
 ) -> Vec<Recipe> {
+    let facts = profile.facts();
     let mut base = vec![
         CostInput {
             name: "worker",
@@ -608,6 +685,11 @@ fn parallel_recipes(
             name: "context",
             value: CostValue::Bool(descriptor.context),
             provenance: "mir",
+        },
+        CostInput {
+            name: "context_supported",
+            value: CostValue::Bool(facts.parallel.context_supported),
+            provenance: "target.rs",
         },
         CostInput {
             name: "count",
@@ -631,92 +713,167 @@ fn parallel_recipes(
         });
     }
     base.extend(target_inputs(profile));
-    let mut recipes = Vec::new();
-    if profile.target == TargetKind::Native {
-        let mut native_cost = base.clone();
-        native_cost.push(CostInput {
-            name: "max_workers",
-            value: CostValue::Int(8),
-            provenance: "runtime-d115",
-        });
-        native_cost.push(CostInput {
-            name: "effective_workers",
-            value: match descriptor.count_const {
-                Some(count) => CostValue::Text(format!("const:{}", count.clamp(0, 8))),
-                None => CostValue::Text("dynamic".to_string()),
-            },
-            provenance: "runtime-d115",
-        });
-        native_cost.push(CostInput {
-            name: "dispatch",
-            value: CostValue::Text("pthreads".to_string()),
-            provenance: "lowering",
-        });
-        recipes.push(Recipe {
-            id: "native-pthreads".to_string(),
-            candidate: candidate.clone(),
-            alternative: AlternativeKind::NativePthreads,
-            cost_inputs: native_cost,
-            lower: LoweringRef {
-                path: "crates/runtime/src/runtime_core.rs",
-                detail: "octo_parallel_map[_ctx] pthreads (at most min(count, 8))",
-            },
-        });
-        let mut sequential_cost = base;
-        sequential_cost.push(CostInput {
-            name: "max_workers",
-            value: CostValue::Int(1),
-            provenance: "runtime-d115",
-        });
-        sequential_cost.push(CostInput {
-            name: "effective_workers",
-            value: CostValue::Int(1),
-            provenance: "runtime-d115",
-        });
-        sequential_cost.push(CostInput {
-            name: "dispatch",
-            value: CostValue::Text("sequential".to_string()),
-            provenance: "lowering",
-        });
-        recipes.push(Recipe {
-            id: "sequential-parallel".to_string(),
-            candidate: candidate.clone(),
-            alternative: AlternativeKind::SequentialParallel,
-            cost_inputs: sequential_cost,
-            lower: LoweringRef {
-                path: "crates/compiler/src/interp.rs",
-                detail: "ascending-index sequential loop",
-            },
-        });
-    } else {
-        let mut wasm_cost = base;
-        wasm_cost.push(CostInput {
-            name: "max_workers",
-            value: CostValue::Int(1),
-            provenance: "runtime-d115",
-        });
-        wasm_cost.push(CostInput {
-            name: "effective_workers",
-            value: CostValue::Int(1),
-            provenance: "runtime-d115",
-        });
-        wasm_cost.push(CostInput {
-            name: "dispatch",
-            value: CostValue::Text("wasm-sequential".to_string()),
-            provenance: "lowering",
-        });
-        recipes.push(Recipe {
-            id: "wasm-sequential".to_string(),
-            candidate: candidate.clone(),
-            alternative: AlternativeKind::WasmSequential,
-            cost_inputs: wasm_cost,
-            lower: LoweringRef {
-                path: "crates/compiler/src/llvm_ir.rs",
-                detail: "sequential parallel_map loop (no threads/imports)",
-            },
-        });
+    let count_text = match descriptor.count_const {
+        Some(count) => format!("const:{count}"),
+        None => "dynamic".to_string(),
+    };
+    let worker = descriptor.worker.clone().unwrap_or_default();
+    match facts.parallel.dispatch {
+        crate::target::ParallelDispatch::Pthreads => {
+            let mut native_cost = base.clone();
+            native_cost.push(CostInput {
+                name: "max_workers",
+                value: CostValue::Int(facts.parallel.max_workers as i64),
+                provenance: "target.rs",
+            });
+            native_cost.push(CostInput {
+                name: "effective_workers",
+                value: match descriptor.count_const {
+                    Some(count) => CostValue::Text(format!(
+                        "const:{}",
+                        count.clamp(0, facts.parallel.max_workers as i64)
+                    )),
+                    None => CostValue::Text("dynamic".to_string()),
+                },
+                provenance: "target.rs",
+            });
+            native_cost.push(CostInput {
+                name: "dispatch",
+                value: CostValue::Text(facts.parallel.dispatch.as_str().to_string()),
+                provenance: "target.rs",
+            });
+            let symbol = if descriptor.context {
+                "@octo_parallel_map_ctx"
+            } else {
+                "@octo_parallel_map"
+            };
+            let mut recipes = vec![Recipe {
+                id: "native-pthreads".to_string(),
+                candidate: candidate.clone(),
+                alternative: AlternativeKind::NativePthreads,
+                cost_inputs: native_cost,
+                lower: LoweringRef {
+                    path: "crates/runtime/src/runtime_core.rs",
+                    detail: "octo_parallel_map[_ctx] pthreads (at most min(count, 8))",
+                },
+                emission: RecipeEmission {
+                    artifact: "llvm-ir+runtime",
+                    text: format!("call {symbol} worker={worker} count={count_text}"),
+                },
+            }];
+            let mut sequential_cost = base;
+            sequential_cost.push(CostInput {
+                name: "max_workers",
+                value: CostValue::Int(1),
+                provenance: "target.rs",
+            });
+            sequential_cost.push(CostInput {
+                name: "effective_workers",
+                value: CostValue::Int(1),
+                provenance: "target.rs",
+            });
+            sequential_cost.push(CostInput {
+                name: "dispatch",
+                value: CostValue::Text("sequential".to_string()),
+                provenance: "lowering",
+            });
+            recipes.push(Recipe {
+                id: "sequential-parallel".to_string(),
+                candidate: candidate.clone(),
+                alternative: AlternativeKind::SequentialParallel,
+                cost_inputs: sequential_cost,
+                lower: LoweringRef {
+                    path: "crates/compiler/src/interp.rs",
+                    detail: "ascending-index sequential loop",
+                },
+                emission: RecipeEmission {
+                    artifact: "interpreter",
+                    text: format!(
+                        "ascending-index-loop worker={worker} count={count_text} context={}",
+                        descriptor.context
+                    ),
+                },
+            });
+            recipes
+        }
+        crate::target::ParallelDispatch::WasmSequential => {
+            let mut wasm_cost = base;
+            wasm_cost.push(CostInput {
+                name: "max_workers",
+                value: CostValue::Int(facts.parallel.max_workers as i64),
+                provenance: "target.rs",
+            });
+            wasm_cost.push(CostInput {
+                name: "effective_workers",
+                value: CostValue::Int(1),
+                provenance: "target.rs",
+            });
+            wasm_cost.push(CostInput {
+                name: "dispatch",
+                value: CostValue::Text(facts.parallel.dispatch.as_str().to_string()),
+                provenance: "target.rs",
+            });
+            vec![Recipe {
+                id: "wasm-sequential".to_string(),
+                candidate: candidate.clone(),
+                alternative: AlternativeKind::WasmSequential,
+                cost_inputs: wasm_cost,
+                lower: LoweringRef {
+                    path: "crates/compiler/src/llvm_ir.rs",
+                    detail: "sequential parallel_map loop (no threads/imports)",
+                },
+                emission: RecipeEmission {
+                    artifact: "wasm-ir",
+                    text: format!(
+                        "wasm-sequential-loop call @octo_alloc worker={worker} count={count_text}"
+                    ),
+                },
+            }]
+        }
     }
-    recipes
+}
+
+fn vector_operation_fragment(descriptor: &Descriptor) -> String {
+    let lanes = descriptor.lanes.unwrap_or(0);
+    let elem_ty = match descriptor.element {
+        Some("bool") => Ty::Bool,
+        _ => Ty::Int,
+    };
+    let ty = crate::llvm_ir::vector_type_text(&elem_ty, lanes);
+    match descriptor.operation.as_str() {
+        "binary-+" if elem_ty == Ty::Int => {
+            format!("{ty} call @llvm.sadd.with.overflow.v{lanes}i64")
+        }
+        "binary--" if elem_ty == Ty::Int => {
+            format!("{ty} call @llvm.ssub.with.overflow.v{lanes}i64")
+        }
+        "binary-*" if elem_ty == Ty::Int => {
+            format!("{ty} call @llvm.smul.with.overflow.v{lanes}i64")
+        }
+        "binary-/" => format!("{ty} extractelement/sdiv lane-loop"),
+        "binary-%" => format!("{ty} extractelement/srem lane-loop"),
+        "binary-<" => format!("{ty} icmp slt"),
+        "binary-<=" => format!("{ty} icmp sle"),
+        "binary->" => format!("{ty} icmp sgt"),
+        "binary->=" => format!("{ty} icmp sge"),
+        "binary-==" => format!("{ty} icmp eq"),
+        "binary-!=" => format!("{ty} icmp ne"),
+        "binary-and" => format!("{ty} and"),
+        "binary-or" => format!("{ty} or"),
+        "lit" => format!("{ty} insertelement"),
+        "splat" => format!("{ty} insertelement-chain"),
+        "select" => format!("{ty} select"),
+        "any" | "all" => format!("{ty} extractelement/icmp"),
+        "reduce-add" => format!("{ty} extractelement/add-chain"),
+        "reduce-min" => format!("{ty} extractelement/smin-chain"),
+        "reduce-max" => format!("{ty} extractelement/smax-chain"),
+        "min" => format!("{ty} smin"),
+        "max" => format!("{ty} smax"),
+        "reverse" => format!("{ty} extractelement/insertelement-reverse"),
+        "unary-neg" => format!("{ty} sub-zero/sub-overflow-check"),
+        "unary-not" => format!("{ty} xor-all-ones"),
+        other => format!("{ty} {other}"),
+    }
 }
 
 fn const_operand(operand: &Operand) -> Option<i64> {
@@ -767,6 +924,13 @@ mod tests {
         assert!(!first.is_empty());
         assert!(first.iter().all(|plan| plan.chosen.is_none()));
         assert!(first.iter().all(|plan| {
+            plan.alternatives.len() == 3
+                && plan.alternatives[0].alternative == AlternativeKind::LlvmVector
+                && plan.alternatives[1].alternative == AlternativeKind::InterpreterLanes
+                && plan.alternatives[2].alternative == AlternativeKind::ScalarForm
+        }));
+        let wasm = build_plans(&program, TargetProfile::wasm());
+        assert!(wasm.iter().all(|plan| {
             plan.alternatives.len() == 2
                 && plan.alternatives[0].alternative == AlternativeKind::LlvmVector
                 && plan.alternatives[1].alternative == AlternativeKind::InterpreterLanes
@@ -810,13 +974,18 @@ mod tests {
         assert!(native_dump.contains("count=const:8[mir]"));
         assert!(native_dump.contains("result_kind=list-int[mir]"));
         assert!(native_dump.contains("worker_arity=2[mir]"));
-        assert!(native_dump.contains("max_workers=8[runtime-d115]"));
-        assert!(native_dump.contains("max_workers=1[runtime-d115]"));
-        assert!(native_dump.contains("effective_workers=const:8[runtime-d115]"));
-        assert!(native_dump.contains("effective_workers=1[runtime-d115]"));
+        assert!(native_dump.contains("context_supported=true[target.rs]"));
+        assert!(native_dump.contains("max_workers=8[target.rs]"));
+        assert!(native_dump.contains("max_workers=1[target.rs]"));
+        assert!(native_dump.contains("effective_workers=const:8[target.rs]"));
+        assert!(native_dump.contains("effective_workers=1[target.rs]"));
         assert!(native_dump.contains("debug_info=true[target.rs]"));
+        assert!(native_dump.contains("simd_bits=128[target.rs]"));
 
-        let wasm = build_plans(&program, TargetProfile::default_for(TargetKind::Wasm32));
+        let wasm = build_plans(
+            &program,
+            TargetProfile::default_for(crate::target::TargetKind::Wasm32),
+        );
         assert_eq!(wasm.len(), 1);
         assert_eq!(wasm[0].alternatives.len(), 1);
         assert_eq!(
@@ -826,12 +995,13 @@ mod tests {
         assert!(
             wasm[0]
                 .render()
-                .contains("dispatch=wasm-sequential[lowering]")
+                .contains("dispatch=wasm-sequential[target.rs]")
         );
+        assert!(wasm[0].render().contains("effective_workers=1[target.rs]"));
         assert!(
             wasm[0]
                 .render()
-                .contains("effective_workers=1[runtime-d115]")
+                .contains("simd_bits=host-dependent[target.rs]")
         );
         assert!(wasm[0].render().contains("debug_info=false[target.rs]"));
     }
@@ -876,10 +1046,73 @@ mod tests {
         let program = compile(VECTOR_SOURCE);
         let plans = build_plans(&program, TargetProfile::native());
         let first = plans[0].render();
-        let expected_head = "plan octo_fn_main vector vector:lit:int:4 @0:0:0 chosen=none evidence=legality:D263,benchmarks.md:2026-12-28-v2-plan-cost-inputs,benchmarks.md:2026-12-28-v2-alternative-measurements";
+        let expected_head = "plan octo_fn_main vector vector:lit:int:4 @0:0:0 chosen=none evidence=legality:D263,benchmarks.md:2026-12-28-v2-plan-cost-inputs,benchmarks.md:2026-12-28-v2-alternative-measurements,benchmarks.md:2026-12-30-v2-recipe-emission";
         assert!(first.starts_with(expected_head));
         assert!(first.contains(
-            "  recipe llvm-vector alt=llvm-vector lower=crates/compiler/src/llvm_ir.rs (typed <N x elem> vector value lowering) cost=operation=lit[mir],element=int[mir],lanes=4[mir],elements=4[mir],scalar_ops=4[mir],result_kind=vector[mir],target=native[target.rs],opt=0[target.rs],cpu=generic[target.rs],debug_info=true[target.rs],execution=vector-instructions[lowering]"
+            "  recipe llvm-vector alt=llvm-vector lower=crates/compiler/src/llvm_ir.rs (typed <N x elem> vector value lowering) cost=operation=lit[mir],element=int[mir],lanes=4[mir],elements=4[mir],scalar_ops=4[mir],result_kind=vector[mir],target=native[target.rs],opt=0[target.rs],cpu=generic[target.rs],debug_info=true[target.rs],simd_bits=128[target.rs],execution=vector-instructions[lowering],vector_backend=llvm[target.rs] emit=llvm-ir[<4 x i64> insertelement]"
         ));
+        assert!(
+            first
+                .contains("recipe scalar-form alt=scalar-form lower=crates/compiler/src/x86_64.rs")
+        );
+        assert!(first.contains("emit=owned-asm[scalar-lane-expansion <4 x i64> insertelement]"));
+    }
+    #[test]
+    fn recipe_emissions_are_deterministic_and_tie_to_actual_lowering() {
+        let vector = compile(VECTOR_SOURCE);
+        let vector_ll = crate::emit_ll(&vector);
+        let plans = build_plans(&vector, TargetProfile::native());
+        let binary_plan = plans
+            .iter()
+            .find(|plan| plan.candidate.shape == "vector:binary-+:int:4")
+            .expect("binary vector plan");
+        let llvm_recipe = &binary_plan.alternatives[0];
+        assert_eq!(llvm_recipe.emission.artifact, "llvm-ir");
+        assert_eq!(
+            llvm_recipe.emission.text,
+            "<4 x i64> call @llvm.sadd.with.overflow.v4i64"
+        );
+        assert!(vector_ll.contains("<4 x i64>"));
+        assert!(vector_ll.contains("@llvm.sadd.with.overflow.v4i64"));
+        let interp = &binary_plan.alternatives[1];
+        assert_eq!(interp.emission.artifact, "interpreter");
+        assert!(interp.emission.text.contains("lane-loop <4 x i64>"));
+        let scalar = &binary_plan.alternatives[2];
+        assert_eq!(scalar.emission.artifact, "owned-asm");
+        assert!(
+            scalar
+                .emission
+                .text
+                .contains("scalar-lane-expansion <4 x i64>")
+        );
+        assert_eq!(
+            binary_plan.render(),
+            build_plans(&vector, TargetProfile::native())
+                .iter()
+                .find(|plan| plan.candidate.shape == "vector:binary-+:int:4")
+                .expect("binary vector plan")
+                .render()
+        );
+
+        let parallel = compile(PARALLEL_CTX_SOURCE);
+        let parallel_ll = crate::emit_ll(&parallel);
+        let native_plan = &build_plans(&parallel, TargetProfile::native())[0];
+        let native_recipe = &native_plan.alternatives[0];
+        assert_eq!(native_recipe.emission.artifact, "llvm-ir+runtime");
+        assert!(
+            native_recipe
+                .emission
+                .text
+                .contains("@octo_parallel_map_ctx")
+        );
+        assert!(parallel_ll.contains("@octo_parallel_map_ctx"));
+        let sequential = &native_plan.alternatives[1];
+        assert_eq!(sequential.emission.artifact, "interpreter");
+        assert!(sequential.emission.text.contains("ascending-index-loop"));
+        let wasm_plan = &build_plans(&parallel, TargetProfile::wasm())[0];
+        let wasm_recipe = &wasm_plan.alternatives[0];
+        assert_eq!(wasm_recipe.emission.artifact, "wasm-ir");
+        assert!(wasm_recipe.emission.text.contains("@octo_alloc"));
+        assert!(wasm_recipe.emission.text.contains("wasm-sequential-loop"));
     }
 }

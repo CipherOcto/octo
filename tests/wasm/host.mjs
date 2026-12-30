@@ -6430,6 +6430,49 @@ console.log(`wasm_vres11_rows_make=${vres11RowsMakeRendered}`);
 if (vres11RowsMake.ptr) e.octo_free(vres11RowsMake.ptr);
 e.octo_free(vres11RowsMakeOut);
 
+
+// D422: direct nested scalar Option chain at depth 32 (previously capped at
+// depth 31): rows carry 32 normalized tags followed by the payload word.
+const opt32Out = e.octo_alloc(264n);
+e.wasm_opt32_echo(opt32Out, ...Array(32).fill(0n), 42n);
+const opt32Echo = readCWordsRow(opt32Out, 33);
+check(
+  opt32Echo.join(",") === `${Array(32).fill(0).join(",")},42`,
+  `opt32 echo ${opt32Echo}`,
+);
+console.log(`wasm_opt32_echo=${opt32Echo.join(",")}`);
+e.wasm_opt32_echo(opt32Out, 3n, ...Array(31).fill(9n), 77n);
+const opt32None = readCWordsRow(opt32Out, 33);
+check(
+  opt32None.join(",") === `1${",0".repeat(32)}`,
+  `opt32 none ${opt32None}`,
+);
+console.log(`wasm_opt32_echo_norm=${opt32None.join(",")}`);
+e.wasm_opt32_echo(opt32Out, 0n, 0n, 0n, 1n, ...Array(28).fill(9n), 99n);
+const opt32InnerNone = readCWordsRow(opt32Out, 33);
+check(
+  opt32InnerNone.join(",") === `0,0,0,1${",0".repeat(29)}`,
+  `opt32 inner none ${opt32InnerNone}`,
+);
+console.log(`wasm_opt32_echo_inner_none=${opt32InnerNone.join(",")}`);
+e.octo_free(opt32Out);
+
+const opt32RowsEchoOut = e.octo_alloc(16n);
+const opt32RowsEchoInput = e.octo_alloc(528n);
+writeCWordsRow(Number(opt32RowsEchoInput), [...Array(32).fill(0), 7]);
+writeCWordsRow(Number(opt32RowsEchoInput) + 264, [0, 0, 1, ...Array(29).fill(9), 99]);
+e.wasm_opt32_rows_echo(opt32RowsEchoOut, opt32RowsEchoInput, 2n);
+const opt32RowsEcho = readCList(opt32RowsEchoOut);
+const opt32RowsEchoRendered = readCWordsRowList(opt32RowsEcho, 33);
+check(
+  opt32RowsEchoRendered ===
+    `2:[${Array(32).fill(0).join(",")},7];[0,0,1${",0".repeat(30)}]`,
+  `opt32 rows echo ${opt32RowsEchoRendered}`,
+);
+console.log(`wasm_opt32_rows_echo=${opt32RowsEchoRendered}`);
+if (opt32RowsEcho.ptr) e.octo_free(opt32RowsEcho.ptr);
+e.octo_free(opt32RowsEchoOut);
+
 e.octo_runtime_finish();
 console.log("wasm_finish=ok");
 

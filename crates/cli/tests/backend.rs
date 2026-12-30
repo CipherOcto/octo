@@ -23332,3 +23332,175 @@ def main():
     let expected = "0\n7\n-2\n3\n4\n1\n0\n0\n0\n0\n0\n9\n2\n-2\n5\n0\n1\n0\n0\n1\n0\n0\n1\n2\n3\n4\n1\n1\n0\n0\n0\n0\n1\n2\n3\n4\n0\n1\n0\n1\n0\n0\n1\n1\n0\n0\n1\n2\n3\n4\n1\n0\n0\n0\n0\n0\n1\n0\n1\n0\n0\n0\n1\n2\n3\n4\n1\n1\n0\n0\n0\n0\n1\n0\n1\n0\n0\n";
     assert_eq!(stdout(&llvm_run), expected);
 }
+
+#[test]
+fn owned_library_exports_depth_32_nested_scalar_options() {
+    let temp = TempDir::new("library-depth-32-nested-scalar-options");
+    let source = temp.path().join("owned_opt32.octo");
+    fs::write(
+        &source,
+        r#"export "C" def opt32_echo(x: Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Int]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]) -> Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Int]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]:
+    return x
+
+export "C" def opt32_rows_echo(xs: List[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Int]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]) -> List[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Int]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]:
+    return xs
+"#,
+    )
+    .expect("write depth 32 option library fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let owned_archive = temp.path().join("libopt32own.a");
+    let llvm_archive = temp.path().join("libopt32llvm.a");
+    for (backend, archive) in [(Some("owned"), &owned_archive), (None, &llvm_archive)] {
+        let build = octo(backend)
+            .args([
+                "build",
+                source_str,
+                "--library",
+                "-o",
+                archive.to_str().unwrap(),
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "library build failed: {}",
+            stderr(&build)
+        );
+    }
+    let runtime = temp.path().join("libocto_runtime_host.a");
+    let runtime_build = octo(None)
+        .args(["runtime", "--host", "-o"])
+        .arg(&runtime)
+        .output()
+        .expect("octo runtime starts");
+    assert!(
+        runtime_build.status.success(),
+        "host runtime write failed: {}",
+        stderr(&runtime_build)
+    );
+    let host_source = temp.path().join("host.rs");
+    fs::write(
+        &host_source,
+        r#"#[repr(C)]
+#[derive(Clone, Copy)]
+struct COption32 { words: [i64; 33] }
+#[repr(C)]
+struct CList32 { ptr: *mut COption32, len: i64 }
+unsafe extern "C" {
+    fn opt32_echo(x: COption32) -> COption32;
+    fn opt32_rows_echo(xs: CList32) -> CList32;
+    fn octo_alloc(size: i64) -> *mut u8;
+    fn octo_free(ptr: *mut u8);
+    fn octo_runtime_finish();
+}
+fn show(row: COption32) -> String {
+    row.words
+        .iter()
+        .map(|value| value.to_string())
+        .collect::<Vec<_>>()
+        .join(",")
+}
+fn main() {
+    unsafe {
+        let mut some_words = [0i64; 33];
+        some_words[32] = 42;
+        println!("some={}", show(opt32_echo(COption32 { words: some_words })));
+        let mut none_words = [9i64; 33];
+        none_words[0] = 3;
+        none_words[32] = 77;
+        println!("none={}", show(opt32_echo(COption32 { words: none_words })));
+        let mut inner_words = [9i64; 33];
+        inner_words[0] = 0;
+        inner_words[1] = 0;
+        inner_words[2] = 0;
+        inner_words[3] = 1;
+        inner_words[32] = 99;
+        println!(
+            "inner={}",
+            show(opt32_echo(COption32 { words: inner_words }))
+        );
+        let ptr = octo_alloc(2 * 33 * 8) as *mut COption32;
+        let mut row0 = [0i64; 33];
+        row0[32] = 7;
+        let mut row1 = [0i64; 33];
+        row1[2] = 1;
+        ptr.write(COption32 { words: row0 });
+        ptr.add(1).write(COption32 { words: row1 });
+        let out = opt32_rows_echo(CList32 { ptr, len: 2 });
+        let rows = std::slice::from_raw_parts(out.ptr, out.len as usize);
+        println!(
+            "rows={}",
+            rows.iter()
+                .map(|row| show(*row))
+                .collect::<Vec<_>>()
+                .join(";")
+        );
+        octo_free(out.ptr as *mut u8);
+        octo_runtime_finish();
+    }
+}
+"#,
+    )
+    .expect("write depth 32 option host fixture");
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+    let compile_host = |library: &str, name: &str| {
+        let exe = temp.path().join(name);
+        let compile = Command::new(&rustc)
+            .args(["--edition=2024", "-C", "opt-level=2"])
+            .arg(&host_source)
+            .arg("-L")
+            .arg(format!("native={}", temp.path().display()))
+            .args(["-l", library, "-l", "static=octo_runtime_host", "-o"])
+            .arg(&exe)
+            .output()
+            .expect("rustc starts");
+        assert!(
+            compile.status.success(),
+            "host compile failed for {library}: {}",
+            stderr(&compile)
+        );
+        exe
+    };
+    let owned_host = compile_host("static=opt32own", "host-owned");
+    let llvm_host = compile_host("static=opt32llvm", "host-llvm");
+    let owned_ran = Command::new(&owned_host).output().expect("owned host runs");
+    let llvm_ran = Command::new(&llvm_host).output().expect("llvm host runs");
+    assert_eq!(
+        owned_ran.status.code(),
+        Some(0),
+        "owned stderr: {}",
+        stderr(&owned_ran)
+    );
+    assert_eq!(stderr(&owned_ran), "");
+    assert_eq!(
+        llvm_ran.status.code(),
+        Some(0),
+        "llvm stderr: {}",
+        stderr(&llvm_ran)
+    );
+    assert_eq!(stderr(&llvm_ran), "");
+    assert_eq!(
+        stdout(&owned_ran),
+        stdout(&llvm_ran),
+        "owned and LLVM library host outputs differ"
+    );
+    let row = |words: &[i64]| {
+        words
+            .iter()
+            .map(|value| value.to_string())
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let some = row(&[0; 32].iter().copied().chain([42]).collect::<Vec<_>>());
+    let none = row(&[1].iter().copied().chain([0; 32]).collect::<Vec<_>>());
+    let inner = row(&[0, 0, 0, 1]
+        .iter()
+        .copied()
+        .chain([0; 29])
+        .collect::<Vec<_>>());
+    let row0 = row(&[0; 32].iter().copied().chain([7]).collect::<Vec<_>>());
+    let row1 = row(&[0, 0, 1].iter().copied().chain([0; 30]).collect::<Vec<_>>());
+    let expected = format!("some={some}\nnone={none}\ninner={inner}\nrows={row0};{row1}\n");
+    assert_eq!(stdout(&owned_ran), expected);
+    assert_eq!(stdout(&llvm_ran), expected);
+}

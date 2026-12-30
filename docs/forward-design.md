@@ -2863,7 +2863,9 @@ changes them.
    `%T.CResultTuple_<Ok>_<Err>` rows; D421 lifts the `Option`/`Result` payload
    and list-row limit to scalar vectors `Vector[Int|Bool, N]` (`1..=16`) with
    `%T.COptionVector_<N>`/`%T.CResultVector_<OkN>_<ErrN>` rows and shared
-   SysV memory placement. D393
+   SysV memory placement; D422 raises the direct nested scalar/affine-string
+   `Option` chain C-ABI depth bound from 31 to 63 via shared
+   `MAX_NESTED_OPTION_CHAIN_DEPTH`. D393
    removes the six-GP
    parameter limit for the existing classified C shapes through the shared
    SysV planner (scalar stack arguments, memory aggregates, whole-value
@@ -3744,7 +3746,9 @@ the worker execution breakdown.
    per-shape widened rows and shared SysV memory placement; D421 widens
    `Option`/`Result` payload values and list rows over scalar vectors
    `Vector[Int|Bool, N]` (`1..=16`) with per-shape widened rows and shared
-   SysV memory placement.
+   SysV memory placement; D422 raises the shared direct nested
+   scalar/affine-string `Option` chain C-ABI depth bound from 31 to 63 with
+   depth-63 unit/backend coverage and wasm depth-32 fixtures.
 3. **C8.3 profiles, targets, modules, native tests (P5–P8).** Forward
    `TargetProfile::clang_flags()` through owned assembly exe/library/link/
    rust-crate paths in `driver.rs` and remove owned profile gates in
@@ -3831,7 +3835,10 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    extends `Option`/`Result` payload values and recursive list rows to
    fixed-width scalar vectors `Vector[Int|Bool, N]` (`1..=16`) with
    `%T.COptionVector_<N>`/`%T.CResultVector_<OkN>_<ErrN>` rows of
-   `1 + max(payload C words)` words and shared SysV memory placement.
+   `1 + max(payload C words)` words and shared SysV memory placement; D422
+   raises the shared direct nested scalar/affine-string `Option` chain C-ABI
+   depth bound from 31 to 63 (`MAX_NESTED_OPTION_CHAIN_DEPTH`), updating
+   boundary acceptance/rejection tests and wasm depth-32 fixtures.
 2. **C9.2 widen parameter/return budgets across backends.** Add SysV stack
    argument/return handling through shared `FnAbi` descriptors in LLVM and
    owned wrappers/calls, keep wasm flattening consistent, and remove
@@ -3895,7 +3902,9 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    `wasm_vbool_rows_echo`, `wasm_vbool_rows_make`, `wasm_vres_rows_echo`,
    `wasm_vres_rows_make`, `wasm_vres11_rows_echo`, and `wasm_vres11_rows_make`
    exports for scalar-vector `Option`/`Result` values and list rows with host
-   checks and refreshed snapshots.
+   checks and refreshed snapshots; D422 adds `wasm_opt32_echo` and
+   `wasm_opt32_rows_echo` exports for depth-32 nested scalar `Option` values
+   and 33-word list rows with host checks and refreshed snapshots.
 
 ### C10 — Tooling, context interfaces, verification, benchmarks, and rollout
 

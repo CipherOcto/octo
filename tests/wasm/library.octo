@@ -1417,3 +1417,9 @@ export "C" def wasm_vres11_rows_make() -> List[Result[Vector[Bool, 1], Vector[Bo
     v: Vector[Bool, 1] = [True]
     w: Vector[Bool, 1] = [False]
     return [Ok(v), Err(w)]
+
+export "C" def wasm_opt32_echo(x: Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Int]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]) -> Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Int]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]:
+    return x
+
+export "C" def wasm_opt32_rows_echo(xs: List[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Int]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]) -> List[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Int]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]:
+    return xs

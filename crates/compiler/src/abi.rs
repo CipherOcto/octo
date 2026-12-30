@@ -151,9 +151,15 @@ pub(crate) fn c_abi_option_str_result_option_err_is_option(ty: &Ty) -> bool {
     c_abi_option_str_result_option_shape(ty).is_some_and(|shape| shape.err_is_option())
 }
 
-/// Depth of a scalar nested option chain `Option^d(Int|Bool)` for `2..=31`
-/// (the owned 32-qword scratch-block ceiling), or `None` for any other shape
-/// (D327, D328, D363–D365). Depth 1 is the scalar `ScalarOption` class.
+/// Maximum supported depth of a direct nested `Option` C-ABI chain
+/// (D327, D328, D363–D365, D422). The shared bound covers both scalar
+/// `Option^d(Int|Bool)` and affine `Option^d(Str)` chains; deeper chains stay
+/// rejected with `E0009`.
+pub(crate) const MAX_NESTED_OPTION_CHAIN_DEPTH: usize = 63;
+
+/// Depth of a scalar nested option chain `Option^d(Int|Bool)` for
+/// `2..=MAX_NESTED_OPTION_CHAIN_DEPTH`, or `None` for any other shape
+/// (D327, D328, D363–D365, D422). Depth 1 is the scalar `ScalarOption` class.
 pub(crate) fn c_abi_nested_scalar_option_depth(ty: &Ty) -> Option<usize> {
     let mut depth = 0usize;
     let mut current = ty;
@@ -161,7 +167,8 @@ pub(crate) fn c_abi_nested_scalar_option_depth(ty: &Ty) -> Option<usize> {
         depth += 1;
         current = inner;
     }
-    if (2..=31).contains(&depth) && matches!(current, Ty::Int | Ty::Bool) {
+    if (2..=MAX_NESTED_OPTION_CHAIN_DEPTH).contains(&depth) && matches!(current, Ty::Int | Ty::Bool)
+    {
         Some(depth)
     } else {
         None
@@ -907,9 +914,9 @@ c_abi_class_predicates! {
     is_c_abi_str_option_type => StrOption,
 }
 
-/// Depth of a nested affine option chain `Option^d(Str)` for `2..=31`
-/// (D368–D371), or `None` for any other shape. Depth 1 is the affine
-/// `StrOption` class.
+/// Depth of a nested affine option chain `Option^d(Str)` for
+/// `2..=MAX_NESTED_OPTION_CHAIN_DEPTH` (D368–D371, D422), or `None` for any
+/// other shape. Depth 1 is the affine `StrOption` class.
 pub(crate) fn c_abi_nested_str_option_depth(ty: &Ty) -> Option<usize> {
     let mut depth = 0usize;
     let mut current = ty;
@@ -917,7 +924,7 @@ pub(crate) fn c_abi_nested_str_option_depth(ty: &Ty) -> Option<usize> {
         depth += 1;
         current = inner;
     }
-    if (2..=31).contains(&depth) && *current == Ty::Str {
+    if (2..=MAX_NESTED_OPTION_CHAIN_DEPTH).contains(&depth) && *current == Ty::Str {
         Some(depth)
     } else {
         None
@@ -925,14 +932,16 @@ pub(crate) fn c_abi_nested_str_option_depth(ty: &Ty) -> Option<usize> {
 }
 
 c_abi_class_predicates! {
-    /// True for nested affine `Option^d(Str)` (`d` in `2..=31`) C-ABI values
+    /// True for nested affine `Option^d(Str)` (`d` in
+    /// `2..=MAX_NESTED_OPTION_CHAIN_DEPTH`) C-ABI values
     /// (D368–D371), mapping to the dynamically named
     /// `%T.COption...Str = { i64, %T.COption...Str }` chain with
     /// `8*(depth+2)` bytes (32, 40, 48, ... at depths 2, 3, 4, ...).
     is_c_abi_nested_str_option_type => NestedStrOption,
 }
 
-/// Syntactic `Option^d(Str)` shape (depth `2..=31`) used by classification
+/// Syntactic `Option^d(Str)` shape (depth `2..=MAX_NESTED_OPTION_CHAIN_DEPTH`)
+/// used by classification
 /// before the class is assigned.
 fn is_nested_str_option_shape(ty: &Ty) -> bool {
     c_abi_nested_str_option_depth(ty).is_some()
@@ -1259,21 +1268,21 @@ mod tests {
         let nested_str_option5 = option(nested_str_option4.clone());
         assert_eq!(c_abi_class(&nested_str_option5), CAbiClass::NestedStrOption);
         assert!(is_c_abi_nested_str_option_type(&nested_str_option5));
-        let mut nested_str_option31 = Ty::Str;
-        for _ in 0..31 {
-            nested_str_option31 = option(nested_str_option31);
+        let mut nested_str_option63 = Ty::Str;
+        for _ in 0..63 {
+            nested_str_option63 = option(nested_str_option63);
         }
         assert_eq!(
-            c_abi_class(&nested_str_option31),
+            c_abi_class(&nested_str_option63),
             CAbiClass::NestedStrOption
         );
-        assert!(is_c_abi_nested_str_option_type(&nested_str_option31));
-        let mut nested_str_option32 = Ty::Str;
-        for _ in 0..32 {
-            nested_str_option32 = option(nested_str_option32);
+        assert!(is_c_abi_nested_str_option_type(&nested_str_option63));
+        let mut nested_str_option64 = Ty::Str;
+        for _ in 0..64 {
+            nested_str_option64 = option(nested_str_option64);
         }
-        assert_eq!(c_abi_class(&nested_str_option32), CAbiClass::Unsupported);
-        assert!(!is_c_abi_nested_str_option_type(&nested_str_option32));
+        assert_eq!(c_abi_class(&nested_str_option64), CAbiClass::Unsupported);
+        assert!(!is_c_abi_nested_str_option_type(&nested_str_option64));
         assert_eq!(
             c_abi_class(&list(nested_str_option.clone())),
             CAbiClass::List
@@ -1291,7 +1300,7 @@ mod tests {
             CAbiClass::List
         );
         assert_eq!(
-            c_abi_class(&list(nested_str_option32.clone())),
+            c_abi_class(&list(nested_str_option64.clone())),
             CAbiClass::Unsupported
         );
         assert_eq!(
@@ -1315,7 +1324,7 @@ mod tests {
             CAbiClass::ListOption
         );
         assert_eq!(
-            c_abi_class(&option(list(nested_str_option32.clone()))),
+            c_abi_class(&option(list(nested_str_option64.clone()))),
             CAbiClass::Unsupported
         );
         assert_eq!(c_abi_class(&option(list(Ty::Int))), CAbiClass::ListOption);
@@ -1734,24 +1743,24 @@ mod tests {
             c_abi_class(&option(option(option(option(option(Ty::Int)))))),
             CAbiClass::NestedScalarOption
         );
-        let mut depth31 = Ty::Int;
-        for _ in 0..31 {
-            depth31 = option(depth31);
+        let mut depth63 = Ty::Int;
+        for _ in 0..63 {
+            depth63 = option(depth63);
         }
-        assert_eq!(c_abi_class(&depth31), CAbiClass::NestedScalarOption);
-        assert_eq!(c_abi_class(&list(depth31.clone())), CAbiClass::List);
-        let mut depth32 = Ty::Int;
-        for _ in 0..32 {
-            depth32 = option(depth32);
+        assert_eq!(c_abi_class(&depth63), CAbiClass::NestedScalarOption);
+        assert_eq!(c_abi_class(&list(depth63.clone())), CAbiClass::List);
+        let mut depth64 = Ty::Int;
+        for _ in 0..64 {
+            depth64 = option(depth64);
         }
-        assert_eq!(c_abi_class(&depth32), CAbiClass::Unsupported);
-        assert_eq!(c_abi_class(&list(depth32)), CAbiClass::Unsupported);
-        let mut deep_str_depth32 = Ty::Str;
-        for _ in 0..32 {
-            deep_str_depth32 = option(deep_str_depth32);
+        assert_eq!(c_abi_class(&depth64), CAbiClass::Unsupported);
+        assert_eq!(c_abi_class(&list(depth64)), CAbiClass::Unsupported);
+        let mut deep_str_depth64 = Ty::Str;
+        for _ in 0..64 {
+            deep_str_depth64 = option(deep_str_depth64);
         }
-        assert_eq!(c_abi_class(&deep_str_depth32), CAbiClass::Unsupported);
-        assert_eq!(c_abi_class(&list(deep_str_depth32)), CAbiClass::Unsupported);
+        assert_eq!(c_abi_class(&deep_str_depth64), CAbiClass::Unsupported);
+        assert_eq!(c_abi_class(&list(deep_str_depth64)), CAbiClass::Unsupported);
         assert!(is_c_abi_type(&list(opt_res.clone())));
         assert!(is_c_abi_type(&list(res_opt.clone())));
         assert!(is_c_abi_type(&list(res_opt2.clone())));
@@ -2012,7 +2021,7 @@ mod tests {
         assert_eq!(c_abi_class(&Ty::None), CAbiClass::None);
         assert!(!is_c_abi_type(&Ty::None));
         let mut deep_str_option = Ty::Str;
-        for _ in 0..32 {
+        for _ in 0..64 {
             deep_str_option = option(deep_str_option);
         }
         let unsupported = [

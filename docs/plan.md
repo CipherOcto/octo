@@ -1118,7 +1118,9 @@ semantics, tests, and measurements.
      payloads and list rows over fixed-width scalar vectors to
      `%T.COptionVector_<N>`/`%T.CResultVector_<OkN>_<ErrN>` rows, shared
      `abi.rs` SysV memory placement, LLVM/owned/wasm conversions, and
-     differential/wasm tests.
+     differential/wasm tests, and D422 raises the shared direct nested
+     scalar/affine-string `Option` C-ABI chain depth bound from 31 to 63 with
+     depth-63 unit/backend coverage and wasm depth-32 fixtures.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

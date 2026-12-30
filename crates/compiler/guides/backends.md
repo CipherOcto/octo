@@ -145,6 +145,11 @@
     `abi.rs` owns payload/row sizing and `byval`/hidden-`sret` memory
     placement, and LLVM/owned/wasm share matching C (`1 + max(2, N)`) and
     internal (`1 + N`) list strides.
+  - D422 raises the shared direct nested scalar/affine-string `Option`
+    C-ABI chain depth bound from 31 to 63 through
+    `abi.rs::MAX_NESTED_OPTION_CHAIN_DEPTH` (consumed by `machine_ir.rs` and
+    `llvm_ir.rs`); depth 64 and deeper stay rejected, layouts/normalization
+    are unchanged, and owned scratch/staging stays dynamically sized (D379).
   - pinned native Rust ABI: `extern "Rust":` / `export "Rust"` and
     `build --rust-crate` generated Rust crates (D026–D028), pinned to the
     measured `rust-1.96.0-x86_64-unknown-linux-gnu` profile (no aggregates or

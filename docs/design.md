@@ -1382,7 +1382,7 @@ explicit `E0001` diagnostic and keeps user type names program-global
     direct nested scalar `Option[Option[Int]]`/`Option[Option[Bool]]`
     (D328/D363–D365), affine `Option[Str]`/`Result[Str, Str]` and
     direct nested affine `Str` option chains of depths two through
-    thirty-one (D368–D371), `Result[Option[Str], Option[Str]]`/
+    sixty-three (D368–D371, D422), `Result[Option[Str], Option[Str]]`/
     `Result[Option[Str], Str]`/`Result[Str, Option[Str]]` (D372/D373), and
     `Option[Result[Option[Str], Option[Str]]]`/
     `Option[Result[Option[Str], Str]]`/`Option[Result[Str, Option[Str]]]`
@@ -1397,15 +1397,15 @@ explicit `E0001` diagnostic and keeps user type names program-global
     tag normalization and recursive payload conversion (D326). Direct nested
     scalar options `Option[Option[Int]]`/`Option[Option[Bool]]` are supported
     as signatures and 24-byte `%T.COptionOption` list rows (D327/D328),
-    scalar option chains of depth two through thirty-one over `Int`/`Bool`
+    scalar option chains of depth two through sixty-three over `Int`/`Bool`
     leaves as signatures and `8*(depth+1)`-byte
     `%T.COptionOption... = { i64, %T.COption... }` list rows with dynamically
-    emitted named types (D363–D365: depth three is 32-byte
+    emitted named types (D363–D365, D422: depth three is 32-byte
     `%T.COptionOptionOption`, depth four is 40-byte
     `%T.COptionOptionOptionOption`, depth five is 48-byte
-    `%T.COptionOptionOptionOptionOption`, and so on through depth thirty-one);
-    nested options deeper than thirty-one levels and affine direct nested
-    `Str` options deeper than depth thirty-one (D368–D371) remain
+    `%T.COptionOptionOptionOptionOption`, and so on through depth sixty-three);
+    nested options deeper than sixty-three levels and affine direct nested
+    `Str` options deeper than depth sixty-three (D368–D371, D422) remain
     unsupported.
     The same recursive list
     conversions apply to freestanding wasm32 C exports (32-bit pointers,
@@ -1486,11 +1486,11 @@ explicit `E0001` diagnostic and keeps user type names program-global
     `%T.COptionOptionOptionOptionStr = { i64, %T.COptionOptionOptionStr }`
     values and stride-aware 56-byte internal enum rows (D370), generalized by
     D371 to affine direct nested `Str` option chains of depths two through
-    thirty-one with dynamically emitted
-    `%T.COption...Str = { i64, prev }` aggregates (`8*(depth+2)` bytes),
-    depth-generic recursive conversion delegating down to the D101
+    sixty-three (D422 raises the bound from thirty-one) with dynamically
+    emitted `%T.COption...Str = { i64, prev }` aggregates (`8*(depth+2)`
+    bytes), depth-generic recursive conversion delegating down to the D101
     `Option[Str]` conversion, stride-aware `8*(depth+3)`-byte internal enum
-    rows, and depth-thirty-two rejection, extended by D372 to standalone
+    rows, and depth-sixty-four rejection, extended by D372 to standalone
     `Result[Option[Str], Option[Str]]` values and their
     `List[Result[Option[Str], Option[Str]]]` rows (including nested lists and
     `Option[List[...]]` compositions) via 32-byte
@@ -1589,14 +1589,14 @@ explicit `E0001` diagnostic and keeps user type names program-global
     arguments (four tags and payload), and owned x86-64 returns wide internal
     values through a hidden sret buffer with 40-byte stack staging and list
     strides. D365 removes the fixed depth-four cap: direct scalar option chains
-    of depth `2..=31` over `Int`/`Bool` are accepted as values and list rows,
-    with named LLVM types generated recursively
+    of depth `2..=63` over `Int`/`Bool` are accepted as values and list rows
+    (D422 raises the shared bound from 31; owned scratch is
+    dynamically sized since D379), with named LLVM types generated recursively
     (`%T.COptionOption...` = `{ i64, <%T.COption...> }`, size
     `8*(depth+1)` bytes), recursive tag/payload normalization, wasm32 sret
     buffers plus `depth+1` flattened `i64` arguments, and owned x86-64
     dynamically sized wrapper frames, staging blocks, hidden-sret buffers, and
-    list-row strides bounded by the 32-qword scratch-block ceiling. Depth
-    thirty-two or deeper remains rejected. D329 aligns owned x86-64 `Bool` payload normalization
+    list-row strides. Depth sixty-four or deeper remains rejected. D329 aligns owned x86-64 `Bool` payload normalization
     with LLVM's non-zero-to-true rule (`icmp ne 0`): scalar and nested scalar
     `Option`/`Result` `Bool` payloads and their list rows normalize any
     non-zero value to `1`/true in both directions (`test`/`setne` on owned),
@@ -1823,7 +1823,8 @@ explicit `E0001` diagnostic and keeps user type names program-global
     `byval`/hidden `sret`, and wasm32 uses a 48-byte sret out buffer plus
     flattened fields (four tags, 32-bit pointer, length). D371 generalizes
     this profile to direct nested affine `Str` options of depths two through
-    thirty-one on all three targets: the
+    sixty-three on all three targets (D422 raises the bound from thirty-one):
+    the
     `%T.COption...Str = type { i64, prev }` named chain is emitted dynamically
     up to the deepest depth in use, C values and list rows are
     `8*(depth+2)` bytes, internal owned rows are `8*(depth+3)` bytes,
@@ -2063,9 +2064,9 @@ explicit `E0001` diagnostic and keeps user type names program-global
   `Option[Result[Option[Str], Int]]`, and
   `Option[Result[Option[Str], Option[List[...]]]]` (D374), other non-scalar
   `Result` payloads (such as `Str`/list or `Str`/struct),
-  nested scalar option chains deeper than depth thirty-one
+  nested scalar option chains deeper than depth sixty-three
   (including as list elements), affine direct nested `Str` options deeper
-  than depth thirty-one (D371), and `ref`/`mut ref`
+  than depth sixty-three (D371, D422), and `ref`/`mut ref`
   parameters are not ABI-mapped in either ABI
   mode; the native Rust ABI still maps only `Int`, `Bool`, and borrowed `Str`
   parameters.
@@ -2696,7 +2697,7 @@ path in trap strings) and snapshotted exactly.
   affine enum leaves, and `Option[List[...]]` list elements from
   D036/D095/D097/D100/D101/D102/D103/D104/D321/D323/D324/D325/D326,
   direct nested scalar `Option[Option[Int]]`/`Option[Option[Bool]]` from
-  D327, their list rows from D328, depth-two-through-thirty-one scalar nested
+  D327, their list rows from D328, depth-two-through-sixty-three scalar nested
   options and rows from D363–D365, owned/LLVM Bool-payload normalization
   parity from D329, C-ABI lists of scalar-payload user-enum elements from
   D343, standalone scalar-payload user-enum values from D344, C-ABI lists of
@@ -2713,14 +2714,14 @@ path in trap strings) and snapshotted exactly.
   `Option[Option[Option[Str]]]` values and their C-ABI list rows from D369,
   standalone `Option[Option[Option[Option[Str]]]]` values and their C-ABI
   list rows from D370, direct nested affine `Str` option chains of depths
-  two through thirty-one and their C-ABI list rows from D371, and
+  two through sixty-three and their C-ABI list rows from D371/D422, and
   `Result[Option[Str], Option[Str]]`, `Result[Option[Str], Str]`, and
   `Result[Str, Option[Str]]` values and their C-ABI list rows from D372/D373,
   `Option[Result[Option[Str], Option[Str]]]`,
   `Option[Result[Option[Str], Str]]`, and
   `Option[Result[Str, Option[Str]]]` values and their C-ABI list rows from
-  D374, aggregates, affine nested options deeper than depth thirty-one, nested
-  options beyond depth thirty-one, or owned
+  D374, aggregates, affine nested options deeper than depth sixty-three, nested
+  options beyond depth sixty-three, or owned
   `Str` returns on the native Rust ABI) are
   deferred
   (D020, D024, D026–D028, D036, D095, D097, D100, D101, D102, D103, D104).

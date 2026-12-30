@@ -19,17 +19,18 @@ mod ir;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use crate::abi::{
-    CAbiArgLocation, CAbiArgPassing, c_abi_enum_option_c_words, c_abi_enum_payload_c_words,
-    c_abi_enum_result_c_words, c_abi_large_bytes_with_defs, c_abi_nested_scalar_option_depth,
-    c_abi_nested_str_option_depth, c_abi_scalar_struct_c_words, c_abi_scalar_struct_is_memory,
-    c_abi_scalar_struct_passing, c_abi_scalar_tuple_arity, c_abi_scalar_tuple_is_memory,
-    c_abi_scalar_tuple_passing, c_abi_scalar_user_enum_c_words, c_abi_scalar_user_enum_is_memory,
-    c_abi_scalar_user_enum_max_fields, c_abi_scalar_user_enum_passing, c_abi_struct_option_c_words,
-    c_abi_struct_result_c_words, c_abi_tuple_option_c_words, c_abi_tuple_result_c_words,
-    c_abi_vector_option_c_words, c_abi_vector_payload_c_words, c_abi_vector_result_c_words,
-    is_c_abi_affine_user_enum_type, is_c_abi_enum_option_type, is_c_abi_enum_result_type,
-    is_c_abi_large_option_type, is_c_abi_large_result_type, is_c_abi_list_element_type,
-    is_c_abi_list_option_type, is_c_abi_mixed_result_option_type, is_c_abi_mixed_str_result_type,
+    CAbiArgLocation, CAbiArgPassing, MAX_NESTED_OPTION_CHAIN_DEPTH, c_abi_enum_option_c_words,
+    c_abi_enum_payload_c_words, c_abi_enum_result_c_words, c_abi_large_bytes_with_defs,
+    c_abi_nested_scalar_option_depth, c_abi_nested_str_option_depth, c_abi_scalar_struct_c_words,
+    c_abi_scalar_struct_is_memory, c_abi_scalar_struct_passing, c_abi_scalar_tuple_arity,
+    c_abi_scalar_tuple_is_memory, c_abi_scalar_tuple_passing, c_abi_scalar_user_enum_c_words,
+    c_abi_scalar_user_enum_is_memory, c_abi_scalar_user_enum_max_fields,
+    c_abi_scalar_user_enum_passing, c_abi_struct_option_c_words, c_abi_struct_result_c_words,
+    c_abi_tuple_option_c_words, c_abi_tuple_result_c_words, c_abi_vector_option_c_words,
+    c_abi_vector_payload_c_words, c_abi_vector_result_c_words, is_c_abi_affine_user_enum_type,
+    is_c_abi_enum_option_type, is_c_abi_enum_result_type, is_c_abi_large_option_type,
+    is_c_abi_large_result_type, is_c_abi_list_element_type, is_c_abi_list_option_type,
+    is_c_abi_mixed_result_option_type, is_c_abi_mixed_str_result_type,
     is_c_abi_nested_scalar_option_type, is_c_abi_nested_str_option_type,
     is_c_abi_option_str_result_option_type, is_c_abi_option_str_result_type, is_c_abi_option_type,
     is_c_abi_result_type, is_c_abi_scalar_option_bool_leaf, is_c_abi_scalar_option_type,
@@ -1282,8 +1283,8 @@ fn cabi_nested_scalar_option_llvm(ty: &Ty) -> String {
 
 fn c_abi_nested_str_option_llvm_name(depth: usize) -> String {
     assert!(
-        (2..=31).contains(&depth),
-        "nested str option depth must be between 2 and 31"
+        (2..=MAX_NESTED_OPTION_CHAIN_DEPTH).contains(&depth),
+        "nested str option depth must be between 2 and MAX_NESTED_OPTION_CHAIN_DEPTH"
     );
     format!("%T.COption{}Str", "Option".repeat(depth - 1))
 }
@@ -1860,7 +1861,8 @@ fn c_abi_uses_str_option(ty: &Ty) -> bool {
 }
 
 /// Maximum nested affine option depth (`Option^d(Str)` for `d` in
-/// `2..=31`) appearing in a C-ABI signature or nested list/result shape,
+/// `2..=MAX_NESTED_OPTION_CHAIN_DEPTH`) appearing in a C-ABI signature or
+/// nested list/result shape,
 /// requiring dynamically emitted `%T.COption...Str` named types
 /// (D368–D371).
 fn c_abi_nested_str_option_max_depth(ty: &Ty) -> usize {
@@ -7774,7 +7776,8 @@ impl Codegen<'_> {
     }
 
     /// Convert an internal nested affine string option `Option^depth(Str)`
-    /// (depth `2..=31`) to its `8*(depth+2)`-byte C-ABI aggregate. An outer
+    /// (depth `2..=MAX_NESTED_OPTION_CHAIN_DEPTH`) to its
+    /// `8*(depth+2)`-byte C-ABI aggregate. An outer
     /// `None` zeroes every deeper C aggregate without transferring or cloning
     /// strings; outer `Some` delegates recursively (down to the D101
     /// `Option[Str]` conversion), which transfers or clones an active string,
@@ -7883,7 +7886,8 @@ impl Codegen<'_> {
     }
 
     /// Convert a C-ABI nested affine string option aggregate
-    /// `Option^depth(Str)` (depth `2..=31`) to the internal owned option.
+    /// `Option^depth(Str)` (depth `2..=MAX_NESTED_OPTION_CHAIN_DEPTH`) to the
+    /// internal owned option.
     /// Non-zero outer tags normalize to internal `None`; outer `Some`
     /// delegates recursively, while an outer `None` builds a `None` inner
     /// aggregate (outer tag `1`, deeper zero tags) and converts it without
@@ -16585,9 +16589,9 @@ mod tests {
     #[test]
     fn emits_c_abi_deep_str_option_values_and_rows() {
         let ty5 = format!("{}Str{}", "Option[".repeat(5), "]".repeat(5));
-        let ty31 = format!("{}Str{}", "Option[".repeat(31), "]".repeat(31));
+        let ty63 = format!("{}Str{}", "Option[".repeat(63), "]".repeat(63));
         let source = format!(
-            "export \"C\" def echo_opt5(x: {ty5}) -> {ty5}:\n    return x\n\nexport \"C\" def echo_opt5_rows(xs: List[{ty5}]) -> List[{ty5}]:\n    return xs\n\nextern \"C\":\n    def host_opt31(x: {ty31}) -> {ty31}\n\ndef main():\n    v: {ty5} = Some(Some(Some(Some(Some(\"a\" + \"b\")))))\n    print(0)\n"
+            "export \"C\" def echo_opt5(x: {ty5}) -> {ty5}:\n    return x\n\nexport \"C\" def echo_opt5_rows(xs: List[{ty5}]) -> List[{ty5}]:\n    return xs\n\nextern \"C\":\n    def host_opt63(x: {ty63}) -> {ty63}\n\ndef main():\n    v: {ty5} = Some(Some(Some(Some(Some(\"a\" + \"b\")))))\n    print(0)\n"
         );
         let program = crate::compile_to_mir(&source, "test.octo")
             .expect("compile deep str option C ABI fixture");
@@ -16598,15 +16602,15 @@ mod tests {
         assert!(library.contains("sret(%T.COptionOptionOptionOptionOptionStr)"));
         assert!(library.contains("cabi_optoptoptoptoptstr_some"));
         assert!(library.contains("octo_optoptoptoptoptstr_some"));
-        let name31 = format!("%T.COption{}Str", "Option".repeat(30));
-        let prev31 = format!("%T.COption{}Str", "Option".repeat(29));
-        assert!(library.contains(&format!("{name31} = type {{ i64, {prev31} }}")));
+        let name63 = format!("%T.COption{}Str", "Option".repeat(62));
+        let prev63 = format!("%T.COption{}Str", "Option".repeat(61));
+        assert!(library.contains(&format!("{name63} = type {{ i64, {prev63} }}")));
         let decl_line = library
             .lines()
-            .find(|line| line.contains("declare") && line.contains("@host_opt31"))
-            .expect("host_opt31 declaration");
+            .find(|line| line.contains("declare") && line.contains("@host_opt63"))
+            .expect("host_opt63 declaration");
         assert!(decl_line.contains("sret"));
-        assert!(decl_line.contains(&format!("byval({name31})")));
+        assert!(decl_line.contains(&format!("byval({name63})")));
     }
 
     #[test]

@@ -1152,7 +1152,8 @@ fn c_abi_nested_scalar_option_row_stride(ty: &Ty) -> usize {
 }
 
 /// Depth of a nested affine string option chain `Option^d(Str)` for
-/// `2..=31` (D368–D371), or 0 for any other shape.
+/// `2..=MAX_NESTED_OPTION_CHAIN_DEPTH` (D368–D371, D422), or 0 for any other
+/// shape.
 fn c_abi_nested_str_option_depth(ty: &Ty) -> usize {
     crate::abi::c_abi_nested_str_option_depth(ty).unwrap_or(0)
 }
@@ -21682,15 +21683,15 @@ mod tests {
     #[test]
     fn lowers_c_abi_deep_str_options_deterministically() {
         let ty5 = format!("{}Str{}", "Option[".repeat(5), "]".repeat(5));
-        let ty31 = format!("{}Str{}", "Option[".repeat(31), "]".repeat(31));
+        let ty63 = format!("{}Str{}", "Option[".repeat(63), "]".repeat(63));
         let source = format!(
-            "extern \"C\":\n    def host5(x: {ty5}) -> {ty5}\n    def host5_rows(xs: List[{ty5}]) -> List[{ty5}]\n    def host31(x: {ty31}) -> {ty31}\n    def host31_rows(xs: List[{ty31}]) -> List[{ty31}]\n\nexport \"C\" def echo5(x: {ty5}) -> {ty5}:\n    return x\n\nexport \"C\" def echo5_rows(xs: List[{ty5}]) -> List[{ty5}]:\n    return xs\n\nexport \"C\" def echo31(x: {ty31}) -> {ty31}:\n    return x\n\nexport \"C\" def echo31_rows(xs: List[{ty31}]) -> List[{ty31}]:\n    return xs\n\ndef main():\n    a: {ty5} = Some(Some(Some(Some(Some(\"x\" + \"y\")))))\n    b: {ty5} = host5(a)\n    rs: List[{ty5}] = [Some(Some(Some(Some(Some(\"a\" + \"b\"))))), None]\n    out: List[{ty5}] = host5_rows(rs)\n    print(len(out))\n    z: {ty31} = None\n    w: {ty31} = host31(z)\n    r31: List[{ty31}] = [None]\n    r32: List[{ty31}] = host31_rows(r31)\n    print(len(r32))\n"
+            "extern \"C\":\n    def host5(x: {ty5}) -> {ty5}\n    def host5_rows(xs: List[{ty5}]) -> List[{ty5}]\n    def host63(x: {ty63}) -> {ty63}\n    def host63_rows(xs: List[{ty63}]) -> List[{ty63}]\n\nexport \"C\" def echo5(x: {ty5}) -> {ty5}:\n    return x\n\nexport \"C\" def echo5_rows(xs: List[{ty5}]) -> List[{ty5}]:\n    return xs\n\nexport \"C\" def echo63(x: {ty63}) -> {ty63}:\n    return x\n\nexport \"C\" def echo63_rows(xs: List[{ty63}]) -> List[{ty63}]:\n    return xs\n\ndef main():\n    a: {ty5} = Some(Some(Some(Some(Some(\"x\" + \"y\")))))\n    b: {ty5} = host5(a)\n    rs: List[{ty5}] = [Some(Some(Some(Some(Some(\"a\" + \"b\"))))), None]\n    out: List[{ty5}] = host5_rows(rs)\n    print(len(out))\n    z: {ty63} = None\n    w: {ty63} = host63(z)\n    r63: List[{ty63}] = [None]\n    r64: List[{ty63}] = host63_rows(r63)\n    print(len(r64))\n"
         );
         let program = compile(&source);
         let library = lower_library(&program).expect("deep str option exports lower");
         let second = lower_library(&program).expect("deep str option exports lower twice");
         assert_eq!(library, second);
-        for name in ["echo5", "echo5_rows", "echo31", "echo31_rows"] {
+        for name in ["echo5", "echo5_rows", "echo63", "echo63_rows"] {
             assert!(
                 library.contains(&format!(".globl {name}\n.type {name}, @function\n{name}:")),
                 "missing wrapper {name}"
@@ -21702,23 +21703,23 @@ mod tests {
         assert!(library.contains(".Lexport_optoptoptoptoptstr_ret_none_"));
         assert!(library.contains("imul rdi, rdi, 56"));
         assert!(library.contains("imul rdi, rdi, 64"));
-        let tag31 = format!("{}str", "opt".repeat(31));
-        assert!(library.contains(&format!(".Lexport_{tag31}_none_")));
-        assert!(library.contains(&format!(".Lexport_{tag31}_mid3_none_")));
-        assert!(library.contains(&format!(".Lexport_{tag31}_inner_none_")));
-        assert!(library.contains(&format!(".Lexport_{tag31}_ret_none_")));
-        assert!(library.contains("imul rdi, rdi, 264"));
-        assert!(library.contains("imul rdi, rdi, 272"));
+        let tag63 = format!("{}str", "opt".repeat(63));
+        assert!(library.contains(&format!(".Lexport_{tag63}_none_")));
+        assert!(library.contains(&format!(".Lexport_{tag63}_mid3_none_")));
+        assert!(library.contains(&format!(".Lexport_{tag63}_inner_none_")));
+        assert!(library.contains(&format!(".Lexport_{tag63}_ret_none_")));
+        assert!(library.contains("imul rdi, rdi, 520"));
+        assert!(library.contains("imul rdi, rdi, 528"));
         assert!(library.contains("call octo_str_clone@PLT"));
         let executable = lower(&program).expect("deep str option externs lower");
         let executable_second = lower(&program).expect("deep str option externs lower twice");
         assert_eq!(executable, executable_second);
         assert!(executable.contains("call host5@PLT"));
         assert!(executable.contains("call host5_rows@PLT"));
-        assert!(executable.contains("call host31@PLT"));
-        assert!(executable.contains("call host31_rows@PLT"));
+        assert!(executable.contains("call host63@PLT"));
+        assert!(executable.contains("call host63_rows@PLT"));
         assert!(executable.contains(".Lextern_optoptoptoptoptstr_ret_none_"));
-        assert!(executable.contains(&format!(".Lextern_{tag31}_ret_none_")));
+        assert!(executable.contains(&format!(".Lextern_{tag63}_ret_none_")));
     }
 
     #[test]

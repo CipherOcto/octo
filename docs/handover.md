@@ -279,7 +279,10 @@ C-ABI `Option`/`Result` payload values and list rows over fixed-width scalar
 vectors `Vector[Int|Bool, N]` (`1..=16`) with
 `%T.COptionVector_<N>`/`%T.CResultVector_<OkN>_<ErrN>` rows of
 `1 + max(payload C words)` `i64` words, shared `abi.rs` `byval`/hidden-`sret`
-memory placement, LLVM/owned/wasm conversions, and differential/wasm fixtures.
+memory placement, LLVM/owned/wasm conversions, and differential/wasm fixtures,
+and D422 raises the shared direct nested scalar/affine-string `Option` C-ABI
+chain depth bound from 31 to 63 via `MAX_NESTED_OPTION_CHAIN_DEPTH` with
+depth-63 unit/backend coverage and wasm depth-32 fixtures.
 
 The canonical pipeline is:
 
@@ -293,7 +296,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-30, current D421 suite):
+Measured on the current host (2026-12-30, current D422 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -319,7 +322,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 | oracle cases | 80 |
 | trace cases | 48 |
 | prove cases | 240 |
-| wasm C exports | 258 |
+| wasm C exports | 260 |
 <!-- octo-dev counts end -->
 
 Self-contained verification commands:
@@ -1322,8 +1325,9 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   `%T.COptionOptionOptionOptionStr` aggregates with outer/mid/inner-tag `None`
   normalization, zeroed deeper payloads, D369 conversion delegation, and
   stride-aware 56-byte internal rows), generalized by D371 to direct nested
-  affine `Str` option chains of depths two through thirty-one with dynamically
-  emitted `%T.COption...Str` aggregates (`8*(depth+2)` bytes), depth-generic
+  affine `Str` option chains of depths two through sixty-three (D422 raises
+  the bound from thirty-one) with dynamically emitted `%T.COption...Str`
+  aggregates (`8*(depth+2)` bytes), depth-generic
   recursive conversion delegating down to the D101 `Option[Str]` conversion,
   and stride-aware `8*(depth+3)`-byte internal rows, standalone
   `Result[Option[Str], Option[Str]]` values and their
@@ -1343,8 +1347,8 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   `None` inner results, and D372/D373 inner conversion), and their
   corresponding `extern "C"` call/return conversions, while structs outside
   that profile, other general aggregates, and affine
-  direct nested `Str` options deeper than depth thirty-one (D371) or scalar
-  nested options deeper than depth thirty-one stay explicit
+  direct nested `Str` options deeper than depth sixty-three (D371/D422) or
+  scalar nested options deeper than depth sixty-three stay explicit
   `export-signature` rejections. Owned x86-64 `extern "C"` calls (D312) mirror
   the scalar `List[Int]`/`List[Bool]` and scalar-payload `Option`/`Result`
   subset: list arguments transfer ownership and clear the local drop flag,
@@ -1771,14 +1775,15 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   owned flag), native SysV uses `byval`/hidden `sret`, and wasm32 uses a
   48-byte out buffer plus flattened four tags, 32-bit pointer, and length
   fields. D371 generalizes the affine nested `Str` option profile to depths
-  two through thirty-one: LLVM emits the `%T.COption...Str = { i64, prev }`
-  chain dynamically up to the deepest depth in use, conversions recurse per
-  depth down to the D101 `Option[Str]` base (any inactive tag zeroes all
-  deeper aggregates without transferring or cloning; all-`Some` transfers or
-  clones once), owned x86-64 widens the depth predicate to `2..=31`, sizes
-  wrapper frames/staging for `depth+3` qwords with a 34-qword scratch stride,
-  and wasm32 uses `8*(depth+2)`-byte out buffers/rows with `depth` flattened
-  tags, 32-bit pointer, and length. D372 adds standalone
+  two through sixty-three (D422 raises the bound from thirty-one): LLVM emits
+  the `%T.COption...Str = { i64, prev }` chain dynamically up to the deepest
+  depth in use, conversions recurse per depth down to the D101 `Option[Str]`
+  base (any inactive tag zeroes all deeper aggregates without transferring or
+  cloning; all-`Some` transfers or clones once), owned x86-64 widens the
+  depth predicate to `2..=63` and sizes wrapper frames/staging dynamically
+  for `depth+3` qwords (D379 removed the old 34-qword scratch stride), and
+  wasm32 uses `8*(depth+2)`-byte out buffers/rows with `depth` flattened tags,
+  32-bit pointer, and length. D372 adds standalone
   `Result[Option[Str], Option[Str]]` values and
   `List[Result[Option[Str], Option[Str]]]` rows (including nested lists and
   `Option[List[...]]` compositions) as 32-byte
@@ -1815,7 +1820,8 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   `Option[Result[Option[Option[Str]], Str]]`,
   `Option[Result[Option[Str], Int]]`, and
   `Option[Result[Option[Str], Option[List[...]]]]` stay rejected; affine
-  direct nested `Str` options deeper than depth thirty-one stay rejected (D371).
+  direct nested `Str` options deeper than depth sixty-three stay rejected
+  (D371/D422).
   Field 0
   is the normalized tag (`0` `Ok`, non-zero `1` `Err`);
   field 1/2 are the active scalar in field 1 with zeroed field 2, or
@@ -1877,13 +1883,14 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   and owned x86-64 uses 40-byte wrapper staging blocks/list-row strides and a
   five-qword hidden-sret buffer (`[rbp - 160]`) for wide internal enum
   returns. D365 removes the fixed depth-four cap: the predicates accept
-  depths `2..=31` over `Int`/`Bool` (bounded by the owned 32-qword scratch
-  block), LLVM emits `%T.COption...` named types recursively for every depth
+  depths `2..=63` over `Int`/`Bool` (D422 raises the shared bound from 31;
+  owned scratch is dynamically sized since D379), LLVM emits `%T.COption...` named
+  types recursively for every depth
   in use, wasm uses an `8*(depth+1)`-byte sret out buffer plus `depth+1`
   flattened `i64` arguments, and owned x86-64 dynamically sizes wrapper
   frames (`top_base = max(160, 64 + 8*(depth+1))`), staging blocks
   (`max(4, depth+1)` qwords), hidden-sret buffers, normalization slots, and
-  list-row strides. Depth thirty-two or deeper remains rejected. When
+  list-row strides. Depth sixty-four or deeper remains rejected. When
   admitting a new payload shape, update negative assertions across
   `abi.rs`/`resolve.rs`/`machine_ir.rs`.
 - **Owned scalar user-enum C-ABI list pitfalls (D343/D418):**
@@ -2020,12 +2027,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   scalar options `Option[Option[Option[Int]]]`/`Option[Option[Option[Bool]]]`
   use 32-byte `%T.COptionOptionOption = { i64, %T.COptionOption }` values and
   list rows on all three targets (D363) with the same tag/payload
-  normalization; scalar option chains of depth `2..=31` over `Int`/`Bool`
+  normalization; scalar option chains of depth `2..=63` over `Int`/`Bool`
   use dynamically named `%T.COption...` values and rows of `8*(depth+1)`
   bytes on all three targets with the same normalization (D364 depth four is
   the 40-byte `%T.COptionOptionOptionOption` case; D365 removes the fixed
-  cap through depth thirty-one), while depth thirty-two or deeper, affine
-  inner options, and nested options beyond depth thirty-one stay rejected.
+  cap through depth sixty-three, D422 raising the shared bound from 31),
+  while depth sixty-four or deeper, affine inner options, and nested options
+  beyond depth sixty-three stay rejected.
   D368 additionally admits nested affine `Option[Option[Str]]` values and
   list rows with a 32-byte `%T.COptionOptionStr = { i64, %T.COptionStr }`
   layout, outer/inner tag normalization, zeroed `None` inner payloads, and
@@ -2038,11 +2046,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   `%T.COptionOptionOptionOptionStr = { i64, %T.COptionOptionOptionStr }`
   layout, outer/mid/inner-tag normalization, zeroed deeper `None` payloads,
   and the same string transfer/cloning, and D371 generalizes this profile to
-  direct nested affine `Str` option chains of depths two through thirty-one
-  with dynamically emitted `%T.COption...Str` chains, `8*(depth+2)`-byte C
-  aggregates, `8*(depth+3)`-byte owned internal rows, recursive per-depth
-  conversion, and depth-thirty-two rejection, while affine nested options
-  deeper than thirty-one levels stay rejected.
+  direct nested affine `Str` option chains of depths two through sixty-three
+  (D422 raises the bound from thirty-one) with dynamically emitted
+  `%T.COption...Str` chains, `8*(depth+2)`-byte C aggregates,
+  `8*(depth+3)`-byte owned internal rows, recursive per-depth conversion,
+  and depth-sixty-four rejection, while affine nested options deeper than
+  sixty-three levels stay rejected.
   `Option[List[T]]` accepts the same list element set, including immediate
   and nested affine enum elements; as a list element it uses a 24-byte
   `%T.COptionList` row with normalized tags and recursive nested list payload
@@ -2290,7 +2299,8 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   four tags, pointer number, length BigInt) with normalized tags, zeroed
   inactive deeper fields, and string transfer/cloning in both directions;
   D371 generalizes affine nested `Str` options to depths two through
-  thirty-one, so out buffers/rows are `8*(depth+2)` bytes laid out as
+  sixty-three (D422 raises the bound from thirty-one), so out buffers/rows
+  are `8*(depth+2)` bytes laid out as
   `depth` `i64` tags, an `i32` pointer with padding, and an `i64` length (JS
   argument order is `depth` tags, pointer number, length BigInt), with the
   same normalization, zeroing, and transfer/cloning. D372 adds standalone
@@ -2735,7 +2745,11 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D421 is the latest recorded slice (C-ABI `Option`/`Result` payload values
+D422 is the latest recorded slice (raising the shared direct nested
+scalar/affine-string `Option` C-ABI chain depth bound from 31 to 63 via
+`abi.rs::MAX_NESTED_OPTION_CHAIN_DEPTH`, depth-63 boundary and codegen tests,
+a depth-32 CLI differential fixture, and wasm depth-32 value/row exports with
+refreshed snapshots), following D421 (C-ABI `Option`/`Result` payload values
 and list rows over fixed-width scalar vectors `Vector[Int|Bool, N]`
 (`1..=16`): `%T.COptionVector_<N>`/`%T.CResultVector_<OkN>_<ErrN>` rows of
 `1 + max(payload C words)` `i64` words with `lanes.max(2)` payload words,

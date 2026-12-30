@@ -10,6 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::{self, Write as _};
 
+use crate::abi::MAX_NESTED_OPTION_CHAIN_DEPTH;
 use crate::diag::Span;
 use crate::trap::TrapKind;
 
@@ -339,7 +340,7 @@ fn is_c_abi_scalar_vector_payload(ty: &Type) -> bool {
 /// payload }` shape and can be nested inside a standalone enum-shaped
 /// `Option`/`Result`.
 /// True for a scalar nested option chain `Option^d(Int|Bool)` for
-/// `2..=31` (D327, D328, D363–D365).
+/// `2..=MAX_NESTED_OPTION_CHAIN_DEPTH` (D327, D328, D363–D365, D422).
 fn is_c_abi_nested_scalar_option(ty: &Type) -> bool {
     let mut depth = 0usize;
     let mut current = ty;
@@ -347,7 +348,8 @@ fn is_c_abi_nested_scalar_option(ty: &Type) -> bool {
         depth += 1;
         current = inner;
     }
-    (2..=31).contains(&depth) && matches!(current, Type::Int | Type::Bool)
+    (2..=MAX_NESTED_OPTION_CHAIN_DEPTH).contains(&depth)
+        && matches!(current, Type::Int | Type::Bool)
 }
 
 fn is_c_abi_nested_str_option(ty: &Type) -> bool {
@@ -357,7 +359,7 @@ fn is_c_abi_nested_str_option(ty: &Type) -> bool {
         depth += 1;
         current = inner;
     }
-    (2..=31).contains(&depth) && *current == Type::Str
+    (2..=MAX_NESTED_OPTION_CHAIN_DEPTH).contains(&depth) && *current == Type::Str
 }
 
 fn is_c_abi_mixed_str_result(ty: &Type) -> bool {
@@ -4487,7 +4489,7 @@ mod tests {
         assert_eq!(depth5.params[0].abi_class, AbiClass::NestedScalarOption);
         assert_eq!(depth5.params[0].ownership, AbiOwnership::Copy);
         let mut affine_nested_option_ty = Type::Str;
-        for _ in 0..32 {
+        for _ in 0..64 {
             affine_nested_option_ty = Type::Option(Box::new(affine_nested_option_ty));
         }
         let affine_nested_option = Function {
@@ -4837,7 +4839,7 @@ mod tests {
         assert_eq!(nested_str_opt5_list_sig.params[0].abi_class, AbiClass::List);
         assert_eq!(nested_str_opt5_list_sig.ret_class, AbiClass::List);
         let mut bad_nested_str_opt_ty = Type::Str;
-        for _ in 0..32 {
+        for _ in 0..64 {
             bad_nested_str_opt_ty = Type::Option(Box::new(bad_nested_str_opt_ty));
         }
         let bad_nested_str_opt = Function {

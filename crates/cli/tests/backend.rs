@@ -21256,3 +21256,438 @@ def main():
     let expected = "2\n0\n8\n4\n1\n-2\n8\n1\n1\n-2\n1\n7\n2\n1\n0\n2\n1\n3\n1\n4\n0\n2\n2\n0\n1\n1\n-1\n1\n5\n0\n";
     assert_eq!(stdout(&llvm_run), expected);
 }
+
+#[test]
+fn owned_library_exports_wide_scalar_user_enums_and_lists() {
+    let temp = TempDir::new("library-wide-scalar-user-enums");
+    let source = temp.path().join("owned_wide_scalar_user_enums.octo");
+    fs::write(
+        &source,
+        r#"enum Wide:
+    Empty
+    Pair(Int, Bool)
+    Triple(Bool, Int, Int)
+    Quad(Int, Bool, Int, Bool)
+
+enum Wide3:
+    Empty
+    Pair(Int, Bool)
+    Triple(Bool, Int, Int)
+
+def bit(value: Bool) -> Int:
+    if value:
+        return 1
+    return 0
+
+export "C" def echo_wide(w: Wide) -> Wide:
+    return w
+
+export "C" def make_wide() -> Wide:
+    return Wide.Quad(7, True, -3, False)
+
+export "C" def count_wide(w: Wide) -> Int:
+    match w:
+        case Wide.Empty:
+            return 10
+        case Wide.Pair(a, b):
+            return a + bit(b)
+        case Wide.Triple(b, a, c):
+            return bit(b) * 100 + a + c
+        case Wide.Quad(a, b, c, d):
+            return a + bit(b) * 10 + c + bit(d) * 100
+
+export "C" def echo_wide3(w: Wide3) -> Wide3:
+    return w
+
+export "C" def make_wide3() -> Wide3:
+    return Wide3.Triple(True, -2, 8)
+
+export "C" def echo_wides(xs: List[Wide]) -> List[Wide]:
+    return xs
+
+export "C" def make_wides() -> List[Wide]:
+    return [Wide.Empty, Wide.Pair(1, True), Wide.Triple(False, 2, 3), Wide.Quad(4, True, 5, False)]
+
+export "C" def echo_wide3s(xs: List[Wide3]) -> List[Wide3]:
+    return xs
+
+export "C" def make_wide3s() -> List[Wide3]:
+    return [Wide3.Empty, Wide3.Pair(6, False), Wide3.Triple(True, -4, 9)]
+"#,
+    )
+    .expect("write wide scalar user enum library fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let owned_archive = temp.path().join("libwideenumown.a");
+    let llvm_archive = temp.path().join("libwideenumllvm.a");
+    for (backend, archive) in [(Some("owned"), &owned_archive), (None, &llvm_archive)] {
+        let build = octo(backend)
+            .args([
+                "build",
+                source_str,
+                "--library",
+                "-o",
+                archive.to_str().unwrap(),
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "library build failed: {}",
+            stderr(&build)
+        );
+    }
+    let runtime = temp.path().join("libocto_runtime_host.a");
+    let runtime_build = octo(None)
+        .args(["runtime", "--host", "-o"])
+        .arg(&runtime)
+        .output()
+        .expect("octo runtime starts");
+    assert!(
+        runtime_build.status.success(),
+        "host runtime write failed: {}",
+        stderr(&runtime_build)
+    );
+    let host_source = temp.path().join("host.rs");
+    fs::write(
+        &host_source,
+        r#"#[repr(C)]
+#[derive(Clone, Copy)]
+struct CWide { tag: i64, a: i64, b: i64, c: i64, d: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CWide3 { tag: i64, a: i64, b: i64, c: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CList { ptr: *mut u8, len: i64 }
+unsafe extern "C" {
+    fn echo_wide(w: CWide) -> CWide;
+    fn make_wide() -> CWide;
+    fn count_wide(w: CWide) -> i64;
+    fn echo_wide3(w: CWide3) -> CWide3;
+    fn make_wide3() -> CWide3;
+    fn echo_wides(xs: CList) -> CList;
+    fn make_wides() -> CList;
+    fn echo_wide3s(xs: CList) -> CList;
+    fn make_wide3s() -> CList;
+    fn octo_alloc(size: i64) -> *mut u8;
+    fn octo_free(ptr: *mut u8);
+    fn octo_runtime_finish();
+}
+fn take_rows<T: Copy>(list: CList) -> Vec<T> {
+    let rows = if list.len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(list.ptr as *const T, list.len as usize) }.to_vec()
+    };
+    if !list.ptr.is_null() {
+        unsafe { octo_free(list.ptr) };
+    }
+    rows
+}
+fn wide_text(w: CWide) -> String {
+    format!("{},{},{},{},{}", w.tag, w.a, w.b, w.c, w.d)
+}
+fn wide3_text(w: CWide3) -> String {
+    format!("{},{},{},{}", w.tag, w.a, w.b, w.c)
+}
+fn main() {
+    unsafe {
+        let w = echo_wide(CWide { tag: 2, a: 5, b: 9, c: -2, d: 44 });
+        println!("echo_wide={}", wide_text(w));
+        let w = make_wide();
+        println!("make_wide={}", wide_text(w));
+        println!("count_pair={}", count_wide(CWide { tag: 1, a: 3, b: 5, c: 7, d: 9 }));
+        println!("count_empty={}", count_wide(CWide { tag: 0, a: 3, b: 5, c: 7, d: 9 }));
+        println!("count_quad={}", count_wide(CWide { tag: 3, a: 2, b: 0, c: 5, d: -9 }));
+        let w3 = echo_wide3(CWide3 { tag: 2, a: 9, b: 1, c: -4 });
+        println!("echo_wide3={}", wide3_text(w3));
+        let w3 = make_wide3();
+        println!("make_wide3={}", wide3_text(w3));
+        let ptr = octo_alloc(4 * std::mem::size_of::<CWide>() as i64);
+        (ptr as *mut CWide).write(CWide { tag: 0, a: 0, b: 0, c: 0, d: 0 });
+        (ptr.add(std::mem::size_of::<CWide>()) as *mut CWide)
+            .write(CWide { tag: 1, a: 1, b: 5, c: 99, d: 99 });
+        (ptr.add(2 * std::mem::size_of::<CWide>()) as *mut CWide)
+            .write(CWide { tag: 2, a: 0, b: 2, c: 3, d: 7 });
+        (ptr.add(3 * std::mem::size_of::<CWide>()) as *mut CWide)
+            .write(CWide { tag: 3, a: 4, b: 5, c: -1, d: 0 });
+        let xs = echo_wides(CList { ptr, len: 4 });
+        let out = take_rows::<CWide>(xs);
+        println!(
+            "echo_wides={}:{}",
+            out.len(),
+            out.iter()
+                .map(|r| wide_text(*r))
+                .collect::<Vec<_>>()
+                .join(";")
+        );
+        let ts = take_rows::<CWide>(make_wides());
+        println!(
+            "make_wides={}:{}",
+            ts.len(),
+            ts.iter()
+                .map(|r| wide_text(*r))
+                .collect::<Vec<_>>()
+                .join(";")
+        );
+        let ptr = octo_alloc(3 * std::mem::size_of::<CWide3>() as i64);
+        (ptr as *mut CWide3).write(CWide3 { tag: 0, a: 0, b: 0, c: 0 });
+        (ptr.add(std::mem::size_of::<CWide3>()) as *mut CWide3)
+            .write(CWide3 { tag: 1, a: 6, b: 8, c: 9 });
+        (ptr.add(2 * std::mem::size_of::<CWide3>()) as *mut CWide3)
+            .write(CWide3 { tag: 2, a: 5, b: -4, c: 9 });
+        let xs = echo_wide3s(CList { ptr, len: 3 });
+        let out = take_rows::<CWide3>(xs);
+        println!(
+            "echo_wide3s={}:{}",
+            out.len(),
+            out.iter()
+                .map(|r| wide3_text(*r))
+                .collect::<Vec<_>>()
+                .join(";")
+        );
+        let ts = take_rows::<CWide3>(make_wide3s());
+        println!(
+            "make_wide3s={}:{}",
+            ts.len(),
+            ts.iter()
+                .map(|r| wide3_text(*r))
+                .collect::<Vec<_>>()
+                .join(";")
+        );
+        octo_runtime_finish();
+    }
+}
+"#,
+    )
+    .expect("write wide scalar user enum host fixture");
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+    let compile_host = |library: &str, name: &str| {
+        let exe = temp.path().join(name);
+        let compile = Command::new(&rustc)
+            .args(["--edition=2024", "-C", "opt-level=2"])
+            .arg(&host_source)
+            .arg("-L")
+            .arg(format!("native={}", temp.path().display()))
+            .args(["-l", library, "-l", "static=octo_runtime_host", "-o"])
+            .arg(&exe)
+            .output()
+            .expect("rustc starts");
+        assert!(
+            compile.status.success(),
+            "host compile failed for {library}: {}",
+            stderr(&compile)
+        );
+        exe
+    };
+    let owned_host = compile_host("static=wideenumown", "host-owned");
+    let llvm_host = compile_host("static=wideenumllvm", "host-llvm");
+    let owned_ran = Command::new(&owned_host).output().expect("owned host runs");
+    let llvm_ran = Command::new(&llvm_host).output().expect("llvm host runs");
+    assert_eq!(
+        owned_ran.status.code(),
+        Some(0),
+        "owned stderr: {}",
+        stderr(&owned_ran)
+    );
+    assert_eq!(stderr(&owned_ran), "");
+    assert_eq!(
+        llvm_ran.status.code(),
+        Some(0),
+        "llvm stderr: {}",
+        stderr(&llvm_ran)
+    );
+    assert_eq!(stderr(&llvm_ran), "");
+    assert_eq!(
+        stdout(&owned_ran),
+        stdout(&llvm_ran),
+        "owned and LLVM library host outputs differ"
+    );
+    let expected = "echo_wide=2,1,9,-2,0\nmake_wide=3,7,1,-3,0\ncount_pair=4\ncount_empty=10\ncount_quad=107\necho_wide3=2,1,1,-4\nmake_wide3=2,1,-2,8\necho_wides=4:0,0,0,0,0;1,1,1,0,0;2,0,2,3,0;3,4,1,-1,0\nmake_wides=4:0,0,0,0,0;1,1,1,0,0;2,0,2,3,0;3,4,1,5,0\necho_wide3s=3:0,0,0,0;1,6,1,0;2,1,-4,9\nmake_wide3s=3:0,0,0,0;1,6,0,0;2,1,-4,9\n";
+    assert_eq!(stdout(&owned_ran), expected);
+    assert_eq!(stdout(&llvm_ran), expected);
+}
+
+#[test]
+fn owned_extern_c_wide_scalar_user_enums_match_llvm() {
+    let temp = TempDir::new("extern-wide-scalar-user-enums");
+    let bridge_source = temp.path().join("bridge.rs");
+    fs::write(
+        &bridge_source,
+        r#"#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CWide { pub tag: i64, pub a: i64, pub b: i64, pub c: i64, pub d: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CList { pub ptr: *mut u8, pub len: i64 }
+unsafe extern "C" {
+    fn octo_alloc(size: i64) -> *mut u8;
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_wide_make() -> CWide {
+    CWide { tag: 2, a: 7, b: 9, c: -4, d: 0 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_wide_quad() -> CWide {
+    CWide { tag: 3, a: 11, b: 0, c: -5, d: 6 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_wide_next(w: CWide) -> CWide {
+    if w.tag == 1 {
+        return CWide {
+            tag: 2,
+            a: if w.b != 0 { 1 } else { 0 },
+            b: w.a + 1,
+            c: 5,
+            d: 0,
+        };
+    }
+    if w.tag == 2 {
+        return CWide {
+            tag: 3,
+            a: w.b + 1,
+            b: w.c,
+            c: w.a - 1,
+            d: 0,
+        };
+    }
+    CWide { tag: 0, a: 0, b: 0, c: 0, d: 0 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_wide_sum(w: CWide) -> i64 {
+    w.tag * 1000 + w.a * 100 + w.b * 10 + w.c + w.d
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_wide_bad() -> CWide {
+    CWide { tag: 9, a: 1, b: 2, c: 3, d: 4 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_wide_list_echo(xs: CList) -> CList {
+    xs
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_wide_list_make() -> CList {
+    let rows = [
+        CWide { tag: 0, a: 0, b: 0, c: 0, d: 0 },
+        CWide { tag: 1, a: 5, b: 8, c: 9, d: 9 },
+        CWide { tag: 2, a: 0, b: 6, c: -2, d: 7 },
+        CWide { tag: 3, a: 4, b: 2, c: -1, d: 0 },
+    ];
+    let ptr = unsafe { octo_alloc((rows.len() * std::mem::size_of::<CWide>()) as i64) };
+    for (index, row) in rows.iter().enumerate() {
+        unsafe {
+            (ptr.add(index * std::mem::size_of::<CWide>()) as *mut CWide).write(*row)
+        };
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+"#,
+    )
+    .expect("write wide scalar user enum bridge");
+    let bridge = temp.path().join("libocto_wide_scalar_user_enum_bridge.so");
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+    let cdylib = Command::new(&rustc)
+        .args([
+            "--edition=2024",
+            "-C",
+            "panic=abort",
+            "-C",
+            "opt-level=2",
+            "--crate-type=cdylib",
+            "-o",
+        ])
+        .arg(&bridge)
+        .arg(&bridge_source)
+        .output()
+        .expect("rustc starts");
+    assert!(
+        cdylib.status.success(),
+        "failed to build bridge cdylib: {}",
+        stderr(&cdylib)
+    );
+    let source = temp.path().join("extern_wide_scalar_user_enums.octo");
+    fs::write(
+        &source,
+        r#"enum Wide:
+    Empty
+    Pair(Int, Bool)
+    Triple(Bool, Int, Int)
+    Quad(Int, Bool, Int, Bool)
+
+extern "C":
+    def rs_wide_make() -> Wide
+    def rs_wide_quad() -> Wide
+    def rs_wide_next(w: Wide) -> Wide
+    def rs_wide_sum(w: Wide) -> Int
+    def rs_wide_bad() -> Wide
+    def rs_wide_list_echo(xs: List[Wide]) -> List[Wide]
+    def rs_wide_list_make() -> List[Wide]
+
+def bit(value: Bool) -> Int:
+    if value:
+        return 1
+    return 0
+
+def show(w: Wide):
+    match w:
+        case Wide.Empty:
+            print(0)
+        case Wide.Pair(a, b):
+            print(a)
+            print(bit(b))
+        case Wide.Triple(b, a, c):
+            print(bit(b))
+            print(a)
+            print(c)
+        case Wide.Quad(a, b, c, d):
+            print(a)
+            print(bit(b))
+            print(c)
+            print(bit(d))
+
+def main():
+    w: Wide = rs_wide_make()
+    show(w)
+    q: Wide = rs_wide_quad()
+    show(q)
+    n: Wide = rs_wide_next(Wide.Pair(1, True))
+    show(n)
+    m: Wide = rs_wide_next(n)
+    show(m)
+    print(rs_wide_sum(Wide.Pair(5, True)))
+    print(rs_wide_sum(Wide.Triple(True, 2, 3)))
+    b: Wide = rs_wide_bad()
+    show(b)
+    xs: List[Wide] = [Wide.Empty, Wide.Pair(1, True), Wide.Triple(False, 2, 3), Wide.Quad(4, True, 5, False)]
+    ys: List[Wide] = rs_wide_list_echo(xs)
+    print(len(ys))
+    for i in 0..len(ys):
+        show(ys[i])
+    zs: List[Wide] = rs_wide_list_make()
+    print(len(zs))
+    for i in 0..len(zs):
+        show(zs[i])
+"#,
+    )
+    .expect("write extern wide scalar user enum fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let bridge_str = bridge.to_str().expect("utf-8 path");
+    let llvm_run = octo(None)
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("llvm run starts");
+    let owned_run = octo(Some("owned"))
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("owned run starts");
+    assert_eq!(
+        owned_run.status.code(),
+        llvm_run.status.code(),
+        "exit mismatch; owned stderr: {}",
+        stderr(&owned_run)
+    );
+    assert_eq!(stdout(&owned_run), stdout(&llvm_run), "stdout mismatch");
+    assert_eq!(stderr(&owned_run), stderr(&llvm_run), "stderr mismatch");
+    let expected = "1\n9\n-4\n11\n0\n-5\n1\n1\n2\n5\n3\n1\n0\n0\n1510\n2123\n1\n1\n3\n1\n4\n0\n1\n1\n0\n2\n3\n4\n1\n5\n0\n4\n0\n5\n1\n0\n6\n-2\n4\n1\n-1\n0\n";
+    assert_eq!(stdout(&llvm_run), expected);
+}

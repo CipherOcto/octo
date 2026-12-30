@@ -259,7 +259,11 @@ rows, memory-passed wide structs, and unchanged one-/two-field
 list-element scalar structural tuples to any arity of at least two
 `Int`/`Bool` elements with `%T.CTuple<N>` rows, memory-passed
 three-or-more-element tuples, and unchanged two-element `Option`/`Result`
-payload bounds.
+payload bounds, and D418 generalizes standalone and list-element
+scalar-payload user enums to any number of `Int`/`Bool` fields per variant
+with per-wide-enum `%T.CEnum_<Name>` rows, shared `abi.rs` SysV memory
+placement for multi-field enums, LLVM/owned/wasm conversions, and unchanged
+zero-/one-field `Option`/`Result` payload bounds.
 
 The canonical pipeline is:
 
@@ -273,7 +277,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-30, current D417 suite):
+Measured on the current host (2026-12-30, current D418 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -293,13 +297,13 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 521 |
+| compiler unit tests | 523 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
 | trace cases | 48 |
 | prove cases | 240 |
-| wasm C exports | 205 |
+| wasm C exports | 209 |
 <!-- octo-dev counts end -->
 
 Self-contained verification commands:
@@ -1245,8 +1249,9 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   free the replaced buffer, and transfer ownership; later slices add
   `List[Str]`, nested lists, affine `Option`/`Result`, affine enum list
   elements, nested affine enum leaf lists, scalar-payload user-enum list
-  elements (D343), standalone scalar-payload user-enum values (D344),
-  affine-payload user-enum list elements (D346), standalone affine-payload
+  elements with any number of `Int`/`Bool` fields per variant (D343/D418),
+  standalone scalar-payload user-enum values (D344/D418), affine-payload
+  user-enum list elements (D346), standalone affine-payload
   user-enum values (D347), scalar structural tuples with at least two
   `Int`/`Bool` elements as standalone values or list elements (D349/D350,
   D417), standalone tuple-backed `Option`/`Result` values (D351), list rows
@@ -1415,7 +1420,11 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   `%T.CEnum { tag, payload }` rows, unit-variant zero payloads, `Bool`
   non-zero-to-true normalization, and out-of-range tag normalization to the
   last variant; D344 extends the same 16-byte row to standalone scalar-payload
-  user-enum parameters/returns, D346 extends the C-ABI list path to
+  user-enum parameters/returns, D418 generalizes standalone and list-element
+  scalar-payload user enums to any number of `Int`/`Bool` fields per variant
+  with per-wide-enum `%T.CEnum_<Name>` rows, shared `abi.rs` SysV memory
+  placement for multi-field enums, and unchanged zero-/one-field
+  `Option`/`Result` payload bounds, D346 extends the C-ABI list path to
   affine-payload user enums with a 24-byte `%T.CEnumAffine` row and string
   ownership transfer/cloning, D347 extends the same row to standalone
   affine-payload user-enum parameters/returns on LLVM and owned x86-64, and
@@ -1621,16 +1630,22 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   `Place::Index` tuple assignment drops the replaced affine tuple before
   storing qwords. `emit_tuple_rvalue_to_block` handles `RValue::Index` tuple
   reads; nested lists ending in tuple leaves reuse the list nesting loop.
-- **Owned scalar user-enum C-ABI value pitfalls (D344):**
+- **Owned scalar user-enum C-ABI value pitfalls (D344/D418):**
   `c_abi_scalar_user_enum_value_ty` gates standalone `Ty::Enum` owned C-ABI
   values; `c_abi_param_slots`/`c_abi_export_ret_ok` now take `program` so the
-  definition-aware scalar profile is checked, and export/extern signatures
-  admit two GP slots (matching 16-byte `{tag, payload}`). `emit_user_enum_normalize`
+  definition-aware scalar profile is checked. D418 admits any number of
+  `Int`/`Bool` fields per variant: zero-/one-field enums remain two-GP-slot
+  16-byte `{tag, payload}` rows, while multi-field enums use
+  `(1 + max_fields).max(2)`-word rows (`%T.CEnum_<Name>`) passed in memory
+  (`byval` parameter and hidden `sret` return through shared `abi.rs`
+  `c_abi_scalar_user_enum_passing`); active `Int` copies, active `Bool`
+  normalizes `0`/`1`, and inactive field words zero. `emit_user_enum_normalize`
   shares tag/payload normalization between export/extern arguments and
-  returns; owned export wrappers stage the raw `{tag, payload}` C row in
-  32-byte blocks (like scalar `Option`/`Result`), and extern calls return
-  `{tag, payload}` in `rax`/`rdx`. Scalar user-enum values are non-affine, so
-  conversion allocates nothing and never calls `octo_alloc`/`octo_free`/
+  returns; owned export wrappers stage the raw C row in 32-byte blocks (like
+  scalar `Option`/`Result`), and extern calls return it in `rax`/`rdx`
+  (multi-field rows spill through the same staging/sret paths sized by
+  `c_abi_scalar_user_enum_c_qwords`). Scalar user-enum values are non-affine,
+  so conversion allocates nothing and never calls `octo_alloc`/`octo_free`/
   `octo_str_clone`.
 - **Scalar user-enum `Option`/`Result` C-ABI value and list pitfalls
   (D357/D358):**
@@ -1824,18 +1839,25 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   list-row strides. Depth thirty-two or deeper remains rejected. When
   admitting a new payload shape, update negative assertions across
   `abi.rs`/`resolve.rs`/`machine_ir.rs`.
-- **Owned scalar user-enum C-ABI list pitfalls (D343):** `c_abi_scalar_user_enum_ty`
-  gates user enums whose variants have zero or one `Int`/`Bool` field;
-  `c_abi_type_enums_ok` checks every parameter/return shape in owned export and
-  extern signature validation. C rows are `{ i64 tag, i64 payload }` (16 bytes)
-  against enum-derived internal rows; conversion helpers
-  `emit_c_user_enum_list_row`/`emit_internal_user_enum_list_row` normalize
-  out-of-range C tags to the last variant and `Bool` payloads via
-  `setne`/`movzx`. Dispatch on `c_abi_user_enum_list_ty` must stay present in
-  all four conversion sites (export arg/return, extern arg/return) and the
-  allocation stride branch must use `info.qwords * 8` for user-enum lists;
-  scalar user-enum lists are non-affine, so no string cloning or payload
-  ownership is involved.
+- **Owned scalar user-enum C-ABI list pitfalls (D343/D418):**
+  `c_abi_scalar_user_enum_ty` gates user enums whose variants have any number
+  of `Int`/`Bool` fields; `c_abi_type_enums_ok`/`c_abi_list_elem_enums_ok`
+  check every parameter/return shape in owned export and extern signature
+  validation, while `Option`/`Result` payload and list-row checks remain
+  limited to zero- or one-field enums. Zero-/one-field rows are
+  `{ i64 tag, i64 payload }` (16 bytes) against enum-derived internal rows;
+  multi-field rows use `%T.CEnum_<Name>` with `(1 + max_fields).max(2)` words
+  (tag plus one word per widest-variant field). Conversion helpers
+  `emit_c_user_enum_list_row`/`emit_internal_user_enum_list_row` dispatch
+  through `emit_wide_scalar_user_enum_row` for multi-field enums, normalize
+  out-of-range C tags to the last variant, copy active `Int` words, normalize
+  active `Bool` words via `setne`/`movzx`, and zero inactive words. Dispatch
+  on `c_abi_user_enum_list_ty` must stay present in all four conversion sites
+  (export arg/return, extern arg/return), and both list allocation branches
+  must stride scalar user-enum rows by `c_abi_scalar_user_enum_c_qwords * 8`
+  (not the 16-byte fallback) or multi-word row writes corrupt the heap; scalar
+  user-enum lists are non-affine, so no string cloning or payload ownership is
+  involved.
 - **Owned affine user-enum C-ABI value pitfalls (D347):**
   `c_abi_type_enums_ok` admits standalone affine user enums alongside the
   scalar profile, and `c_abi_large_ty` now takes `program` so standalone
@@ -1906,7 +1928,7 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   (including `Option[Option[Str]]`) through `enum_info_ty`, leaving nested
   tuple/vector leaves rejected; D341 later enables nested tuple leaves while
   nested vector leaves remain rejected until D342.
-- **C-ABI list pitfalls (D036, D095, D097, D321, D323, D324, D325, D326, D327, D328, D329, D343, D344, D346, D347):**
+- **C-ABI list pitfalls (D036, D095, D097, D321, D323, D324, D325, D326, D327, D328, D329, D343, D344, D346, D347, D418):**
   `List[T]` over `Int`, `Bool`, `Str`, scalar-payload `Option`/`Result`,
   scalar- or affine-payload user enums, direct nested scalar
   `Option[Option[Int]]`/`Option[Option[Bool]]`, affine `Option[Str]`/
@@ -1915,15 +1937,19 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   elements crosses the C ABI, and only in `"C"` mode; standalone affine
   multi-field/nested-payload user enums, affine nested options deeper than
   `Option[Option[Str]]`, and aggregates remain unsupported.
-  Scalar-payload user-enum values and list rows (D343/D344) are 16-byte
-  `%T.CEnum = { i64, i64 }` values emitted only when used, with unit variants
-  writing zero payload, `Bool` payloads normalizing non-zero-to-true, and
-  out-of-range tags normalizing to the last variant in both directions;
-  standalone scalar-payload user enums are also accepted in parameter and
-  return positions (D344), and `machine_ir` classifies them as
-  `ScalarUserEnum` copy values for S2/S4 parity.
+  Scalar-payload user-enum values and list rows (D343/D344/D418):
+  zero-/one-field enums are 16-byte `%T.CEnum = { i64, i64 }` values, while
+  multi-field enums use per-wide-enum `%T.CEnum_<Name>` rows of
+  `(1 + max_fields).max(2)` `i64` words, emitted only when used; active `Int`
+  fields copy, active `Bool` payloads normalize non-zero-to-true, inactive
+  words zero, and out-of-range tags normalize to the last variant in both
+  directions. Standalone scalar-payload user enums are also accepted in
+  parameter and return positions (D344/D418), and `machine_ir` classifies them
+  as `ScalarUserEnum` copy values for S2/S4 parity.
   `is_c_abi_scalar_user_enum_type` (resolver/LLVM) and the owned
-  `c_abi_scalar_user_enum_ty` mirror the same profile. Affine-payload
+  `c_abi_scalar_user_enum_ty` mirror the same profile, while
+  `is_c_abi_scalar_user_enum_payload_type` keeps `Option`/`Result` payloads
+  and their list rows limited to zero- or one-field scalar enums. Affine-payload
   user-enum list elements (D346) use 24-byte `%T.CEnumAffine = { i64, i64,
   i64 }` rows (tag, payload/ptr, len) against 32-byte owned internal enum
   rows and LLVM `%T.E_<Name>` payload structs; `Str` variants transfer or
@@ -2643,7 +2669,16 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D417 is the latest recorded slice (arbitrary-arity scalar structural tuple
+D418 is the latest recorded slice (multi-field scalar-payload user-enum
+C-ABI values and list elements: any number of `Int`/`Bool` fields per variant
+as standalone extern/export values and recursive C-ABI list elements,
+per-wide-enum `%T.CEnum_<Name>` rows of `(1 + max_fields).max(2)` words,
+shared `abi.rs` SysV memory placement for multi-field enums, owned x86-64
+wide-row conversion/allocation/wrapper paths, resolver hint updates,
+classifier/backend unit and differential tests, and wasm multi-field enum
+exports/host checks with refreshed snapshots, while `Option`/`Result`
+payloads and their list rows remain limited to zero- or one-field scalar
+enums), following D417 (arbitrary-arity scalar structural tuple
 C-ABI values and list elements: any arity of at least two `Int`/`Bool`
 elements as standalone extern/export values and recursive C-ABI list
 elements, `%T.CTuple<N>` rows of one word per element, shared `abi.rs` SysV
@@ -3033,7 +3068,13 @@ conversion checks, Node host out-buffer allocation/freeing, and refreshed
 parameters and returns of
 scalar-payload user enums on LLVM and owned x86-64 with 16-byte `%T.CEnum`
 rows, normalizing `Bool` payloads and out-of-range tags, plus `backend`
-differential fixtures, following D343 C-ABI lists of scalar-payload user-enum
+differential fixtures, D418 generalizes standalone and list-element
+scalar-payload user enums to any number of `Int`/`Bool` fields per variant
+with per-wide-enum `%T.CEnum_<Name>` rows, shared `abi.rs` SysV memory
+placement for multi-field enums, owned x86-64 wide-row paths, resolver hint
+updates, LLVM/owned/wasm unit and differential tests, and wasm multi-field
+enum exports while keeping `Option`/`Result` payloads zero- or one-field
+enums, following D343 C-ABI lists of scalar-payload user-enum
 elements on LLVM and owned x86-64 with 16-byte `%T.CEnum` rows, nested and
 `Option[List[...]]` compositions, normalizing `Bool` payloads and out-of-range
 tags, plus `backend` differential fixtures, following D342 owned x86-64

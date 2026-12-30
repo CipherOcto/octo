@@ -332,6 +332,12 @@ enum Unit:
     A
     B
 
+enum WEnum:
+    Empty
+    Pair(Int, Bool)
+    Triple(Bool, Int, Int)
+    Quad(Int, Bool, Int, Bool)
+
 export "C" def wasm_shape_next(x: Shape) -> Shape:
     match x:
         case Shape.Dot:
@@ -1216,3 +1222,23 @@ export "C" def wasm_tuple4_rows_echo(xs: List[(Int, Bool, Int, Bool)]) -> List[(
 
 export "C" def wasm_tuple3_rows_make() -> List[(Int, Bool, Int)]:
     return [(1, True, 2), (-4, False, 5)]
+
+export "C" def wasm_wide_next(w: WEnum) -> WEnum:
+    match w:
+        case WEnum.Empty:
+            return WEnum.Pair(1, True)
+        case WEnum.Pair(a, b):
+            return WEnum.Triple(b, a + 1, 7)
+        case WEnum.Triple(b, a, c):
+            return WEnum.Quad(a, not b, c - 1, b)
+        case WEnum.Quad(a, b, c, d):
+            return WEnum.Quad(a + 1, not b, c, not d)
+
+export "C" def wasm_wide_make() -> WEnum:
+    return WEnum.Quad(7, True, -3, False)
+
+export "C" def wasm_wide_rows_echo(xs: List[WEnum]) -> List[WEnum]:
+    return xs
+
+export "C" def wasm_wide_rows_make() -> List[WEnum]:
+    return [WEnum.Empty, WEnum.Pair(1, True), WEnum.Triple(False, 2, 3), WEnum.Quad(4, True, 5, False)]

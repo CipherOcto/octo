@@ -15,7 +15,9 @@ use crate::abi::{
     c_abi_option_str_result_option_err_is_option, c_abi_option_str_result_option_ok_is_option,
     c_abi_scalar_struct_c_words, c_abi_scalar_struct_is_memory, c_abi_scalar_struct_passing,
     c_abi_scalar_tuple_arity, c_abi_scalar_tuple_c_words, c_abi_scalar_tuple_is_memory,
-    c_abi_scalar_tuple_passing, is_c_abi_mixed_result_option_type as c_abi_mixed_result_option_ty,
+    c_abi_scalar_tuple_passing, c_abi_scalar_user_enum_c_words, c_abi_scalar_user_enum_is_memory,
+    c_abi_scalar_user_enum_passing,
+    is_c_abi_mixed_result_option_type as c_abi_mixed_result_option_ty,
     is_c_abi_mixed_str_result_type as c_abi_mixed_str_result_ty,
     is_c_abi_nested_scalar_option_type as c_abi_nested_scalar_option_ty,
     is_c_abi_nested_str_option_type as c_abi_nested_str_option_ty,
@@ -448,9 +450,9 @@ fn c_abi_list_ty(program: &mir::Program, ty: &Ty) -> bool {
     matches!(ty, Ty::List(inner) if c_abi_list_elem_ty(program, inner))
 }
 
-/// True for a scalar-payload user enum (`Ty::Enum`, D343): the definition
-/// exists with at least one variant and every variant has zero or one field,
-/// where that field is `Int` or `Bool`.
+/// True for a scalar user enum (`Ty::Enum`, D343, D418): the definition
+/// exists with at least one variant and every variant has zero or more
+/// `Int`/`Bool` fields.
 fn c_abi_scalar_user_enum_ty(program: &mir::Program, ty: &Ty) -> bool {
     let Ty::Enum(name) = ty else {
         return false;
@@ -459,10 +461,90 @@ fn c_abi_scalar_user_enum_ty(program: &mir::Program, ty: &Ty) -> bool {
         return false;
     };
     !def.variants.is_empty()
-        && def
-            .variants
-            .iter()
-            .all(|variant| matches!(variant.fields.as_slice(), [] | [Ty::Int] | [Ty::Bool]))
+        && def.variants.iter().all(|variant| {
+            variant
+                .fields
+                .iter()
+                .all(|field| matches!(field, Ty::Int | Ty::Bool))
+        })
+}
+
+/// True for a scalar user enum admissible as an `Option`/`Result` C-ABI
+/// payload: every variant has zero or one `Int`/`Bool` field (D357/D358).
+fn c_abi_scalar_user_enum_payload_ty(program: &mir::Program, ty: &Ty) -> bool {
+    let Ty::Enum(name) = ty else {
+        return false;
+    };
+    let Some(def) = program.enums.iter().find(|def| &def.name == name) else {
+        return false;
+    };
+    !def.variants.is_empty()
+        && def.variants.iter().all(|variant| variant.fields.len() <= 1)
+        && def.variants.iter().all(|variant| {
+            variant
+                .fields
+                .iter()
+                .all(|field| matches!(field, Ty::Int | Ty::Bool))
+        })
+}
+
+/// Widest-variant field count of a validated scalar user enum (D418).
+fn c_abi_scalar_user_enum_max_fields(program: &mir::Program, ty: &Ty) -> usize {
+    let Ty::Enum(name) = ty else {
+        unreachable!("scalar user enum type expected")
+    };
+    let def = program
+        .enums
+        .iter()
+        .find(|def| &def.name == name)
+        .expect("validated scalar user enum");
+    def.variants
+        .iter()
+        .map(|variant| variant.fields.len())
+        .max()
+        .unwrap_or(0)
+}
+
+/// C-ABI qword count of a scalar user enum (D418).
+fn c_abi_scalar_user_enum_c_qwords(program: &mir::Program, ty: &Ty) -> usize {
+    c_abi_scalar_user_enum_c_words(c_abi_scalar_user_enum_max_fields(program, ty))
+}
+
+/// True when a scalar user enum C row is wider than two qwords (D418).
+fn c_abi_scalar_user_enum_wide(program: &mir::Program, ty: &Ty) -> bool {
+    c_abi_scalar_user_enum_ty(program, ty)
+        && c_abi_scalar_user_enum_is_memory(c_abi_scalar_user_enum_max_fields(program, ty))
+}
+
+/// Field types of one scalar user enum variant (D418).
+fn c_abi_scalar_user_enum_variant_fields(
+    program: &mir::Program,
+    ty: &Ty,
+    variant: usize,
+) -> Vec<Ty> {
+    let Ty::Enum(name) = ty else {
+        unreachable!("scalar user enum type expected")
+    };
+    let def = program
+        .enums
+        .iter()
+        .find(|def| &def.name == name)
+        .expect("validated scalar user enum");
+    def.variants[variant].fields.clone()
+}
+
+/// Number of variants of a validated scalar user enum (D418).
+fn c_abi_scalar_user_enum_variant_count(program: &mir::Program, ty: &Ty) -> usize {
+    let Ty::Enum(name) = ty else {
+        unreachable!("scalar user enum type expected")
+    };
+    program
+        .enums
+        .iter()
+        .find(|def| &def.name == name)
+        .expect("validated scalar user enum")
+        .variants
+        .len()
 }
 
 /// True for an affine-payload user enum (`Ty::Enum`, D346): the definition
@@ -506,7 +588,7 @@ fn c_abi_struct_result_ty(program: &mir::Program, ty: &Ty) -> bool {
 /// scalar-payload user enum, a scalar `Option[Int|Bool]`, or a scalar
 /// `Result[Int|Bool, Int|Bool]`.
 fn c_abi_scalar_enum_payload_ty(program: &mir::Program, ty: &Ty) -> bool {
-    c_abi_scalar_user_enum_ty(program, ty)
+    c_abi_scalar_user_enum_payload_ty(program, ty)
         || c_abi_scalar_option_ty(ty)
         || c_abi_scalar_result_ty(ty)
 }
@@ -631,16 +713,16 @@ fn c_abi_type_enums_ok(program: &mir::Program, ty: &Ty) -> bool {
         }
         Ty::List(inner) => c_abi_list_elem_enums_ok(program, inner),
         Ty::Option(inner) => match inner.as_ref() {
-            Ty::Enum(_) => c_abi_scalar_user_enum_ty(program, inner),
+            Ty::Enum(_) => c_abi_scalar_user_enum_payload_ty(program, inner),
             _ => c_abi_type_enums_ok(program, inner),
         },
         Ty::Result(ok, err) => {
             let ok_ok = match ok.as_ref() {
-                Ty::Enum(_) => c_abi_scalar_user_enum_ty(program, ok),
+                Ty::Enum(_) => c_abi_scalar_user_enum_payload_ty(program, ok),
                 _ => c_abi_type_enums_ok(program, ok),
             };
             let err_ok = match err.as_ref() {
-                Ty::Enum(_) => c_abi_scalar_user_enum_ty(program, err),
+                Ty::Enum(_) => c_abi_scalar_user_enum_payload_ty(program, err),
                 _ => c_abi_type_enums_ok(program, err),
             };
             ok_ok && err_ok
@@ -658,16 +740,16 @@ fn c_abi_list_elem_enums_ok(program: &mir::Program, ty: &Ty) -> bool {
         }
         Ty::List(inner) => c_abi_list_elem_enums_ok(program, inner),
         Ty::Option(inner) => match inner.as_ref() {
-            Ty::Enum(_) => c_abi_scalar_user_enum_ty(program, inner),
+            Ty::Enum(_) => c_abi_scalar_user_enum_payload_ty(program, inner),
             _ => c_abi_list_elem_enums_ok(program, inner),
         },
         Ty::Result(ok, err) => {
             let ok_ok = match ok.as_ref() {
-                Ty::Enum(_) => c_abi_scalar_user_enum_ty(program, ok),
+                Ty::Enum(_) => c_abi_scalar_user_enum_payload_ty(program, ok),
                 _ => c_abi_list_elem_enums_ok(program, ok),
             };
             let err_ok = match err.as_ref() {
-                Ty::Enum(_) => c_abi_scalar_user_enum_ty(program, err),
+                Ty::Enum(_) => c_abi_scalar_user_enum_payload_ty(program, err),
                 _ => c_abi_list_elem_enums_ok(program, err),
             };
             ok_ok && err_ok
@@ -686,6 +768,12 @@ fn c_abi_affine_user_enum_list_ty(program: &mir::Program, ty: &Ty) -> bool {
 /// C-ABI lists whose immediate element is a scalar-payload user enum (D343).
 fn c_abi_user_enum_list_ty(ty: &Ty) -> bool {
     matches!(ty, Ty::List(inner) if matches!(inner.as_ref(), Ty::Enum(_)))
+}
+
+/// C-ABI lists whose immediate element is a multi-field scalar user enum
+/// requiring `%T.CEnum_<Name>` rows (D418).
+fn c_abi_scalar_user_enum_list_wide(program: &mir::Program, ty: &Ty) -> bool {
+    matches!(ty, Ty::List(inner) if c_abi_scalar_user_enum_wide(program, inner))
 }
 
 /// C-ABI lists whose immediate element is a scalar structural tuple
@@ -927,7 +1015,9 @@ fn c_abi_param_passing(program: &mir::Program, ty: &Ty) -> Option<CAbiArgPassing
         {
             Some(CAbiArgPassing::Gp(2))
         }
-        ty if c_abi_scalar_user_enum_ty(program, ty) => Some(CAbiArgPassing::Gp(2)),
+        ty if c_abi_scalar_user_enum_ty(program, ty) => Some(c_abi_scalar_user_enum_passing(
+            c_abi_scalar_user_enum_max_fields(program, ty),
+        )),
         ty if c_abi_scalar_tuple_ty(ty) => {
             Some(c_abi_scalar_tuple_passing(c_abi_scalar_tuple_arity(ty)))
         }
@@ -941,13 +1031,15 @@ fn c_abi_param_passing(program: &mir::Program, ty: &Ty) -> Option<CAbiArgPassing
 }
 
 /// True when a C-ABI return crosses through a hidden `sret` pointer on native
-/// SysV: large option/result/affine-enum rows, wide scalar vectors, and wide
-/// scalar user structs (D393, D415, D416).
+/// SysV: large option/result/affine-enum rows, wide scalar vectors, wide
+/// scalar user structs, and multi-field scalar user enums (D393, D415,
+/// D416, D418).
 fn c_abi_memory_ret_ty(program: &mir::Program, ty: &Ty) -> bool {
     c_abi_large_ty(program, ty)
         || c_abi_scalar_struct_wide(program, ty)
         || (c_abi_scalar_tuple_ty(ty) && c_abi_scalar_tuple_is_memory(c_abi_scalar_tuple_arity(ty)))
         || (c_abi_scalar_vector_ty(ty) && crate::abi::c_abi_scalar_vector_is_memory(ty))
+        || c_abi_scalar_user_enum_wide(program, ty)
 }
 
 fn c_abi_export_ret_ok(program: &mir::Program, ty: &Ty) -> bool {
@@ -8734,19 +8826,31 @@ impl<'a> Emitter<'a> {
                         let CallArg::Value(operand) = arg else {
                             unreachable!("validated")
                         };
-                        let has_payload = enum_info_ty(self.program, ty)
-                            .map(|info| info.qwords >= 2)
-                            .unwrap_or(false);
-                        self.emit_enum_operand_base(function, operand, "r11");
-                        let _ = writeln!(self.out, "  mov r9, qword ptr [r11]");
-                        if has_payload {
-                            let _ = writeln!(self.out, "  mov r10, qword ptr [r11 + 8]");
+                        if c_abi_scalar_user_enum_wide(self.program, ty) {
+                            self.emit_enum_operand_base(function, operand, "rdi");
+                            let addr = self.scratch_slot(block, 0);
+                            let _ = writeln!(self.out, "  lea rsi, {addr}");
+                            self.emit_wide_scalar_user_enum_row(
+                                ty,
+                                "rdi",
+                                "rsi",
+                                "extern_uenum_arg",
+                            );
                         } else {
-                            let _ = writeln!(self.out, "  xor r10d, r10d");
+                            let has_payload = enum_info_ty(self.program, ty)
+                                .map(|info| info.qwords >= 2)
+                                .unwrap_or(false);
+                            self.emit_enum_operand_base(function, operand, "r11");
+                            let _ = writeln!(self.out, "  mov r9, qword ptr [r11]");
+                            if has_payload {
+                                let _ = writeln!(self.out, "  mov r10, qword ptr [r11 + 8]");
+                            } else {
+                                let _ = writeln!(self.out, "  xor r10d, r10d");
+                            }
+                            self.emit_user_enum_normalize(ty, "extern_uenum_arg");
+                            let _ = writeln!(self.out, "  mov qword ptr {field0}, r11");
+                            let _ = writeln!(self.out, "  mov qword ptr {field1}, rsi");
                         }
-                        self.emit_user_enum_normalize(ty, "extern_uenum_arg");
-                        let _ = writeln!(self.out, "  mov qword ptr {field0}, r11");
-                        let _ = writeln!(self.out, "  mov qword ptr {field1}, rsi");
                     }
                     ty if c_abi_affine_user_enum_ty(self.program, ty) => {
                         let CallArg::Owned(OwnedVal::Local(local)) = arg else {
@@ -9698,11 +9802,18 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(self.out, "  mov qword ptr {}, rdx", self.scratch_slot(0, 1));
             }
             ty if c_abi_scalar_user_enum_ty(self.program, ty) => {
-                let _ = writeln!(self.out, "  mov r9, rax");
-                let _ = writeln!(self.out, "  mov r10, rdx");
-                self.emit_user_enum_normalize(ty, "extern_uenum_ret");
-                let _ = writeln!(self.out, "  mov qword ptr {}, r11", self.scratch_slot(0, 0));
-                let _ = writeln!(self.out, "  mov qword ptr {}, rsi", self.scratch_slot(0, 1));
+                if c_abi_scalar_user_enum_wide(self.program, ty) {
+                    let addr = self.scratch_lea(0);
+                    let _ = writeln!(self.out, "  lea rdi, {addr}");
+                    let _ = writeln!(self.out, "  lea rsi, {addr}");
+                    self.emit_wide_scalar_user_enum_row(ty, "rdi", "rsi", "extern_uenum_ret");
+                } else {
+                    let _ = writeln!(self.out, "  mov r9, rax");
+                    let _ = writeln!(self.out, "  mov r10, rdx");
+                    self.emit_user_enum_normalize(ty, "extern_uenum_ret");
+                    let _ = writeln!(self.out, "  mov qword ptr {}, r11", self.scratch_slot(0, 0));
+                    let _ = writeln!(self.out, "  mov qword ptr {}, rsi", self.scratch_slot(0, 1));
+                }
             }
             ty if c_abi_affine_user_enum_ty(self.program, ty) => {
                 let _ = writeln!(self.out, "  mov r9, qword ptr {}", self.scratch_slot(0, 0));
@@ -12530,6 +12641,60 @@ impl<'a> Emitter<'a> {
         let _ = writeln!(self.out, "{done}:");
     }
 
+    /// Normalize a multi-field scalar user-enum row (D418). `src` and `dst`
+    /// are registers holding pointers to matching `1 + max_fields`-qword rows.
+    /// The normalized tag is the variant index with out-of-range tags mapped
+    /// to the last variant; active `Int` fields copy, active `Bool` fields
+    /// normalize to `0`/`1`, and inactive field words are zeroed. `rax` is
+    /// preserved for list-row callers.
+    fn emit_wide_scalar_user_enum_row(&mut self, elem_ty: &Ty, src: &str, dst: &str, prefix: &str) {
+        let count = c_abi_scalar_user_enum_variant_count(self.program, elem_ty);
+        let max_fields = c_abi_scalar_user_enum_max_fields(self.program, elem_ty);
+        let last = count - 1;
+        let have_tag = self.label(&format!("{prefix}_wtag"));
+        let done = self.label(&format!("{prefix}_wdone"));
+        let _ = writeln!(self.out, "  mov r8, qword ptr [{src}]");
+        let _ = writeln!(self.out, "  mov r10, {last}");
+        for index in 0..last {
+            let skip = self.label(&format!("{prefix}_wtag_skip"));
+            let _ = writeln!(self.out, "  cmp r8, {index}");
+            let _ = writeln!(self.out, "  jne {skip}");
+            let _ = writeln!(self.out, "  mov r10, {index}");
+            let _ = writeln!(self.out, "  jmp {have_tag}");
+            let _ = writeln!(self.out, "{skip}:");
+        }
+        let _ = writeln!(self.out, "{have_tag}:");
+        let _ = writeln!(self.out, "  mov qword ptr [{dst}], r10");
+        let labels: Vec<String> = (0..count)
+            .map(|index| self.label(&format!("{prefix}_wvar_{index}")))
+            .collect();
+        for index in 0..last {
+            let _ = writeln!(self.out, "  cmp r10, {index}");
+            let _ = writeln!(self.out, "  je {}", labels[index]);
+        }
+        let _ = writeln!(self.out, "  jmp {}", labels[last]);
+        for (index, label) in labels.iter().enumerate() {
+            let _ = writeln!(self.out, "{label}:");
+            let fields = c_abi_scalar_user_enum_variant_fields(self.program, elem_ty, index);
+            for field in 0..max_fields {
+                let offset = (1 + field) * 8;
+                if let Some(field_ty) = fields.get(field) {
+                    let _ = writeln!(self.out, "  mov r11, qword ptr [{src} + {offset}]");
+                    if *field_ty == Ty::Bool {
+                        let _ = writeln!(self.out, "  test r11, r11");
+                        let _ = writeln!(self.out, "  setne r11b");
+                        let _ = writeln!(self.out, "  movzx r11d, r11b");
+                    }
+                    let _ = writeln!(self.out, "  mov qword ptr [{dst} + {offset}], r11");
+                } else {
+                    let _ = writeln!(self.out, "  mov qword ptr [{dst} + {offset}], 0");
+                }
+            }
+            let _ = writeln!(self.out, "  jmp {done}");
+        }
+        let _ = writeln!(self.out, "{done}:");
+    }
+
     /// Emit one 16-byte C-ABI scalar user enum row to the internal enum row
     /// (D343). The C row is `{ tag, payload }`; tags outside
     /// `0..variant_count-1` normalize to the last variant, and `Bool` payloads
@@ -12543,6 +12708,17 @@ impl<'a> Emitter<'a> {
         dst_ptr: &str,
     ) {
         let info = enum_info_ty(self.program, elem_ty).expect("validated");
+        if c_abi_scalar_user_enum_wide(self.program, elem_ty) {
+            let stride = c_abi_scalar_user_enum_c_qwords(self.program, elem_ty) * 8;
+            let _ = writeln!(self.out, "  mov rdi, qword ptr {src_ptr}");
+            let _ = writeln!(self.out, "  mov rcx, rax");
+            let _ = writeln!(self.out, "  imul rcx, rcx, {stride}");
+            let _ = writeln!(self.out, "  add rdi, rcx");
+            let _ = writeln!(self.out, "  mov rsi, qword ptr {dst_ptr}");
+            let _ = writeln!(self.out, "  add rsi, rcx");
+            self.emit_wide_scalar_user_enum_row(elem_ty, "rdi", "rsi", prefix);
+            return;
+        }
         let variants: Vec<Vec<Ty>> = info
             .variants
             .iter()
@@ -12592,6 +12768,17 @@ impl<'a> Emitter<'a> {
         dst_ptr: &str,
     ) {
         let info = enum_info_ty(self.program, elem_ty).expect("validated");
+        if c_abi_scalar_user_enum_wide(self.program, elem_ty) {
+            let stride = c_abi_scalar_user_enum_c_qwords(self.program, elem_ty) * 8;
+            let _ = writeln!(self.out, "  mov rdi, qword ptr {src_ptr}");
+            let _ = writeln!(self.out, "  mov rcx, rax");
+            let _ = writeln!(self.out, "  imul rcx, rcx, {stride}");
+            let _ = writeln!(self.out, "  add rdi, rcx");
+            let _ = writeln!(self.out, "  mov rsi, qword ptr {dst_ptr}");
+            let _ = writeln!(self.out, "  add rsi, rcx");
+            self.emit_wide_scalar_user_enum_row(elem_ty, "rdi", "rsi", prefix);
+            return;
+        }
         let variants: Vec<Vec<Ty>> = info
             .variants
             .iter()
@@ -15652,6 +15839,10 @@ impl<'a> Emitter<'a> {
             let stride = c_abi_scalar_tuple_c_words(c_abi_scalar_tuple_arity(&elem_ty)) * 8;
             let _ = writeln!(self.out, "  imul rdi, rdi, {stride}");
             let _ = writeln!(self.out, "  call octo_alloc@PLT");
+        } else if c_abi_scalar_user_enum_list_wide(self.program, list_ty) {
+            let stride = c_abi_scalar_user_enum_c_qwords(self.program, &elem_ty) * 8;
+            let _ = writeln!(self.out, "  imul rdi, rdi, {stride}");
+            let _ = writeln!(self.out, "  call octo_alloc@PLT");
         } else {
             let _ = writeln!(self.out, "  shl rdi, 4");
             let _ = writeln!(self.out, "  call octo_alloc@PLT");
@@ -15944,6 +16135,8 @@ impl<'a> Emitter<'a> {
             && c_abi_scalar_tuple_is_memory(c_abi_scalar_tuple_arity(&function.ret_ty))
         {
             c_abi_scalar_tuple_arity(&function.ret_ty)
+        } else if c_abi_scalar_user_enum_wide(program, &function.ret_ty) {
+            c_abi_scalar_user_enum_c_qwords(program, &function.ret_ty)
         } else if c_abi_scalar_vector_ty(&function.ret_ty) {
             crate::abi::c_abi_scalar_vector_lanes(&function.ret_ty)
         } else {
@@ -16300,11 +16493,18 @@ impl<'a> Emitter<'a> {
                     let _ = writeln!(self.out, "{ready}:");
                 }
                 ty if c_abi_scalar_user_enum_ty(self.program, ty) => {
-                    let _ = writeln!(self.out, "  mov r9, qword ptr {raw0}");
-                    let _ = writeln!(self.out, "  mov r10, qword ptr {raw1}");
-                    self.emit_user_enum_normalize(ty, "export_uenum_arg");
-                    let _ = writeln!(self.out, "  mov qword ptr {field0}, r11");
-                    let _ = writeln!(self.out, "  mov qword ptr {field1}, rsi");
+                    if c_abi_scalar_user_enum_wide(self.program, ty) {
+                        let _ = writeln!(self.out, "  lea rdi, [rbp + {stack_off}]");
+                        let addr = Self::wrapper_slot(block_off);
+                        let _ = writeln!(self.out, "  lea rsi, {addr}");
+                        self.emit_wide_scalar_user_enum_row(ty, "rdi", "rsi", "export_uenum_arg");
+                    } else {
+                        let _ = writeln!(self.out, "  mov r9, qword ptr {raw0}");
+                        let _ = writeln!(self.out, "  mov r10, qword ptr {raw1}");
+                        self.emit_user_enum_normalize(ty, "export_uenum_arg");
+                        let _ = writeln!(self.out, "  mov qword ptr {field0}, r11");
+                        let _ = writeln!(self.out, "  mov qword ptr {field1}, rsi");
+                    }
                 }
                 ty if c_abi_scalar_struct_ty(program, ty) => {
                     let fields = c_abi_scalar_struct_fields(program, ty);
@@ -17300,18 +17500,37 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(self.out, "{ready}:");
             }
             ty if c_abi_scalar_user_enum_ty(self.program, ty) => {
-                let has_payload = enum_info_ty(self.program, ty)
-                    .map(|info| info.qwords >= 2)
-                    .unwrap_or(false);
-                let _ = writeln!(self.out, "  mov r9, rax");
-                if has_payload {
-                    let _ = writeln!(self.out, "  mov r10, rdx");
+                if c_abi_scalar_user_enum_wide(self.program, ty) {
+                    let qwords = c_abi_scalar_user_enum_c_qwords(self.program, ty);
+                    let base_offset = top_base + wide_sret_bytes;
+                    if !enum_uses_sret(self.program, ty) {
+                        let regs = ["rax", "rdx", "rcx", "r8"];
+                        for (i, reg) in regs.iter().enumerate().take(qwords) {
+                            let _ = writeln!(
+                                self.out,
+                                "  mov qword ptr [rbp - {}], {reg}",
+                                base_offset - i * 8
+                            );
+                        }
+                    }
+                    let _ = writeln!(self.out, "  lea rdi, [rbp - {base_offset}]");
+                    let _ = writeln!(self.out, "  mov rsi, qword ptr [rbp - 56]");
+                    self.emit_wide_scalar_user_enum_row(ty, "rdi", "rsi", "export_uenum_ret");
+                    let _ = writeln!(self.out, "  mov rax, qword ptr [rbp - 56]");
                 } else {
-                    let _ = writeln!(self.out, "  xor r10d, r10d");
+                    let has_payload = enum_info_ty(self.program, ty)
+                        .map(|info| info.qwords >= 2)
+                        .unwrap_or(false);
+                    let _ = writeln!(self.out, "  mov r9, rax");
+                    if has_payload {
+                        let _ = writeln!(self.out, "  mov r10, rdx");
+                    } else {
+                        let _ = writeln!(self.out, "  xor r10d, r10d");
+                    }
+                    self.emit_user_enum_normalize(ty, "export_uenum_ret");
+                    let _ = writeln!(self.out, "  mov rax, r11");
+                    let _ = writeln!(self.out, "  mov rdx, rsi");
                 }
-                self.emit_user_enum_normalize(ty, "export_uenum_ret");
-                let _ = writeln!(self.out, "  mov rax, r11");
-                let _ = writeln!(self.out, "  mov rdx, rsi");
             }
             ty if c_abi_scalar_vector_ty(ty) => {
                 let lanes = crate::abi::c_abi_scalar_vector_lanes(ty);
@@ -19230,6 +19449,45 @@ mod tests {
         }
         assert!(executable.contains("extern_uenum_arg_norm_done_"));
         assert!(executable.contains("extern_uenum_ret_norm_done_"));
+    }
+
+    #[test]
+    fn lowers_c_abi_wide_scalar_user_enum_values_and_lists_deterministically() {
+        let source = "enum Wide:\n    Empty\n    Pair(Int, Bool)\n    Triple(Bool, Int, Int)\n\nexport \"C\" def echo_wide(w: Wide) -> Wide:\n    return w\n\nexport \"C\" def make_wide() -> Wide:\n    return Wide.Triple(True, -3, 7)\n\nexport \"C\" def echo_wides(xs: List[Wide]) -> List[Wide]:\n    return xs\n\nexport \"C\" def deep_wides(xs: List[List[Wide]]) -> List[List[Wide]]:\n    return xs\n\nexport \"C\" def opt_wides(x: Option[List[Wide]]) -> Option[List[Wide]]:\n    return x\n\nextern \"C\":\n    def host_wide(w: Wide) -> Wide\n    def host_wides(xs: List[Wide]) -> List[Wide]\n    def host_deep(xs: List[List[Wide]]) -> List[List[Wide]]\n    def host_opt(x: Option[List[Wide]]) -> Option[List[Wide]]\n\ndef main():\n    w: Wide = host_wide(Wide.Pair(1, True))\n    match w:\n        case Wide.Empty:\n            print(0)\n        case Wide.Pair(a, b):\n            print(a)\n        case Wide.Triple(b, a, c):\n            print(c)\n    xs: List[Wide] = host_wides([Wide.Triple(False, 2, 3)])\n    print(len(xs))\n    ds: List[List[Wide]] = host_deep([[Wide.Pair(4, True)]])\n    print(len(ds))\n    od: Option[List[Wide]] = host_opt(Some([Wide.Empty]))\n    match od:\n        case Some(vs):\n            print(len(vs))\n        case None:\n            print(-1)\n";
+        let program = compile(source);
+        let library = lower_library(&program).expect("wide scalar user enum exports lower");
+        let second = lower_library(&program).expect("wide scalar user enum exports lower twice");
+        assert_eq!(library, second);
+        for name in [
+            "echo_wide",
+            "make_wide",
+            "echo_wides",
+            "deep_wides",
+            "opt_wides",
+        ] {
+            assert!(
+                library.contains(&format!(".globl {name}\n.type {name}, @function\n{name}:")),
+                "missing wrapper {name}"
+            );
+        }
+        assert!(library.contains("_wtag_"));
+        assert!(library.contains("_wdone_"));
+        assert!(library.contains("setne r11b"));
+        assert!(library.contains("movzx r11d, r11b"));
+        assert!(library.contains("imul rcx, rcx, 32"));
+        assert!(library.contains("imul rdi, rdi, 32"));
+        assert!(library.contains("call octo_alloc@PLT"));
+        assert!(library.contains("call octo_free@PLT"));
+        let executable = lower(&program).expect("wide scalar user enum externs lower");
+        let executable_second = lower(&program).expect("wide scalar user enum externs lower twice");
+        assert_eq!(executable, executable_second);
+        for symbol in ["host_wide", "host_wides", "host_deep", "host_opt"] {
+            assert!(
+                executable.contains(&format!("call {symbol}@PLT")),
+                "missing extern call {symbol}"
+            );
+        }
+        assert!(executable.contains("_wtag_"));
     }
 
     #[test]

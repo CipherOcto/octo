@@ -22302,3 +22302,85 @@ Solution implemented in the driver/compiler:
   slice, `docs/ci-matrix.md` workspace marker,
   `crates/compiler/guides/backends.md` working invariant, and `README.md`
   decision range.
+
+## D418 — Multi-field scalar user-enum C-ABI values and list elements — 2026-12-30 — accepted
+
+- **Context:** D343/D344 added scalar-payload user enums (zero or one
+  `Int`/`Bool` field per variant) as 16-byte `%T.CEnum { i64, i64 }` C-ABI
+  values and list elements, D357/D358 added `Option`/`Result` over those
+  enums. Multi-field scalar user-enum variants remained rejected even though
+  the internal enum layout already placed sequential variant fields after
+  the tag and D415/D416/D417 generalized scalar vectors, user structs, and
+  structural tuples to wider C-ABI rows.
+- **Decision:**
+  - Standalone C-ABI scalar user enums and C-ABI list elements accept any
+    user enum with at least one variant where every variant field is `Int`
+    or `Bool`, with no field-count limit (D418). `Str`, aggregate, nested,
+    or other non-`Int`/`Bool` variant fields remain rejected.
+  - `Option[E]`/`Result[E1, E2]` C-ABI payloads and their
+    `List[Option[E]]`/`List[Result[E1, E2]]` rows remain limited to scalar
+    user enums whose variants have zero or one `Int`/`Bool` field; wider
+    scalar enums nested in `Option`/`Result` stay rejected with `E0009`, and
+    the C-ABI hints say so.
+  - Zero- or one-field scalar enums keep the 16-byte `%T.CEnum = type { i64,
+    i64 }` row for compatibility. Multi-field scalar enums use
+    `%T.CEnum_<Name> = type { i64, ... }` with one tag word plus one word per
+    widest-variant field (`c_abi_scalar_user_enum_c_words(max_fields) =
+    (1 + max_fields).max(2)`). Field values sit at `1 + field_index`; active
+    `Int` fields copy, active `Bool` fields normalize to `0`/`1` in both
+    directions, inactive field words are zeroed, and out-of-range incoming
+    tags normalize to the last variant (D343/D344 semantics).
+  - SysV placement stays single-source in `abi.rs`: zero/one-field scalar
+    enums keep `Gp(2)`; multi-field scalar enums use memory placement
+    (`CAbiArgPassing::Memory((1 + max_fields) * 8)` with `byval` parameter
+    and hidden `sret` return). Internal enum layout and return passing stay
+    unchanged (direct registers through four qwords, internal `sret` above
+    that). LLVM, owned x86-64, and wasm32 consume the shared helpers; wasm32
+    flattens standalone multi-field enum values to an out-pointer plus one
+    `i64` per C row word and uses `%T.CEnum_<Name>` list rows.
+  - Resolver C-ABI hints describe scalar user enums as standalone values and
+    list elements with any number of `Int`/`Bool` fields per variant, with
+    only zero- or one-field scalar enums admissible as `Option`/`Result`
+    payloads and list rows.
+- **Implementation:** `crates/compiler/src/abi.rs` generalizes
+  `is_c_abi_scalar_user_enum_type`, adds
+  `is_c_abi_scalar_user_enum_payload_type`,
+  `c_abi_scalar_user_enum_max_fields`, `c_abi_scalar_user_enum_c_words`,
+  `c_abi_scalar_user_enum_passing`, and
+  `c_abi_scalar_user_enum_is_memory`; `machine_ir.rs` generalizes scalar
+  user-enum classification while keeping payload checks for
+  `EnumOption`/`EnumResult`; `resolve.rs` splits payload acceptance and
+  updates C-ABI hints; `llvm_ir.rs` emits per-wide-enum
+  `%T.CEnum_<Name>` named types when used, multi-word conversion/normalization
+  for standalone, export/extern, and list rows, and memory `byval`/`sret`
+  handling; `x86_64.rs` generalizes scalar-enum classification, SysV
+  placement, memory-return sizing, export/extern staging/conversion arms,
+  wide internal-return buffers, `emit_wide_scalar_user_enum_row` row
+  normalization, and both list allocation strides (`(1 + max_fields) * 8`).
+- **Tests:** compiler unit tests cover wide scalar-enum classification and
+  payload rejection (`abi`), Machine IR wide value/list acceptance and
+  `Option`/`Result` rejection (`machine_ir`), resolver acceptance/rejection
+  and hints (`resolve`), LLVM named-type/`byval`/`sret` and wasm emission
+  (`emits_c_abi_wide_scalar_user_enums_and_lists`), and deterministic owned
+  x86-64 lowering
+  (`lowers_c_abi_wide_scalar_user_enum_values_and_lists_deterministically`).
+  CLI backend differential tests
+  `owned_library_exports_wide_scalar_user_enums_and_lists` and
+  `owned_extern_c_wide_scalar_user_enums_match_llvm` cover two-, three-, and
+  four-field variants, `Bool`/tag normalization, memory passing/returns,
+  nested lists, and `List[Wide]` rows on LLVM and owned x86-64. wasm library
+  exports/host checks add `wasm_wide_next`, `wasm_wide_make`,
+  `wasm_wide_rows_echo`, and `wasm_wide_rows_make` with refreshed
+  `expected.ll`/`expected.stdout`; UI fixtures `generic_adt_abi` and
+  `vector_abi` pin updated hints. Canonical counts live in the generated
+  handover block; matrix results are in `docs/ci-matrix.md`.
+- **Non-goals kept:** no non-`Int`/`Bool` user-enum variant fields beyond the
+  existing affine single-`Str` profile, no multi-field scalar enums inside
+  `Option`/`Result` payloads or their list rows, no internal layout/semantics
+  change, no backend-local ABI rules, and no new CLI surface.
+- **Canonical docs:** `docs/design.md` enum/ABI text,
+  `docs/forward-design.md` §13 P3 and §14 C8.2/C9.1/C9.5, `docs/plan.md`
+  history, `docs/handover.md` current state, pitfalls, and immediate next
+  slice, `docs/ci-matrix.md` workspace marker,
+  `crates/compiler/guides/backends.md` working invariant, and `README.md`
+  decision range.

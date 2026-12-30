@@ -559,12 +559,12 @@ pub(crate) fn c_abi_scalar_struct_is_memory(field_count: usize) -> bool {
 }
 
 /// True when `ty` is a user enum whose variants are all C-ABI scalar rows
-/// (D343): the enum exists with at least one variant and every variant has
-/// zero or one field, where a field is `Int` or `Bool`. The C row is
-/// `{ i64 tag, i64 payload }` with the variant index and zero-extended or
-/// zeroed scalar payload; `Str`/aggregate/multi-field variants remain
-/// unsupported. D344 also maps standalone scalar-payload user-enum values as
-/// C-ABI parameters and returns using the same 16-byte row.
+/// (D343, D418): the enum exists with at least one variant and every variant
+/// has zero or more fields, each `Int` or `Bool`. The C row is
+/// `{ i64 tag, i64, ... }` with the variant index, one word per variant
+/// field (up to the widest variant), `Bool` zero-extended/masked, and zeroed
+/// inactive words; `Str`/aggregate/non-scalar fields remain unsupported. D344
+/// also maps standalone user-enum values as C-ABI parameters and returns.
 pub(crate) fn is_c_abi_scalar_user_enum_type(ty: &Ty, defs: TypeDefs<'_>) -> bool {
     let Ty::Enum(name) = ty else {
         return false;
@@ -573,14 +573,75 @@ pub(crate) fn is_c_abi_scalar_user_enum_type(ty: &Ty, defs: TypeDefs<'_>) -> boo
         return false;
     };
     !def.variants.is_empty()
-        && def
-            .variants
+        && def.variants.iter().all(|variant| {
+            variant
+                .fields
+                .iter()
+                .all(|field| matches!(field, Ty::Int | Ty::Bool))
+        })
+}
+
+/// True when `ty` is a scalar user enum admissible as an `Option`/`Result`
+/// C-ABI payload: every variant has zero or one `Int`/`Bool` field
+/// (D357/D358). Wider scalar enums stay rejected inside `Option`/`Result`.
+pub(crate) fn is_c_abi_scalar_user_enum_payload_type(ty: &Ty, defs: TypeDefs<'_>) -> bool {
+    let Ty::Enum(name) = ty else {
+        return false;
+    };
+    let Some(def) = defs.enum_def(name) else {
+        return false;
+    };
+    !def.variants.is_empty()
+        && def.variants.iter().all(|variant| variant.fields.len() <= 1)
+        && def.variants.iter().all(|variant| {
+            variant
+                .fields
+                .iter()
+                .all(|field| matches!(field, Ty::Int | Ty::Bool))
+        })
+}
+
+/// Maximum number of fields in any variant of a validated scalar user enum
+/// (D418), or `None` when `ty` is not a scalar user enum.
+pub(crate) fn c_abi_scalar_user_enum_max_fields(ty: &Ty, defs: TypeDefs<'_>) -> Option<usize> {
+    if !is_c_abi_scalar_user_enum_type(ty, defs) {
+        return None;
+    }
+    let Ty::Enum(name) = ty else {
+        return None;
+    };
+    defs.enum_def(name).map(|def| {
+        def.variants
             .iter()
-            .all(|variant| match variant.fields.as_slice() {
-                [] => true,
-                [Ty::Int | Ty::Bool] => true,
-                _ => false,
-            })
+            .map(|variant| variant.fields.len())
+            .max()
+            .unwrap_or(0)
+    })
+}
+
+/// C-ABI qword count of a scalar user enum with `max_fields` widest-variant
+/// fields (D418): one tag word plus one word per field, with a minimum of two
+/// words (preserving the D343 16-byte `%T.CEnum` row for zero/one-field
+/// enums).
+pub(crate) fn c_abi_scalar_user_enum_c_words(max_fields: usize) -> usize {
+    (1 + max_fields).max(2)
+}
+
+/// Shared SysV placement of a scalar user enum with `max_fields` widest-
+/// variant fields (D418): zero/one fields use two GP slots, two or more
+/// fields cross by memory (`byval` parameter and hidden `sret` return).
+pub(crate) fn c_abi_scalar_user_enum_passing(max_fields: usize) -> CAbiArgPassing {
+    if max_fields > 1 {
+        CAbiArgPassing::Memory((1 + max_fields) * 8)
+    } else {
+        CAbiArgPassing::Gp(2)
+    }
+}
+
+/// True when a scalar user enum C row is wider than two qwords and therefore
+/// memory-passed/returned (D418).
+pub(crate) fn c_abi_scalar_user_enum_is_memory(max_fields: usize) -> bool {
+    max_fields > 1
 }
 
 /// True when `ty` is a user enum whose variants each carry zero or one
@@ -1361,6 +1422,19 @@ mod tests {
         };
         let shape = Ty::Enum("Shape".to_string());
         assert!(is_c_abi_scalar_user_enum_type(&shape, defs));
+        assert!(is_c_abi_scalar_user_enum_payload_type(&shape, defs));
+        assert_eq!(c_abi_scalar_user_enum_max_fields(&shape, defs), Some(1));
+        assert_eq!(c_abi_scalar_user_enum_c_words(1), 2);
+        assert_eq!(c_abi_scalar_user_enum_c_words(0), 2);
+        assert_eq!(c_abi_scalar_user_enum_c_words(2), 3);
+        assert_eq!(c_abi_scalar_user_enum_c_words(4), 5);
+        assert_eq!(c_abi_scalar_user_enum_passing(1), CAbiArgPassing::Gp(2));
+        assert_eq!(
+            c_abi_scalar_user_enum_passing(2),
+            CAbiArgPassing::Memory(24)
+        );
+        assert!(!c_abi_scalar_user_enum_is_memory(1));
+        assert!(c_abi_scalar_user_enum_is_memory(2));
         assert!(is_c_abi_type(&list(shape.clone())));
         // D357/D358: standalone Option/Result over user enums classify as
         // their own C-ABI aggregate classes and their list rows are accepted;
@@ -1456,15 +1530,45 @@ mod tests {
             &Ty::Enum("Missing".to_string()),
             defs
         ));
+        let wide_variants = vec![
+            VariantDef {
+                name: "Empty".to_string(),
+                fields: vec![],
+                span: Span::new(0, 0),
+            },
+            VariantDef {
+                name: "Pair".to_string(),
+                fields: vec![Ty::Int, Ty::Bool],
+                span: Span::new(0, 0),
+            },
+            VariantDef {
+                name: "Triple".to_string(),
+                fields: vec![Ty::Bool, Ty::Int, Ty::Int],
+                span: Span::new(0, 0),
+            },
+        ];
+        let wide_enums = [EnumDef {
+            name: "Wide".to_string(),
+            module: "main".to_string(),
+            visible: true,
+            type_params: Vec::new(),
+            type_param_bounds: Vec::new(),
+            variants: wide_variants,
+        }];
+        let wide_defs = TypeDefs {
+            structs: &[],
+            enums: &wide_enums,
+        };
+        let wide = Ty::Enum("Wide".to_string());
+        assert!(is_c_abi_scalar_user_enum_type(&wide, wide_defs));
+        assert!(!is_c_abi_scalar_user_enum_payload_type(&wide, wide_defs));
+        assert_eq!(c_abi_scalar_user_enum_max_fields(&wide, wide_defs), Some(3));
+        assert_eq!(c_abi_scalar_user_enum_c_words(3), 4);
+        assert!(is_c_abi_type(&list(wide.clone())));
         for variants in [
             vec![VariantDef {
                 name: "Text".to_string(),
                 fields: vec![Ty::Str],
-                span: Span::new(0, 0),
-            }],
-            vec![VariantDef {
-                name: "Pair".to_string(),
-                fields: vec![Ty::Int, Ty::Bool],
                 span: Span::new(0, 0),
             }],
             vec![VariantDef {
@@ -1490,6 +1594,14 @@ mod tests {
                 &Ty::Enum("Bad".to_string()),
                 defs
             ));
+            assert!(!is_c_abi_scalar_user_enum_payload_type(
+                &Ty::Enum("Bad".to_string()),
+                defs
+            ));
+            assert_eq!(
+                c_abi_scalar_user_enum_max_fields(&Ty::Enum("Bad".to_string()), defs),
+                None
+            );
         }
     }
 

@@ -107,6 +107,15 @@
     remain limited to exactly two-element scalar tuples; other tuple
     positions, nested tuples, and non-`Int`/`Bool` elements stay rejected
     (`E0009`).
+  - D418 generalizes standalone and C-ABI list-element scalar-payload user
+    enums to any number of `Int`/`Bool` fields per variant: zero-/one-field
+    enums keep 16-byte `%T.CEnum` rows and two GP slots, multi-field enums use
+    per-enum `%T.CEnum_<Name>` rows of `(1 + max_fields).max(2)` `i64` words
+    with `Bool`/tag/inactive-word normalization, and `abi.rs` owns SysV
+    placement (multi-field enums memory-passed with `byval`/hidden `sret`).
+    `Option`/`Result` payloads and their list rows remain limited to zero- or
+    one-field scalar enums; non-`Int`/`Bool` or nested-payload enums stay
+    rejected (`E0009`).
   - pinned native Rust ABI: `extern "Rust":` / `export "Rust"` and
     `build --rust-crate` generated Rust crates (D026–D028), pinned to the
     measured `rust-1.96.0-x86_64-unknown-linux-gnu` profile (no aggregates or

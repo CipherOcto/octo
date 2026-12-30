@@ -407,7 +407,7 @@ fn is_c_abi_option_str_result_option(ty: &Type) -> bool {
 }
 
 fn is_c_abi_scalar_enum_payload(ty: &Type) -> bool {
-    is_c_abi_scalar_user_enum(ty)
+    is_c_abi_scalar_user_enum_payload(ty)
         || matches!(
             ty,
             Type::Option(inner) if matches!(inner.as_ref(), Type::Int | Type::Bool)
@@ -420,18 +420,32 @@ fn is_c_abi_scalar_enum_payload(ty: &Type) -> bool {
         )
 }
 
-/// True for a user enum with the D343 scalar C-ABI row profile: at least one
-/// variant, every variant has zero or one field, and any field is `Int`/
-/// `Bool`.
+/// True for a user enum with the D418 scalar C-ABI row profile: at least one
+/// variant and every variant field is `Int` or `Bool` (zero or more fields).
 fn is_c_abi_scalar_user_enum(ty: &Type) -> bool {
     let Type::Enum { variants, .. } = ty else {
         return false;
     };
     !variants.is_empty()
-        && variants.iter().all(|fields| match fields.as_slice() {
-            [] => true,
-            [Type::Int | Type::Bool] => true,
-            _ => false,
+        && variants.iter().all(|fields| {
+            fields
+                .iter()
+                .all(|field| matches!(field, Type::Int | Type::Bool))
+        })
+}
+
+/// True for a scalar user enum admissible as an `Option`/`Result` C-ABI
+/// payload: every variant has zero or one `Int`/`Bool` field (D357).
+fn is_c_abi_scalar_user_enum_payload(ty: &Type) -> bool {
+    let Type::Enum { variants, .. } = ty else {
+        return false;
+    };
+    !variants.is_empty()
+        && variants.iter().all(|fields| {
+            fields.len() <= 1
+                && fields
+                    .iter()
+                    .all(|field| matches!(field, Type::Int | Type::Bool))
         })
 }
 
@@ -3153,6 +3167,70 @@ mod tests {
         assert_eq!(enum_value_sig.params[0].ownership, AbiOwnership::Copy);
         assert_eq!(enum_value_sig.ret_class, AbiClass::ScalarUserEnum);
         assert_eq!(enum_value_sig.ret_ownership, AbiOwnership::Copy);
+        // D418: multi-field scalar user-enum values and list elements are copy
+        // values, while Option/Result payloads stay zero/one-field only.
+        let wide_enum = Type::Enum {
+            name: "Wide".to_string(),
+            variants: vec![
+                vec![],
+                vec![Type::Int, Type::Bool],
+                vec![Type::Bool, Type::Int, Type::Int],
+            ],
+        };
+        let wide_enum_value = Function {
+            symbol: "octo_fn_wide_enum_value".to_string(),
+            entry: 0,
+            params: vec![(VReg(0), wide_enum.clone())],
+            ret_ty: wide_enum.clone(),
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let wide_enum_sig = wide_enum_value
+            .export_signature(AbiFlavor::C, "wide_enum_value")
+            .expect("wide scalar user enum C signature");
+        assert_eq!(wide_enum_sig.params[0].abi_class, AbiClass::ScalarUserEnum);
+        assert_eq!(wide_enum_sig.params[0].ownership, AbiOwnership::Copy);
+        assert_eq!(wide_enum_sig.ret_class, AbiClass::ScalarUserEnum);
+        let wide_enum_list = Function {
+            symbol: "octo_fn_wide_enum_list".to_string(),
+            entry: 0,
+            params: vec![(VReg(0), Type::List(Box::new(wide_enum.clone())))],
+            ret_ty: Type::Unit,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        assert_eq!(
+            wide_enum_list
+                .export_signature(AbiFlavor::C, "wide_enum_list")
+                .expect("wide scalar user enum list C signature")
+                .params[0]
+                .abi_class,
+            AbiClass::List
+        );
+        for bad in [
+            Type::Option(Box::new(wide_enum.clone())),
+            Type::Result(Box::new(wide_enum.clone()), Box::new(wide_enum.clone())),
+            Type::List(Box::new(Type::Option(Box::new(wide_enum.clone())))),
+        ] {
+            let bad = Function {
+                symbol: "octo_fn_bad_wide_enum".to_string(),
+                entry: 0,
+                params: vec![(VReg(0), bad)],
+                ret_ty: Type::Unit,
+                blocks: vec![Block {
+                    id: 0,
+                    insts: Vec::new(),
+                    terminator: Terminator::Return(None),
+                }],
+            };
+            assert!(bad.export_signature(AbiFlavor::C, "bad_wide_enum").is_err());
+        }
         // D347: standalone affine-payload user-enum values are owned values.
         let affine_enum_value = Function {
             symbol: "octo_fn_affine_enum_value".to_string(),

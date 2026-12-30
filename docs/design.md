@@ -1366,8 +1366,9 @@ explicit `E0001` diagnostic and keeps user type names program-global
   - `List[T]` over `Int`, `Bool`, `Str`, fixed-width scalar vectors
     `Vector[Int|Bool, N]` (`1..=16`, D415), scalar structural tuples with
     at least two `Int`/`Bool` elements (D349/D350/D417), scalar-payload `Option`/`Result`
-    (D321), scalar-payload user enums (zero or one `Int`/`Bool` payload per
-    variant, D343), scalar-user-enum-payload `Option`/`Result` values
+    (D321), scalar-payload user enums with any number of `Int`/`Bool` fields
+    per variant (D343/D418; zero or one field for `Option`/`Result` payloads,
+    D357), scalar-user-enum-payload `Option`/`Result` values
     (standalone D357 and `List[Option[E]]`/`List[Result[E1, E2]]` rows D358),
     direct nested scalar `Option[Option[Int]]`/`Option[Option[Bool]]`
     (D328/D363–D365), affine `Option[Str]`/`Result[Str, Str]` and
@@ -1402,7 +1403,8 @@ explicit `E0001` diagnostic and keeps user type names program-global
     flattened/sret aggregates), including affine enum leaves,
     `Option[List[...]]` elements (D323–D326), scalar- and affine-payload
     user-enum list rows, standalone scalar- and affine-payload user-enum
-    values (D343–D348), standalone fixed-width scalar vectors and their list
+    values (D343–D348, D418 for multi-field scalar user enums), standalone
+    fixed-width scalar vectors and their list
     rows (D415), and scalar structural tuples with `Int`/`Bool` elements
     (at least two elements) as standalone values or list elements (D349/D350,
     D417; two-element tuples also as standalone `Option`/`Result` payloads
@@ -1639,23 +1641,35 @@ explicit `E0001` diagnostic and keeps user type names program-global
     `%T.CResultStr` list row (active string always owns/transfers; non-zero
     tags normalize to Err); D325 nests those affine enum leaves through
     recursive scalar/affine list levels.
-  - Scalar-payload user enums (D343/D344, C ABI only) are mapped as list
+  - Scalar-payload user enums (D343/D344/D418, C ABI only) are mapped as list
     elements (`List[E]`, recursively nested `List[List[E]]`, and composed with
     scalar `Option[List[...]]` and other existing list element types) and as
     standalone parameters and returns (D344). An eligible user enum has at
-    least one variant and every variant has zero or one field of type `Int` or
-    `Bool`; each value maps to a 16-byte `%T.CEnum = type { i64, i64 }` row
-    with tag equal to the variant index and payload encoding the active
-    variant's zero-extended `Int`/`Bool` (unit variants store zero).
-    Out-of-range incoming tags normalize to the last variant and non-zero
-    `Bool` payloads normalize to true (`icmp ne 0` on LLVM, `test`/`setne` on
-    owned) in both directions; scalar user-enum values are copy values, so
-    conversion allocates no string or payload storage and ownership transfers
-    only with an enclosing list buffer. Parameters and returns both convert
-    the row; `%T.CEnum` is emitted only when a C-ABI signature or declaration
-    uses it. D357 also maps standalone `Option[E]`/`Result[E1, E2]` C-ABI
-    parameters and returns whose payload enums satisfy the D343 scalar
-    profile to 24-byte `%T.COptionEnum`/`%T.CResultEnum = type { i64, i64,
+    least one variant and every variant has zero or more fields of type `Int`
+    or `Bool`, with no field-count limit (D418). Each value maps to a row with
+    tag equal to the variant index; zero- and one-field scalar enums use the
+    16-byte `%T.CEnum = type { i64, i64 }` row (unit variants store zero),
+    while multi-field scalar enums use a named
+    `%T.CEnum_<Name> = type { i64, ... }` row of `(1 + max_fields).max(2)`
+    `i64` words, where `max_fields` is the widest variant's field count and
+    field `k` sits at word `1 + k`. Active `Int` fields copy, active `Bool`
+    fields normalize non-zero to true (`icmp ne 0` on LLVM, `test`/`setne` on
+    owned) in both directions, inactive field words are zeroed, and
+    out-of-range incoming tags normalize to the last variant. Scalar
+    user-enum values are copy values, so conversion allocates no string or
+    payload storage and ownership transfers only with an enclosing list
+    buffer. Parameters and returns both convert the row; named enum rows are
+    emitted only when a C-ABI signature, declaration, or list row uses them.
+    Native SysV placement is owned by the shared `abi.rs` helpers: zero- and
+    one-field scalar enums use two GP slots, while multi-field scalar enums
+    are memory-passed (`(1 + max_fields) * 8` bytes with `byval` parameter and
+    hidden `sret` return); wasm32 flattens standalone multi-field enum values
+    to an out-pointer plus one `i64` per C row word and uses the named rows
+    for list rows. D357 also maps standalone `Option[E]`/`Result[E1, E2]`
+    C-ABI parameters and returns whose payload enums satisfy the zero- or
+    one-field scalar profile (wider scalar enums stay rejected as
+    `Option`/`Result` payloads) to 24-byte
+    `%T.COptionEnum`/`%T.CResultEnum = type { i64, i64,
     i64 }` aggregates emitted only when used: field 0 is the normalized outer
     tag (`0` `Some`/`Ok`, non-zero normalized to `1`), field 1 is the active
     inner enum variant tag normalized to the last variant when out of range,
@@ -1969,9 +1983,10 @@ explicit `E0001` diagnostic and keeps user type names program-global
   scalar-payload user enums or built-in scalar `Option`/`Result` payloads
   (D357/D361), list rows of those enum-payload `Option`/`Result` values
   (D358/D362, including built-in scalar `Option`/`Result` payloads),
-  multi-field or
-  nested-payload user enums (as list elements, standalone signatures, or
-  `Option`/`Result` payloads), structural tuples other than
+  multi-field scalar user enums as `Option`/`Result` payloads or their list
+  rows, non-`Int`/`Bool` or nested-payload user enums (as list elements,
+  standalone signatures, or `Option`/`Result` payloads), structural tuples
+  other than
   standalone/list-element scalar tuples with at least two `Int`/`Bool`
   elements and standalone/`List[Option[...]]`/`List[Result[...]]`
   `Option`/`Result` payloads of exactly two-element scalar tuples

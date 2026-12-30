@@ -1098,7 +1098,12 @@ semantics, tests, and measurements.
      list-element scalar structural tuples to any arity of at least two
      `Int`/`Bool` elements with `%T.CTuple<N>` rows, shared `abi.rs` SysV
      placement (two elements in GP slots, three or more memory-passed), and
-     unchanged two-element `Option`/`Result` payload bounds.
+     unchanged two-element `Option`/`Result` payload bounds, and D418
+     generalizes standalone and list-element scalar-payload user enums to any
+     number of `Int`/`Bool` fields per variant with per-wide-enum
+     `%T.CEnum_<Name>` rows, shared `abi.rs` SysV memory placement for
+     multi-field enums, LLVM/owned/wasm conversions, and unchanged
+     zero-/one-field `Option`/`Result` payload bounds.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

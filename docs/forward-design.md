@@ -2838,8 +2838,9 @@ changes them.
    exports and `extern "C"` calls cover the classified scalar/string/list/
    option/result/struct/enum/tuple shapes but still reject (`extern-signature`,
    `export-signature`, `call-arg-mode`) general aggregates: structs with affine
-   or non-scalar fields, multi-field user enum variants, arbitrary
-   structural tuples, lists of those shapes, and remaining nested
+   or non-scalar fields, non-`Int`/`Bool` multi-field or nested-payload user
+   enum variants, arbitrary structural tuples, lists of those shapes, and
+   remaining nested
    option/result compositions (including nested affine string options beyond
    the depth limit). D415 adds fixed-width scalar vectors
    `Vector[Int|Bool, N]` (`1..=16`) as standalone C-ABI values and C-ABI list
@@ -2850,7 +2851,10 @@ changes them.
    generalizes standalone and list-element scalar structural tuples to any
    arity of at least two `Int`/`Bool` elements with `%T.CTuple<N>` rows,
    memory-passed three-or-more-element tuples, and two-element-only
-   `Option`/`Result` payloads. D393
+   `Option`/`Result` payloads; D418 generalizes standalone and list-element
+   scalar user enums to any number of `Int`/`Bool` fields per variant with
+   per-wide-enum `%T.CEnum_<Name>` rows and memory-passed wide enums while
+   keeping zero-/one-field `Option`/`Result` payloads. D393
    removes the six-GP
    parameter limit for the existing classified C shapes through the shared
    SysV planner (scalar stack arguments, memory aggregates, whole-value
@@ -3721,7 +3725,9 @@ the worker execution breakdown.
    D417 extends scalar structural tuples to arbitrary arities of at least two
    `Int`/`Bool` elements with shared `%T.CTuple<N>` rows and SysV memory
    placement for three-or-more-element tuples while keeping two-element-only
-   `Option`/`Result` payloads.
+   `Option`/`Result` payloads; D418 extends scalar user enums to any number
+   of `Int`/`Bool` fields per variant for standalone/list values with shared
+   `%T.CEnum_<Name>` rows and SysV memory placement for multi-field enums.
 3. **C8.3 profiles, targets, modules, native tests (P5–P8).** Forward
    `TargetProfile::clang_flags()` through owned assembly exe/library/link/
    rust-crate paths in `driver.rs` and remove owned profile gates in
@@ -3792,6 +3798,11 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    C-ABI list elements, using `%T.CTuple<N>` rows of one word per element and
    SysV `byval`/hidden-`sret` placement for three-or-more-element tuples;
    exactly-two-element tuples remain the only `Option`/`Result` payloads.
+   D418 upgrades scalar user enums with any number of `Int`/`Bool` fields
+   per variant as standalone extern/export values and recursive C-ABI list
+   elements, using `%T.CEnum_<Name>` rows of `(1 + max_fields).max(2)` words
+   and SysV `byval`/hidden-`sret` placement for multi-field enums; zero- or
+   one-field scalar enums remain the only `Option`/`Result` payloads.
 2. **C9.2 widen parameter/return budgets across backends.** Add SysV stack
    argument/return handling through shared `FnAbi` descriptors in LLVM and
    owned wrappers/calls, keep wasm flattening consistent, and remove
@@ -3830,7 +3841,9 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    adds `wasm_tuple3_next`, `wasm_tuple3_make`, `wasm_tuple4_make`,
    `wasm_tuple4_rows_echo`, and `wasm_tuple3_rows_make` exports for
    three- and four-element scalar tuples with host checks and refreshed
-   snapshots.
+   snapshots; D418 adds `wasm_wide_next`, `wasm_wide_make`,
+   `wasm_wide_rows_echo`, and `wasm_wide_rows_make` exports for multi-field
+   scalar user enums with host checks and refreshed snapshots.
 
 ### C10 — Tooling, context interfaces, verification, benchmarks, and rollout
 

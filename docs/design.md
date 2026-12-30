@@ -144,7 +144,11 @@ def main():
   private functions from re-exports; interfaces feed
   separate-compilation module/executable cache keys through own and direct
   import fingerprints plus an ordered dependency-trace closure (D135, D395),
-  and are not yet consumed by linking (D129, D132, D133, D135). Persisted
+  and are not yet consumed by linking (D129, D132, D133, D135). Generic
+  templates are instantiated by whole-program monomorphization and each
+  concrete instance is owned and emitted by the template's defining module
+  while other module objects declare/call its stable symbol; interfaces carry
+  no template bodies/digests or weak/linkonce symbols (D412). Persisted
   `iface-<key>` module artifacts use the canonical
   `octo-interface-artifact-v1` format carrying the rendered interface, its
   ordered `dep` closure trace, and an authenticating digest (D395). Imports

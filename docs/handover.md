@@ -232,7 +232,14 @@ shapes) with a prove fixture and unit coverage, and D411 records
 whole-program cross-module proof-summary eligibility (proved `ensures` only,
 exact return/`mut ref` summary transfer, cyclic summary dependencies
 `unknown`, no interface proof-summary section or trusted/declared assumption
-mode) with the multi-module `cross_module_proof_summaries` fixture.
+mode) with the multi-module `cross_module_proof_summaries` fixture, and D412
+records the remaining forward-design gates and the C4.2 whole-program
+monomorphization fallback (defining-module-owned concrete instance symbols,
+no interface template bodies or weak/linkonce, pinned by LLVM/owned
+module-object cache and linkage tests) with explicit deferrals for
+floats/tensors, GPU directions, nested/wasm structured concurrency, CFG codegen
+migration, Rust ABI profile expansion, owned wasm targeting, automatic
+optimizer selection, and the C10.2 measurement harness.
 
 The canonical pipeline is:
 
@@ -246,7 +253,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-30, current D411 suite):
+Measured on the current host (2026-12-30, current D412 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -2441,6 +2448,16 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   list in sync, and keep level-0..3 source growth valid for the level-scoped
   work assertion. New generators must compile under `compile_to_mir` across
   deterministic seeds before CLI replay coverage is added.
+- **Gate boundaries and generic linkage (D412):** cross-module generic
+  instantiation stays on the whole-program monomorphization fallback: the
+  template's defining module owns each concrete instance symbol and emits its
+  body, callers declare/call it, and no duplicate strong symbols or
+  weak/linkonce deduplication are introduced. Interfaces carry no template
+  bodies/digests yet. Keep floats/tensors, GPU directions, nested/wasm
+  structured-concurrency semantics, CFG codegen migration, expanded Rust ABI
+  shapes, owned wasm targeting, automatic optimizer selection/thresholds, and
+  the C10.2 measurement/compression harness explicitly deferred; only the D406
+  `--mir-passes` opt-in optimizer surface is active.
 - **Cross-module proof summary eligibility (D411):** source builds run one
   proof-lite summary fixpoint over all loaded module HIR functions, so
   cross-module calls use only proved `ensures` assumptions and exact
@@ -2542,7 +2559,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D411 is the latest recorded slice (whole-program cross-module proof-summary
+D412 is the latest recorded slice (remaining forward-design gates and the
+whole-program generic linkage rule: template-module-owned concrete instance
+symbols, no interface template bodies or weak/linkonce, LLVM/owned
+module-object cache/linkage test, and explicit deferrals for floats/tensors,
+GPU, nested/wasm concurrency, CFG migration, Rust ABI expansion, owned wasm,
+automatic optimizer selection, and C10.2 measurement), following D411
+(whole-program cross-module proof-summary
 eligibility pinned by the multi-module `cross_module_proof_summaries` fixture,
 with proved-only `ensures` assumptions, exact return/`mut ref` transfer,
 cyclic `unknown` verdicts, no interface summary section, and no

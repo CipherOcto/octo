@@ -615,3 +615,178 @@ fn linked_module_builds_bypass_the_cache() {
     assert_eq!(cache_count(&cache, "obj-"), 0);
     assert_eq!(cache_count(&cache, "exe-"), 0);
 }
+
+fn write_generic_modules(dest: &Path) -> PathBuf {
+    let lib = dest.join("lib");
+    fs::create_dir_all(&lib).expect("create generic fixture lib dir");
+    fs::write(
+        lib.join("util.octo"),
+        "module util\nimport prelude\n\npub def pick[T](a: T, b: T) -> T:\n    return a\n",
+    )
+    .expect("write generic module");
+    let entry = dest.join("input.octo");
+    fs::write(
+        &entry,
+        "module app\nimport \"lib/util.octo\"\n\ndef main():\n    print(pick(4, 5))\n    print(pick(7, 8))\n",
+    )
+    .expect("write generic entry module");
+    entry
+}
+
+#[test]
+fn generic_instances_are_owned_by_defining_module_and_reuse_objects() {
+    for (label, backend, object_prefix) in
+        [("llvm", None, "obj-"), ("owned", Some("owned"), "oobj-")]
+    {
+        let dir = TempDir::new(&format!("generic-{label}"));
+        let cache = dir.path().join("cache");
+        let wrapper = write_clang_wrapper(dir.path());
+        let log = dir.path().join("clang.log");
+        let source = write_generic_modules(dir.path());
+
+        let mut command = octo_with(&cache, &wrapper, &log);
+        match backend {
+            Some(backend) => {
+                command.env("OCTO_BACKEND", backend);
+            }
+            None => {
+                command.env_remove("OCTO_BACKEND");
+            }
+        }
+        let out1 = dir.path().join("app1");
+        let first = command
+            .args(["build"])
+            .arg(&source)
+            .arg("-o")
+            .arg(&out1)
+            .output()
+            .expect("octo build starts");
+        assert!(
+            first.status.success(),
+            "{label} generic module build failed:\n{}",
+            String::from_utf8_lossy(&first.stderr)
+        );
+        assert_eq!(run_program(&out1), "4\n7\n");
+        let cold_lines = log_lines(&log);
+        assert_eq!(
+            compile_count(&cold_lines),
+            3,
+            "{label} expected one object per code-bearing module: {cold_lines:?}"
+        );
+        assert_eq!(
+            cache_count(&cache, object_prefix),
+            3,
+            "{label} expected three module objects"
+        );
+
+        // Warm build reuses every object and only probes the clang version.
+        clear_log(&log);
+        let mut command = octo_with(&cache, &wrapper, &log);
+        match backend {
+            Some(backend) => {
+                command.env("OCTO_BACKEND", backend);
+            }
+            None => {
+                command.env_remove("OCTO_BACKEND");
+            }
+        }
+        let out2 = dir.path().join("app2");
+        let second = command
+            .args(["build"])
+            .arg(&source)
+            .arg("-o")
+            .arg(&out2)
+            .output()
+            .expect("octo build starts");
+        assert!(second.status.success());
+        assert_eq!(run_program(&out2), "4\n7\n");
+        assert_eq!(
+            log_lines(&log),
+            vec!["--version".to_string()],
+            "{label} warm generic module build should only query clang --version"
+        );
+
+        // Editing only the entry module recompiles only that object; the
+        // defining module keeps owning both concrete generic instances.
+        let edited_entry = fs::read_to_string(&source).expect("read generic entry module");
+        fs::write(&source, edited_entry.replace("pick(4, 5)", "pick(10, 5)"))
+            .expect("rewrite generic entry module");
+        clear_log(&log);
+        let mut command = octo_with(&cache, &wrapper, &log);
+        match backend {
+            Some(backend) => {
+                command.env("OCTO_BACKEND", backend);
+            }
+            None => {
+                command.env_remove("OCTO_BACKEND");
+            }
+        }
+        let out3 = dir.path().join("app3");
+        let third = command
+            .args(["build"])
+            .arg(&source)
+            .arg("-o")
+            .arg(&out3)
+            .output()
+            .expect("octo build starts");
+        assert!(
+            third.status.success(),
+            "{label} edited generic entry build failed:\n{}",
+            String::from_utf8_lossy(&third.stderr)
+        );
+        assert_eq!(run_program(&out3), "10\n7\n");
+        let entry_lines = log_lines(&log);
+        assert_eq!(
+            compile_count(&entry_lines),
+            1,
+            "{label} only the edited entry object should recompile: {entry_lines:?}"
+        );
+        assert_eq!(
+            cache_count(&cache, object_prefix),
+            4,
+            "{label} expected one new entry object"
+        );
+
+        // Editing the defining generic body recompiles only that module while
+        // the caller object still references the same defining-module symbols.
+        let util = dir.path().join("lib/util.octo");
+        let edited_util = fs::read_to_string(&util).expect("read generic module");
+        fs::write(&util, edited_util.replace("return a", "return b"))
+            .expect("rewrite generic module");
+        clear_log(&log);
+        let mut command = octo_with(&cache, &wrapper, &log);
+        match backend {
+            Some(backend) => {
+                command.env("OCTO_BACKEND", backend);
+            }
+            None => {
+                command.env_remove("OCTO_BACKEND");
+            }
+        }
+        let out4 = dir.path().join("app4");
+        let fourth = command
+            .args(["build"])
+            .arg(&source)
+            .arg("-o")
+            .arg(&out4)
+            .output()
+            .expect("octo build starts");
+        assert!(
+            fourth.status.success(),
+            "{label} generic definition edit build failed:\n{}",
+            String::from_utf8_lossy(&fourth.stderr)
+        );
+        assert_eq!(run_program(&out4), "5\n8\n");
+        let util_lines = log_lines(&log);
+        assert_eq!(
+            compile_count(&util_lines),
+            1,
+            "{label} only the edited defining module should recompile: {util_lines:?}"
+        );
+        assert_eq!(
+            cache_count(&cache, object_prefix),
+            5,
+            "{label} expected one new defining-module object"
+        );
+    }
+}

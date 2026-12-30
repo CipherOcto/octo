@@ -1070,7 +1070,14 @@ semantics, tests, and measurements.
      cross-module proof-summary eligibility (proved `ensures` only, exact
      return/`mut ref` summary transfer, cyclic summaries `unknown`, no
      interface summary section or trusted-assumption mode) with the
-     multi-module `cross_module_proof_summaries` prove fixture.
+     multi-module `cross_module_proof_summaries` prove fixture, and D412
+     records the remaining forward-design gates: C4.2 whole-program
+     monomorphization fallback with defining-module-owned concrete instance
+     symbols (pinned on LLVM/owned module-object caching and linkage), plus
+     explicit deferrals for floats/tensors, GPU directions, nested/wasm
+     structured-concurrency semantics, CFG codegen migration, Rust ABI profile
+     expansion, owned wasm targeting, automatic optimizer selection, and the
+     C10.2 context measurement harness.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

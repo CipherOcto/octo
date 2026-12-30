@@ -21884,3 +21884,80 @@ Solution implemented in the driver/compiler:
   `docs/forward-design.md` §14 C6.4, `docs/plan.md` history,
   `docs/handover.md` current state, pitfalls, and immediate next slice,
   `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D412 — Remaining forward-design gates and whole-program generic linkage rule — 2026-12-30 — accepted
+
+- **Context:** several forward-design clusters end in explicit decisions or
+  gates: C3.4 nested/cancellation/wasm-thread semantics, C3.5 floats/tensors,
+  C3.6 GPU directions, C4.2 cross-module generic instantiation/linkage,
+  C5.5 CFG codegen/interpreter migration, C9.3/P4 pinned Rust ABI profile
+  expansion, P6 owned wasm target coverage, P10/C8.5 optimizer selection, and
+  C10.2 agent context measurement harness. Each needed an explicit recorded
+  disposition instead of staying implicit. C4.2 also had to state the current
+  generic linkage rule for separate module objects.
+- **Decision:**
+  - **C4.2 generic linkage rule:** choose the whole-program monomorphization
+    fallback already implemented by the compiler. The resolver loads all
+    imported source modules into one HIR program, monomorphization produces
+    one concrete instance per `(template, type arguments)` owned by the
+    template's defining module with its existing mangled `octo_fn_m<len>_<module>_<name>__...`
+    symbol, defining-module module objects emit the concrete instance body,
+    and callers in other modules declare/call that stable symbol. No duplicate
+    strong instance symbols are emitted across module objects, and executable,
+    library, wasm archive, and object cache keys continue to include the
+    affected module IR/identities. Interfaces do not carry generic template
+    bodies or digests yet, no weak/linkonce deduplication is introduced, and
+    source-free interface-only generic instantiation remains gated on a future
+    interface-consumption-for-linking decision.
+  - **C3.4/C3.5/C3.6 gate dispositions:** nested structured-region cancellation
+    and wasm shared-memory/thread semantics stay deferred until C3.1–C3.3
+    structured concurrency, atomics, and synchronization exist; language-level
+    floats and tensors stay deferred with no `Ty::Float`/`Ty::Tensor`, syntax,
+    printing, proof, or backend mapping until a separate decision defines
+    IEEE-754 edge cases and representation; GPU Directions A/B/C remain
+    design/scratch-only with no syntax, runtime, platform dependency, or
+    default-pipeline entry.
+  - **C5.5 CFG migration gate:** structured MIR remains the canonical
+    executable/interpreter form and the typed CFG/analysis views remain
+    analysis-only; no codegen/interpreter migration or byte-level snapshot
+    migration is authorized.
+  - **C9.3/P4 Rust ABI profile gate:** keep the pinned native Rust ABI profile
+    (`Int`/`Bool`/borrowed-`Str` parameters, `None`/`Int`/`Bool` returns within
+    six slots); list/aggregate/owned-string/return expansion stays deferred
+    and other Rust ABI shapes remain explicit `E0009`/`export-signature`
+    rejections with no silent widening.
+  - **P6 owned target gate:** owned selection remains x86-64 Linux SysV only
+    and explicitly rejects `--target wasm32-unknown-unknown` and other targets
+    with no fallback; the LLVM/wasm path stays canonical.
+  - **P10/C8.5 optimizer selection gate:** automatic optimizer/vector/parallel
+    plan selection and cost thresholds remain disabled; the only active
+    optimizer surface is the explicit ordered `--mir-passes` opt-in from D406,
+    and default pipeline IR/code stays unchanged until measured selection
+    evidence and a separate decision exist.
+  - **C10.2 measurement harness gate:** the token-compression/context-delta
+    interface and its corpus measurement harness remain deferred until a
+    corpus protocol and measured token/correctness/repair results are
+    recorded; no public `octo` flag or compression surface is added.
+- **Implementation:** no compiler pipeline, interface-format, ABI, target, or
+  CLI change; C4.2's linkage rule is already implemented by whole-program
+  monomorphization plus scoped module emission.
+- **Tests:** new CLI module-cache integration test
+  `generic_instances_are_owned_by_defining_module_and_reuse_objects` builds a
+  multi-module program with generic `pick[Int]`/`pick[Bool]` under both LLVM
+  and `OCTO_BACKEND=owned`, checks object count and warm cache reuse (`--version`
+  only), verifies editing only the entry module recompiles only the entry
+  object, verifies editing only the defining generic body recompiles only the
+  defining object while callers keep referencing its stable symbols, and
+  confirms successful linking with no duplicate strong symbols. Existing
+  generic ABI, wasm-target rejection, and optimizer opt-in tests continue to
+  pin the other gate boundaries. Canonical counts live in the generated
+  handover block; matrix results are in `docs/ci-matrix.md`.
+- **Non-goals kept:** no interface template-body transport, weak/linkonce
+  symbols, floats/tensors, GPU pipeline, nested cancellation/wasm threads,
+  CFG codegen migration, expanded Rust ABI shapes, owned wasm emitter,
+  automatic optimizer selection, or context-compression surface.
+- **Canonical docs:** `docs/design.md` module/interface and non-goal notes,
+  `docs/forward-design.md` §13 P4/P6/P10 and §14 C3.4–C3.6/C4.2/C5.5/C8.5/
+  C9.3/C10.2, `docs/plan.md` history, `docs/handover.md` current state,
+  pitfalls, and immediate next slice, `docs/ci-matrix.md` workspace marker,
+  and `README.md` decision range.

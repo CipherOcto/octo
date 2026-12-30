@@ -2857,7 +2857,9 @@ changes them.
    ABI profile decision, add list/aggregate/owned-string/return handling to
    `export_rust_abi_signature_ok`, wrapper generation, generated crate
    scaffolding, and host tests. Exit: Rust-host fixtures cover all accepted
-   shapes with ownership and normalization parity on LLVM and owned.
+   shapes with ownership and normalization parity on LLVM and owned. Decided
+   in D412: keep the pinned profile and explicit rejections; no profile
+   expansion is authorized.
 5. **P5 — Native profile support under owned (OW3).** Implemented in D378:
    owned native `build`/`run`/`--library`/`--rust-crate`/`--link` forward
    `TargetProfile::clang_flags()` to the external assembler/linker, retain
@@ -2873,7 +2875,8 @@ changes them.
    emitter or reusing the textual path; keep the LLVM/wasm path canonical
    until then and keep rejection explicit with no fallback. Exit: only after
    a decision; otherwise this item stays closed as an explicit target
-   boundary.
+   boundary. Decided in D412: keep the explicit x86-64 Linux owned target
+   boundary and LLVM/wasm path; no owned wasm emitter is authorized.
 7. **P7 — Owned per-module separate compilation and module artifacts (OW3).**
    Implemented in D380: multi-module owned native executable and library
    builds emit scoped per-module x86-64 assembly in stable module order with
@@ -2935,7 +2938,9 @@ changes them.
     snapshots, and revert on validation/budget failure; compare against the
     LLVM path before any claim. Exit: measured benchmark table, pass-level
     tests, no unmeasured thresholds, and selection remains opt-in until a
-    recorded decision.
+    recorded decision. Decided in D412: keep automatic selection, thresholds,
+    and default pipeline transforms disabled; the explicit D406 `--mir-passes`
+    opt-in remains the only active optimizer surface.
 11. **P11 — Debug info, trace, and observability parity (completeness).**
     Owned assembly does not emit DWARF/line tables or `.loc` debug records,
     and `octo trace` stays interpreter-only; trap messages carry source spans
@@ -3250,13 +3255,16 @@ rules).
 4. **C3.4 nested/cancellation/wasm-thread decision.** Only after C3.1–C3.3
    evidence; define nested region semantics and structured cancellation (no
    detached futures), and separately decide wasm shared-memory/threads and
-   host contract. Keep rejection explicit until decided.
+   host contract. Keep rejection explicit until decided. Decided in D412:
+   stay deferred until C3.1–C3.3 exist; no nested/cancellation or wasm-thread
+   semantics are added.
 5. **C3.5 floats/tensors (separate decision).** Define IEEE-754 edge-case
    semantics, printing, equality/ordering/traps, interpreter behavior,
    LLVM/wasm/owned mapping, proof-lite treatment (`unknown` outside simple
    bounds), and any tensor shape syntax; add `Ty::Float`/`Ty::Tensor` only
    through centralized type helpers and add parser/checker/IR/backend fixtures;
-   no floats before the decision.
+   no floats before the decision. Decided in D412: floats and tensors stay
+   deferred with no type, syntax, proof, or backend mapping.
 6. **C3.6 GPU directions (design/scratch gates).** Direction A: write a
    device-model note over the existing integer/bool/vector/parallel_map subset
    (kernel roots, memory/transfer model, traps) and a design-only offload plan
@@ -3265,7 +3273,9 @@ rules).
    (cold/incremental/batch, deterministic ordering) before any GPU dependency;
    Direction C: require residency boundary/determinism/replay/trace spec and
    caching design before any platform decision; none enters the default
-   pipeline without its own decision.
+   pipeline without its own decision. Decided in D412: Directions A/B/C stay
+   design/scratch-only and deferred with no syntax, runtime, dependency, or
+   pipeline entry.
 
 ### C4 — Module interfaces, linking, globs, and generic separate compilation
 
@@ -3316,7 +3326,14 @@ resolve for import forms.
    and owned native paths (and the wasm object counterpart) with duplicate-
    symbol rejection tests; until decided, generic declarations crossing
    separate object modules stay whole-program fallback or explicit rejection
-   with no duplicate strong symbols.
+   with no duplicate strong symbols. Decided in D412: choose the whole-program
+   monomorphization fallback; the template's defining module owns each
+   concrete instance symbol and emits its body, callers declare/call that
+   symbol with no duplicate strong symbols across module objects, and
+   interfaces carry no generic template bodies/digests or weak/linkonce
+   deduplication. Source-free interface-only generic instantiation stays gated
+   on a future interface-consumption-for-linking decision; the LLVM/owned
+   module-cache integration test pins object ownership and reuse.
 3. **C4.3 globs and module/type qualification decision.** If adopted, add
    `import "path" as *`-style glob syntax only with deterministic sorted
    expansion, non-transitive visibility, collision diagnostics, and interface
@@ -3424,7 +3441,9 @@ available.
    design are recorded).
 5. **C5.5 CFG codegen/interpreter migration gate (separate decision).** Only
    if measurements justify it; requires byte-level snapshot migration,
-   interpreter parity, proof updates, and a recorded decision.
+   interpreter parity, proof updates, and a recorded decision. Decided in
+   D412: structured MIR remains the canonical executable/interpreter form and
+   typed CFG views stay analysis-only; no migration is authorized.
 
 ### C6 — Proof-lite remaining precision, loop invariants, cross-module summaries
 
@@ -3690,7 +3709,9 @@ the worker execution breakdown.
 5. **C8.5 optimizer/rollout (P10/P12).** Keep optimizer selection disabled
    until C7 transactions/cost decisions; then share legality/plan passes with
    owned emission; complete three-way fuzzing/benchmarks, S6 default flip
-   decision, and S7 self-hosting prerequisites after W1–W3 parity.
+   decision, and S7 self-hosting prerequisites after W1–W3 parity. Decided in
+   D412: automatic selection, cost thresholds, and default pipeline transforms
+   stay disabled; only the explicit D406 `--mir-passes` opt-in is active.
 
 ### C9 — Cross-backend ABI and Rust interop completion
 
@@ -3734,7 +3755,8 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    extend `export "Rust"`/generated crate host ABI to newly approved shapes
    (lists/aggregates/owned/borrowed strings/returns), update
    `rust_crate.rs` host wrappers/build.rs, add Rust-host compile/run fixtures
-   and ownership/normalization tests on both backends.
+   and ownership/normalization tests on both backends. Decided in D412: keep
+   the pinned profile and explicit rejections; no expansion is authorized.
 4. **C9.4 generic ABI/export decision.** Only after C1 traits/generics
    stable; specify symbol ownership, instantiation transport, monomorphized
    name mangling across modules, and C/Rust boundary rules; until then keep
@@ -3799,7 +3821,8 @@ stabilizes.
    `docs/benchmarks.md` or `docs/research-notes.md`. Low-risk query/debug
    helpers (map/show/callers/reaching tests, expanded/plan dumps, trace and
    filtered test listing) may land first under C10.1 without the compression
-   surface.
+   surface. Decided in D412: keep C10.2 deferred until a corpus protocol and
+   measured results are recorded; no token-compression surface is added.
 3. **C10.3 differential/fuzz expansion.** Extend `octo-dev differential` and
    `differential-fuzz` coverage over generics/traits, tuples/patterns,
    concurrency-safe subsets, proof fixtures, and new ABI families; keep seeded

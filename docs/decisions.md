@@ -21842,3 +21842,45 @@ Solution implemented in the driver/compiler:
   notes, `docs/forward-design.md` §14 C6.1, `docs/plan.md` history,
   `docs/handover.md` current state, pitfalls, and immediate next slice,
   `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D411 — Cross-module proof summaries in whole-program HIR — 2026-12-30 — accepted
+
+- **Context:** C6.4 asks proof-lite to consume cross-module contract/summary
+  entries with provenance and cycle detection, allowing only proved summaries
+  as assumptions and rejecting unproved `ensures`. The compiler currently
+  resolves and loads all imported source modules into one HIR program before a
+  single monotone summary fixpoint (`compute_function_summaries`); module
+  interfaces carry canonical contract signatures (D215) but no proof-summary
+  section, and interface-only linking consumption remains undecided per
+  D129/D409. Cross-module summary behavior therefore needed an explicit
+  decision and fixtures rather than an implied trust rule.
+- **Decision:** for source builds, cross-module proof summaries use the same
+  whole-program HIR summary eligibility as intra-module calls: the summary
+  fixpoint runs over all loaded module functions regardless of their defining
+  module, a callee contributes only its `proved` `ensures` clauses to call-site
+  assumptions, exact return templates/`mut ref` effects transfer across the
+  module boundary through the existing call-summary instantiation, and
+  mutually recursive/cyclic summary dependencies stay `unknown` unless the
+  fixpoint proves them without unsupported assumptions. Unproved or failed
+  callee `ensures` are never assumed at cross-module call sites. No interface
+  proof-summary section, trusted/declared assumption mode, or source-free
+  summary consumption is added; interface-only cross-module summaries remain
+  gated on a future interface-consumption-for-linking decision.
+- **Implementation:** no compiler pipeline or interface-format change; the
+  existing whole-program HIR loader plus monotone summary fixpoint already
+  enforces proved-only eligibility. Canonical docs and fixtures pin this rule.
+- **Tests:** new prove fixture `tests/prove/cross_module_proof_summaries`
+  imports a sibling `lib/math.octo` module and pins cross-module pass-through
+  (`proved`), exact `mut ref` effect transfer (`proved`), mutual recursion
+  cycles (`unknown`), a caller assuming an unproved callee `ensures` (`failed`
+  because the callee's actual return value is used instead), and the actual
+  return value proving against the callee's proved/failed verdicts. Canonical
+  counts live in the generated handover block; matrix results are in
+  `docs/ci-matrix.md`.
+- **Non-goals kept:** no interface summary wire format, no trusted/declared
+  assumption mode, no cross-module proof cache artifacts, and no change to
+  proof verdicts for existing in-module fixtures.
+- **Canonical docs:** `docs/design.md` proof-lite summary eligibility note,
+  `docs/forward-design.md` §14 C6.4, `docs/plan.md` history,
+  `docs/handover.md` current state, pitfalls, and immediate next slice,
+  `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

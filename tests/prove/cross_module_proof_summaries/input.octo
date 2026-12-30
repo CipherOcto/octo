@@ -1,0 +1,31 @@
+module main
+import "lib/math.octo"
+
+def pass_through(x: Int) -> Int:
+    requires x >= 0
+    ensures result == x + 1
+    return pure_inc(x)
+
+def effect_call(x: Int) -> Int:
+    requires x >= 0
+    ensures result >= 1
+    bump(x)
+    return x
+
+def cycle_caller(x: Int) -> Int:
+    requires x >= 0
+    ensures result >= 0
+    return recurse_a(x)
+
+def unproved_call_wrong(x: Int) -> Int:
+    requires x >= 0
+    ensures result == x + 2
+    return unproved_inc(x)
+
+def unproved_call_actual(x: Int) -> Int:
+    requires x >= 0
+    ensures result == x + 1
+    return unproved_inc(x)
+
+def main():
+    return

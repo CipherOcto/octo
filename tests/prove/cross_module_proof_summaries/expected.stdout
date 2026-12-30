@@ -1,0 +1,11 @@
+pass_through: ensures `result == x + 1`: proved
+effect_call: ensures `result >= 1`: proved
+cycle_caller: ensures `result >= 0`: unknown
+unproved_call_wrong: ensures `result == x + 2`: failed
+unproved_call_actual: ensures `result == x + 1`: proved
+pure_inc: ensures `result == x + 1`: proved
+unproved_inc: ensures `result == x + 2`: failed
+bump: ensures `result == x`: proved
+recurse_a: ensures `result >= 0`: unknown
+recurse_b: ensures `result >= 0`: unknown
+summary: 5 proved, 2 failed, 3 unknown

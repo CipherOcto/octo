@@ -1065,7 +1065,10 @@ explicit `E0001` diagnostic and keeps user type names program-global
   models the call result as an arbitrary tainted value and
   assumes those proved `ensures` clauses at the call site with the callee's
   parameters mapped to the evaluated argument symbols and `result` mapped to
-  the fresh result symbol (D143); a counterexample depending on an arbitrary
+  the fresh result symbol (D143); for source builds this same-program summary
+  eligibility applies across loaded module boundaries (only proved `ensures`
+  are assumed, cyclic dependencies stay `unknown`, and interfaces carry no
+  proof-summary section yet; D411); a counterexample depending on an arbitrary
   result is reported `unknown`, never `failed`. When every explicit return
   path yields the same modelable expression over parameters/literals, that
   return template is instantiated against the caller arguments (including

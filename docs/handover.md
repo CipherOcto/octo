@@ -228,7 +228,11 @@ with LLVM default), and D410 extends proof-lite literal selection to
 fixed-lane vector aggregate leaves (shared 256-node budget, exact lane-arity
 shape checks, lane-wise fresh union and conditional equality, symbolic
 list-element vector/lane reads and writes across nested list/struct/enum
-shapes) with a prove fixture and unit coverage.
+shapes) with a prove fixture and unit coverage, and D411 records
+whole-program cross-module proof-summary eligibility (proved `ensures` only,
+exact return/`mut ref` summary transfer, cyclic summary dependencies
+`unknown`, no interface proof-summary section or trusted/declared assumption
+mode) with the multi-module `cross_module_proof_summaries` fixture.
 
 The canonical pipeline is:
 
@@ -242,7 +246,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-30, current D410 suite):
+Measured on the current host (2026-12-30, current D411 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -267,7 +271,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 | run cases | 81 |
 | oracle cases | 80 |
 | trace cases | 48 |
-| prove cases | 238 |
+| prove cases | 239 |
 | wasm C exports | 192 |
 <!-- octo-dev counts end -->
 
@@ -2437,6 +2441,14 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   list in sync, and keep level-0..3 source growth valid for the level-scoped
   work assertion. New generators must compile under `compile_to_mir` across
   deterministic seeds before CLI replay coverage is added.
+- **Cross-module proof summary eligibility (D411):** source builds run one
+  proof-lite summary fixpoint over all loaded module HIR functions, so
+  cross-module calls use only proved `ensures` assumptions and exact
+  return/`mut ref` templates while cyclic/recursive dependencies stay
+  `unknown` and unproved callee `ensures` are never assumed. Interfaces carry
+  contract signatures only; do not add an interface proof-summary section,
+  trusted/declared assumption mode, or source-free summary consumption without
+  a recorded interface-linking decision.
 - **Literal selection vector leaves (D410):** `Sym::Vector` is selectable as
   an aggregate literal leaf only when every lane is selectable within the
   shared 256-node budget; vectors have type-fixed lane counts, so ragged shape
@@ -2530,7 +2542,11 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D410 is the latest recorded slice (proof-lite literal selection over
+D411 is the latest recorded slice (whole-program cross-module proof-summary
+eligibility pinned by the multi-module `cross_module_proof_summaries` fixture,
+with proved-only `ensures` assumptions, exact return/`mut ref` transfer,
+cyclic `unknown` verdicts, no interface summary section, and no
+trusted/declared assumption mode), following D410 (proof-lite literal selection over
 fixed-lane vector aggregate leaves with shared node-budget accounting,
 exact lane-arity shape validation, lane-wise fresh union/conditional
 equality, nested list/struct/enum vector reads and symbolic vector/lane

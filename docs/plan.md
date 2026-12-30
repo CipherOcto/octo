@@ -1066,7 +1066,11 @@ semantics, tests, and measurements.
      leaves (shared 256-node budget, exact lane-arity shape checks,
      lane-wise fresh union and conditional equality, symbolic list-element
      vector/lane reads and writes across nested list/struct/enum shapes) with
-     a prove fixture and unit coverage.
+     a prove fixture and unit coverage, and D411 records whole-program
+     cross-module proof-summary eligibility (proved `ensures` only, exact
+     return/`mut ref` summary transfer, cyclic summaries `unknown`, no
+     interface summary section or trusted-assumption mode) with the
+     multi-module `cross_module_proof_summaries` prove fixture.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

@@ -3504,7 +3504,13 @@ metadata, `interface.rs` (C4), `tests/prove/`, `octo-dev` legality evidence.
    entries with provenance and cycle detection; only proved or recorded
    interface summaries become assumptions; add cross-module fixtures for
    pass-through, calls with effects, recursion cycles, and rejected unproved
-   `ensures`; keep trust/declared assumption mode undecided.
+   `ensures`; keep trust/declared assumption mode undecided. Decided in
+   D411: source builds use whole-program HIR summary eligibility across
+   module boundaries (proved `ensures` only, exact return/`mut ref` summary
+   transfer, cyclic summaries `unknown`), pinned by the multi-module
+   `cross_module_proof_summaries` fixture; interface proof-summary entries and
+   source-free summary consumption stay gated on an interface-linking
+   decision, with no trusted/declared assumption mode.
 5. **C6.5 bounded arithmetic extensions.** Add interval/divisibility facts for
    remaining variable-divisor/overflow cases only where the bounded solver
    proves them; document budget/pruning rules and add soundness tests against

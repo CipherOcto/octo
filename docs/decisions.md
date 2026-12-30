@@ -21311,3 +21311,40 @@ Solution implemented in the driver/compiler:
   `docs/forward-design.md` §14 C6.6, `docs/plan.md` history,
   `docs/handover.md` current state, pitfalls, and immediate next slice,
   `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D402 — Driver-owned memoized legality/plan analysis queries — 2026-12-30 — accepted
+
+- **Context:** C7.1 asks for legality/plan analyses to be driver-owned queries
+  keyed by target/profile and memoized with canonical keys, rather than
+  recomputed ad hoc by `octo-dev` command handlers. The modules were pure but
+  had no shared session, key, or cache accounting.
+- **Decision:** add `crates/compiler/src/query.rs` with
+  `AnalysisQueries::new(&mir::Program, TargetProfile)`:
+  - The input digest is a deterministic canonical digest of the checked
+    program's structs, enums, and functions. `query_key(kind)` renders
+    `octo-query-v1:<kind>:<target>:<opt>/<cpu>:<digest>`, so different
+    profiles, query kinds, and program contents never share a key.
+  - `legality()` and `plans()` compute once per session and return cached
+    slices on repeat calls; `legality_with_proof(&Report)` caches by the
+    report digest so changed proof evidence is never reused; `cache_stats()`
+    reports `(hits, misses)`.
+  - `octo-dev legality`, `legality-evidence`, and `plans` now call the
+    query session with `TargetProfile::native()`; rendered output and default
+    pipeline IR/code are unchanged.
+- **Implementation:** `crates/compiler/src/query.rs`, `crates/compiler/src/lib.rs`
+  module export, and devtool query wiring in `crates/devtool/src/lib.rs`.
+- **Tests and measured evidence (2026-12-30):**
+  - Compiler unit tests `query::tests::query_keys_are_canonical_and_profile_scoped`
+    (key format, profile separation, same-program digest stability) and
+    `query::tests::queries_memoize_and_remain_deterministic` (hit/miss
+    accounting, repeated legality/plans/evidence equality, fresh-session
+    determinism). Existing devtool legality/plans tests pass unchanged.
+    Canonical counts live in the generated handover block; matrix results are
+    in `docs/ci-matrix.md`.
+- **Non-goals kept:** no new CLI flag or `octo --help` surface, no pass
+  manager/transform activation, no dump-format change, no cache persistence
+  outside one analysis session, and no change to default IR/codegen.
+- **Canonical docs:** `docs/design.md` analysis queries, `docs/forward-design.md`
+  §14 C7.1, `docs/plan.md` history, `docs/handover.md` current state, pitfalls,
+  and immediate next slice, `docs/ci-matrix.md` workspace marker, and
+  `README.md` decision range.

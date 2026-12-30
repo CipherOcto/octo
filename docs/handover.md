@@ -193,7 +193,10 @@ nested conflicting keys, struct-field lists, and depth-3 lists while keeping
 inner symbolic-write/partitioned lists and unwritten slots conservative, and
 D401 exposes opaque verifier-minted proof-lite `ProvedCheckFacts` consumed by
 explicit `--strip-checks proved` with stripped/unstripped behavior parity
-across the interpreter and both native backends.
+across the interpreter and both native backends, and D402 promotes legality/
+plan analysis to driver-owned memoized queries keyed canonically by query
+kind, target/profile, and checked-program digest while keeping `octo-dev`
+report output unchanged.
 
 The canonical pipeline is:
 
@@ -207,7 +210,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-30, current D401 suite):
+Measured on the current host (2026-12-30, current D402 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -227,7 +230,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 502 |
+| compiler unit tests | 504 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -2395,6 +2398,11 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   cached symbolic reads for the list base, including summary constant writes
   passed through `apply_constant_list_write`. Parameter-backed nested list
   element conflict shapes remain conservative `unknown`.
+- **Memoized analysis query keys (D402):** `query::AnalysisQueries` distinguishes
+  analyses with `octo-query-v1:<kind>:<target>:<opt>/<cpu>:<digest>` over a
+  digest of checked program structs/enums/functions; proof-evidence entries
+  also include the proof-report digest. Reuse the session API rather than
+  recomputing or keying by path, and keep `octo-dev` outputs unchanged.
 - **Proved-check facts and stripping (D401):** `proved_check_facts` mints an
   opaque `ProvedCheckFacts` token carrying only `proved` ensures clauses
   (function/symbol/span/text/provenance); fields are private so consumers
@@ -2423,7 +2431,10 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D401 is the latest recorded slice (proof-lite minted opaque
+D402 is the latest recorded slice (driver-owned memoized legality/plan
+analysis queries with canonical profile-scoped keys, proof-report-scoped
+evidence caching, unchanged `octo-dev` report output, and query/cache unit
+coverage), following D401 (proof-lite minted opaque
 `ProvedCheckFacts` token carrying only proved ensures facts with provenance,
 consumed by explicit `--strip-checks proved` stripping while preserving D032
 strictness; unit coverage plus interpreter/LLVM/owned stripped-vs-unstripped

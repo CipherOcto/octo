@@ -38,6 +38,7 @@ pub mod parser;
 pub mod pattern;
 pub mod plan;
 pub mod prove;
+pub mod query;
 pub mod resolve;
 pub mod rust_crate;
 pub mod schema;

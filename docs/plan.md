@@ -1022,7 +1022,9 @@ semantics, tests, and measurements.
      keeping inner symbolic-write/partitioned lists and unwritten slots
      conservative, and D401 exports opaque verifier-minted proof-lite
      `ProvedCheckFacts` facts consumed by explicit D032 proved-check stripping
-     with interpreter/LLVM/owned stripped-vs-unstripped behavior parity.
+     with interpreter/LLVM/owned stripped-vs-unstripped behavior parity, and
+     D402 promotes legality/plan analysis to driver-owned memoized queries with
+     canonical profile-scoped keys and unchanged `octo-dev` report output.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

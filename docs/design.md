@@ -2038,7 +2038,12 @@ source(s) + imports/prelude
   direct-vs-sret classification) and adds a bounded deterministic obligation
   engine in `obligation.rs` for future trait/coherence/shareability/capture
   queries. Proof-lite consumes typed HIR through a separate `prove` stage; it
-  does not alter MIR.
+  does not alter MIR. Legality and plan analyses are exposed as driver-owned
+  memoized queries (`query::AnalysisQueries`, D402) keyed canonically by query
+  kind, target/profile, and a deterministic digest of checked program
+  declarations/functions; repeated queries hit the session cache and proof
+  evidence is cached per proof-report digest, without changing default IR or
+  codegen.
 - Package manifest (D033): `octo.toml` in the current directory supplies
   `[package] name = "<name>"` and `entry = "<path>"`. When `<file>` is omitted,
   `check`/`build`/`run`/`trace`/`test`/`prove`/`emit` (and `fmt`, D034) use

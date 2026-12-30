@@ -1092,7 +1092,11 @@ pub fn bench_compare(
 /// transformation or CLI diagnostic surface is added.
 pub fn legality_file(root: &Path, target: &str) -> Result<String, String> {
     let program = compile_file_to_mir(root, target)?;
-    let findings = octo_compiler::legality::analyze(&program);
+    let mut queries = octo_compiler::query::AnalysisQueries::new(
+        &program,
+        octo_compiler::target::TargetProfile::native(),
+    );
+    let findings = queries.legality();
     let mut out = String::new();
     for finding in findings {
         out.push_str(&finding.render());
@@ -1123,7 +1127,11 @@ pub fn legality_evidence_file(root: &Path, target: &str) -> Result<String, Strin
     }
     let program = octo_compiler::lower::lower(&hir);
     let report = octo_compiler::prove::prove(&hir);
-    let findings = octo_compiler::legality::analyze_with_proof(&program, &report);
+    let mut queries = octo_compiler::query::AnalysisQueries::new(
+        &program,
+        octo_compiler::target::TargetProfile::native(),
+    );
+    let findings = queries.legality_with_proof(&report);
     let mut out = String::new();
     for finding in findings {
         out.push_str(&finding.render_with_evidence());
@@ -1137,9 +1145,12 @@ pub fn legality_evidence_file(root: &Path, target: &str) -> Result<String, Strin
 /// programs produce empty output.
 pub fn plans_file(root: &Path, target: &str) -> Result<String, String> {
     let program = compile_file_to_mir(root, target)?;
-    let plans =
-        octo_compiler::plan::build_plans(&program, octo_compiler::target::TargetProfile::native());
-    let rendered = octo_compiler::plan::render(&plans);
+    let mut queries = octo_compiler::query::AnalysisQueries::new(
+        &program,
+        octo_compiler::target::TargetProfile::native(),
+    );
+    let plans = queries.plans();
+    let rendered = octo_compiler::plan::render(plans);
     if rendered.is_empty() {
         Ok(rendered)
     } else {

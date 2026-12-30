@@ -3754,8 +3754,14 @@ stabilizes.
    (`crates/compiler/guides/{frontend,ownership-dataflow,proof,backends}.md`
    and `crates/devtool/guides/tooling.md`) linking canonical docs, and
    `octo-dev audit` enforces the budget, guide presence/links, and
-   guide-content constraints with unit and integration tests. The
-   token-compression interface remains deferred to C10.2.
+   guide-content constraints with unit and integration tests. Implemented in
+   D408: repository-only single-file syntactic context queries
+   `octo-dev callers <file> <name>` (call sites for exact, `Type.method`,
+   trait-qualified in-file impl, and `*.method` suffix targets) and
+   `octo-dev reaching-tests <file> <name>` (declared tests reaching a target
+   with the shortest deterministic callee path), with deterministic output,
+   usage exit 2, unknown-target exit 1, and unit/integration coverage. The
+   token-compression interface and C10.2 measurement harness remain deferred.
 2. **C10.2 agent-facing context interface (deferred, measured).** Before any
    token-compression/context/delta CLI surface, build a documented measurement
    harness over a corpus measuring total tokens (generation + context +

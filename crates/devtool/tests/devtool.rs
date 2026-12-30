@@ -345,6 +345,88 @@ order=base,mid,top,app
 }
 
 #[test]
+fn callers_and_reaching_tests_are_deterministic_queries() {
+    let callers = dev()
+        .args(["callers", "tests/run/place_assign/input.octo", "reset"])
+        .output()
+        .expect("callers starts");
+    assert_success_no_stderr(&callers, "callers");
+    let expected = "\
+callers tests/run/place_assign/input.octo reset
+targets=1
+target def reset
+callers=1
+  33:5 def main -> reset
+";
+    assert_eq!(String::from_utf8_lossy(&callers.stdout), expected);
+    let second = dev()
+        .args(["callers", "tests/run/place_assign/input.octo", "reset"])
+        .output()
+        .expect("callers starts");
+    assert_eq!(callers.stdout, second.stdout);
+
+    let method = dev()
+        .args(["callers", "tests/run/place_assign/input.octo", "bump"])
+        .output()
+        .expect("callers starts");
+    assert_success_no_stderr(&method, "method callers");
+    assert_eq!(
+        String::from_utf8_lossy(&method.stdout),
+        "\
+callers tests/run/place_assign/input.octo bump
+targets=1
+target def Point.bump
+callers=1
+  31:7 def main -> Point.bump
+"
+    );
+
+    let reaching = dev()
+        .args(["reaching-tests", "tests/test/passing/input.octo", "double"])
+        .output()
+        .expect("reaching-tests starts");
+    assert_success_no_stderr(&reaching, "reaching-tests");
+    assert_eq!(
+        String::from_utf8_lossy(&reaching.stdout),
+        "\
+reaching-tests tests/test/passing/input.octo double
+targets=1
+target def double
+tests=1
+  doubles path=double
+"
+    );
+    let second = dev()
+        .args(["reaching-tests", "tests/test/passing/input.octo", "double"])
+        .output()
+        .expect("reaching-tests starts");
+    assert_eq!(reaching.stdout, second.stdout);
+
+    let missing = dev()
+        .args(["callers", "tests/run/place_assign/input.octo", "NOPE"])
+        .output()
+        .expect("callers starts");
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&missing.stderr).contains(
+            "no callable declaration named `NOPE` in `tests/run/place_assign/input.octo`"
+        )
+    );
+
+    for args in [
+        vec!["callers"],
+        vec!["callers", "a"],
+        vec!["callers", "a", "b", "c"],
+        vec!["reaching-tests"],
+        vec!["reaching-tests", "a"],
+        vec!["reaching-tests", "a", "b", "c"],
+    ] {
+        let output = dev().args(&args).output().expect("dev starts");
+        assert_eq!(output.status.code(), Some(2), "args {args:?}");
+    }
+}
+
+#[test]
 fn usage_errors_exit_two() {
     let output = dev()
         .args(["counts", "--check", "--write"])
@@ -367,6 +449,8 @@ fn usage_errors_exit_two() {
     assert!(stdout.contains("octo-dev map"));
     assert!(stdout.contains("octo-dev show"));
     assert!(stdout.contains("octo-dev deps"));
+    assert!(stdout.contains("octo-dev callers"));
+    assert!(stdout.contains("octo-dev reaching-tests"));
     assert!(stdout.contains("octo-dev differential-fuzz"));
     assert!(stdout.contains("octo-dev bench save"));
     assert!(stdout.contains("octo-dev bench compare"));

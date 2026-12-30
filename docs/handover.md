@@ -217,7 +217,10 @@ and D407 adds centralized target-profile vector/parallel/debug facts, per-
 recipe deterministic emitters tied to actual lowering types/symbols (including
 native owned `scalar-form`), target-derived cost inputs, and measured runtime/
 code-size/debug-info baselines while `chosen=none` and no threshold or
-selection is introduced.
+selection is introduced, and D408 adds repository-only single-file syntactic
+`octo-dev callers` and `octo-dev reaching-tests` context queries with
+deterministic call-site and shortest test-path output and no compiler or
+public-CLI change.
 
 The canonical pipeline is:
 
@@ -231,7 +234,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-30, current D407 suite):
+Measured on the current host (2026-12-30, current D408 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -2426,6 +2429,15 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   list in sync, and keep level-0..3 source growth valid for the level-scoped
   work assertion. New generators must compile under `compile_to_mir` across
   deterministic seeds before CLI replay coverage is added.
+- **Context query pitfalls (D408):** `octo-dev callers` and
+  `octo-dev reaching-tests` parse one file without imports, type inference, or
+  monomorphization. Direct calls match exact callable names; method calls
+  match exact `Receiver.method`, then trait-qualified `Trait.method` through
+  in-file `impl` blocks, and otherwise fall back to every in-file `*.method`
+  definition (documented syntactic over-approximation). Keep output ordering
+  deterministic and test-pinned, keep usage errors at exit 2 and unknown
+  callable names at exit 1, and do not add a public `octo` flag or a
+  token-compression surface.
 - **Recipe emitters and target facts (D407):** `TargetProfile::facts()` is
   the single declared source for vector/parallel/debug facts feeding plan
   costs; every recipe carries a deterministic `emit=` fragment tied to actual
@@ -2493,7 +2505,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D407 is the latest recorded slice (centralized `target.rs` vector/parallel/
+D408 is the latest recorded slice (repository-only single-file syntactic
+`octo-dev callers <file> <name>` and `octo-dev reaching-tests <file> <name>`
+context queries with exact/`Type.method`/trait-qualified/method-suffix call
+resolution, shortest deterministic test paths, deterministic output, usage
+exit 2, unknown-target exit 1, and no compiler or public-CLI change), following
+D407 (centralized `target.rs` vector/parallel/
 debug facts, deterministic per-recipe emitters tied to actual lowering types/
 symbols including native owned `scalar-form`, target-fact cost inputs, and
 measured runtime/code-size/debug-info baselines with `chosen=none`), following

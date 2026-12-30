@@ -774,6 +774,512 @@ pub fn deps_file(root: &Path, target: &str) -> Result<String, String> {
     Ok(out)
 }
 
+/// One callable declaration visible to the deterministic syntactic context
+/// queries (D408): a top-level/impl function or a declared test.
+#[derive(Clone, Debug)]
+struct QueryCallable {
+    name: String,
+    kind: &'static str,
+    line: u32,
+    col: u32,
+}
+
+/// One syntactic call occurrence inside a callable body or contract.
+#[derive(Clone, Debug)]
+enum QueryCallSite {
+    Direct {
+        name: String,
+        line: u32,
+        col: u32,
+    },
+    Method {
+        receiver_ident: Option<String>,
+        method: String,
+        line: u32,
+        col: u32,
+    },
+}
+
+fn push_expr_call_sites(expr: &Expr, out: &mut Vec<QueryCallSite>) {
+    match expr {
+        Expr::Int(_, _) | Expr::Bool(_, _) | Expr::Str(_, _) | Expr::Ident(_, _) => {}
+        Expr::Unary { expr, .. } => push_expr_call_sites(expr, out),
+        Expr::Binary { lhs, rhs, .. } => {
+            push_expr_call_sites(lhs, out);
+            push_expr_call_sites(rhs, out);
+        }
+        Expr::Call(call) => {
+            out.push(QueryCallSite::Direct {
+                name: call.callee.clone(),
+                line: call.callee_span.line,
+                col: call.callee_span.col,
+            });
+            for arg in &call.args {
+                push_expr_call_sites(arg, out);
+            }
+        }
+        Expr::MethodCall {
+            receiver,
+            method,
+            method_span,
+            args,
+            ..
+        } => {
+            let receiver_ident = match receiver.as_ref() {
+                Expr::Ident(name, _) => Some(name.clone()),
+                _ => None,
+            };
+            out.push(QueryCallSite::Method {
+                receiver_ident,
+                method: method.clone(),
+                line: method_span.line,
+                col: method_span.col,
+            });
+            push_expr_call_sites(receiver, out);
+            for arg in args {
+                push_expr_call_sites(arg, out);
+            }
+        }
+        Expr::Field { base, .. } => push_expr_call_sites(base, out),
+        Expr::Index { base, index, .. } => {
+            push_expr_call_sites(base, out);
+            push_expr_call_sites(index, out);
+        }
+        Expr::ListLit { items, .. } | Expr::TupleLit { items, .. } => {
+            for item in items {
+                push_expr_call_sites(item, out);
+            }
+        }
+    }
+}
+
+fn push_clause_call_sites(clauses: &[ast::Clause], out: &mut Vec<QueryCallSite>) {
+    for clause in clauses {
+        push_expr_call_sites(&clause.expr, out);
+    }
+}
+
+fn push_stmt_call_sites(stmt: &ast::Stmt, out: &mut Vec<QueryCallSite>) {
+    match stmt {
+        ast::Stmt::Assign { value, .. } | ast::Stmt::Expr(value) | ast::Stmt::Let { value, .. } => {
+            push_expr_call_sites(value, out)
+        }
+        ast::Stmt::AssignPlace { target, value, .. } => {
+            push_expr_call_sites(target, out);
+            push_expr_call_sites(value, out);
+        }
+        ast::Stmt::CompoundAssign { target, value, .. } => {
+            push_expr_call_sites(target, out);
+            push_expr_call_sites(value, out);
+        }
+        ast::Stmt::Swap { first, second, .. } => {
+            push_expr_call_sites(first, out);
+            push_expr_call_sites(second, out);
+        }
+        ast::Stmt::ParallelAssign {
+            targets, values, ..
+        } => {
+            for target in targets {
+                push_expr_call_sites(target, out);
+            }
+            for value in values {
+                push_expr_call_sites(value, out);
+            }
+        }
+        ast::Stmt::Destructure { value, .. } | ast::Stmt::LetDestructure { value, .. } => {
+            push_expr_call_sites(value, out);
+        }
+        ast::Stmt::Return { value, .. } => {
+            if let Some(value) = value {
+                push_expr_call_sites(value, out);
+            }
+        }
+        ast::Stmt::If {
+            cond,
+            then_body,
+            else_body,
+        } => {
+            push_expr_call_sites(cond, out);
+            for stmt in then_body {
+                push_stmt_call_sites(stmt, out);
+            }
+            if let Some(else_body) = else_body {
+                for stmt in else_body {
+                    push_stmt_call_sites(stmt, out);
+                }
+            }
+        }
+        ast::Stmt::While {
+            cond,
+            invariants,
+            body,
+            ..
+        } => {
+            push_expr_call_sites(cond, out);
+            push_clause_call_sites(invariants, out);
+            for stmt in body {
+                push_stmt_call_sites(stmt, out);
+            }
+        }
+        ast::Stmt::ForRange {
+            start,
+            end,
+            invariants,
+            body,
+            ..
+        } => {
+            push_expr_call_sites(start, out);
+            push_expr_call_sites(end, out);
+            push_clause_call_sites(invariants, out);
+            for stmt in body {
+                push_stmt_call_sites(stmt, out);
+            }
+        }
+        ast::Stmt::ForList {
+            iterable,
+            invariants,
+            body,
+            ..
+        } => {
+            push_expr_call_sites(iterable, out);
+            push_clause_call_sites(invariants, out);
+            for stmt in body {
+                push_stmt_call_sites(stmt, out);
+            }
+        }
+        ast::Stmt::Match {
+            scrutinee, arms, ..
+        } => {
+            push_expr_call_sites(scrutinee, out);
+            for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    push_expr_call_sites(guard, out);
+                }
+                for stmt in &arm.body {
+                    push_stmt_call_sites(stmt, out);
+                }
+            }
+        }
+        ast::Stmt::Assert { cond, .. } => push_expr_call_sites(cond, out),
+        ast::Stmt::Break(_) | ast::Stmt::Continue(_) => {}
+    }
+}
+
+fn function_call_sites(function: &ast::Function) -> Vec<QueryCallSite> {
+    let mut sites = Vec::new();
+    push_clause_call_sites(&function.requires, &mut sites);
+    push_clause_call_sites(&function.ensures, &mut sites);
+    for stmt in &function.body {
+        push_stmt_call_sites(stmt, &mut sites);
+    }
+    sites
+}
+
+fn test_call_sites(test: &ast::TestDecl) -> Vec<QueryCallSite> {
+    let mut sites = Vec::new();
+    for stmt in &test.body {
+        push_stmt_call_sites(stmt, &mut sites);
+    }
+    sites
+}
+
+struct QueryModel {
+    callables: Vec<QueryCallable>,
+    sites: Vec<Vec<QueryCallSite>>,
+    exact: BTreeMap<String, Vec<usize>>,
+    method_suffix: BTreeMap<String, Vec<usize>>,
+    trait_methods: BTreeMap<(String, String), Vec<usize>>,
+    traits: BTreeSet<String>,
+}
+
+impl QueryModel {
+    fn build(program: &ast::Program) -> Self {
+        let mut raw: Vec<(QueryCallable, Vec<QueryCallSite>)> = Vec::new();
+        for function in &program.functions {
+            raw.push((
+                QueryCallable {
+                    name: function.name.clone(),
+                    kind: "def",
+                    line: function.name_span.line,
+                    col: function.name_span.col,
+                },
+                function_call_sites(function),
+            ));
+        }
+        for decl in &program.impls {
+            for method in &decl.methods {
+                raw.push((
+                    QueryCallable {
+                        name: method.name.clone(),
+                        kind: "def",
+                        line: method.name_span.line,
+                        col: method.name_span.col,
+                    },
+                    function_call_sites(method),
+                ));
+            }
+        }
+        for test in &program.tests {
+            raw.push((
+                QueryCallable {
+                    name: test.name.clone(),
+                    kind: "test",
+                    line: test.name_span.line,
+                    col: test.name_span.col,
+                },
+                test_call_sites(test),
+            ));
+        }
+        raw.sort_by(|a, b| {
+            (&a.0.name, a.0.kind, a.0.line, a.0.col).cmp(&(&b.0.name, b.0.kind, b.0.line, b.0.col))
+        });
+        let mut callables = Vec::with_capacity(raw.len());
+        let mut sites = Vec::with_capacity(raw.len());
+        let mut exact: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        let mut method_suffix: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for (index, (callable, call_sites)) in raw.into_iter().enumerate() {
+            exact.entry(callable.name.clone()).or_default().push(index);
+            if let Some((_, method)) = callable.name.rsplit_once('.') {
+                method_suffix
+                    .entry(method.to_string())
+                    .or_default()
+                    .push(index);
+            }
+            callables.push(callable);
+            sites.push(call_sites);
+        }
+        let traits: BTreeSet<String> = program
+            .traits
+            .iter()
+            .map(|decl| decl.name.clone())
+            .collect();
+        let mut trait_methods: BTreeMap<(String, String), Vec<usize>> = BTreeMap::new();
+        for decl in &program.impls {
+            for method in &decl.methods {
+                let Some(index) = callables.iter().position(|callable| {
+                    callable.kind == "def"
+                        && callable.name == method.name
+                        && callable.line == method.name_span.line
+                        && callable.col == method.name_span.col
+                }) else {
+                    continue;
+                };
+                let Some((_, method_name)) = method.name.rsplit_once('.') else {
+                    continue;
+                };
+                trait_methods
+                    .entry((decl.trait_name.clone(), method_name.to_string()))
+                    .or_default()
+                    .push(index);
+            }
+        }
+        Self {
+            callables,
+            sites,
+            exact,
+            method_suffix,
+            trait_methods,
+            traits,
+        }
+    }
+
+    fn resolve_target(&self, name: &str) -> Vec<usize> {
+        if let Some(ids) = self.exact.get(name) {
+            if !ids.is_empty() {
+                return ids.clone();
+            }
+        }
+        self.method_suffix.get(name).cloned().unwrap_or_default()
+    }
+
+    fn resolve_site(&self, site: &QueryCallSite) -> Vec<usize> {
+        match site {
+            QueryCallSite::Direct { name, .. } => self.exact.get(name).cloned().unwrap_or_default(),
+            QueryCallSite::Method {
+                receiver_ident,
+                method,
+                ..
+            } => {
+                if let Some(receiver) = receiver_ident {
+                    if let Some(ids) = self.exact.get(&format!("{receiver}.{method}")) {
+                        if !ids.is_empty() {
+                            return ids.clone();
+                        }
+                    }
+                    if self.traits.contains(receiver) {
+                        if let Some(ids) =
+                            self.trait_methods.get(&(receiver.clone(), method.clone()))
+                        {
+                            if !ids.is_empty() {
+                                return ids.clone();
+                            }
+                        }
+                    }
+                }
+                self.method_suffix.get(method).cloned().unwrap_or_default()
+            }
+        }
+    }
+
+    fn edges(&self) -> Vec<Vec<usize>> {
+        let mut edges = Vec::with_capacity(self.callables.len());
+        for call_sites in &self.sites {
+            let mut callees: BTreeSet<usize> = BTreeSet::new();
+            for site in call_sites {
+                for callee in self.resolve_site(site) {
+                    callees.insert(callee);
+                }
+            }
+            edges.push(callees.into_iter().collect());
+        }
+        edges
+    }
+}
+
+fn render_query_targets(model: &QueryModel, target_ids: &[usize]) -> String {
+    let mut out = String::new();
+    writeln!(out, "targets={}", target_ids.len()).expect("write to string");
+    for &id in target_ids {
+        let callable = &model.callables[id];
+        writeln!(out, "target {} {}", callable.kind, callable.name).expect("write to string");
+    }
+    out
+}
+
+fn render_callers_model(
+    model: &QueryModel,
+    target: &str,
+    name: &str,
+    target_ids: &[usize],
+) -> String {
+    let mut rows: BTreeSet<(u32, u32, &'static str, String, String)> = BTreeSet::new();
+    for (caller_id, call_sites) in model.sites.iter().enumerate() {
+        let caller = &model.callables[caller_id];
+        for site in call_sites {
+            let (line, col) = match site {
+                QueryCallSite::Direct { line, col, .. }
+                | QueryCallSite::Method { line, col, .. } => (*line, *col),
+            };
+            for callee_id in model.resolve_site(site) {
+                if target_ids.contains(&callee_id) {
+                    let callee = &model.callables[callee_id];
+                    rows.insert((
+                        line,
+                        col,
+                        caller.kind,
+                        caller.name.clone(),
+                        callee.name.clone(),
+                    ));
+                }
+            }
+        }
+    }
+    let mut out = format!("callers {target} {name}\n");
+    out.push_str(&render_query_targets(model, target_ids));
+    writeln!(out, "callers={}", rows.len()).expect("write to string");
+    for (line, col, kind, caller, callee) in rows {
+        writeln!(out, "  {line}:{col} {kind} {caller} -> {callee}").expect("write to string");
+    }
+    out
+}
+
+fn render_reaching_tests_model(
+    model: &QueryModel,
+    target: &str,
+    name: &str,
+    target_ids: &[usize],
+) -> String {
+    use std::collections::VecDeque;
+    let edges = model.edges();
+    let mut reaching: Vec<(String, String)> = Vec::new();
+    for (test_id, callable) in model.callables.iter().enumerate() {
+        if callable.kind != "test" {
+            continue;
+        }
+        let mut parents: Vec<Option<usize>> = vec![None; model.callables.len()];
+        let mut visited = vec![false; model.callables.len()];
+        let mut queue = VecDeque::new();
+        visited[test_id] = true;
+        queue.push_back(test_id);
+        let mut found: Option<usize> = None;
+        while let Some(current) = queue.pop_front() {
+            for &next in &edges[current] {
+                if visited[next] {
+                    continue;
+                }
+                visited[next] = true;
+                parents[next] = Some(current);
+                if target_ids.contains(&next) {
+                    found = Some(next);
+                    break;
+                }
+                queue.push_back(next);
+            }
+            if found.is_some() {
+                break;
+            }
+        }
+        let Some(mut current) = found else {
+            continue;
+        };
+        let mut path = Vec::new();
+        while current != test_id {
+            path.push(model.callables[current].name.clone());
+            current = parents[current].expect("path parent");
+        }
+        path.reverse();
+        reaching.push((callable.name.clone(), path.join(" -> ")));
+    }
+    reaching.sort();
+    let mut out = format!("reaching-tests {target} {name}\n");
+    out.push_str(&render_query_targets(model, target_ids));
+    writeln!(out, "tests={}", reaching.len()).expect("write to string");
+    for (test, path) in reaching {
+        writeln!(out, "  {test} path={path}").expect("write to string");
+    }
+    out
+}
+
+fn resolve_query_targets(
+    model: &QueryModel,
+    target: &str,
+    name: &str,
+) -> Result<Vec<usize>, String> {
+    let ids = model.resolve_target(name);
+    if ids.is_empty() {
+        return Err(format!(
+            "no callable declaration named `{name}` in `{target}`"
+        ));
+    }
+    Ok(ids)
+}
+
+/// Deterministic single-file syntactic callers query (D408): call sites in
+/// functions, impl methods, and tests whose syntactic callee resolves to the
+/// named declaration. Does not compile, resolve imports, or infer receiver
+/// types; method names fall back to all in-file `*.method` declarations.
+pub fn callers_file(root: &Path, target: &str, name: &str) -> Result<String, String> {
+    let (_, program) = read_parse_target(root, target)?;
+    let model = QueryModel::build(&program);
+    let target_ids = resolve_query_targets(&model, target, name)?;
+    Ok(render_callers_model(&model, target, name, &target_ids))
+}
+
+/// Deterministic single-file reaching-tests query (D408): declared tests that
+/// transitively call the named declaration through the in-file syntactic call
+/// graph, with the shortest deterministic callee path.
+pub fn reaching_tests_file(root: &Path, target: &str, name: &str) -> Result<String, String> {
+    let (_, program) = read_parse_target(root, target)?;
+    let model = QueryModel::build(&program);
+    let target_ids = resolve_query_targets(&model, target, name)?;
+    Ok(render_reaching_tests_model(
+        &model,
+        target,
+        name,
+        &target_ids,
+    ))
+}
+
 fn compile_file_to_mir(root: &Path, target: &str) -> Result<octo_compiler::mir::Program, String> {
     let candidate = Path::new(target);
     let path = if candidate.is_absolute() {
@@ -3610,6 +4116,123 @@ mod tests {
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:patterns:2").is_ok());
         let error = FuzzCase::parse("octo-fuzz-v1:1:0:nope:2").unwrap_err();
         assert!(error.contains("traits, patterns"), "{error}");
+    }
+
+    fn query_model(source: &str) -> QueryModel {
+        let tokens = lexer::lex(source).expect("lexes");
+        let program = parser::parse(&tokens).expect("parses");
+        QueryModel::build(&program)
+    }
+
+    #[test]
+    fn callers_query_resolves_direct_method_and_trait_sites() {
+        let source = "\
+trait Show:
+    def show(self: ref Self) -> Int:
+
+struct P:
+    x: Int
+
+impl Show for P:
+    def P.show(self: ref P) -> Int:
+        return self.x
+
+def leaf(x: Int) -> Int:
+    return x + 1
+
+def P.touch(self: ref P) -> Int:
+    return Show.show(self) + leaf(self.x)
+
+def mid(x: Int) -> Int:
+    return leaf(x)
+
+test \"chain\":
+    y = mid(1)
+    assert y > 0
+
+def entry(p: ref P) -> Int:
+    return p.touch() + Show.show(p)
+";
+        let model = query_model(source);
+        let leaf = resolve_query_targets(&model, "query.octo", "leaf").expect("leaf target");
+        let leaf_report = render_callers_model(&model, "query.octo", "leaf", &leaf);
+        assert!(leaf_report.contains("targets=1\n"), "{leaf_report}");
+        assert!(leaf_report.contains("target def leaf\n"), "{leaf_report}");
+        assert!(leaf_report.contains("callers=2\n"), "{leaf_report}");
+        assert!(
+            leaf_report.contains("def P.touch -> leaf\n"),
+            "{leaf_report}"
+        );
+        assert!(leaf_report.contains("def mid -> leaf\n"), "{leaf_report}");
+        let same = render_callers_model(&model, "query.octo", "leaf", &leaf);
+        assert_eq!(leaf_report, same);
+
+        let show = resolve_query_targets(&model, "query.octo", "show").expect("show target");
+        assert_eq!(show.len(), 1);
+        assert_eq!(model.callables[show[0]].name, "P.show");
+        let show_report = render_callers_model(&model, "query.octo", "show", &show);
+        assert!(show_report.contains("callers=2\n"), "{show_report}");
+        assert!(
+            show_report.contains("def P.touch -> P.show\n"),
+            "{show_report}"
+        );
+        assert!(
+            show_report.contains("def entry -> P.show\n"),
+            "{show_report}"
+        );
+
+        let reaching = render_reaching_tests_model(&model, "query.octo", "leaf", &leaf);
+        assert!(reaching.contains("tests=1\n"), "{reaching}");
+        assert!(
+            reaching.contains("  chain path=mid -> leaf\n"),
+            "{reaching}"
+        );
+
+        let missing = resolve_query_targets(&model, "query.octo", "absent").unwrap_err();
+        assert!(
+            missing.contains("no callable declaration named `absent` in `query.octo`"),
+            "{missing}"
+        );
+    }
+
+    #[test]
+    fn reaching_tests_query_uses_shortest_deterministic_paths() {
+        let source = "\
+def target(x: Int) -> Int:
+    return x
+
+def left(x: Int) -> Int:
+    return target(x)
+
+def right(x: Int) -> Int:
+    return left(x)
+
+def cycle(x: Int) -> Int:
+    return right(x)
+
+test \"b reaches via right\":
+    y = right(1)
+    assert y > 0
+
+test \"a reaches directly\":
+    assert target(2) > 0
+
+test \"unrelated\":
+    assert cycle(3) > 0
+";
+        let model = query_model(source);
+        let targets = resolve_query_targets(&model, "query.octo", "target").expect("target");
+        let report = render_reaching_tests_model(&model, "query.octo", "target", &targets);
+        let expected = "\
+reaching-tests query.octo target
+targets=1
+target def target
+tests=3
+  a reaches directly path=target
+  b reaches via right path=right -> left -> target
+  unrelated path=cycle -> right -> left -> target
+";
+        assert_eq!(report, expected);
     }
 
     #[test]

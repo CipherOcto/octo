@@ -21665,3 +21665,59 @@ Solution implemented in the driver/compiler:
   history, `docs/handover.md` current state, pitfalls, and immediate next
   slice, `docs/ci-matrix.md` workspace marker, `crates/devtool/guides/tooling.md`,
   and `README.md` decision range.
+
+## D408 — Repository callers and reaching-tests context queries — 2026-12-30 — accepted
+
+- **Context:** C10.2 defers any token-compression or context/delta CLI surface
+  until a documented measurement harness exists, but explicitly allows
+  low-risk repository-side context queries (`callers`, reaching tests) to land
+  first. D387 added only `octo-dev map`, `show`, and `deps`; agents had no
+  repository-side call-graph or test-reachability query.
+- **Decision:** add two repository-only, deterministic, single-file syntactic
+  queries to `octo-dev`, without adding any public `octo` CLI flag, compiler
+  pipeline change, or token-compression surface:
+  - `octo-dev callers <file> <name>` prints the resolved target declarations,
+    the total call-site count, and one sorted line per call site
+    (`line:col <caller-kind> <caller-name> -> <callee-name>`). Callables are
+    top-level functions, struct/impl methods, and declared tests in the parsed
+    file. `<name>` resolves by exact callable name first (`foo`,
+    `Type.method`) and otherwise by method suffix (`method` naming all in-file
+    `*.method` definitions). Call sites cover function/impl/test bodies plus
+    `requires`/`ensures` and loop-invariant clauses.
+  - `octo-dev reaching-tests <file> <name>` prints the declared tests that
+    transitively reach a target through the in-file syntactic call graph,
+    with the shortest deterministic callee path (`test path=a -> b -> target`)
+    using sorted BFS neighbors.
+  - Syntactic call resolution: a direct call matches an exact callable name;
+    `Receiver.method(...)` matches exact `Receiver.method` first, then
+    trait-qualified `Trait.method(...)` through in-file `impl` blocks, and
+    otherwise falls back to all in-file `*.method` definitions. The queries
+    parse one file without imports, type inference, or monomorphization;
+    receiver types are not inferred, so the suffix fallback is an explicit
+    syntactic over-approximation.
+  - Both queries share the D387 contract: repository-relative output,
+    deterministic ordering, usage errors exit 2, file/parse errors exit 1, and
+    an unknown callable name exits 1 with
+    `no callable declaration named \`<name>\` in \`<file>\``.
+- **Implementation:** `crates/devtool/src/lib.rs` (query model, AST call-site
+  collection over statements/expressions/clauses, deterministic renderers),
+  `crates/devtool/src/main.rs` (command wiring, help, usage validation), docs.
+- **Tests:** devtool unit tests
+  `callers_query_resolves_direct_method_and_trait_sites` and
+  `reaching_tests_query_uses_shortest_deterministic_paths` cover exact,
+  method-suffix, trait-qualified, transitive, shortest-path, and
+  missing-target behavior; integration test
+  `callers_and_reaching_tests_are_deterministic_queries` pins exact output,
+  repeat determinism, unknown-name exit 1, and usage exit 2 on committed
+  fixtures, and the help/usage assertions include both commands. Canonical
+  counts live in the generated handover block; matrix results are in
+  `docs/ci-matrix.md`.
+- **Non-goals kept:** no compiler/IR/interpreter/backend change, no public
+  `octo` flag, no import traversal or type-resolved call graph, no
+  token-compression/context-delta surface, and the C10.2 measurement harness
+  remains deferred until its corpus protocol is recorded.
+- **Canonical docs:** `docs/design.md` tooling query note,
+  `docs/forward-design.md` §14 C10.1/C10.2, `docs/plan.md` history,
+  `docs/handover.md` current state, pitfalls, and immediate next slice,
+  `docs/ci-matrix.md` workspace marker,
+  `crates/devtool/guides/tooling.md`, and `README.md` decision range.

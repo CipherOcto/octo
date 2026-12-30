@@ -32,7 +32,13 @@
   prints a deterministic single-file module map without following imports,
   `show <file> <name>` prints one declaration's detail, and `deps <file>`
   prints transitive imports in dependency order with repository-relative paths
-  and fails on import cycles (D387); `counts
+  and fails on import cycles (D387); `callers <file> <name>` prints sorted
+  single-file syntactic call sites for exact callable names, `Type.method`
+  targets, trait-qualified calls through in-file impls, and `*.method` suffix
+  targets, while `reaching-tests <file> <name>` prints declared tests that
+  transitively reach a target with the shortest deterministic callee path
+  (D408; both parse one file without imports or type inference, reject
+  unknown names with exit 1, and reject bad usage with exit 2); `counts
   [--check|--write]` derives the generated suite counts and wasm export count,
   and keeps the block between
   `<!-- octo-dev counts begin -->` and `<!-- octo-dev counts end -->` in

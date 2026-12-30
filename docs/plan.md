@@ -1050,7 +1050,12 @@ semantics, tests, and measurements.
      alternative including native owned `scalar-form`, renders `emit=`
      fragments tied to actual lowering types/symbols, and records measured
      runtime/code-size/debug-info baselines in `docs/benchmarks.md` while
-     `chosen=none` and no threshold or selection is introduced.
+     `chosen=none` and no threshold or selection is introduced, and D408 adds
+     repository-only single-file syntactic `octo-dev callers` and
+     `octo-dev reaching-tests` context queries (call sites by exact/
+     `Type.method`/trait-qualified/suffix resolution and shortest transitive
+     test paths, deterministic output, usage/unknown-target exits) without
+     changing the compiler pipeline or adding a public CLI flag.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

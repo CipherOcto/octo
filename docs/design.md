@@ -2069,6 +2069,13 @@ source(s) + imports/prelude
   unchanged, and the machine-IR view remains the honest unavailable note.
   `octo-dev pass-dump <file>` renders canonical dumps and `--bless` is the
   only snapshot-bless path for `tests/pass/<case>/expected.dump` (D403).
+  D408 adds repository-only single-file syntactic context queries:
+  `octo-dev callers <file> <name>` lists call sites of a callable target
+  (exact name, `Type.method`, trait-qualified in-file impl, or all in-file
+  `*.method` suffix matches) and `octo-dev reaching-tests <file> <name>` lists
+  declared tests that transitively call the target through the in-file
+  syntactic call graph with the shortest deterministic path; neither query
+  changes the compiler pipeline or adds a public CLI flag.
   Optimizer transactions (`optimizer.rs`, D404) are the only apply/validate/
   score/commit/revert surface: they begin from a verifier-minted
   `VerifiedProgram`, accept only named `MirPass` steps through

@@ -1201,3 +1201,18 @@ export "C" def wasm_vec_b2_norm(x: Vector[Bool, 2]) -> Vector[Bool, 2]:
 
 export "C" def wasm_vec_rows_echo(xs: List[Vector[Int, 3]]) -> List[Vector[Int, 3]]:
     return xs
+
+export "C" def wasm_tuple3_next(x: (Int, Bool, Int)) -> (Int, Bool, Int):
+    return (x.0 + 1, not x.1, x.2 - 1)
+
+export "C" def wasm_tuple3_make() -> (Int, Bool, Int):
+    return (7, True, -3)
+
+export "C" def wasm_tuple4_make() -> (Int, Bool, Int, Bool):
+    return (11, True, -4, False)
+
+export "C" def wasm_tuple4_rows_echo(xs: List[(Int, Bool, Int, Bool)]) -> List[(Int, Bool, Int, Bool)]:
+    return xs
+
+export "C" def wasm_tuple3_rows_make() -> List[(Int, Bool, Int)]:
+    return [(1, True, 2), (-4, False, 5)]

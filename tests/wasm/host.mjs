@@ -5650,6 +5650,111 @@ console.log(`wasm_vec_rows_echo=${vecRowsRendered}`);
 e.octo_free(vecRows.ptr);
 e.octo_free(vecRowsOut);
 
+function readCTuple3(out) {
+  const base = Number(out);
+  return [
+    Number(dv().getBigInt64(base, true)),
+    Number(dv().getBigInt64(base + 8, true)),
+    Number(dv().getBigInt64(base + 16, true)),
+  ];
+}
+
+function readCTuple4(out) {
+  const base = Number(out);
+  return [
+    Number(dv().getBigInt64(base, true)),
+    Number(dv().getBigInt64(base + 8, true)),
+    Number(dv().getBigInt64(base + 16, true)),
+    Number(dv().getBigInt64(base + 24, true)),
+  ];
+}
+
+const tuple3NextOut = e.octo_alloc(24n);
+e.wasm_tuple3_next(tuple3NextOut, 4n, 1n, 9n);
+const tuple3NextNorm = readCTuple3(tuple3NextOut);
+check(
+  tuple3NextNorm[0] === 5 && tuple3NextNorm[1] === 0 && tuple3NextNorm[2] === 8,
+  `tuple3 next norm ${tuple3NextNorm}`,
+);
+console.log(`wasm_tuple3_next_norm=${tuple3NextNorm.join(",")}`);
+e.octo_free(tuple3NextOut);
+
+const tuple3MakeOut = e.octo_alloc(24n);
+e.wasm_tuple3_make(tuple3MakeOut);
+const tuple3Made = readCTuple3(tuple3MakeOut);
+check(
+  tuple3Made[0] === 7 && tuple3Made[1] === 1 && tuple3Made[2] === -3,
+  `tuple3 make ${tuple3Made}`,
+);
+console.log(`wasm_tuple3_make=${tuple3Made.join(",")}`);
+e.octo_free(tuple3MakeOut);
+
+const tuple4MakeOut = e.octo_alloc(32n);
+e.wasm_tuple4_make(tuple4MakeOut);
+const tuple4Made = readCTuple4(tuple4MakeOut);
+check(
+  tuple4Made[0] === 11 && tuple4Made[1] === 1 && tuple4Made[2] === -4 && tuple4Made[3] === 0,
+  `tuple4 make ${tuple4Made}`,
+);
+console.log(`wasm_tuple4_make=${tuple4Made.join(",")}`);
+e.octo_free(tuple4MakeOut);
+
+const tuple4RowsEchoOut = e.octo_alloc(16n);
+const tuple4RowsEchoInput = e.octo_alloc(64n);
+dv().setBigInt64(Number(tuple4RowsEchoInput), 4n, true);
+dv().setBigInt64(Number(tuple4RowsEchoInput) + 8, 0n, true);
+dv().setBigInt64(Number(tuple4RowsEchoInput) + 16, -5n, true);
+dv().setBigInt64(Number(tuple4RowsEchoInput) + 24, 9n, true);
+dv().setBigInt64(Number(tuple4RowsEchoInput) + 32, 1n, true);
+dv().setBigInt64(Number(tuple4RowsEchoInput) + 40, 1n, true);
+dv().setBigInt64(Number(tuple4RowsEchoInput) + 48, 2n, true);
+dv().setBigInt64(Number(tuple4RowsEchoInput) + 56, 0n, true);
+e.wasm_tuple4_rows_echo(tuple4RowsEchoOut, tuple4RowsEchoInput, 2n);
+const tuple4RowsEcho = readCList(tuple4RowsEchoOut);
+const tuple4RowsEchoText = [];
+for (let index = 0; index < tuple4RowsEcho.len; index += 1) {
+  const base = tuple4RowsEcho.ptr + index * 32;
+  tuple4RowsEchoText.push([
+    Number(dv().getBigInt64(base, true)),
+    Number(dv().getBigInt64(base + 8, true)),
+    Number(dv().getBigInt64(base + 16, true)),
+    Number(dv().getBigInt64(base + 24, true)),
+  ]);
+}
+const tuple4RowsEchoRendered = `${tuple4RowsEcho.len}:${tuple4RowsEchoText
+  .map((row) => `[${row.join(",")}]`)
+  .join(";")}`;
+check(
+  tuple4RowsEchoRendered === "2:[4,0,-5,1];[1,1,2,0]",
+  `tuple4 rows echo ${tuple4RowsEchoRendered}`,
+);
+console.log(`wasm_tuple4_rows_echo=${tuple4RowsEchoRendered}`);
+if (tuple4RowsEcho.ptr) e.octo_free(tuple4RowsEcho.ptr);
+e.octo_free(tuple4RowsEchoOut);
+
+const tuple3RowsMakeOut = e.octo_alloc(16n);
+e.wasm_tuple3_rows_make(tuple3RowsMakeOut);
+const tuple3RowsMake = readCList(tuple3RowsMakeOut);
+const tuple3RowsMakeText = [];
+for (let index = 0; index < tuple3RowsMake.len; index += 1) {
+  const base = tuple3RowsMake.ptr + index * 24;
+  tuple3RowsMakeText.push([
+    Number(dv().getBigInt64(base, true)),
+    Number(dv().getBigInt64(base + 8, true)),
+    Number(dv().getBigInt64(base + 16, true)),
+  ]);
+}
+const tuple3RowsMakeRendered = `${tuple3RowsMake.len}:${tuple3RowsMakeText
+  .map((row) => `[${row.join(",")}]`)
+  .join(";")}`;
+check(
+  tuple3RowsMakeRendered === "2:[1,1,2];[-4,0,5]",
+  `tuple3 rows make ${tuple3RowsMakeRendered}`,
+);
+console.log(`wasm_tuple3_rows_make=${tuple3RowsMakeRendered}`);
+if (tuple3RowsMake.ptr) e.octo_free(tuple3RowsMake.ptr);
+e.octo_free(tuple3RowsMakeOut);
+
 e.octo_runtime_finish();
 console.log("wasm_finish=ok");
 

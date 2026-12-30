@@ -252,10 +252,14 @@ scalar vector C-ABI values and list elements
 (`Vector[Int|Bool, N]`, `1..=16`) through shared `abi.rs` classification and
 SysV placement, named `%T.CVector_<N>` LLVM/wasm aggregates,
 owned x86-64 conversions/wrappers, resolver hints, and classifier/backend/wasm
-tests, and D416 generalizes standalone and list-element scalar user structs
+tests, D416 generalizes standalone and list-element scalar user structs
 to any non-empty `Int`/`Bool` field count with `max(2, field_count)`-word C
 rows, memory-passed wide structs, and unchanged one-/two-field
-`Option`/`Result` payload bounds.
+`Option`/`Result` payload bounds, and D417 generalizes standalone and
+list-element scalar structural tuples to any arity of at least two
+`Int`/`Bool` elements with `%T.CTuple<N>` rows, memory-passed
+three-or-more-element tuples, and unchanged two-element `Option`/`Result`
+payload bounds.
 
 The canonical pipeline is:
 
@@ -269,7 +273,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-30, current D416 suite):
+Measured on the current host (2026-12-30, current D417 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -295,7 +299,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 | oracle cases | 80 |
 | trace cases | 48 |
 | prove cases | 240 |
-| wasm C exports | 200 |
+| wasm C exports | 205 |
 <!-- octo-dev counts end -->
 
 Self-contained verification commands:
@@ -1243,10 +1247,11 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   elements, nested affine enum leaf lists, scalar-payload user-enum list
   elements (D343), standalone scalar-payload user-enum values (D344),
   affine-payload user-enum list elements (D346), standalone affine-payload
-  user-enum values (D347), two-element scalar tuples as standalone values
-  or list elements (D349/D350), standalone tuple-backed `Option`/`Result`
-  values (D351), list rows of those tuple-backed `Option`/`Result` values
-  (D352), standalone one- or two-field scalar user structs (D353), those
+  user-enum values (D347), scalar structural tuples with at least two
+  `Int`/`Bool` elements as standalone values or list elements (D349/D350,
+  D417), standalone tuple-backed `Option`/`Result` values (D351), list rows
+  of those tuple-backed `Option`/`Result` values (D352), standalone one- or
+  two-field scalar user structs (D353), those
   scalar structs as C-ABI list rows (D354: `List[S]`, nested lists, and
   `Option[List[S]]` compositions with fixed 16-byte C rows and stride-aware
   internal conversion), standalone `Option[S]`/`Result[S1, S2]` values
@@ -1417,9 +1422,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   D349 adds standalone two-element scalar structural tuples
   `(Int|Bool, Int|Bool)` with 16-byte `%T.CTuple2 { i64, i64 }` values,
   direct two-register SysV passing, wasm flattened aggregate calls, and
-  `Bool` zero/one normalization, and D350 adds those tuples as C-ABI list
+  `Bool` zero/one normalization, D350 adds those tuples as C-ABI list
   elements (`List[T]`, nested lists, `Option[List[...]]`) with normalized
-  16-byte rows on LLVM, owned x86-64, and wasm, D351 adds standalone
+  16-byte rows on LLVM, owned x86-64, and wasm, D417 generalizes
+  standalone and list-element scalar structural tuples to any arity of at
+  least two `Int`/`Bool` elements with `%T.CTuple<N>` rows, shared
+  `abi.rs` SysV memory placement for three-or-more-element tuples, and
+  both-backend/wasm differential coverage, D351 adds standalone
   `Option[(Int|Bool, Int|Bool)]` and
   `Result[(Int|Bool, Int|Bool), (Int|Bool, Int|Bool)]` C-ABI values as
   24-byte `%T.COptionTuple`/`%T.CResultTuple { i64, %T.CTuple2 }` aggregates
@@ -2005,18 +2014,30 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   unless the bridge guarantees `0`/`1`). Wasm32 flattens `%T.CList` params
   like `%T.CStr` and returns via a 16-byte sret buffer; `List[Str]` elements
   are 16 bytes each (`ptr` i32 at offset 0, `i64` len at offset 8).
-- **C-ABI scalar tuple pitfalls (D349–D352):** `is_c_abi_scalar_tuple_type`
-  (resolver/LLVM) and owned `c_abi_scalar_tuple_ty` accept exactly-two-element
-  tuples whose elements are each `Int` or `Bool` as standalone parameters,
-  returns, list elements (`List[T]`, nested lists, `Option[List[...]]`
-  compositions), standalone `Option`/`Result` payloads (D351), and list rows
-  of tuple-backed `Option`/`Result` elements (D352); other tuple positions,
-  other arities, nested tuples, and non-scalar fields remain rejected. Native LLVM uses
-  `%T.CTuple2 { i64, i64 }` directly in parameters/returns (no
-  `byval`/`sret`) and as recursive `%T.CList` element rows; owned x86-64
-  allocates two general-purpose slots for standalone values and stages
-  extern/export conversions through a scratch block with internal hidden
-  return storage for exports, while list conversions use 16-byte row loops.
+- **C-ABI scalar tuple pitfalls (D349–D352/D417):**
+  `is_c_abi_scalar_tuple_type` (resolver/LLVM) and owned
+  `c_abi_scalar_tuple_ty` accept scalar structural tuples with at least two
+  `Int`/`Bool` elements as standalone parameters, returns, and list elements
+  (`List[T]`, nested lists, `Option[List[...]]` compositions);
+  `is_c_abi_scalar_tuple_payload_type` and owned
+  `c_abi_scalar_tuple_payload_ty` accept exactly two-element tuples for
+  standalone `Option`/`Result` payloads (D351) and list rows of tuple-backed
+  `Option`/`Result` elements (D352). Other tuple positions, nested tuples,
+  non-scalar elements, and wider-than-two-element tuple `Option`/`Result`
+  payloads remain rejected. Native LLVM emits named `%T.CTuple<N> = { i64,
+  ... }` rows (one word per element) only when used; two-element tuples pass
+  directly in two GP slots (no `byval`/`sret`) while three-or-more-element
+  tuples use memory placement (`byval` parameter and hidden `sret` return)
+  through the shared `abi.rs` helpers `c_abi_scalar_tuple_arity`,
+  `c_abi_scalar_tuple_c_words`, `c_abi_scalar_tuple_passing`, and
+  `c_abi_scalar_tuple_is_memory`. Owned x86-64 stages extern/export
+  conversions through scratch staging blocks sized to the tuple arity and
+  internal wide-return buffers; list conversions use `N`-word row loops and
+  allocation strides (`list_elem_stride_bytes` / `c_abi_scalar_tuple_c_words
+  * 8`). Both owned C-to-internal and internal-to-C list allocation branches
+  must size scalar tuple rows at `N * 8`, not the 16-byte fallback, or
+  multi-word row writes corrupt the heap. `Bool` fields normalize to `0`/`1`
+  in both directions (`zext i1` outward, non-zero-to-true inward).
   Every owned extern/export list conversion dispatch chain must include
   `c_abi_scalar_tuple_list_ty` in its non-`List[Str]` guard, including the
   extern argument chain whose fallthrough assumes `List[Str]` (missing it
@@ -2622,14 +2643,22 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D416 is the latest recorded slice (arbitrary-field scalar user struct C-ABI
-values and list elements: any non-empty `Int`/`Bool` field count as
-standalone extern/export values and recursive C-ABI list elements,
-`%T.CStruct_<Name>` rows of `max(2, field_count)` words, shared `abi.rs` SysV
-memory placement for three-or-more-field structs, owned x86-64 list-row and
-wrapper paths, resolver hint updates, classifier/backend unit and differential
-tests, and wasm four-field exports/host checks with refreshed snapshots),
-following D415 (fixed-width scalar vector C-ABI values and list elements:
+D417 is the latest recorded slice (arbitrary-arity scalar structural tuple
+C-ABI values and list elements: any arity of at least two `Int`/`Bool`
+elements as standalone extern/export values and recursive C-ABI list
+elements, `%T.CTuple<N>` rows of one word per element, shared `abi.rs` SysV
+memory placement for three-or-more-element tuples, owned x86-64 list-row
+allocation/wrapper paths, resolver hint updates, classifier/backend unit and
+differential tests, and wasm three-/four-element tuple exports/host checks
+with refreshed snapshots, while `Option`/`Result` payloads and their list
+rows remain exactly-two-element tuples), following D416 (arbitrary-field
+scalar user struct C-ABI values and list elements: any non-empty `Int`/`Bool`
+field count as standalone extern/export values and recursive C-ABI list
+elements, `%T.CStruct_<Name>` rows of `max(2, field_count)` words, shared
+`abi.rs` SysV memory placement for three-or-more-field structs, owned x86-64
+list-row and wrapper paths, resolver hint updates, classifier/backend unit
+and differential tests, and wasm four-field exports/host checks with
+refreshed snapshots), following D415 (fixed-width scalar vector C-ABI values and list elements:
 shared `abi.rs` classification and SysV placement for `Vector[Int|Bool, N]`
 with `N` in `1..=16`, named `%T.CVector_<N>` LLVM/wasm mappings, owned x86-64
 conversion and wrapper paths, resolver `E0009` hints, classifier/backend unit
@@ -2973,7 +3002,13 @@ tuple-backed `Option`/`Result` C-ABI values with 24-byte
 `%T.COptionTuple`/`%T.CResultTuple` aggregates, following D350 C-ABI lists of
 two-element scalar structural tuples `List[(Int|Bool, Int|Bool)]`, nested
 lists, and `Option[List[...]]` compositions with 16-byte `%T.CTuple2`
-normalized rows, following D349 standalone
+normalized rows, D417 generalizes standalone and list-element scalar
+structural tuples to any arity of at least two `Int`/`Bool` elements with
+`%T.CTuple<N>` rows, shared SysV memory placement for three-or-more-element
+tuples, owned x86-64 list-row allocation/conversion fixes, resolver hint
+updates, LLVM/owned/wasm unit and differential tests, and wasm
+three-/four-element tuple fixtures while keeping `Option`/`Result` payloads
+exactly two elements, following D349 standalone
 two-element scalar structural tuple C ABI `(Int|Bool, Int|Bool)` on LLVM and
 owned x86-64 with 16-byte `%T.CTuple2 { i64, i64 }` values, direct
 two-register SysV passing, wasm flattened aggregate calls, `Bool` zero/one

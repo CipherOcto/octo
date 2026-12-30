@@ -1364,7 +1364,8 @@ explicit `E0001` diagnostic and keeps user type names program-global
     pinned native Rust ABI profile stays six-slot and does not use this
     planner.
   - `List[T]` over `Int`, `Bool`, `Str`, fixed-width scalar vectors
-    `Vector[Int|Bool, N]` (`1..=16`, D415), scalar-payload `Option`/`Result`
+    `Vector[Int|Bool, N]` (`1..=16`, D415), scalar structural tuples with
+    at least two `Int`/`Bool` elements (D349/D350/D417), scalar-payload `Option`/`Result`
     (D321), scalar-payload user enums (zero or one `Int`/`Bool` payload per
     variant, D343), scalar-user-enum-payload `Option`/`Result` values
     (standalone D357 and `List[Option[E]]`/`List[Result[E1, E2]]` rows D358),
@@ -1402,10 +1403,11 @@ explicit `E0001` diagnostic and keeps user type names program-global
     `Option[List[...]]` elements (D323–D326), scalar- and affine-payload
     user-enum list rows, standalone scalar- and affine-payload user-enum
     values (D343–D348), standalone fixed-width scalar vectors and their list
-    rows (D415), and two-element scalar tuples `(Int|Bool, Int|Bool)`
-    as standalone values or list elements (D349/D350), as standalone
-    `Option`/`Result` payloads (D351), as `Option`/`Result` elements of
-    C-ABI lists and nested lists (D352), standalone and list-element scalar
+    rows (D415), and scalar structural tuples with `Int`/`Bool` elements
+    (at least two elements) as standalone values or list elements (D349/D350,
+    D417; two-element tuples also as standalone `Option`/`Result` payloads
+    (D351) and as `Option`/`Result` elements of C-ABI lists and nested lists
+    (D352)), standalone and list-element scalar
     user structs with any non-empty count of `Int`/`Bool` fields (D353,
     D354, D416), one- or two-field scalar user structs as standalone
     `Option[S]`/`Result[S1, S2]` C-ABI payloads
@@ -1829,29 +1831,35 @@ explicit `E0001` diagnostic and keeps user type names program-global
     `List[Result[Str, List[Int]]]`, `List[Result[Int, Option[Str]]]`, and
     other mixed payloads (`Str`/list, `Str`/struct) remain rejected;
     internal `Result` layout is unchanged.
-  - Standalone and list-element two-element scalar structural tuples
-    (D349/D350, C ABI only) admit exactly two elements that are each `Bool`
-    or `Int` as extern/export parameters and returns and as C-ABI list
-    elements (`List[T]`, recursively nested lists, and `Option[List[...]]`
-    compositions). D351 additionally accepts standalone tuple
-    `Option[(Int|Bool, Int|Bool)]` and
-    `Result[(Int|Bool, Int|Bool), (Int|Bool, Int|Bool)]` values, and D352
-    accepts those tuple-backed `Option`/`Result` values as C-ABI list
-    elements (`List[Option[...]]`, `List[Result[...]]`, recursively nested
-    lists, and `Option[List[...]]` compositions). Other tuple positions,
-    other arities, nested tuples, and non-scalar fields stay rejected. Each
-    value and plain list row maps to a 16-byte
-    `%T.CTuple2 = type { i64, i64 }` row emitted only when used, with `Int`
-    fields copied directly and `Bool` fields normalized to `0`/`1` in both
+  - Standalone and list-element scalar structural tuples
+    (D349/D350/D417, C ABI only) admit any arity of at least two elements
+    that are each `Bool` or `Int` as extern/export parameters and returns and
+    as C-ABI list elements (`List[T]`, recursively nested lists, and
+    `Option[List[...]]` compositions). D351 additionally accepts standalone
+    `Option`/`Result` payloads of exactly two-element scalar tuples
+    (`Option[(Int|Bool, Int|Bool)]` and
+    `Result[(Int|Bool, Int|Bool), (Int|Bool, Int|Bool)]`), and D352 accepts
+    those tuple-backed `Option`/`Result` values as C-ABI list elements
+    (`List[Option[...]]`, `List[Result[...]]`, recursively nested lists, and
+    `Option[List[...]]` compositions). Other tuple positions, nested tuples,
+    non-scalar elements, and wider-than-two-element tuples as
+    `Option`/`Result` payloads or their list rows stay rejected. Each value
+    and plain list row maps to a named `%T.CTuple<N> = type { i64, ... }`
+    row with one word per element, emitted only when used, with `Int` fields
+    copied directly and `Bool` fields normalized to `0`/`1` in both
     directions (`zext i1` outward, non-zero-to-true inward at standalone and
-    list conversion sites). Native SysV passes and returns standalone tuple
-    words directly in general-purpose registers without `byval` or hidden
-    `sret` when both words fit the remaining GP slots, and spills the whole
-    16-byte value as a `byval` stack argument when fewer than two slots remain
-    (D393); wasm32 lowers standalone values to a flattened
-    out-pointer-plus-two-`i64` JS convention and list rows through the shared
-    `%T.CList` conversions. D351 standalone tuple-backed options/results map
-    to 24-byte `%T.COptionTuple`/`%T.CResultTuple = type { i64, %T.CTuple2 }`
+    list conversion sites); list rows use the same `N`-word stride on both
+    sides. Native SysV placement is owned by the shared `abi.rs` planner:
+    two-element tuples pass and return two GP words directly (without
+    `byval`/`sret` when both words fit the remaining GP slots, otherwise
+    whole-value `byval`/inline stack spill per D393), while three-or-more
+    element tuples are memory-passed (`byval` parameter and hidden `sret`
+    return) through the shared planner. Internal wide tuple returns use
+    internal `sret`, and `%T.CTuple2` rows stay 16 bytes. wasm32 lowers
+    standalone values to a flattened out-pointer-plus-`N`-`i64` JS
+    convention and list rows through the shared `%T.CList` conversions. D351
+    standalone tuple-backed options/results map to 24-byte
+    `%T.COptionTuple`/`%T.CResultTuple = type { i64, %T.CTuple2 }`
     aggregates with tag `0`/`1` normalization, zeroed inactive `Option`
     payloads, and the same `Bool` normalization on the active tuple fields;
     native SysV uses `byval`/hidden-`sret` memory passing, while wasm32 uses
@@ -1964,9 +1972,10 @@ explicit `E0001` diagnostic and keeps user type names program-global
   multi-field or
   nested-payload user enums (as list elements, standalone signatures, or
   `Option`/`Result` payloads), structural tuples other than
-  standalone/list-element/standalone-`Option`/`Result`-payload two-element
-  scalar tuples and `List[Option[...]]`/`List[Result[...]]` rows over those
-  tuple payloads (D349–D352), mixed
+  standalone/list-element scalar tuples with at least two `Int`/`Bool`
+  elements and standalone/`List[Option[...]]`/`List[Result[...]]`
+  `Option`/`Result` payloads of exactly two-element scalar tuples
+  (D349–D352, D417), mixed
   scalar/`Str` `Result` values beyond standalone signatures,
   `List[Result[...]]` rows, standalone `Option[Result[Int|Bool, Str]]`/
   `Option[Result[Str, Int|Bool]]` values (D366), their

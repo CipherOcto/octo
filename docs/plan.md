@@ -1094,7 +1094,11 @@ semantics, tests, and measurements.
      standalone and list-element scalar user structs to any non-empty
      `Int`/`Bool` field count with `max(2, field_count)`-word C rows,
      memory-passed wide structs, and unchanged one-/two-field
-     `Option`/`Result` payload bounds.
+     `Option`/`Result` payload bounds, and D417 generalizes standalone and
+     list-element scalar structural tuples to any arity of at least two
+     `Int`/`Bool` elements with `%T.CTuple<N>` rows, shared `abi.rs` SysV
+     placement (two elements in GP slots, three or more memory-passed), and
+     unchanged two-element `Option`/`Result` payload bounds.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

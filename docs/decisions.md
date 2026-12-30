@@ -22224,3 +22224,81 @@ Solution implemented in the driver/compiler:
   slice, `docs/ci-matrix.md` workspace marker,
   `crates/compiler/guides/backends.md` working invariant, and `README.md`
   decision range.
+
+## D417 — Arbitrary-arity scalar structural tuple C-ABI values and list elements — 2026-12-30 — accepted
+
+- **Context:** D349/D350 added scalar structural tuples `(Int|Bool, Int|Bool)`
+  as 16-byte `%T.CTuple2` C-ABI values and list elements, D351/D352 allowed
+  those two-element tuples as `Option`/`Result` payloads and list rows, and
+  D415/D416 generalized scalar vectors and scalar user structs to wider
+  shapes. Arbitrary-arity scalar tuples remained the main open tuple family
+  in §13 P3 and §14 C8.2/C9.1, even though the internal layout and the
+  shared `abi.rs` SysV planner already had the machinery for wider rows.
+- **Decision:**
+  - Standalone C-ABI scalar structural tuples and C-ABI list elements accept
+    any tuple with at least two elements where every element is `Int` or
+    `Bool` (D417). Empty/one-element tuples, nested tuples, and non-`Int`/
+    `Bool` elements remain rejected.
+  - `Option`/`Result` payloads and `List[Option[...]]`/`List[Result[...]]`
+    rows remain limited to exactly two-element scalar tuples (D351/D352);
+    wider scalar tuples nested in `Option`/`Result` stay rejected with
+    `E0009`, and the C-ABI hints say so.
+  - The C and internal row is `%T.CTuple<N> = type { i64, ... }` with one
+    qword per element (`c_abi_scalar_tuple_c_words(arity) = arity.max(2)`,
+    so two-element rows remain 16 bytes). `Bool` elements normalize to `0`/`1`
+    in both directions (`zext i1` outward, non-zero-to-true inward), and list
+    rows use the same `N`-word stride on the C and owned sides.
+  - SysV placement stays single-source in `abi.rs`: two-element tuples pass
+    and return two GP words directly as before, while three-or-more-element
+    tuples use memory placement (`byval` parameter and hidden `sret` return)
+    through the shared planner. Internal owned wide tuple returns use internal
+    `sret`; export wrappers and list conversions size staging/return buffers
+    by arity and allocate `N * 8` bytes per tuple row. LLVM, owned x86-64,
+    and wasm32 consume the shared helpers; wasm32 flattens standalone scalar
+    tuple values to an out-pointer plus one `i64` argument per element and
+    uses `%T.CTuple<N>` rows for lists.
+  - Resolver C-ABI hints describe scalar structural tuples with `Int`/`Bool`
+    elements as at least two elements, standalone and as list elements, with
+    only two-element tuples admissible as `Option`/`Result` payloads and list
+    rows.
+- **Implementation:** `crates/compiler/src/abi.rs` splits standalone/list
+  acceptance (`is_c_abi_scalar_tuple_type`, any arity >= 2) from payload
+  acceptance (`is_c_abi_scalar_tuple_payload_type`, exactly 2) and adds
+  shared `c_abi_scalar_tuple_arity`, `c_abi_scalar_tuple_c_words`,
+  `c_abi_scalar_tuple_passing` (GP(2) or memory `arity * 8`), and
+  `c_abi_scalar_tuple_is_memory`; `machine_ir.rs` generalizes scalar tuple
+  classification while keeping payload checks for `TupleOption`/`TupleResult`;
+  `llvm_ir.rs` emits sorted `%T.CTuple<N>` named rows, memory `byval`/`sret`
+  types and calls, generalized export/extern/wasm conversions, and
+  `N`-word list conversions; `x86_64.rs` generalizes tuple SysV placement,
+  memory return sizing, wrappers, extern staging/returns, scratch-block
+  sizing, and list-row conversions/strides including both list allocation
+  branches; `resolve.rs` updates C-ABI hints and payload checks.
+- **Tests:** compiler unit tests cover tuple classification and payload
+  rejection (`abi`), generalized Machine IR signatures and a wide-tuple export
+  signature (`machine_ir`), resolver acceptance/rejection and hints
+  (`resolve`), LLVM `%T.CTuple<N>` named-type, `byval`/`sret`, and wasm
+  emission (`emits_c_abi_scalar_tuple_values`,
+  `emits_c_abi_lists_of_scalar_tuples`), and deterministic owned x86-64
+  lowering (`lowers_c_abi_scalar_tuple_values_deterministically`,
+  `lowers_c_abi_scalar_tuple_lists_deterministically`). CLI backend
+  differential tests `owned_library_exports_wide_scalar_tuples_and_lists` and
+  `owned_extern_c_wide_scalar_tuples_match_llvm` cover three-, four-, and
+  five-element tuples, `Bool` normalization, memory passing/returns, and
+  `List[(...)]` rows on LLVM and owned x86-64. wasm library exports/host
+  checks add `wasm_tuple3_next`, `wasm_tuple3_make`, `wasm_tuple4_make`,
+  `wasm_tuple4_rows_echo`, and `wasm_tuple3_rows_make` with refreshed
+  `expected.ll`/`expected.stdout`; UI fixtures `generic_adt_abi` and
+  `vector_abi` pin updated hints. Canonical counts live in the generated
+  handover block; matrix results are in `docs/ci-matrix.md`.
+- **Non-goals kept:** no empty/one-element or nested tuples, no non-`Int`/
+  `Bool` tuple elements, no wide scalar tuples inside `Option`/`Result`
+  payloads or their list rows, no arbitrary structural tuples beyond the
+  scalar family, no internal layout/semantics change, no backend-local ABI
+  rules, and no new CLI surface.
+- **Canonical docs:** `docs/design.md` tuple/ABI text,
+  `docs/forward-design.md` §13 P3 and §14 C8.2/C9.1/C9.5, `docs/plan.md`
+  history, `docs/handover.md` current state, pitfalls, and immediate next
+  slice, `docs/ci-matrix.md` workspace marker,
+  `crates/compiler/guides/backends.md` working invariant, and `README.md`
+  decision range.

@@ -105,7 +105,7 @@ fn counts_prints_derived_facts() {
         "oracle cases: 80",
         "trace cases: 48",
         "prove cases: 240",
-        "wasm C exports: 200",
+        "wasm C exports: 205",
     ] {
         assert!(
             stdout.lines().any(|got| got == line),

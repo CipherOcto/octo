@@ -275,9 +275,23 @@ impl ExportSignature {
     }
 }
 
-/// True for a standalone two-element scalar structural tuple (D349): exactly
-/// two fields, each `Int` or `Bool`.
+/// True for a standalone scalar structural tuple (D349, D417): at least two
+/// fields, each `Int` or `Bool`. Such tuples map to a `%T.CTuple<N>` C-ABI
+/// row with one qword per element.
 fn is_c_abi_scalar_tuple(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Tuple(elems)
+            if elems.len() >= 2
+                && elems
+                    .iter()
+                    .all(|elem| matches!(elem, Type::Int | Type::Bool))
+    )
+}
+
+/// Scalar structural tuple admissible as an `Option`/`Result` C-ABI payload
+/// (D351): exactly two `Int`/`Bool` elements.
+fn is_c_abi_scalar_tuple_payload(ty: &Type) -> bool {
     matches!(
         ty,
         Type::Tuple(elems)
@@ -453,7 +467,7 @@ fn is_c_abi_nested_list_elem(ty: &Type) -> bool {
             }
             match inner.as_ref() {
                 Type::Int | Type::Bool | Type::Str => true,
-                Type::Tuple(_) if is_c_abi_scalar_tuple(inner.as_ref()) => true,
+                Type::Tuple(_) if is_c_abi_scalar_tuple_payload(inner.as_ref()) => true,
                 Type::List(elem) => is_c_abi_list_elem(elem),
                 ty if is_c_abi_scalar_struct_payload(ty) => true,
                 ty if is_c_abi_mixed_str_result(ty) => true,
@@ -469,7 +483,8 @@ fn is_c_abi_nested_list_elem(ty: &Type) -> bool {
                 || (matches!(ok.as_ref(), Type::Str) && matches!(err.as_ref(), Type::Str))
                 || (matches!(ok.as_ref(), Type::Int | Type::Bool) && err.as_ref() == &Type::Str)
                 || (ok.as_ref() == &Type::Str && matches!(err.as_ref(), Type::Int | Type::Bool))
-                || (is_c_abi_scalar_tuple(ok.as_ref()) && is_c_abi_scalar_tuple(err.as_ref()))
+                || (is_c_abi_scalar_tuple_payload(ok.as_ref())
+                    && is_c_abi_scalar_tuple_payload(err.as_ref()))
                 || (is_c_abi_scalar_struct_payload(ok.as_ref())
                     && is_c_abi_scalar_struct_payload(err.as_ref()))
                 || (is_c_abi_scalar_enum_payload(ok.as_ref())
@@ -494,7 +509,7 @@ fn is_c_abi_list_elem(ty: &Type) -> bool {
             }
             match inner.as_ref() {
                 Type::Int | Type::Bool | Type::Str => true,
-                Type::Tuple(_) if is_c_abi_scalar_tuple(inner.as_ref()) => true,
+                Type::Tuple(_) if is_c_abi_scalar_tuple_payload(inner.as_ref()) => true,
                 Type::List(elem) => is_c_abi_list_elem(elem),
                 ty if is_c_abi_scalar_struct_payload(ty) => true,
                 ty if is_c_abi_mixed_str_result(ty) => true,
@@ -510,7 +525,8 @@ fn is_c_abi_list_elem(ty: &Type) -> bool {
                 || (matches!(ok.as_ref(), Type::Str) && matches!(err.as_ref(), Type::Str))
                 || (matches!(ok.as_ref(), Type::Int | Type::Bool) && err.as_ref() == &Type::Str)
                 || (ok.as_ref() == &Type::Str && matches!(err.as_ref(), Type::Int | Type::Bool))
-                || (is_c_abi_scalar_tuple(ok.as_ref()) && is_c_abi_scalar_tuple(err.as_ref()))
+                || (is_c_abi_scalar_tuple_payload(ok.as_ref())
+                    && is_c_abi_scalar_tuple_payload(err.as_ref()))
                 || (is_c_abi_scalar_struct_payload(ok.as_ref())
                     && is_c_abi_scalar_struct_payload(err.as_ref()))
                 || (is_c_abi_scalar_enum_payload(ok.as_ref())
@@ -542,7 +558,7 @@ fn c_abi_class(ty: &Type) -> AbiClass {
                     Type::Int | Type::Bool => AbiClass::ScalarOption,
                     Type::Str => AbiClass::StrOption,
                     Type::List(elem) if is_c_abi_list_elem(elem) => AbiClass::ListOption,
-                    Type::Tuple(_) if is_c_abi_scalar_tuple(inner) => AbiClass::TupleOption,
+                    Type::Tuple(_) if is_c_abi_scalar_tuple_payload(inner) => AbiClass::TupleOption,
                     Type::Struct { .. } if is_c_abi_scalar_struct_payload(inner) => {
                         AbiClass::StructOption
                     }
@@ -565,7 +581,7 @@ fn c_abi_class(ty: &Type) -> AbiClass {
                 || (**ok == Type::Str && matches!(err.as_ref(), Type::Int | Type::Bool))
             {
                 AbiClass::MixedStrResult
-            } else if is_c_abi_scalar_tuple(ok) && is_c_abi_scalar_tuple(err) {
+            } else if is_c_abi_scalar_tuple_payload(ok) && is_c_abi_scalar_tuple_payload(err) {
                 AbiClass::TupleResult
             } else if is_c_abi_scalar_struct_payload(ok) && is_c_abi_scalar_struct_payload(err) {
                 AbiClass::StructResult
@@ -3215,6 +3231,28 @@ mod tests {
         assert_eq!(tuple_sig.params[0].ownership, AbiOwnership::Copy);
         assert_eq!(tuple_sig.ret_class, AbiClass::ScalarTuple);
         assert_eq!(tuple_sig.ret_ownership, AbiOwnership::Copy);
+        // D417: arbitrary-arity scalar structural tuples are copy values.
+        let wide_tuple_value = Function {
+            symbol: "octo_fn_wide_tuple_value".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::Tuple(vec![Type::Int, Type::Bool, Type::Int, Type::Bool]),
+            )],
+            ret_ty: Type::Tuple(vec![Type::Bool, Type::Int, Type::Bool]),
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let wide_tuple_sig = wide_tuple_value
+            .export_signature(AbiFlavor::C, "wide_tuple_value")
+            .expect("wide scalar tuple C signature");
+        assert_eq!(wide_tuple_sig.params[0].abi_class, AbiClass::ScalarTuple);
+        assert_eq!(wide_tuple_sig.params[0].ownership, AbiOwnership::Copy);
+        assert_eq!(wide_tuple_sig.ret_class, AbiClass::ScalarTuple);
+        assert_eq!(wide_tuple_sig.ret_ownership, AbiOwnership::Copy);
         let tuple_list_value = Function {
             symbol: "octo_fn_tuple_list_value".to_string(),
             entry: 0,
@@ -3926,7 +3964,6 @@ mod tests {
         }
         for bad_ty in [
             Type::Tuple(vec![Type::Int, Type::Str]),
-            Type::Tuple(vec![Type::Int, Type::Bool, Type::Bool]),
             Type::Tuple(vec![Type::Int]),
             Type::List(Box::new(Type::Tuple(vec![Type::Int, Type::Str]))),
             Type::List(Box::new(Type::Option(Box::new(Type::Tuple(vec![

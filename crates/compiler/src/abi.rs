@@ -188,8 +188,8 @@ pub(crate) fn is_c_abi_scalar_option_bool_leaf(ty: &Ty) -> bool {
 /// [`is_c_abi_scalar_user_enum_type`] / [`is_c_abi_affine_user_enum_type`],
 /// one- or two-field scalar user structs validated through
 /// [`is_c_abi_scalar_struct_type`] (D354), standalone `Option`/`Result`
-/// leaves over those scalar structs (D356), two-element scalar structural
-/// tuples (D350), and nested lists of those.
+/// leaves over those scalar structs (D356), scalar structural tuples with
+/// `Int`/`Bool` elements (D350, D417), and nested lists of those.
 /// Other nested options remain rejected as list elements.
 fn is_c_abi_nested_list_element_type(ty: &Ty) -> bool {
     match ty {
@@ -201,7 +201,7 @@ fn is_c_abi_nested_list_element_type(ty: &Ty) -> bool {
         Ty::Option(_) if is_nested_str_option_shape(ty) => true,
         Ty::Option(inner) => match inner.as_ref() {
             Ty::Int | Ty::Bool | Ty::Str => true,
-            Ty::Tuple(_) if is_c_abi_scalar_tuple_type(inner.as_ref()) => true,
+            Ty::Tuple(_) if is_c_abi_scalar_tuple_payload_type(inner.as_ref()) => true,
             Ty::List(elem) => is_c_abi_list_element_type(elem),
             Ty::Struct(_) => true,
             ty if is_c_abi_mixed_str_result_type(ty) => true,
@@ -216,8 +216,8 @@ fn is_c_abi_nested_list_element_type(ty: &Ty) -> bool {
                 || (matches!(ok.as_ref(), Ty::Str) && matches!(err.as_ref(), Ty::Str))
                 || (matches!(ok.as_ref(), Ty::Int | Ty::Bool) && err.as_ref() == &Ty::Str)
                 || (ok.as_ref() == &Ty::Str && matches!(err.as_ref(), Ty::Int | Ty::Bool))
-                || (is_c_abi_scalar_tuple_type(ok.as_ref())
-                    && is_c_abi_scalar_tuple_type(err.as_ref()))
+                || (is_c_abi_scalar_tuple_payload_type(ok.as_ref())
+                    && is_c_abi_scalar_tuple_payload_type(err.as_ref()))
                 || (matches!(ok.as_ref(), Ty::Struct(_)) && matches!(err.as_ref(), Ty::Struct(_)))
                 || (is_c_abi_scalar_enum_payload_type(ok) && is_c_abi_scalar_enum_payload_type(err))
                 || c_abi_option_str_result_shape(ty).is_some()
@@ -236,8 +236,9 @@ fn is_c_abi_nested_list_element_type(ty: &Ty) -> bool {
 /// (Int|Bool, Int|Bool)]` leaves (D352), `Option[List[...]]` leaves,
 /// scalar- or affine-payload user enums validated by the resolver through
 /// [`is_c_abi_scalar_user_enum_type`] / [`is_c_abi_affine_user_enum_type`],
-/// two-element scalar structural tuples (D350), scalar-user-enum-payload
-/// `Option`/`Result` rows (D358), and recursively nested lists of those.
+/// scalar structural tuples with `Int`/`Bool` elements (D350, D417),
+/// scalar-user-enum-payload `Option`/`Result` rows (D358), and recursively
+/// nested lists of those.
 /// Other nested option shapes remain rejected as list elements.
 pub(crate) fn is_c_abi_list_element_type(ty: &Ty) -> bool {
     match ty {
@@ -249,7 +250,7 @@ pub(crate) fn is_c_abi_list_element_type(ty: &Ty) -> bool {
         Ty::Option(_) if is_nested_str_option_shape(ty) => true,
         Ty::Option(inner) => match inner.as_ref() {
             Ty::Int | Ty::Bool | Ty::Str => true,
-            Ty::Tuple(_) if is_c_abi_scalar_tuple_type(inner.as_ref()) => true,
+            Ty::Tuple(_) if is_c_abi_scalar_tuple_payload_type(inner.as_ref()) => true,
             Ty::List(elem) => is_c_abi_list_element_type(elem),
             Ty::Struct(_) => true,
             ty if is_c_abi_mixed_str_result_type(ty) => true,
@@ -264,8 +265,8 @@ pub(crate) fn is_c_abi_list_element_type(ty: &Ty) -> bool {
                 || (matches!(ok.as_ref(), Ty::Str) && matches!(err.as_ref(), Ty::Str))
                 || (matches!(ok.as_ref(), Ty::Int | Ty::Bool) && err.as_ref() == &Ty::Str)
                 || (ok.as_ref() == &Ty::Str && matches!(err.as_ref(), Ty::Int | Ty::Bool))
-                || (is_c_abi_scalar_tuple_type(ok.as_ref())
-                    && is_c_abi_scalar_tuple_type(err.as_ref()))
+                || (is_c_abi_scalar_tuple_payload_type(ok.as_ref())
+                    && is_c_abi_scalar_tuple_payload_type(err.as_ref()))
                 || (matches!(ok.as_ref(), Ty::Struct(_)) && matches!(err.as_ref(), Ty::Struct(_)))
                 || (is_c_abi_scalar_enum_payload_type(ok) && is_c_abi_scalar_enum_payload_type(err))
                 || c_abi_option_str_result_shape(ty).is_some()
@@ -288,7 +289,7 @@ pub(crate) fn c_abi_class(ty: &Ty) -> CAbiClass {
             _ if is_nested_str_option_shape(ty) => CAbiClass::NestedStrOption,
             Ty::Str => CAbiClass::StrOption,
             Ty::List(elem) if is_c_abi_list_element_type(elem) => CAbiClass::ListOption,
-            Ty::Tuple(_) if is_c_abi_scalar_tuple_type(inner) => CAbiClass::TupleOption,
+            Ty::Tuple(_) if is_c_abi_scalar_tuple_payload_type(inner) => CAbiClass::TupleOption,
             Ty::Struct(_) => CAbiClass::StructOption,
             inner if is_c_abi_mixed_str_result_type(inner) => CAbiClass::MixedResultOption,
             inner if is_c_abi_str_result_type(inner) => CAbiClass::StrResultOption,
@@ -307,7 +308,9 @@ pub(crate) fn c_abi_class(ty: &Ty) -> CAbiClass {
                 || (**ok == Ty::Str && matches!(err.as_ref(), Ty::Int | Ty::Bool))
             {
                 CAbiClass::MixedStrResult
-            } else if is_c_abi_scalar_tuple_type(ok) && is_c_abi_scalar_tuple_type(err) {
+            } else if is_c_abi_scalar_tuple_payload_type(ok)
+                && is_c_abi_scalar_tuple_payload_type(err)
+            {
                 CAbiClass::TupleResult
             } else if matches!(ok.as_ref(), Ty::Struct(_)) && matches!(err.as_ref(), Ty::Struct(_))
             {
@@ -328,17 +331,59 @@ pub(crate) fn c_abi_class(ty: &Ty) -> CAbiClass {
     }
 }
 
-/// True when `ty` is a two-element structural tuple whose fields are each
-/// `Int` or `Bool` (D349/D350). Such tuples map to the 16-byte C-ABI
-/// `%T.CTuple2 = { i64, i64 }` row with `Bool` fields normalized to 0/1.
-/// Other arities and aggregate fields remain unsupported; nested tuples
-/// remain rejected, while list elements (D350) and `Option`/`Result`
-/// payloads (D351) are supported.
+/// True when `ty` is a structural tuple with at least two fields, each
+/// `Int` or `Bool` (D349/D350, D417). Such tuples map to the C-ABI
+/// `%T.CTuple<N> = { i64, ... }` row with `N` words and `Bool` fields
+/// normalized to 0/1. Other element types remain unsupported; nested tuples
+/// remain rejected, while list elements (D350), arbitrary-arity standalone
+/// values (D417), and two-element `Option`/`Result` payloads (D351) are
+/// supported.
 pub(crate) fn is_c_abi_scalar_tuple_type(ty: &Ty) -> bool {
     let Ty::Tuple(elems) = ty else {
         return false;
     };
+    elems.len() >= 2 && elems.iter().all(|elem| matches!(elem, Ty::Int | Ty::Bool))
+}
+
+/// True when `ty` is a scalar structural tuple admissible as an
+/// `Option`/`Result` C-ABI payload: exactly two `Int`/`Bool` elements
+/// (D351). Wider scalar tuples stay rejected inside `Option`/`Result`.
+pub(crate) fn is_c_abi_scalar_tuple_payload_type(ty: &Ty) -> bool {
+    let Ty::Tuple(elems) = ty else {
+        return false;
+    };
     elems.len() == 2 && elems.iter().all(|elem| matches!(elem, Ty::Int | Ty::Bool))
+}
+
+/// Element count of a classified scalar tuple C-ABI value (D417).
+pub(crate) fn c_abi_scalar_tuple_arity(ty: &Ty) -> usize {
+    match ty {
+        Ty::Tuple(elems) if is_c_abi_scalar_tuple_type(ty) => elems.len(),
+        _ => unreachable!("scalar tuple type expected"),
+    }
+}
+
+/// C-ABI qword count of a scalar structural tuple with `arity` elements
+/// (D417): one qword per element (tuples have at least two elements).
+pub(crate) fn c_abi_scalar_tuple_c_words(arity: usize) -> usize {
+    arity.max(2)
+}
+
+/// Shared SysV placement of a scalar structural tuple with `arity` elements
+/// (D417): two-element tuples use two GP slots, wider tuples cross by memory
+/// (`byval` parameter and hidden `sret` return).
+pub(crate) fn c_abi_scalar_tuple_passing(arity: usize) -> CAbiArgPassing {
+    if arity > 2 {
+        CAbiArgPassing::Memory(arity * 8)
+    } else {
+        CAbiArgPassing::Gp(arity)
+    }
+}
+
+/// True when a scalar structural tuple row is wider than two qwords and
+/// therefore memory-passed/returned (D417).
+pub(crate) fn c_abi_scalar_tuple_is_memory(arity: usize) -> bool {
+    arity > 2
 }
 
 /// True for a fixed-width scalar vector `Vector[Int|Bool, N]` with
@@ -1235,13 +1280,52 @@ mod tests {
             Ty::Tuple(vec![Ty::Bool, Ty::Int]),
             Ty::Tuple(vec![Ty::Int, Ty::Int]),
             Ty::Tuple(vec![Ty::Bool, Ty::Bool]),
+            Ty::Tuple(vec![Ty::Int, Ty::Bool, Ty::Int]),
+            Ty::Tuple(vec![Ty::Bool, Ty::Int, Ty::Bool, Ty::Int]),
         ] {
             assert_eq!(c_abi_class(&ty), CAbiClass::ScalarTuple, "{ty:?}");
             assert!(is_c_abi_type(&ty), "{ty:?}");
             assert!(is_c_abi_scalar_tuple_type(&ty), "{ty:?}");
         }
+        assert_eq!(c_abi_scalar_tuple_arity(&tuple_a), 2);
+        assert_eq!(c_abi_scalar_tuple_c_words(2), 2);
+        assert_eq!(c_abi_scalar_tuple_c_words(4), 4);
+        assert_eq!(c_abi_scalar_tuple_passing(2), CAbiArgPassing::Gp(2));
+        assert_eq!(c_abi_scalar_tuple_passing(4), CAbiArgPassing::Memory(32));
+        assert!(!c_abi_scalar_tuple_is_memory(2));
+        assert!(c_abi_scalar_tuple_is_memory(3));
+        let triple = Ty::Tuple(vec![Ty::Int, Ty::Bool, Ty::Int]);
+        assert_eq!(c_abi_class(&triple), CAbiClass::ScalarTuple);
+        assert!(is_c_abi_type(&triple));
+        assert!(is_c_abi_scalar_tuple_type(&triple));
+        assert_eq!(c_abi_class(&list(triple.clone())), CAbiClass::List);
+        assert_eq!(c_abi_class(&list(list(triple.clone()))), CAbiClass::List);
+        assert_eq!(
+            c_abi_class(&option(list(triple.clone()))),
+            CAbiClass::ListOption
+        );
+        assert_eq!(c_abi_class(&option(triple.clone())), CAbiClass::Unsupported);
+        assert_eq!(
+            c_abi_class(&result(triple.clone(), triple.clone())),
+            CAbiClass::Unsupported
+        );
+        assert_eq!(
+            c_abi_class(&list(option(triple.clone()))),
+            CAbiClass::Unsupported
+        );
+        assert!(is_c_abi_scalar_tuple_payload_type(&tuple_a));
+        assert!(!is_c_abi_scalar_tuple_payload_type(&triple));
         assert!(!is_c_abi_scalar_tuple_type(&Ty::Int));
         assert!(!is_c_abi_scalar_tuple_type(&list(Ty::Int)));
+        assert!(!is_c_abi_scalar_tuple_type(&Ty::Tuple(vec![Ty::Int])));
+        assert!(!is_c_abi_scalar_tuple_type(&Ty::Tuple(vec![
+            Ty::Int,
+            Ty::Str
+        ])));
+        assert!(!is_c_abi_scalar_tuple_type(&Ty::Tuple(vec![
+            Ty::Int,
+            Ty::Tuple(vec![Ty::Int, Ty::Bool])
+        ])));
     }
 
     #[test]
@@ -1565,8 +1649,12 @@ mod tests {
             Ty::Struct("User".to_string()),
             Ty::Enum("Choice".to_string()),
             list(Ty::Tuple(vec![Ty::Int, Ty::Str])),
-            list(Ty::Tuple(vec![Ty::Int, Ty::Int, Ty::Bool])),
             list(Ty::Option(Box::new(Ty::Tuple(vec![Ty::Int, Ty::Str])))),
+            list(Ty::Option(Box::new(Ty::Tuple(vec![
+                Ty::Int,
+                Ty::Int,
+                Ty::Bool,
+            ])))),
             list(Ty::Result(
                 Box::new(Ty::Tuple(vec![Ty::Int, Ty::Bool])),
                 Box::new(Ty::Int),
@@ -1585,7 +1673,11 @@ mod tests {
                 Box::new(Ty::Int),
             ),
             Ty::Tuple(vec![Ty::Int, Ty::Str]),
-            Ty::Tuple(vec![Ty::Int, Ty::Int, Ty::Bool]),
+            Ty::Option(Box::new(Ty::Tuple(vec![Ty::Int, Ty::Int, Ty::Bool]))),
+            Ty::Result(
+                Box::new(Ty::Tuple(vec![Ty::Int, Ty::Bool, Ty::Int])),
+                Box::new(Ty::Tuple(vec![Ty::Int, Ty::Bool, Ty::Int])),
+            ),
             Ty::Tuple(vec![Ty::Int]),
             Ty::Tuple(vec![Ty::Int, Ty::Tuple(vec![Ty::Bool, Ty::Bool])]),
             deep_str_option.clone(),

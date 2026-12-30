@@ -2846,7 +2846,11 @@ changes them.
    elements through centralized `abi.rs` descriptors, LLVM/owned conversions,
    and wasm exports; D416 generalizes standalone and list-element scalar user
    structs to any non-empty `Int`/`Bool` field count with memory-passed wide
-   rows while keeping one-/two-field `Option`/`Result` payloads. D393
+   rows while keeping one-/two-field `Option`/`Result` payloads; D417
+   generalizes standalone and list-element scalar structural tuples to any
+   arity of at least two `Int`/`Bool` elements with `%T.CTuple<N>` rows,
+   memory-passed three-or-more-element tuples, and two-element-only
+   `Option`/`Result` payloads. D393
    removes the six-GP
    parameter limit for the existing classified C shapes through the shared
    SysV planner (scalar stack arguments, memory aggregates, whole-value
@@ -3713,7 +3717,11 @@ the worker execution breakdown.
    scalar vector values and list elements in the shared descriptors, owned
    x86-64 conversions, and wasm exports with LLVM/owned parity; D416 extends
    scalar user structs to arbitrary non-empty `Int`/`Bool` field counts for
-   standalone/list values with shared SysV memory placement for wide rows.
+   standalone/list values with shared SysV memory placement for wide rows;
+   D417 extends scalar structural tuples to arbitrary arities of at least two
+   `Int`/`Bool` elements with shared `%T.CTuple<N>` rows and SysV memory
+   placement for three-or-more-element tuples while keeping two-element-only
+   `Option`/`Result` payloads.
 3. **C8.3 profiles, targets, modules, native tests (P5–P8).** Forward
    `TargetProfile::clang_flags()` through owned assembly exe/library/link/
    rust-crate paths in `driver.rs` and remove owned profile gates in
@@ -3778,7 +3786,12 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    counts as standalone extern/export values and recursive C-ABI list
    elements, using `%T.CStruct_<Name>` rows of `max(2, field_count)` words and
    SysV `byval`/hidden-`sret` placement for three-or-more-field structs;
-   one-/two-field structs remain the only `Option`/`Result` payloads.
+   one-/two-field structs remain the only `Option`/`Result` payloads. D417
+   upgrades scalar structural tuples to any arity of at least two
+   `Int`/`Bool` elements as standalone extern/export values and recursive
+   C-ABI list elements, using `%T.CTuple<N>` rows of one word per element and
+   SysV `byval`/hidden-`sret` placement for three-or-more-element tuples;
+   exactly-two-element tuples remain the only `Option`/`Result` payloads.
 2. **C9.2 widen parameter/return budgets across backends.** Add SysV stack
    argument/return handling through shared `FnAbi` descriptors in LLVM and
    owned wrappers/calls, keep wasm flattening consistent, and remove
@@ -3813,7 +3826,11 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    `wasm_vec_b2_norm`, and `wasm_vec_rows_echo` exports with host checks and
    refreshed snapshots; D416 adds `wasm_struct4_next`, `wasm_struct4_make`,
    `wasm_struct4_rows_echo`, and `wasm_struct4_rows_make` exports for
-   four-field scalar structs with host checks and refreshed snapshots.
+   four-field scalar structs with host checks and refreshed snapshots; D417
+   adds `wasm_tuple3_next`, `wasm_tuple3_make`, `wasm_tuple4_make`,
+   `wasm_tuple4_rows_echo`, and `wasm_tuple3_rows_make` exports for
+   three- and four-element scalar tuples with host checks and refreshed
+   snapshots.
 
 ### C10 — Tooling, context interfaces, verification, benchmarks, and rollout
 

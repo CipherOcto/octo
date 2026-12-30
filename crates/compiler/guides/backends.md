@@ -98,6 +98,15 @@
     internal `sret` above that. `Option`/`Result` payloads and their list
     rows remain limited to one- or two-field scalar structs; zero-field and
     non-`Int`/`Bool`-field structs stay rejected (`E0009`).
+  - D417 generalizes standalone and C-ABI list-element scalar structural
+    tuples to any arity of at least two `Int`/`Bool` elements: named
+    `%T.CTuple<N>` rows carry one `i64` word per element, `Bool` elements
+    normalize to `0`/`1` in both directions, and `abi.rs` owns SysV placement
+    (two elements in two GP slots, three or more memory-passed with
+    `byval`/hidden `sret`). `Option`/`Result` payloads and their list rows
+    remain limited to exactly two-element scalar tuples; other tuple
+    positions, nested tuples, and non-`Int`/`Bool` elements stay rejected
+    (`E0009`).
   - pinned native Rust ABI: `extern "Rust":` / `export "Rust"` and
     `build --rust-crate` generated Rust crates (D026–D028), pinned to the
     measured `rust-1.96.0-x86_64-unknown-linux-gnu` profile (no aggregates or

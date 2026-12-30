@@ -21094,3 +21094,77 @@ Solution implemented in the driver/compiler:
   `docs/forward-design.md` §13 P8 and §14 C8.3, `docs/plan.md` history,
   `docs/handover.md` current state, pitfalls, and immediate next slice,
   `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D398 — Proof-lite conflicting symbolic-key conditional partitions — 2026-12-30 — accepted
+
+- **Context:** C6.1 called for conditional partition representation for
+  conflicting symbolic list-element keys. D191/D194/D195 tracked aliasable
+  symbolic and constant writes only when possibly aliasing entries stored the
+  same value (or were proven disjoint), so conflicting writes such as
+  `xs[i] = 5; xs[j] = 7` left later reads and writes out of fragment and
+  reported `unknown` even when the alias-free or same-key case was provable.
+- **Decision:** model conflicting parameter-backed list keys as explicit
+  conditional partitions:
+  - A symbolic-index write updates every possibly aliasing symbolic or
+    constant entry that stores a conflicting value into a fresh piecewise
+    symbol constrained `key == new_index => new_value` and
+    `key != new_index => old_value`; provably disjoint keys and equal values
+    are left untouched and the exact target key stores the new value. A
+    constant-index write symmetrically updates conflicting symbolic entries
+    under `key == slot`. Piecewise equality reuses literal-selection
+    conditional equations and now covers `Vector` leaves in addition to
+    scalar/string/struct/enum/literal-list shapes; parameter-backed nested
+    list leaves still fail out of fragment.
+  - Symbolic reads with tracked writes relate the read symbol conditionally to
+    each non-syntactically-disjoint symbolic/constant entry; constant reads
+    with symbolic writes return a cached piecewise symbol equal to the
+    matching symbolic value under `key == slot` and to the deterministic base
+    element otherwise. Unrelated symbolic reads remain tainted arbitrary
+    elements.
+  - Writes invalidate cached symbolic reads for the list base (including
+    summary constant-write application) so a post-write read cannot reuse a
+    pre-write symbol and acquire contradictory conditional facts.
+  - Lists with conditional partitions are marked `symbolic_partitioned`;
+    function result templates, return cases, and `mut ref` effect templates
+    containing such lists are rejected so partition bounds are never dropped
+    across calls. Summary key compatibility remains conservative.
+- **Implementation:** `crates/compiler/src/prove.rs`
+  (`ListVal::symbolic_partitioned`, `conditional_symbol_equal` vector arm,
+  `symbolic_element_current`, `symbolic_constant_element_with_writes`,
+  `invalidate_symbolic_reads`, `fresh_conditional_like`,
+  `conditional_update_value`, `symbolic_list_store`, `constant_list_store`,
+  `apply_constant_list_write`, `sym_contains_partitioned_list`, and summary
+  export guards).
+- **Tests and measured evidence (2026-12-30):**
+  - Compiler unit test `prove::tests::models_conflicting_symbolic_key_partitions`
+    covers second-key reads, `i == j` alias and `i != j` disjoint partition
+    proofs, disjunctive partition claims, constant/symbolic conflict
+    directions, struct leaves, stale-read invalidation, a failed alias case,
+    and summary safety (`unknown` instead of dropped partition facts).
+    Existing unit expectations for conflicting/stale-read cases
+    (`models_symbolic_list_writes_conservatively`,
+    `models_distinct_symbolic_list_write_keys`,
+    `supports_compatible_aliasable_symbolic_writes`,
+    `supports_compatible_constant_and_symbolic_list_writes`,
+    `uses_path_context_to_disprove_list_key_aliases`,
+    `refines_scaled_linear_equalities`) were updated to the now-exact
+    `proved`/`failed` verdicts.
+  - New prove fixture `conflicting_symbolic_keys` (8 proved, 1 failed,
+    1 unknown; exit 1) and updated precision golden expectations in
+    `aliasable_symbolic_writes` (`direct_conflict` proved),
+    `compatible_constant_symbolic_writes` (5 proved, 4 failed, 1 unknown;
+    exit 1), `path_disjoint_list_writes` (`direct_maybe_alias_conflict`
+    failed; exit 1), `scaled_coefficient_refinement`
+    (`scaled_nondivisible` proved), and `symbolic_write_unknown` (0 proved,
+    2 failed, 3 unknown; exit 1). Canonical counts live in the generated
+    handover block; matrix results are in `docs/ci-matrix.md`.
+- **Non-goals kept:** no new syntax, CLI, report format, runtime, cache, or
+  backend behavior; no summary export of partitioned-list facts; no
+  parameter-backed nested list/vector element conflict partitions; no change
+  to literal-selection caps, DNF cube budgets, or taint rules for unrelated
+  symbolic reads.
+- **Canonical docs:** `docs/design.md` proof-lite list-write/read rules,
+  `crates/compiler/guides/proof.md` symbolic-list invariants,
+  `docs/forward-design.md` §14 C6.1, `docs/plan.md` history,
+  `docs/handover.md` current state, pitfalls, and immediate next slice,
+  `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

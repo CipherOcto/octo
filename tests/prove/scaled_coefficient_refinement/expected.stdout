@@ -4,5 +4,5 @@ branch_scaled: ensures `result == 5`: proved
 scaled_chained: ensures `result == 2`: proved
 scaled_negative: ensures `result == 8`: proved
 scaled_failed: ensures `x == y`: failed
-scaled_nondivisible: ensures `result == 6`: unknown
-summary: 5 proved, 1 failed, 1 unknown
+scaled_nondivisible: ensures `result == 6`: proved
+summary: 6 proved, 1 failed, 0 unknown

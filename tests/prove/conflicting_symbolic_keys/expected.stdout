@@ -1,0 +1,11 @@
+second_written: ensures `result == 7`: proved
+alias_written: ensures `result == 7`: proved
+disjoint_written: ensures `result == 5`: proved
+partition_or: ensures `result == 5 or i == j`: proved
+const_read_partition: ensures `result == 5 or i != 0`: proved
+symbolic_after_const: ensures `result == 7 or i != 0`: proved
+struct_leaf: ensures `result == 1`: proved
+stale_read_invalidated: ensures `result == 7 or i != j`: proved
+wrong_alias: ensures `result == 7`: failed
+caller_alias: ensures `result == 7`: unknown
+summary: 8 proved, 1 failed, 1 unknown

@@ -2,6 +2,6 @@ direct_disjoint_const_sym: ensures `xs[0] == 5 and xs[i] == 6`: proved
 direct_disjoint_sym_const: ensures `xs[i] == 6 and xs[0] == 5`: proved
 direct_disjoint_sym_keys: ensures `xs[i] == 5 and xs[j] == 6`: proved
 direct_disjoint_sym_keys_rev: ensures `xs[j] == 6 and xs[i] == 5`: proved
-direct_maybe_alias_conflict: ensures `xs[0] == 5`: unknown
+direct_maybe_alias_conflict: ensures `xs[0] == 5`: failed
 direct_known_alias_branch: ensures `xs[i] == 5`: proved
-summary: 5 proved, 0 failed, 1 unknown
+summary: 5 proved, 1 failed, 0 unknown

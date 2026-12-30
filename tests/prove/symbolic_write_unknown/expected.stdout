@@ -1,6 +1,6 @@
-two_keys: ensures `result == 5`: unknown
-constant_after_symbolic: ensures `result == 5`: unknown
+two_keys: ensures `result == 5`: failed
+constant_after_symbolic: ensures `result == 5`: failed
 symbolic_after_constant: ensures `result == 5`: unknown
 other_read: ensures `result >= 0`: unknown
 other_index: ensures `result == 5`: unknown
-summary: 0 proved, 0 failed, 5 unknown
+summary: 0 proved, 2 failed, 3 unknown

@@ -1005,7 +1005,12 @@ semantics, tests, and measurements.
      silent DNF budget exhaustion, and D397 adds `octo test --native`
      per-test native executables with interpreter-parity output on LLVM and
      owned, uncached module-executable driver helpers, and selected-entry
-     symbol emission in the LLVM `@main` wrapper.
+     symbol emission in the LLVM `@main` wrapper, and D398 models conflicting
+     symbolic/constant parameter-backed list keys as fresh piecewise
+     conditional symbols with exact partition reads, read-cache invalidation
+     on writes, vector conditional equality, and partitioned-list
+     summary-export rejection, plus a `conflicting_symbolic_keys` prove
+     fixture and precision golden updates.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

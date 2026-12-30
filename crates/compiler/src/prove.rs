@@ -895,6 +895,11 @@ struct ListVal {
     /// to pair caller element identity on summary transfer (D192). Not part of
     /// value equality.
     symbolic_initial: BTreeMap<Lin, Sym>,
+    /// True once a conflicting symbolic or constant key write was modeled
+    /// with conditional partitions (D398). Partition facts live in proof
+    /// bounds, so function summaries reject partitioned lists rather than
+    /// dropping those facts across a call.
+    symbolic_partitioned: bool,
 }
 
 impl PartialEq for ListVal {
@@ -905,6 +910,7 @@ impl PartialEq for ListVal {
             && self.writes == other.writes
             && self.symbolic_writes == other.symbolic_writes
             && self.symbolic_havoc == other.symbolic_havoc
+            && self.symbolic_partitioned == other.symbolic_partitioned
     }
 }
 
@@ -1278,6 +1284,42 @@ fn collect_sym_vars(sym: &Sym, out: &mut BTreeSet<LinVar>) {
 
 /// Collect only Boolean-variable occurrences (`BF::Var`) so path
 /// substitution can target `bool_sub` instead of scalar `int_sub` (D162).
+/// True when a modeled value contains a list with conditional partition
+/// facts (D398). Those facts live only in proof bounds, so templates carrying
+/// such a list must not be exported as function summaries.
+fn sym_contains_partitioned_list(sym: &Sym) -> bool {
+    match sym {
+        Sym::List(list) => {
+            list.symbolic_partitioned
+                || list
+                    .items
+                    .as_ref()
+                    .is_some_and(|items| items.iter().flatten().any(sym_contains_partitioned_list))
+                || list.writes.values().any(sym_contains_partitioned_list)
+                || list
+                    .symbolic_writes
+                    .values()
+                    .any(sym_contains_partitioned_list)
+        }
+        Sym::Struct(container) => container
+            .fields
+            .iter()
+            .flatten()
+            .any(sym_contains_partitioned_list),
+        Sym::Enum(value) => value
+            .fields
+            .iter()
+            .flatten()
+            .any(sym_contains_partitioned_list),
+        Sym::Vector(value) => value
+            .items
+            .iter()
+            .flatten()
+            .any(sym_contains_partitioned_list),
+        Sym::Int(_) | Sym::Bool(_) | Sym::Str(_) => false,
+    }
+}
+
 fn collect_sym_bool_vars(sym: &Sym, out: &mut BTreeSet<LinVar>) {
     match sym {
         Sym::Bool(bf) => collect_bf_bool_vars(bf, out),
@@ -1513,6 +1555,7 @@ impl Fresh {
                 symbolic_writes: BTreeMap::new(),
                 symbolic_havoc: false,
                 symbolic_initial: BTreeMap::new(),
+                symbolic_partitioned: false,
             })),
             FieldShape::Struct(fields) => {
                 let mut out = Vec::with_capacity(fields.len());
@@ -1596,6 +1639,7 @@ impl Fresh {
                 symbolic_writes: BTreeMap::new(),
                 symbolic_havoc: false,
                 symbolic_initial: BTreeMap::new(),
+                symbolic_partitioned: false,
             }),
             Sym::Enum(_) => {
                 let id = self.next_id();
@@ -1645,6 +1689,7 @@ impl Fresh {
                 symbolic_writes: BTreeMap::new(),
                 symbolic_havoc: false,
                 symbolic_initial: BTreeMap::new(),
+                symbolic_partitioned: false,
             })),
             Sym::Enum(_) => {
                 let id = self.next_id();
@@ -1721,6 +1766,7 @@ impl Fresh {
                     symbolic_writes: BTreeMap::new(),
                     symbolic_havoc: false,
                     symbolic_initial: BTreeMap::new(),
+                    symbolic_partitioned: false,
                 }))
             }
             Sym::Struct(value) => {
@@ -1839,6 +1885,7 @@ impl Fresh {
                     symbolic_writes: BTreeMap::new(),
                     symbolic_havoc: false,
                     symbolic_initial: BTreeMap::new(),
+                    symbolic_partitioned: false,
                 }))
             }
         }
@@ -2395,6 +2442,7 @@ fn eval_expr(
                 symbolic_writes: BTreeMap::new(),
                 symbolic_havoc: false,
                 symbolic_initial: BTreeMap::new(),
+                symbolic_partitioned: false,
             }))
         }
         ExprKind::TupleLit(items) => {
@@ -2631,7 +2679,7 @@ fn eval_expr(
                 return Some(value.clone());
             }
             if !list.symbolic_writes.is_empty() {
-                return None;
+                return symbolic_constant_element_with_writes(&list, index, bounds, fresh);
             }
             let sym = fresh
                 .read_list_element(&list, index)
@@ -4234,6 +4282,7 @@ fn apply_constant_list_write(
     index: usize,
     value: Sym,
     context: Option<&BF>,
+    fresh: &mut Fresh,
 ) -> Option<Sym> {
     if list.symbolic_havoc || !constant_key_compatible(list, index, &value, context) {
         return None;
@@ -4245,6 +4294,7 @@ fn apply_constant_list_write(
     } else {
         out.writes.insert(index, value);
     }
+    invalidate_symbolic_reads(fresh, &out);
     Some(Sym::List(out))
 }
 
@@ -4408,7 +4458,7 @@ fn instantiate_list_template(
                 return None;
             }
             let index = usize::try_from(constant).ok()?;
-            return apply_constant_list_write(clist, index, value, syn.context.as_ref());
+            return apply_constant_list_write(clist, index, value, syn.context.as_ref(), syn.fresh);
         }
         if clist.items.is_some() || clist.symbolic_havoc {
             return None;
@@ -4455,7 +4505,8 @@ fn instantiate_list_template(
             let Sym::List(list) = current else {
                 return None;
             };
-            current = apply_constant_list_write(&list, index, value, syn.context.as_ref())?;
+            current =
+                apply_constant_list_write(&list, index, value, syn.context.as_ref(), syn.fresh)?;
         }
         return Some(current);
     }
@@ -4581,6 +4632,7 @@ fn instantiate_list_value(
         symbolic_writes,
         symbolic_havoc: false,
         symbolic_initial: BTreeMap::new(),
+        symbolic_partitioned: false,
     });
     Some(sym)
 }
@@ -4619,6 +4671,7 @@ fn instantiate_static_list(
         symbolic_writes: BTreeMap::new(),
         symbolic_havoc: false,
         symbolic_initial: BTreeMap::new(),
+        symbolic_partitioned: false,
     }))
 }
 
@@ -5401,6 +5454,7 @@ fn shape_value(shape: &FieldShape, path: LinVar) -> Option<Sym> {
             symbolic_writes: BTreeMap::new(),
             symbolic_havoc: false,
             symbolic_initial: BTreeMap::new(),
+            symbolic_partitioned: false,
         })),
         FieldShape::Struct(fields) => {
             let mut out = Vec::with_capacity(fields.len());
@@ -5439,6 +5493,7 @@ fn deterministic_param_sym(
             symbolic_writes: BTreeMap::new(),
             symbolic_havoc: false,
             symbolic_initial: BTreeMap::new(),
+            symbolic_partitioned: false,
         })),
         Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => leaf_symbol(ty, path),
         Ty::Struct(name) => {
@@ -5886,6 +5941,21 @@ fn conditional_symbol_equal(
             }
             Some(())
         }
+        (Sym::Vector(rv), Sym::Vector(iv)) => {
+            if rv.items.len() != iv.items.len() {
+                return None;
+            }
+            for (result_item, item) in rv.items.iter().zip(&iv.items) {
+                match (result_item, item) {
+                    (Some(result_item), Some(item)) => {
+                        conditional_symbol_equal(result_item, item, condition, bounds, fresh)?;
+                    }
+                    (None, None) => {}
+                    _ => return None,
+                }
+            }
+            Some(())
+        }
         (Sym::Enum(re), Sym::Enum(ie)) => {
             let disc = re.disc.as_ref()?.clone();
             if let Some(variant) = ie.variant {
@@ -5976,9 +6046,11 @@ fn list_symbolic_index_bounds(list: &ListVal, index: &Lin, bounds: &mut Vec<BF>)
     symbolic_index_bounds(&list.len, index, bounds)
 }
 
-/// Current modeled element for a symbolic list index (D141/D142): an exact
-/// symbolic write value when no aliasing write intervened, otherwise a
+/// Current modeled element for a symbolic list index (D141/D142/D398): an
+/// exact symbolic write value when that key is tracked, otherwise a
 /// deterministic arbitrary element symbol tainted as abstraction-dependent.
+/// When writes exist, conditional partition facts relate the read to every
+/// tracked key/value pair so affected aliases stay exact.
 fn symbolic_element_current(
     list: &ListVal,
     base: LinVar,
@@ -5997,26 +6069,131 @@ fn symbolic_element_current(
         return Some(value.clone());
     }
     let key = (base, index.clone());
-    if let Some(sym) = fresh.symbolic_elems.get(&key) {
-        return Some(sym.clone());
+    let sym = match fresh.symbolic_elems.get(&key) {
+        Some(sym) => sym.clone(),
+        None => {
+            let sym = fresh.fresh_for_shape(&shape)?;
+            fresh.taint_sym(&sym);
+            fresh.symbolic_elems.insert(key, sym.clone());
+            sym
+        }
+    };
+    if !list.symbolic_havoc && (!list.symbolic_writes.is_empty() || !list.writes.is_empty()) {
+        let mut new_bounds = Vec::new();
+        for (write_key, write_value) in &list.symbolic_writes {
+            if symbolic_keys_disjoint(write_key, index, None) {
+                continue;
+            }
+            let equal = lin_equality_bf(write_key, index)?;
+            conditional_symbol_equal(&sym, write_value, &equal, &mut new_bounds, fresh)?;
+        }
+        for (slot, write_value) in &list.writes {
+            let slot_lin = Lin::constant(*slot as i128);
+            if symbolic_keys_disjoint(&slot_lin, index, None) {
+                continue;
+            }
+            let equal = lin_equality_bf(&slot_lin, index)?;
+            conditional_symbol_equal(&sym, write_value, &equal, &mut new_bounds, fresh)?;
+        }
+        bounds.extend(new_bounds);
     }
-    let sym = fresh.fresh_for_shape(&shape)?;
-    fresh.taint_sym(&sym);
-    fresh.symbolic_elems.insert(key, sym.clone());
     Some(sym)
 }
 
-/// Store an exact symbolic-index element value (D142/D173/D191/D194). An
-/// existing tracked key is overwritten, and a new key is added only when every
-/// possibly aliasing existing key (symbolic or constant) stores the same
-/// value, so any possible alias remains consistent and leaves the modeled
-/// state sound; incompatible aliases fail the write so the caller reports
-/// `unknown`.
+/// Current modeled element for a constant list index when conflicting
+/// symbolic writes exist (D398). The result equals each symbolic key's value
+/// under `key == index` and the deterministic base element when no key
+/// matches, so constant reads remain exact across partitioned writes.
+fn symbolic_constant_element_with_writes(
+    list: &ListVal,
+    index: usize,
+    bounds: &mut Vec<BF>,
+    fresh: &mut Fresh,
+) -> Option<Sym> {
+    if list.symbolic_havoc {
+        return None;
+    }
+    let shape = list.elem_shape.clone()?;
+    list_index_bound(list, index, bounds)?;
+    let base_id = list_symbolic_base(&list.len)?;
+    let slot_lin = Lin::constant(index as i128);
+    let cache_key = (base_id, slot_lin.clone());
+    let sym = match fresh.symbolic_elems.get(&cache_key) {
+        Some(sym) => sym.clone(),
+        None => {
+            let sym = fresh.fresh_for_shape(&shape)?;
+            fresh.symbolic_elems.insert(cache_key, sym.clone());
+            sym
+        }
+    };
+    let base = fresh
+        .read_list_element(list, index)
+        .or_else(|| fresh.read_fresh_shape_element(list, index))?;
+    let mut new_bounds = Vec::new();
+    for (key, value) in &list.symbolic_writes {
+        let equal = lin_equality_bf(key, &slot_lin)?;
+        conditional_symbol_equal(&sym, value, &equal, &mut new_bounds, fresh)?;
+    }
+    let mut none_conditions = Vec::with_capacity(list.symbolic_writes.len());
+    for key in list.symbolic_writes.keys() {
+        let equal = lin_equality_bf(key, &slot_lin)?;
+        none_conditions.push(bf_not(equal));
+    }
+    let none = bf_and(none_conditions);
+    conditional_symbol_equal(&sym, &base, &none, &mut new_bounds, fresh)?;
+    bounds.extend(new_bounds);
+    Some(sym)
+}
+
+/// Invalidate cached symbolic reads for a list base after any write changes
+/// the list, so a read after the write cannot reuse a pre-write symbol and
+/// acquire contradictory conditional facts.
+fn invalidate_symbolic_reads(fresh: &mut Fresh, list: &ListVal) {
+    if let Some(base) = list_symbolic_base(&list.len) {
+        fresh.symbolic_elems.retain(|(entry, _), _| *entry != base);
+    }
+}
+
+/// Fresh piecewise value symbol with the same modeled shape as `old`
+/// (D398). Literal-backed/list/scalar/string/struct/enum/vector shapes reuse
+/// the literal selection constructors; parameter-backed list element shapes
+/// stay out of fragment until they can be constrained.
+fn fresh_conditional_like(old: &Sym, fresh: &mut Fresh) -> Option<Sym> {
+    fresh.fresh_literal_like(old)
+}
+
+/// Build a fresh symbol equal to `new_value` when `equal` holds and to `old`
+/// otherwise (D398). Fails out of fragment if conditional equality for either
+/// branch cannot be emitted.
+fn conditional_update_value(
+    old: &Sym,
+    new_value: &Sym,
+    equal: &BF,
+    bounds: &mut Vec<BF>,
+    fresh: &mut Fresh,
+) -> Option<Sym> {
+    if old == new_value {
+        return Some(old.clone());
+    }
+    let updated = fresh_conditional_like(old, fresh)?;
+    conditional_symbol_equal(&updated, new_value, equal, bounds, fresh)?;
+    let different = bf_not(equal.clone());
+    conditional_symbol_equal(&updated, old, &different, bounds, fresh)?;
+    Some(updated)
+}
+
+/// Store an exact symbolic-index element value (D142/D173/D191/D194/D398).
+/// An existing exact key is overwritten. Every other possibly aliasing key
+/// (symbolic or constant) that stores a conflicting value becomes a fresh
+/// piecewise symbol constrained by `key == index => new value` and
+/// `key != index => old value`; provably disjoint keys are left untouched.
+/// Incompatible shapes fail the write so the caller reports `unknown`.
 fn symbolic_list_store(
     list: &mut ListVal,
     index: Lin,
     value: Sym,
     bounds: &mut Vec<BF>,
+    fresh: &mut Fresh,
     context: Option<&BF>,
 ) -> bool {
     if list.items.is_some() || list.symbolic_havoc {
@@ -6025,12 +6202,93 @@ fn symbolic_list_store(
     if list_symbolic_index_bounds(list, &index, bounds).is_none() {
         return false;
     }
-    let context = context_with_bounds(context, bounds);
-    if symbolic_key_compatible(list, &index, &value, context.as_ref()) {
-        list.symbolic_writes.insert(index, value);
-        return true;
+    let check_context = context_with_bounds(context, bounds);
+    let mut out = list.clone();
+    let mut new_bounds = Vec::new();
+    let mut partitioned = list.symbolic_partitioned;
+    for (slot, old) in list.writes.clone() {
+        let slot_lin = Lin::constant(slot as i128);
+        if old == value || symbolic_keys_disjoint(&slot_lin, &index, check_context.as_ref()) {
+            continue;
+        }
+        let Some(equal) = lin_equality_bf(&slot_lin, &index) else {
+            return false;
+        };
+        let Some(updated) = conditional_update_value(&old, &value, &equal, &mut new_bounds, fresh)
+        else {
+            return false;
+        };
+        out.writes.insert(slot, updated);
+        partitioned = true;
     }
-    false
+    for (existing, old) in list.symbolic_writes.clone() {
+        if existing == index {
+            continue;
+        }
+        if old == value || symbolic_keys_disjoint(&existing, &index, check_context.as_ref()) {
+            continue;
+        }
+        let Some(equal) = lin_equality_bf(&existing, &index) else {
+            return false;
+        };
+        let Some(updated) = conditional_update_value(&old, &value, &equal, &mut new_bounds, fresh)
+        else {
+            return false;
+        };
+        out.symbolic_writes.insert(existing, updated);
+        partitioned = true;
+    }
+    out.symbolic_writes.insert(index, value);
+    out.symbolic_partitioned = partitioned;
+    invalidate_symbolic_reads(fresh, &out);
+    *list = out;
+    bounds.extend(new_bounds);
+    true
+}
+
+/// Store a constant-index element value (D398). Conflicting symbolic keys
+/// that may alias the constant slot become piecewise symbols constrained by
+/// `key == slot => new value` / `key != slot => old value`; the constant slot
+/// itself is exact.
+fn constant_list_store(
+    list: &mut ListVal,
+    index: usize,
+    value: Sym,
+    bounds: &mut Vec<BF>,
+    fresh: &mut Fresh,
+    context: Option<&BF>,
+) -> bool {
+    if list.items.is_some() || list.symbolic_havoc {
+        return false;
+    }
+    if list_index_bound(list, index, bounds).is_none() {
+        return false;
+    }
+    let check_context = context_with_bounds(context, bounds);
+    let slot_lin = Lin::constant(index as i128);
+    let mut out = list.clone();
+    let mut new_bounds = Vec::new();
+    let mut partitioned = list.symbolic_partitioned;
+    for (key, old) in list.symbolic_writes.clone() {
+        if old == value || symbolic_keys_disjoint(&key, &slot_lin, check_context.as_ref()) {
+            continue;
+        }
+        let Some(equal) = lin_equality_bf(&key, &slot_lin) else {
+            return false;
+        };
+        let Some(updated) = conditional_update_value(&old, &value, &equal, &mut new_bounds, fresh)
+        else {
+            return false;
+        };
+        out.symbolic_writes.insert(key, updated);
+        partitioned = true;
+    }
+    out.writes.insert(index, value);
+    out.symbolic_partitioned = partitioned;
+    invalidate_symbolic_reads(fresh, &out);
+    *list = out;
+    bounds.extend(new_bounds);
+    true
 }
 
 /// Exact symbolic-index write into a literal-backed list (D231). Every literal
@@ -7236,9 +7494,6 @@ fn write_place_path(
             if list.symbolic_havoc {
                 return false;
             }
-            if list_index_bound(list, *index, bounds).is_none() {
-                return false;
-            }
             // D182: an exact constant-index write only needs a bounded
             // modeled list, so freshly created nested lists (whose length is
             // an arbitrary variable rather than a parameter identity) can
@@ -7247,16 +7502,7 @@ fn write_place_path(
             // parameter-backed lists keep the path depth/index guards.
             if fresh_shape_list(&list.len) {
                 if rest.is_empty() {
-                    if !constant_key_compatible(
-                        list,
-                        *index,
-                        &value,
-                        context_with_bounds(context, bounds).as_ref(),
-                    ) {
-                        return false;
-                    }
-                    list.writes.insert(*index, value);
-                    return true;
+                    return constant_list_store(list, *index, value, bounds, fresh, context);
                 }
                 // D183: an unwritten nested element on a fresh-shape list is
                 // synthesized from the element shape and marked tainted so
@@ -7272,31 +7518,13 @@ fn write_place_path(
                 if !write_place_path(&mut element, rest, value, bounds, fresh, context) {
                     return false;
                 }
-                if !constant_key_compatible(
-                    list,
-                    *index,
-                    &element,
-                    context_with_bounds(context, bounds).as_ref(),
-                ) {
-                    return false;
-                }
-                list.writes.insert(*index, element);
-                return true;
+                return constant_list_store(list, *index, element, bounds, fresh, context);
             }
             if fresh.read_list_element(list, *index).is_none() {
                 return false;
             }
             if rest.is_empty() {
-                if !constant_key_compatible(
-                    list,
-                    *index,
-                    &value,
-                    context_with_bounds(context, bounds).as_ref(),
-                ) {
-                    return false;
-                }
-                list.writes.insert(*index, value);
-                return true;
+                return constant_list_store(list, *index, value, bounds, fresh, context);
             }
             let current = match list.writes.get(index) {
                 Some(existing) => Some(existing.clone()),
@@ -7308,16 +7536,7 @@ fn write_place_path(
             if !write_place_path(&mut element, rest, value, bounds, fresh, context) {
                 return false;
             }
-            if !constant_key_compatible(
-                list,
-                *index,
-                &element,
-                context_with_bounds(context, bounds).as_ref(),
-            ) {
-                return false;
-            }
-            list.writes.insert(*index, element);
-            true
+            constant_list_store(list, *index, element, bounds, fresh, context)
         }
         PlaceStep::Lane(index) => {
             let Sym::Vector(vector) = sym else {
@@ -7352,7 +7571,8 @@ fn write_place_path(
                 );
             }
             if rest.is_empty() {
-                let stored = symbolic_list_store(list, index.clone(), value, bounds, context);
+                let stored =
+                    symbolic_list_store(list, index.clone(), value, bounds, fresh, context);
                 if stored {
                     list.symbolic_initial.remove(index);
                 }
@@ -7370,7 +7590,7 @@ fn write_place_path(
             if !write_place_path(&mut element, rest, value, bounds, fresh, context) {
                 return false;
             }
-            if !symbolic_list_store(list, index.clone(), element, bounds, context) {
+            if !symbolic_list_store(list, index.clone(), element, bounds, fresh, context) {
                 return false;
             }
             if !had_write && !list.symbolic_initial.contains_key(index) {
@@ -7529,6 +7749,7 @@ fn substitute_sym(sym: &Sym, var: LinVar, replacement: &Lin) -> Option<Sym> {
                 }
                 out
             },
+            symbolic_partitioned: list.symbolic_partitioned,
         }),
         Sym::Struct(container) => Sym::Struct(StructVal {
             fields: container
@@ -7765,6 +7986,7 @@ impl<'a> ExecCtx<'a> {
                 symbolic_writes: BTreeMap::new(),
                 symbolic_havoc: false,
                 symbolic_initial: BTreeMap::new(),
+                symbolic_partitioned: false,
             })),
             Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => Some(self.fresh_unknown_enum()),
             Ty::Str => {
@@ -9894,6 +10116,7 @@ fn analyze_function<'a>(
                         symbolic_writes: BTreeMap::new(),
                         symbolic_havoc: false,
                         symbolic_initial: BTreeMap::new(),
+                        symbolic_partitioned: false,
                     }),
                 );
             }
@@ -10116,7 +10339,10 @@ fn analyze_function<'a>(
                 first = Some(sym.clone());
             }
         }
-        if same && let Some(sym) = first {
+        if same
+            && let Some(sym) = first
+            && !sym_contains_partitioned_list(&sym)
+        {
             let param_syms = identity_param_syms(function, defs);
             let mut result_bounds = Vec::new();
             if instantiate_value_template(
@@ -10160,6 +10386,10 @@ fn analyze_function<'a>(
                 valid = false;
                 break;
             };
+            if sym_contains_partitioned_list(template) {
+                valid = false;
+                break;
+            }
             let Some(mut maps) = build_condition_template_maps(
                 template,
                 &state.summary_path,
@@ -10233,6 +10463,10 @@ fn analyze_function<'a>(
                     valid = false;
                     break;
                 };
+                if sym_contains_partitioned_list(template) {
+                    valid = false;
+                    break;
+                }
                 let Some(mut maps) = build_condition_template_maps(
                     template,
                     &state.summary_path,
@@ -10358,6 +10592,7 @@ fn identity_param_syms(function: &Function, defs: TypeDefs<'_>) -> BTreeMap<u32,
                         symbolic_writes: BTreeMap::new(),
                         symbolic_havoc: false,
                         symbolic_initial: BTreeMap::new(),
+                        symbolic_partitioned: false,
                     }),
                 );
             }
@@ -10397,6 +10632,9 @@ fn template_valid_for_function(
     function: &Function,
     defs: TypeDefs<'_>,
 ) -> bool {
+    if sym_contains_partitioned_list(template) || sym_contains_partitioned_list(initial) {
+        return false;
+    }
     let param_syms = identity_param_syms(function, defs);
     let mut fresh = Fresh::new(0x6400_0000);
     let mut bounds = Vec::new();
@@ -11340,6 +11578,7 @@ mod tests {
                 symbolic_writes: BTreeMap::new(),
                 symbolic_havoc: false,
                 symbolic_initial: BTreeMap::new(),
+                symbolic_partitioned: false,
             })
         }
         if rows.len() == 1 {
@@ -12192,11 +12431,10 @@ mod tests {
         );
         assert_eq!(clause(&report, "store").verdict, Verdict::Proved);
         assert_eq!(clause(&report, "wrong").verdict, Verdict::Failed);
-        let unknown = clause(&report, "two_keys");
-        assert_eq!(unknown.verdict, Verdict::Unknown);
         assert_eq!(
-            unknown.provenance.unknown_causes,
-            vec![UnknownCause::OutOfFragment]
+            clause(&report, "two_keys").verdict,
+            Verdict::Failed,
+            "the possible alias makes the stale read genuinely fail (D398)"
         );
     }
 
@@ -12366,7 +12604,12 @@ def main():
     return
 ",
         );
-        for function in ["direct_alias", "after_both_same", "after_two_calls_same"] {
+        for function in [
+            "direct_alias",
+            "after_both_same",
+            "after_two_calls_same",
+            "direct_conflict",
+        ] {
             assert_eq!(
                 clause(&report, function).verdict,
                 Verdict::Proved,
@@ -12374,7 +12617,7 @@ def main():
             );
         }
         assert_eq!(clause(&report, "direct_wrong").verdict, Verdict::Failed);
-        for function in ["direct_conflict", "after_two_calls_diff", "after_both_diff"] {
+        for function in ["after_two_calls_diff", "after_both_diff"] {
             let clause = clause(&report, function);
             assert_eq!(
                 clause.verdict,
@@ -12497,27 +12740,28 @@ def main():
                 "{function} should prove"
             );
         }
-        assert_eq!(
-            clause(&report, "direct_const_symbolic_wrong").verdict,
-            Verdict::Failed
-        );
         for function in [
+            "direct_const_symbolic_wrong",
             "direct_const_symbolic_conflict",
             "direct_symbolic_const_conflict",
             "direct_untracked_constant",
-            "caller_symbolic_const_conflict",
         ] {
-            let clause = clause(&report, function);
             assert_eq!(
-                clause.verdict,
-                Verdict::Unknown,
-                "{function} should stay unknown"
-            );
-            assert_eq!(
-                clause.provenance.unknown_causes,
-                vec![UnknownCause::OutOfFragment]
+                clause(&report, function).verdict,
+                Verdict::Failed,
+                "{function} should report a genuine conflict counterexample"
             );
         }
+        let unknown = clause(&report, "caller_symbolic_const_conflict");
+        assert_eq!(
+            unknown.verdict,
+            Verdict::Unknown,
+            "partitioned summaries stay conservative"
+        );
+        assert_eq!(
+            unknown.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
     }
 
     #[test]
@@ -12587,11 +12831,10 @@ def main():
             Verdict::Proved,
             "requires i < j makes the i == j alias branch unreachable (D386)"
         );
-        let unknown = clause(&report, "direct_maybe_alias_conflict");
-        assert_eq!(unknown.verdict, Verdict::Unknown);
         assert_eq!(
-            unknown.provenance.unknown_causes,
-            vec![UnknownCause::OutOfFragment]
+            clause(&report, "direct_maybe_alias_conflict").verdict,
+            Verdict::Failed,
+            "possible alias with a conflicting value fails the stale-read claim"
         );
     }
 
@@ -12829,7 +13072,12 @@ def main():
         let report = report_for(
             "def scaled_same_key(xs: List[Int], a: Int, b: Int) -> Int:\n    requires a >= 0 and b >= 0 and a < len(xs) and b < len(xs) and 2 * a == 2 * b\n    ensures result == 6\n    xs[a] = 5\n    xs[b] = 6\n    return xs[b]\n\ndef scaled_offset(xs: List[Int], a: Int, b: Int) -> Int:\n    requires a >= 0 and b >= 0 and b + 1 < len(xs) and 2 * a == 2 * b + 2\n    ensures result == 11\n    xs[a] = 5\n    xs[b] = 6\n    return xs[a] + xs[b]\n\ndef scaled_chained(x: Int, y: Int, z: Int) -> Int:\n    requires 2 * x == 2 * y + 2 and 3 * y == 3 * z + 3\n    ensures result == 2\n    return x - z\n\ndef scaled_failed(x: Int, y: Int) -> Int:\n    requires 2 * x == 2 * y + 2\n    ensures x == y\n    return 0\n\ndef scaled_nondivisible(xs: List[Int], a: Int, b: Int) -> Int:\n    requires a >= 0 and b >= 0 and a < len(xs) and b < len(xs) and 2 * a == 3 * b\n    ensures result == 6\n    xs[a] = 5\n    xs[b] = 6\n    return xs[b]\n\ndef main():\n    return\n",
         );
-        for function in ["scaled_same_key", "scaled_offset", "scaled_chained"] {
+        for function in [
+            "scaled_same_key",
+            "scaled_offset",
+            "scaled_chained",
+            "scaled_nondivisible",
+        ] {
             assert_eq!(
                 clause(&report, function).verdict,
                 Verdict::Proved,
@@ -12837,10 +13085,6 @@ def main():
             );
         }
         assert_eq!(clause(&report, "scaled_failed").verdict, Verdict::Failed);
-        assert_eq!(
-            clause(&report, "scaled_nondivisible").verdict,
-            Verdict::Unknown
-        );
     }
 
     #[test]
@@ -13100,11 +13344,10 @@ def main():
             Verdict::Failed,
             "exact stored values report genuine failures"
         );
-        let alias = clause(&report, "alias_unknown");
-        assert_eq!(alias.verdict, Verdict::Unknown);
         assert_eq!(
-            alias.provenance.unknown_causes,
-            vec![UnknownCause::OutOfFragment]
+            clause(&report, "alias_unknown").verdict,
+            Verdict::Failed,
+            "the possible alias makes the stale read genuinely fail (D398)"
         );
     }
 
@@ -15109,6 +15352,36 @@ def main():
         };
         assert_eq!(budget.hints().len(), 1);
         assert!(budget.hints()[0].contains("split the obligation"));
+    }
+
+    #[test]
+    fn models_conflicting_symbolic_key_partitions() {
+        let report = report_for(
+            "struct Pair:\n    x: Int\n    y: Int\n\ndef second_written(xs: List[Int], i: Int, j: Int) -> Int:\n    ensures result == 7\n    xs[i] = 5\n    xs[j] = 7\n    return xs[j]\n\ndef alias_written(xs: List[Int], i: Int, j: Int) -> Int:\n    requires i == j\n    ensures result == 7\n    xs[i] = 5\n    xs[j] = 7\n    return xs[i]\n\ndef disjoint_written(xs: List[Int], i: Int, j: Int) -> Int:\n    requires i != j\n    ensures result == 5\n    xs[i] = 5\n    xs[j] = 7\n    return xs[i]\n\ndef partition_or(xs: List[Int], i: Int, j: Int) -> Int:\n    ensures result == 5 or i == j\n    xs[i] = 5\n    xs[j] = 7\n    return xs[i]\n\ndef const_read_partition(xs: List[Int], i: Int) -> Int:\n    ensures result == 5 or i != 0\n    xs[i] = 5\n    return xs[0]\n\ndef symbolic_after_const(xs: List[Int], i: Int) -> Int:\n    requires i >= 0 and i < len(xs)\n    ensures result == 7 or i != 0\n    xs[0] = 5\n    xs[i] = 7\n    return xs[0]\n\ndef struct_leaf(xs: List[Pair], i: Int, j: Int) -> Int:\n    requires i != j\n    ensures result == 1\n    xs[i] = Pair(1, 2)\n    xs[j] = Pair(3, 4)\n    return xs[i].x\n\ndef stale_read_invalidated(xs: List[Int], i: Int, j: Int) -> Int:\n    requires 0 <= i and i < len(xs) and 0 <= j and j < len(xs)\n    ensures result == 7 or i != j\n    a = xs[j]\n    xs[i] = 7\n    return xs[j]\n\ndef wrong_alias(xs: List[Int], i: Int, j: Int) -> Int:\n    requires i != j\n    ensures result == 7\n    xs[i] = 5\n    xs[j] = 7\n    return xs[i]\n\ndef fill_conflict(xs: mut ref List[Int], i: Int, j: Int) -> None:\n    xs[i] = 5\n    xs[j] = 7\n\ndef caller_alias(xs: mut ref List[Int], i: Int, j: Int) -> Int:\n    requires i == j\n    ensures result == 7\n    xs[i] = 1\n    fill_conflict(xs, i, j)\n    return xs[i]\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "second_written",
+            "alias_written",
+            "disjoint_written",
+            "partition_or",
+            "const_read_partition",
+            "symbolic_after_const",
+            "struct_leaf",
+            "stale_read_invalidated",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(clause(&report, "wrong_alias").verdict, Verdict::Failed);
+        let summary = clause(&report, "caller_alias");
+        assert_eq!(summary.verdict, Verdict::Unknown);
+        assert_eq!(
+            summary.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
     }
 
     #[test]

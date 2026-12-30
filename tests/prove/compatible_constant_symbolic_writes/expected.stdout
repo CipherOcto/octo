@@ -1,11 +1,11 @@
 direct_const_then_symbolic: ensures `xs[i] == 5 and xs[0] == 5`: proved
 direct_symbolic_then_const: ensures `xs[i] == 5 and xs[0] == 5`: proved
 direct_const_symbolic_wrong: ensures `xs[i] == 6`: failed
-direct_const_symbolic_conflict: ensures `xs[0] == 5`: unknown
-direct_symbolic_const_conflict: ensures `xs[i] == 5`: unknown
-direct_untracked_constant: ensures `xs[0] == 5`: unknown
+direct_const_symbolic_conflict: ensures `xs[0] == 5`: failed
+direct_symbolic_const_conflict: ensures `xs[i] == 5`: failed
+direct_untracked_constant: ensures `xs[0] == 5`: failed
 after_set_both: ensures `xs[i] == 5 and xs[0] == 5`: proved
 caller_const_then_symbolic: ensures `xs[i] == 5 and xs[0] == 5`: proved
 caller_symbolic_then_const: ensures `xs[i] == 5 and xs[0] == 5`: proved
 caller_symbolic_const_conflict: ensures `xs[i] == 5`: unknown
-summary: 5 proved, 1 failed, 4 unknown
+summary: 5 proved, 4 failed, 1 unknown

@@ -3440,8 +3440,14 @@ metadata, `interface.rs` (C4), `tests/prove/`, `octo-dev` legality evidence.
    a shared 256-node literal-tree budget (over-cap/over-budget selections stay
    `unknown`), nested-list known-variant enum writes have positive/negative
    fixture coverage, and DNF budget exhaustion returns `unknown` without
-   stderr debug output. Conditional partition representation for conflicting
-   symbolic keys and additional aggregate leaf shapes remain open.
+   stderr debug output. Implemented in D398: conflicting parameter-backed
+   symbolic and constant list keys update possibly aliasing entries to fresh
+   piecewise conditional symbols (`key == new_index => new_value` /
+   `key != new_index => old_value`), constant and symbolic reads select
+   through those partitions, cached reads are invalidated on writes, vector
+   leaves support conditional equality, and partitioned lists are rejected
+   from summary export. Parameter-backed nested list element conflict
+   partitions and remaining aggregate leaf shapes stay open.
 2. **C6.2 loop invariants and summary preservation.** Implement explicit
    invariant base/entry and step/preservation obligation checking in
    `prove.rs` using CFG loop regions and the C5.1 dataflow engine; havoc locals

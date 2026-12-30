@@ -154,10 +154,18 @@
   expression; counterexamples depending on that abstraction stay `unknown`
   (D141). Symbolic list-element writes are exact on pristine lists, updates of
   the same tracked symbolic key, or additional keys whose linear index differs
-  from every tracked key by a nonzero constant (D173), and compatible
-  aliasable keys with equal values are tracked (D191); incompatible aliasable
-  keys, constant writes/reads, and conflicting keys leave the state `unknown`
-  while genuine mismatches still fail (D142/D173).
+  from every tracked key by a nonzero constant (D173), compatible aliasable
+  keys with equal values are tracked (D191), and conflicting aliasable
+  symbolic/constant keys update every possibly aliasing entry to a fresh
+  piecewise symbol (`key == new_index => new_value`,
+  `key != new_index => old_value`); constant reads select the matching
+  symbolic value or deterministic base and symbolic reads relate tracked
+  non-disjoint entries conditionally (D398). Writes invalidate cached symbolic
+  reads for the list base, and lists marked `symbolic_partitioned` are
+  rejected from result/effect summaries so partition bounds are not dropped
+  across calls. Incompatible parameter-backed nested list element shapes and
+  unrelated symbolic writes remain conservative `unknown`, while genuine
+  mismatches still fail (D142/D173/D398).
   Proved call summaries apply only to same-program value- or immutable-`ref`-
   parameter functions (no `mut ref`) in a monotone fixpoint; call results are
   tainted so dependent counterexamples stay `unknown`, return-`None` functions

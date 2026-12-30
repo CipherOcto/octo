@@ -1034,12 +1034,16 @@ def main():
   stores a conflicting value (D191); a constant write and a symbolic write may
   coexist when every possibly aliasing entry stores the same value, and
   differing values are allowed when the current proof context proves the
-  linear keys can never be equal (D194/D195); exact constant reads and
-  compatible mixed summary transfers remain exact while an aliasable
-  distinct symbolic write that may equal, a conflicting constant write, or
-  an untracked constant read while symbolic writes exist leaves the modeled
-  state (`unknown`), and
-  symbolic reads at unrelated keys use fresh arbitrary tainted elements whose
+  linear keys can never be equal (D194/D195). Conflicting aliasable keys update
+  every possibly aliasing symbolic or constant entry to a fresh piecewise
+  symbol constrained `key == new_index => new_value` and
+  `key != new_index => old_value`; constant reads select the matching symbolic
+  value or deterministic base element, and symbolic reads relate tracked
+  non-disjoint entries conditionally while partitioned lists are rejected from
+  function summary export so bound facts are never dropped across calls
+  (D398). Compatible mixed summary transfers remain exact, while incompatible
+  parameter-backed nested list element shapes stay out of fragment; symbolic
+  reads at unrelated keys use fresh arbitrary tainted elements whose
   counterexamples stay `unknown` (D142). For a call to a same-program function
   whose parameters are value, immutable `ref`, or `mut ref` parameters and
   whose `ensures` clauses are proved in a monotone summary fixpoint, proof-lite
@@ -1213,7 +1217,10 @@ def main():
   ragged union slots sharing conditional length and leaf equalities (D248);
   DNF cubes are normalized and stronger subsumed
   cubes are pruned so repeated conditional facts from chained nested
-  symbolic-index writes stay within the deterministic cube cap (D245), with
+  symbolic-index writes stay within the deterministic cube cap (D245);
+  conflicting symbolic/constant keys update aliasing entries as piecewise
+  conditional symbols over scalar/string/struct/enum/literal-list/vector
+  leaves while partitioned lists stay out of summary export (D398), with
   cross-literal string content equality that
   remains on the opaque-content boundary reported `unknown`; obligations
   beyond

@@ -521,7 +521,10 @@ explicit `E0001` diagnostic and keeps user type names program-global
   `0 <= index < N` bounds as literal lists (D256), and constant lane place
   writes update modeled literal vector elements (including nested struct
   fields and later symbolic lane reads) while symbolic lane write targets and
-  unmodeled vectors stay out of fragment (D257); a failed subexpression that
+  unmodeled vectors stay out of fragment (D257); fixed-lane vector literals
+  are also selectable aggregate leaves inside literal list/nested-list/struct/
+  enum selection, sharing the 256-node selection budget with exact lane-arity
+  shape checks (D410); a failed subexpression that
   may mutate locals stays out of fragment. Vectors have no C or
   native Rust ABI mapping (`E0009` on ABI signatures). LLVM lowers them to
   `<N x i64>`/`<N x i1>` through the D112 typed IR primitives (with checked
@@ -1218,10 +1221,12 @@ explicit `E0001` diagnostic and keeps user type names program-global
   nested enum elements via D241 conditional discriminant/payload transfer,
   ragged widest-union results with conditional length and slot equations via
   D242, and payload-free opaque enum variants related by conditional
-  discriminants while un-cached payload access stays unknown via D243) select
+  discriminants while un-cached payload access stays unknown via D243, and
+  fixed-lane vector aggregate leaves including nested list/struct/enum
+  compositions via D410) select
   exactly through conditional element and leaf field equations for symbolic
-  indices (D226/D227/D228/D229/D230/D242/D243, bounded per-list cap 128 and
-  total literal-node budget 256 since D396), and direct symbolic-index writes
+  indices (D226/D227/D228/D229/D230/D242/D243/D410, bounded per-list cap 128
+  and total literal-node budget 256 since D396), and direct symbolic-index writes
   (including nested-list known-variant enum writes) into
   literal-backed lists, including nested place paths, rebuild fixed slots with
   conditional old/new equations so later constant and symbolic reads see exact

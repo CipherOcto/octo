@@ -3467,8 +3467,16 @@ metadata, `interface.rs` (C4), `tests/prove/`, `octo-dev` legality evidence.
    conflicting nested outer keys over inner constant slots, struct-field
    lists, and depth-3 nested lists partition with positive/negative/unknown
    fixture coverage while inner havoc, symbolic-write, or partitioned lists
-   and unwritten slots stay conservative. Remaining aggregate leaf shapes
-   stay open.
+   and unwritten slots stay conservative. Implemented in D410: fixed-lane
+   vector literals are selectable aggregate leaves in literal selection
+   (`literal_selectable_budget` charges lanes against the shared node budget,
+   shape validation/merging requires exact lane arity, `fresh_literal_like`/
+   `fresh_literal_union` recurse lane-by-lane, and conditional lane equality
+   covers list/vector reads and symbolic list-element/lane writes plus nested
+   lists, struct fields, and enum payloads), with positive/negative/unknown
+   fixture coverage. Every currently modeled `Sym` aggregate shape is
+   selectable; opaque, parameter-backed, over-budget, or shape-mismatched
+   leaves remain out of fragment.
 2. **C6.2 loop invariants and summary preservation.** Implement explicit
    invariant base/entry and step/preservation obligation checking in
    `prove.rs` using CFG loop regions and the C5.1 dataflow engine; havoc locals

@@ -1865,6 +1865,13 @@ impl Fresh {
                 }
                 Some(Sym::Struct(StructVal { fields }))
             }
+            Sym::Vector(value) => {
+                let mut items = Vec::with_capacity(value.items.len());
+                for item in &value.items {
+                    items.push(Some(self.fresh_literal_like(item.as_ref()?)?));
+                }
+                Some(Sym::Vector(VectorVal { items }))
+            }
             _ => Some(self.fresh_like(sym)),
         }
     }
@@ -1925,7 +1932,24 @@ impl Fresh {
                 Some(Sym::Struct(StructVal { fields }))
             }
             Sym::Enum(_) => Some(self.fresh_like(first)),
-            Sym::Vector(_) => None,
+            Sym::Vector(value) => {
+                let len = value.items.len();
+                let mut items = Vec::with_capacity(len);
+                for index in 0..len {
+                    let mut nested = Vec::with_capacity(alternatives.len());
+                    for alternative in alternatives {
+                        let Sym::Vector(other) = alternative else {
+                            return None;
+                        };
+                        if other.items.len() != len {
+                            return None;
+                        }
+                        nested.push(other.items.get(index)?.as_ref()?);
+                    }
+                    items.push(Some(self.fresh_literal_union(&nested)?));
+                }
+                Some(Sym::Vector(VectorVal { items }))
+            }
             Sym::List(_) => {
                 let mut max_len = 0usize;
                 let mut uniform = true;
@@ -5800,12 +5824,13 @@ fn literal_symbolic_element_with_len(
     Some(result)
 }
 
-/// Scalar, string, structural, and recursively uniform literal-list element
-/// shapes currently selected exactly for symbolic-index reads on literal-backed
-/// lists (D226/D227/D228/D229/D230). Strings require known literal content or
-/// a structural origin, enums must be known-variant literals whose payloads are
-/// themselves selectable, and nested lists must be literal-backed within the
-/// selection cap.
+/// Scalar, string, structural, fixed-vector, and recursively uniform
+/// literal-list element shapes currently selected exactly for symbolic-index
+/// reads on literal-backed lists (D226/D227/D228/D229/D230/D410). Strings
+/// require known literal content or a structural origin, enums must be
+/// known-variant literals whose payloads are themselves selectable, nested
+/// lists must be literal-backed within the selection cap, and vectors require
+/// every modeled lane to be selectable within the shared node budget.
 fn literal_selectable(sym: &Sym) -> bool {
     let mut budget = LITERAL_SELECTION_NODE_BUDGET;
     literal_selectable_budget(sym, &mut budget)
@@ -5839,7 +5864,10 @@ fn literal_selectable_budget(sym: &Sym, budget: &mut usize) -> bool {
                         .is_some_and(|field| literal_selectable_budget(field, budget))
                 })
         }
-        Sym::Vector(_) => false,
+        Sym::Vector(value) => value.items.iter().all(|item| {
+            item.as_ref()
+                .is_some_and(|item| literal_selectable_budget(item, budget))
+        }),
     }
 }
 
@@ -5852,6 +5880,7 @@ enum LiteralShape {
     List(Vec<LiteralShape>),
     Struct(Vec<LiteralShape>),
     Enum(BTreeMap<u32, Vec<LiteralShape>>),
+    Vector(Vec<LiteralShape>),
 }
 
 fn literal_shape(sym: &Sym) -> Option<LiteralShape> {
@@ -5888,14 +5917,21 @@ fn literal_shape(sym: &Sym) -> Option<LiteralShape> {
             }
             Some(LiteralShape::Enum(variants))
         }
-        Sym::Vector(_) => None,
+        Sym::Vector(value) => {
+            let mut lanes = Vec::with_capacity(value.items.len());
+            for item in &value.items {
+                lanes.push(literal_shape(item.as_ref()?)?);
+            }
+            Some(LiteralShape::Vector(lanes))
+        }
     }
 }
 
 /// Merge one alternative's ragged selection shape into an accumulated shape
 /// (D242). Lists may have different lengths: common positions must merge
 /// recursively and longer alternatives extend the shape with their remaining
-/// slots, while struct arities and repeated enum variant arities still match.
+/// slots, while struct arities, vector lane counts, and repeated enum variant
+/// arities still match.
 fn merge_literal_shape_ragged(into: &mut LiteralShape, next: &LiteralShape) -> Option<()> {
     match (into, next) {
         (LiteralShape::Leaf, LiteralShape::Leaf) => Some(()),
@@ -5933,6 +5969,15 @@ fn merge_literal_shape_ragged(into: &mut LiteralShape, next: &LiteralShape) -> O
                         into_variants.insert(*variant, next_fields.clone());
                     }
                 }
+            }
+            Some(())
+        }
+        (LiteralShape::Vector(into_lanes), LiteralShape::Vector(next_lanes)) => {
+            if into_lanes.len() != next_lanes.len() {
+                return None;
+            }
+            for (existing, incoming) in into_lanes.iter_mut().zip(next_lanes) {
+                merge_literal_shape_ragged(existing, incoming)?;
             }
             Some(())
         }
@@ -11792,6 +11837,59 @@ mod tests {
         // 3 rows * (1 list + 64 ints) + outer list = 196 nodes fits.
         let nested_fits = vec![vec![1i128; 64]; 3];
         assert!(literal_selectable(&literal_int_list(&nested_fits)));
+    }
+
+    #[test]
+    fn literal_selection_models_vector_aggregate_leaves() {
+        fn int(value: i128) -> Option<Sym> {
+            Some(Sym::Int(Lin::constant(value)))
+        }
+        fn vector(values: &[i128]) -> Sym {
+            Sym::Vector(VectorVal {
+                items: values.iter().map(|value| int(*value)).collect(),
+            })
+        }
+        fn list(items: Vec<Option<Sym>>) -> Sym {
+            Sym::List(ListVal {
+                len: Lin::constant(items.len() as i128),
+                items: Some(items),
+                elem_shape: None,
+                writes: BTreeMap::new(),
+                symbolic_writes: BTreeMap::new(),
+                symbolic_havoc: false,
+                symbolic_initial: BTreeMap::new(),
+                symbolic_partitioned: false,
+            })
+        }
+
+        assert!(literal_selectable(&list(vec![Some(vector(&[1, 2]))])));
+        assert!(literal_selectable(&list(vec![
+            Some(vector(&[1, 2])),
+            Some(vector(&[3, 4])),
+        ])));
+        // Vectors count every lane against the same 256-node selection budget.
+        assert!(literal_selectable(&list(vec![Some(vector(&vec![1; 253]))])));
+        assert!(!literal_selectable(&list(vec![Some(vector(&vec![
+            1;
+            255
+        ]))])));
+
+        let two = literal_shape(&vector(&[1, 2])).expect("vector shape");
+        let three = literal_shape(&vector(&[1, 2, 3])).expect("vector shape");
+        assert!(merge_literal_shape_ragged(&mut two.clone(), &three).is_none());
+
+        let left = vector(&[1, 2]);
+        let right = vector(&[3, 4]);
+        let mut fresh = Fresh::new(1);
+        let merged = fresh
+            .fresh_literal_union(&[&left, &right])
+            .expect("vector union");
+        let Sym::Vector(merged) = merged else {
+            panic!("expected vector union");
+        };
+        assert_eq!(merged.items.len(), 2);
+        let four = vector(&[1, 2, 3, 4]);
+        assert!(fresh.fresh_literal_union(&[&left, &four]).is_none());
     }
 
     #[test]

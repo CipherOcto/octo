@@ -1061,7 +1061,12 @@ semantics, tests, and measurements.
      predicate-mask/EVL stays deferred per D279 with no candidate/workload,
      the observability contract is the shared source-located runtime message
      format (DWARF/`.loc` still deferred), generic ABI/export stays `E0009`,
-     and S6/S7 rollout stays gated with LLVM as the default backend.
+     and S6/S7 rollout stays gated with LLVM as the default backend, and D410
+     extends proof-lite literal selection to fixed-lane vector aggregate
+     leaves (shared 256-node budget, exact lane-arity shape checks,
+     lane-wise fresh union and conditional equality, symbolic list-element
+     vector/lane reads and writes across nested list/struct/enum shapes) with
+     a prove fixture and unit coverage.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

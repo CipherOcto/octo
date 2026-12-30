@@ -224,7 +224,11 @@ public-CLI change, and D409 records the gate review (explicit parser rejection
 of `as *` glob imports with program-global type names, kept V3 predication
 deferral, shared source-located runtime observability contract with DWARF
 still deferred, kept generic ABI `E0009` rejection, and gated S6/S7 rollout
-with LLVM default).
+with LLVM default), and D410 extends proof-lite literal selection to
+fixed-lane vector aggregate leaves (shared 256-node budget, exact lane-arity
+shape checks, lane-wise fresh union and conditional equality, symbolic
+list-element vector/lane reads and writes across nested list/struct/enum
+shapes) with a prove fixture and unit coverage.
 
 The canonical pipeline is:
 
@@ -238,7 +242,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-30, current D409 suite):
+Measured on the current host (2026-12-30, current D410 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -258,12 +262,12 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 514 |
+| compiler unit tests | 515 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
 | trace cases | 48 |
-| prove cases | 237 |
+| prove cases | 238 |
 | wasm C exports | 192 |
 <!-- octo-dev counts end -->
 
@@ -2433,6 +2437,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   list in sync, and keep level-0..3 source growth valid for the level-scoped
   work assertion. New generators must compile under `compile_to_mir` across
   deterministic seeds before CLI replay coverage is added.
+- **Literal selection vector leaves (D410):** `Sym::Vector` is selectable as
+  an aggregate literal leaf only when every lane is selectable within the
+  shared 256-node budget; vectors have type-fixed lane counts, so ragged shape
+  merging and fresh literal unions reject mismatched lane counts while nested
+  list lengths still merge raggedly. Opaque/parameter-backed vectors,
+  out-of-budget literals, and shape mismatches stay `unknown`; keep vector
+  summary export rules and partitioned-list rejection unchanged.
 - **Gate-review boundaries (D409):** glob imports (`as *`) are rejected by
   the parser with a dedicated `E0001` diagnostic; user type names stay
   program-global and unqualified. V3 mask/EVL syntax and IR stay deferred per
@@ -2519,7 +2530,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D409 is the latest recorded slice (gate review: explicit `as *` glob-import
+D410 is the latest recorded slice (proof-lite literal selection over
+fixed-lane vector aggregate leaves with shared node-budget accounting,
+exact lane-arity shape validation, lane-wise fresh union/conditional
+equality, nested list/struct/enum vector reads and symbolic vector/lane
+writes, unit coverage, and the `literal_vector_aggregate_index` prove
+fixture), following D409 (gate review: explicit `as *` glob-import
 parser rejection with program-global type names, kept D279 V3 predication
 deferral, shared source-located runtime observability contract with DWARF
 deferred, kept generic ABI `E0009` rejection, and gated S6/S7 rollout with

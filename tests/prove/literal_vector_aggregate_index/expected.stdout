@@ -1,0 +1,15 @@
+list_vector_const: ensures `result == 2`: proved
+list_vector_symbolic: ensures `result == 2 or result == 4`: proved
+list_vector_lane: ensures `result >= 1 and result <= 4`: proved
+list_vector_lane_exact: ensures `result == 4`: proved
+list_vector_lane_wrong: ensures `result == 2`: failed
+nested_list_vector: ensures `result == 2 or result == 4`: proved
+ragged_list_vector: ensures `result == 2 or result == 4`: proved
+list_struct_vector: ensures `result == 2 or result == 4`: proved
+list_enum_vector: ensures `result == 2 or result == 4`: proved
+list_enum_vector_mixed: ensures `result == 0 or result == 2`: proved
+list_vector_write: ensures `result == 9`: proved
+list_vector_lane_write: ensures `result == 9`: proved
+list_vector_lane_write_other: ensures `result == 2 or result == 4`: proved
+param_list_vector: ensures `result == 2`: unknown
+summary: 12 proved, 1 failed, 1 unknown

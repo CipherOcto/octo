@@ -21786,3 +21786,59 @@ Solution implemented in the driver/compiler:
   slice, `docs/ci-matrix.md` workspace marker,
   `crates/compiler/guides/frontend.md`,
   `crates/compiler/guides/backends.md`, and `README.md` decision range.
+
+## D410 — Proof-lite literal selection over fixed-lane vector aggregate leaves — 2026-12-30 — accepted
+
+- **Context:** D396/D398/D400 completed symbolic-index literal selection and
+  conditional partitions for lists, nested lists, strings, structs, and enums,
+  but `literal_selectable_budget`, `literal_shape`, and
+  `fresh_literal_union` still rejected `Sym::Vector`. That left vector
+  literals as elements of literal lists, nested lists, struct fields, and enum
+  payloads out of the proof-lite fragment even though standalone vector
+  literals, constant/symbolic lane reads, and lane writes were already modeled
+  (D253–D257). C6.1 lists remaining aggregate leaf shapes as open work.
+- **Decision:** make fixed-lane vectors selectable aggregate leaves wherever
+  literal selection already supports lists/structs/enums:
+  - `literal_selectable_budget` accepts a `Sym::Vector` when every modeled
+    lane is selectable, charging the vector node and each lane against the
+    existing shared 256-node selection budget (no new vector-specific cap).
+  - `LiteralShape` gains `LiteralShape::Vector(Vec<LiteralShape>)`;
+    `literal_shape` extracts lane shapes, and ragged-shape merging requires
+    identical vector lane counts while recursively merging lane shapes (vector
+    arity is type-fixed, unlike ragged list lengths).
+  - `fresh_literal_like` recurses lane-by-lane, and `fresh_literal_union`
+    unions matching-arity vector alternatives lane-by-lane, rejecting
+    mismatched lane counts; existing `conditional_symbol_equal` vector lane
+    equations then relate selected result lanes to each alternative lane under
+    the selection condition.
+  - Reads and writes through nested places work through the existing literal
+    selection, `read_place_path`, `write_place_path`, and
+    `symbolic_literal_list_store` paths: list-of-vector symbolic-index reads
+    with constant or symbolic lane selection, nested/ragged list-of-vector
+    reads, struct-field and enum-payload vector lanes, and list-of-vector
+    symbolic-index whole-value or lane writes.
+- **Soundness boundary:** parameter-backed or unmodeled vector contents,
+  out-of-budget literal trees, inconsistent vector lane counts, and opaque
+  nested leaves remain out of fragment and yield `unknown`; no new assumption
+  or injectivity fact is introduced.
+- **Implementation:** `crates/compiler/src/prove.rs` (`literal_selectable_budget`,
+  `LiteralShape`, `literal_shape`, `merge_literal_shape_ragged`,
+  `fresh_literal_like`, `fresh_literal_union`).
+- **Tests:** compiler unit test
+  `literal_selection_models_vector_aggregate_leaves` pins vector selectability,
+  shared node-budget limits, lane-count shape rejection, and vector union
+  modeling; new prove fixture
+  `tests/prove/literal_vector_aggregate_index` covers constant/symbolic lane
+  selection, symbolic `.lane(j)`, wrong verdicts, nested and ragged
+  list-of-vector shapes, struct-vector and enum-vector payloads (including
+  mixed variants), symbolic whole-vector and lane writes with sibling
+  preservation, and an unmodeled parameter-backed unknown case. Canonical
+  counts live in the generated handover block; matrix results are in
+  `docs/ci-matrix.md`.
+- **Non-goals kept:** no new vector width/lane-index semantics, no summary
+  export of partitioned lists, no opaque lane contents, and no unbounded
+  literal-selection cap change.
+- **Canonical docs:** `docs/design.md` proof-lite literal selection and vector
+  notes, `docs/forward-design.md` §14 C6.1, `docs/plan.md` history,
+  `docs/handover.md` current state, pitfalls, and immediate next slice,
+  `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

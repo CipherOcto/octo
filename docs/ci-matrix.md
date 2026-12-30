@@ -37,7 +37,7 @@ devtool audits, and the formatter fixture sweep.
 
 ## Measured matrix (2026-12-30)
 
-Workspace at `D409`; Rust 1.96.0 for every leg (no external crates);
+Workspace at `D410`; Rust 1.96.0 for every leg (no external crates);
 `cargo fmt --all -- --check` clean on each leg. Each row ran the full workspace
 suite through `./scripts/ci.sh` at the current commit.
 

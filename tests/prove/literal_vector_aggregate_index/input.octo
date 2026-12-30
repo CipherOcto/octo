@@ -1,0 +1,105 @@
+import prelude
+
+enum MaybeVec:
+    Has(Vector[Int, 2])
+    Empty
+
+struct Holder:
+    v: Vector[Int, 2]
+
+def list_vector_const(i: Int) -> Int:
+    requires i == 0
+    ensures result == 2
+    xs: List[Vector[Int, 2]] = [[1, 2], [3, 4]]
+    return xs[i][1]
+
+def list_vector_symbolic(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 2 or result == 4
+    xs: List[Vector[Int, 2]] = [[1, 2], [3, 4]]
+    return xs[i][1]
+
+def list_vector_lane(i: Int, j: Int) -> Int:
+    requires i >= 0 and i < 2 and j >= 0 and j < 2
+    ensures result >= 1 and result <= 4
+    xs: List[Vector[Int, 2]] = [[1, 2], [3, 4]]
+    return xs[i].lane(j)
+
+def list_vector_lane_exact(i: Int, j: Int) -> Int:
+    requires i == 1 and j == 1
+    ensures result == 4
+    xs: List[Vector[Int, 2]] = [[1, 2], [3, 4]]
+    return xs[i].lane(j)
+
+def list_vector_lane_wrong(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 2
+    xs: List[Vector[Int, 2]] = [[1, 2], [3, 4]]
+    return xs[i][1]
+
+def nested_list_vector(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 2 or result == 4
+    xs: List[List[Vector[Int, 2]]] = [[[1, 2]], [[3, 4]]]
+    return xs[i][0][1]
+
+def ragged_list_vector(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 2 or result == 4
+    xs: List[List[Vector[Int, 2]]] = [[[1, 2]], [[3, 4], [5, 6]]]
+    return xs[i][0][1]
+
+def list_struct_vector(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 2 or result == 4
+    xs: List[Holder] = [Holder([1, 2]), Holder([3, 4])]
+    return xs[i].v[1]
+
+def list_enum_vector(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 2 or result == 4
+    xs: List[MaybeVec] = [MaybeVec.Has([1, 2]), MaybeVec.Has([3, 4])]
+    match xs[i]:
+        case MaybeVec.Has(v):
+            return v[1]
+        case MaybeVec.Empty:
+            return 0
+
+def list_enum_vector_mixed(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 0 or result == 2
+    xs: List[MaybeVec] = [MaybeVec.Has([1, 2]), MaybeVec.Empty]
+    match xs[i]:
+        case MaybeVec.Has(v):
+            return v[1]
+        case MaybeVec.Empty:
+            return 0
+
+def list_vector_write(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 9
+    xs: List[Vector[Int, 2]] = [[1, 2], [3, 4]]
+    xs[i] = [9, 9]
+    return xs[i][0]
+
+def list_vector_lane_write(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 9
+    xs: List[Vector[Int, 2]] = [[1, 2], [3, 4]]
+    xs[i][0] = 9
+    return xs[i][0]
+
+def list_vector_lane_write_other(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 2 or result == 4
+    xs: List[Vector[Int, 2]] = [[1, 2], [3, 4]]
+    xs[i][0] = 9
+    return xs[i][1]
+
+def param_list_vector(xs: List[Vector[Int, 2]], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures result == 2
+    return xs[i][1]
+
+def main():
+    return

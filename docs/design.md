@@ -532,8 +532,12 @@ explicit `E0001` diagnostic and keeps user type names program-global
   are also selectable aggregate leaves inside literal list/nested-list/struct/
   enum selection, sharing the 256-node selection budget with exact lane-arity
   shape checks (D410); a failed subexpression that
-  may mutate locals stays out of fragment. Vectors have no C or
-  native Rust ABI mapping (`E0009` on ABI signatures). LLVM lowers them to
+  may mutate locals stays out of fragment. Fixed-width scalar vectors `Vector[Int|Bool, N]` (`1..=16`) have a C ABI
+  mapping (D415): standalone extern/export values and C-ABI list elements use
+  a named `%T.CVector_<N> = type { i64, ... }` aggregate of `N` `i64` words
+  with `Bool` lanes normalized to `0`/`1` in both directions; other vector
+  element types, lane counts outside `1..=16`, `Option`/`Result` over
+  vectors, and native Rust ABI vector signatures remain rejected (`E0009`). LLVM lowers them to
   `<N x i64>`/`<N x i1>` through the D112 typed IR primitives (with checked
   vector overflow intrinsics only when used). No floats, tensors, dynamic
   widths, vector slices/arbitrary swizzles, or automatic vectorization
@@ -1359,7 +1363,8 @@ explicit `E0001` diagnostic and keeps user type names program-global
     stack bytes exceed the signed 32-bit displacement remain rejected. The
     pinned native Rust ABI profile stays six-slot and does not use this
     planner.
-  - `List[T]` over `Int`, `Bool`, `Str`, scalar-payload `Option`/`Result`
+  - `List[T]` over `Int`, `Bool`, `Str`, fixed-width scalar vectors
+    `Vector[Int|Bool, N]` (`1..=16`, D415), scalar-payload `Option`/`Result`
     (D321), scalar-payload user enums (zero or one `Int`/`Bool` payload per
     variant, D343), scalar-user-enum-payload `Option`/`Result` values
     (standalone D357 and `List[Option[E]]`/`List[Result[E1, E2]]` rows D358),
@@ -1396,7 +1401,8 @@ explicit `E0001` diagnostic and keeps user type names program-global
     flattened/sret aggregates), including affine enum leaves,
     `Option[List[...]]` elements (D323–D326), scalar- and affine-payload
     user-enum list rows, standalone scalar- and affine-payload user-enum
-    values (D343–D348), and two-element scalar tuples `(Int|Bool, Int|Bool)`
+    values (D343–D348), standalone fixed-width scalar vectors and their list
+    rows (D415), and two-element scalar tuples `(Int|Bool, Int|Bool)`
     as standalone values or list elements (D349/D350), as standalone
     `Option`/`Result` payloads (D351), as `Option`/`Result` elements of
     C-ABI lists and nested lists (D352), standalone one- or two-field
@@ -1895,6 +1901,24 @@ explicit `E0001` diagnostic and keeps user type names program-global
     conversion is stride-aware and normalizes tags/`Bool` fields and zeroes
     inactive/absent words in both directions. Zero-field structs, structs with
     three or more fields, and non-scalar fields remain rejected.
+  Standalone and list-element fixed-width scalar vectors (D415, C ABI only)
+    admit `Vector[Int, N]` and `Vector[Bool, N]` with lane count `N` in
+    `1..=16` as extern/export parameters and returns and as C-ABI list
+    elements (`List[Vector[...]]`, recursively nested lists, and
+    `Option[List[...]]` compositions). Each value and plain list row maps to a
+    named `%T.CVector_<N> = type { i64, ... }` aggregate of `N` `i64` words
+    (one word per lane, emitted only when used and shared by equal lane
+    counts); `Bool` lanes normalize to `0`/`1` in both directions (non-zero
+    to true inward, zero/one mask outward). Native SysV placement is owned by
+    the shared `abi.rs` planner: one- and two-lane vectors use general-purpose
+    slots directly, while three-or-more-lane vectors are memory-passed
+    (`byval` parameter and hidden `sret` return). LLVM and owned x86-64 share
+    the classification and placement; wasm32 uses the same flattened/sret
+    conventions as the other scalar aggregates, and list rows go through the
+    shared `%T.CList` conversions. Other vector element types, lane counts
+    outside `1..=16`, `Option`/`Result` over vectors, and Rust-ABI vector
+    signatures remain rejected. Vectors stay copy values with unchanged
+    internal layout and semantics.
   Affine-payload user enums (D346/D347, C ABI list elements and standalone
   parameters and returns) are mapped as
   list elements (`List[E]`, recursively nested `List[List[E]]`, and composed

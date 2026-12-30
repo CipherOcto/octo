@@ -5505,6 +5505,52 @@ for (const [which, expected, active] of [
   e.octo_free(out);
 }
 
+const vecSum = e.wasm_vec4_sum(1n, 2n, 3n, 4n);
+check(vecSum === 10n, `vec4 sum ${vecSum}`);
+console.log(`wasm_vec4_sum=${vecSum}`);
+
+const vecMakeOut = e.octo_alloc(32n);
+e.wasm_vec4_make(vecMakeOut);
+const vecMade = [0, 1, 2, 3].map((lane) =>
+  Number(dv().getBigInt64(Number(vecMakeOut) + lane * 8, true)),
+);
+check(vecMade.join(",") === "1,2,3,4", `vec4 make ${vecMade}`);
+console.log(`wasm_vec4_make=${vecMade.join(",")}`);
+e.octo_free(vecMakeOut);
+
+const vecBoolOut = e.octo_alloc(16n);
+e.wasm_vec_b2_norm(vecBoolOut, 5n, 0n);
+const vecBool = [0, 1].map((lane) =>
+  Number(dv().getBigInt64(Number(vecBoolOut) + lane * 8, true)),
+);
+check(vecBool.join(",") === "1,0", `vec bool norm ${vecBool}`);
+console.log(`wasm_vec_b2_norm=${vecBool.join(",")}`);
+e.octo_free(vecBoolOut);
+
+const vecRowsOut = e.octo_alloc(16n);
+const vecRowsInput = e.octo_alloc(48n);
+for (const [index, row] of [[1, 2, 3], [4, 5, 6]].entries()) {
+  for (const [lane, value] of row.entries()) {
+    dv().setBigInt64(Number(vecRowsInput) + index * 24 + lane * 8, BigInt(value), true);
+  }
+}
+e.wasm_vec_rows_echo(vecRowsOut, vecRowsInput, 2n);
+const vecRows = readCList(vecRowsOut);
+const vecRowsText = [];
+for (let index = 0; index < vecRows.len; index += 1) {
+  const base = vecRows.ptr + index * 24;
+  vecRowsText.push(
+    [0, 1, 2].map((lane) =>
+      Number(dv().getBigInt64(base + lane * 8, true)),
+    ).join(","),
+  );
+}
+const vecRowsRendered = `${vecRows.len}:${vecRowsText.join(";")}`;
+check(vecRowsRendered === "2:1,2,3;4,5,6", `vec rows echo ${vecRowsRendered}`);
+console.log(`wasm_vec_rows_echo=${vecRowsRendered}`);
+e.octo_free(vecRows.ptr);
+e.octo_free(vecRowsOut);
+
 e.octo_runtime_finish();
 console.log("wasm_finish=ok");
 

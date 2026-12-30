@@ -170,6 +170,7 @@ pub enum AbiClass {
     EnumResult,
     ScalarTuple,
     ScalarStruct,
+    ScalarVector,
     None,
     Unsupported,
 }
@@ -203,6 +204,7 @@ impl AbiClass {
             AbiClass::EnumResult => "enum-result",
             AbiClass::ScalarTuple => "scalar-tuple",
             AbiClass::ScalarStruct => "scalar-struct",
+            AbiClass::ScalarVector => "scalar-vector",
             AbiClass::None => "none",
             AbiClass::Unsupported => "unsupported",
         }
@@ -298,6 +300,15 @@ fn is_c_abi_scalar_struct(ty: &Type) -> bool {
         && fields
             .iter()
             .all(|field| matches!(field, Type::Int | Type::Bool))
+}
+
+/// True for a fixed-width scalar vector `Vector[Int|Bool, N]` with `N` in
+/// `1..=16` (D415).
+fn is_c_abi_scalar_vector(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Vector { lanes, .. } if (1..=16).contains(lanes)
+    )
 }
 
 /// True for a scalar enum-shaped 2-qword C-ABI payload (D361): a user enum
@@ -421,6 +432,7 @@ fn is_c_abi_nested_list_elem(ty: &Type) -> bool {
         Type::Int | Type::Bool | Type::Str => true,
         ty if is_c_abi_scalar_tuple(ty) => true,
         ty if is_c_abi_scalar_struct(ty) => true,
+        ty if is_c_abi_scalar_vector(ty) => true,
         ty if is_c_abi_scalar_user_enum(ty) || is_c_abi_affine_user_enum(ty) => true,
         Type::List(inner) => is_c_abi_nested_list_elem(inner),
         Type::Option(inner) => {
@@ -460,6 +472,7 @@ fn is_c_abi_list_elem(ty: &Type) -> bool {
         Type::Int | Type::Bool | Type::Str => true,
         ty if is_c_abi_scalar_tuple(ty) => true,
         ty if is_c_abi_scalar_struct(ty) => true,
+        ty if is_c_abi_scalar_vector(ty) => true,
         ty if is_c_abi_scalar_user_enum(ty) || is_c_abi_affine_user_enum(ty) => true,
         Type::List(inner) => is_c_abi_nested_list_elem(inner),
         Type::Option(inner) => {
@@ -550,6 +563,7 @@ fn c_abi_class(ty: &Type) -> AbiClass {
         }
         ty if is_c_abi_scalar_tuple(ty) => AbiClass::ScalarTuple,
         ty if is_c_abi_scalar_struct(ty) => AbiClass::ScalarStruct,
+        ty if is_c_abi_scalar_vector(ty) => AbiClass::ScalarVector,
         ty if is_c_abi_scalar_user_enum(ty) => AbiClass::ScalarUserEnum,
         ty if is_c_abi_affine_user_enum(ty) => AbiClass::AffineUserEnum,
         _ => AbiClass::Unsupported,
@@ -580,7 +594,8 @@ fn c_abi_ownership(ty: &Type, is_return: bool) -> AbiOwnership {
         | AbiClass::EnumOption
         | AbiClass::EnumResult
         | AbiClass::ScalarTuple
-        | AbiClass::ScalarStruct => AbiOwnership::Copy,
+        | AbiClass::ScalarStruct
+        | AbiClass::ScalarVector => AbiOwnership::Copy,
         AbiClass::Str => {
             if is_return {
                 AbiOwnership::CallerOwned
@@ -3879,14 +3894,59 @@ mod tests {
             );
         }
 
-        let unsupported = Function {
+        let vector = Function {
             symbol: "octo_fn_vec".to_string(),
+            entry: 0,
+            params: vec![
+                (
+                    VReg(0),
+                    Type::Vector {
+                        elem: VectorElem::Int,
+                        lanes: 2,
+                    },
+                ),
+                (
+                    VReg(1),
+                    Type::Vector {
+                        elem: VectorElem::Bool,
+                        lanes: 4,
+                    },
+                ),
+                (
+                    VReg(2),
+                    Type::List(Box::new(Type::Vector {
+                        elem: VectorElem::Int,
+                        lanes: 3,
+                    })),
+                ),
+            ],
+            ret_ty: Type::Vector {
+                elem: VectorElem::Int,
+                lanes: 1,
+            },
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let vector_sig = vector
+            .export_signature(AbiFlavor::C, "vec")
+            .expect("scalar vector C signature");
+        assert_eq!(
+            vector_sig.render(),
+            "export vec abi=C params=[<2 x i64>:scalar-vector/copy, <4 x i1>:scalar-vector/copy, list<<3 x i64>>:list/owned] ret=scalar-vector/copy"
+        );
+        assert_eq!(vector_sig.ret_ownership, AbiOwnership::Copy);
+
+        let unsupported = Function {
+            symbol: "octo_fn_vec_bad".to_string(),
             entry: 0,
             params: vec![(
                 VReg(0),
                 Type::Vector {
                     elem: VectorElem::Int,
-                    lanes: 4,
+                    lanes: 17,
                 },
             )],
             ret_ty: Type::Unit,
@@ -3949,10 +4009,10 @@ mod tests {
             entry: 0,
             params: vec![(
                 VReg(0),
-                Type::Option(Box::new(Type::List(Box::new(Type::Vector {
+                Type::Option(Box::new(Type::Vector {
                     elem: VectorElem::Int,
                     lanes: 2,
-                })))),
+                })),
             )],
             ret_ty: Type::Unit,
             blocks: vec![Block {

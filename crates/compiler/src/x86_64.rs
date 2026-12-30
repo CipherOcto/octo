@@ -23,6 +23,7 @@ use crate::abi::{
     is_c_abi_scalar_option_type as c_abi_scalar_option_ty,
     is_c_abi_scalar_result_type as c_abi_scalar_result_ty,
     is_c_abi_scalar_tuple_type as c_abi_scalar_tuple_ty,
+    is_c_abi_scalar_vector_type as c_abi_scalar_vector_ty,
     is_c_abi_str_option_type as c_abi_str_option_ty,
     is_c_abi_str_result_option_type as c_abi_str_result_option_ty,
     is_c_abi_str_result_type as c_abi_str_result_ty,
@@ -359,6 +360,7 @@ fn c_abi_nested_list_elem_ty(program: &mir::Program, ty: &Ty) -> bool {
         Ty::Int | Ty::Bool | Ty::Str | Ty::Enum(_) => true,
         Ty::Struct(_) if c_abi_scalar_struct_ty(program, ty) => true,
         Ty::Tuple(_) if c_abi_scalar_tuple_ty(ty) => true,
+        Ty::Vector(..) if c_abi_scalar_vector_ty(ty) => true,
         Ty::List(inner) => c_abi_nested_list_elem_ty(program, inner),
         Ty::Option(elem) => {
             if c_abi_nested_scalar_option_ty(ty)
@@ -399,6 +401,7 @@ fn c_abi_list_elem_ty(program: &mir::Program, ty: &Ty) -> bool {
         Ty::Int | Ty::Bool | Ty::Str | Ty::Enum(_) => true,
         Ty::Struct(_) if c_abi_scalar_struct_ty(program, ty) => true,
         Ty::Tuple(_) if c_abi_scalar_tuple_ty(ty) => true,
+        Ty::Vector(..) if c_abi_scalar_vector_ty(ty) => true,
         Ty::List(inner) => c_abi_nested_list_elem_ty(program, inner),
         Ty::Option(elem) => {
             if c_abi_nested_scalar_option_ty(ty)
@@ -642,6 +645,13 @@ fn c_abi_scalar_tuple_list_ty(ty: &Ty) -> bool {
     matches!(ty, Ty::List(inner) if c_abi_scalar_tuple_ty(inner))
 }
 
+/// C-ABI lists whose immediate element is a fixed-width scalar vector (D415);
+/// both C and internal rows are `lanes` qwords with `Bool` lanes normalized to
+/// 0/1.
+fn c_abi_scalar_vector_list_ty(ty: &Ty) -> bool {
+    matches!(ty, Ty::List(inner) if c_abi_scalar_vector_ty(inner))
+}
+
 /// C-ABI lists whose immediate element is
 /// `Option[(Int|Bool, Int|Bool)]` (D352); both C and internal rows are
 /// 24-byte `{tag, field0, field1}` values with `Bool` normalization and
@@ -869,6 +879,7 @@ fn c_abi_param_passing(program: &mir::Program, ty: &Ty) -> Option<CAbiArgPassing
         ty if c_abi_scalar_user_enum_ty(program, ty) => Some(CAbiArgPassing::Gp(2)),
         ty if c_abi_scalar_tuple_ty(ty) => Some(CAbiArgPassing::Gp(2)),
         ty if c_abi_scalar_struct_ty(program, ty) => Some(CAbiArgPassing::Gp(2)),
+        ty if c_abi_scalar_vector_ty(ty) => Some(crate::abi::c_abi_scalar_vector_passing(ty)),
         ty if c_abi_large_ty(program, ty) => Some(CAbiArgPassing::Memory(c_abi_large_bytes(ty))),
         _ => None,
     }
@@ -882,6 +893,7 @@ fn c_abi_export_ret_ok(program: &mir::Program, ty: &Ty) -> bool {
         || c_abi_scalar_user_enum_ty(program, ty)
         || c_abi_scalar_tuple_ty(ty)
         || c_abi_scalar_struct_ty(program, ty)
+        || c_abi_scalar_vector_ty(ty)
         || c_abi_large_ty(program, ty)
 }
 
@@ -914,7 +926,9 @@ fn export_c_abi_signature_ok(program: &mir::Program, function: &mir::Function) -
         };
         passings.push(passing);
     }
-    let large_sret = c_abi_large_ty(program, &function.ret_ty);
+    let large_sret = c_abi_large_ty(program, &function.ret_ty)
+        || (c_abi_scalar_vector_ty(&function.ret_ty)
+            && crate::abi::c_abi_scalar_vector_is_memory(&function.ret_ty));
     sysv_call_layout(&passings, large_sret).stack_representable()
 }
 
@@ -977,7 +991,9 @@ fn extern_signature_ok(program: &mir::Program, ext: &mir::ExternFunction) -> boo
         };
         passings.push(passing);
     }
-    let large_ret = c_abi_large_ty(program, &ext.ret_ty);
+    let large_ret = c_abi_large_ty(program, &ext.ret_ty)
+        || (c_abi_scalar_vector_ty(&ext.ret_ty)
+            && crate::abi::c_abi_scalar_vector_is_memory(&ext.ret_ty));
     if !sysv_call_layout(&passings, large_ret).stack_representable() {
         return false;
     }
@@ -988,6 +1004,7 @@ fn extern_signature_ok(program: &mir::Program, ext: &mir::ExternFunction) -> boo
         || c_abi_scalar_user_enum_ty(program, &ext.ret_ty)
         || c_abi_scalar_tuple_ty(&ext.ret_ty)
         || c_abi_scalar_struct_ty(program, &ext.ret_ty)
+        || c_abi_scalar_vector_ty(&ext.ret_ty)
         || c_abi_large_ty(program, &ext.ret_ty)
 }
 
@@ -1522,6 +1539,7 @@ fn validate_rvalue(
                                 || c_abi_scalar_user_enum_ty(program, param_ty)
                                 || c_abi_scalar_tuple_ty(param_ty)
                                 || c_abi_scalar_struct_ty(program, param_ty)
+                                || c_abi_scalar_vector_ty(param_ty)
                             {
                                 match arg {
                                     CallArg::Value(operand @ Operand::Local(_)) => {
@@ -4877,6 +4895,23 @@ impl<'a> Emitter<'a> {
                     None,
                 );
             }
+            RValue::Call {
+                callee: Callee::Extern(id),
+                args,
+                ret_ty: ret_ty @ Ty::Vector(_, _),
+            } => {
+                self.emit_extern_call(function, *id, args, ret_ty);
+                let lanes = crate::abi::c_abi_scalar_vector_lanes(ret_ty);
+                self.emit_vector_buf_lea(dest_buf, "r11");
+                for lane in 0..lanes {
+                    let _ = writeln!(
+                        self.out,
+                        "  mov r10, qword ptr {}",
+                        self.scratch_slot(0, lane)
+                    );
+                    let _ = writeln!(self.out, "  mov qword ptr [r11 + {}], r10", lane * 8);
+                }
+            }
             RValue::Field {
                 base, field, ty, ..
             } if vector_parts(ty).is_some() => {
@@ -7921,6 +7956,7 @@ impl<'a> Emitter<'a> {
                     || c_abi_nested_scalar_option_list_ty(param_ty)
                     || c_abi_user_enum_list_ty(param_ty)
                     || c_abi_scalar_tuple_list_ty(param_ty)
+                    || c_abi_scalar_vector_list_ty(param_ty)
                     || c_abi_scalar_struct_list_ty(self.program, param_ty)
                     || c_abi_tuple_option_list_ty(param_ty)
                     || c_abi_tuple_result_list_ty(param_ty)
@@ -8097,6 +8133,21 @@ impl<'a> Emitter<'a> {
                                 let _ = writeln!(self.out, "  mov qword ptr {field1}, r11");
                             }
                             _ => unreachable!("validated"),
+                        }
+                    }
+                    ty if c_abi_scalar_vector_ty(ty) => {
+                        let CallArg::Value(operand) = arg else {
+                            unreachable!("validated")
+                        };
+                        let lanes = crate::abi::c_abi_scalar_vector_lanes(ty);
+                        self.emit_copy_value_to_block(function, ty, operand, block, 0);
+                        if crate::abi::c_abi_scalar_vector_bool(ty) {
+                            for lane in 0..lanes {
+                                let slot = self.scratch_slot(block, lane);
+                                let _ = writeln!(self.out, "  mov r10, qword ptr {slot}");
+                                self.emit_normalize_bool_word("r10");
+                                let _ = writeln!(self.out, "  mov qword ptr {slot}, r10");
+                            }
                         }
                     }
                     ty if c_abi_scalar_struct_ty(self.program, ty) => {
@@ -9071,7 +9122,9 @@ impl<'a> Emitter<'a> {
                 }
             }
         }
-        let large_ret = c_abi_large_ty(self.program, ret_ty);
+        let large_ret = c_abi_large_ty(self.program, ret_ty)
+            || (c_abi_scalar_vector_ty(ret_ty)
+                && crate::abi::c_abi_scalar_vector_is_memory(ret_ty));
         let passings: Vec<CAbiArgPassing> = ext
             .params
             .iter()
@@ -9143,6 +9196,7 @@ impl<'a> Emitter<'a> {
                     || c_abi_nested_scalar_option_list_ty(ty)
                     || c_abi_user_enum_list_ty(ty)
                     || c_abi_scalar_tuple_list_ty(ty)
+                    || c_abi_scalar_vector_list_ty(ty)
                     || c_abi_scalar_struct_list_ty(self.program, ty)
                     || c_abi_tuple_option_list_ty(ty)
                     || c_abi_tuple_result_list_ty(ty)
@@ -9256,6 +9310,29 @@ impl<'a> Emitter<'a> {
                     let _ = writeln!(self.out, "  mov qword ptr {output}, r10");
                     let _ = writeln!(self.out, "  mov qword ptr {len}, 0");
                     let _ = writeln!(self.out, "{ready}:");
+                }
+            }
+            ty if c_abi_scalar_vector_ty(ty) => {
+                let lanes = crate::abi::c_abi_scalar_vector_lanes(ty);
+                let bool_lanes = crate::abi::c_abi_scalar_vector_bool(ty);
+                if crate::abi::c_abi_scalar_vector_is_memory(ty) {
+                    if bool_lanes {
+                        for lane in 0..lanes {
+                            let slot = self.scratch_slot(0, lane);
+                            self.emit_x86_copy_qword_norm(
+                                &format!("qword ptr {slot}"),
+                                &slot,
+                                true,
+                            );
+                        }
+                    }
+                } else {
+                    let dst0 = self.scratch_slot(0, 0);
+                    self.emit_x86_copy_qword_norm("rax", &dst0, bool_lanes);
+                    if lanes == 2 {
+                        let dst1 = self.scratch_slot(0, 1);
+                        self.emit_x86_copy_qword_norm("rdx", &dst1, bool_lanes);
+                    }
                 }
             }
             ty if c_abi_scalar_struct_ty(self.program, ty) => {
@@ -12535,6 +12612,57 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// Convert one C fixed-width scalar-vector row to an internal owned
+    /// vector row (D415). `rax` holds the element index; both rows are
+    /// `lanes` qwords, with non-zero C `Bool` lanes normalized to 0/1.
+    fn emit_c_scalar_vector_list_row(&mut self, elem_ty: &Ty, src_ptr: &str, dst_ptr: &str) {
+        let lanes = crate::abi::c_abi_scalar_vector_lanes(elem_ty);
+        let bool_lanes = crate::abi::c_abi_scalar_vector_bool(elem_ty);
+        let stride = lanes * 8;
+        let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
+        let _ = writeln!(self.out, "  mov rcx, rax");
+        let _ = writeln!(self.out, "  imul rcx, rcx, {stride}");
+        let _ = writeln!(self.out, "  add r8, rcx");
+        let _ = writeln!(self.out, "  mov r9, qword ptr {dst_ptr}");
+        let _ = writeln!(self.out, "  mov rcx, rax");
+        let _ = writeln!(self.out, "  imul rcx, rcx, {stride}");
+        let _ = writeln!(self.out, "  add r9, rcx");
+        for lane in 0..lanes {
+            let offset = lane * 8;
+            let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + {offset}]");
+            if bool_lanes {
+                let _ = writeln!(self.out, "  test r10, r10");
+                let _ = writeln!(self.out, "  setne r10b");
+                let _ = writeln!(self.out, "  movzx r10d, r10b");
+            }
+            let _ = writeln!(self.out, "  mov qword ptr [r9 + {offset}], r10");
+        }
+    }
+
+    /// Convert one internal owned scalar-vector row to a C fixed-width vector
+    /// row (D415), masking `Bool` lanes to 0/1.
+    fn emit_internal_scalar_vector_list_row(&mut self, elem_ty: &Ty, src_ptr: &str, dst_ptr: &str) {
+        let lanes = crate::abi::c_abi_scalar_vector_lanes(elem_ty);
+        let bool_lanes = crate::abi::c_abi_scalar_vector_bool(elem_ty);
+        let stride = lanes * 8;
+        let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
+        let _ = writeln!(self.out, "  mov rcx, rax");
+        let _ = writeln!(self.out, "  imul rcx, rcx, {stride}");
+        let _ = writeln!(self.out, "  add r8, rcx");
+        let _ = writeln!(self.out, "  mov r9, qword ptr {dst_ptr}");
+        let _ = writeln!(self.out, "  mov rcx, rax");
+        let _ = writeln!(self.out, "  imul rcx, rcx, {stride}");
+        let _ = writeln!(self.out, "  add r9, rcx");
+        for lane in 0..lanes {
+            let offset = lane * 8;
+            let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + {offset}]");
+            if bool_lanes {
+                let _ = writeln!(self.out, "  and r10, 1");
+            }
+            let _ = writeln!(self.out, "  mov qword ptr [r9 + {offset}], r10");
+        }
+    }
+
     /// Convert a 16-byte C scalar-struct row array to internal owned struct
     /// rows (D354). `rax` holds the element index; C rows are always 16 bytes
     /// (`{i64, i64}`) while internal rows use the struct layout stride (8
@@ -15250,6 +15378,9 @@ impl<'a> Emitter<'a> {
         } else if c_abi_scalar_struct_list_ty(self.program, list_ty) {
             let stride = list_elem_stride_bytes(self.program, list_ty).expect("validated");
             let _ = writeln!(self.out, "  imul rdi, rdi, {stride}");
+        } else if c_abi_scalar_vector_list_ty(list_ty) {
+            let stride = crate::abi::c_abi_scalar_vector_lanes(&elem_ty) * 8;
+            let _ = writeln!(self.out, "  imul rdi, rdi, {stride}");
         } else if c_abi_struct_option_list_ty(self.program, list_ty)
             || c_abi_struct_result_list_ty(self.program, list_ty)
             || c_abi_enum_option_list_ty(self.program, list_ty)
@@ -15302,6 +15433,8 @@ impl<'a> Emitter<'a> {
             self.emit_c_user_enum_list_row(&elem_ty, prefix, &src_ptr, &dst_ptr);
         } else if c_abi_scalar_tuple_list_ty(list_ty) {
             self.emit_c_scalar_tuple_list_row(&elem_ty, &src_ptr, &dst_ptr);
+        } else if c_abi_scalar_vector_list_ty(list_ty) {
+            self.emit_c_scalar_vector_list_row(&elem_ty, &src_ptr, &dst_ptr);
         } else if c_abi_scalar_struct_list_ty(self.program, list_ty) {
             self.emit_c_scalar_struct_list_row(&elem_ty, &src_ptr, &dst_ptr);
         } else if c_abi_affine_enum_list_ty(list_ty) {
@@ -15428,6 +15561,10 @@ impl<'a> Emitter<'a> {
         {
             let _ = writeln!(self.out, "  imul rdi, rdi, 24");
             let _ = writeln!(self.out, "  call octo_alloc@PLT");
+        } else if c_abi_scalar_vector_list_ty(list_ty) {
+            let stride = crate::abi::c_abi_scalar_vector_lanes(&elem_ty) * 8;
+            let _ = writeln!(self.out, "  imul rdi, rdi, {stride}");
+            let _ = writeln!(self.out, "  call octo_alloc@PLT");
         } else {
             let _ = writeln!(self.out, "  shl rdi, 4");
             let _ = writeln!(self.out, "  call octo_alloc@PLT");
@@ -15482,6 +15619,8 @@ impl<'a> Emitter<'a> {
             self.emit_internal_user_enum_list_row(&elem_ty, prefix, &src_ptr, &dst_ptr);
         } else if c_abi_scalar_tuple_list_ty(list_ty) {
             self.emit_internal_scalar_tuple_list_row(&elem_ty, &src_ptr, &dst_ptr);
+        } else if c_abi_scalar_vector_list_ty(list_ty) {
+            self.emit_internal_scalar_vector_list_row(&elem_ty, &src_ptr, &dst_ptr);
         } else if c_abi_scalar_struct_list_ty(self.program, list_ty) {
             self.emit_internal_scalar_struct_list_row(&elem_ty, &src_ptr, &dst_ptr);
         } else if c_abi_affine_enum_list_ty(list_ty) {
@@ -15668,6 +15807,7 @@ impl<'a> Emitter<'a> {
                 || c_abi_scalar_result_ty(ty)
                 || c_abi_scalar_user_enum_ty(program, ty)
                 || c_abi_scalar_tuple_ty(ty)
+                || c_abi_scalar_vector_ty(ty)
                 || c_abi_scalar_struct_ty(program, ty)
                 || c_abi_large_ty(program, ty)
         };
@@ -15677,8 +15817,11 @@ impl<'a> Emitter<'a> {
             .count();
         let internal_sret = c_abi_list_ty(program, &function.ret_ty)
             || c_abi_scalar_tuple_ty(&function.ret_ty)
+            || c_abi_scalar_vector_ty(&function.ret_ty)
             || enum_uses_sret(program, &function.ret_ty);
-        let large_sret = c_abi_large_ty(self.program, &function.ret_ty);
+        let large_sret = c_abi_large_ty(self.program, &function.ret_ty)
+            || (c_abi_scalar_vector_ty(&function.ret_ty)
+                && crate::abi::c_abi_scalar_vector_is_memory(&function.ret_ty));
         // Dynamically size the wrapper frame: fixed spill/return-conversion
         // slots first, then a wide hidden-sret buffer for internal enum
         // returns wider than four qwords, then staging blocks sized for the
@@ -15704,6 +15847,8 @@ impl<'a> Emitter<'a> {
             enum_info_ty(program, &function.ret_ty)
                 .map(|info| info.qwords)
                 .unwrap_or(0)
+        } else if c_abi_scalar_vector_ty(&function.ret_ty) {
+            crate::abi::c_abi_scalar_vector_lanes(&function.ret_ty)
         } else {
             0
         };
@@ -15712,6 +15857,9 @@ impl<'a> Emitter<'a> {
         for local in &param_defs {
             if let Some(info) = enum_info_ty(program, &local.ty) {
                 block_qwords = block_qwords.max(info.qwords);
+            }
+            if c_abi_scalar_vector_ty(&local.ty) {
+                block_qwords = block_qwords.max(crate::abi::c_abi_scalar_vector_lanes(&local.ty));
             }
         }
         let block_qwords = block_qwords.max(nested_qwords);
@@ -15800,6 +15948,7 @@ impl<'a> Emitter<'a> {
                         || c_abi_nested_scalar_option_list_ty(ty)
                         || c_abi_user_enum_list_ty(ty)
                         || c_abi_scalar_tuple_list_ty(ty)
+                        || c_abi_scalar_vector_list_ty(ty)
                         || c_abi_scalar_struct_list_ty(program, ty)
                         || c_abi_tuple_option_list_ty(ty)
                         || c_abi_tuple_result_list_ty(ty)
@@ -16668,6 +16817,21 @@ impl<'a> Emitter<'a> {
                 ty if c_abi_nested_str_option_ty(ty) => {
                     self.emit_export_nested_str_option_param(ty, stack_off, &field_slots);
                 }
+                ty if c_abi_scalar_vector_ty(ty) => {
+                    let lanes = crate::abi::c_abi_scalar_vector_lanes(ty);
+                    let bool_lanes = crate::abi::c_abi_scalar_vector_bool(ty);
+                    let memory = crate::abi::c_abi_scalar_vector_is_memory(ty);
+                    for lane in 0..lanes {
+                        let src = if memory {
+                            format!("qword ptr [rbp + {}]", stack_off + lane * 8)
+                        } else if lane == 0 {
+                            format!("qword ptr {raw0}")
+                        } else {
+                            format!("qword ptr {raw1}")
+                        };
+                        self.emit_x86_copy_qword_norm(&src, &field_slots[lane], bool_lanes);
+                    }
+                }
                 ty if c_abi_large_ty(self.program, ty) => {
                     // SysV passes 24-byte affine aggregates on the caller stack
                     // as `{tag, CStr}`; build the internal enum layout (tag plus
@@ -16811,7 +16975,8 @@ impl<'a> Emitter<'a> {
             // Internal list/tuple returns write through the hidden sret
             // pointer in `rdi`; wide internal enum returns use a dedicated
             // five-qword buffer below the wrapper slots.
-            if enum_uses_sret(program, &function.ret_ty) {
+            if enum_uses_sret(program, &function.ret_ty) || c_abi_scalar_vector_ty(&function.ret_ty)
+            {
                 let _ = writeln!(
                     self.out,
                     "  lea rdi, [rbp - {}]",
@@ -16859,6 +17024,7 @@ impl<'a> Emitter<'a> {
                     || c_abi_nested_scalar_option_list_ty(ty)
                     || c_abi_user_enum_list_ty(ty)
                     || c_abi_scalar_tuple_list_ty(ty)
+                    || c_abi_scalar_vector_list_ty(ty)
                     || c_abi_scalar_struct_list_ty(self.program, ty)
                     || c_abi_tuple_option_list_ty(ty)
                     || c_abi_tuple_result_list_ty(ty)
@@ -17014,6 +17180,41 @@ impl<'a> Emitter<'a> {
                 self.emit_user_enum_normalize(ty, "export_uenum_ret");
                 let _ = writeln!(self.out, "  mov rax, r11");
                 let _ = writeln!(self.out, "  mov rdx, rsi");
+            }
+            ty if c_abi_scalar_vector_ty(ty) => {
+                let lanes = crate::abi::c_abi_scalar_vector_lanes(ty);
+                let bool_lanes = crate::abi::c_abi_scalar_vector_bool(ty);
+                let base_offset = top_base + wide_sret_bytes;
+                if crate::abi::c_abi_scalar_vector_is_memory(ty) {
+                    let _ = writeln!(self.out, "  mov rcx, qword ptr {}", Self::wrapper_slot(56));
+                    for lane in 0..lanes {
+                        let src = format!("[rbp - {}]", base_offset - lane * 8);
+                        let _ = writeln!(self.out, "  mov r10, qword ptr {src}");
+                        if bool_lanes {
+                            let _ = writeln!(self.out, "  test r10, r10");
+                            let _ = writeln!(self.out, "  setne r10b");
+                            let _ = writeln!(self.out, "  movzx r10d, r10b");
+                        }
+                        let _ = writeln!(self.out, "  mov qword ptr [rcx + {}], r10", lane * 8);
+                    }
+                    let _ = writeln!(self.out, "  mov rax, rcx");
+                } else {
+                    for lane in 0..lanes {
+                        let reg = if lane == 0 { "rax" } else { "rdx" };
+                        let src = format!("[rbp - {}]", base_offset - lane * 8);
+                        let _ = writeln!(self.out, "  mov {reg}, qword ptr {src}");
+                        if bool_lanes {
+                            let (r8, r32) = if lane == 0 {
+                                ("al", "eax")
+                            } else {
+                                ("dl", "edx")
+                            };
+                            let _ = writeln!(self.out, "  test {reg}, {reg}");
+                            let _ = writeln!(self.out, "  setne {r8}");
+                            let _ = writeln!(self.out, "  movzx {r32}, {r8}");
+                        }
+                    }
+                }
             }
             ty if c_abi_scalar_struct_ty(self.program, ty) => {
                 let qwords = c_abi_scalar_struct_qwords(self.program, ty);

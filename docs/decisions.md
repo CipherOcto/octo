@@ -22077,3 +22077,68 @@ Solution implemented in the driver/compiler:
   `docs/handover.md` current state, pitfalls, and immediate next slice,
   `docs/ci-matrix.md` workspace marker, `crates/compiler/guides/proof.md`
   working invariant, and `README.md` decision range.
+
+## D415 — Fixed-width scalar vector C-ABI values and list elements — 2026-12-30 — accepted
+
+- **Context:** Fixed-width scalar vectors `Vector[Int|Bool, N]` existed as
+  internal copy values with LLVM `<N x i64>`/`<N x i1>` lowering, but C-ABI
+  classification rejected all vector signatures and list elements, leaving
+  C9.1/C8.2 vector coverage open. The C-ABI boundary already classifies scalar
+  structs, tuples, enums, options/results, and recursive lists through
+  `abi.rs` and shares SysV placement between LLVM and owned x86-64.
+- **Decision:**
+  - `CAbiClass::ScalarVector` admits `Vector[Int|Bool, N]` with lane count
+    `N` in `1..=16` as extern/export parameters and returns and as recursive
+    C-ABI list elements (`List[Vector[...]]`, nested lists, and existing
+    `Option[List[...]]` compositions). Other vector element types, lane counts
+    outside `1..=16`, `Option`/`Result` over vectors, and Rust-ABI vector
+    signatures remain rejected with `E0009`/existing diagnostics.
+  - The C representation is a named
+    `%T.CVector_<N> = type { i64, ... }` aggregate of `N` `i64` words, emitted
+    only when used and shared by equal lane counts. Internal vector layout,
+    semantics, and `<N x i64>`/`<N x i1>` LLVM primitive types are unchanged,
+    and vectors remain copy values.
+  - `Bool` lanes normalize to `0`/`1` in both directions: non-zero payload
+    words become true inward, and outward values are masked to a 0/1 word.
+    `Int` lanes copy directly.
+  - SysV placement stays single-source in `abi.rs`: one- and two-lane vectors
+    use general-purpose slots directly, while three-or-more-lane vectors use
+    memory placement (`byval` parameter, hidden `sret` return) through the
+    existing D393 planner. LLVM, owned x86-64, and wasm consume the shared
+    classification without backend-local ABI rules or boolean mode flags.
+  - Resolver C-ABI hints mention fixed-width scalar vectors and keep the
+    `Vector[Int|Bool, 1..=16]` bounds; `vector_abi` now pins
+    `Option[Vector[Int, 4]]` rejection.
+- **Implementation:** `crates/compiler/src/abi.rs` adds
+  `CAbiClass::ScalarVector`, scalar-vector predicates, list-element
+  classification, lane/`Bool` helpers, shared SysV scalar-vector placement,
+  and memory-shape helpers; `crates/compiler/src/llvm_ir.rs` adds named
+  `%T.CVector_<N>` types and standalone/extern/export/list-row/wasm
+  conversions; `crates/compiler/src/x86_64.rs` adds owned list-row
+  conversion helpers, stride/dispatch, extern calls, export wrappers, wide
+  sret handling, and the vector rvalue extern-call arm; `resolve.rs` updates
+  C-ABI hints; `machine_ir.rs` adds `AbiClass::ScalarVector` (`scalar-vector`),
+  list-element classification, signature classification, and ownership.
+- **Tests:** compiler unit tests cover scalar-vector classification, SysV
+  placement/memory shapes, Machine IR ABI signatures, and LLVM named-type/
+  conversion emission (`emits_c_abi_scalar_vector_values`,
+  `emits_c_abi_lists_of_scalar_vectors`). CLI backend differential tests
+  `owned_library_exports_scalar_vector_values_and_lists` and
+  `owned_extern_c_scalar_vector_values_and_lists_match_llvm` cover 1/2/4-lane
+  `Int`/`Bool` values, normalization, memory passing/returns, and
+  `List[Vector[...]]` rows. wasm library exports/host checks add
+  `wasm_vec4_sum`, `wasm_vec4_make`, `wasm_vec_b2_norm`, and
+  `wasm_vec_rows_echo` with refreshed `expected.ll`/`expected.stdout` and
+  updated export counts. UI fixtures `generic_adt_abi` and `vector_abi` pin
+  updated hints and vector rejection. Canonical counts live in the generated
+  handover block; matrix results are in `docs/ci-matrix.md`.
+- **Non-goals kept:** no float/tensor vectors, no lane counts outside
+  `1..=16`, no `Option`/`Result` over vectors, no Rust-ABI vector expansion,
+  no change to internal vector layout/semantics, no backend-local ABI rules,
+  and no new CLI surface.
+- **Canonical docs:** `docs/design.md` vector/ABI text,
+  `docs/forward-design.md` §13 P3 and §14 C8.2/C9.1/C9.5, `docs/plan.md`
+  history, `docs/handover.md` current state, pitfalls, and immediate next
+  slice, `docs/ci-matrix.md` workspace marker,
+  `crates/compiler/guides/backends.md` working invariant, and `README.md`
+  decision range.

@@ -28,9 +28,9 @@ use crate::abi::{
     is_c_abi_option_str_result_type, is_c_abi_option_type, is_c_abi_result_type,
     is_c_abi_scalar_option_bool_leaf, is_c_abi_scalar_option_type, is_c_abi_scalar_result_type,
     is_c_abi_scalar_struct_type, is_c_abi_scalar_tuple_type, is_c_abi_scalar_user_enum_type,
-    is_c_abi_str_option_type, is_c_abi_str_result_option_type, is_c_abi_str_result_type,
-    is_c_abi_struct_option_type, is_c_abi_struct_result_type, is_c_abi_tuple_option_type,
-    is_c_abi_tuple_result_type, sysv_call_layout,
+    is_c_abi_scalar_vector_type, is_c_abi_str_option_type, is_c_abi_str_result_option_type,
+    is_c_abi_str_result_type, is_c_abi_struct_option_type, is_c_abi_struct_result_type,
+    is_c_abi_tuple_option_type, is_c_abi_tuple_result_type, sysv_call_layout,
 };
 use crate::diag::Span;
 use crate::hir::{self, BinOp, Callee, FunctionId, LocalId, LocalKind, Ty, TypeDefs, UnaryOp};
@@ -567,6 +567,34 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target, scope: Option<&
         module.types.push(NamedType::new(
             "%T.CTuple2",
             Type::Struct(vec![Type::I64, Type::I64]),
+        ));
+    }
+    let mut c_scalar_vectors = HashSet::new();
+    for function in &program.externs {
+        if function.abi == "C" {
+            collect_c_abi_scalar_vectors(&function.ret_ty, &mut c_scalar_vectors);
+            for ty in &function.params {
+                collect_c_abi_scalar_vectors(ty, &mut c_scalar_vectors);
+            }
+        }
+    }
+    for function in &program.functions {
+        if function.export_abi.as_deref() == Some("C") {
+            collect_c_abi_scalar_vectors(&function.ret_ty, &mut c_scalar_vectors);
+            for &id in &function.params {
+                collect_c_abi_scalar_vectors(
+                    &function.locals[id as usize].ty,
+                    &mut c_scalar_vectors,
+                );
+            }
+        }
+    }
+    let mut c_scalar_vector_lanes: Vec<u32> = c_scalar_vectors.into_iter().collect();
+    c_scalar_vector_lanes.sort_unstable();
+    for lanes in c_scalar_vector_lanes {
+        module.types.push(NamedType::new(
+            format!("%T.CVector_{lanes}"),
+            Type::Struct(vec![Type::I64; lanes as usize]),
         ));
     }
     if has_coption_tuple {
@@ -1117,6 +1145,15 @@ fn cabi_scalar_struct_llvm(ty: &Ty) -> String {
     }
 }
 
+/// Named C-ABI row type for a fixed-width scalar vector (D415):
+/// `%T.CVector_<lanes> = { i64, ... }` with `Bool` lanes normalized to 0/1.
+fn cabi_scalar_vector_llvm(ty: &Ty) -> String {
+    match ty {
+        Ty::Vector(_, lanes) => format!("%T.CVector_{lanes}"),
+        _ => unreachable!("C ABI scalar vector conversion requires a vector type"),
+    }
+}
+
 fn cabi_large_value_llvm(ty: &Ty, defs: TypeDefs<'_>) -> Option<String> {
     if is_c_abi_large_option_type(ty) {
         Some(cabi_option_llvm(ty))
@@ -1124,6 +1161,8 @@ fn cabi_large_value_llvm(ty: &Ty, defs: TypeDefs<'_>) -> Option<String> {
         Some(cabi_result_llvm(ty).to_string())
     } else if is_c_abi_affine_user_enum_type(ty, defs) {
         Some("%T.CEnumAffine".to_string())
+    } else if is_c_abi_scalar_vector_type(ty) && crate::abi::c_abi_scalar_vector_is_memory(ty) {
+        Some(cabi_scalar_vector_llvm(ty))
     } else {
         None
     }
@@ -1136,6 +1175,9 @@ fn c_abi_llvm_arg_passing(ty: &Ty, defs: TypeDefs<'_>) -> CAbiArgPassing {
     match ty {
         Ty::Int | Ty::Bool => CAbiArgPassing::Gp(1),
         Ty::Str | Ty::List(_) => CAbiArgPassing::Gp(2),
+        Ty::Vector(..) if is_c_abi_scalar_vector_type(ty) => {
+            crate::abi::c_abi_scalar_vector_passing(ty)
+        }
         _ if cabi_large_value_llvm(ty, defs).is_some() => {
             CAbiArgPassing::Memory(c_abi_large_bytes(ty))
         }
@@ -1162,6 +1204,7 @@ fn c_abi_llvm_param_ty(ty: &Ty, defs: TypeDefs<'_>) -> Type {
         }),
         Ty::Tuple(_) => Type::named("%T.CTuple2"),
         Ty::Struct(_) => Type::named(cabi_scalar_struct_llvm(ty)),
+        Ty::Vector(..) => Type::named(cabi_scalar_vector_llvm(ty)),
         _ => unreachable!("resolver restricts C ABI parameter types"),
     }
 }
@@ -1207,6 +1250,7 @@ fn extern_ret_type(ty: &Ty, defs: TypeDefs<'_>) -> RetType {
         })),
         Ty::Tuple(_) => RetType::plain(Type::named("%T.CTuple2")),
         Ty::Struct(_) => RetType::plain(Type::named(cabi_scalar_struct_llvm(ty))),
+        Ty::Vector(..) => RetType::plain(Type::named(cabi_scalar_vector_llvm(ty))),
         Ty::None => RetType::plain(Type::Void),
         _ => unreachable!("resolver restricts extern return types"),
     }
@@ -1234,6 +1278,7 @@ fn extern_params(abi: &str, ty: &Ty, defs: TypeDefs<'_>) -> Vec<Param> {
             ))],
             Ty::Tuple(_) => vec![Param::unnamed(Type::named("%T.CTuple2"))],
             Ty::Struct(_) => vec![Param::unnamed(Type::named(cabi_scalar_struct_llvm(ty)))],
+            Ty::Vector(..) => vec![Param::unnamed(Type::named(cabi_scalar_vector_llvm(ty)))],
             _ => unreachable!("resolver restricts extern parameter types"),
         },
         "Rust" => match ty {
@@ -1605,6 +1650,21 @@ fn collect_c_abi_scalar_structs(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<S
         Ty::Result(ok, err) => {
             collect_c_abi_scalar_structs(ok, defs, set);
             collect_c_abi_scalar_structs(err, defs, set);
+        }
+        _ => {}
+    }
+}
+
+/// Collect every scalar-vector lane count used by a C-ABI type (D415).
+fn collect_c_abi_scalar_vectors(ty: &Ty, set: &mut HashSet<u32>) {
+    match ty {
+        Ty::Vector(_, lanes) if is_c_abi_scalar_vector_type(ty) => {
+            set.insert(*lanes);
+        }
+        Ty::List(inner) | Ty::Option(inner) => collect_c_abi_scalar_vectors(inner, set),
+        Ty::Result(ok, err) => {
+            collect_c_abi_scalar_vectors(ok, set);
+            collect_c_abi_scalar_vectors(err, set);
         }
         _ => {}
     }
@@ -3151,6 +3211,93 @@ impl Codegen<'_> {
         e1
     }
 
+    /// Convert an internal fixed-width scalar vector (D415) to its C-ABI
+    /// `%T.CVector_<N> { i64, ... }` row, zero-extending `Bool` lanes.
+    fn emit_cabi_scalar_vector_from_octo(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Vector(elem, lanes) = ty else {
+            unreachable!("C ABI scalar vector conversion requires a vector type");
+        };
+        let ll = llvm_ty(ty);
+        let cabi = cabi_scalar_vector_llvm(ty);
+        let mut current = "undef".to_string();
+        for lane in 0..*lanes {
+            let raw = self.new_temp();
+            self.ins(Instruction::extract_element(
+                raw.clone(),
+                Type::from(ll.clone()),
+                Value::from(value),
+                lane,
+            ));
+            let word = if **elem == Ty::Bool {
+                let extended = self.new_temp();
+                self.ins(Instruction::zext(
+                    extended.clone(),
+                    Type::I1,
+                    Value::from(raw),
+                    Type::I64,
+                ));
+                extended
+            } else {
+                raw
+            };
+            let next = self.new_temp();
+            self.ins(Instruction::insert_value(
+                next.clone(),
+                Type::named(cabi.clone()),
+                Value::from(current.clone()),
+                Type::I64,
+                Value::from(word),
+                lane,
+            ));
+            current = next;
+        }
+        current
+    }
+
+    /// Convert a C-ABI `%T.CVector_<N>` row to an internal fixed-width scalar
+    /// vector (D415), normalizing non-zero `Bool` lanes to `true`.
+    fn emit_octo_scalar_vector_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Vector(elem, lanes) = ty else {
+            unreachable!("C ABI scalar vector conversion requires a vector type");
+        };
+        let ll = llvm_ty(ty);
+        let cabi = cabi_scalar_vector_llvm(ty);
+        let mut current = "undef".to_string();
+        for lane in 0..*lanes {
+            let raw = self.new_temp();
+            self.ins(Instruction::extract_value(
+                raw.clone(),
+                Type::named(cabi.clone()),
+                Value::from(value),
+                lane,
+            ));
+            let (elem_ty, elem_value) = if **elem == Ty::Bool {
+                let flag = self.new_temp();
+                self.ins(Instruction::icmp(
+                    flag.clone(),
+                    CmpPred::Ne,
+                    Type::I64,
+                    Value::from(raw),
+                    Value::from("0"),
+                ));
+                (Type::I1, flag)
+            } else {
+                (Type::I64, raw)
+            };
+            let next = self.new_temp();
+            self.ins(Instruction::insert_element(
+                next.clone(),
+                Type::from(ll.clone()),
+                Value::from(current.clone()),
+                elem_ty,
+                Value::from(elem_value),
+                lane,
+            ));
+            current = next;
+        }
+        current
+    }
+
     /// Convert an internal scalar-field user struct (D353) to the 16-byte
     /// C-ABI `%T.CStruct_<Name> { i64, i64 }` row, zero-extending `Bool`
     /// fields and zeroing an absent second field.
@@ -3984,6 +4131,7 @@ impl Codegen<'_> {
         let is_affine_user_enum = is_c_abi_affine_user_enum_type(inner_ty, self.defs);
         let is_scalar_tuple = is_c_abi_scalar_tuple_type(inner_ty);
         let is_scalar_struct = is_c_abi_scalar_struct_type(inner_ty, self.defs);
+        let is_scalar_vector = is_c_abi_scalar_vector_type(inner_ty);
         let scalar_struct_ll = if is_scalar_struct {
             Some(cabi_scalar_struct_llvm(inner_ty))
         } else {
@@ -4040,6 +4188,8 @@ impl Codegen<'_> {
                 .as_deref()
                 .unwrap_or("%T.CList")
                 .to_string()
+        } else if is_scalar_vector {
+            cabi_scalar_vector_llvm(inner_ty)
         } else {
             "%T.CList".to_string()
         };
@@ -4212,6 +4362,11 @@ impl Codegen<'_> {
             self.ins(Instruction::br(merge_label.clone()));
             self.begin_block(&merge_label);
             converted
+        } else if is_scalar_vector {
+            let converted = self.emit_cabi_scalar_vector_from_octo(inner_ty, &elem);
+            self.ins(Instruction::br(merge_label.clone()));
+            self.begin_block(&merge_label);
+            converted
         } else {
             let converted = self.emit_cabi_list_from_octo(inner_ty, &elem);
             self.ins(Instruction::br(merge_label.clone()));
@@ -4320,6 +4475,7 @@ impl Codegen<'_> {
         let is_affine_user_enum = is_c_abi_affine_user_enum_type(inner_ty, self.defs);
         let is_scalar_tuple = is_c_abi_scalar_tuple_type(inner_ty);
         let is_scalar_struct = is_c_abi_scalar_struct_type(inner_ty, self.defs);
+        let is_scalar_vector = is_c_abi_scalar_vector_type(inner_ty);
         let scalar_struct_ll = if is_scalar_struct {
             Some(cabi_scalar_struct_llvm(inner_ty))
         } else {
@@ -4376,6 +4532,8 @@ impl Codegen<'_> {
                 .as_deref()
                 .unwrap_or("%T.CList")
                 .to_string()
+        } else if is_scalar_vector {
+            cabi_scalar_vector_llvm(inner_ty)
         } else {
             "%T.CList".to_string()
         };
@@ -4501,6 +4659,8 @@ impl Codegen<'_> {
             self.emit_octo_scalar_tuple_from_cabi(inner_ty, &elem)
         } else if is_scalar_struct {
             self.emit_octo_scalar_struct_from_cabi(inner_ty, &elem)
+        } else if is_scalar_vector {
+            self.emit_octo_scalar_vector_from_cabi(inner_ty, &elem)
         } else {
             self.emit_octo_list_from_cabi(inner_ty, &elem)
         };
@@ -9688,6 +9848,9 @@ impl Codegen<'_> {
                 Ty::Struct(_) => {
                     RetType::plain(Type::named(cabi_scalar_struct_llvm(&function.ret_ty)))
                 }
+                Ty::Vector(..) => {
+                    RetType::plain(Type::named(cabi_scalar_vector_llvm(&function.ret_ty)))
+                }
                 _ => unreachable!("resolver restricts export return types"),
             }
         };
@@ -9865,6 +10028,22 @@ impl Codegen<'_> {
                     };
                     let value = self.emit_octo_scalar_tuple_from_cabi(ty, &raw);
                     call_args.push(ir::CallArg::new(Type::from(tuple_ll), value));
+                }
+                Ty::Vector(..) => {
+                    let vec_ll = llvm_ty(ty);
+                    let raw = if byval[index] {
+                        let loaded = self.new_temp();
+                        self.ins(Instruction::load(
+                            loaded.clone(),
+                            Type::named(cabi_scalar_vector_llvm(ty)),
+                            Value::from(format!("%arg{}", index)),
+                        ));
+                        loaded
+                    } else {
+                        format!("%arg{index}")
+                    };
+                    let value = self.emit_octo_scalar_vector_from_cabi(ty, &raw);
+                    call_args.push(ir::CallArg::new(Type::from(vec_ll), value));
                 }
                 Ty::Struct(_) => {
                     let struct_ll = llvm_ty(ty);
@@ -10126,6 +10305,31 @@ impl Codegen<'_> {
                     Type::named("%T.CTuple2"),
                     Some(Value::from(converted.clone())),
                 ));
+            }
+            Ty::Vector(..) => {
+                let vec_ll = llvm_ty(&function.ret_ty);
+                let result = self.new_temp();
+                self.ins(Instruction::call(
+                    Some(result.clone()),
+                    RetType::plain(Type::from(vec_ll)),
+                    Value::global(format!("@{}", function.symbol)),
+                    call_args,
+                ));
+                let converted = self.emit_cabi_scalar_vector_from_octo(&function.ret_ty, &result);
+                let cabi = cabi_scalar_vector_llvm(&function.ret_ty);
+                if native_large_ret {
+                    self.ins(Instruction::store(
+                        Type::named(cabi),
+                        Value::from(converted.clone()),
+                        Value::from("%sret"),
+                    ));
+                    self.ins(Instruction::ret(Type::Void, None));
+                } else {
+                    self.ins(Instruction::ret(
+                        Type::named(cabi),
+                        Some(Value::from(converted.clone())),
+                    ));
+                }
             }
             Ty::Struct(_) => {
                 let struct_ll = llvm_ty(&function.ret_ty);
@@ -13274,6 +13478,25 @@ impl Codegen<'_> {
                                 call_args.push(ir::CallArg::new(Type::named(cabi), converted));
                             }
                         }
+                        Ty::Vector(..) => {
+                            let converted =
+                                self.emit_cabi_scalar_vector_from_octo(param_ty, &value.value);
+                            let cabi = cabi_scalar_vector_llvm(param_ty);
+                            if byval[index] {
+                                let slot = self.next_cabi_slot();
+                                self.ins(Instruction::store(
+                                    Type::named(cabi.clone()),
+                                    Value::from(converted.clone()),
+                                    Value::from(slot.clone()),
+                                ));
+                                call_args.push(ir::CallArg::byval(
+                                    Type::named(cabi.clone()),
+                                    slot.clone(),
+                                ));
+                            } else {
+                                call_args.push(ir::CallArg::new(Type::named(cabi), converted));
+                            }
+                        }
                         _ => unreachable!("resolver restricts extern parameter types"),
                     }
                 }
@@ -13491,6 +13714,35 @@ impl Codegen<'_> {
                             call_args.clone(),
                         ));
                         let value = self.emit_octo_scalar_struct_from_cabi(&ret_ty, &raw);
+                        Some(Val { ty: ret_ty, value })
+                    }
+                    Ty::Vector(..) => {
+                        let cabi = cabi_scalar_vector_llvm(&ret_ty);
+                        let raw = if let Some(slot) = &sret_slot {
+                            self.ins(Instruction::call(
+                                None,
+                                RetType::plain(Type::Void),
+                                callee_value.clone(),
+                                call_args.clone(),
+                            ));
+                            let loaded = self.new_temp();
+                            self.ins(Instruction::load(
+                                loaded.clone(),
+                                Type::named(cabi.clone()),
+                                slot.clone(),
+                            ));
+                            loaded
+                        } else {
+                            let raw = self.new_temp();
+                            self.ins(Instruction::call(
+                                Some(raw.clone()),
+                                RetType::plain(Type::named(cabi.clone())),
+                                callee_value.clone(),
+                                call_args.clone(),
+                            ));
+                            raw
+                        };
+                        let value = self.emit_octo_scalar_vector_from_cabi(&ret_ty, &raw);
                         Some(Val { ty: ret_ty, value })
                     }
                     _ => unreachable!("resolver restricts extern return types"),
@@ -13969,6 +14221,73 @@ mod tests {
             wasm_library.contains("define %T.CStruct_Point @echo_point(%T.CStruct_Point %arg0)")
         );
         assert!(wasm_library.contains("define %T.CStruct_Flag @make_flag(%T.CStruct_Flag %arg0)"));
+    }
+
+    #[test]
+    fn emits_c_abi_scalar_vector_values() {
+        let program = crate::compile_to_mir(
+            "extern \"C\":\n    def host_v1(x: Vector[Int, 1]) -> Vector[Int, 1]\n    def host_v2(x: Vector[Bool, 2]) -> Vector[Bool, 2]\n    def host_v4(x: Vector[Int, 4]) -> Vector[Int, 4]\n\nexport \"C\" def echo_v1(x: Vector[Int, 1]) -> Vector[Int, 1]:\n    return x\n\nexport \"C\" def echo_v4(x: Vector[Int, 4]) -> Vector[Int, 4]:\n    return x\n\nexport \"C\" def flip_b4(x: Vector[Bool, 4]) -> Vector[Bool, 4]:\n    return x\n\ndef main():\n    a: Vector[Int, 1] = host_v1([5])\n    print(a.lane(0))\n    b: Vector[Bool, 2] = host_v2([True, False])\n    if b.lane(0):\n        print(1)\n    c: Vector[Int, 4] = host_v4([1, 2, 3, 4])\n    print(c.lane(3))\n",
+            "test.octo",
+        )
+        .expect("compile scalar vector C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.CVector_1 = type { i64 }"));
+        assert!(library.contains("%T.CVector_2 = type { i64, i64 }"));
+        assert!(library.contains("%T.CVector_4 = type { i64, i64, i64, i64 }"));
+        assert!(!library.contains("%T.CTuple2 = type"));
+        assert!(!library.contains("%T.CStruct_"));
+        assert!(library.contains("declare %T.CVector_1 @host_v1(%T.CVector_1)"));
+        assert!(library.contains("declare %T.CVector_2 @host_v2(%T.CVector_2)"));
+        assert!(library.contains("declare void @host_v4(ptr sret(%T.CVector_4)"));
+        assert!(library.contains("byval(%T.CVector_4)"));
+        assert!(library.contains("define %T.CVector_1 @echo_v1(%T.CVector_1 %arg0)"));
+        assert!(library.contains(
+            "define void @echo_v4(ptr sret(%T.CVector_4) align 8 %sret, ptr byval(%T.CVector_4)"
+        ));
+        assert!(library.contains(
+            "define void @flip_b4(ptr sret(%T.CVector_4) align 8 %sret, ptr byval(%T.CVector_4)"
+        ));
+        assert!(library.contains("call %T.CVector_2 @host_v2(%T.CVector_2"));
+        assert!(library.contains("call void @host_v4(ptr sret(%T.CVector_4)"));
+        assert!(library.contains("zext i1"));
+        assert!(library.contains("icmp ne i64"));
+        let executable = emit(&program);
+        assert!(executable.contains("%T.CVector_4 = type { i64, i64, i64, i64 }"));
+        assert!(executable.contains("call void @host_v4(ptr sret(%T.CVector_4)"));
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(wasm_library.contains("%T.CVector_1 = type { i64 }"));
+        assert!(wasm_library.contains("declare %T.CVector_2 @host_v2(%T.CVector_2)"));
+    }
+
+    #[test]
+    fn emits_c_abi_lists_of_scalar_vectors() {
+        let program = crate::compile_to_mir(
+            "extern \"C\":\n    def host_vecs(xs: List[Vector[Int, 3]]) -> List[Vector[Int, 3]]\n    def host_nested(xs: List[List[Vector[Bool, 2]]]) -> List[List[Vector[Bool, 2]]]\n\nexport \"C\" def echo_vecs(xs: List[Vector[Int, 3]]) -> List[Vector[Int, 3]]:\n    return xs\n\nexport \"C\" def make_bools() -> List[Vector[Bool, 2]]:\n    return [[True, False], [False, True]]\n\ndef main():\n    xs: List[Vector[Int, 3]] = [[1, 2, 3]]\n    ys: List[Vector[Int, 3]] = host_vecs(xs)\n    print(len(ys))\n    ns: List[List[Vector[Bool, 2]]] = [[[True, False]]]\n    n2: List[List[Vector[Bool, 2]]] = host_nested(ns)\n    print(len(n2))\n",
+            "test.octo",
+        )
+        .expect("compile scalar vector list C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.CVector_2 = type { i64, i64 }"));
+        assert!(library.contains("%T.CVector_3 = type { i64, i64, i64 }"));
+        for elem in ["%T.CVector_2", "%T.CVector_3"] {
+            assert!(
+                library
+                    .lines()
+                    .any(|line| line.contains(&format!("getelementptr {elem}, ptr null"))),
+                "missing list element array allocation for {elem}"
+            );
+        }
+        assert!(library.contains("declare %T.CList @host_vecs(%T.CList)"));
+        assert!(library.contains("declare %T.CList @host_nested(%T.CList)"));
+        assert!(library.contains("define %T.CList @echo_vecs(%T.CList %arg0)"));
+        assert!(library.contains("icmp ne i64"));
+        assert!(library.contains("zext i1"));
+        let executable = emit(&program);
+        assert!(executable.contains("%T.CVector_3 = type { i64, i64, i64 }"));
+        assert!(executable.contains("call %T.CList @host_vecs(%T.CList"));
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(wasm_library.contains("%T.CVector_2 = type { i64, i64 }"));
+        assert!(wasm_library.contains("declare %T.CList @host_vecs(%T.CList)"));
     }
 
     #[test]

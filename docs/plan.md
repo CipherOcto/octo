@@ -1086,7 +1086,11 @@ semantics, tests, and measurements.
      structural DNF certificates with pruned-cube certificates, linear or
      integer-split cube infeasibility certificates, and Boolean branch trees)
      with fail-closed `unknown` on mint/replay failure and the nested-loop
-     `loop_nested_mutated` prove fixture.
+     `loop_nested_mutated` prove fixture, and D415 adds fixed-width scalar
+     vector C-ABI values and list elements (`Vector[Int|Bool, N]`, `1..=16`)
+     via named `%T.CVector_<N>` aggregates, shared `abi.rs` SysV placement
+     (GP slots for one/two lanes, memory for three or more), LLVM/owned/wasm
+     conversions, and classifier/backend/wasm tests.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

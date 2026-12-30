@@ -247,7 +247,12 @@ unchanged), and D414 adds fail-closed zero-search proof-lite witness
 minting/replay for every accepted obligation (unit-propagation contradiction,
 structural DNF certificates with pruned-cube certificates, linear/integer-split
 cube infeasibility certificates, and Boolean branch trees) plus the
-`loop_nested_mutated` nested-loop prove fixture.
+`loop_nested_mutated` nested-loop prove fixture, and D415 adds fixed-width
+scalar vector C-ABI values and list elements
+(`Vector[Int|Bool, N]`, `1..=16`) through shared `abi.rs` classification and
+SysV placement, named `%T.CVector_<N>` LLVM/wasm aggregates,
+owned x86-64 conversions/wrappers, resolver hints, and classifier/backend/wasm
+tests.
 
 The canonical pipeline is:
 
@@ -261,7 +266,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-30, current D414 suite):
+Measured on the current host (2026-12-30, current D415 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -281,13 +286,13 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 517 |
+| compiler unit tests | 520 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
 | trace cases | 48 |
 | prove cases | 240 |
-| wasm C exports | 192 |
+| wasm C exports | 196 |
 <!-- octo-dev counts end -->
 
 Self-contained verification commands:
@@ -2456,6 +2461,15 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   list in sync, and keep level-0..3 source growth valid for the level-scoped
   work assertion. New generators must compile under `compile_to_mir` across
   deterministic seeds before CLI replay coverage is added.
+- **Scalar vector C-ABI pitfalls (D415):** fixed-width scalar vectors are
+  C-ABI eligible only for `Vector[Int|Bool, N]` with `N` in `1..=16` as
+  standalone extern/export values and recursively nested C-ABI list elements;
+  other element types, out-of-range lanes, `Option`/`Result` over vectors, and
+  Rust-ABI vectors stay rejected. SysV placement stays single-source in
+  `abi.rs`: one/two lanes use GP slots, three or more use `byval`/hidden
+  `sret` memory passing. `Bool` lanes normalize `0`/`1` in both directions.
+  Do not introduce backend-local ABI rules, change internal vector layout, or
+  widen vector shapes without a new decision.
 - **Interface cache-only boundary (D413):** module interfaces carry public
   declarations, contracts, traits/impls, generic signatures, exports, and
   externs, but never generic template bodies/digests or proof-summary
@@ -2587,7 +2601,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D414 is the latest recorded slice (fail-closed zero-search proof-lite witness
+D415 is the latest recorded slice (fixed-width scalar vector C-ABI values and
+list elements: shared `abi.rs` classification and SysV placement for
+`Vector[Int|Bool, N]` with `N` in `1..=16`, named `%T.CVector_<N>` LLVM/wasm
+mappings, owned x86-64 conversion and wrapper paths, resolver `E0009` hints,
+classifier/backend unit and differential tests, wasm exports/host checks with
+refreshed snapshots), following D414 (fail-closed zero-search proof-lite witness
 minting/replay: unit-propagation contradictions, structural DNF certificates
 with pruned-cube certificates, linear-combination/integer-split cube
 infeasibility certificates, Boolean branch trees, corruption-rejection unit

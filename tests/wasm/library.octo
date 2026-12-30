@@ -1171,3 +1171,15 @@ export "C" def wasm_optoptoptoptoptstr_rows_make(which: Int) -> List[Option[Opti
         return rows
     rows: List[Option[Option[Option[Option[Option[Str]]]]]] = [None]
     return rows
+
+export "C" def wasm_vec4_sum(x: Vector[Int, 4]) -> Int:
+    return x.lane(0) + x.lane(1) + x.lane(2) + x.lane(3)
+
+export "C" def wasm_vec4_make() -> Vector[Int, 4]:
+    return [1, 2, 3, 4]
+
+export "C" def wasm_vec_b2_norm(x: Vector[Bool, 2]) -> Vector[Bool, 2]:
+    return x
+
+export "C" def wasm_vec_rows_echo(xs: List[Vector[Int, 3]]) -> List[Vector[Int, 3]]:
+    return xs

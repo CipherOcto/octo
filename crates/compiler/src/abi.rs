@@ -32,6 +32,7 @@ pub(crate) enum CAbiClass {
     EnumOption,
     EnumResult,
     ScalarTuple,
+    ScalarVector,
     None,
     Unsupported,
 }
@@ -194,6 +195,7 @@ fn is_c_abi_nested_list_element_type(ty: &Ty) -> bool {
     match ty {
         Ty::Int | Ty::Bool | Ty::Str | Ty::Enum(_) | Ty::Struct(_) => true,
         Ty::Tuple(_) if is_c_abi_scalar_tuple_type(ty) => true,
+        Ty::Vector(..) if is_c_abi_scalar_vector_type(ty) => true,
         Ty::List(inner) => is_c_abi_nested_list_element_type(inner),
         Ty::Option(_) if c_abi_nested_scalar_option_depth(ty).is_some() => true,
         Ty::Option(_) if is_nested_str_option_shape(ty) => true,
@@ -241,6 +243,7 @@ pub(crate) fn is_c_abi_list_element_type(ty: &Ty) -> bool {
     match ty {
         Ty::Int | Ty::Bool | Ty::Str | Ty::Enum(_) | Ty::Struct(_) => true,
         Ty::Tuple(_) if is_c_abi_scalar_tuple_type(ty) => true,
+        Ty::Vector(..) if is_c_abi_scalar_vector_type(ty) => true,
         Ty::List(inner) => is_c_abi_nested_list_element_type(inner),
         Ty::Option(_) if c_abi_nested_scalar_option_depth(ty).is_some() => true,
         Ty::Option(_) if is_nested_str_option_shape(ty) => true,
@@ -320,6 +323,7 @@ pub(crate) fn c_abi_class(ty: &Ty) -> CAbiClass {
             }
         }
         Ty::Tuple(_) if is_c_abi_scalar_tuple_type(ty) => CAbiClass::ScalarTuple,
+        Ty::Vector(..) if is_c_abi_scalar_vector_type(ty) => CAbiClass::ScalarVector,
         _ => CAbiClass::Unsupported,
     }
 }
@@ -335,6 +339,35 @@ pub(crate) fn is_c_abi_scalar_tuple_type(ty: &Ty) -> bool {
         return false;
     };
     elems.len() == 2 && elems.iter().all(|elem| matches!(elem, Ty::Int | Ty::Bool))
+}
+
+/// True for a fixed-width scalar vector `Vector[Int|Bool, N]` with
+/// `N` in `1..=16` (D415). The C-ABI row is `N` `i64` words with `Bool` lanes
+/// normalized to `0`/`1`; vectors wider than two words cross by memory on
+/// SysV, while one- or two-lane rows use GP slots.
+pub(crate) fn is_c_abi_scalar_vector_type(ty: &Ty) -> bool {
+    matches!(
+        ty,
+        Ty::Vector(elem, lanes)
+            if matches!(elem.as_ref(), Ty::Int | Ty::Bool) && (1..=16).contains(lanes)
+    )
+}
+
+/// Lane count of a classified scalar vector C-ABI value (D415).
+pub(crate) fn c_abi_scalar_vector_lanes(ty: &Ty) -> usize {
+    match ty {
+        Ty::Vector(_, lanes) if is_c_abi_scalar_vector_type(ty) => *lanes as usize,
+        _ => unreachable!("scalar vector type expected"),
+    }
+}
+
+/// True when the scalar vector's lanes are `Bool` and normalize to 0/1
+/// (D415).
+pub(crate) fn c_abi_scalar_vector_bool(ty: &Ty) -> bool {
+    match ty {
+        Ty::Vector(elem, _) if is_c_abi_scalar_vector_type(ty) => **elem == Ty::Bool,
+        _ => unreachable!("scalar vector type expected"),
+    }
 }
 
 c_abi_class_predicates! {
@@ -684,6 +717,23 @@ pub(crate) enum CAbiArgPassing {
     Gp(usize),
     /// Aggregate wider than 16 bytes passed by value on the stack.
     Memory(usize),
+}
+
+/// SysV classification of a scalar vector C-ABI value (D415): one- or
+/// two-lane rows use GP slots, wider rows cross by memory.
+pub(crate) fn c_abi_scalar_vector_passing(ty: &Ty) -> CAbiArgPassing {
+    let lanes = c_abi_scalar_vector_lanes(ty);
+    if lanes <= 2 {
+        CAbiArgPassing::Gp(lanes)
+    } else {
+        CAbiArgPassing::Memory(lanes * 8)
+    }
+}
+
+/// True when a scalar vector C-ABI row is wider than two qwords and therefore
+/// passed by memory / returned through a hidden `sret` pointer (D415).
+pub(crate) fn c_abi_scalar_vector_is_memory(ty: &Ty) -> bool {
+    c_abi_scalar_vector_lanes(ty) > 2
 }
 
 /// Final SysV placement of one C-ABI argument (D393). `Gp.first` is the
@@ -1416,6 +1466,47 @@ mod tests {
     }
 
     #[test]
+    fn classifies_scalar_vector_c_abi_shapes() {
+        let int4 = Ty::Vector(Box::new(Ty::Int), 4);
+        let bool2 = Ty::Vector(Box::new(Ty::Bool), 2);
+        let int1 = Ty::Vector(Box::new(Ty::Int), 1);
+        let int16 = Ty::Vector(Box::new(Ty::Int), 16);
+        for ty in [&int1, &int4, &int16, &bool2] {
+            assert_eq!(c_abi_class(ty), CAbiClass::ScalarVector, "{ty:?}");
+            assert!(is_c_abi_scalar_vector_type(ty), "{ty:?}");
+            assert!(is_c_abi_type(ty), "{ty:?}");
+        }
+        assert_eq!(c_abi_scalar_vector_lanes(&int4), 4);
+        assert_eq!(c_abi_scalar_vector_lanes(&bool2), 2);
+        assert!(c_abi_scalar_vector_bool(&bool2));
+        assert!(!c_abi_scalar_vector_bool(&int4));
+        assert_eq!(c_abi_scalar_vector_passing(&int1), CAbiArgPassing::Gp(1));
+        assert_eq!(c_abi_scalar_vector_passing(&bool2), CAbiArgPassing::Gp(2));
+        assert_eq!(
+            c_abi_scalar_vector_passing(&int4),
+            CAbiArgPassing::Memory(32)
+        );
+        assert!(!c_abi_scalar_vector_is_memory(&bool2));
+        assert!(c_abi_scalar_vector_is_memory(&int4));
+        assert_eq!(c_abi_class(&list(int4.clone())), CAbiClass::List);
+        assert!(is_c_abi_list_element_type(&int4));
+        assert_eq!(c_abi_class(&list(list(bool2.clone()))), CAbiClass::List);
+        for unsupported in [
+            Ty::Vector(Box::new(Ty::Int), 0),
+            Ty::Vector(Box::new(Ty::Int), 17),
+            Ty::Vector(Box::new(Ty::Str), 2),
+            Ty::Vector(Box::new(Ty::Int), 32),
+        ] {
+            assert_eq!(
+                c_abi_class(&unsupported),
+                CAbiClass::Unsupported,
+                "{unsupported:?}"
+            );
+            assert!(!is_c_abi_scalar_vector_type(&unsupported));
+        }
+    }
+
+    #[test]
     fn rejects_unsupported_c_abi_shapes() {
         assert_eq!(c_abi_class(&Ty::None), CAbiClass::None);
         assert!(!is_c_abi_type(&Ty::None));
@@ -1433,9 +1524,6 @@ mod tests {
             result(list(Ty::Int), list(Ty::Int)),
             Ty::Struct("User".to_string()),
             Ty::Enum("Choice".to_string()),
-            Ty::Vector(Box::new(Ty::Int), 4),
-            Ty::Vector(Box::new(Ty::Bool), 4),
-            list(Ty::Vector(Box::new(Ty::Int), 4)),
             list(Ty::Tuple(vec![Ty::Int, Ty::Str])),
             list(Ty::Tuple(vec![Ty::Int, Ty::Int, Ty::Bool])),
             list(Ty::Option(Box::new(Ty::Tuple(vec![Ty::Int, Ty::Str])))),

@@ -8471,6 +8471,362 @@ def main():
     assert_eq!(stdout(&llvm_run), expected);
 }
 #[test]
+fn owned_library_exports_scalar_vector_values_and_lists() {
+    let temp = TempDir::new("library-scalar-vectors");
+    let source = temp.path().join("owned_scalar_vector_values.octo");
+    fs::write(
+        &source,
+        r#"def bit(value: Bool) -> Int:
+    if value:
+        return 1
+    return 0
+
+export "C" def echo_v1(x: Vector[Int, 1]) -> Vector[Int, 1]:
+    return x
+
+export "C" def echo_v2(x: Vector[Bool, 2]) -> Vector[Bool, 2]:
+    return x
+
+export "C" def make_v4() -> Vector[Int, 4]:
+    return [10, 20, 30, 40]
+
+export "C" def sum_v4(x: Vector[Int, 4]) -> Int:
+    return x.lane(0) + x.lane(1) + x.lane(2) + x.lane(3)
+
+export "C" def count_b4(x: Vector[Bool, 4]) -> Int:
+    return bit(x.lane(0)) + bit(x.lane(1)) + bit(x.lane(2)) + bit(x.lane(3))
+
+export "C" def make_b4() -> Vector[Bool, 4]:
+    return [True, False, True, False]
+
+export "C" def echo_v3_list(xs: List[Vector[Int, 3]]) -> List[Vector[Int, 3]]:
+    return xs
+
+export "C" def make_b2_list() -> List[Vector[Bool, 2]]:
+    return [[True, False], [False, True]]
+"#,
+    )
+    .expect("write scalar vector value library fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let owned_archive = temp.path().join("libvecown.a");
+    let llvm_archive = temp.path().join("libvecllvm.a");
+    for (backend, archive) in [(Some("owned"), &owned_archive), (None, &llvm_archive)] {
+        let build = octo(backend)
+            .args([
+                "build",
+                source_str,
+                "--library",
+                "-o",
+                archive.to_str().unwrap(),
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "library build failed: {}",
+            stderr(&build)
+        );
+    }
+    let runtime = temp.path().join("libocto_runtime_host.a");
+    let runtime_build = octo(None)
+        .args(["runtime", "--host", "-o"])
+        .arg(&runtime)
+        .output()
+        .expect("octo runtime starts");
+    assert!(
+        runtime_build.status.success(),
+        "host runtime write failed: {}",
+        stderr(&runtime_build)
+    );
+    let host_source = temp.path().join("host.rs");
+    fs::write(
+        &host_source,
+        r#"#[repr(C)]
+#[derive(Clone, Copy)]
+struct CVector1 { a: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CVector2 { a: i64, b: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CVector3 { a: i64, b: i64, c: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CVector4 { a: i64, b: i64, c: i64, d: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CList { ptr: *mut u8, len: i64 }
+unsafe extern "C" {
+    fn echo_v1(x: CVector1) -> CVector1;
+    fn echo_v2(x: CVector2) -> CVector2;
+    fn make_v4() -> CVector4;
+    fn sum_v4(x: CVector4) -> i64;
+    fn count_b4(x: CVector4) -> i64;
+    fn make_b4() -> CVector4;
+    fn echo_v3_list(xs: CList) -> CList;
+    fn make_b2_list() -> CList;
+    fn octo_alloc(size: i64) -> *mut u8;
+    fn octo_free(ptr: *mut u8);
+    fn octo_runtime_finish();
+}
+fn alloc_rows<T: Copy>(rows: &[T]) -> CList {
+    let size = std::mem::size_of::<T>() * rows.len();
+    let ptr = unsafe { octo_alloc(size as i64) };
+    for (index, row) in rows.iter().enumerate() {
+        unsafe { (ptr.add(index * std::mem::size_of::<T>()) as *mut T).write(*row) };
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+fn take_rows<T: Copy>(list: CList) -> Vec<T> {
+    let rows = if list.len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(list.ptr as *const T, list.len as usize) }.to_vec()
+    };
+    if !list.ptr.is_null() {
+        unsafe { octo_free(list.ptr) };
+    }
+    rows
+}
+fn show_v4(v: CVector4) -> String { format!("{},{},{},{}", v.a, v.b, v.c, v.d) }
+fn main() {
+    unsafe {
+        println!("echo_v1={}", echo_v1(CVector1 { a: 7 }).a);
+        let v2 = echo_v2(CVector2 { a: 5, b: -2 });
+        println!("echo_v2={},{}", v2.a, v2.b);
+        println!("make_v4={}", show_v4(make_v4()));
+        println!("sum_v4={}", sum_v4(CVector4 { a: 10, b: 20, c: 30, d: 40 }));
+        println!("count_b4={}", count_b4(CVector4 { a: 5, b: 0, c: -2, d: 1 }));
+        println!("make_b4={}", show_v4(make_b4()));
+        let v3s = take_rows::<CVector3>(echo_v3_list(alloc_rows(&[
+            CVector3 { a: 1, b: 2, c: 3 },
+            CVector3 { a: 4, b: 5, c: 6 },
+        ])));
+        println!(
+            "v3_list={}:{}",
+            v3s.len(),
+            v3s.iter()
+                .map(|v| format!("[{},{},{}]", v.a, v.b, v.c))
+                .collect::<Vec<_>>()
+                .join(";")
+        );
+        let b2s = take_rows::<CVector2>(make_b2_list());
+        println!(
+            "b2_list={}:{}",
+            b2s.len(),
+            b2s.iter()
+                .map(|v| format!("[{},{}]", v.a, v.b))
+                .collect::<Vec<_>>()
+                .join(";")
+        );
+        octo_runtime_finish();
+    }
+}
+"#,
+    )
+    .expect("write scalar vector value host fixture");
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+    let compile_host = |library: &str, name: &str| {
+        let exe = temp.path().join(name);
+        let compile = Command::new(&rustc)
+            .args(["--edition=2024", "-C", "opt-level=2"])
+            .arg(&host_source)
+            .arg("-L")
+            .arg(format!("native={}", temp.path().display()))
+            .args(["-l", library, "-l", "static=octo_runtime_host", "-o"])
+            .arg(&exe)
+            .output()
+            .expect("rustc starts");
+        assert!(
+            compile.status.success(),
+            "host compile failed for {library}: {}",
+            stderr(&compile)
+        );
+        exe
+    };
+    let owned_host = compile_host("static=vecown", "host-owned");
+    let llvm_host = compile_host("static=vecllvm", "host-llvm");
+    let owned_ran = Command::new(&owned_host).output().expect("owned host runs");
+    let llvm_ran = Command::new(&llvm_host).output().expect("llvm host runs");
+    assert_eq!(
+        owned_ran.status.code(),
+        Some(0),
+        "owned stderr: {}",
+        stderr(&owned_ran)
+    );
+    assert_eq!(stderr(&owned_ran), "");
+    assert_eq!(
+        llvm_ran.status.code(),
+        Some(0),
+        "llvm stderr: {}",
+        stderr(&llvm_ran)
+    );
+    assert_eq!(stderr(&llvm_ran), "");
+    assert_eq!(
+        stdout(&owned_ran),
+        stdout(&llvm_ran),
+        "owned and LLVM library host outputs differ"
+    );
+    let expected = "echo_v1=7\necho_v2=1,1\nmake_v4=10,20,30,40\nsum_v4=100\ncount_b4=3\nmake_b4=1,0,1,0\nv3_list=2:[1,2,3];[4,5,6]\nb2_list=2:[1,0];[0,1]\n";
+    assert_eq!(stdout(&owned_ran), expected);
+    assert_eq!(stdout(&llvm_ran), expected);
+}
+
+#[test]
+fn owned_extern_c_scalar_vector_values_and_lists_match_llvm() {
+    let temp = TempDir::new("extern-scalar-vectors");
+    let bridge_source = temp.path().join("bridge.rs");
+    fs::write(
+        &bridge_source,
+        r#"#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CVector1 { pub a: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CVector2 { pub a: i64, pub b: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CVector3 { pub a: i64, pub b: i64, pub c: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CVector4 { pub a: i64, pub b: i64, pub c: i64, pub d: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CList { pub ptr: *mut u8, pub len: i64 }
+unsafe extern "C" {
+    fn octo_alloc(size: i64) -> *mut u8;
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_v1_next(x: CVector1) -> CVector1 {
+    CVector1 { a: x.a + 1 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_v2_bool(x: CVector2) -> CVector2 {
+    CVector2 {
+        a: if x.a != 0 { 7 } else { 0 },
+        b: if x.b != 0 { -3 } else { 0 },
+    }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_v4_sum(x: CVector4) -> i64 {
+    x.a + 2 * x.b + 3 * x.c + 4 * x.d
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_v4_make() -> CVector4 {
+    CVector4 { a: 3, b: 1, c: 4, d: 1 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_b4_make() -> CVector4 {
+    CVector4 { a: 2, b: 0, c: -5, d: 1 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_v3_list_echo(xs: CList) -> CList {
+    xs
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_b2_list_make() -> CList {
+    let rows = [CVector2 { a: 2, b: 0 }, CVector2 { a: -1, b: 3 }];
+    let ptr = unsafe { octo_alloc((rows.len() * 16) as i64) };
+    for (index, row) in rows.iter().enumerate() {
+        unsafe { (ptr.add(index * 16) as *mut CVector2).write(*row) };
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+"#,
+    )
+    .expect("write scalar vector bridge");
+    let bridge = temp.path().join("libocto_scalar_vector_bridge.so");
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+    let cdylib = Command::new(&rustc)
+        .args([
+            "--edition=2024",
+            "-C",
+            "panic=abort",
+            "-C",
+            "opt-level=2",
+            "--crate-type=cdylib",
+            "-o",
+        ])
+        .arg(&bridge)
+        .arg(&bridge_source)
+        .output()
+        .expect("rustc starts");
+    assert!(
+        cdylib.status.success(),
+        "failed to build bridge cdylib: {}",
+        stderr(&cdylib)
+    );
+    let source = temp.path().join("extern_scalar_vector_values.octo");
+    fs::write(
+        &source,
+        r#"extern "C":
+    def rs_v1_next(x: Vector[Int, 1]) -> Vector[Int, 1]
+    def rs_v2_bool(x: Vector[Bool, 2]) -> Vector[Bool, 2]
+    def rs_v4_sum(x: Vector[Int, 4]) -> Int
+    def rs_v4_make() -> Vector[Int, 4]
+    def rs_b4_make() -> Vector[Bool, 4]
+    def rs_v3_list_echo(xs: List[Vector[Int, 3]]) -> List[Vector[Int, 3]]
+    def rs_b2_list_make() -> List[Vector[Bool, 2]]
+
+def bit(value: Bool) -> Int:
+    if value:
+        return 1
+    return 0
+
+def main():
+    a: Vector[Int, 1] = rs_v1_next([41])
+    print(a.lane(0))
+    b: Vector[Bool, 2] = rs_v2_bool([True, False])
+    print(bit(b.lane(0)))
+    print(bit(b.lane(1)))
+    print(rs_v4_sum([1, 2, 3, 4]))
+    c: Vector[Int, 4] = rs_v4_make()
+    print(c.lane(0))
+    print(c.lane(1))
+    print(c.lane(2))
+    print(c.lane(3))
+    d: Vector[Bool, 4] = rs_b4_make()
+    print(bit(d.lane(0)))
+    print(bit(d.lane(1)))
+    print(bit(d.lane(2)))
+    print(bit(d.lane(3)))
+    xs: List[Vector[Int, 3]] = [[1, 2, 3], [4, 5, 6]]
+    ys: List[Vector[Int, 3]] = rs_v3_list_echo(xs)
+    print(len(ys))
+    for i in 0..len(ys):
+        print(ys[i].lane(0))
+        print(ys[i].lane(1))
+        print(ys[i].lane(2))
+    bs: List[Vector[Bool, 2]] = rs_b2_list_make()
+    print(len(bs))
+    for i in 0..len(bs):
+        print(bit(bs[i].lane(0)))
+        print(bit(bs[i].lane(1)))
+"#,
+    )
+    .expect("write extern scalar vector fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let bridge_str = bridge.to_str().expect("utf-8 path");
+    let llvm_run = octo(None)
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("llvm run starts");
+    let owned_run = octo(Some("owned"))
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("owned run starts");
+    assert_eq!(
+        owned_run.status.code(),
+        llvm_run.status.code(),
+        "exit mismatch; owned stderr: {}",
+        stderr(&owned_run)
+    );
+    assert_eq!(stdout(&owned_run), stdout(&llvm_run), "stdout mismatch");
+    assert_eq!(stderr(&owned_run), stderr(&llvm_run), "stderr mismatch");
+    let expected = "42\n1\n0\n30\n3\n1\n4\n1\n1\n0\n1\n1\n2\n1\n2\n3\n4\n5\n6\n2\n1\n0\n1\n1\n";
+    assert_eq!(stdout(&llvm_run), expected);
+}
+#[test]
 fn owned_library_exports_scalar_tuple_options_and_results() {
     let temp = TempDir::new("library-scalar-tuple-options");
     let source = temp.path().join("owned_scalar_tuple_options.octo");

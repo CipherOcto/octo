@@ -80,6 +80,14 @@
     stack areas are 16-byte aligned, and signatures fail only when stack bytes
     exceed signed 32-bit displacements. The pinned Rust ABI profile stays
     six-slot.
+  - D415 adds fixed-width scalar vector C-ABI values and list elements for
+    `Vector[Int|Bool, N]` with `N` in `1..=16`: named `%T.CVector_<N>`
+    aggregates of `N` `i64` words emitted only when used, `Bool` lane
+    normalization to `0`/`1` in both directions, shared `abi.rs` placement
+    (one/two lanes in GP slots, three or more lanes memory-passed with
+    `byval`/hidden `sret`), and recursive C-ABI list rows. Other element
+    types, out-of-range lanes, `Option`/`Result` over vectors, and Rust-ABI
+    vectors stay rejected (`E0009`).
   - pinned native Rust ABI: `extern "Rust":` / `export "Rust"` and
     `build --rust-crate` generated Rust crates (D026–D028), pinned to the
     measured `rust-1.96.0-x86_64-unknown-linux-gnu` profile (no aggregates or

@@ -1,0 +1,6 @@
+error[E0003]: duplicate impl of trait `Show` for type `Point`
+  --> tests/ui/trait_duplicate_impl/input.octo:11:6
+  help: each trait/type pair may have exactly one impl block
+error[E0003]: duplicate member `Point.show`
+  --> tests/ui/trait_duplicate_impl/input.octo:12:15
+  help: method and associated-function names must be unique per struct or enum

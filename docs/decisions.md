@@ -20622,3 +20622,81 @@ Solution implemented in the driver/compiler:
   pitfalls, and immediate next slice, `docs/plan.md` milestone history,
   `docs/ci-matrix.md` workspace marker, `AGENTS.md` tuple/pattern summary,
   and `README.md` decision range.
+
+## D391 — Traits, impl blocks, bounded generics, and static dispatch — 2026-12-29 — accepted
+
+- **Context:** C1 (W2) lists nominal traits, impl blocks, static bounds, and
+  bound-driven method dispatch as the remaining type-system foundation after
+  the D377 obligation engine and D111/D122/D123/D126/D127 generics. Without
+  traits, generic functions and methods cannot call operations on a bare type
+  parameter, and operator/generic methods cannot express bounds.
+- **Decision:**
+  - Syntax: `trait Name:` declares method signatures only
+    (`def method(self: ref Self, ...) -> Ret:` with a trailing colon and no
+    body; `pub trait` is visible to importers, and trait names are
+    program-global like types and must not collide with types or other traits).
+    `Self`, `ref Self`, and `mut ref Self` are the receiver forms; trait
+    signatures are non-generic and reject parameter patterns.
+    `impl Trait for Type:` contains method definitions (either
+    `def Type.method(...)` or bare `def method(...)`; the owner is the impl
+    target) and no other items. Impls target concrete user structs/enums only
+    (primitives and generic impl targets are rejected), live in the trait's
+    module or the type's module, and each `(trait, type)` pair has one impl.
+    Type parameter lists accept static bounds `[T: TraitA + TraitB]` on
+    functions, methods, structs, and enums; unknown or duplicate bounds are
+    rejected, and public declarations cannot expose private traits.
+  - Semantics: impl methods must match their trait signature exactly (name,
+    arity, receiver/parameter modes, substituted parameter types, and return
+    type) and may not add extra methods or type parameters; duplicate method
+    names across inherent/impl members remain duplicate-member errors. Bound
+    method calls are resolved statically: the leftmost receiver's parameter
+    type looks up its declared bounds, a unique matching trait method resolves
+    to HIR `Callee::TraitMethod`, ambiguous trait methods are `E0004` with both
+    trait names, and missing methods report the bound/name. Monomorphization
+    checks each concrete type argument against every bound (`E0004` with the
+    instantiation site and missing impl hint) and rewrites `TraitMethod` calls
+    to the concrete impl method, so downstream borrow/lowering/MIR/proof/codegen
+    paths only see ordinary concrete method calls. Bounds on generic structs/
+    enums are checked when a concrete type argument is instantiated.
+  - Interfaces: format/prefix bump to `octo-module-interface-v5`/
+    `octo-iface-v5:`. Public traits render canonical `pub trait Name
+    methods(...)` items, public-trait impls render `impl Trait for Type`
+    membership items, and bounded type parameters render as `T: A + B` inside
+    type-parameter lists, so interface parse/render/fingerprint and cache
+    identities track trait/impl/bound changes. Outline/map/show expose traits,
+    impls, and bounds; the token formatter handles the new keywords.
+  - Cross-module impls resolve through the same visibility/import rules, and
+    public trait impl methods are callable from importing modules while
+    generic export/extern/ABI signatures stay `E0009` and generic ABI remains
+    the separate C9.4 decision.
+- **Implementation:** `lexer.rs`/`formatter.rs` add `trait`/`impl`;
+  `ast.rs`/`parser.rs` add `TraitDecl`, `TraitMethodDecl`, `ImplDecl`,
+  `TypeParamBound`, and bound parsing; `hir.rs` adds `TraitDef`, `ImplDef`,
+  `TraitMethodSig`, `Callee::TraitMethod`, and `type_param_bounds` on
+  functions and generic type definitions; `resolve.rs` registers trait
+  namespaces/exports, validates traits/impls/coherence/signatures/bounds,
+  resolves bound method calls, and emits trait/impl metadata;
+  `mono.rs` checks bounds and rewrites trait calls to concrete methods;
+  `interface.rs` renders/parses/validates v5 trait, impl, and bound records;
+  devtool `outline`/`map`/`show` render traits/impls/bounds. New unit tests
+  cover parser/formatter/resolver/interface behavior. New run/oracle/trace
+  fixtures `traits_bounds` exercise generic bounds, `mut ref` trait methods,
+  affine payload impls, bounded generic structs, and owned parity; new UI
+  fixtures cover unknown bounds, missing impls, signature/extra/missing
+  methods, duplicate impls, primitive targets, ambiguity, trait bodies, and
+  private-trait exposure.
+- **Tests and measured evidence (2026-12-29):**
+  - `cargo test -q -p octo-compiler --lib` (490/490).
+  - CLI suites `m0`, `oracle`, `trace`, `prove`, `fmt`, and `octo-dev`.
+  - Full workspace counts and the Clang 19/20/23 matrix are recorded in
+    `docs/ci-matrix.md` after this chunk's gate run.
+- **Non-goals kept:** no dynamic dispatch/dictionaries/vtables, no trait
+  objects or operator traits, no generic trait methods, no generic impl
+  targets, no impls for built-in/primitive types, no trait definitions with
+  fields/bodies/defaults, no qualified `alias.Trait` impl headers, no trait
+  const generics, and no generic ABI/export signatures.
+- **Canonical docs:** `docs/design.md` interfaces and generics/traits,
+  `docs/forward-design.md` §14 C1, `docs/handover.md` current state,
+  pitfalls, and immediate next slice, `docs/plan.md` milestone history,
+  `docs/ci-matrix.md` workspace marker, `AGENTS.md` interface/generic summary,
+  and `README.md` decision range.

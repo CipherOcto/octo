@@ -1,0 +1,3 @@
+error[E0004]: method `Point.show` has 1 parameters, but trait `Show` signature `show` expects 2
+  --> tests/ui/trait_impl_signature/input.octo:8:15
+  help: match the trait method signature exactly

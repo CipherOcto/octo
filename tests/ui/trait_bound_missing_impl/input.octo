@@ -1,0 +1,12 @@
+trait Show:
+    def show(self: ref Self) -> Int:
+
+struct Point:
+    x: Int
+
+def f[T: Show](x: ref T) -> Int:
+    return x.show()
+
+def main():
+    p = Point(1)
+    print(f(p))

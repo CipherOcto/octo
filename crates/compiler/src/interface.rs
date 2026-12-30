@@ -14,10 +14,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::hir::{self, LocalKind};
 
 /// Canonical interface format version (D129). Part of every fingerprint.
-pub const INTERFACE_FORMAT: &str = "octo-module-interface-v4";
+pub const INTERFACE_FORMAT: &str = "octo-module-interface-v5";
 
 /// Prefix used for deterministic 128-bit interface fingerprints.
-pub const FINGERPRINT_PREFIX: &str = "octo-iface-v4:";
+pub const FINGERPRINT_PREFIX: &str = "octo-iface-v5:";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InterfaceParamMode {
@@ -55,6 +55,13 @@ pub struct InterfaceField {
 pub struct InterfaceVariant {
     pub name: String,
     pub fields: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InterfaceTraitMethod {
+    pub name: String,
+    pub params: Vec<InterfaceParam>,
+    pub ret_ty: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -113,6 +120,14 @@ pub enum InterfaceItem {
         params: Vec<String>,
         ret_ty: String,
     },
+    Trait {
+        name: String,
+        methods: Vec<InterfaceTraitMethod>,
+    },
+    Impl {
+        trait_name: String,
+        type_name: String,
+    },
 }
 
 impl InterfaceItem {
@@ -129,6 +144,11 @@ impl InterfaceItem {
             InterfaceItem::Method { owner, name, .. } => format!("5method:{owner}.{name}"),
             InterfaceItem::Constant { name, .. } => format!("6const:{name}"),
             InterfaceItem::Extern { name, .. } => format!("7extern:{name}"),
+            InterfaceItem::Trait { name, .. } => format!("8trait:{name}"),
+            InterfaceItem::Impl {
+                trait_name,
+                type_name,
+            } => format!("9impl:{trait_name}:{type_name}"),
         }
     }
 
@@ -236,6 +256,25 @@ impl InterfaceItem {
                 params,
                 ret_ty,
             } => format!("extern \"{abi}\" {name}({}) -> {ret_ty}", params.join(", ")),
+            InterfaceItem::Trait { name, methods } => {
+                let methods = methods
+                    .iter()
+                    .map(|method| {
+                        format!(
+                            "def {}({}) -> {}",
+                            method.name,
+                            render_params(&method.params),
+                            method.ret_ty
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("pub trait {name} methods({methods})")
+            }
+            InterfaceItem::Impl {
+                trait_name,
+                type_name,
+            } => format!("impl {trait_name} for {type_name}"),
         }
     }
 }
@@ -537,7 +576,9 @@ fn item_is_reexportable(item: &InterfaceItem) -> bool {
         | InterfaceItem::Enum { .. }
         | InterfaceItem::Method { .. }
         | InterfaceItem::AssociatedFunction { .. }
-        | InterfaceItem::Constant { .. } => true,
+        | InterfaceItem::Constant { .. }
+        | InterfaceItem::Trait { .. }
+        | InterfaceItem::Impl { .. } => true,
         InterfaceItem::Function { visible, .. } => *visible,
         InterfaceItem::Extern { .. } => false,
     }
@@ -660,7 +701,7 @@ pub(crate) fn build(
         let module = module_for(&def.module)?;
         let item = InterfaceItem::Struct {
             name: def.name.clone(),
-            type_params: def.type_params.clone(),
+            type_params: interface_type_params(&def.type_params, &def.type_param_bounds),
             fields: def
                 .fields
                 .iter()
@@ -684,7 +725,7 @@ pub(crate) fn build(
         let module = module_for(&def.module)?;
         let item = InterfaceItem::Enum {
             name: def.name.clone(),
-            type_params: def.type_params.clone(),
+            type_params: interface_type_params(&def.type_params, &def.type_param_bounds),
             variants: def
                 .variants
                 .iter()
@@ -699,6 +740,68 @@ pub(crate) fn build(
             .ok_or_else(|| format!("missing interface data for module `{module}`"))?
             .items
             .push(item);
+    }
+    let public_traits: BTreeSet<&str> = program
+        .traits
+        .iter()
+        .filter(|trait_def| trait_def.visible)
+        .map(|trait_def| trait_def.name.as_str())
+        .collect();
+    for trait_def in &program.traits {
+        if !trait_def.visible {
+            continue;
+        }
+        let module = module_for(&trait_def.module)?;
+        let methods: Vec<InterfaceTraitMethod> = trait_def
+            .methods
+            .iter()
+            .map(|method| {
+                let params = method
+                    .params
+                    .iter()
+                    .map(|(name, kind, ty)| {
+                        let mode = match kind {
+                            LocalKind::ParamValue => InterfaceParamMode::Value,
+                            LocalKind::ParamRef { mutable: false } => InterfaceParamMode::Ref,
+                            LocalKind::ParamRef { mutable: true } => InterfaceParamMode::MutRef,
+                            LocalKind::Local => InterfaceParamMode::Value,
+                        };
+                        InterfaceParam {
+                            name: name.clone(),
+                            mode,
+                            ty: ty.display(),
+                        }
+                    })
+                    .collect();
+                InterfaceTraitMethod {
+                    name: method.name.clone(),
+                    params,
+                    ret_ty: method.ret_ty.display(),
+                }
+            })
+            .collect();
+        module_data
+            .get_mut(&module)
+            .ok_or_else(|| format!("missing interface data for module `{module}`"))?
+            .items
+            .push(InterfaceItem::Trait {
+                name: trait_def.name.clone(),
+                methods,
+            });
+    }
+    for impl_def in &program.impls {
+        if !public_traits.contains(impl_def.trait_name.as_str()) {
+            continue;
+        }
+        let module = module_for(&impl_def.module)?;
+        module_data
+            .get_mut(&module)
+            .ok_or_else(|| format!("missing interface data for module `{module}`"))?
+            .items
+            .push(InterfaceItem::Impl {
+                trait_name: impl_def.trait_name.clone(),
+                type_name: impl_def.type_name.clone(),
+            });
     }
     for function in &program.functions {
         if !function.visible && function.export_abi.is_none() {
@@ -871,7 +974,7 @@ fn is_method_receiver(function: &hir::Function) -> bool {
 fn function_item(function: &hir::Function) -> Result<InterfaceItem, String> {
     let params = function_params(function)?;
     let ret_ty = function.ret_ty.display();
-    let type_params = function.type_params.clone();
+    let type_params = interface_type_params(&function.type_params, &function.type_param_bounds);
     let requires = clause_texts(&function.requires);
     let ensures = clause_texts(&function.ensures);
     if let Some((owner, name)) = function.name.split_once('.') {
@@ -1004,6 +1107,8 @@ fn validate_against_program(
     let mut interface_enums: BTreeMap<String, &InterfaceItem> = BTreeMap::new();
     let mut interface_constants: BTreeMap<String, &InterfaceItem> = BTreeMap::new();
     let mut interface_externs: BTreeMap<(String, String), &InterfaceItem> = BTreeMap::new();
+    let mut interface_traits: BTreeMap<(String, String), &InterfaceItem> = BTreeMap::new();
+    let mut interface_impls: BTreeMap<(String, String, String), &InterfaceItem> = BTreeMap::new();
     for interface in interfaces {
         for item in &interface.items {
             match item {
@@ -1067,6 +1172,34 @@ fn validate_against_program(
                         .is_some()
                     {
                         return Err(format!("duplicate extern interface `{name}`"));
+                    }
+                }
+                InterfaceItem::Trait { name, .. } => {
+                    if interface_traits
+                        .insert((interface.module.clone(), name.clone()), item)
+                        .is_some()
+                    {
+                        return Err(format!("duplicate trait interface `{name}`"));
+                    }
+                }
+                InterfaceItem::Impl {
+                    trait_name,
+                    type_name,
+                } => {
+                    if interface_impls
+                        .insert(
+                            (
+                                interface.module.clone(),
+                                trait_name.clone(),
+                                type_name.clone(),
+                            ),
+                            item,
+                        )
+                        .is_some()
+                    {
+                        return Err(format!(
+                            "duplicate impl interface `{trait_name} for {type_name}`"
+                        ));
                     }
                 }
             }
@@ -1215,6 +1348,95 @@ fn validate_against_program(
         }
     }
 
+    let public_trait_names: BTreeSet<&str> = program
+        .traits
+        .iter()
+        .filter(|trait_def| trait_def.visible)
+        .map(|trait_def| trait_def.name.as_str())
+        .collect();
+    for trait_def in &program.traits {
+        let key = (trait_def.module.clone(), trait_def.name.clone());
+        let expected = if trait_def.visible {
+            Some(InterfaceItem::Trait {
+                name: trait_def.name.clone(),
+                methods: trait_def
+                    .methods
+                    .iter()
+                    .map(|method| InterfaceTraitMethod {
+                        name: method.name.clone(),
+                        params: method
+                            .params
+                            .iter()
+                            .map(|(name, kind, ty)| InterfaceParam {
+                                name: name.clone(),
+                                mode: match kind {
+                                    LocalKind::ParamValue => InterfaceParamMode::Value,
+                                    LocalKind::ParamRef { mutable: false } => {
+                                        InterfaceParamMode::Ref
+                                    }
+                                    LocalKind::ParamRef { mutable: true } => {
+                                        InterfaceParamMode::MutRef
+                                    }
+                                    LocalKind::Local => InterfaceParamMode::Value,
+                                },
+                                ty: ty.display(),
+                            })
+                            .collect(),
+                        ret_ty: method.ret_ty.display(),
+                    })
+                    .collect(),
+            })
+        } else {
+            None
+        };
+        match (expected, interface_traits.get(&key)) {
+            (Some(expected), Some(item)) if **item == expected => {}
+            (Some(_), _) => {
+                return Err(format!(
+                    "trait `{}` interface missing or mismatched in module `{}`",
+                    trait_def.name, trait_def.module
+                ));
+            }
+            (None, Some(_)) => {
+                return Err(format!(
+                    "private trait `{}` leaked into module `{}` interface",
+                    trait_def.name, trait_def.module
+                ));
+            }
+            (None, None) => {}
+        }
+    }
+    for impl_def in &program.impls {
+        let key = (
+            impl_def.module.clone(),
+            impl_def.trait_name.clone(),
+            impl_def.type_name.clone(),
+        );
+        let expected = if public_trait_names.contains(impl_def.trait_name.as_str()) {
+            Some(InterfaceItem::Impl {
+                trait_name: impl_def.trait_name.clone(),
+                type_name: impl_def.type_name.clone(),
+            })
+        } else {
+            None
+        };
+        match (expected, interface_impls.get(&key)) {
+            (Some(expected), Some(item)) if **item == expected => {}
+            (Some(_), _) => {
+                return Err(format!(
+                    "impl `{} for {}` interface missing or mismatched in module `{}`",
+                    impl_def.trait_name, impl_def.type_name, impl_def.module
+                ));
+            }
+            (None, Some(_)) => {
+                return Err(format!(
+                    "private-trait impl `{} for {}` leaked into module `{}` interface",
+                    impl_def.trait_name, impl_def.type_name, impl_def.module
+                ));
+            }
+            (None, None) => {}
+        }
+    }
     for external in &program.externs {
         let key = (external.module.clone(), external.name.clone());
         let expected = InterfaceItem::Extern {
@@ -1236,10 +1458,25 @@ fn validate_against_program(
     Ok(())
 }
 
+fn interface_type_params(type_params: &[String], bounds: &[Vec<String>]) -> Vec<String> {
+    type_params
+        .iter()
+        .enumerate()
+        .map(|(index, name)| {
+            let param_bounds = bounds.get(index).map(Vec::as_slice).unwrap_or(&[]);
+            if param_bounds.is_empty() {
+                name.clone()
+            } else {
+                format!("{name}: {}", param_bounds.join(" + "))
+            }
+        })
+        .collect()
+}
+
 fn build_struct_item(def: &hir::StructDef) -> InterfaceItem {
     InterfaceItem::Struct {
         name: def.name.clone(),
-        type_params: def.type_params.clone(),
+        type_params: interface_type_params(&def.type_params, &def.type_param_bounds),
         fields: def
             .fields
             .iter()
@@ -1255,7 +1492,7 @@ fn build_struct_item(def: &hir::StructDef) -> InterfaceItem {
 fn build_enum_item(def: &hir::EnumDef) -> InterfaceItem {
     InterfaceItem::Enum {
         name: def.name.clone(),
-        type_params: def.type_params.clone(),
+        type_params: interface_type_params(&def.type_params, &def.type_param_bounds),
         variants: def
             .variants
             .iter()
@@ -1611,7 +1848,19 @@ impl<'a> InterfaceParser<'a> {
             return Err("type parameter list is empty".to_string());
         }
         loop {
-            params.push(self.word("type parameter")?);
+            let name = self.word("type parameter")?;
+            let param = if self.at(&InterfaceToken::Colon) {
+                self.pos += 1;
+                let mut bounds = vec![self.word("trait bound")?];
+                while self.peek_word("+") {
+                    self.pos += 1;
+                    bounds.push(self.word("trait bound")?);
+                }
+                format!("{name}: {}", bounds.join(" + "))
+            } else {
+                name
+            };
+            params.push(param);
             if self.at(&InterfaceToken::Comma) {
                 self.pos += 1;
                 continue;
@@ -1757,6 +2006,42 @@ fn parse_interface_item(tokens: &[InterfaceToken]) -> Result<InterfaceItem, Stri
                 name,
                 type_params,
                 variants,
+            }
+        }
+        "trait" => {
+            let name = parser.word("trait name")?;
+            parser.expect_word("methods")?;
+            parser.expect_token(InterfaceToken::LParen, "`(` before trait methods")?;
+            let mut methods = Vec::new();
+            if !parser.at(&InterfaceToken::RParen) {
+                loop {
+                    parser.expect_word("def")?;
+                    let method_name = parser.word("trait method name")?;
+                    let params = parser.parse_params()?;
+                    parser.expect_token(InterfaceToken::Arrow, "`->` before return type")?;
+                    let ret_ty = parser.parse_type()?;
+                    methods.push(InterfaceTraitMethod {
+                        name: method_name,
+                        params,
+                        ret_ty,
+                    });
+                    if parser.at(&InterfaceToken::Comma) {
+                        parser.pos += 1;
+                        continue;
+                    }
+                    break;
+                }
+            }
+            parser.expect_token(InterfaceToken::RParen, "`)` after trait methods")?;
+            InterfaceItem::Trait { name, methods }
+        }
+        "impl" => {
+            let trait_name = parser.word("impl trait name")?;
+            parser.expect_word("for")?;
+            let type_name = parser.word("impl target type")?;
+            InterfaceItem::Impl {
+                trait_name,
+                type_name,
             }
         }
         "def" => {
@@ -2399,9 +2684,9 @@ def main():
         let lib_new_contract = "module lib\npub def f() -> Int:\n    requires True\n    return 1\n";
 
         let (base_app, base_lib) = identities(app, lib);
-        assert!(base_app.contains("iface octo-iface-v4:"));
-        assert!(base_app.contains("import lib octo-iface-v4:"));
-        assert!(base_lib.contains("iface octo-iface-v4:"));
+        assert!(base_app.contains("iface octo-iface-v5:"));
+        assert!(base_app.contains("import lib octo-iface-v5:"));
+        assert!(base_lib.contains("iface octo-iface-v5:"));
 
         // Changing a public body changes neither fingerprint, so neither
         // cache identity changes.
@@ -2424,5 +2709,31 @@ def main():
         assert!(
             contract_app.contains(&contract_lib["iface ".len()..contract_lib.find('\n').unwrap()])
         );
+    }
+
+    #[test]
+    fn interface_carries_traits_impls_and_bounds() {
+        let sources = vec!["main.octo".to_string()];
+        let modules = vec![module_input(
+            "app",
+            "module app\npub trait Show:\n    def show(self: ref Self) -> Int:\n\npub struct Point:\n    pub x: Int\n\nimpl Show for Point:\n    def Point.show(self: ref Point) -> Int:\n        return self.x\n\npub def describe[T: Show](v: ref T) -> Int:\n    return v.show()\n\ndef main():\n    return\n",
+            0,
+            true,
+            &[],
+        )];
+        let program = resolve::resolve_modules(&modules, &sources).expect("traits resolve");
+        let app = program
+            .interfaces
+            .iter()
+            .find(|iface| iface.module == "app")
+            .expect("app interface");
+        assert!(
+            app.render()
+                .contains("pub trait Show methods(def show(self: ref Self) -> Int)")
+        );
+        assert!(app.render().contains("impl Show for Point"));
+        assert!(app.render().contains("def describe[T: Show]"));
+        let parsed = ModuleInterface::parse(&app.render()).expect("interface parses canonically");
+        assert_eq!(&parsed, app);
     }
 }

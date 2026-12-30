@@ -1090,6 +1090,9 @@ impl<'a> Lowerer<'a> {
                 });
                 self.lowered_from_temp(temp, &expr.ty)
             }
+            Callee::TraitMethod { .. } => {
+                unreachable!("trait method calls are monomorphized before lowering")
+            }
             Callee::Extern(extern_id) => {
                 let extern_fn = &self.program.externs[*extern_id as usize];
                 let param_tys = extern_fn.params.clone();

@@ -1,0 +1,3 @@
+error[E0004]: cannot instantiate `f`: type `Point` does not implement trait `Show` required by bound `T: Show`
+  --> tests/ui/trait_bound_missing_impl/input.octo:12:11
+  help: implement it with `impl Show for Point:`

@@ -1,0 +1,3 @@
+error[E0004]: ambiguous method `go` for type parameter `T`: provided by traits `A` and `B`
+  --> tests/ui/trait_bound_ambiguity/input.octo:6:14
+  help: remove one bound or give the trait methods distinct names

@@ -1,0 +1,9 @@
+trait A:
+    def go(self: ref Self) -> Int:
+trait B:
+    def go(self: ref Self) -> Int:
+def f[T: A + B](x: ref T) -> Int:
+    return x.go()
+
+def main():
+    return

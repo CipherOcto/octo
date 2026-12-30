@@ -1,0 +1,3 @@
+error[E0003]: unknown trait `Nope` in bound for type parameter `T`
+  --> tests/ui/trait_bound_unknown/input.octo:4:10
+  help: declare the trait in this module or import its module

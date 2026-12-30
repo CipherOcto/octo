@@ -1,0 +1,39 @@
+call main() | locals: (none)
+assign p = Point(2, 3) | locals: p=Point(2, 3)
+assign l = Label("hi") | locals: p=Point(2, 3), l=Label("hi")
+  call describe[Point](Point(2, 3)) | locals: v=Point(2, 3)
+    call Point.show(Point(2, 3)) | locals: self=Point(2, 3)
+    return 5 | locals: self=Point(2, 3)
+  return 6 | locals: v=Point(2, 3)
+print 6
+  call describe[Label](Label("hi")) | locals: v=Label("hi")
+    call Label.show(Label("hi")) | locals: self=Label("hi")
+    return 2 | locals: self=Label("hi")
+  return 3 | locals: v=Label("hi")
+print 3
+assign a = Acc(10) | locals: p=Point(2, 3), l=Label("hi"), a=Acc(10)
+  call add_three[Acc](Acc(10)) | locals: c=Acc(10)
+    call Acc.bump(Acc(10), 1) | locals: self=Acc(10), by=1
+    assign self.total = 11 | locals: self=Acc(11), by=1
+    return | locals: self=Acc(11), by=1
+    call Acc.bump(Acc(11), 2) | locals: self=Acc(11), by=2
+    assign self.total = 13 | locals: self=Acc(13), by=2
+    return | locals: self=Acc(13), by=2
+  return | locals: c=Acc(13)
+  call Acc.value(Acc(13)) | locals: self=Acc(13)
+  return 13 | locals: self=Acc(13)
+print 13
+  call describe[Acc](Acc(13)) | locals: v=Acc(13)
+    call Acc.show(Acc(13)) | locals: self=Acc(13)
+    return 13 | locals: self=Acc(13)
+  return 14 | locals: v=Acc(13)
+print 14
+assign bp = Box$S5_Point(Point(2, 3)) | locals: p=Point(2, 3), l=Label("hi"), a=Acc(13), bp=Box$S5_Point(Point(2, 3))
+assign inner = Point(2, 3) | locals: p=Point(2, 3), l=Label("hi"), a=Acc(13), bp=Box$S5_Point(Point(2, 3)), inner=Point(2, 3)
+  call describe[Point](Point(2, 3)) | locals: v=Point(2, 3)
+    call Point.show(Point(2, 3)) | locals: self=Point(2, 3)
+    return 5 | locals: self=Point(2, 3)
+  return 6 | locals: v=Point(2, 3)
+print 6
+assign bl = Box$S5_Label(Label("hi")) | locals: p=Point(2, 3), a=Acc(13), bp=Box$S5_Point(Point(2, 3)), inner=Point(2, 3), bl=Box$S5_Label(Label("hi"))
+return | locals: p=Point(2, 3), a=Acc(13), bp=Box$S5_Point(Point(2, 3)), inner=Point(2, 3)

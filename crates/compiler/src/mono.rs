@@ -177,6 +177,8 @@ struct Mono {
     type_in_progress: HashSet<TypeInstanceKey>,
     type_names: HashMap<String, (String, Vec<Ty>)>,
     seen_type_names: HashSet<String>,
+    impls: HashSet<(String, String)>,
+    methods: HashMap<(String, String), FunctionId>,
 }
 
 impl Mono {
@@ -218,6 +220,20 @@ impl Mono {
                 enum_templates.insert(def.name.clone(), def.clone());
             }
         }
+        let impls: HashSet<(String, String)> = program
+            .impls
+            .iter()
+            .map(|decl| (decl.trait_name.clone(), decl.type_name.clone()))
+            .collect();
+        let mut methods: HashMap<(String, String), FunctionId> = HashMap::new();
+        for (old_id, function) in program.functions.iter().enumerate() {
+            if let Some((owner, member)) = function.name.split_once('.') {
+                methods.insert(
+                    (owner.to_string(), member.to_string()),
+                    old_id as FunctionId,
+                );
+            }
+        }
         Self {
             templates,
             old_to_new,
@@ -236,6 +252,8 @@ impl Mono {
             type_in_progress: HashSet::new(),
             type_names: HashMap::new(),
             seen_type_names,
+            impls,
+            methods,
         }
     }
 
@@ -332,6 +350,8 @@ impl Mono {
             interfaces: program.interfaces.clone(),
             structs,
             enums,
+            traits: program.traits.clone(),
+            impls: program.impls.clone(),
             constants: program.constants.clone(),
             functions,
             externs,
@@ -352,6 +372,7 @@ impl Mono {
             function.name = name;
             function.symbol = symbol;
             function.type_params.clear();
+            function.type_param_bounds.clear();
             function.export_abi = None;
         }
         function.ret_ty = self.instantiate_ty(&function.ret_ty, subst, Span::new(1, 1))?;
@@ -928,6 +949,74 @@ impl Mono {
                     Callee::Function(new_id)
                 }
             }
+            Callee::TraitMethod { trait_name, method } => {
+                let receiver = new_args.first().ok_or_else(|| {
+                    Diagnostic::new(
+                        Code::Name,
+                        span,
+                        format!("internal error: trait method `{method}` has no receiver argument"),
+                    )
+                })?;
+                let owner = match &receiver.ty {
+                    Ty::Struct(name) | Ty::Enum(name) => name.clone(),
+                    other => {
+                        return Err(Diagnostic::new(
+                            Code::Type,
+                            span,
+                            format!(
+                                "trait method `{trait_name}.{method}` cannot be called on `{}`",
+                                other.display()
+                            ),
+                        ));
+                    }
+                };
+                if !self.impls.contains(&(trait_name.clone(), owner.clone())) {
+                    return Err(Diagnostic::new(
+                        Code::Type,
+                        span,
+                        format!(
+                            "type `{owner}` does not implement trait `{trait_name}` required to call `{method}`"
+                        ),
+                    )
+                    .with_hint(format!(
+                        "implement it with `impl {trait_name} for {owner}:`"
+                    )));
+                }
+                let method_id = *self
+                    .methods
+                    .get(&(owner.clone(), method.clone()))
+                    .ok_or_else(|| {
+                        Diagnostic::new(
+                            Code::Name,
+                            span,
+                            format!(
+                                "internal error: missing impl method `{owner}.{method}` for trait `{trait_name}`"
+                            ),
+                        )
+                    })?;
+                if self
+                    .templates
+                    .get(method_id as usize)
+                    .and_then(|t| t.as_ref())
+                    .is_some()
+                {
+                    return Err(Diagnostic::new(
+                        Code::Type,
+                        span,
+                        format!("impl method `{owner}.{method}` cannot be generic"),
+                    ));
+                }
+                let new_id = *self.old_to_new.get(&method_id).ok_or_else(|| {
+                    Diagnostic::new(
+                        Code::Name,
+                        Span::new(1, 1),
+                        format!(
+                            "internal error: impl method `{owner}.{method}` was not remapped by monomorphization"
+                        ),
+                    )
+                })?;
+                Callee::Function(new_id)
+            }
             other => other,
         };
         Ok(callee)
@@ -951,6 +1040,13 @@ impl Mono {
                     translated_args.push(self.translate_ty(arg, span)?);
                 }
                 if let Some(def) = self.struct_templates.get(name).cloned() {
+                    self.check_type_bounds(
+                        name,
+                        &def.type_params,
+                        &def.type_param_bounds,
+                        &translated_args,
+                        span,
+                    )?;
                     return self.instantiate_named_type(
                         true,
                         name,
@@ -965,6 +1061,13 @@ impl Mono {
                     );
                 }
                 if let Some(def) = self.enum_templates.get(name).cloned() {
+                    self.check_type_bounds(
+                        name,
+                        &def.type_params,
+                        &def.type_param_bounds,
+                        &translated_args,
+                        span,
+                    )?;
                     return self.instantiate_named_type(
                         false,
                         name,
@@ -1084,6 +1187,7 @@ impl Mono {
                 module: module.to_string(),
                 visible,
                 type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
                 fields: Vec::new(),
             });
             let mut fields = Vec::with_capacity(struct_fields.len());
@@ -1101,6 +1205,7 @@ impl Mono {
                 module: module.to_string(),
                 visible,
                 type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
                 fields,
             };
         } else {
@@ -1111,6 +1216,7 @@ impl Mono {
                 module: module.to_string(),
                 visible,
                 type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
                 variants: Vec::new(),
             });
             let mut variants = Vec::with_capacity(enum_variants.len());
@@ -1130,11 +1236,54 @@ impl Mono {
                 module: module.to_string(),
                 visible,
                 type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
                 variants,
             };
         }
         self.type_in_progress.remove(&key);
         Ok(result_ty)
+    }
+
+    fn check_type_bounds(
+        &self,
+        owner: &str,
+        type_params: &[String],
+        bounds: &[Vec<String>],
+        type_args: &[Ty],
+        span: Span,
+    ) -> Result<(), Diagnostic> {
+        for ((param, param_bounds), arg) in
+            type_params.iter().zip(bounds.iter()).zip(type_args.iter())
+        {
+            for trait_name in param_bounds {
+                let satisfied = match arg {
+                    Ty::Struct(name) | Ty::Enum(name) => {
+                        self.impls.contains(&(trait_name.clone(), name.clone()))
+                    }
+                    _ => false,
+                };
+                if satisfied {
+                    continue;
+                }
+                let hint = match arg {
+                    Ty::Struct(name) | Ty::Enum(name) => {
+                        format!("implement it with `impl {trait_name} for {name}:`")
+                    }
+                    _ => "only user struct and enum types can implement traits in this slice"
+                        .to_string(),
+                };
+                return Err(Diagnostic::new(
+                    Code::Type,
+                    span,
+                    format!(
+                        "cannot instantiate `{owner}`: type `{}` does not implement trait `{trait_name}` required by bound `{param}: {trait_name}`",
+                        arg.display()
+                    ),
+                )
+                .with_hint(hint));
+            }
+        }
+        Ok(())
     }
 
     fn instantiate(
@@ -1160,6 +1309,13 @@ impl Mono {
                 ),
             ));
         }
+        self.check_type_bounds(
+            &template.name,
+            &template.type_params,
+            &template.type_param_bounds,
+            &type_args,
+            span,
+        )?;
         let key = (template_id, type_args.clone());
         if let Some(&new_id) = self.instances.get(&key) {
             return Ok(new_id);

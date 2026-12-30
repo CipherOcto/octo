@@ -1,0 +1,3 @@
+error[E0003]: public function `f` exposes private trait `Hidden`
+  --> tests/ui/trait_private_bound/input.octo:4:14
+  help: mark `Hidden` with `pub` or keep the function private

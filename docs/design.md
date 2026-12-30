@@ -131,8 +131,9 @@ def main():
   ABI functions, extern declarations, sorted direct imports, and canonical
   re-export records for `pub import` edges) with a versioned deterministic
   fingerprint (`octo-module-interface-v3`/`octo-iface-v3:` since D133,
-  now `octo-module-interface-v4`/`octo-iface-v4:` with public contract
-  signatures since D215); interfaces include public `requires`/`ensures`
+  now `octo-module-interface-v5`/`octo-iface-v5:` with public contract
+  signatures since D215 and public traits/impls/bounds since D391);
+  interfaces include public `requires`/`ensures`
   clause texts for functions/methods/associated functions while excluding
   private declarations, tests, synthetic monomorphized items, and export-only
   private functions from re-exports; interfaces feed
@@ -215,7 +216,8 @@ def main():
   Built-in Int/Bool/Str rules take precedence, binary
   operator methods take self plus one operand, unary methods take self only,
   and comparison plus boolean operator methods must return `Bool`. Operator
-  methods may declare method type parameters on concrete or generic owners
+  methods may declare method type parameters (with static trait bounds in
+  D391) on concrete or generic owners
   (D127); type arguments are inferred by receiver-pattern and operand
   unification plus the expected result type (operator expressions have no
   explicit `[...]` syntax), and comparison/boolean templates must declare
@@ -415,10 +417,22 @@ def main():
   short-circuiting, and carries concrete type arguments on reverse-call and
   short-circuit HIR (`ReverseCall`, `ShortCircuitReverseCall`,
   `ShortCircuitForwardCall`) so monomorphization emits ordinary concrete
-  instances. Traits/bounds,
-  generic exports/`main`/externs, and generic ABI signatures remain deferred;
-  current status and forward-engineering guardrails are recorded in
-  D106/D107/D126/D127, and the post-M4 order is in D107.
+  instances. D391 adds nominal traits and static bounds: `trait Name:` declares
+  non-generic method signatures with `self: Self`/`ref Self`/`mut ref Self`
+  receivers, `impl Trait for Type:` blocks implement them for concrete user
+  structs/enums (trait or type module only, one impl per pair, exact signature
+  match, no extra/generic methods), and `[T: TraitA + TraitB]` bounds may
+  appear on functions, methods, structs, and enums. Bound receiver method calls
+  resolve statically to a unique trait method (`E0004` on ambiguity) via HIR
+  `Callee::TraitMethod`, and monomorphization checks every concrete type
+  argument against the bounds and rewrites the call to the concrete impl method
+  (no dictionaries/runtime dispatch). Public declarations cannot expose private
+  traits; interface v5 records public traits, public-trait impl membership, and
+  bounded type parameters. Generic trait methods, generic impl targets,
+  primitive/operator trait impls, qualified `alias.Trait` headers, and
+  generic export/`main`/extern/ABI signatures remain deferred; current status
+  and forward-engineering guardrails are recorded in D106/D107/D126/D127/D391,
+  and the post-M4 order is in D107.
 - Structural tuples (D204): parenthesized `(T1, T2, ...)` tuple types with at
   least two elements and left-to-right element order; tuple literals
   `(e1, e2, ...)` require a non-`None` value type per element and may nest.
@@ -2372,15 +2386,16 @@ path in trap strings) and snapshotted exactly.
 - Proof assistant, dependent types, verified backend, x86 model.
 - Bazel, multiple compilers, a JIT, or a C99/AOT fallback path.
 - Self-hosting the compiler or runtime early.
-- Async, traits/macros, rich stdlib, package registry, formatter reflow/config
+- Async, macros, rich stdlib, package registry, formatter reflow/config
   polish, general C FFI beyond the narrow Rust/C-ABI and pinned native Rust ABI bridge
   in §3.5; pure compile-time constants are implemented in D113, while
   higher language-level meta-programming (macros, `comptime` beyond pure
   constants, reflection, derives, syntax extensions) is a gated future
   direction with no syntax/evaluator until a new decision (D107);
-  operator methods on unconstrained generic type parameters (traits/bounds),
-  generic ABI/export signatures, and generic tuples, pattern/const generics
-  remain deferred (D106, D126, D127); closures,
+  dynamic dispatch/trait objects/dictionaries, generic trait methods and
+  generic impl targets, operator traits, generic ABI/export signatures, and
+  generic tuples, pattern/const generics remain deferred (D106, D126, D127,
+  D391); closures,
   overloadable built-in types, reverse unary operator methods,
   vector-lane targets for overloaded compound operators,
   and custom-index projections or compound/swap/parallel targets (D204

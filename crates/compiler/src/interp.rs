@@ -1371,6 +1371,9 @@ impl<'a> Interpreter<'a> {
                 }
                 Ok(result)
             }
+            Callee::TraitMethod { .. } => {
+                unreachable!("trait method calls are monomorphized before interpretation")
+            }
             Callee::Extern(extern_id) => {
                 let extern_fn = &self.program.externs[*extern_id as usize];
                 let name = extern_fn.name.clone();

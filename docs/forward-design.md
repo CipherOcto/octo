@@ -3070,7 +3070,15 @@ of duplicating ad-hoc satisfiability logic.
    wrong receiver/arity/return, ambiguous methods, and unsatisfiable bounds;
    add run/oracle/trace fixtures for static dispatch, moves/drops, and generics
    over traits; add module tests for trait/impl visibility and interface
-   fingerprints; refresh outline/snapshots only for new syntax.
+   fingerprints; refresh outline/snapshots only for new syntax. Implemented in
+   D391: trait signatures/`impl Trait for Type` blocks/`[T: A + B]` bounds,
+   coherence/orphan/visibility/signature diagnostics, static bound dispatch
+   rewritten during monomorphization with concrete-instance bound checks,
+   interface v5 trait/impl/bound records, outline/map/show support, and
+   run/oracle/trace/UI/unit coverage. Remaining C1 items: generic impl targets,
+   generic trait method signatures, trait-qualified calls, and the separate
+   C9.4 generic ABI decision; trait/bound visibility and totals stay owned by
+   the canonical docs above.
 
 **Exit criteria.** Trait/bound syntax parses/formats/outlines; coherence and
 bound failures are span-located with stable codes; static dispatch lowers to

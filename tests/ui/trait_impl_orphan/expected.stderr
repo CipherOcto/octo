@@ -1,0 +1,9 @@
+error[E0003]: impl target `Int` must be a user struct or enum type
+  --> tests/ui/trait_impl_orphan/input.octo:4:15
+  help: implement traits only for types declared in this program
+error[E0003]: unknown type `Int` for method `Int.show`
+  --> tests/ui/trait_impl_orphan/input.octo:5:13
+  help: methods are declared on structs or enums with `def Type.name(self: ...):`
+error[E0004]: receiver `self` of method `Int.show` must have type `Int` (or `ref Int` / `mut ref Int`), found `Int`
+  --> tests/ui/trait_impl_orphan/input.octo:5:18
+  help: methods can only be declared on their receiver struct or enum type

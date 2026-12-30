@@ -10,6 +10,8 @@ pub struct Program {
     pub externs: Vec<ExternBlock>,
     pub structs: Vec<StructDecl>,
     pub enums: Vec<EnumDecl>,
+    pub traits: Vec<TraitDecl>,
+    pub impls: Vec<ImplDecl>,
     pub constants: Vec<ConstDecl>,
     pub functions: Vec<Function>,
     pub tests: Vec<TestDecl>,
@@ -161,6 +163,43 @@ pub struct ExportSpec {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TypeParam {
     pub name: String,
+    pub span: Span,
+    pub bounds: Vec<TypeParamBound>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TypeParamBound {
+    pub name: String,
+    pub span: Span,
+}
+
+/// `trait Name:` declaration containing method signatures only (D391).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TraitDecl {
+    pub name: String,
+    pub name_span: Span,
+    pub visible: bool,
+    pub methods: Vec<TraitMethodDecl>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TraitMethodDecl {
+    pub name: String,
+    pub name_span: Span,
+    pub params: Vec<Param>,
+    pub ret: Option<TypeAnn>,
+    pub span: Span,
+}
+
+/// `impl Trait for Type:` block with method definitions (D391).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImplDecl {
+    pub trait_name: String,
+    pub trait_span: Span,
+    pub type_name: String,
+    pub type_span: Span,
+    pub methods: Vec<Function>,
     pub span: Span,
 }
 

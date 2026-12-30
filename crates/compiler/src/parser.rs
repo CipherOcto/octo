@@ -42,9 +42,9 @@
 
 use crate::ast::{
     BinOp, Call, Clause, ConstDecl, DestructurePattern, EnumDecl, ExportSpec, Expr, ExternBlock,
-    ExternFunction, FieldDecl, Function, ImportDecl, ImportTarget, MatchArm, ModuleDecl, Param,
-    Pattern, Program, Stmt, StructDecl, TestDecl, TypeAnn, TypeAnnKind, TypeParam, UnaryOp,
-    VariantDecl,
+    ExternFunction, FieldDecl, Function, ImplDecl, ImportDecl, ImportTarget, MatchArm, ModuleDecl,
+    Param, Pattern, Program, Stmt, StructDecl, TestDecl, TraitDecl, TraitMethodDecl, TypeAnn,
+    TypeAnnKind, TypeParam, TypeParamBound, UnaryOp, VariantDecl,
 };
 use crate::diag::{Code, Diagnostic, Span};
 use crate::lexer::{Token, TokenKind};
@@ -121,6 +121,8 @@ impl<'a> Parser<'a> {
             externs: Vec::new(),
             structs: Vec::new(),
             enums: Vec::new(),
+            traits: Vec::new(),
+            impls: Vec::new(),
             constants: Vec::new(),
             functions: Vec::new(),
             tests: Vec::new(),
@@ -158,6 +160,11 @@ impl<'a> Parser<'a> {
                             decl.visible = true;
                             program.enums.push(decl);
                         }
+                        TokenKind::Trait => {
+                            let mut decl = self.parse_trait()?;
+                            decl.visible = true;
+                            program.traits.push(decl);
+                        }
                         TokenKind::Const => {
                             let mut decl = self.parse_const()?;
                             decl.visible = true;
@@ -171,7 +178,7 @@ impl<'a> Parser<'a> {
                         _ => {
                             return Err(self
                                 .unexpected(
-                                    "`def`, `struct`, `enum`, `const`, or `import` after `pub`",
+                                    "`def`, `struct`, `enum`, `trait`, `const`, or `import` after `pub`",
                                 )
                                 .with_hint(
                                     "`pub` marks a top-level function, struct, enum, constant, or re-exported import as visible to importing modules",
@@ -185,15 +192,17 @@ impl<'a> Parser<'a> {
                 TokenKind::Def => program.functions.push(self.parse_function()?),
                 TokenKind::Struct => program.structs.push(self.parse_struct()?),
                 TokenKind::Enum => program.enums.push(self.parse_enum()?),
+                TokenKind::Trait => program.traits.push(self.parse_trait()?),
+                TokenKind::Impl => program.impls.push(self.parse_impl()?),
                 TokenKind::Const => program.constants.push(self.parse_const()?),
                 TokenKind::Test => program.tests.push(self.parse_test()?),
                 _ => {
                     return Err(self
                         .unexpected(
-                            "`module`, `import`, `extern`, `export`, `pub`, `def`, `struct`, `enum`, `const`, or `test`",
+                            "`module`, `import`, `extern`, `export`, `pub`, `def`, `struct`, `enum`, `trait`, `impl`, `const`, or `test`",
                         )
                         .with_hint(
-                            "top-level items are an optional module header, imports, extern blocks, exported or public functions, functions, structs, enums, constants, or tests",
+                            "top-level items are an optional module header, imports, extern blocks, exported or public functions, functions, structs, enums, traits, impl blocks, constants, or tests",
                         ));
                 }
             }
@@ -258,6 +267,167 @@ impl<'a> Parser<'a> {
             target,
             alias,
             visible: false,
+            span,
+        })
+    }
+
+    fn parse_trait(&mut self) -> Result<TraitDecl, Diagnostic> {
+        let span = self.bump().span; // `trait`
+        let (name, name_span) = self
+            .expect_ident("trait name")
+            .map_err(|d| d.with_hint("write `trait Name:` with method signatures below"))?;
+        self.expect_kind(TokenKind::Colon, "`:` after trait name")
+            .map_err(|d| d.with_hint("write `trait Name:` with method signatures below"))?;
+        self.expect_kind(TokenKind::Newline, "newline after trait header")?;
+        if !self.at(&TokenKind::Indent) {
+            return Err(self
+                .unexpected("an indented trait body")
+                .with_hint("declare at least one `def method(self: ...) -> Ret:` signature"));
+        }
+        self.bump();
+        let mut methods = Vec::new();
+        loop {
+            self.skip_newlines();
+            if self.at(&TokenKind::Dedent) {
+                self.bump();
+                break;
+            }
+            if self.at(&TokenKind::Eof) {
+                return Err(self.unexpected("dedent to end the trait"));
+            }
+            if !self.at(&TokenKind::Def) {
+                return Err(self
+                    .unexpected("a `def` trait method signature")
+                    .with_hint("traits contain method signatures only"));
+            }
+            let def_span = self.bump().span;
+            let (method_name, method_span) = self
+                .expect_ident("trait method name")
+                .map_err(|d| d.with_hint("write `def method(self: ...) -> Ret:`"))?;
+            if self.at(&TokenKind::Dot) {
+                return Err(self.unexpected("a bare trait method name").with_hint(
+                    "trait signatures omit the owner type, e.g. `def show(self: ref Self) -> Int:`",
+                ));
+            }
+            self.expect_kind(TokenKind::LParen, "`(` after trait method name")
+                .map_err(|d| d.with_hint("write `def method(self: ...) -> Ret:`"))?;
+            let params = self.parse_params()?;
+            let ret = self.parse_return_annotation()?;
+            self.expect_kind(TokenKind::Colon, "`:` after trait method signature")?;
+            self.expect_kind(TokenKind::Newline, "newline after trait method signature")
+                .map_err(|d| d.with_hint("trait signatures end at the newline"))?;
+            if self.at(&TokenKind::Indent) {
+                return Err(Diagnostic::new(
+                    Code::Syntax,
+                    self.peek().span,
+                    "trait methods are signatures only and cannot have bodies",
+                )
+                .with_hint("move the body into an `impl Trait for Type:` block"));
+            }
+            methods.push(TraitMethodDecl {
+                name: method_name,
+                name_span: method_span,
+                params,
+                ret,
+                span: def_span,
+            });
+        }
+        if methods.is_empty() {
+            return Err(Diagnostic::new(
+                Code::Syntax,
+                name_span,
+                format!("trait `{name}` must declare at least one method signature"),
+            ));
+        }
+        Ok(TraitDecl {
+            name,
+            name_span,
+            visible: false,
+            methods,
+            span,
+        })
+    }
+
+    fn parse_impl(&mut self) -> Result<ImplDecl, Diagnostic> {
+        let span = self.bump().span; // `impl`
+        let (trait_name, trait_span) = self
+            .expect_ident("trait name after `impl`")
+            .map_err(|d| d.with_hint("write `impl Trait for Type:`"))?;
+        self.expect_kind(TokenKind::For, "`for` after impl trait name")
+            .map_err(|d| d.with_hint("write `impl Trait for Type:`"))?;
+        let (type_name, type_span) = self
+            .expect_ident("type name after `for`")
+            .map_err(|d| d.with_hint("impls target a named user type"))?;
+        if self.at(&TokenKind::LBracket) {
+            return Err(Diagnostic::new(
+                Code::Syntax,
+                self.peek().span,
+                "generic impl targets are not supported",
+            )
+            .with_hint("implement traits for a concrete struct or enum type"));
+        }
+        self.expect_kind(TokenKind::Colon, "`:` after impl header")
+            .map_err(|d| {
+                d.with_hint("write `impl Trait for Type:` with method definitions below")
+            })?;
+        self.expect_kind(TokenKind::Newline, "newline after impl header")?;
+        if !self.at(&TokenKind::Indent) {
+            return Err(self
+                .unexpected("an indented impl body")
+                .with_hint("define the trait methods inside the impl block"));
+        }
+        self.bump();
+        let mut methods = Vec::new();
+        loop {
+            self.skip_newlines();
+            if self.at(&TokenKind::Dedent) {
+                self.bump();
+                break;
+            }
+            if self.at(&TokenKind::Eof) {
+                return Err(self.unexpected("dedent to end the impl block"));
+            }
+            if !self.at(&TokenKind::Def) {
+                return Err(self
+                    .unexpected("a `def` impl method")
+                    .with_hint("impl blocks contain method definitions only"));
+            }
+            let mut function = self.parse_function()?;
+            match &function.method_of {
+                Some(owner) if owner != &type_name => {
+                    return Err(Diagnostic::new(
+                        Code::Syntax,
+                        function.name_span,
+                        format!(
+                            "impl method `{}` must belong to target type `{type_name}`",
+                            function.name
+                        ),
+                    )
+                    .with_hint(format!(
+                        "write `def {type_name}.method(...)` or `def method(...)`"
+                    )));
+                }
+                Some(_) => {}
+                None => {
+                    function.name = format!("{type_name}.{}", function.name);
+                    function.method_of = Some(type_name.clone());
+                }
+            }
+            methods.push(function);
+        }
+        if methods.is_empty() {
+            return Err(Diagnostic::new(
+                Code::Syntax,
+                type_span,
+                format!("impl block `{trait_name} for {type_name}` defines no methods"),
+            ));
+        }
+        Ok(ImplDecl {
+            trait_name,
+            trait_span,
+            type_name,
+            type_span,
+            methods,
             span,
         })
     }
@@ -534,7 +704,25 @@ impl<'a> Parser<'a> {
             let (name, span) = self
                 .expect_ident("type parameter name")
                 .map_err(|d| d.with_hint("type parameters are identifiers, e.g. `T`"))?;
-            params.push(TypeParam { name, span });
+            let mut bounds = Vec::new();
+            if self.at(&TokenKind::Colon) {
+                self.bump();
+                loop {
+                    let (bound, bound_span) = self
+                        .expect_ident("trait bound name")
+                        .map_err(|d| d.with_hint("write bounds as `[T: TraitA + TraitB]`"))?;
+                    bounds.push(TypeParamBound {
+                        name: bound,
+                        span: bound_span,
+                    });
+                    if self.at(&TokenKind::Plus) {
+                        self.bump();
+                        continue;
+                    }
+                    break;
+                }
+            }
+            params.push(TypeParam { name, span, bounds });
             if self.at(&TokenKind::Comma) {
                 self.bump();
                 if self.at(&TokenKind::RBracket) {
@@ -2205,10 +2393,9 @@ mod tests {
         assert!(reexport.imports[0].visible);
         let err = parse_str("pub test \"x\":\n    return\n").unwrap_err();
         assert_eq!(err.code, Code::Syntax);
-        assert!(
-            err.message
-                .contains("expected `def`, `struct`, `enum`, `const`, or `import` after `pub`")
-        );
+        assert!(err.message.contains(
+            "expected `def`, `struct`, `enum`, `trait`, `const`, or `import` after `pub`"
+        ));
         let err = parse_str("pub export \"C\" def f():\n    return\n").unwrap_err();
         assert_eq!(err.code, Code::Syntax);
     }
@@ -2834,6 +3021,54 @@ mod tests {
         assert!(
             diag.message
                 .contains("reference patterns are not supported"),
+            "{diag:?}"
+        );
+    }
+
+    #[test]
+    fn parses_traits_impls_and_type_parameter_bounds() {
+        let program = parse_str(
+            "trait Show:\n    def show(self: ref Self) -> Int:\n\nstruct Point:\n    x: Int\n\nimpl Show for Point:\n    def show(self: ref Point) -> Int:\n        return self.x\n\ndef describe[T: Show](v: ref T) -> Int:\n    return v.show()\n\ndef main():\n    return\n",
+        )
+        .unwrap();
+        assert_eq!(program.traits.len(), 1);
+        let show = &program.traits[0];
+        assert_eq!(show.name, "Show");
+        assert_eq!(show.methods.len(), 1);
+        assert_eq!(show.methods[0].name, "show");
+        assert_eq!(show.methods[0].params[0].name, "self");
+        assert_eq!(program.impls.len(), 1);
+        let imp = &program.impls[0];
+        assert_eq!(imp.trait_name, "Show");
+        assert_eq!(imp.type_name, "Point");
+        assert_eq!(imp.methods[0].name, "Point.show");
+        assert_eq!(program.functions[0].type_params[0].bounds.len(), 1);
+        assert_eq!(program.functions[0].type_params[0].bounds[0].name, "Show");
+
+        let multi = parse_str(
+            "def pair[T: Show + Eq](a: T, b: T) -> Int:\n    return 0\n\ndef main():\n    return\n",
+        )
+        .unwrap();
+        assert_eq!(multi.functions[0].type_params[0].bounds.len(), 2);
+
+        let diag = parse_str("trait Bad:\n    def f(self: ref Self) -> Int:\n        return 1\n")
+            .unwrap_err();
+        assert!(
+            diag.message.contains("trait methods are signatures only"),
+            "{diag:?}"
+        );
+        let diag = parse_str(
+            "impl Missing for Box[T]:\n    def Box.f(self: ref Box[T]) -> Int:\n        return 1\n",
+        )
+        .unwrap_err();
+        assert!(
+            diag.message
+                .contains("generic impl targets are not supported"),
+            "{diag:?}"
+        );
+        let diag = parse_str("impl Show for Point:\n    return 1\n").unwrap_err();
+        assert!(
+            diag.message.contains("expected a `def` impl method"),
             "{diag:?}"
         );
     }

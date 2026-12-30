@@ -519,6 +519,9 @@ impl Checker<'_> {
                     self.check_expr(arg, state, false);
                 }
             }
+            Callee::TraitMethod { .. } => {
+                unreachable!("trait method calls are monomorphized before borrow checking")
+            }
             Callee::Extern(extern_id) => {
                 // Scalars copy and `Str` crosses as a borrowed view. C-ABI list
                 // arguments (D036/D095), affine options (Option[Str] D101,

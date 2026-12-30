@@ -150,10 +150,22 @@ the handover counts block.
   shapes with one-time place writeback, and routes literal-backed symbolic
   place reads through exact conditional literal selection (D250). Missing
   methods are `E0004` with a `def Type.op_name(...)` hint.
-  Do not add traits, closures, dynamic dispatch, vector-lane overloaded
-  compound targets, affine by-value place target moves, reverse unary
-  operators, eager lowering of short-circuiting Bool operands, or built-in
-  operator overloading without a new recorded decision and tests.
+  D391 adds nominal traits (`trait Name:` bodyless method signatures with
+  `Self`/`ref Self`/`mut ref Self` receivers), `impl Trait for Type:` blocks
+  for concrete user structs/enums in the trait's or type's module (exact
+  signature match, no extra/generic methods), static type-parameter bounds
+  `[T: TraitA + TraitB]` on functions/methods/structs/enums, and static
+  bound-driven method resolution via HIR `Callee::TraitMethod` that
+  monomorphization checks against bounds and lowers to concrete impl methods;
+  public trait definitions, public-trait impl membership, and bounds render in
+  interface v5 (`octo-module-interface-v5`/`octo-iface-v5:`). Do not add
+  dynamic dispatch/trait objects/dictionaries, generic trait/impl methods,
+  primitive/operator impls, qualified impl headers, or generic ABI forms
+  without a new recorded decision and tests. Do not add closures, dynamic
+  dispatch, vector-lane overloaded compound targets, affine by-value place
+  target moves, reverse unary operators, eager lowering of short-circuiting
+  Bool operands, or built-in operator overloading without a new recorded
+  decision and tests.
 - **Places and assignment (D038):** `target = value` accepts field and
   list-element place chains rooted in a local or reference parameter
   (`p.x`, `p.inner.x`, `xs[i]`, `b.nums[1]`, `xs[i].field`, `self.x`).
@@ -490,8 +502,8 @@ the handover counts block.
   contain public declarations, exported ABI functions even when octo-private,
   extern declarations, sorted direct imports, and public function/method/
   associated-function contract clause texts (`requires`/`ensures`, D215);
-  the canonical format is `octo-module-interface-v4`/`octo-iface-v4:` since
-  D215; they exclude private declarations, tests, and synthetic monomorphized
+  the canonical format is `octo-module-interface-v5`/`octo-iface-v5:` since
+  D215/D391; they exclude private declarations, tests, and synthetic monomorphized
   items, and are independent of bodies/comments/source paths. HIR carries
   declaring module/visibility metadata for grouping; MIR carries the
   interfaces onward (D135). Native multi-module libraries and generated Rust
@@ -551,11 +563,13 @@ the handover counts block.
   function/type instances per program; downstream stages never see
   `Ty::Param` or `Ty::Generic`. Direct recursive generic value cycles are
   rejected (`List[...]` indirection remains allowed), and generic ABI/export/
-  extern/`main` signatures stay rejected (`E0009`). Traits/bounds, generic
-  tuple/pattern generics, const generics, and type-erased/universal
-  representations remain rejected. Do not add those, generic ABI signatures,
-  or leak template placeholders downstream without a new recorded decision
-  and tests.
+  extern/`main` signatures stay rejected (`E0009`). Static trait bounds exist
+  through D391 (`[T: TraitA + TraitB]`), checked against concrete user-type
+  impls during monomorphization; generic trait methods, generic impl targets,
+  primitive/operator impls, generic tuple/pattern generics, const generics,
+  and type-erased/universal representations remain rejected. Do not add those,
+  generic ABI signatures, or leak template placeholders downstream without a
+  new recorded decision and tests.
 - **Acceleration substrate (D112):** target/CPU/optimization selection lives
   in `crates/compiler/src/target.rs` (`TargetProfile`); defaults remain native
   `-O0 -g` and wasm `-O0` (+ `-nostdlib`), and opt-in `--opt

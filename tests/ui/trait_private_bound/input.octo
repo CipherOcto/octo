@@ -1,0 +1,8 @@
+trait Hidden:
+    def hidden(self: ref Self) -> Int:
+
+pub def f[T: Hidden](x: ref T) -> Int:
+    return x.hidden()
+
+def main():
+    return

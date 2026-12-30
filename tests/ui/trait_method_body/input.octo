@@ -1,0 +1,6 @@
+trait Bad:
+    def show(self: ref Self) -> Int:
+        return 1
+
+def main():
+    return

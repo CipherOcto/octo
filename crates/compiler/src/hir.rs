@@ -24,6 +24,10 @@ pub struct Program {
     pub interfaces: Vec<crate::interface::ModuleInterface>,
     pub structs: Vec<StructDef>,
     pub enums: Vec<EnumDef>,
+    /// Source trait declarations before monomorphization (D391).
+    pub traits: Vec<TraitDef>,
+    /// Source impl blocks before monomorphization (D391).
+    pub impls: Vec<ImplDef>,
     /// Resolved pure compile-time constants in deterministic declaration order
     /// (D113). Expressions referencing a constant are substituted with its
     /// literal value during resolution.
@@ -105,6 +109,35 @@ pub struct Clause {
     pub expr: Expr,
 }
 
+/// Resolved trait method signature (D391). Receiver and parameter types may
+/// mention `Ty::Param("Self")` for the implementing type.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TraitMethodSig {
+    pub name: String,
+    pub params: Vec<(String, LocalKind, Ty)>,
+    pub ret_ty: Ty,
+    pub span: Span,
+}
+
+/// Resolved trait declaration before monomorphization (D391).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TraitDef {
+    pub name: String,
+    pub module: String,
+    pub visible: bool,
+    pub methods: Vec<TraitMethodSig>,
+    pub span: Span,
+}
+
+/// Resolved impl block before monomorphization (D391).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImplDef {
+    pub trait_name: String,
+    pub type_name: String,
+    pub module: String,
+    pub span: Span,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StructDef {
     pub name: String,
@@ -115,6 +148,8 @@ pub struct StructDef {
     /// Ordered generic type parameter names (D126); non-empty only on
     /// resolver-stage templates before monomorphization.
     pub type_params: Vec<String>,
+    /// Trait bounds per type parameter, aligned with `type_params` (D391).
+    pub type_param_bounds: Vec<Vec<String>>,
     pub fields: Vec<FieldDef>,
 }
 
@@ -137,6 +172,8 @@ pub struct EnumDef {
     /// Ordered generic type parameter names (D126); non-empty only on
     /// resolver-stage templates before monomorphization.
     pub type_params: Vec<String>,
+    /// Trait bounds per type parameter, aligned with `type_params` (D391).
+    pub type_param_bounds: Vec<Vec<String>>,
     pub variants: Vec<VariantDef>,
 }
 
@@ -286,6 +323,8 @@ pub struct Function {
     /// resolver-stage templates; monomorphization emits concrete functions
     /// with this list empty.
     pub type_params: Vec<String>,
+    /// Trait bounds per type parameter, aligned with `type_params` (D391).
+    pub type_param_bounds: Vec<Vec<String>>,
     /// `Some("C")` when declared `export "C" def ...`.
     pub export_abi: Option<String>,
     /// Local IDs of parameters, in declaration order.
@@ -788,4 +827,10 @@ pub enum Callee {
     VectorLen,
     Function(FunctionId),
     Extern(ExternId),
+    /// Static dispatch through a trait bound on a generic type parameter
+    /// (D391); monomorphization replaces it with the concrete impl method.
+    TraitMethod {
+        trait_name: String,
+        method: String,
+    },
 }

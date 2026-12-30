@@ -1,0 +1,59 @@
+trait Show:
+    def show(self: ref Self) -> Int:
+
+trait Counter:
+    def bump(self: mut ref Self, by: Int):
+    def value(self: ref Self) -> Int:
+
+struct Point:
+    x: Int
+    y: Int
+
+impl Show for Point:
+    def Point.show(self: ref Point) -> Int:
+        return self.x + self.y
+
+struct Label:
+    text: Str
+
+impl Show for Label:
+    def Label.show(self: ref Label) -> Int:
+        return len(self.text)
+
+struct Acc:
+    total: Int
+
+impl Counter for Acc:
+    def Acc.bump(self: mut ref Acc, by: Int):
+        self.total += by
+    def Acc.value(self: ref Acc) -> Int:
+        return self.total
+
+impl Show for Acc:
+    def show(self: ref Acc) -> Int:
+        return self.total
+
+struct Box[T: Show]:
+    value: T
+
+def describe[T: Show](v: ref T) -> Int:
+    return v.show() + 1
+
+def add_three[T: Counter](c: mut ref T):
+    c.bump(1)
+    c.bump(2)
+
+def main():
+    p = Point(2, 3)
+    l = Label("hi" + "")
+    print(describe(p))
+    print(describe(l))
+    a = Acc(10)
+    add_three(a)
+    print(a.value())
+    print(describe(a))
+    bp = Box(p)
+    inner = bp.value
+    print(describe(inner))
+    bl = Box(l)
+    assert bl.value.text == "hi"

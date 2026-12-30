@@ -1061,6 +1061,7 @@ mod tests {
             module: "main".to_string(),
             visible: true,
             type_params: Vec::new(),
+            type_param_bounds: Vec::new(),
             variants,
         }];
         let defs = TypeDefs {
@@ -1187,6 +1188,7 @@ mod tests {
                 module: "main".to_string(),
                 visible: true,
                 type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
                 variants,
             }];
             let defs = TypeDefs {
@@ -1208,6 +1210,7 @@ mod tests {
                 module: "main".to_string(),
                 visible: true,
                 type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
                 variants: vec![
                     VariantDef {
                         name: "Blank".to_string(),
@@ -1236,6 +1239,7 @@ mod tests {
                 module: "main".to_string(),
                 visible: true,
                 type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
                 variants: vec![VariantDef {
                     name: "Text".to_string(),
                     fields: vec![Ty::Str],
@@ -1280,6 +1284,7 @@ mod tests {
                 module: "main".to_string(),
                 visible: true,
                 type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
                 variants,
             }];
             let defs = TypeDefs {
@@ -1364,6 +1369,7 @@ mod tests {
                 module: "main".to_string(),
                 visible: true,
                 type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
                 fields: vec![field("x", Ty::Int), field("y", Ty::Bool)],
             },
             StructDef {
@@ -1371,6 +1377,7 @@ mod tests {
                 module: "main".to_string(),
                 visible: true,
                 type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
                 fields: vec![field("on", Ty::Bool)],
             },
             StructDef {
@@ -1378,6 +1385,7 @@ mod tests {
                 module: "main".to_string(),
                 visible: true,
                 type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
                 fields: Vec::new(),
             },
             StructDef {
@@ -1385,6 +1393,7 @@ mod tests {
                 module: "main".to_string(),
                 visible: true,
                 type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
                 fields: vec![
                     field("a", Ty::Int),
                     field("b", Ty::Int),
@@ -1396,6 +1405,7 @@ mod tests {
                 module: "main".to_string(),
                 visible: true,
                 type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
                 fields: vec![field("text", Ty::Str)],
             },
         ];

@@ -284,6 +284,47 @@ fn validate_type_params(
     ok
 }
 
+fn validate_type_param_bounds(
+    type_params: &[ast::TypeParam],
+    traits: &HashSet<String>,
+    diags: &mut Vec<Diagnostic>,
+) -> bool {
+    let mut ok = true;
+    for tp in type_params {
+        let mut seen = HashSet::new();
+        for bound in &tp.bounds {
+            if !seen.insert(bound.name.clone()) {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        bound.span,
+                        format!(
+                            "duplicate trait bound `{}` on type parameter `{}`",
+                            bound.name, tp.name
+                        ),
+                    )
+                    .with_hint("list each trait bound once"),
+                );
+                ok = false;
+            } else if !traits.contains(&bound.name) {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        bound.span,
+                        format!(
+                            "unknown trait `{}` in bound for type parameter `{}`",
+                            bound.name, tp.name
+                        ),
+                    )
+                    .with_hint("declare the trait in this module or import its module"),
+                );
+                ok = false;
+            }
+        }
+    }
+    ok
+}
+
 fn receiver_matches_owner(ty: &Ty, owner: &str) -> bool {
     match ty {
         Ty::Struct(name) | Ty::Enum(name) | Ty::Generic(name, _) => name == owner,
@@ -795,6 +836,7 @@ struct ModuleExports {
 enum VisKind {
     Struct,
     Enum,
+    Trait,
     Function(FunctionId),
     Const(usize),
     Extern,
@@ -902,12 +944,18 @@ pub fn resolve_modules(
 
     let mut all_structs: Vec<(&ast::StructDecl, usize)> = Vec::new();
     let mut all_enums: Vec<(&ast::EnumDecl, usize)> = Vec::new();
+    let mut all_traits: Vec<(&ast::TraitDecl, usize)> = Vec::new();
+    let mut all_impls: Vec<(&ast::ImplDecl, usize)> = Vec::new();
     let mut all_consts: Vec<(&ast::ConstDecl, usize)> = Vec::new();
     let mut all_functions: Vec<(&ast::Function, usize)> = Vec::new();
+    let mut impl_member: Vec<Option<usize>> = Vec::new();
+    let mut impl_members: Vec<Vec<usize>> = vec![Vec::new(); 0];
     let mut extern_decls: Vec<(&ast::ExternBlock, &ast::ExternFunction, usize)> = Vec::new();
     for (module_idx, module) in modules.iter().enumerate() {
         all_structs.extend(module.program.structs.iter().map(|decl| (decl, module_idx)));
         all_enums.extend(module.program.enums.iter().map(|decl| (decl, module_idx)));
+        all_traits.extend(module.program.traits.iter().map(|decl| (decl, module_idx)));
+        all_impls.extend(module.program.impls.iter().map(|decl| (decl, module_idx)));
         all_consts.extend(
             module
                 .program
@@ -915,13 +963,24 @@ pub fn resolve_modules(
                 .iter()
                 .map(|decl| (decl, module_idx)),
         );
-        all_functions.extend(
-            module
-                .program
-                .functions
-                .iter()
-                .map(|function| (function, module_idx)),
-        );
+        for function in &module.program.functions {
+            all_functions.push((function, module_idx));
+            impl_member.push(None);
+        }
+        for (impl_idx, (decl, impl_module)) in all_impls.iter().enumerate() {
+            if *impl_module != module_idx {
+                continue;
+            }
+            if impl_members.len() <= impl_idx {
+                impl_members.resize(impl_idx + 1, Vec::new());
+            }
+            for method in &decl.methods {
+                let fn_index = all_functions.len();
+                all_functions.push((method, module_idx));
+                impl_member.push(Some(impl_idx));
+                impl_members[impl_idx].push(fn_index);
+            }
+        }
         for block in &module.program.externs {
             extern_decls.extend(
                 block
@@ -932,10 +991,15 @@ pub fn resolve_modules(
         }
     }
 
+    if impl_members.len() < all_impls.len() {
+        impl_members.resize(all_impls.len(), Vec::new());
+    }
     // Type names are program-global (D109), while function names occupy the
     // per-module top-level namespace together with local type and extern names.
     let mut module_seen: Vec<HashMap<String, ()>> = vec![HashMap::new(); module_count];
     let mut type_info: HashMap<String, TypeInfo> = HashMap::new();
+    let mut trait_info: HashMap<String, (usize, bool)> = HashMap::new();
+    let mut accepted_traits: Vec<bool> = vec![true; all_traits.len()];
     let mut export_symbols: HashMap<String, Span> = HashMap::new();
     let mut accepted_structs: Vec<(&ast::StructDecl, usize)> = Vec::new();
     let mut accepted_enums: Vec<(&ast::EnumDecl, usize)> = Vec::new();
@@ -1035,6 +1099,41 @@ pub fn resolve_modules(
             },
         );
         accepted_enums.push((decl, module_idx));
+    }
+    for (index, &(decl, module_idx)) in all_traits.iter().enumerate() {
+        if !check_reserved(&decl.name, decl.name_span, &mut diags) {
+            accepted_traits[index] = false;
+            continue;
+        }
+        if trait_info.contains_key(&decl.name) {
+            diags.push(
+                Diagnostic::new(
+                    Code::Name,
+                    decl.name_span,
+                    format!("duplicate trait name `{}`", decl.name),
+                )
+                .with_hint("trait names are program-global and must be unique"),
+            );
+            accepted_traits[index] = false;
+            continue;
+        }
+        if type_info.contains_key(&decl.name) || module_seen[module_idx].contains_key(&decl.name) {
+            diags.push(
+                Diagnostic::new(
+                    Code::Name,
+                    decl.name_span,
+                    format!(
+                        "trait name `{}` conflicts with another declaration",
+                        decl.name
+                    ),
+                )
+                .with_hint("rename the trait so type and trait names stay unique"),
+            );
+            accepted_traits[index] = false;
+            continue;
+        }
+        module_seen[module_idx].insert(decl.name.clone(), ());
+        trait_info.insert(decl.name.clone(), (module_idx, decl.visible));
     }
     for (index, &(decl, module_idx)) in all_consts.iter().enumerate() {
         let mut accepted = check_reserved(&decl.name, decl.name_span, &mut diags);
@@ -1405,6 +1504,11 @@ pub fn resolve_modules(
     for &(decl, module_idx) in &accepted_enums {
         visible_names[module_idx].insert(decl.name.clone(), VisKind::Enum);
     }
+    for (index, &(decl, module_idx)) in all_traits.iter().enumerate() {
+        if accepted_traits[index] {
+            visible_names[module_idx].insert(decl.name.clone(), VisKind::Trait);
+        }
+    }
     for (index, &(decl, module_idx)) in all_consts.iter().enumerate() {
         if accepted_consts[index] {
             visible_names[module_idx].insert(decl.name.clone(), VisKind::Const(index));
@@ -1440,6 +1544,15 @@ pub fn resolve_modules(
             own_exports[module_idx].push(ModuleExportEntry {
                 name: decl.name.clone(),
                 kind: VisKind::Enum,
+                origin: module_idx,
+            });
+        }
+    }
+    for (index, &(decl, module_idx)) in all_traits.iter().enumerate() {
+        if accepted_traits[index] && decl.visible {
+            own_exports[module_idx].push(ModuleExportEntry {
+                name: decl.name.clone(),
+                kind: VisKind::Trait,
                 origin: module_idx,
             });
         }
@@ -1529,6 +1642,7 @@ pub fn resolve_modules(
     struct ModuleScopes {
         struct_names: HashSet<String>,
         enum_names: HashSet<String>,
+        traits: HashSet<String>,
         by_name: HashMap<String, FunctionId>,
         constants: HashMap<String, usize>,
     }
@@ -1537,6 +1651,7 @@ pub fn resolve_modules(
         let mut scope = ModuleScopes {
             struct_names: HashSet::new(),
             enum_names: HashSet::new(),
+            traits: HashSet::new(),
             by_name: HashMap::new(),
             constants: HashMap::new(),
         };
@@ -1547,6 +1662,9 @@ pub fn resolve_modules(
                 }
                 VisKind::Enum => {
                     scope.enum_names.insert(name.clone());
+                }
+                VisKind::Trait => {
+                    scope.traits.insert(name.clone());
                 }
                 VisKind::Function(id) => {
                     scope.by_name.insert(name.clone(), *id);
@@ -1559,6 +1677,250 @@ pub fn resolve_modules(
             }
         }
         scopes.push(scope);
+    }
+
+    // Resolve trait method signatures (D391) using the declaring module's
+    // visible types; `Self` is the receiver type placeholder.
+    let mut trait_defs: HashMap<String, hir::TraitDef> = HashMap::new();
+    for (index, &(decl, module_idx)) in all_traits.iter().enumerate() {
+        if !accepted_traits[index] {
+            continue;
+        }
+        let scope = &scopes[module_idx];
+        let mut self_params: HashMap<String, Ty> = HashMap::new();
+        self_params.insert("Self".to_string(), Ty::Param("Self".to_string()));
+        let mut methods = Vec::new();
+        let mut seen_methods = HashSet::new();
+        for method in &decl.methods {
+            let mut accepted = true;
+            if !seen_methods.insert(method.name.clone()) {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        method.name_span,
+                        format!(
+                            "duplicate trait method `{}` in trait `{}`",
+                            method.name, decl.name
+                        ),
+                    )
+                    .with_hint("trait method names must be unique within a trait"),
+                );
+                accepted = false;
+            }
+            let mut params = Vec::new();
+            for (param_index, param) in method.params.iter().enumerate() {
+                if param.pattern.is_some() {
+                    diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            param.name_span,
+                            "trait method signatures do not accept parameter patterns",
+                        )
+                        .with_hint("declare a plain `name: Type` parameter"),
+                    );
+                    accepted = false;
+                }
+                let (ty, mode) = resolve_param_type(
+                    &param.ty,
+                    &scope.struct_names,
+                    &scope.enum_names,
+                    &type_arities,
+                    &self_params,
+                    &mut diags,
+                );
+                let kind = match mode {
+                    ParamMode::Value => LocalKind::ParamValue,
+                    ParamMode::Ref => LocalKind::ParamRef { mutable: false },
+                    ParamMode::MutRef => LocalKind::ParamRef { mutable: true },
+                };
+                if param_index == 0 {
+                    if param.name != "self" {
+                        diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                param.name_span,
+                                format!(
+                                    "trait method `{}` must take `self` as its first parameter",
+                                    method.name
+                                ),
+                            )
+                            .with_hint("write `def method(self: ref Self, ...) -> Ret:`"),
+                        );
+                        accepted = false;
+                    } else if !matches!(&ty, Ty::Param(name) if name == "Self") {
+                        diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                param.ty.span,
+                                format!(
+                                    "trait method `{}` receiver must be `Self`, `ref Self`, or `mut ref Self`",
+                                    method.name
+                                ),
+                            )
+                            .with_hint("name the receiver type `Self`"),
+                        );
+                        accepted = false;
+                    }
+                } else if param.name == "self" {
+                    diags.push(
+                        Diagnostic::new(
+                            Code::Name,
+                            param.name_span,
+                            format!(
+                                "`self` may only be the first parameter of trait method `{}`",
+                                method.name
+                            ),
+                        )
+                        .with_hint("move `self` to the first parameter or rename it"),
+                    );
+                    accepted = false;
+                }
+                params.push((param.name.clone(), kind, ty));
+            }
+            if method.params.is_empty() {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        method.name_span,
+                        format!(
+                            "trait method `{}` must take `self` as its first parameter",
+                            method.name
+                        ),
+                    )
+                    .with_hint("write `def method(self: ref Self, ...) -> Ret:`"),
+                );
+                accepted = false;
+            }
+            let ret_ty = match &method.ret {
+                Some(ann) => resolve_type_ann(
+                    ann,
+                    false,
+                    &scope.struct_names,
+                    &scope.enum_names,
+                    &type_arities,
+                    &self_params,
+                    &mut diags,
+                ),
+                None => Ty::None,
+            };
+            if !accepted {
+                accepted_traits[index] = false;
+            }
+            methods.push(hir::TraitMethodSig {
+                name: method.name.clone(),
+                params,
+                ret_ty,
+                span: method.name_span,
+            });
+        }
+        trait_defs.insert(
+            decl.name.clone(),
+            hir::TraitDef {
+                name: decl.name.clone(),
+                module: module_names[module_idx].to_string(),
+                visible: decl.visible,
+                methods,
+                span: decl.span,
+            },
+        );
+    }
+
+    // Validate impl headers: trait/type visibility, user-type targets, module
+    // placement (trait module or type module), and duplicate impl detection.
+    let mut accepted_impls: Vec<bool> = vec![true; all_impls.len()];
+    let mut impl_keys: HashSet<(String, String)> = HashSet::new();
+    for (index, &(decl, module_idx)) in all_impls.iter().enumerate() {
+        let scope = &scopes[module_idx];
+        let mut accepted = true;
+        if !scope.traits.contains(&decl.trait_name) {
+            diags.push(
+                Diagnostic::new(
+                    Code::Name,
+                    decl.trait_span,
+                    format!("unknown or private trait `{}` in impl", decl.trait_name),
+                )
+                .with_hint("declare the trait in this module or import its module"),
+            );
+            accepted = false;
+        }
+        let target_visible = scope.struct_names.contains(&decl.type_name)
+            || scope.enum_names.contains(&decl.type_name);
+        if !type_info.contains_key(&decl.type_name) {
+            diags.push(
+                Diagnostic::new(
+                    Code::Name,
+                    decl.type_span,
+                    format!(
+                        "impl target `{}` must be a user struct or enum type",
+                        decl.type_name
+                    ),
+                )
+                .with_hint("implement traits only for types declared in this program"),
+            );
+            accepted = false;
+        } else if !target_visible {
+            diags.push(
+                Diagnostic::new(
+                    Code::Name,
+                    decl.type_span,
+                    format!(
+                        "impl target `{}` is not visible in this module",
+                        decl.type_name
+                    ),
+                )
+                .with_hint("import the module that defines the type"),
+            );
+            accepted = false;
+        }
+        if accepted {
+            let type_module = type_info[&decl.type_name].module;
+            let trait_module = trait_info[&decl.trait_name].0;
+            if module_idx != type_module && module_idx != trait_module {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        decl.span,
+                        format!(
+                            "impl `{} for {}` must be declared in the trait's module or the type's module",
+                            decl.trait_name, decl.type_name
+                        ),
+                    )
+                    .with_hint("move the impl block next to the trait or the type"),
+                );
+                accepted = false;
+            } else if trait_info
+                .get(&decl.trait_name)
+                .is_some_and(|(_, visible)| *visible)
+                && !type_info[&decl.type_name].public
+            {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        decl.type_span,
+                        format!(
+                            "impl of public trait `{}` for private type `{}`",
+                            decl.trait_name, decl.type_name
+                        ),
+                    )
+                    .with_hint("mark the target type with `pub` or keep the trait private"),
+                );
+                accepted = false;
+            } else if !impl_keys.insert((decl.trait_name.clone(), decl.type_name.clone())) {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        decl.trait_span,
+                        format!(
+                            "duplicate impl of trait `{}` for type `{}`",
+                            decl.trait_name, decl.type_name
+                        ),
+                    )
+                    .with_hint("each trait/type pair may have exactly one impl block"),
+                );
+                accepted = false;
+            }
+        }
+        accepted_impls[index] = accepted;
     }
 
     // Evaluate pure compile-time constants after namespaces/scopes are built
@@ -1584,11 +1946,59 @@ pub fn resolve_modules(
         .collect();
 
     // Validate generic type parameters on struct/enum declarations (D126).
-    for &(decl, _) in &accepted_structs {
+    for &(decl, module_idx) in &accepted_structs {
         validate_type_params(&decl.type_params, &reserved, &type_info, &mut diags);
+        validate_type_param_bounds(&decl.type_params, &scopes[module_idx].traits, &mut diags);
+        if decl.visible {
+            for bound in decl.type_params.iter().flat_map(|tp| tp.bounds.iter()) {
+                if trait_info
+                    .get(&bound.name)
+                    .is_some_and(|(_, visible)| !*visible)
+                {
+                    diags.push(
+                        Diagnostic::new(
+                            Code::Name,
+                            bound.span,
+                            format!(
+                                "public struct `{}` exposes private trait `{}`",
+                                decl.name, bound.name
+                            ),
+                        )
+                        .with_hint(format!(
+                            "mark `{}` with `pub` or keep the struct private",
+                            bound.name
+                        )),
+                    );
+                }
+            }
+        }
     }
-    for &(decl, _) in &accepted_enums {
+    for &(decl, module_idx) in &accepted_enums {
         validate_type_params(&decl.type_params, &reserved, &type_info, &mut diags);
+        validate_type_param_bounds(&decl.type_params, &scopes[module_idx].traits, &mut diags);
+        if decl.visible {
+            for bound in decl.type_params.iter().flat_map(|tp| tp.bounds.iter()) {
+                if trait_info
+                    .get(&bound.name)
+                    .is_some_and(|(_, visible)| !*visible)
+                {
+                    diags.push(
+                        Diagnostic::new(
+                            Code::Name,
+                            bound.span,
+                            format!(
+                                "public enum `{}` exposes private trait `{}`",
+                                decl.name, bound.name
+                            ),
+                        )
+                        .with_hint(format!(
+                            "mark `{}` with `pub` or keep the enum private",
+                            bound.name
+                        )),
+                    );
+                }
+            }
+        }
     }
 
     // Resolve struct and enum definitions using the declaring module's
@@ -1664,6 +2074,11 @@ pub fn resolve_modules(
             module: module_names[module_idx].to_string(),
             visible: decl.visible,
             type_params: decl.type_params.iter().map(|tp| tp.name.clone()).collect(),
+            type_param_bounds: decl
+                .type_params
+                .iter()
+                .map(|tp| tp.bounds.iter().map(|b| b.name.clone()).collect())
+                .collect(),
             fields,
         });
     }
@@ -1741,6 +2156,11 @@ pub fn resolve_modules(
             module: module_names[module_idx].to_string(),
             visible: decl.visible,
             type_params: decl.type_params.iter().map(|tp| tp.name.clone()).collect(),
+            type_param_bounds: decl
+                .type_params
+                .iter()
+                .map(|tp| tp.bounds.iter().map(|b| b.name.clone()).collect())
+                .collect(),
             variants,
         });
     }
@@ -1758,6 +2178,33 @@ pub fn resolve_modules(
     let mut associated_by_key: HashMap<(String, String), FunctionId> = HashMap::new();
     for (index, &(function, module_idx)) in all_functions.iter().enumerate() {
         let scope = &scopes[module_idx];
+        if !validate_type_param_bounds(&function.type_params, &scope.traits, &mut diags) {
+            accepted_functions[index] = false;
+        }
+        if function.visible {
+            for bound in function.type_params.iter().flat_map(|tp| tp.bounds.iter()) {
+                if trait_info
+                    .get(&bound.name)
+                    .is_some_and(|(_, visible)| !*visible)
+                {
+                    diags.push(
+                        Diagnostic::new(
+                            Code::Name,
+                            bound.span,
+                            format!(
+                                "public function `{}` exposes private trait `{}`",
+                                function.name, bound.name
+                            ),
+                        )
+                        .with_hint(format!(
+                            "mark `{}` with `pub` or keep the function private",
+                            bound.name
+                        )),
+                    );
+                    accepted_functions[index] = false;
+                }
+            }
+        }
         let type_params_map: HashMap<String, Ty> = function
             .type_params
             .iter()
@@ -2009,6 +2456,182 @@ pub fn resolve_modules(
         });
     }
 
+    // Validate impl methods against the trait signatures they implement (D391).
+    for (impl_idx, &(decl, _module_idx)) in all_impls.iter().enumerate() {
+        if !accepted_impls[impl_idx] {
+            continue;
+        }
+        let Some(trait_def) = trait_defs.get(&decl.trait_name) else {
+            accepted_impls[impl_idx] = false;
+            continue;
+        };
+        let target_ty = if type_info
+            .get(&decl.type_name)
+            .is_some_and(|info| info.kind == TypeKind::Struct)
+        {
+            Ty::Struct(decl.type_name.clone())
+        } else {
+            Ty::Enum(decl.type_name.clone())
+        };
+        let mut subst = HashMap::new();
+        subst.insert("Self".to_string(), target_ty.clone());
+        let expected: HashMap<&str, &hir::TraitMethodSig> = trait_def
+            .methods
+            .iter()
+            .map(|m| (m.name.as_str(), m))
+            .collect();
+        let mut seen = HashSet::new();
+        for &member_index in &impl_members[impl_idx] {
+            let member = all_functions[member_index].0;
+            let member_name = member
+                .name
+                .strip_prefix(&format!("{}.", decl.type_name))
+                .unwrap_or(&member.name)
+                .to_string();
+            if !seen.insert(member_name.clone()) {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        member.name_span,
+                        format!(
+                            "duplicate impl method `{}` for trait `{}`",
+                            member.name, decl.trait_name
+                        ),
+                    )
+                    .with_hint("implement each trait method once"),
+                );
+                accepted_impls[impl_idx] = false;
+                continue;
+            }
+            let Some(expected_sig) = expected.get(member_name.as_str()).copied() else {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        member.name_span,
+                        format!(
+                            "method `{}` is not declared by trait `{}`",
+                            member.name, decl.trait_name
+                        ),
+                    )
+                    .with_hint("remove the extra method or add it to the trait signature"),
+                );
+                accepted_impls[impl_idx] = false;
+                continue;
+            };
+            let sig = &sigs[member_index];
+            if !sig.type_params.is_empty() {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        member.name_span,
+                        format!("impl method `{}` cannot have type parameters", member.name),
+                    )
+                    .with_hint("trait methods are non-generic in this slice"),
+                );
+                accepted_impls[impl_idx] = false;
+            }
+            if sig.params.len() != expected_sig.params.len() {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        member.name_span,
+                        format!(
+                            "method `{}` has {} parameters, but trait `{}` signature `{}` expects {}",
+                            member.name,
+                            sig.params.len(),
+                            decl.trait_name,
+                            expected_sig.name,
+                            expected_sig.params.len()
+                        ),
+                    )
+                    .with_hint("match the trait method signature exactly"),
+                );
+                accepted_impls[impl_idx] = false;
+                continue;
+            }
+            let mut signature_ok = true;
+            for (param, (expected_name, expected_kind, expected_ty)) in
+                sig.params.iter().zip(expected_sig.params.iter())
+            {
+                let expected_ty = expected_ty.substitute(&subst);
+                let mode_ok = match (param.mode, expected_kind) {
+                    (ParamMode::Value, LocalKind::ParamValue) => true,
+                    (ParamMode::Ref, LocalKind::ParamRef { mutable: false }) => true,
+                    (ParamMode::MutRef, LocalKind::ParamRef { mutable: true }) => true,
+                    _ => false,
+                };
+                if !mode_ok || param.ty != expected_ty {
+                    let expected_text = match expected_kind {
+                        LocalKind::ParamValue => expected_ty.display(),
+                        LocalKind::ParamRef { mutable: false } => {
+                            format!("ref {}", expected_ty.display())
+                        }
+                        LocalKind::ParamRef { mutable: true } => {
+                            format!("mut ref {}", expected_ty.display())
+                        }
+                        LocalKind::Local => expected_ty.display(),
+                    };
+                    diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            param.span,
+                            format!(
+                                "method `{}` parameter `{}` does not match trait `{}` signature `{}`",
+                                member.name, param.name, decl.trait_name, expected_sig.name
+                            ),
+                        )
+                        .with_hint(format!(
+                            "expected `{} : {}`",
+                            expected_name, expected_text
+                        )),
+                    );
+                    signature_ok = false;
+                }
+            }
+            let expected_ret = expected_sig.ret_ty.substitute(&subst);
+            if sig.ret_ty != expected_ret {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        sig.ret_span.unwrap_or(member.name_span),
+                        format!(
+                            "method `{}` return type `{}` does not match trait `{}` signature `{}` (`{}`)",
+                            member.name,
+                            sig.ret_ty.display(),
+                            decl.trait_name,
+                            expected_sig.name,
+                            expected_ret.display()
+                        ),
+                    )
+                    .with_hint("match the trait method return type exactly"),
+                );
+                signature_ok = false;
+            }
+            if !signature_ok {
+                accepted_impls[impl_idx] = false;
+            }
+        }
+        for expected_sig in &trait_def.methods {
+            if !seen.contains(&expected_sig.name) {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        decl.trait_span,
+                        format!(
+                            "impl `{} for {}` is missing trait method `{}`",
+                            decl.trait_name, decl.type_name, expected_sig.name
+                        ),
+                    )
+                    .with_hint(format!(
+                        "add `def {}.{}(...)` matching the trait signature",
+                        decl.type_name, expected_sig.name
+                    )),
+                );
+                accepted_impls[impl_idx] = false;
+            }
+        }
+    }
+
     // Extern signatures use the same type resolution, but only ABI-safe value
     // types are accepted. The C ABI symbol name is the octo declaration name.
     let mut extern_sigs: Vec<ExternSig> = Vec::with_capacity(extern_decls.len());
@@ -2140,7 +2763,16 @@ pub fn resolve_modules(
     let function_modules: Vec<usize> = all_functions.iter().map(|(_, module)| *module).collect();
     let function_public: Vec<bool> = all_functions
         .iter()
-        .map(|(function, _)| function.visible)
+        .enumerate()
+        .map(|(index, (function, _))| {
+            function.visible
+                || impl_member[index].is_some_and(|impl_idx| {
+                    let decl = all_impls[impl_idx].0;
+                    trait_info
+                        .get(&decl.trait_name)
+                        .is_some_and(|(_, visible)| *visible)
+                })
+        })
         .collect();
     let mut module_methods: Vec<HashMap<(String, String), FunctionId>> =
         vec![HashMap::new(); module_count];
@@ -2294,6 +2926,16 @@ pub fn resolve_modules(
             .iter()
             .map(|tp| (tp.name.clone(), Ty::Param(tp.name.clone())))
             .collect();
+        let type_param_bounds: HashMap<String, Vec<String>> = function
+            .type_params
+            .iter()
+            .map(|tp| {
+                (
+                    tp.name.clone(),
+                    tp.bounds.iter().map(|b| b.name.clone()).collect(),
+                )
+            })
+            .collect();
         let mut ctx = FnCtx {
             ret_ty: sig.ret_ty.clone(),
             locals: Vec::new(),
@@ -2316,6 +2958,8 @@ pub fn resolve_modules(
             module_exports: &module_exports,
             current_module: module_names[module_idx].to_string(),
             type_params: type_params_map,
+            type_param_bounds,
+            trait_defs: &trait_defs,
             in_ensures: false,
             has_result: false,
         };
@@ -2489,6 +3133,11 @@ pub fn resolve_modules(
                 .iter()
                 .map(|tp| tp.name.clone())
                 .collect(),
+            type_param_bounds: function
+                .type_params
+                .iter()
+                .map(|tp| tp.bounds.iter().map(|b| b.name.clone()).collect())
+                .collect(),
             export_abi: function.export.as_ref().map(|spec| spec.abi.clone()),
             params: param_ids,
             ret_ty: sig.ret_ty.clone(),
@@ -2515,6 +3164,7 @@ pub fn resolve_modules(
             visible: false,
             symbol,
             type_params: Vec::new(),
+            type_param_bounds: Vec::new(),
             export_abi: None,
             params: Vec::new(),
             ret_ty: Ty::None,
@@ -2565,6 +3215,8 @@ pub fn resolve_modules(
             module_exports: &module_exports,
             current_module: module_names[entry_module].to_string(),
             type_params: HashMap::new(),
+            type_param_bounds: HashMap::new(),
+            trait_defs: &trait_defs,
             in_ensures: false,
             has_result: false,
         };
@@ -2584,6 +3236,7 @@ pub fn resolve_modules(
             visible: false,
             symbol,
             type_params: Vec::new(),
+            type_param_bounds: Vec::new(),
             export_abi: None,
             params: Vec::new(),
             ret_ty: Ty::None,
@@ -2660,6 +3313,23 @@ pub fn resolve_modules(
             interfaces: Vec::new(),
             structs,
             enums,
+            traits: all_traits
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| accepted_traits[*index])
+                .filter_map(|(_, (decl, _))| trait_defs.get(&decl.name).cloned())
+                .collect(),
+            impls: all_impls
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| accepted_impls[*index])
+                .map(|(_, (decl, module_idx))| hir::ImplDef {
+                    trait_name: decl.trait_name.clone(),
+                    type_name: decl.type_name.clone(),
+                    module: module_names[*module_idx].to_string(),
+                    span: decl.span,
+                })
+                .collect(),
             constants: hir_constants,
             functions: hir_functions,
             externs: hir_externs,
@@ -2714,6 +3384,8 @@ struct FnCtx<'a> {
     module_exports: &'a [ModuleExports],
     current_module: String,
     type_params: HashMap<String, Ty>,
+    type_param_bounds: HashMap<String, Vec<String>>,
+    trait_defs: &'a HashMap<String, hir::TraitDef>,
     in_ensures: bool,
     has_result: bool,
 }
@@ -9967,6 +10639,165 @@ impl<'a> FnCtx<'a> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_bound_method_call(
+        &mut self,
+        receiver: &Expr,
+        receiver_hir: hir::Expr,
+        param_name: &str,
+        method: &str,
+        method_span: Span,
+        type_args: &[TypeAnn],
+        args: &[&Expr],
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let bounds = self
+            .type_param_bounds
+            .get(param_name)
+            .cloned()
+            .unwrap_or_default();
+        let mut matches: Vec<(String, hir::TraitMethodSig)> = Vec::new();
+        for trait_name in &bounds {
+            if let Some(def) = self.trait_defs.get(trait_name) {
+                for sig in &def.methods {
+                    if sig.name == method {
+                        matches.push((trait_name.clone(), sig.clone()));
+                    }
+                }
+            }
+        }
+        if matches.is_empty() {
+            let hint = if bounds.is_empty() {
+                format!("add a trait bound `[{param_name}: Trait]` whose trait declares `{method}`")
+            } else {
+                format!(
+                    "none of the bounds `{}` declare `{method}`",
+                    bounds.join(", ")
+                )
+            };
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Name,
+                    method_span,
+                    format!(
+                        "type parameter `{param_name}` has no method `{method}` through its trait bounds"
+                    ),
+                )
+                .with_hint(hint),
+            );
+            return None;
+        }
+        if matches.len() > 1 {
+            let names: Vec<String> = matches
+                .iter()
+                .map(|(trait_name, _)| format!("`{trait_name}`"))
+                .collect();
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    method_span,
+                    format!(
+                        "ambiguous method `{method}` for type parameter `{param_name}`: provided by traits {}",
+                        names.join(" and ")
+                    ),
+                )
+                .with_hint("remove one bound or give the trait methods distinct names"),
+            );
+            return None;
+        }
+        if !type_args.is_empty() {
+            self.reject_type_args(type_args, &format!("trait method `{method}`"), span);
+            return None;
+        }
+        let (trait_name, sig) = matches.remove(0);
+        let expected_args = sig.params.len().saturating_sub(1);
+        if args.len() != expected_args {
+            for arg in args {
+                let _ = self.resolve_expr(arg, None);
+            }
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    span,
+                    format!(
+                        "method `{method}` expects {expected_args} arguments, found {}",
+                        args.len()
+                    ),
+                )
+                .with_hint("the receiver is implicit; arguments are never optional"),
+            );
+            return None;
+        }
+        let mut subst = HashMap::new();
+        subst.insert("Self".to_string(), receiver_hir.ty.clone());
+        let caalee = format!("trait method `{trait_name}.{method}`");
+        let (_, receiver_kind, receiver_param_ty) = &sig.params[0];
+        let receiver_param_ty = receiver_param_ty.substitute(&subst);
+        let receiver_mode = match receiver_kind {
+            LocalKind::ParamValue => ParamMode::Value,
+            LocalKind::ParamRef { mutable: false } => ParamMode::Ref,
+            LocalKind::ParamRef { mutable: true } => ParamMode::MutRef,
+            LocalKind::Local => ParamMode::Value,
+        };
+        let receiver_arg = if receiver_mode == ParamMode::Value {
+            if receiver_hir.ty != receiver_param_ty {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        receiver_hir.span,
+                        format!(
+                            "receiver of trait method `{trait_name}.{method}` must be `{}`, found `{}`",
+                            receiver_param_ty.display(),
+                            receiver_hir.ty.display()
+                        ),
+                    )
+                    .with_hint("no implicit conversions"),
+                );
+                return None;
+            }
+            receiver_hir
+        } else {
+            let param_sig = ParamSig {
+                name: sig.params[0].0.clone(),
+                ty: receiver_param_ty,
+                mode: receiver_mode,
+                span: method_span,
+            };
+            self.resolve_direct_arg(receiver, &param_sig, &caalee)?
+        };
+        let mut all_args = Vec::with_capacity(args.len() + 1);
+        all_args.push(receiver_arg);
+        for (arg_ast, (param_name, param_kind, param_ty)) in args.iter().zip(sig.params[1..].iter())
+        {
+            let mode = match param_kind {
+                LocalKind::ParamValue => ParamMode::Value,
+                LocalKind::ParamRef { mutable: false } => ParamMode::Ref,
+                LocalKind::ParamRef { mutable: true } => ParamMode::MutRef,
+                LocalKind::Local => ParamMode::Value,
+            };
+            let param_sig = ParamSig {
+                name: param_name.clone(),
+                ty: param_ty.substitute(&subst),
+                mode,
+                span: method_span,
+            };
+            all_args.push(self.resolve_direct_arg(arg_ast, &param_sig, &caalee)?);
+        }
+        let ret_ty = sig.ret_ty.substitute(&subst);
+        Some(hir::Expr {
+            kind: hir::ExprKind::Call {
+                callee: Callee::TraitMethod {
+                    trait_name,
+                    method: method.to_string(),
+                },
+                type_args: Vec::new(),
+                args: all_args,
+            },
+            ty: ret_ty,
+            span,
+        })
+    }
+
     fn resolve_method_call_with_receiver(
         &mut self,
         receiver: &Expr,
@@ -9978,6 +10809,19 @@ impl<'a> FnCtx<'a> {
         span: Span,
         expected: Option<&Ty>,
     ) -> Option<hir::Expr> {
+        if let Ty::Param(param_name) = &receiver_hir.ty {
+            let param_name = param_name.clone();
+            return self.resolve_bound_method_call(
+                receiver,
+                receiver_hir,
+                &param_name,
+                method,
+                method_span,
+                type_args,
+                args,
+                span,
+            );
+        }
         if matches!(receiver_hir.ty, Ty::Vector(_, _)) {
             return self.resolve_vector_method(
                 receiver_hir,
@@ -18348,6 +19192,64 @@ def main():
         ];
         for (source, code, message) in cases {
             let diags = resolve_str(source).unwrap_err();
+            assert!(
+                diags
+                    .iter()
+                    .any(|diag| diag.code == code && diag.message.contains(message)),
+                "missing {code:?} containing `{message}` in {diags:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn resolves_traits_bounds_and_static_dispatch() {
+        let hir = resolve_str(
+            "trait Show:\n    def show(self: ref Self) -> Int:\n\nstruct Point:\n    x: Int\n\nimpl Show for Point:\n    def show(self: ref Point) -> Int:\n        return self.x\n\nstruct Label:\n    text: Str\n\nimpl Show for Label:\n    def Label.show(self: ref Label) -> Int:\n        return len(self.text)\n\ndef describe[T: Show](v: ref T) -> Int:\n    return v.show() + 1\n\ndef main():\n    p = Point(4)\n    l = Label(\"hi\" + \"\")\n    print(describe(p))\n    print(describe(l))\n",
+        )
+        .expect("trait program resolves");
+        assert_eq!(hir.traits.len(), 1);
+        assert_eq!(hir.traits[0].name, "Show");
+        assert_eq!(hir.impls.len(), 2);
+        let display_names: Vec<&str> = hir.functions.iter().map(|f| f.name.as_str()).collect();
+        assert!(display_names.iter().any(|n| n.starts_with("describe[")));
+        assert!(
+            display_names
+                .iter()
+                .filter(|n| n.starts_with("describe["))
+                .count()
+                == 2
+        );
+
+        let cases = [
+            (
+                "trait Show:\n    def show(self: ref Self) -> Int:\n\ndef f[T: Nope](x: ref T) -> Int:\n    return 0\n\ndef main():\n    return\n",
+                Code::Name,
+                "unknown trait `Nope` in bound for type parameter `T`",
+            ),
+            (
+                "trait Show:\n    def show(self: ref Self) -> Int:\n\nstruct P:\n    x: Int\n\ndef f[T: Show](x: ref T) -> Int:\n    return x.show()\n\ndef main():\n    p = P(1)\n    print(f(p))\n",
+                Code::Type,
+                "cannot instantiate `f`: type `P` does not implement trait `Show`",
+            ),
+            (
+                "trait Show:\n    def show(self: ref Self, n: Int) -> Int:\n\nstruct P:\n    x: Int\n\nimpl Show for P:\n    def P.show(self: ref P) -> Int:\n        return self.x\n\ndef main():\n    return\n",
+                Code::Type,
+                "method `P.show` has 1 parameters, but trait `Show` signature `show` expects 2",
+            ),
+            (
+                "trait Show:\n    def show(self: ref Self) -> Int:\n\nstruct P:\n    x: Int\n\nimpl Show for P:\n    def P.show(self: ref P) -> Int:\n        return self.x\n    def P.extra(self: ref P) -> Int:\n        return 1\n\ndef main():\n    return\n",
+                Code::Name,
+                "method `P.extra` is not declared by trait `Show`",
+            ),
+            (
+                "trait A:\n    def go(self: ref Self) -> Int:\ntrait B:\n    def go(self: ref Self) -> Int:\ndef f[T: A + B](x: ref T) -> Int:\n    return x.go()\n\ndef main():\n    return\n",
+                Code::Type,
+                "ambiguous method `go` for type parameter `T`: provided by traits `A` and `B`",
+            ),
+        ];
+        for (source, code, message) in cases {
+            let source = source.to_string();
+            let diags = resolve_str(&source).unwrap_err();
             assert!(
                 diags
                     .iter()

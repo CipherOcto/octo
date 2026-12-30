@@ -12911,6 +12911,9 @@ impl Codegen<'_> {
                     })
                 }
             }
+            Callee::TraitMethod { .. } => {
+                unreachable!("trait method calls are monomorphized before LLVM emission")
+            }
             Callee::Extern(extern_id) => {
                 let extern_fn = &self.program.externs[*extern_id as usize];
                 let extern_name = extern_fn.name.clone();
@@ -13515,18 +13518,18 @@ mod tests {
         let modules = emit_modules(&program);
         let app = &modules[0].1;
         let prelude = &modules[1].1;
-        assert!(modules[0].2.contains("iface octo-iface-v4:"));
-        assert!(modules[0].2.contains("import prelude octo-iface-v4:"));
-        assert!(modules[1].2.contains("iface octo-iface-v4:"));
+        assert!(modules[0].2.contains("iface octo-iface-v5:"));
+        assert!(modules[0].2.contains("import prelude octo-iface-v5:"));
+        assert!(modules[1].2.contains("iface octo-iface-v5:"));
         assert!(
             modules[0]
                 .3
-                .starts_with("octo-module-interface-v4\nmodule app\n")
+                .starts_with("octo-module-interface-v5\nmodule app\n")
         );
         assert!(
             modules[1]
                 .3
-                .starts_with("octo-module-interface-v4\nmodule prelude\n")
+                .starts_with("octo-module-interface-v5\nmodule prelude\n")
         );
         assert!(app.contains("define i32 @main() {"));
         assert!(!prelude.contains("define i32 @main()"));

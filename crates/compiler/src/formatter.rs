@@ -176,6 +176,8 @@ fn token_text(kind: &TokenKind) -> String {
         TokenKind::Pub => "pub".to_string(),
         TokenKind::Struct => "struct".to_string(),
         TokenKind::Enum => "enum".to_string(),
+        TokenKind::Trait => "trait".to_string(),
+        TokenKind::Impl => "impl".to_string(),
         TokenKind::Const => "const".to_string(),
         TokenKind::Let => "let".to_string(),
         TokenKind::Return => "return".to_string(),
@@ -246,6 +248,8 @@ fn is_word_like(kind: &TokenKind) -> bool {
             | TokenKind::Pub
             | TokenKind::Struct
             | TokenKind::Enum
+            | TokenKind::Trait
+            | TokenKind::Impl
             | TokenKind::Const
             | TokenKind::Let
             | TokenKind::Return
@@ -459,6 +463,15 @@ mod tests {
         assert_eq!(formatted, expected);
         assert_eq!(format_source(&formatted).unwrap(), formatted);
         assert_eq!(kinds(input), kinds(&formatted));
+    }
+
+    #[test]
+    fn formats_traits_impls_and_bounds() {
+        let input = "trait Show:\n  def show(self:ref Self)->Int:\n\nstruct P:\n  x:Int\n\nimpl Show for P:\n  def show(self:ref P)->Int:\n    return self.x\n\ndef describe[T:Show + Eq](v:ref T)->Int:\n  return v.show()\n";
+        let expected = "trait Show:\n    def show(self: ref Self) -> Int:\n\nstruct P:\n    x: Int\n\nimpl Show for P:\n    def show(self: ref P) -> Int:\n        return self.x\n\ndef describe[T: Show + Eq](v: ref T) -> Int:\n    return v.show()\n";
+        let formatted = format_source(input).expect("valid source formats");
+        assert_eq!(formatted, expected);
+        assert_eq!(format_source(&formatted).unwrap(), formatted);
     }
 
     #[test]

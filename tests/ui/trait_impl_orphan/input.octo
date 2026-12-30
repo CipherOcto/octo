@@ -1,0 +1,9 @@
+trait Show:
+    def show(self: ref Self) -> Int:
+
+impl Show for Int:
+    def Int.show(self: ref Int) -> Int:
+        return self
+
+def main():
+    return

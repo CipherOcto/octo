@@ -1,0 +1,8 @@
+trait Show:
+    def show(self: ref Self) -> Int:
+
+def f[T: Nope](x: ref T) -> Int:
+    return 0
+
+def main():
+    return

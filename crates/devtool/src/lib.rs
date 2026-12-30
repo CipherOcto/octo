@@ -381,6 +381,24 @@ pub fn map_file(root: &Path, target: &str) -> Result<String, String> {
             decl.visible,
         ));
     }
+    for decl in &program.traits {
+        decls.push((
+            decl.span.line,
+            decl.span.col,
+            "trait",
+            decl.name.clone(),
+            decl.visible,
+        ));
+    }
+    for decl in &program.impls {
+        decls.push((
+            decl.span.line,
+            decl.span.col,
+            "impl",
+            format!("{} for {}", decl.trait_name, decl.type_name),
+            false,
+        ));
+    }
     for decl in &program.tests {
         decls.push((
             decl.span.line,
@@ -471,6 +489,37 @@ pub fn show_file(root: &Path, target: &str, name: &str) -> Result<String, String
                         fields.join(", ")
                     ));
                 }
+            }
+            return Ok(out);
+        }
+    }
+    for decl in &program.traits {
+        if decl.name == name {
+            out.push_str(&format!(
+                "kind=trait name={} visibility={} span={}:{}:{}\n",
+                decl.name,
+                if decl.visible { "pub" } else { "private" },
+                decl.span.source,
+                decl.span.line,
+                decl.span.col
+            ));
+            for method in &decl.methods {
+                let params: Vec<String> = method
+                    .params
+                    .iter()
+                    .map(|param| format!("{}: {}", param.name, outline_type(&param.ty)))
+                    .collect();
+                let ret = method
+                    .ret
+                    .as_ref()
+                    .map(outline_type)
+                    .unwrap_or_else(|| "None".to_string());
+                out.push_str(&format!(
+                    "method {}({}) -> {}\n",
+                    method.name,
+                    params.join(", "),
+                    ret
+                ));
             }
             return Ok(out);
         }
@@ -1935,8 +1984,18 @@ fn outline_type_params(params: &[ast::TypeParam]) -> String {
     if params.is_empty() {
         return String::new();
     }
-    let names: Vec<&str> = params.iter().map(|param| param.name.as_str()).collect();
-    format!("[{}]", names.join(", "))
+    let rendered: Vec<String> = params
+        .iter()
+        .map(|param| {
+            if param.bounds.is_empty() {
+                param.name.clone()
+            } else {
+                let bounds: Vec<&str> = param.bounds.iter().map(|b| b.name.as_str()).collect();
+                format!("{}: {}", param.name, bounds.join(" + "))
+            }
+        })
+        .collect();
+    format!("[{}]", rendered.join(", "))
 }
 
 fn render_outline(target: &str, program: &ast::Program) -> String {
@@ -2016,6 +2075,58 @@ fn render_outline(target: &str, program: &ast::Program) -> String {
                     let fields: Vec<String> = variant.fields.iter().map(outline_type).collect();
                     out.push_str(&format!("    {}({})\n", variant.name, fields.join(", ")));
                 }
+            }
+        }
+    }
+    if !program.traits.is_empty() {
+        out.push_str("traits:\n");
+        for decl in &program.traits {
+            let visibility = if decl.visible { "pub " } else { "" };
+            out.push_str(&format!("  {visibility}trait {}:\n", decl.name));
+            for method in &decl.methods {
+                let params: Vec<String> = method
+                    .params
+                    .iter()
+                    .map(|param| format!("{}: {}", param.name, outline_type(&param.ty)))
+                    .collect();
+                let ret = method
+                    .ret
+                    .as_ref()
+                    .map(|ty| format!(" -> {}", outline_type(ty)))
+                    .unwrap_or_default();
+                out.push_str(&format!(
+                    "    def {}({}){}\n",
+                    method.name,
+                    params.join(", "),
+                    ret
+                ));
+            }
+        }
+    }
+    if !program.impls.is_empty() {
+        out.push_str("impls:\n");
+        for decl in &program.impls {
+            out.push_str(&format!(
+                "  impl {} for {}:\n",
+                decl.trait_name, decl.type_name
+            ));
+            for method in &decl.methods {
+                let params: Vec<String> = method
+                    .params
+                    .iter()
+                    .map(|param| format!("{}: {}", param.name, outline_type(&param.ty)))
+                    .collect();
+                let ret = method
+                    .ret
+                    .as_ref()
+                    .map(|ty| format!(" -> {}", outline_type(ty)))
+                    .unwrap_or_default();
+                out.push_str(&format!(
+                    "    def {}({}){}\n",
+                    method.name,
+                    params.join(", "),
+                    ret
+                ));
             }
         }
     }

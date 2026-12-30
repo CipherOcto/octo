@@ -21721,3 +21721,68 @@ Solution implemented in the driver/compiler:
   `docs/handover.md` current state, pitfalls, and immediate next slice,
   `docs/ci-matrix.md` workspace marker,
   `crates/devtool/guides/tooling.md`, and `README.md` decision range.
+
+## D409 — Gate review for globs, V3 predication, observability, generic ABI, and S6/S7 rollout — 2026-12-30 — accepted
+
+- **Context:** several forward-design clusters end in explicit gates that must
+  be decided rather than left implicit: C4.3 glob imports/type qualification,
+  C7.5 V3 predication/EVL, C8.4/P11 debug-info and observability, C9.4
+  generic ABI/export signatures, and C10.5 S6 default-backend/S7 self-hosting
+  rollout. Each was reviewed against current evidence and rejected syntax,
+  measurements, and parity state; no new language or pipeline semantics are
+  authorized by a deferral.
+- **Decision:**
+  - **C4.3 globs and type identity:** glob import syntax (`import "path" as *`
+    or `import prelude as *`) stays rejected by the parser with a dedicated
+    `E0001` diagnostic (`glob imports (`as *`) are not supported`) and a hint
+    to use an explicit alias or `pub import` of specific declarations; user
+    type names stay program-global/unqualified, and no module-qualified type
+    identity, mangling, or interface fingerprint change is made.
+  - **C7.5 V3 predication gate:** keep the D279 deferral. D272 and D407
+    measurements supply no legal predicate-mask or explicit-vector-length
+    candidate or measured workload; no mask/EVL syntax, IR-boundary
+    representation, `llvm_version.rs` feature gate, interpreter/proof
+    semantics, or diagnostics are added. Revisit only with a concrete legal
+    candidate and measured workload.
+  - **C8.4/P11 observability contract:** the shared contract is the interned
+    source-located runtime failure/contract message
+    `<source>:<line>:<col>: runtime error: <description>` formatted from one
+    `trap.rs` implementation and emitted identically by the interpreter, LLVM,
+    and owned x86-64 artifacts, plus toolchain/linker-provided symbol tables;
+    the run-corpus `expected.stderr` parity across LLVM/owned and the shared
+    trap unit tests are the end-to-end provenance corpus. DWARF line tables,
+    `.loc` debug records, local/struct debug info, and build-id artifacts are
+    not required before an S6 flip decision and remain deferred; `octo trace`
+    stays interpreter-only. P9 residual owned labels stay explicit rejection
+    paths per D399 without fallback.
+  - **C9.4 generic ABI/export:** generic `export`/`main`/`extern`/ABI
+    signatures stay rejected with `E0009`; a generic boundary decision
+    requires concrete-instance symbol ownership and linkage transport (C4.2)
+    plus the general aggregate families (C9.1), so no symbol mangling,
+    interface, or wrapper change is made now. The existing `generic_export`
+    and `generic_adt_abi` UI fixtures pin the rejection.
+  - **C10.5 S6/S7 rollout:** LLVM remains the default backend and owned x86-64
+    stays opt-in (`OCTO_BACKEND=owned`). No S6 default flip and no S7
+    self-hosting work starts until C8/C9 parity, C7 measured selection/score
+    evidence, and the C10.2 context measurement harness exist.
+- **Implementation:** `crates/compiler/src/parser.rs` (glob-import diagnostic
+  and test), `crates/compiler/src/trap.rs` (shared source-location contract
+  test), docs/guides.
+- **Tests:** parser unit test
+  `parses_import_aliases_and_rejects_malformed_alias` now pins the `as *`
+  diagnostic code, message, and hint; trap unit test
+  `trap_and_check_messages_share_source_location_contract` pins the shared
+  `Trap::message`/`trap_message`/`check_message` source-location contract.
+  Existing run-corpus `expected.stderr` parity and `generic_export`/
+  `generic_adt_abi` UI fixtures continue to pin observability and generic ABI
+  rejection. Canonical counts live in the generated handover block; matrix
+  results are in `docs/ci-matrix.md`.
+- **Non-goals kept:** no glob expansion, module-qualified types, mask/EVL
+  representation, DWARF/`.loc` emission, generic ABI crossing, default backend
+  flip, or self-hosting bootstrap.
+- **Canonical docs:** `docs/design.md` module imports and debugging contract,
+  `docs/forward-design.md` §14 C4.3/C7.5/C8.4/C9.4/C10.5, `docs/plan.md`
+  history, `docs/handover.md` current state, pitfalls, and immediate next
+  slice, `docs/ci-matrix.md` workspace marker,
+  `crates/compiler/guides/frontend.md`,
+  `crates/compiler/guides/backends.md`, and `README.md` decision range.

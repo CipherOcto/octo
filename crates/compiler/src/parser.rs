@@ -247,6 +247,17 @@ impl<'a> Parser<'a> {
         let alias = match &self.peek().kind {
             TokenKind::Ident(name) if name == "as" => {
                 self.bump();
+                if self.at(&TokenKind::Star) {
+                    let star = self.bump().span;
+                    return Err(Diagnostic::new(
+                        Code::Syntax,
+                        star,
+                        "glob imports (`as *`) are not supported",
+                    )
+                    .with_hint(
+                        "import the module with an explicit alias (`import \"path\" as name`), or re-export specific `pub` declarations with `pub import`",
+                    ));
+                }
                 let (alias, alias_span) = self
                     .expect_ident("module alias after `as`")
                     .map_err(|d| d.with_hint("write `import \"relative/path.octo\" as alias`"))?;
@@ -2870,6 +2881,19 @@ mod tests {
             parse_str("import \"lib/math.octo\" as as\n\ndef main():\n    return\n").unwrap_err();
         assert_eq!(err.code, Code::Syntax);
         assert!(err.message.contains("module alias cannot be `as`"));
+
+        let err =
+            parse_str("import \"lib/math.octo\" as *\n\ndef main():\n    return\n").unwrap_err();
+        assert_eq!(err.code, Code::Syntax);
+        assert!(
+            err.message
+                .contains("glob imports (`as *`) are not supported")
+        );
+        assert!(
+            err.hint
+                .as_deref()
+                .is_some_and(|hint| hint.contains("explicit alias"))
+        );
     }
 
     #[test]

@@ -152,3 +152,42 @@ pub fn trap_message(source_name: &str, span: Span, kind: TrapKind) -> String {
         kind.description()
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trap_and_check_messages_share_source_location_contract() {
+        let source = "tests/run/trap_provenance/input.octo";
+        let span = Span::new(4, 12);
+        let trap = Trap::new(TrapKind::OverflowAdd, span);
+        assert_eq!(
+            trap.message(source),
+            "tests/run/trap_provenance/input.octo:4:12: runtime error: integer overflow in `+`"
+        );
+        assert_eq!(
+            trap_message(source, span, TrapKind::OverflowAdd),
+            trap.message(source)
+        );
+
+        let check = Trap::check(CheckKind::Assert, Span::new(7, 5), "f", "x > 0");
+        assert_eq!(
+            check.message(source),
+            "tests/run/trap_provenance/input.octo:7:5: runtime error: assertion `x > 0` failed"
+        );
+        assert_eq!(
+            check_message(source, Span::new(7, 5), CheckKind::Assert, "f", "x > 0"),
+            check.message(source)
+        );
+
+        let requires = Trap::check(CheckKind::Requires, Span::new(2, 5), "f", "x >= 0");
+        assert_eq!(
+            requires.description(),
+            "requires clause `x >= 0` failed in function `f`"
+        );
+        assert!(requires.message(source).starts_with(
+            "tests/run/trap_provenance/input.octo:2:5: runtime error: requires clause"
+        ));
+    }
+}

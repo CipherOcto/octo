@@ -1055,7 +1055,13 @@ semantics, tests, and measurements.
      `octo-dev reaching-tests` context queries (call sites by exact/
      `Type.method`/trait-qualified/suffix resolution and shortest transitive
      test paths, deterministic output, usage/unknown-target exits) without
-     changing the compiler pipeline or adding a public CLI flag.
+     changing the compiler pipeline or adding a public CLI flag, and D409
+     resolves the open forward-engineering gates: glob imports stay rejected
+     with an explicit parser diagnostic and program-global type names, V3
+     predicate-mask/EVL stays deferred per D279 with no candidate/workload,
+     the observability contract is the shared source-located runtime message
+     format (DWARF/`.loc` still deferred), generic ABI/export stays `E0009`,
+     and S6/S7 rollout stays gated with LLVM as the default backend.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

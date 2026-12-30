@@ -183,6 +183,9 @@ def main():
   ordering, fingerprint, and canonical-text validation (D216); D377 shares the
   deterministic digest through `schema.rs` and adds a versioned length-prefixed
   canonical value/record encoding for future artifacts; globs remain deferred.
+  D409 keeps glob import syntax (`as *`) rejected by the parser with an
+explicit `E0001` diagnostic and keeps user type names program-global
+(there is no module-qualified type identity or glob expansion).
 - No exceptions. `return`, `break`, and `continue` are the only non-local
   control flow in the first slice; `break`/`continue` outside a loop is
   diagnosed (`E0005`).
@@ -447,7 +450,9 @@ def main():
   impl membership with generic target parameters/bounds, and bounded type
   parameters. Primitive/operator trait impls, blanket/overlapping impls,
   trait generics/associated types, qualified `alias.Trait` headers, and
-  generic export/`main`/extern/ABI signatures remain deferred; current status
+  generic export/`main`/extern/ABI signatures remain deferred with `E0009`
+  (D409 keeps that rejection until concrete-instance transport and general
+  aggregate ABI families are decided); current status
   and forward-engineering guardrails are recorded in
   D106/D107/D126/D127/D391/D392, and the post-M4 order is in D107.
 - Structural tuples (D204): parenthesized `(T1, T2, ...)` tuple types with at
@@ -2289,10 +2294,14 @@ source(s) + imports/prelude
   with `memory.grow`, live-allocation leak accounting, and `unreachable` traps.
   `octo_print*` traps (no stdout) and `octo_abort` traps without a message;
   no WASI, standalone wasm executable, host imports, or JS glue is provided.
-- Debugging in M0–M3: source locations for runtime failures and contract
-  checks are passed as constants by the compiler, so useful errors do not
-  depend on DWARF. Rich DWARF line tables are a later milestone; the trace
-  interpreter covers line-level tracing meanwhile.
+- Debugging/observability contract (D409): runtime failures and contract
+  checks use one interned source-located message format
+  `<source>:<line>:<col>: runtime error: <description>` from `trap.rs`,
+  emitted identically by the interpreter, LLVM, and owned x86-64 artifacts;
+  symbol tables come from the toolchain/linker. DWARF line tables, `.loc`
+  records, local/struct debug info, and build-id artifacts are not required
+  before an S6 flip decision and remain deferred; `octo trace` stays
+  interpreter-only meanwhile.
 - M2/M3 IR shape: `%T.Str = { ptr, i64, i1 }`; `%T.L_<key>` for lists,
   `%T.S_<name>` for structs, `%T.E_<name>` plus `%T.P_<key>_<variant>` for
   enums; non-Copy types get `@octo_drop_<key>`/`@octo_clone_<key>` helpers;

@@ -157,3 +157,4 @@
   stable unless a new decision extends it (no regex/tags/seeds/parallelism
   yet).
 
+- **Observability contract (D409):** runtime failures and contract checks use the shared `trap.rs` source-located message `<source>:<line>:<col>: runtime error: <description>` identically across interpreter, LLVM, and owned output; keep run-corpus `expected.stderr` parity green. DWARF line tables, `.loc` records, local/struct debug info, and build-id artifacts are deferred until an S6 flip decision; do not add them to only one backend. V3 mask/EVL remains deferred per D279/D409.

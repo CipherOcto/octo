@@ -3322,7 +3322,9 @@ resolve for import forms.
    expansion, non-transitive visibility, collision diagnostics, and interface
    fingerprint ordering; decide whether user type names become module-qualified
    (current program-global rule stays unless decided) and update mangling/
-   interfaces/tests in one slice.
+   interfaces/tests in one slice. Decided in D409: glob syntax stays rejected
+   with an explicit parser `E0001` diagnostic and user type names stay
+   program-global/unqualified; no interface/mangling change.
 4. **C4.4 cross-module proof summaries.** Once interfaces carry canonical
    `requires`/`ensures` and proof summaries, define summary eligibility across
    module boundaries (only proved summaries or explicit interface entries,
@@ -3605,7 +3607,10 @@ C5.1 CFG facts. No default transform changes without a decision.
 5. **C7.5 V3 predication gate.** Revisit masks/EVL only with a concrete legal
    candidate or measured workload; define one IR-boundary representation,
    `llvm_version.rs` feature gate, interpreter/proof semantics, and
-   diagnostics in a recorded decision; otherwise keep D279 deferral.
+   diagnostics in a recorded decision; otherwise keep D279 deferral. Decided
+   in D409: keep the D279 deferral; D272/D407 measurements show no legal
+   predicate-mask/EVL candidate or measured workload, so no syntax, IR
+   representation, feature gate, or semantics is added.
 
 ### C8 — Owned x86-64 backend completeness (P1–P12 execution view)
 
@@ -3660,7 +3665,14 @@ the worker execution breakdown.
    unreachable invariants. Define one debug-info/trace contract shared by
    LLVM and owned (source lines, locals, struct fields, build id; Blood
    `--symbols` shape) before S6 and add an end-to-end debug-info test corpus,
-   not only IR snapshots.
+   not only IR snapshots. Decided in D409: the contract is the shared
+   source-located runtime error/contract message
+   `<source>:<line>:<col>: runtime error: <description>` plus toolchain
+   symbols, pinned by `trap.rs` unit tests and run-corpus `expected.stderr`
+   parity across interpreter/LLVM/owned; DWARF line tables, `.loc` records,
+   local/struct debug info, and build-id artifacts remain deferred until an
+   S6 flip decision, and `octo trace` stays interpreter-only. P9 residual
+   labels stay explicit rejection paths per D399.
 5. **C8.5 optimizer/rollout (P10/P12).** Keep optimizer selection disabled
    until C7 transactions/cost decisions; then share legality/plan passes with
    owned emission; complete three-way fuzzing/benchmarks, S6 default flip
@@ -3713,7 +3725,10 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    stable; specify symbol ownership, instantiation transport, monomorphized
    name mangling across modules, and C/Rust boundary rules; until then keep
    `E0009` rejection. Update `docs/design.md`, `abi.rs`, wrappers, interfaces,
-   and fixtures in one decision slice.
+   and fixtures in one decision slice. Decided in D409: keep `E0009` rejection
+   until concrete-instance transport/linkage (C4.2) and general aggregate
+   families (C9.1) are decided; `generic_export` and `generic_adt_abi` pin the
+   rejection, with no mangling/interface/wrapper change.
 5. **C9.5 wasm fixture maintenance.** For every accepted family, add wasm
    export metadata/host checks and refresh `expected.ll`/`expected.stdout`
    through the documented tooling; keep C-export counts in the generated
@@ -3808,4 +3823,7 @@ stabilizes.
    path; CI differential both ways) and S7 self-hosting plan (runtime first,
    then compiler passes; stage0/stage1/stage2 reproducible artifacts and
    equivalence measurements). No default flip/self-hosting before those
-   decisions and evidence.
+   decisions and evidence. Decided in D409: LLVM stays the default and owned
+   x86-64 stays opt-in via `OCTO_BACKEND=owned`; no S6 flip or S7 bootstrap
+   starts before C8/C9 parity, C7 measured selection evidence, and the C10.2
+   measurement harness exist.

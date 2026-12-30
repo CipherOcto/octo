@@ -451,3 +451,5 @@
   than scattering new `List`/`Option`/`Result` matches, keep parser/resolver/
   backend stage boundaries, and do not add ad-hoc macro-like source rewriting
   or codegen hooks. See D106/D107 and the plan's “Future goals” section.
+
+- **Gate boundaries (D409):** glob import syntax (`import "path" as *`) is rejected by the parser with an explicit `E0001` diagnostic; import aliases still use `as <ident>`. User type names stay program-global/unqualified (no module-qualified type identity or glob expansion). Generic `export`/`main`/`extern`/ABI signatures stay `E0009` rejected until concrete-instance transport and general aggregate ABI decisions; keep the `generic_export`/`generic_adt_abi` UI fixtures green.

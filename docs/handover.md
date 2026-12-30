@@ -220,7 +220,11 @@ code-size/debug-info baselines while `chosen=none` and no threshold or
 selection is introduced, and D408 adds repository-only single-file syntactic
 `octo-dev callers` and `octo-dev reaching-tests` context queries with
 deterministic call-site and shortest test-path output and no compiler or
-public-CLI change.
+public-CLI change, and D409 records the gate review (explicit parser rejection
+of `as *` glob imports with program-global type names, kept V3 predication
+deferral, shared source-located runtime observability contract with DWARF
+still deferred, kept generic ABI `E0009` rejection, and gated S6/S7 rollout
+with LLVM default).
 
 The canonical pipeline is:
 
@@ -234,7 +238,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-30, current D408 suite):
+Measured on the current host (2026-12-30, current D409 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -254,7 +258,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 513 |
+| compiler unit tests | 514 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -2429,6 +2433,16 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   list in sync, and keep level-0..3 source growth valid for the level-scoped
   work assertion. New generators must compile under `compile_to_mir` across
   deterministic seeds before CLI replay coverage is added.
+- **Gate-review boundaries (D409):** glob imports (`as *`) are rejected by
+  the parser with a dedicated `E0001` diagnostic; user type names stay
+  program-global and unqualified. V3 mask/EVL syntax and IR stay deferred per
+  D279 until a concrete legal candidate and measured workload exist. Runtime
+  failures and contract checks use only the shared `trap.rs` source-located
+  message contract across interpreter/LLVM/owned; DWARF/`.loc`/local-struct
+  debug info and build-id artifacts stay deferred until an S6 decision.
+  Generic `export`/`main`/`extern`/ABI signatures stay `E0009`, and LLVM stays
+  the default backend with S6/S7 gated on parity, C7 evidence, and C10.2
+  measurement.
 - **Context query pitfalls (D408):** `octo-dev callers` and
   `octo-dev reaching-tests` parse one file without imports, type inference, or
   monomorphization. Direct calls match exact callable names; method calls
@@ -2505,7 +2519,11 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D408 is the latest recorded slice (repository-only single-file syntactic
+D409 is the latest recorded slice (gate review: explicit `as *` glob-import
+parser rejection with program-global type names, kept D279 V3 predication
+deferral, shared source-located runtime observability contract with DWARF
+deferred, kept generic ABI `E0009` rejection, and gated S6/S7 rollout with
+LLVM default), following D408 (repository-only single-file syntactic
 `octo-dev callers <file> <name>` and `octo-dev reaching-tests <file> <name>`
 context queries with exact/`Type.method`/trait-qualified/method-suffix call
 resolution, shortest deterministic test paths, deterministic output, usage

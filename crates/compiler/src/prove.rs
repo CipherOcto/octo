@@ -5581,8 +5581,14 @@ fn fresh_shape_list(len: &Lin) -> bool {
 }
 
 /// Largest literal-backed list for which symbolic-index reads build explicit
-/// conditional element equations (D226); larger literals stay out of fragment.
-const LITERAL_SYMBOLIC_READ_MAX: usize = 64;
+/// conditional element equations (D226/D396); larger literals stay out of
+/// fragment.
+const LITERAL_SYMBOLIC_READ_MAX: usize = 128;
+
+/// Deterministic total literal-node budget across one selected literal tree
+/// (D396). Every scalar/string leaf and every list/struct/enum node counts;
+/// selections whose alternatives exceed the budget stay out of fragment.
+const LITERAL_SELECTION_NODE_BUDGET: usize = 256;
 
 /// Exact symbolic-index read on a modeled literal-backed list (D226). The
 /// non-trapping index bounds are added, then `Int`/`Bool`/string/structural/
@@ -5610,8 +5616,9 @@ fn literal_symbolic_element_with_len(
     if items.is_empty() || items.len() > LITERAL_SYMBOLIC_READ_MAX {
         return None;
     }
+    let mut nodes = LITERAL_SELECTION_NODE_BUDGET;
     let first = items.first()?.as_ref()?;
-    if !literal_selectable(first) {
+    if !literal_selectable_budget(first, &mut nodes) {
         return None;
     }
     // D230: prevalidate that every literal alternative has a compatible
@@ -5621,7 +5628,7 @@ fn literal_symbolic_element_with_len(
     let mut shape = literal_shape(first)?;
     for item in items.iter().skip(1) {
         let item = item.as_ref()?;
-        if !literal_selectable(item) {
+        if !literal_selectable_budget(item, &mut nodes) {
             return None;
         }
         let item_shape = literal_shape(item)?;
@@ -5656,25 +5663,37 @@ fn literal_symbolic_element_with_len(
 /// themselves selectable, and nested lists must be literal-backed within the
 /// selection cap.
 fn literal_selectable(sym: &Sym) -> bool {
+    let mut budget = LITERAL_SELECTION_NODE_BUDGET;
+    literal_selectable_budget(sym, &mut budget)
+}
+
+fn literal_selectable_budget(sym: &Sym, budget: &mut usize) -> bool {
+    let Some(remaining) = budget.checked_sub(1) else {
+        return false;
+    };
+    *budget = remaining;
     match sym {
         Sym::Int(_) | Sym::Bool(_) => true,
         Sym::Str(value) => value.content.is_some() || value.origin.is_some(),
         Sym::List(list) => list.items.as_ref().is_some_and(|items| {
             items.len() <= LITERAL_SYMBOLIC_READ_MAX
-                && items
-                    .iter()
-                    .all(|item| item.as_ref().is_some_and(literal_selectable))
+                && items.iter().all(|item| {
+                    item.as_ref()
+                        .is_some_and(|item| literal_selectable_budget(item, budget))
+                })
         }),
-        Sym::Struct(value) => value
-            .fields
-            .iter()
-            .all(|field| field.as_ref().is_some_and(literal_selectable)),
+        Sym::Struct(value) => value.fields.iter().all(|field| {
+            field
+                .as_ref()
+                .is_some_and(|field| literal_selectable_budget(field, budget))
+        }),
         Sym::Enum(value) => {
             (value.variant.is_some() || value.fields.is_empty())
-                && value
-                    .fields
-                    .iter()
-                    .all(|field| field.as_ref().is_some_and(literal_selectable))
+                && value.fields.iter().all(|field| {
+                    field
+                        .as_ref()
+                        .is_some_and(|field| literal_selectable_budget(field, budget))
+                })
         }
         Sym::Vector(_) => false,
     }
@@ -6037,7 +6056,8 @@ fn symbolic_literal_list_store(
     if list.symbolic_havoc {
         return false;
     }
-    if rest.is_empty() && !literal_selectable(&value) {
+    let mut value_nodes = LITERAL_SELECTION_NODE_BUDGET;
+    if rest.is_empty() && !literal_selectable_budget(&value, &mut value_nodes) {
         return false;
     }
     let value_shape = if rest.is_empty() {
@@ -6053,11 +6073,12 @@ fn symbolic_literal_list_store(
         return false;
     }
     let mut checked = Vec::with_capacity(items.len());
+    let mut slot_nodes = LITERAL_SELECTION_NODE_BUDGET;
     for (position, item) in items.iter().enumerate() {
         let Some(item) = item.as_ref() else {
             return false;
         };
-        if !literal_selectable(item) {
+        if !literal_selectable_budget(item, &mut slot_nodes) {
             return false;
         }
         let Some(old_shape) = literal_shape(item) else {
@@ -10775,10 +10796,7 @@ fn sat_bf_limited(bf: &BF, depth: u32, nodes: &mut u32) -> SatResult {
     let mut vars = BTreeSet::new();
     collect_bool_vars(&bf, &mut vars);
     let Some(&var) = vars.iter().next() else {
-        eprintln!(
-            "DNF budget with no bool vars, depth={} nodes={}",
-            depth, *nodes
-        );
+        let _ = (depth, &nodes);
         return SatResult::Unknown(UnknownCause::DnfBudget);
     };
     let when_true = bf_and(vec![bf.clone(), BF::Var(var)]);
@@ -11310,6 +11328,58 @@ mod tests {
             .iter()
             .find(|clause| clause.function == function)
             .unwrap_or_else(|| panic!("missing clause for `{function}`"))
+    }
+
+    fn literal_int_list(rows: &[Vec<i128>]) -> Sym {
+        fn list(items: Vec<Option<Sym>>, len: i128) -> Sym {
+            Sym::List(ListVal {
+                len: Lin::constant(len),
+                items: Some(items),
+                elem_shape: None,
+                writes: BTreeMap::new(),
+                symbolic_writes: BTreeMap::new(),
+                symbolic_havoc: false,
+                symbolic_initial: BTreeMap::new(),
+            })
+        }
+        if rows.len() == 1 {
+            return list(
+                rows[0]
+                    .iter()
+                    .map(|value| Some(Sym::Int(Lin::constant(*value))))
+                    .collect(),
+                rows[0].len() as i128,
+            );
+        }
+        let outer: Vec<Option<Sym>> = rows
+            .iter()
+            .map(|row| {
+                Some(list(
+                    row.iter()
+                        .map(|value| Some(Sym::Int(Lin::constant(*value))))
+                        .collect(),
+                    row.len() as i128,
+                ))
+            })
+            .collect();
+        list(outer, rows.len() as i128)
+    }
+
+    #[test]
+    fn literal_selection_enforces_list_cap_and_total_node_budget() {
+        let flat_ok = vec![vec![1i128; 128]];
+        assert!(literal_selectable(&literal_int_list(&flat_ok)));
+        let flat_over = vec![vec![1i128; 129]];
+        assert!(!literal_selectable(&literal_int_list(&flat_over)));
+
+        let nested_ok = vec![vec![1i128; 4]; 4];
+        assert!(literal_selectable(&literal_int_list(&nested_ok)));
+        // 4 rows * (1 list + 64 ints) + outer list = 261 nodes > 256 budget.
+        let nested_budget = vec![vec![1i128; 64]; 4];
+        assert!(!literal_selectable(&literal_int_list(&nested_budget)));
+        // 3 rows * (1 list + 64 ints) + outer list = 196 nodes fits.
+        let nested_fits = vec![vec![1i128; 64]; 3];
+        assert!(literal_selectable(&literal_int_list(&nested_fits)));
     }
 
     #[test]

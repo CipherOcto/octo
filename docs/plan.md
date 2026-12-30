@@ -999,7 +999,10 @@ semantics, tests, and measurements.
      closure traces, and digests, ordered `dependency_trace`/`module_query_key`
      query keys and cache-identity closure lines, and artifact/closure
      validation before module-object reuse with interface unit and CLI
-     modules/cache fixture tests.
+     modules/cache fixture tests, and D396 bounds proof-lite symbolic literal
+     selection at 128 items per list under a shared 256-node literal-tree
+     budget with nested-list enum write/budget-boundary prove fixtures and
+     silent DNF budget exhaustion.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

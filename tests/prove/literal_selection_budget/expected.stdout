@@ -1,0 +1,9 @@
+large_list_read: ensures `result == 1`: proved
+large_list_read_wrong: ensures `result == 2`: failed
+over_cap_read: ensures `result == 1`: unknown
+nested_within_budget: ensures `result == 1`: proved
+nested_within_budget_wrong: ensures `result == 2`: failed
+nested_budget_exhausted: ensures `result == 1`: unknown
+nested_enum_write: ensures `result == 5`: proved
+nested_enum_write_wrong: ensures `result == 6`: failed
+summary: 3 proved, 3 failed, 2 unknown

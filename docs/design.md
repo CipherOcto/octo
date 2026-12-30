@@ -1189,18 +1189,20 @@ def main():
   length/origin/congruence/cancellation/empty-literal reasoning, unmodeled
   symbolic list places/writes (incompatible nested literal-list symbolic
   writes or alias-changing write states), conflicting nested-list literal
-  shapes, out-of-bounds ragged writes, nested-list enum writes, lists larger
-  than the selection cap, and paths outside the D075 path bounds (or unmodeled
-  out-of-range indices) are out of fragment and yield `unknown`, while small
-  invariant `Int`/`Bool`/string/struct/tuple/known-enum literal-backed lists
-  and recursively uniform or ragged literal-backed nested-list shapes
-  (including nested enum elements via D241 conditional discriminant/payload
-  transfer, ragged widest-union results with conditional length and slot
-  equations via D242, and payload-free opaque enum variants related by
-  conditional discriminants while un-cached payload access stays unknown via
-  D243) select exactly through conditional element and leaf field equations
-  for symbolic indices (D226/D227/D228/D229/D230/D242/D243), and direct
-  symbolic-index writes into
+  shapes, out-of-bounds ragged writes, lists larger than the 128-item
+  selection cap or literal alternatives over the 256-node selection budget,
+  and paths outside the D075 path bounds (or unmodeled out-of-range indices)
+  are out of fragment and yield `unknown`, while small invariant
+  `Int`/`Bool`/string/struct/tuple/known-enum literal-backed lists and
+  recursively uniform or ragged literal-backed nested-list shapes (including
+  nested enum elements via D241 conditional discriminant/payload transfer,
+  ragged widest-union results with conditional length and slot equations via
+  D242, and payload-free opaque enum variants related by conditional
+  discriminants while un-cached payload access stays unknown via D243) select
+  exactly through conditional element and leaf field equations for symbolic
+  indices (D226/D227/D228/D229/D230/D242/D243, bounded per-list cap 128 and
+  total literal-node budget 256 since D396), and direct symbolic-index writes
+  (including nested-list known-variant enum writes) into
   literal-backed lists, including nested place paths, rebuild fixed slots with
   conditional old/new equations so later constant and symbolic reads see exact
   updated values (D231/D232), with shape-changing replacements represented by

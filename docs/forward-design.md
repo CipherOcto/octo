@@ -3429,7 +3429,13 @@ metadata, `interface.rs` (C4), `tests/prove/`, `octo-dev` legality evidence.
    nested-list enum writes and additional aggregate leaf shapes where shape
    compatibility can be validated; keep shape mismatches, out-of-bounds
    ragged writes, and opaque content out of fragment. Add positive/negative
-   prove fixtures and soundness regressions for every new rule.
+   prove fixtures and soundness regressions for every new rule. Implemented
+   in D396: symbolic literal selection accepts up to 128 items per list under
+   a shared 256-node literal-tree budget (over-cap/over-budget selections stay
+   `unknown`), nested-list known-variant enum writes have positive/negative
+   fixture coverage, and DNF budget exhaustion returns `unknown` without
+   stderr debug output. Conditional partition representation for conflicting
+   symbolic keys and additional aggregate leaf shapes remain open.
 2. **C6.2 loop invariants and summary preservation.** Implement explicit
    invariant base/entry and step/preservation obligation checking in
    `prove.rs` using CFG loop regions and the C5.1 dataflow engine; havoc locals

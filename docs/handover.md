@@ -173,8 +173,10 @@ enforcement, and D395 wraps persisted `iface-<key>` module artifacts in
 canonical `octo-interface-artifact-v1` records with an embedded interface,
 ordered imported-interface closure trace, and digest, adds ordered
 dependency-trace query keys and cache-identity closure lines, and validates
-artifacts/closures before module-object reuse (see the latest decision
-entries).
+artifacts/closures before module-object reuse, and D396 raises proof-lite
+symbolic literal selection to 128 items per list under a shared 256-node
+literal-tree budget, adds nested-list enum write and budget-boundary fixtures,
+and silences DNF budget debug stderr output (see the latest decision entries).
 
 The canonical pipeline is:
 
@@ -188,7 +190,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-29, current D395 suite):
+Measured on the current host (2026-12-29, current D396 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -208,12 +210,12 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 497 |
+| compiler unit tests | 498 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
 | trace cases | 48 |
-| prove cases | 234 |
+| prove cases | 235 |
 | wasm C exports | 192 |
 <!-- octo-dev counts end -->
 
@@ -2355,6 +2357,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   DFS post-order with dedup; cycles error, missing imports record `missing`.
   Interfaces remain derived in-process and are still not consumed for
   linking.
+- **Proof literal-selection budget (D396):** symbolic literal selection allows
+  at most 128 items per list and 256 total literal nodes shared across all
+  alternatives (or written slots); over-cap/over-budget selections return no
+  model and report `unknown`. Conflicting symbolic keys still fall back to
+  `unknown`/failed; `sat_bf_limited` DNF exhaustion returns
+  `UnknownCause::DnfBudget` without printing to stderr.
 - **Measured vs target:** counts above are measured; timing results are
   measured in `docs/benchmarks.md` (no timing budgets are asserted), and
   matrix results are measured in `docs/ci-matrix.md`. Do not state unmeasured
@@ -2362,7 +2370,11 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D395 is the latest recorded slice (canonical `octo-interface-artifact-v1`
+D396 is the latest recorded slice (proof-lite literal selection bounded by a
+128-item per-list cap and 256-node total literal-tree budget shared across
+alternatives/slots, nested-list enum write and budget-boundary prove fixtures,
+unit coverage, and silent DNF budget exhaustion without stderr debug output),
+following D395 (canonical `octo-interface-artifact-v1`
 module artifacts with embedded interface, ordered dependency closure trace,
 and digest; `dependency_trace`/`module_query_key` ordered traces with
 cycle/missing handling; closure lines in cache identity; artifact/digest/

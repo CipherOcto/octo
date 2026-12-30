@@ -20982,3 +20982,55 @@ Solution implemented in the driver/compiler:
   invariants, `docs/forward-design.md` §14 C4.1, `docs/plan.md` history,
   `docs/handover.md` current state, pitfalls, and immediate next slice,
   `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D396 — Bounded larger literal-list selection in proof-lite — 2026-12-29 — accepted
+
+- **Context:** C6.1 calls for extending literal-backed exact selection to
+  larger lists under deterministic node budgets while keeping shape mismatches,
+  ragged out-of-bounds writes, and opaque content out of fragment. The
+  proof-lite selector capped every literal list at 64 items and measured no
+  total literal-tree size, so selections over larger flat literals stayed
+  `unknown`, while deep nested literals had no explicit cost bound. The
+  solver also emitted an unconditional stderr debug line when DNF expansion
+  exhausted the cube cap without boolean variables.
+- **Decision:** bound literal selection by an explicit per-list cap and total
+  literal-node budget, and keep unsupported shapes out of fragment:
+  - `LITERAL_SYMBOLIC_READ_MAX` rises from 64 to 128 items per literal list;
+    `LITERAL_SELECTION_NODE_BUDGET = 256` counts every visited literal node
+    (scalar/string leaves, list, struct, and enum nodes) across one selected
+    alternative set in `literal_selectable_budget`; symbolic-index reads and
+    literal-list writes share the budget across all alternatives/slots, and
+    selections exceeding the list cap or node budget return no model (reported
+    `unknown`) instead of asserting partial facts.
+  - Exact conditional selection and nested-place writes otherwise keep their
+    existing rules (D226/D230/D231/D232/D248), including nested-list
+    known-variant enum writes (now covered by fixture).
+  - Remove the leftover `eprintln!` in `sat_bf_limited`: exhausted DNF
+    searches return `SatResult::Unknown(UnknownCause::DnfBudget)` silently;
+    proof output stays stdout-only.
+- **Implementation:** `crates/compiler/src/prove.rs`
+  (`LITERAL_SYMBOLIC_READ_MAX`, `LITERAL_SELECTION_NODE_BUDGET`,
+  `literal_selectable_budget`, shared budgets in
+  `literal_symbolic_element_with_len` and `symbolic_literal_list_store`,
+  silent DNF budget return).
+- **Tests and measured evidence (2026-12-29):**
+  - Compiler unit test:
+    `prove::tests::literal_selection_enforces_list_cap_and_total_node_budget`
+    (128-item flat list accepted, 129 rejected, 3x64 nested within budget,
+    4x64 nested over budget).
+  - Prove fixture `tests/prove/literal_selection_budget/` (new): 100-item flat
+    literal symbolic read proved and wrong claim failed; 130-item list
+    `unknown`; 4x4 nested symbolic read proved and wrong claim failed; 2x128
+    nested tree over node budget `unknown`; nested-list enum symbolic writes
+    proved/failed; stderr empty while stdout matches expected log. Existing
+    `prove` fixture suite passes unchanged; workspace counts are in the
+    generated handover block and matrix results in `docs/ci-matrix.md`.
+- **Non-goals kept:** no conditional partition representation for conflicting
+  symbolic list-element keys (conflicting aliases stay `unknown`/failed), no
+  shape-mismatch or ragged out-of-bounds write modeling, no change to DNF cube
+  cap or solver search limits, and no changes to other proof-lite rules.
+- **Canonical docs:** `docs/design.md` proof-lite fragment limits,
+  `crates/compiler/guides/proof.md` literal-selection invariants,
+  `docs/forward-design.md` §14 C6.1, `docs/plan.md` history,
+  `docs/handover.md` current state, pitfalls, and immediate next slice,
+  `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

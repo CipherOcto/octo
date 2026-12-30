@@ -62,10 +62,11 @@
   D199/D202 bounds/out-of-fragment behavior (D223), extended by D246 to the
   shared identity and conditional remainder bounds with a tainted product.
   Symbolic-index reads on
-  small literal-backed lists select exactly through conditional element and
-  leaf-field equalities for scalar, tuple/struct, and known-variant enum/
-  Option/Result shapes with conditional discriminant and cached payload facts
-  plus non-trapping bounds (D226/D227/D228), known-content/origin string
+  literal-backed lists (per-list cap 128 and total literal-node budget 256
+  shared across alternatives/slots since D396) select exactly through
+  conditional element and leaf-field equalities for scalar, tuple/struct, and
+  known-variant enum/Option/Result shapes with conditional discriminant and
+  cached payload facts plus non-trapping bounds (D226/D227/D228), known-content/origin string
   elements with shared content for homogeneous lists and conditional
   length/equality implications otherwise (D229), and recursively uniform or
   ragged literal-backed nested lists with fixed-slot/widest-union conditional
@@ -83,12 +84,13 @@
   through struct-field/list-element paths (D238), direct enum-parameter
   payload symbols map through caller payloads with unrefined summary guards
   (D239), and payload mapping extends through mapped struct/tuple/list-element
-  enum paths (D240), while larger literals, conflicting nested-list shapes,
-  incompatible nested writes, ragged out-of-bounds writes, nested-list enum
-  writes, DNF-budget-exhausted repeated nested
-  symbolic writes beyond D245 cube subsumption, opaque conditions or
-  internal/tainted branching return values, and opaque cross-literal string
-  content stay out of fragment. When only the divisor
+  enum paths (D240), while literals over the 128-item / 256-node selection
+  budget, conflicting nested-list shapes, incompatible nested writes, ragged
+  out-of-bounds writes, DNF-budget-exhausted repeated nested symbolic writes
+  beyond D245 cube subsumption, opaque conditions or internal/tainted
+  branching return values, and opaque cross-literal string content stay out
+  of fragment (DNF budget exhaustion reports `unknown` without stderr noise,
+  D396). When only the divisor
   sign is proven, conditional quotient bounds and the shared `q * d + r == x`
   relation still cover unknown-sign dividends, with the nonlinear product
   tainted conservatively (D224). With a proven divisor sign and unknown

@@ -22007,3 +22007,73 @@ Solution implemented in the driver/compiler:
   `docs/forward-design.md` §14 C4.1/C4.2/C4.4, `docs/plan.md` history,
   `docs/handover.md` current state, pitfalls, and immediate next slice,
   `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D414 — Zero-search witness replay for proof-lite obligations and nested-loop invariant coverage — 2026-12-30 — accepted
+
+- **Context:** C6.2 still required a zero-search witness replay path for
+  accepted proof-lite obligations (Blood's certificate-checking pattern), and
+  nested-loop call/aggregate invariant behavior needed pinned fixtures. Loop
+  entry/preservation checks, local havoc for calls and `mut ref` arguments,
+  structured unknown causes, and prover-idiom hints already existed (D172,
+  D387). Proof-lite accepted every solver `Unsat` obligation directly without
+  an independent replayable certificate.
+- **Decision:**
+  - Every accepted proof-lite obligation (all `check_valid` call sites,
+    including requires/ensures clauses and loop invariant entry, preservation,
+    and break checks) mints a `ProofWitness` over the exact counterexample
+    formula and replays it with `replay_witness` before reporting `proved`. A
+    witness that cannot be minted or fails replay fails closed to `unknown`
+    (`UnknownCause::OutOfFragment`). No `assume`/bypass flag, trusted-assumption
+    mode, or new public CLI/report surface is added.
+  - Formula refutations are structural: deterministic unit-propagation
+    contradiction, a DNF certificate mirroring the deterministic NNF
+    expansion (`Const`/`BoolLit`/`Le`/`And` with per-product-step recorded
+    integer-infeasible prunes/`Or`), final cube integer-infeasibility
+    witnesses, or a deterministic Boolean branch split when DNF hits its cube
+    cap. Integer infeasibility witnesses are either linear combination step
+    chains (normalized leaf rows, positive rational multipliers, checked
+    normalization, and a final zero-coefficient row with negative right-hand
+    side) or integer branch splits (`x <= floor` / `x >= floor + 1`) with both
+    branches certified.
+  - Replay is zero-search: it never calls `sat_bf`, `dnf`, `sat_cubes`,
+    `integer_feasible`, `fm_model`, or DPLL feasibility search. It performs
+    only syntactic NNF/unit propagation, deterministic product/union/subsumption
+    recomputation with verification of recorded pruned-cube certificates, and
+    checked rational/integer arithmetic verification of the recorded
+    certificates.
+  - Loop invariants remain explicit: nested loops preserve an outer invariant
+    only when inner invariants carry the needed facts, and inner loops that
+    mutate an outer aggregate without restoring it leave outer preservation
+    `unknown`; missing or unestablished invariant entry facts stay `unknown`;
+    calls/operators with `mut ref` arguments continue to havoc mutated locals.
+    No loop unrolling, automatic invariant strengthening, or new syntax is
+    added.
+- **Implementation:** `crates/compiler/src/prove.rs` adds `ProofWitness`,
+  `FormulaRefutation`, `DnfCertificate`, `PrunedCube`, `IntWitness`,
+  `LinearWitness`, `CertRow`, `WitnessError`, capture-aware
+  `sat_bf_limited_inner`/`integer_feasible_captured`/`fm_model(capture)` that
+  skip certificate allocation on ordinary solver paths, `mint_witness`,
+  `replay_witness`, and certificate replay helpers; `check_valid` uses one
+  witness-capturing solve and fails closed on mint/replay failure. Existing
+  verdicts, solver budgets, report text, provenance rules, and unknown causes
+  are unchanged for successful obligations.
+- **Tests:** new compiler unit test
+  `proved_obligations_mint_and_replay_zero_search_witnesses` covers linear and
+  DNF certificate replay, rejection of wrong counterexample formulas, corrupted
+  linear steps/conclusions/scales, forged unit contradictions, broken DNF/Or
+  certificates, Boolean-split witnesses, and integer-split branch
+  certificates. New prove fixture `tests/prove/loop_nested_mutated` pins
+  proved nested loops with callee-mutated scalars and mutated outer aggregate
+  state, plus `unknown` for missing inner aggregate facts, an unestablished
+  entry invariant, and non-preserved nested call mutation (`summary: 2 proved,
+  0 failed, 3 unknown`, exit 0). Canonical counts live in the generated
+  handover block; matrix results are in `docs/ci-matrix.md`.
+- **Non-goals kept:** no new language syntax, invariant inference/unrolling,
+  solver-completeness expansion, external SMT dependency, `assume`/bypass flag,
+  report/provenance format change, or change to existing proved/failed/unknown
+  verdicts.
+- **Canonical docs:** `docs/design.md` proof-lite witness note,
+  `docs/forward-design.md` §14 C6.2, `docs/plan.md` history,
+  `docs/handover.md` current state, pitfalls, and immediate next slice,
+  `docs/ci-matrix.md` workspace marker, `crates/compiler/guides/proof.md`
+  working invariant, and `README.md` decision range.

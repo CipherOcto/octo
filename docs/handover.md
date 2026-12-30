@@ -243,7 +243,11 @@ optimizer selection, and the C10.2 measurement harness, and D413 fixes the
 interface boundary as cache/fingerprint/artifact-validation metadata only
 (never linker input, no template body/digest or proof-summary sections, with
 generic body edits fingerprint-neutral when public signatures/contracts stay
-unchanged).
+unchanged), and D414 adds fail-closed zero-search proof-lite witness
+minting/replay for every accepted obligation (unit-propagation contradiction,
+structural DNF certificates with pruned-cube certificates, linear/integer-split
+cube infeasibility certificates, and Boolean branch trees) plus the
+`loop_nested_mutated` nested-loop prove fixture.
 
 The canonical pipeline is:
 
@@ -257,7 +261,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-30, current D413 suite):
+Measured on the current host (2026-12-30, current D414 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -277,12 +281,12 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 516 |
+| compiler unit tests | 517 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
 | trace cases | 48 |
-| prove cases | 239 |
+| prove cases | 240 |
 | wasm C exports | 192 |
 <!-- octo-dev counts end -->
 
@@ -2460,6 +2464,18 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   when public signatures/contracts are unchanged; do not add interface-driven
   linking, source-free monomorphization, or weak/linkonce deduplication
   without a new decision.
+- **Proof witness replay and nested-loop pitfalls (D414):** every accepted
+  proof-lite obligation mints a `ProofWitness` over the exact counterexample
+  formula and replays it before reporting `proved`; replay must stay
+  zero-search (no calls to `sat_bf`, `dnf`, `sat_cubes`,
+  `integer_feasible`, `fm_model`, or DPLL search, only syntactic
+  normalization/subsumption and checked arithmetic over recorded
+  certificates), and mint/replay failure fails closed to `unknown` with no
+  bypass/assume flag. Do not weaken certificate checks or skip replay on
+  ordinary solver paths. Nested loops preserve outer invariants only when
+  inner invariants carry the needed facts after inner-loop mutation; missing
+  inner facts, unestablished entry facts, and unproved preservation stay
+  `unknown`, with no unrolling or automatic strengthening.
 - **Gate boundaries and generic linkage (D412):** cross-module generic
   instantiation stays on the whole-program monomorphization fallback: the
   template's defining module owns each concrete instance symbol and emits its
@@ -2571,9 +2587,15 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D413 is the latest recorded slice (interface cache-only boundary and generic
-template body exclusion, pinned by a compiler unit test that generic body
-edits leave interfaces/fingerprints unchanged while signature/contract
+D414 is the latest recorded slice (fail-closed zero-search proof-lite witness
+minting/replay: unit-propagation contradictions, structural DNF certificates
+with pruned-cube certificates, linear-combination/integer-split cube
+infeasibility certificates, Boolean branch trees, corruption-rejection unit
+coverage, and the nested-loop `loop_nested_mutated` prove fixture pinning
+nested calls, mutated aggregates, missing inner facts, bad entry, and
+non-preserved mutation), following D413 (interface cache-only boundary and
+generic template body exclusion, pinned by a compiler unit test that generic
+body edits leave interfaces/fingerprints unchanged while signature/contract
 changes alter them), following D412 (remaining forward-design gates and the
 whole-program generic linkage rule: template-module-owned concrete instance
 symbols, no interface template bodies or weak/linkonce, LLVM/owned

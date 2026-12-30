@@ -299,3 +299,15 @@
   divisors with `2 <= |c| <= 64` and at most 16 variable terms, preserving
   truncation-toward-zero sign bounds and failing wrong parity/remainder
   claims (D388).
+  Every accepted proof-lite obligation mints a zero-search `ProofWitness` over
+  the exact counterexample formula and replays it before reporting `proved`:
+  replay verifies unit-propagation contradictions, structural DNF
+  certificates (including recorded integer-infeasible prunes), final-cube
+  linear-combination or integer-split certificates, or Boolean branch splits
+  using only syntactic normalization/subsumption and checked arithmetic; it
+  never calls `sat_bf`, `dnf`, `sat_cubes`, `integer_feasible`, `fm_model`, or
+  DPLL search. Mint or replay failure fails closed to `unknown` with no bypass
+  flag (D414). Nested loops preserve outer invariants only when inner
+  invariants carry the needed facts, and mutated outer aggregates without
+  inner preservation facts stay `unknown`; no unrolling or automatic invariant
+  strengthening is allowed (D414).

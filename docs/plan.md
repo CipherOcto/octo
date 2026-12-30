@@ -1081,7 +1081,12 @@ semantics, tests, and measurements.
      as cache/fingerprint/artifact-validation metadata only (never linker
      input), with generic template bodies/digests and proof-summary sections
      excluded from interfaces and fingerprint-neutral for body edits while
-     public signatures/contracts still change them.
+     public signatures/contracts still change them, and D414 adds zero-search
+     proof-lite witness minting/replay (unit-propagation contradictions,
+     structural DNF certificates with pruned-cube certificates, linear or
+     integer-split cube infeasibility certificates, and Boolean branch trees)
+     with fail-closed `unknown` on mint/replay failure and the nested-loop
+     `loop_nested_mutated` prove fixture.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

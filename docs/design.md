@@ -785,7 +785,10 @@ explicit `E0001` diagnostic and keeps user type names program-global
   from `if`/`return`. `while`,
   range-`for`, and `for ... in list` loops are analyzed only with explicit
   invariants (entry and preservation obligations, invariant assumed at loop
-  exit); the preservation havoc includes every local mutated by direct
+  exit); nested loops need the inner invariant to carry facts that outer
+  invariants rely on after inner-loop mutation, with missing inner facts,
+  unestablished entry facts, and unproved preservation staying `unknown`
+  (D414); the preservation havoc includes every local mutated by direct
   statements or by calls/operators with `mut ref` arguments in loop
   conditions, invariants, and bodies (D172); range-`for` models
   once-evaluated bounds and the hidden iteration counter (D051), and
@@ -1273,9 +1276,16 @@ explicit `E0001` diagnostic and keeps user type names program-global
   deduplicated prover-idiom hints from those causes through
   `ClauseProvenance::hints()`/`ClauseReport::hints()`; proved and failed
   clauses have no hints, and legality evidence appends ` hints=...` only for
-  unknown clauses (D387). Budgets and solver caps are deterministic; an exhausted
-  cap or an unknown/infeasible solver branch combination stays `unknown`
-  rather than being reported as a proof.
+  unknown clauses (D387). Every accepted obligation also mints a zero-search
+  witness over the exact counterexample formula (unit-propagation
+  contradiction, structural DNF certificate with per-step infeasible-prune
+  certificates, certified linear-combination or integer-split infeasibility
+  for each final cube, or a Boolean branch tree) and replays it before
+  reporting `proved`; replay performs only syntactic normalization/subsumption
+  and checked arithmetic, never solver search, and a mint or replay failure
+  fails closed to `unknown` (D414). Budgets and solver caps are deterministic;
+  an exhausted cap or an unknown/infeasible solver branch combination stays
+  `unknown` rather than being reported as a proof.
 - `Int` arithmetic is modeled as mathematical integers. `proved` means the
   clause cannot evaluate to false on any non-trapping execution in the
   fragment; overflow traps remain separately enforced. `failed` means the

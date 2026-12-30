@@ -3517,7 +3517,18 @@ metadata, `interface.rs` (C4), `tests/prove/`, `octo-dev` legality evidence.
    facts. Document provable idioms alongside negative fixtures. Implemented
    in D387: each unknown cause maps to a deterministic deduplicated hint via
    `ClauseProvenance::hints()`/`ClauseReport::hints()`, rendered only on
-   unknown legality evidence lines, with a proved-idiom fixture.
+   unknown legality evidence lines, with a proved-idiom fixture. Implemented
+   in D414: every accepted proof-lite obligation mints a zero-search
+   `ProofWitness` (unit-propagation contradiction, structural DNF certificate
+   with pruned-cube certificates, final-cube linear or integer-split
+   infeasibility proofs, or Boolean branch tree) and replays it before
+   reporting `proved`, failing closed to `unknown` on mint/replay failure;
+   replay performs only syntactic normalization/subsumption with
+   checked arithmetic and never calls solver search. The
+   `loop_nested_mutated` prove fixture pins nested-loop call/aggregate
+   invariants and conservative missing-inner-fact/entry failures; explicit
+   loop invariants remain required with no unrolling or automatic
+   strengthening.
 3. **C6.3 enum equality/discriminant refinement.** Extend concrete
    discriminant/tag reasoning and equality implications beyond current
    payload-cache cases, preserving no-injectivity assumptions beyond runtime

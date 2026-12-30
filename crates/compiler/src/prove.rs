@@ -848,7 +848,7 @@ fn decompose_lin_factor(lin: &Lin, fresh: &Fresh) -> Option<(i128, Vec<LinFactor
     Some((scale, vec![factor]))
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum BF {
     Const(bool),
     Var(LinVar),
@@ -10909,8 +10909,25 @@ fn check_valid(assumptions: &BF, path: &BF, goal: &BF, axioms: &BF, fresh: &Fres
         bf_not(goal.clone()),
     ]);
     let counterexample = bf_and(vec![input.clone(), axioms.clone()]);
-    match sat_bf(&counterexample) {
-        SatResult::Unsat => CheckResult::Proved,
+    let (sat_result, refutation) = sat_bf_with_witness(&counterexample);
+    match sat_result {
+        // Every accepted obligation mints a zero-search witness that is replayed
+        // before the proof is trusted (D414). A witness that cannot be minted
+        // or replayed fails closed to `unknown`.
+        SatResult::Unsat => match refutation {
+            Some(refutation) => {
+                let witness = ProofWitness {
+                    counterexample,
+                    refutation,
+                };
+                if replay_witness(&witness).is_ok() {
+                    CheckResult::Proved
+                } else {
+                    CheckResult::Unknown(UnknownCause::OutOfFragment)
+                }
+            }
+            None => CheckResult::Unknown(UnknownCause::OutOfFragment),
+        },
         // An opaque content predicate is an over-approximation of the actual
         // string equality; a counterexample that still depends on it is not a
         // proven failure and must be reported unknown (D082).
@@ -10982,7 +10999,7 @@ fn to_nnf(bf: &BF, negate: bool) -> Nnf {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
 struct Cube {
     bools: BTreeMap<LinVar, bool>,
     lins: Vec<Lin>,
@@ -11050,7 +11067,7 @@ fn product_cubes(left: Vec<Cube>, right: Vec<Cube>, cap: usize) -> Option<Vec<Cu
                 let mut nodes = 0usize;
                 if matches!(
                     integer_feasible(&constraints, 0, &mut nodes),
-                    IntResult::Infeasible
+                    IntResult::Infeasible(_)
                 ) {
                     continue;
                 }
@@ -11118,6 +11135,137 @@ fn dnf(nnf: &Nnf, cap: usize) -> Option<Vec<Cube>> {
 }
 
 const CUBE_CAP: usize = 256;
+
+fn product_cubes_certified(
+    left: &[Cube],
+    right: &[Cube],
+    cap: usize,
+) -> Option<(Vec<Cube>, Vec<PrunedCube>)> {
+    if left.len().saturating_mul(right.len()) > cap.saturating_mul(8) {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut pruned = Vec::new();
+    let mut product_index = 0usize;
+    for a in left {
+        for b in right {
+            let mut cube = a.clone();
+            let mut consistent = true;
+            for (&id, &value) in &b.bools {
+                if let Some(existing) = cube.bools.get(&id)
+                    && *existing != value
+                {
+                    consistent = false;
+                    break;
+                }
+                cube.bools.insert(id, value);
+            }
+            if !consistent {
+                continue;
+            }
+            cube.lins.extend(b.lins.iter().cloned());
+            let index = product_index;
+            product_index += 1;
+            if !cube.lins.is_empty() {
+                let constraints = linear_constraints(&cube);
+                let mut nodes = 0usize;
+                if let IntResult::Infeasible(witness) =
+                    integer_feasible_captured(&constraints, 0, &mut nodes, true)
+                {
+                    pruned.push(PrunedCube {
+                        index,
+                        cube,
+                        witness,
+                    });
+                    continue;
+                }
+            }
+            cube.normalize();
+            insert_cube(&mut out, cube);
+            if out.len() > cap {
+                return None;
+            }
+        }
+    }
+    Some((out, pruned))
+}
+
+fn dnf_with_cert(nnf: &Nnf, cap: usize) -> Option<(Vec<Cube>, DnfCertificate)> {
+    match nnf {
+        Nnf::Const(true) => Some((vec![Cube::default()], DnfCertificate::Const(true))),
+        Nnf::Const(false) => Some((Vec::new(), DnfCertificate::Const(false))),
+        Nnf::BoolLit(id, value) => {
+            let mut cube = Cube::default();
+            cube.bools.insert(*id, *value);
+            Some((
+                vec![cube],
+                DnfCertificate::BoolLit {
+                    var: *id,
+                    value: *value,
+                },
+            ))
+        }
+        Nnf::Le(lin) => Some((
+            vec![Cube {
+                bools: BTreeMap::new(),
+                lins: vec![lin.clone()],
+            }],
+            DnfCertificate::Le(lin.clone()),
+        )),
+        Nnf::And(parts) => {
+            let mut ordered: Vec<&Nnf> = parts.iter().collect();
+            ordered.sort_by_key(|part| match part {
+                Nnf::Const(_) => 0,
+                Nnf::Le(_) => 1,
+                Nnf::BoolLit(..) => 2,
+                Nnf::And(_) => 3,
+                Nnf::Or(_) => 4,
+            });
+            let mut cubes = vec![Cube::default()];
+            let mut cert_parts = Vec::new();
+            let mut pruned_steps = Vec::new();
+            for part in ordered {
+                let (part_cubes, part_cert) = dnf_with_cert(part, cap)?;
+                let (next, pruned) = product_cubes_certified(&cubes, &part_cubes, cap)?;
+                cubes = next;
+                cert_parts.push(part_cert);
+                pruned_steps.push(pruned);
+                if cubes.is_empty() {
+                    return Some((
+                        Vec::new(),
+                        DnfCertificate::And {
+                            parts: cert_parts,
+                            pruned: pruned_steps,
+                        },
+                    ));
+                }
+            }
+            Some((
+                cubes,
+                DnfCertificate::And {
+                    parts: cert_parts,
+                    pruned: pruned_steps,
+                },
+            ))
+        }
+        Nnf::Or(parts) => {
+            let mut cubes = Vec::new();
+            let mut cert_parts = Vec::new();
+            for part in parts {
+                let (part_cubes, part_cert) = dnf_with_cert(part, cap)?;
+                for mut cube in part_cubes {
+                    cube.normalize();
+                    insert_cube(&mut cubes, cube);
+                    if cubes.len() > cap {
+                        return None;
+                    }
+                }
+                cert_parts.push(part_cert);
+            }
+            Some((cubes, DnfCertificate::Or { parts: cert_parts }))
+        }
+    }
+}
 
 fn simplify_forced(bf: &BF, forced: &BTreeMap<LinVar, bool>) -> BF {
     match bf {
@@ -11218,7 +11366,7 @@ fn sat_cubes(cubes: Vec<Cube>) -> SatResult {
         let mut nodes = 0usize;
         match integer_feasible(&constraints, 0, &mut nodes) {
             IntResult::Feasible => return SatResult::Sat,
-            IntResult::Infeasible => {}
+            IntResult::Infeasible(_) => {}
             IntResult::Unknown(cause) => {
                 unknown = Some(match unknown {
                     Some(existing) => existing.min(cause),
@@ -11233,48 +11381,477 @@ fn sat_cubes(cubes: Vec<Cube>) -> SatResult {
     }
 }
 
+fn sat_cubes_captured(cubes: Vec<Cube>) -> (SatResult, Option<Vec<IntWitness>>) {
+    let mut unknown: Option<UnknownCause> = None;
+    let mut witnesses = Vec::with_capacity(cubes.len());
+    for cube in cubes {
+        let constraints = linear_constraints(&cube);
+        let mut nodes = 0usize;
+        match integer_feasible_captured(&constraints, 0, &mut nodes, true) {
+            IntResult::Feasible => return (SatResult::Sat, None),
+            IntResult::Infeasible(witness) => witnesses.push(witness),
+            IntResult::Unknown(cause) => {
+                unknown = Some(match unknown {
+                    Some(existing) => existing.min(cause),
+                    None => cause,
+                });
+            }
+        }
+    }
+    match unknown {
+        Some(cause) => (SatResult::Unknown(cause), None),
+        None => (SatResult::Unsat, Some(witnesses)),
+    }
+}
+
 /// Decide satisfiability with DNF cubes per branch; when DNF exceeds the cube
 /// cap, branch deterministically on the smallest Boolean variable and retry
 /// under each assignment (D099). Both branches must be `Unsat` to report
 /// `Unsat`; any `Sat` branch decides `Sat`; unresolved branches keep `Unknown`.
-fn sat_bf_limited(bf: &BF, depth: u32, nodes: &mut u32) -> SatResult {
+/// When `capture` is set, an `Unsat` result also returns the structural
+/// zero-search witness tree (D414).
+fn sat_bf_limited_inner(
+    bf: &BF,
+    depth: u32,
+    nodes: &mut u32,
+    capture: bool,
+) -> (SatResult, Option<FormulaRefutation>) {
     *nodes += 1;
     if depth > DPLL_DEPTH_LIMIT || *nodes > DPLL_NODE_LIMIT {
-        return SatResult::Unknown(UnknownCause::DpllBudget);
+        return (SatResult::Unknown(UnknownCause::DpllBudget), None);
     }
     let Some(bf) = propagate_boolean_units(bf) else {
-        return SatResult::Unsat;
+        let witness = capture.then_some(FormulaRefutation::UnitContradiction);
+        return (SatResult::Unsat, witness);
     };
     let nnf = to_nnf(&bf, false);
-    if let Some(cubes) = dnf(&nnf, CUBE_CAP) {
-        return sat_cubes(cubes);
+    if capture {
+        if let Some((cubes, certificate)) = dnf_with_cert(&nnf, CUBE_CAP) {
+            let (result, cube_witnesses) = sat_cubes_captured(cubes);
+            let witness = match (result, cube_witnesses) {
+                (SatResult::Unsat, Some(cubes)) => {
+                    Some(FormulaRefutation::Dnf { certificate, cubes })
+                }
+                _ => None,
+            };
+            return (result, witness);
+        }
+    } else if let Some(cubes) = dnf(&nnf, CUBE_CAP) {
+        return (sat_cubes(cubes), None);
     }
     let mut vars = BTreeSet::new();
     collect_bool_vars(&bf, &mut vars);
     let Some(&var) = vars.iter().next() else {
         let _ = (depth, &nodes);
-        return SatResult::Unknown(UnknownCause::DnfBudget);
+        return (SatResult::Unknown(UnknownCause::DnfBudget), None);
     };
     let when_true = bf_and(vec![bf.clone(), BF::Var(var)]);
-    let first = sat_bf_limited(&when_true, depth + 1, nodes);
+    let (first, true_witness) = sat_bf_limited_inner(&when_true, depth + 1, nodes, capture);
     if first == SatResult::Sat {
-        return SatResult::Sat;
+        return (SatResult::Sat, None);
     }
     let when_false = bf_and(vec![bf, BF::Not(Box::new(BF::Var(var)))]);
-    let second = sat_bf_limited(&when_false, depth + 1, nodes);
+    let (second, false_witness) = sat_bf_limited_inner(&when_false, depth + 1, nodes, capture);
     match (first, second) {
-        (SatResult::Sat, _) | (_, SatResult::Sat) => SatResult::Sat,
-        (SatResult::Unsat, SatResult::Unsat) => SatResult::Unsat,
-        (SatResult::Unknown(a), SatResult::Unknown(b)) => SatResult::Unknown(a.min(b)),
+        (SatResult::Sat, _) | (_, SatResult::Sat) => (SatResult::Sat, None),
+        (SatResult::Unsat, SatResult::Unsat) => {
+            let witness = match (true_witness, false_witness) {
+                (Some(when_true), Some(when_false)) => Some(FormulaRefutation::BoolSplit {
+                    var,
+                    when_true: Box::new(when_true),
+                    when_false: Box::new(when_false),
+                }),
+                _ => None,
+            };
+            (SatResult::Unsat, witness)
+        }
+        (SatResult::Unknown(a), SatResult::Unknown(b)) => (SatResult::Unknown(a.min(b)), None),
         (SatResult::Unknown(cause), _) | (_, SatResult::Unknown(cause)) => {
-            SatResult::Unknown(cause)
+            (SatResult::Unknown(cause), None)
         }
     }
+}
+
+fn sat_bf_limited(bf: &BF, depth: u32, nodes: &mut u32) -> SatResult {
+    sat_bf_limited_inner(bf, depth, nodes, false).0
 }
 
 fn sat_bf(bf: &BF) -> SatResult {
     let mut nodes = 0u32;
     sat_bf_limited(bf, 0, &mut nodes)
+}
+
+fn sat_bf_with_witness(bf: &BF) -> (SatResult, Option<FormulaRefutation>) {
+    let mut nodes = 0u32;
+    sat_bf_limited_inner(bf, 0, &mut nodes, true)
+}
+
+// ---------------------------------------------------------------------------
+// Zero-search witness replay (D414)
+// ---------------------------------------------------------------------------
+
+fn replay_normalize_row(mut row: CertRow) -> Option<CertRow> {
+    row.coeffs.retain(|_, coeff| coeff.num != 0);
+    let mut scale = 1i128;
+    let mut any = false;
+    for coeff in row.coeffs.values() {
+        if coeff.num != 0 {
+            any = true;
+            let g = gcd(scale, coeff.den);
+            scale = scale.checked_div(g)?.checked_mul(coeff.den)?;
+        }
+    }
+    if !any {
+        return Some(row);
+    }
+    let mut ints = BTreeMap::new();
+    let mut g = 0i128;
+    for (&id, coeff) in &row.coeffs {
+        if coeff.num == 0 {
+            continue;
+        }
+        let factor = scale.checked_div(coeff.den)?;
+        let value = coeff.num.checked_mul(factor)?;
+        if value != 0 {
+            g = gcd(g, value.checked_abs()?);
+            ints.insert(id, value);
+        }
+    }
+    if g == 0 {
+        return Some(row);
+    }
+    let mut coeffs = BTreeMap::new();
+    for (id, value) in ints {
+        if value != 0 {
+            coeffs.insert(id, Rat::from_i128(value / g));
+        }
+    }
+    let scaled = row.rhs.mul(Rat::from_i128(scale))?;
+    let divided = scaled.div(Rat::from_i128(g))?;
+    let rhs = Rat::from_i128(divided.floor()?);
+    Some(CertRow { coeffs, rhs })
+}
+
+fn replay_normalize_lin(lin: &Lin) -> Option<CertRow> {
+    let mut coeffs = BTreeMap::new();
+    for (&id, &value) in &lin.coeffs {
+        if value != 0 {
+            coeffs.insert(id, Rat::from_i128(value));
+        }
+    }
+    let rhs = Rat::from_i128(lin.constant.checked_neg()?);
+    replay_normalize_row(CertRow { coeffs, rhs })
+}
+
+fn combine_cert_rows(
+    left: &CertRow,
+    left_scale: Rat,
+    right: &CertRow,
+    right_scale: Rat,
+) -> Option<CertRow> {
+    let mut coeffs = BTreeMap::new();
+    for (&id, &coeff) in &left.coeffs {
+        let term = coeff.mul(left_scale)?;
+        let entry = coeffs.entry(id).or_insert_with(Rat::zero);
+        *entry = (*entry).add(term)?;
+    }
+    for (&id, &coeff) in &right.coeffs {
+        let term = coeff.mul(right_scale)?;
+        let entry = coeffs.entry(id).or_insert_with(Rat::zero);
+        *entry = (*entry).add(term)?;
+    }
+    let rhs = left.rhs.mul(left_scale)?.add(right.rhs.mul(right_scale)?)?;
+    Some(CertRow { coeffs, rhs })
+}
+
+fn replay_int_witness(
+    witness: &IntWitness,
+    expected_constraints: &[Lin],
+) -> Result<(), WitnessError> {
+    match witness {
+        IntWitness::Uncertified => Err(WitnessError::BadStep),
+        IntWitness::Linear(linear) => {
+            if linear.constraints.as_slice() != expected_constraints {
+                return Err(WitnessError::BadConstraint);
+            }
+            if linear.conclusion >= linear.steps.len() {
+                return Err(WitnessError::BadStep);
+            }
+            for (index, step) in linear.steps.iter().enumerate() {
+                let expected = match &step.kind {
+                    LinearStepKind::Leaf(constraint) => {
+                        let lin = linear
+                            .constraints
+                            .get(*constraint)
+                            .ok_or(WitnessError::BadConstraint)?;
+                        replay_normalize_lin(lin).ok_or(WitnessError::ArithmeticOverflow)?
+                    }
+                    LinearStepKind::Combine {
+                        left,
+                        left_scale,
+                        right,
+                        right_scale,
+                    } => {
+                        if *left >= index
+                            || *right >= index
+                            || left_scale.num < 0
+                            || right_scale.num < 0
+                        {
+                            return Err(WitnessError::BadCombination);
+                        }
+                        let combined = combine_cert_rows(
+                            &linear.steps[*left].row,
+                            *left_scale,
+                            &linear.steps[*right].row,
+                            *right_scale,
+                        )
+                        .ok_or(WitnessError::ArithmeticOverflow)?;
+                        replay_normalize_row(combined).ok_or(WitnessError::ArithmeticOverflow)?
+                    }
+                };
+                if expected != step.row {
+                    return Err(WitnessError::BadStep);
+                }
+            }
+            if !linear.steps[linear.conclusion].row.is_contradiction() {
+                return Err(WitnessError::NotContradiction);
+            }
+            Ok(())
+        }
+        IntWitness::Split {
+            constraints,
+            var,
+            floor,
+            le,
+            ge,
+        } => {
+            if constraints.as_slice() != expected_constraints {
+                return Err(WitnessError::BadConstraint);
+            }
+            let ceil = floor
+                .checked_add(1)
+                .ok_or(WitnessError::ArithmeticOverflow)?;
+            let le_bound = Lin {
+                coeffs: BTreeMap::from([(*var, 1)]),
+                constant: floor
+                    .checked_neg()
+                    .ok_or(WitnessError::ArithmeticOverflow)?,
+            };
+            let mut le_constraints = constraints.clone();
+            le_constraints.push(le_bound);
+            let ge_bound = Lin {
+                coeffs: BTreeMap::from([(*var, -1)]),
+                constant: ceil,
+            };
+            let mut ge_constraints = constraints.clone();
+            ge_constraints.push(ge_bound);
+            replay_int_witness(le, &le_constraints)?;
+            replay_int_witness(ge, &ge_constraints)
+        }
+    }
+}
+
+fn replay_product_cubes(
+    left: &[Cube],
+    right: &[Cube],
+    cap: usize,
+    pruned: &[PrunedCube],
+) -> Result<Vec<Cube>, WitnessError> {
+    if left.len().saturating_mul(right.len()) > cap.saturating_mul(8) {
+        return Err(WitnessError::SplitMismatch);
+    }
+    let mut out = Vec::new();
+    let mut pruned_iter = pruned.iter();
+    let mut pending = pruned_iter.next();
+    let mut product_index = 0usize;
+    for a in left {
+        for b in right {
+            let mut cube = a.clone();
+            let mut consistent = true;
+            for (&id, &value) in &b.bools {
+                if let Some(existing) = cube.bools.get(&id)
+                    && *existing != value
+                {
+                    consistent = false;
+                    break;
+                }
+                cube.bools.insert(id, value);
+            }
+            if !consistent {
+                continue;
+            }
+            cube.lins.extend(b.lins.iter().cloned());
+            let index = product_index;
+            product_index += 1;
+            if let Some(entry) = pending {
+                if entry.index < index {
+                    return Err(WitnessError::BadStep);
+                }
+                if entry.index == index {
+                    if cube.lins.is_empty() || entry.cube != cube {
+                        return Err(WitnessError::BadStep);
+                    }
+                    let constraints = linear_constraints(&cube);
+                    replay_int_witness(&entry.witness, &constraints)?;
+                    pending = pruned_iter.next();
+                    continue;
+                }
+            }
+            cube.normalize();
+            insert_cube(&mut out, cube);
+            if out.len() > cap {
+                return Err(WitnessError::SplitMismatch);
+            }
+        }
+    }
+    if pending.is_some() {
+        return Err(WitnessError::BadStep);
+    }
+    Ok(out)
+}
+
+fn replay_dnf_certificate(
+    nnf: &Nnf,
+    certificate: &DnfCertificate,
+) -> Result<Vec<Cube>, WitnessError> {
+    match (nnf, certificate) {
+        (Nnf::Const(value), DnfCertificate::Const(cert_value)) => {
+            if value != cert_value {
+                return Err(WitnessError::SplitMismatch);
+            }
+            Ok(if *value {
+                vec![Cube::default()]
+            } else {
+                Vec::new()
+            })
+        }
+        (
+            Nnf::BoolLit(var, value),
+            DnfCertificate::BoolLit {
+                var: cert_var,
+                value: cert_value,
+            },
+        ) => {
+            if var != cert_var || value != cert_value {
+                return Err(WitnessError::SplitMismatch);
+            }
+            let mut cube = Cube::default();
+            cube.bools.insert(*var, *value);
+            Ok(vec![cube])
+        }
+        (Nnf::Le(lin), DnfCertificate::Le(cert_lin)) => {
+            if lin != cert_lin {
+                return Err(WitnessError::SplitMismatch);
+            }
+            Ok(vec![Cube {
+                bools: BTreeMap::new(),
+                lins: vec![lin.clone()],
+            }])
+        }
+        (
+            Nnf::And(parts),
+            DnfCertificate::And {
+                parts: cert_parts,
+                pruned,
+            },
+        ) => {
+            let mut ordered: Vec<&Nnf> = parts.iter().collect();
+            ordered.sort_by_key(|part| match part {
+                Nnf::Const(_) => 0,
+                Nnf::Le(_) => 1,
+                Nnf::BoolLit(..) => 2,
+                Nnf::And(_) => 3,
+                Nnf::Or(_) => 4,
+            });
+            if cert_parts.len() > ordered.len() || pruned.len() != cert_parts.len() {
+                return Err(WitnessError::SplitMismatch);
+            }
+            let mut cubes = vec![Cube::default()];
+            for (index, (part, part_cert)) in ordered.iter().zip(cert_parts.iter()).enumerate() {
+                let part_cubes = replay_dnf_certificate(part, part_cert)?;
+                cubes = replay_product_cubes(&cubes, &part_cubes, CUBE_CAP, &pruned[index])?;
+                if cubes.is_empty() && index + 1 != cert_parts.len() {
+                    return Err(WitnessError::SplitMismatch);
+                }
+            }
+            if cert_parts.len() < ordered.len() && !cubes.is_empty() {
+                return Err(WitnessError::SplitMismatch);
+            }
+            Ok(cubes)
+        }
+        (Nnf::Or(parts), DnfCertificate::Or { parts: cert_parts }) => {
+            if parts.len() != cert_parts.len() {
+                return Err(WitnessError::SplitMismatch);
+            }
+            let mut cubes = Vec::new();
+            for (part, part_cert) in parts.iter().zip(cert_parts.iter()) {
+                let part_cubes = replay_dnf_certificate(part, part_cert)?;
+                for mut cube in part_cubes {
+                    cube.normalize();
+                    insert_cube(&mut cubes, cube);
+                    if cubes.len() > CUBE_CAP {
+                        return Err(WitnessError::SplitMismatch);
+                    }
+                }
+            }
+            Ok(cubes)
+        }
+        _ => Err(WitnessError::SplitMismatch),
+    }
+}
+
+fn replay_formula(formula: &BF, refutation: &FormulaRefutation) -> Result<(), WitnessError> {
+    match refutation {
+        FormulaRefutation::UnitContradiction => {
+            if propagate_boolean_units(formula).is_none() {
+                Ok(())
+            } else {
+                Err(WitnessError::FormulaMismatch)
+            }
+        }
+        FormulaRefutation::Dnf { certificate, cubes } => {
+            let propagated =
+                propagate_boolean_units(formula).ok_or(WitnessError::FormulaMismatch)?;
+            let nnf = to_nnf(&propagated, false);
+            let computed = replay_dnf_certificate(&nnf, certificate)?;
+            if computed.len() != cubes.len() {
+                return Err(WitnessError::BadStep);
+            }
+            for (cube, witness) in computed.iter().zip(cubes.iter()) {
+                let constraints = linear_constraints(cube);
+                replay_int_witness(witness, &constraints)?;
+            }
+            Ok(())
+        }
+        FormulaRefutation::BoolSplit {
+            var,
+            when_true,
+            when_false,
+        } => {
+            let propagated =
+                propagate_boolean_units(formula).ok_or(WitnessError::FormulaMismatch)?;
+            let true_formula = bf_and(vec![propagated.clone(), BF::Var(*var)]);
+            replay_formula(&true_formula, when_true)?;
+            let false_formula = bf_and(vec![propagated, BF::Not(Box::new(BF::Var(*var)))]);
+            replay_formula(&false_formula, when_false)
+        }
+    }
+}
+
+fn replay_witness(witness: &ProofWitness) -> Result<(), WitnessError> {
+    replay_formula(&witness.counterexample, &witness.refutation)
+}
+
+#[cfg(test)]
+fn mint_witness(counterexample: &BF) -> Option<ProofWitness> {
+    let (result, refutation) = sat_bf_with_witness(counterexample);
+    if result != SatResult::Unsat {
+        return None;
+    }
+    Some(ProofWitness {
+        counterexample: counterexample.clone(),
+        refutation: refutation?,
+    })
 }
 
 const INT64_MIN_I128: i128 = i64::MIN as i128;
@@ -11418,14 +11995,144 @@ fn gcd(mut a: i128, mut b: i128) -> i128 {
     a
 }
 
+/// Sparse normalized integer inequality `sum(coeffs[x] * x) <= rhs` used by
+/// the zero-search witness replay path (D414).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CertRow {
+    coeffs: BTreeMap<LinVar, Rat>,
+    rhs: Rat,
+}
+
+impl CertRow {
+    fn is_contradiction(&self) -> bool {
+        self.coeffs.is_empty() && self.rhs.num < 0
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum LinearStepKind {
+    /// Normalized leaf from the certificate's input constraint at this index.
+    Leaf(usize),
+    /// Positive linear combination of two earlier steps before normalization.
+    Combine {
+        left: usize,
+        left_scale: Rat,
+        right: usize,
+        right_scale: Rat,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LinearStep {
+    kind: LinearStepKind,
+    row: CertRow,
+}
+
+/// Linear-infeasibility certificate over a normalized integer constraint
+/// system. Every step is justified by leaf normalization or a positive linear
+/// combination followed by normalization.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LinearWitness {
+    constraints: Vec<Lin>,
+    steps: Vec<LinearStep>,
+    conclusion: usize,
+}
+
+/// Integer infeasibility certificate: either a linear proof or an integer
+/// branch split `x <= floor` / `x >= floor + 1` with both branches refuted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum IntWitness {
+    /// Placeholder on solver paths that do not mint a witness (D414).
+    Uncertified,
+    Linear(LinearWitness),
+    Split {
+        constraints: Vec<Lin>,
+        var: LinVar,
+        floor: i128,
+        le: Box<IntWitness>,
+        ge: Box<IntWitness>,
+    },
+}
+
+/// One product cube that the solver dropped as integer-infeasible while
+/// expanding a DNF conjunction (D414). `index` is the deterministic position
+/// of the non-conflicting product cube in that product step.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PrunedCube {
+    index: usize,
+    cube: Cube,
+    witness: IntWitness,
+}
+
+/// Structural DNF certificate mirroring the deterministic expansion of an NNF
+/// formula. Replay recomputes cubes syntactically and verifies each recorded
+/// infeasibility prune with its linear certificate, without calling the
+/// solver search.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum DnfCertificate {
+    Const(bool),
+    BoolLit {
+        var: LinVar,
+        value: bool,
+    },
+    Le(Lin),
+    And {
+        parts: Vec<DnfCertificate>,
+        pruned: Vec<Vec<PrunedCube>>,
+    },
+    Or {
+        parts: Vec<DnfCertificate>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum FormulaRefutation {
+    /// Deterministic unit propagation reached false.
+    UnitContradiction,
+    /// The prepared counterexample's DNF has a certified refutation for every
+    /// final cube.
+    Dnf {
+        certificate: DnfCertificate,
+        cubes: Vec<IntWitness>,
+    },
+    /// Deterministic boolean branch split with both branches refuted.
+    BoolSplit {
+        var: LinVar,
+        when_true: Box<FormulaRefutation>,
+        when_false: Box<FormulaRefutation>,
+    },
+}
+
+/// Zero-search checkable proof of an accepted proof-lite obligation (D414).
+/// The counterexample formula is the exact formula proved unsatisfiable; any
+/// mismatch or broken certificate rejects the witness.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ProofWitness {
+    counterexample: BF,
+    refutation: FormulaRefutation,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WitnessError {
+    FormulaMismatch,
+    SplitMismatch,
+    BadConstraint,
+    BadStep,
+    BadCombination,
+    NotContradiction,
+    ArithmeticOverflow,
+}
+
 #[derive(Clone)]
 struct Ineq {
     coeffs: Vec<Rat>,
     rhs: Rat,
+    /// Index of this row's certificate step (D414).
+    step: usize,
 }
 
 enum FmResult {
-    Infeasible,
+    Infeasible(IntWitness),
     Model(Vec<Rat>),
     Unknown,
 }
@@ -11493,6 +12200,7 @@ fn add_row(rows: &mut Vec<Ineq>, row: Ineq) -> AddRow {
             match row.rhs.cmp(existing.rhs) {
                 Some(std::cmp::Ordering::Less) => {
                     existing.rhs = row.rhs;
+                    existing.step = row.step;
                     return AddRow::Redundant;
                 }
                 Some(_) => return AddRow::Redundant,
@@ -11504,7 +12212,24 @@ fn add_row(rows: &mut Vec<Ineq>, row: Ineq) -> AddRow {
     AddRow::Added
 }
 
-fn fm_model(constraints: &[Lin]) -> FmResult {
+fn cert_row_from_ineq(ineq: &Ineq, var_ids: &[LinVar]) -> CertRow {
+    let mut coeffs = BTreeMap::new();
+    for (idx, coeff) in ineq.coeffs.iter().enumerate() {
+        if coeff.num != 0 {
+            coeffs.insert(var_ids[idx], *coeff);
+        }
+    }
+    CertRow {
+        coeffs,
+        rhs: ineq.rhs,
+    }
+}
+
+fn row_contradiction(ineq: &Ineq) -> bool {
+    ineq.coeffs.iter().all(|a| a.num == 0) && ineq.rhs.num < 0
+}
+
+fn fm_model(constraints: &[Lin], capture: bool) -> FmResult {
     let mut var_ids = BTreeSet::new();
     for lin in constraints {
         for &id in lin.coeffs.keys() {
@@ -11515,8 +12240,9 @@ fn fm_model(constraints: &[Lin]) -> FmResult {
     let n = var_ids.len();
     let index_of: BTreeMap<LinVar, usize> =
         var_ids.iter().enumerate().map(|(i, &id)| (id, i)).collect();
+    let mut steps: Vec<LinearStep> = Vec::new();
     let mut current: Vec<Ineq> = Vec::new();
-    for lin in constraints {
+    for (constraint_index, lin) in constraints.iter().enumerate() {
         let Some(rhs) = lin.constant.checked_neg().map(Rat::from_i128) else {
             return FmResult::Unknown;
         };
@@ -11527,12 +12253,48 @@ fn fm_model(constraints: &[Lin]) -> FmResult {
             };
             coeffs[idx] = Rat::from_i128(coef);
         }
-        let mut row = Ineq { coeffs, rhs };
+        let mut row = Ineq {
+            coeffs,
+            rhs,
+            step: 0,
+        };
         if normalize_ineq(&mut row).is_none() {
             return FmResult::Unknown;
         }
+        let mut step = 0usize;
+        if capture {
+            step = steps.len();
+            steps.push(LinearStep {
+                kind: LinearStepKind::Leaf(constraint_index),
+                row: cert_row_from_ineq(&row, &var_ids),
+            });
+            row.step = step;
+        }
+        if row_contradiction(&row) {
+            let witness = if capture {
+                IntWitness::Linear(LinearWitness {
+                    constraints: constraints.to_vec(),
+                    steps,
+                    conclusion: step,
+                })
+            } else {
+                IntWitness::Uncertified
+            };
+            return FmResult::Infeasible(witness);
+        }
         match add_row(&mut current, row) {
-            AddRow::Infeasible => return FmResult::Infeasible,
+            AddRow::Infeasible => {
+                let witness = if capture {
+                    IntWitness::Linear(LinearWitness {
+                        constraints: constraints.to_vec(),
+                        steps,
+                        conclusion: step,
+                    })
+                } else {
+                    IntWitness::Uncertified
+                };
+                return FmResult::Infeasible(witness);
+            }
             AddRow::Added | AddRow::Redundant => {}
         }
     }
@@ -11591,12 +12353,53 @@ fn fm_model(constraints: &[Lin]) -> FmResult {
                     Some(v) => v,
                     None => return FmResult::Unknown,
                 };
-                let mut row = Ineq { coeffs, rhs };
+                let mut row = Ineq {
+                    coeffs,
+                    rhs,
+                    step: 0,
+                };
                 if normalize_ineq(&mut row).is_none() {
                     return FmResult::Unknown;
                 }
+                let mut step = 0usize;
+                if capture {
+                    step = steps.len();
+                    steps.push(LinearStep {
+                        kind: LinearStepKind::Combine {
+                            left: p.step,
+                            left_scale: sp,
+                            right: q.step,
+                            right_scale: sq,
+                        },
+                        row: cert_row_from_ineq(&row, &var_ids),
+                    });
+                    row.step = step;
+                }
+                if row_contradiction(&row) {
+                    let witness = if capture {
+                        IntWitness::Linear(LinearWitness {
+                            constraints: constraints.to_vec(),
+                            steps,
+                            conclusion: step,
+                        })
+                    } else {
+                        IntWitness::Uncertified
+                    };
+                    return FmResult::Infeasible(witness);
+                }
                 match add_row(&mut next, row) {
-                    AddRow::Infeasible => return FmResult::Infeasible,
+                    AddRow::Infeasible => {
+                        let witness = if capture {
+                            IntWitness::Linear(LinearWitness {
+                                constraints: constraints.to_vec(),
+                                steps,
+                                conclusion: step,
+                            })
+                        } else {
+                            IntWitness::Uncertified
+                        };
+                        return FmResult::Infeasible(witness);
+                    }
                     AddRow::Added | AddRow::Redundant => {}
                 }
                 if next.len() > 512 {
@@ -11611,7 +12414,16 @@ fn fm_model(constraints: &[Lin]) -> FmResult {
             return FmResult::Unknown;
         }
         if c.rhs.num < 0 {
-            return FmResult::Infeasible;
+            let witness = if capture {
+                IntWitness::Linear(LinearWitness {
+                    constraints: constraints.to_vec(),
+                    steps,
+                    conclusion: c.step,
+                })
+            } else {
+                IntWitness::Uncertified
+            };
+            return FmResult::Infeasible(witness);
         }
     }
     let mut assignment: Vec<Option<Rat>> = vec![None; n];
@@ -11690,17 +12502,36 @@ fn fm_model(constraints: &[Lin]) -> FmResult {
     )
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum IntResult {
     Feasible,
-    Infeasible,
+    Infeasible(IntWitness),
     Unknown(UnknownCause),
 }
 
-fn combine_int_branches(le: IntResult, ge: IntResult) -> IntResult {
+fn combine_int_branches_with(
+    constraints: &[Lin],
+    var: LinVar,
+    floor: i128,
+    le: IntResult,
+    ge: IntResult,
+    capture: bool,
+) -> IntResult {
     match (le, ge) {
         (IntResult::Feasible, _) | (_, IntResult::Feasible) => IntResult::Feasible,
-        (IntResult::Infeasible, IntResult::Infeasible) => IntResult::Infeasible,
+        (IntResult::Infeasible(le_witness), IntResult::Infeasible(ge_witness)) => {
+            if capture {
+                IntResult::Infeasible(IntWitness::Split {
+                    constraints: constraints.to_vec(),
+                    var,
+                    floor,
+                    le: Box::new(le_witness),
+                    ge: Box::new(ge_witness),
+                })
+            } else {
+                IntResult::Infeasible(IntWitness::Uncertified)
+            }
+        }
         (IntResult::Unknown(a), IntResult::Unknown(b)) => IntResult::Unknown(a.min(b)),
         (IntResult::Unknown(cause), _) | (_, IntResult::Unknown(cause)) => {
             IntResult::Unknown(cause)
@@ -11708,13 +12539,33 @@ fn combine_int_branches(le: IntResult, ge: IntResult) -> IntResult {
     }
 }
 
+#[cfg(test)]
+fn combine_int_branches(
+    constraints: &[Lin],
+    var: LinVar,
+    floor: i128,
+    le: IntResult,
+    ge: IntResult,
+) -> IntResult {
+    combine_int_branches_with(constraints, var, floor, le, ge, true)
+}
+
 fn integer_feasible(constraints: &[Lin], depth: usize, nodes: &mut usize) -> IntResult {
+    integer_feasible_captured(constraints, depth, nodes, false)
+}
+
+fn integer_feasible_captured(
+    constraints: &[Lin],
+    depth: usize,
+    nodes: &mut usize,
+    capture: bool,
+) -> IntResult {
     *nodes += 1;
     if depth > 24 || *nodes > 256 {
         return IntResult::Unknown(UnknownCause::IntegerSolverLimit);
     }
-    match fm_model(constraints) {
-        FmResult::Infeasible => IntResult::Infeasible,
+    match fm_model(constraints, capture) {
+        FmResult::Infeasible(witness) => IntResult::Infeasible(witness),
         FmResult::Unknown => IntResult::Unknown(UnknownCause::IntegerSolverOverflow),
         FmResult::Model(values) => {
             let mut var_ids = BTreeSet::new();
@@ -11746,12 +12597,12 @@ fn integer_feasible(constraints: &[Lin], depth: usize, nodes: &mut usize) -> Int
             let mut le_coeffs = BTreeMap::new();
             le_coeffs.insert(var, 1);
             let le = Lin {
-                coeffs: le_coeffs.clone(),
+                coeffs: le_coeffs,
                 constant: -floor,
             };
             let mut le_constraints = constraints.to_vec();
             le_constraints.push(le);
-            let le_result = integer_feasible(&le_constraints, depth + 1, nodes);
+            let le_result = integer_feasible_captured(&le_constraints, depth + 1, nodes, capture);
             if le_result == IntResult::Feasible {
                 return IntResult::Feasible;
             }
@@ -11763,8 +12614,8 @@ fn integer_feasible(constraints: &[Lin], depth: usize, nodes: &mut usize) -> Int
             };
             let mut ge_constraints = constraints.to_vec();
             ge_constraints.push(ge);
-            let ge_result = integer_feasible(&ge_constraints, depth + 1, nodes);
-            combine_int_branches(le_result, ge_result)
+            let ge_result = integer_feasible_captured(&ge_constraints, depth + 1, nodes, capture);
+            combine_int_branches_with(constraints, var, floor, le_result, ge_result, capture)
         }
     }
 }
@@ -11986,22 +12837,35 @@ mod tests {
 
     #[test]
     fn solver_budget_causes_and_branch_combination() {
+        let mut probe_nodes = 0usize;
+        let infeasible = integer_feasible(&[Lin::constant(1)], 0, &mut probe_nodes);
+        assert!(matches!(infeasible, IntResult::Infeasible(_)));
+        let no_constraints: Vec<Lin> = Vec::new();
         assert_eq!(
             combine_int_branches(
+                &no_constraints,
+                0,
+                0,
                 IntResult::Unknown(UnknownCause::IntegerSolverLimit),
-                IntResult::Infeasible
+                infeasible.clone()
             ),
             IntResult::Unknown(UnknownCause::IntegerSolverLimit)
         );
         assert_eq!(
             combine_int_branches(
-                IntResult::Infeasible,
+                &no_constraints,
+                0,
+                0,
+                infeasible.clone(),
                 IntResult::Unknown(UnknownCause::IntegerSolverOverflow)
             ),
             IntResult::Unknown(UnknownCause::IntegerSolverOverflow)
         );
         assert_eq!(
             combine_int_branches(
+                &no_constraints,
+                0,
+                0,
                 IntResult::Unknown(UnknownCause::IntegerSolverOverflow),
                 IntResult::Unknown(UnknownCause::IntegerSolverLimit)
             ),
@@ -12009,14 +12873,35 @@ mod tests {
         );
         assert_eq!(
             combine_int_branches(
+                &no_constraints,
+                0,
+                0,
                 IntResult::Unknown(UnknownCause::IntegerSolverLimit),
                 IntResult::Feasible
             ),
             IntResult::Feasible
         );
         assert_eq!(
-            combine_int_branches(IntResult::Infeasible, IntResult::Infeasible),
-            IntResult::Infeasible
+            combine_int_branches(
+                &no_constraints,
+                0,
+                0,
+                infeasible.clone(),
+                infeasible.clone()
+            ),
+            IntResult::Infeasible(IntWitness::Split {
+                constraints: Vec::new(),
+                var: 0,
+                floor: 0,
+                le: Box::new(match infeasible.clone() {
+                    IntResult::Infeasible(witness) => witness,
+                    _ => unreachable!(),
+                }),
+                ge: Box::new(match infeasible {
+                    IntResult::Infeasible(witness) => witness,
+                    _ => unreachable!(),
+                }),
+            })
         );
 
         let mut constraints = Vec::new();
@@ -12058,6 +12943,190 @@ mod tests {
         assert_eq!(
             fresh.unknown_causes(),
             vec![UnknownCause::StringOriginBudget]
+        );
+    }
+
+    #[test]
+    fn proved_obligations_mint_and_replay_zero_search_witnesses() {
+        let x = Lin::var(1u64);
+        let x_le_0 = bf_le(x.clone());
+        let x_ge_1 = bf_le(x.neg().expect("neg").add_const(1).expect("add"));
+        let x_ge_2 = bf_le(x.neg().expect("neg").add_const(2).expect("add"));
+        let contradiction = BF::Le(Lin::constant(1));
+        let witness = mint_witness(&contradiction).expect("linear witness");
+        assert_eq!(replay_witness(&witness), Ok(()));
+
+        let mut wrong_formula = witness.clone();
+        wrong_formula.counterexample = x_le_0.clone();
+        assert!(replay_witness(&wrong_formula).is_err());
+
+        let mut bad_step = witness.clone();
+        if let FormulaRefutation::Dnf { ref mut cubes, .. } = bad_step.refutation {
+            let IntWitness::Linear(linear) = cubes.first_mut().expect("cube witness") else {
+                panic!("expected linear cube witness");
+            };
+            let step = linear.steps.last_mut().expect("steps");
+            step.row.rhs = Rat::zero();
+        } else {
+            panic!("expected DNF certificate");
+        }
+        assert_eq!(replay_witness(&bad_step), Err(WitnessError::BadStep));
+
+        let mut nodes = 0usize;
+        let combine_constraints = vec![x.clone(), x.neg().expect("neg").add_const(1).expect("add")];
+        let mut combine_witness =
+            match integer_feasible_captured(&combine_constraints, 0, &mut nodes, true) {
+                IntResult::Infeasible(witness) => witness,
+                other => panic!("expected combine infeasibility: {other:?}"),
+            };
+        let expected_combine = match &combine_witness {
+            IntWitness::Linear(linear) => linear.constraints.clone(),
+            _ => panic!("expected linear combine witness"),
+        };
+        if let IntWitness::Linear(ref mut linear) = combine_witness {
+            let step = linear
+                .steps
+                .iter_mut()
+                .find(|step| matches!(step.kind, LinearStepKind::Combine { .. }))
+                .expect("combine step");
+            if let LinearStepKind::Combine { left_scale, .. } = &mut step.kind {
+                left_scale.num = -1;
+            }
+        }
+        assert_eq!(
+            replay_int_witness(&combine_witness, &expected_combine),
+            Err(WitnessError::BadCombination)
+        );
+
+        let mut bad_conclusion = witness.clone();
+        if let FormulaRefutation::Dnf { ref mut cubes, .. } = bad_conclusion.refutation {
+            let IntWitness::Linear(linear) = cubes.first_mut().expect("cube witness") else {
+                panic!("expected linear cube witness");
+            };
+            linear.conclusion = linear.steps.len();
+        }
+        assert_eq!(replay_witness(&bad_conclusion), Err(WitnessError::BadStep));
+
+        let unit = bf_and(vec![BF::Var(7), bf_not(BF::Var(7))]);
+        let unit_witness = mint_witness(&unit).expect("unit witness");
+        assert_eq!(
+            unit_witness.refutation,
+            FormulaRefutation::UnitContradiction
+        );
+        assert_eq!(replay_witness(&unit_witness), Ok(()));
+        let forged_unit = ProofWitness {
+            counterexample: x_le_0.clone(),
+            refutation: FormulaRefutation::UnitContradiction,
+        };
+        assert_eq!(
+            replay_witness(&forged_unit),
+            Err(WitnessError::FormulaMismatch)
+        );
+
+        let disjunction = bf_and(vec![
+            x_le_0.clone(),
+            bf_or(vec![x_ge_1.clone(), x_ge_2.clone()]),
+        ]);
+        let or_witness = mint_witness(&disjunction).expect("disjunction witness");
+        assert_eq!(replay_witness(&or_witness), Ok(()));
+        let mut broken_certificate = or_witness.clone();
+        if let FormulaRefutation::Dnf {
+            ref mut certificate,
+            ..
+        } = broken_certificate.refutation
+        {
+            if let DnfCertificate::And { parts, .. } = certificate
+                && let Some(DnfCertificate::Or { parts: options }) = parts.last_mut()
+            {
+                options.pop();
+            } else {
+                panic!("expected DNF And/Or certificate");
+            }
+        } else {
+            panic!("expected DNF certificate");
+        }
+        assert_eq!(
+            replay_witness(&broken_certificate),
+            Err(WitnessError::SplitMismatch)
+        );
+
+        let split_var = 99u64;
+        let true_branch = bf_and(vec![disjunction.clone(), BF::Var(split_var)]);
+        let false_branch = bf_and(vec![
+            disjunction.clone(),
+            BF::Not(Box::new(BF::Var(split_var))),
+        ]);
+        let split_witness = ProofWitness {
+            counterexample: disjunction.clone(),
+            refutation: FormulaRefutation::BoolSplit {
+                var: split_var,
+                when_true: Box::new(mint_witness(&true_branch).expect("true branch").refutation),
+                when_false: Box::new(
+                    mint_witness(&false_branch)
+                        .expect("false branch")
+                        .refutation,
+                ),
+            },
+        };
+        assert_eq!(replay_witness(&split_witness), Ok(()));
+        let mut broken_split = split_witness.clone();
+        if let FormulaRefutation::BoolSplit {
+            ref mut when_false, ..
+        } = broken_split.refutation
+        {
+            *when_false = Box::new(forged_unit.refutation.clone());
+        }
+        assert_eq!(
+            replay_witness(&broken_split),
+            Err(WitnessError::FormulaMismatch)
+        );
+
+        let parent_constraints = vec![Lin::constant(1)];
+        let var = 3u64;
+        let floor = 0i128;
+        let mut le_constraints = parent_constraints.clone();
+        le_constraints.push(Lin {
+            coeffs: BTreeMap::from([(var, 1)]),
+            constant: 0,
+        });
+        let mut ge_constraints = parent_constraints.clone();
+        ge_constraints.push(Lin {
+            coeffs: BTreeMap::from([(var, -1)]),
+            constant: 1,
+        });
+        let mut nodes = 0usize;
+        let le = match integer_feasible_captured(&le_constraints, 0, &mut nodes, true) {
+            IntResult::Infeasible(witness) => witness,
+            other => panic!("expected infeasible LE branch: {other:?}"),
+        };
+        let ge = match integer_feasible_captured(&ge_constraints, 0, &mut nodes, true) {
+            IntResult::Infeasible(witness) => witness,
+            other => panic!("expected infeasible GE branch: {other:?}"),
+        };
+        let split = IntWitness::Split {
+            constraints: parent_constraints.clone(),
+            var,
+            floor,
+            le: Box::new(le),
+            ge: Box::new(ge),
+        };
+        assert_eq!(replay_int_witness(&split, &parent_constraints), Ok(()));
+        let bad_split = IntWitness::Split {
+            constraints: parent_constraints.clone(),
+            var,
+            floor: 1,
+            le: match &split {
+                IntWitness::Split { le, .. } => le.clone(),
+                _ => unreachable!(),
+            },
+            ge: match &split {
+                IntWitness::Split { ge, .. } => ge.clone(),
+                _ => unreachable!(),
+            },
+        };
+        assert_eq!(
+            replay_int_witness(&bad_split, &parent_constraints),
+            Err(WitnessError::BadConstraint)
         );
     }
 

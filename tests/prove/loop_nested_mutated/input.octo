@@ -1,0 +1,78 @@
+struct Bag:
+    items: List[Int]
+
+def bump(x: mut ref Int) -> None:
+    x = x + 1
+
+def nested_call(x: Int, n: Int) -> Int:
+    requires n >= 0 and x >= 0
+    ensures result >= 0
+    i = 0
+    while i < n:
+        invariant x >= 0 and i >= 0
+        j = 0
+        while j < n:
+            invariant x >= 0 and j >= 0
+            bump(x)
+            j = j + 1
+        i = i + 1
+    return x
+
+def nested_aggregate(b: Bag, n: Int) -> Int:
+    requires n >= 0 and len(b.items) >= 1 and b.items[0] >= 0
+    ensures result >= 0
+    i = 0
+    while i < n:
+        invariant i >= 0 and b.items[0] >= 0
+        j = 0
+        while j < n:
+            invariant j >= 0 and b.items[0] >= 0
+            b.items[0] = 1
+            j = j + 1
+        i = i + 1
+    return b.items[0]
+
+def nested_missing_inner_invariant(b: Bag, n: Int) -> Int:
+    requires n >= 0 and len(b.items) >= 1 and b.items[0] >= 0
+    ensures result >= 0
+    i = 0
+    while i < n:
+        invariant i >= 0 and b.items[0] >= 0
+        j = 0
+        while j < n:
+            invariant j >= 0
+            b.items[0] = 1
+            j = j + 1
+        i = i + 1
+    return b.items[0]
+
+def nested_bad_entry(x: Int, n: Int) -> Int:
+    requires n >= 0
+    ensures result >= 0
+    i = 0
+    while i < n:
+        invariant x >= 0 and i >= 0
+        j = 0
+        while j < n:
+            invariant x >= 0 and j >= 0
+            bump(x)
+            j = j + 1
+        i = i + 1
+    return x
+
+def nested_wrong_preserve(x: Int, n: Int) -> Int:
+    requires n >= 0 and x >= 0
+    ensures result <= 5
+    i = 0
+    while i < n:
+        invariant x >= 0 and x <= 5 and i >= 0
+        j = 0
+        while j < n:
+            invariant j >= 0 and x >= 0 and x <= 5
+            bump(x)
+            j = j + 1
+        i = i + 1
+    return x
+
+def main():
+    return

@@ -1,0 +1,6 @@
+nested_call: ensures `result >= 0`: proved
+nested_aggregate: ensures `result >= 0`: proved
+nested_missing_inner_invariant: ensures `result >= 0`: unknown
+nested_bad_entry: ensures `result >= 0`: unknown
+nested_wrong_preserve: ensures `result <= 5`: unknown
+summary: 2 proved, 0 failed, 3 unknown

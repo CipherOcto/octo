@@ -1,0 +1,153 @@
+# Backends, ABI, runtime, and toolchain (worker guide)
+
+> **Canonical docs:** [docs/design.md](../../../docs/design.md), [docs/decisions.md](../../../docs/decisions.md), [docs/ci-matrix.md](../../../docs/ci-matrix.md), [docs/benchmarks.md](../../../docs/benchmarks.md). Read this guide before changing that area; the
+> canonical documents above own semantics and measurements, and this guide
+> records working invariants and decision pointers that must stay consistent
+> with them. See the root [AGENTS.md](../../AGENTS.md) for repository rules and
+> the other worker guides.
+
+- **One LLVM backend.** LLVM IR is emitted as text and compiled by
+  `clang-19` (or `OCTO_CLANG`). Do not add inkwell/llvm-sys, Cranelift, a JIT,
+  or a C99 backend. The freestanding wasm32 library target is part of the
+  design as of D029 and uses the same textual IR and `clang-19`/`wasm-ld`
+  (`--library --target wasm32-unknown-unknown`, zero imports); do not add
+  WASI, standalone wasm executables/`@main`, host imports, or a second wasm
+  backend without a new recorded decision. D107 direction: keep the textual
+  path and external Clang, but introduce a typed textual LLVM IR model/
+  builder, Clang/LLVM version/feature gate, and centralized type/ABI/naming
+  path before modules/generics; do not add LLVM C API bindings.
+- **Acceleration substrate (D112):** target/CPU/optimization selection lives
+  in `crates/compiler/src/target.rs` (`TargetProfile`); defaults remain native
+  `-O0 -g` and wasm `-O0` (+ `-nostdlib`), and opt-in `--opt
+  <0|1|2|3|s|z>` / `--cpu <generic|native|x86-64-v2|v3|v4|wasm-simd128>` on
+  `build`/`run` are validated per target and hashed into cache keys. The typed
+  textual IR model includes vector types (`<N x T>`), extra binary ops, and
+  lane extract/insert instructions as the SIMD foundation with no language
+  surface yet. Do not add language-level SIMD/float/tensor types or intrinsics,
+  threads/parallel runtime APIs, GPU/Burn integration, LTO/PGO, or
+  profile-override environment variables without a new recorded decision and
+  tests; keep the default dev profile fast and default IR snapshots unchanged.
+- **No exceptions or unwinding.** Bugs, bounds failures, and failed contracts
+  abort with a source-located message. No proof assistant, no dependent types,
+  no verified backend, no self-hosting in the prototype.
+- **Bootstrap:** Rust stable (1.96.0 on the current host), Cargo workspace,
+  no Bazel. Runtime is a `#![no_std]` Rust staticlib with `panic = "abort"` and
+  a C ABI (`extern "C"`), linked by Clang. Port the runtime to the new language
+  only after the language stabilizes.
+- **No `unsafe` in programs written in the new language.** General C FFI is
+  out of scope; the narrow Rust interop bridge in both directions is the only
+  exception, and it must stay explicit and auditable:
+  - stable C ABI: `extern "C":` + `--link`, `export "C"` + `--library` +
+    `runtime --host` (design §3.5, D016–D025);
+  - C ABI lists (D036, D095, D097): `List[T]` over `Int`, `Bool`, `Str`, and
+    recursively nested lists maps to `%T.CList { ptr, i64 }` with ownership
+    transfer in both directions (octo->Rust moves the local; Rust->octo
+    wrapper takes ownership and octo drops/frees; returns are caller-owned
+    and freed with `octo_free`; `Int` elements are contiguous `i64`, `Bool`
+    elements one byte `0`/`1`, `Str` elements are `%T.CStr { ptr, i64 }` whose
+    string buffers also transfer ownership with non-owned octo elements
+    cloned via `octo_str_clone`, and nested-list elements are `%T.CList`
+    converted recursively with every level's array ownership transferring;
+    `%T.CList` is emitted only when used). Scalar `Option[Int]`/`Option[Bool]`
+    map to `%T.COption { i64, i64 }` (tag 0 `Some`, 1 `None`, `i64` payload;
+    copy values, D100), and affine `Option[Str]` maps to
+    `%T.COptionStr { i64, %T.CStr }` (tag 0 `Some`, 1 `None`; string ownership
+    transfers in both directions and non-owned octo strings are cloned via
+    `octo_str_clone`; native SysV uses `sret`/`byval` for the 24-byte
+    aggregate, wasm32 keeps flattened `(tag, ptr, len)` params and 24-byte
+    sret returns, D101), affine `Option[List[T]]` maps to
+    `%T.COptionList { i64, %T.CList }` over supported list element types with
+    recursive list ownership transfer and the same native/wasm lowering
+    (D102), and scalar `Result[ok, err]` over `Int`/`Bool` payloads maps to
+    `%T.CResult { i64, i64 }` (tag 0 `Ok`, tag 1 `Err`, `i64`/normalized
+    `Bool` payload; copy value, direct native lowering, flattened wasm32
+    params with 16-byte sret return, D103), and affine `Result[Str, Str]` maps
+    to `%T.CResultStr { i64, %T.CStr }` (tag 0 `Ok`, tag 1 `Err`;
+    active-variant string ownership transfer with non-owned clones and
+    inactive-payload normalization; native SysV `sret`/`byval` for the
+    24-byte aggregate, flattened wasm32 params with 24-byte sret return,
+    D104); list elements never include options or results and
+    `Option[Result[...]]` stays rejected. Other element types/aggregates,
+    nested options, mixed/non-scalar `Result` payloads, references, and all
+    lists/options/results on the native Rust ABI stay rejected (`E0009`). The
+    same wrappers apply to freestanding wasm32 C exports.
+  - D393 replaces the C export/extern six-GP-slot wrapper limit with a shared
+    SysV x86-64 argument placement planner in `abi.rs`: scalar/`Str`/list/
+    option/result/struct/enum/tuple arguments fill six GP slots (hidden
+    `sret` reserves slot 0), two-slot aggregates spill whole to the stack
+    (`byval` on LLVM, inline words on owned) instead of splitting, memory
+    aggregates are always stack-placed and do not consume GP slots, outgoing
+    stack areas are 16-byte aligned, and signatures fail only when stack bytes
+    exceed signed 32-bit displacements. The pinned Rust ABI profile stays
+    six-slot.
+  - pinned native Rust ABI: `extern "Rust":` / `export "Rust"` and
+    `build --rust-crate` generated Rust crates (D026–D028), pinned to the
+    measured `rust-1.96.0-x86_64-unknown-linux-gnu` profile (no aggregates or
+    owned `Str` returns on the native ABI; C ABI remains the stable boundary).
+  Library mode keeps octo internals `internal` and emits no `@main`; Rust
+  `std` hosts link octo libraries plus one host-compatible runtime archive
+  (never the full runtime). Callbacks, threads, and manifest-driven Cargo
+  automation are deferred.
+  - freestanding wasm32 library module: `--library --target
+    wasm32-unknown-unknown` on `build`/`emit`, `export "C"` only (exactly one
+    C export required; `extern` declarations, `export "Rust"`, `--link`, and
+    `--rust-crate` rejected), `"wasm-export-name"` + `@llvm.used` exports,
+    memory + `octo_alloc`/`octo_free`/`octo_runtime_finish` exported, and
+    the zero-import `#![no_std]` runtime in `crates/runtime/src/wasm.rs`
+    (D029). That runtime is compiled by `build.rs` with
+    `rustc --target wasm32-unknown-unknown -C panic=abort`, so the compiler
+    build requires the `wasm32-unknown-unknown` rustup target; runtime C ABI
+    lengths must stay `i64` to match the IR declarations. Native IR snapshots
+    must stay unchanged (wasm attributes/`@llvm.used` are gated on
+    `Target::Wasm32`). Freestanding wasm has no stdout: `octo_print*` and
+    `octo_abort` trap via `unreachable`.
+## Toolchain
+
+- `rust-toolchain.toml`: Rust 1.96.0.
+- Reference backend: `/usr/bin/clang-19`. Also available:
+  `/usr/lib/llvm-19/bin/{clang,llc,opt,wasm-ld}`.
+- The compiler driver resolves Clang in this order: `OCTO_CLANG` environment
+  variable, then `clang-19`, then a clear diagnostic. Never silently fall back
+  to `clang` 10 on this host.
+- llvm-19 is the pinned reference. Newer LLVM versions are tested through the
+  same textual-IR tests; upgrading is a driver change, not a compiler rewrite.
+- Clang/LLVM CI matrix (D035): `scripts/ci.sh [clang ...]` is the local gate
+  (`cargo fmt --all -- --check`, then `OCTO_CLANG=<clang> cargo test
+  --workspace` per executable, default `clang-19`);
+  `.github/workflows/ci.yml` runs the same gate on Ubuntu 24.04 with Clang
+  19/20/23 from `apt.llvm.org/noble` plus `lld-<N>`, Rust 1.96.0 with the
+  wasm target, and Node 22. Every CLI test helper must keep inheriting
+  `OCTO_CLANG` (never remove it) so each matrix leg exercises the selected
+  compiler; `OCTO_RUNTIME` stays removed. Measured legs and the honest
+  "workflow not run on GitHub" note are in `docs/ci-matrix.md` and D035.
+- `clang-19 --target=wasm32-unknown-unknown` drives `wasm-ld`; the
+  `wasm32-unknown-unknown` Rust target must be installed for `build.rs` to
+  compile the freestanding wasm runtime (D029). Node 22 is the wasm host used
+  by tests/examples (`tests/wasm/host.mjs`, `examples/wasm_host.mjs`).
+- Native `build`/`run` without `--link` use a warm executable cache (D030)
+  keyed by IR, Clang path/version, runtime digest, and compile flags; entries
+  live under `$XDG_CACHE_HOME/octo` or `$HOME/.cache/octo`. `OCTO_CACHE=0`
+  disables the cache, `OCTO_CACHE_DIR` overrides the directory (empty is an
+  error), and tests should isolate caches with `OCTO_CACHE_DIR`. `--link`
+  builds bypass the cache; D134 caches native static-library archives
+  (`lib-<digest>`, keyed by IR, Clang path/version, `ar` path/version, and
+  flags), freestanding wasm library modules (`wasm-<digest>`, keyed by target
+  triple, IR, Clang path/version, embedded wasm runtime digest, flags, and
+  runtime export symbols), and generated `--rust-crate` archives (library
+  cache). `crates/compiler/build.rs` exposes the embedded runtime digests as
+  `OCTO_RUNTIME_DIGEST` and `OCTO_WASM_RUNTIME_DIGEST`; keep its digest
+  helper in sync with `driver::cache_digest`.
+- Record development-loop timings with
+  `cargo test -p octo-cli --test baseline -- --ignored --nocapture` and
+  append dated results to `docs/benchmarks.md`; the harness makes no timing
+  assertions and no performance budgets are enforced. Compiler phase timings
+  are printed to stderr by `octo check|emit --self-profile` and can be saved
+  and compared with `octo-dev bench save|compare` (host/toolchain context is
+  always recorded; no test asserts timings) (D386).
+- `octo test <file> [-k <text>] [--list]` (D031): `-k` is a case-sensitive
+  substring filter on test names applied to both running and listing;
+  `--list` prints matching names one per line in declaration order with no
+  summary; a filter matching zero tests exits 2 with an explicit error on
+  stderr and empty stdout; usage errors exit 2. Keep this behavior stable
+  unless a new decision extends it (no regex/tags/seeds/parallelism yet).
+

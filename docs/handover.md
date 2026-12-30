@@ -166,7 +166,10 @@ interface v6 trait/impl generic parameters, and D393 adds shared SysV C-ABI
 argument placement in `abi.rs` driving LLVM and owned x86-64 export/extern
 wrappers and calls (six-GP-slot stack arguments, 16-byte-aligned stack areas,
 `byval`/inline stack-spilled aggregates, signed 32-bit stack budget, pinned
-Rust ABI kept six-slot) (see the latest decision entries).
+Rust ABI kept six-slot), and D394 splits the root `AGENTS.md` into a concise
+index under the 32 KiB runtime context budget with package-local
+compiler/tooling worker guides linked from it and `octo-dev audit`
+enforcement (see the latest decision entries).
 
 The canonical pipeline is:
 
@@ -180,7 +183,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-29, current D393 suite):
+Measured on the current host (2026-12-29, current D394 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -2331,6 +2334,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   parameters transfer buffer ownership: Rust hosts must allocate payloads
   with `octo_alloc` (static string pointers are invalid), and Rust bridges
   must `octo_free` consumed `Option[Str]` buffers.
+- **Worker-guide context budget (D394):** keep root `AGENTS.md` at or under
+  32 KiB and add domain detail only in the registered package-local guides
+  (`crates/compiler/guides/{frontend,ownership-dataflow,proof,backends}.md`,
+  `crates/devtool/guides/tooling.md`). Each guide must link `AGENTS.md` and
+  its canonical docs, must not claim a canonical role or duplicate suite-total
+  labels, and joins the decision/error-code audit scans; register any new
+  guide in `WORKER_GUIDES` in `crates/devtool/src/lib.rs`.
 - **Measured vs target:** counts above are measured; timing results are
   measured in `docs/benchmarks.md` (no timing budgets are asserted), and
   matrix results are measured in `docs/ci-matrix.md`. Do not state unmeasured
@@ -2338,10 +2348,15 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D393 is the latest recorded slice (shared SysV C-ABI argument placement in
-`abi.rs` driving LLVM and owned x86-64 export/extern wrappers and calls, wide
-scalar/`Bool`/`Str`/`Option[Str]`/`sret` differential tests, and `byval` stack
-aggregates), with D392 immediately preceding it (generic trait method
+D394 is the latest recorded slice (root `AGENTS.md` reduced to a concise index
+under the 32 KiB runtime context budget, detailed invariants split into five
+package-local compiler/tooling worker guides linking canonical docs, and
+`octo-dev audit` enforcing the budget, guide presence/links, and guide
+content constraints with unit and integration tests), following D393 (shared
+SysV C-ABI argument placement in `abi.rs` driving LLVM and owned x86-64
+export/extern wrappers and calls, wide scalar/`Bool`/`Str`/`Option[Str]`/`sret`
+differential tests, and `byval` stack aggregates), with D392 immediately
+preceding it (generic trait method
 signatures, trait-qualified calls, generic impl targets with recursive bound
 checking, and interface v6 trait/impl generic parameters, with
 parser/formatter/resolver/interface tests, run/oracle/trace/UI coverage),

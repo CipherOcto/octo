@@ -20862,3 +20862,53 @@ Solution implemented in the driver/compiler:
   `docs/handover.md` current state and immediate next slice, `docs/plan.md`
   history, `docs/ci-matrix.md` workspace marker, `AGENTS.md` C ABI summary,
   and `README.md` decision range.
+
+## D394 — Package-local worker guides and root context budget — 2026-12-29 — accepted
+
+- **Context:** the root `AGENTS.md` carried every domain invariant in one
+  file and exceeded the 32 KiB runtime context budget; C10.1 requires a short
+  package-local worker-guide split that links canonical docs without
+  duplicating invariants and keeps the root file within the runtime context
+  budget.
+- **Decision:** keep root `AGENTS.md` as the concise canonical role/repository
+  rules/invariant index and move detailed domain invariants into five
+  package-local worker guides: `crates/compiler/guides/frontend.md`,
+  `crates/compiler/guides/ownership-dataflow.md`,
+  `crates/compiler/guides/proof.md`, `crates/compiler/guides/backends.md`, and
+  `crates/devtool/guides/tooling.md`. Each guide links the root `AGENTS.md`
+  and its canonical docs and records decision pointers without claiming a
+  canonical role or duplicating measured totals. Extend `octo-dev audit`
+  (D394 rule) to require:
+  - root `AGENTS.md` at or under `AGENTS_CONTEXT_BUDGET_BYTES` (32 KiB) with a
+    `## Worker guides` section linking every registered guide;
+  - each registered worker guide present, non-empty, linking `AGENTS.md` and
+    every canonical document registered for that area;
+  - no `> **Canonical role:**` banner and no duplicated suite-total labels in
+    worker guides; worker guides join the decision-reference and diagnostic-code
+    scans in `octo-dev audit`.
+- **Implementation:** `crates/devtool/src/lib.rs` (`AGENTS_CONTEXT_BUDGET_BYTES`,
+  `WORKER_GUIDES`, `check_agents_guide_text`, `check_worker_guide_text`,
+  `audit_worker_guides`, audit wiring and scans), the five worker guides, and
+  the shortened root `AGENTS.md`.
+- **Tests and measured evidence (2026-12-29):**
+  - Compiler unit tests: none added (documentation/tooling change); workspace
+    suite counts are in the generated handover block.
+  - Devtool unit tests (`crates/devtool/src/lib.rs`):
+    `worker_guide_gate_enforces_root_context_budget_and_links` (missing
+    section/guide links, exact-budget acceptance, over-budget rejection) and
+    `worker_guide_gate_requires_canonical_links_and_forbids_totals` (empty
+    guide, missing root/canonical links, duplicated suite totals, clean guide).
+  - Devtool integration test
+    (`crates/devtool/tests/devtool.rs`):
+    `root_agent_guide_lists_worker_guides_within_context_budget` checks the
+    real root size, guide links, and absence of generated suite labels.
+  - `cargo test --workspace` and the Clang 19/20/23 matrix are recorded in
+    `docs/ci-matrix.md`.
+- **Non-goals kept:** no token-compression/context/delta CLI surface or new
+  `octo --help` flags (C10.2 stays deferred and measured), no new `octo-dev`
+  inspection command, no duplicated measured totals or decision history in
+  worker guides, and no weakening of the canonical-document role gate.
+- **Canonical docs:** `AGENTS.md` guide index and audit-rule summary,
+  `docs/forward-design.md` §14 C10.1, `docs/plan.md` history,
+  `docs/handover.md` current state, pitfalls, and immediate next slice,
+  `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

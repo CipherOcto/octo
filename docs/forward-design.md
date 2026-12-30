@@ -3657,8 +3657,14 @@ stabilizes.
    any token-compression surface. Implemented in D387: repository-only
    `octo-dev map`, `show`, and `deps` single-file deterministic queries
    (module map, declaration detail, transitive post-order imports with cycle
-   errors and repository-relative paths); the package-local guide split and
-   token-compression interface remain open.
+   errors and repository-relative paths). Implemented in D394: the root
+   `AGENTS.md` is a concise index within the 32 KiB runtime context budget,
+   detailed invariants live in package-local worker guides
+   (`crates/compiler/guides/{frontend,ownership-dataflow,proof,backends}.md`
+   and `crates/devtool/guides/tooling.md`) linking canonical docs, and
+   `octo-dev audit` enforces the budget, guide presence/links, and
+   guide-content constraints with unit and integration tests. The
+   token-compression interface remains deferred to C10.2.
 2. **C10.2 agent-facing context interface (deferred, measured).** Before any
    token-compression/context/delta CLI surface, build a documented measurement
    harness over a corpus measuring total tokens (generation + context +

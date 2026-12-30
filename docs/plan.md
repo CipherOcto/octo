@@ -990,7 +990,11 @@ semantics, tests, and measurements.
      trait/impl generic parameters, and D393 adds a shared SysV C-ABI argument
      placement planner driving LLVM and owned x86-64 export/extern wrappers and
      calls with stack arguments, whole-value `byval`/inline aggregate spill, and
-     a signed-32-bit stack budget.
+     a signed-32-bit stack budget, and D394 splits the oversized root agent
+     guide into package-local compiler/tooling worker guides that link
+     canonical docs, keeps the root file under the 32 KiB runtime context
+     budget, and adds `octo-dev audit` budget/link enforcement with unit and
+     integration tests.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

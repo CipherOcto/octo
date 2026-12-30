@@ -59,6 +59,40 @@ fn audit_and_counts_check_are_clean() {
 }
 
 #[test]
+fn root_agent_guide_lists_worker_guides_within_context_budget() {
+    let root = repo_root();
+    let agents = fs::read_to_string(root.join("AGENTS.md")).expect("AGENTS.md exists");
+    assert!(
+        agents.len() <= 32 * 1024,
+        "AGENTS.md is {} bytes, over the 32 KiB context budget",
+        agents.len()
+    );
+    assert!(agents.contains("## Worker guides"));
+    for guide in [
+        "crates/compiler/guides/frontend.md",
+        "crates/compiler/guides/ownership-dataflow.md",
+        "crates/compiler/guides/proof.md",
+        "crates/compiler/guides/backends.md",
+        "crates/devtool/guides/tooling.md",
+    ] {
+        assert!(agents.contains(guide), "AGENTS.md does not link {guide}");
+        let text = fs::read_to_string(root.join(guide)).expect("worker guide exists");
+        assert!(
+            text.contains("AGENTS.md"),
+            "{guide} does not link the root AGENTS.md"
+        );
+        assert!(
+            text.contains("docs/design.md"),
+            "{guide} does not link docs/design.md"
+        );
+        assert!(
+            !text.contains("compiler unit tests"),
+            "{guide} duplicates the generated suite-total label"
+        );
+    }
+}
+
+#[test]
 fn counts_prints_derived_facts() {
     let output = dev().arg("counts").output().expect("counts starts");
     assert!(output.status.success());

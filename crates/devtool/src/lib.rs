@@ -22,6 +22,48 @@ pub const COUNTS_BEGIN: &str = "<!-- octo-dev counts begin -->";
 /// Marker that closes the generated counts block in `docs/handover.md`.
 pub const COUNTS_END: &str = "<!-- octo-dev counts end -->";
 
+/// Root agent guide size budget enforced by `octo-dev audit` (D394).
+pub const AGENTS_CONTEXT_BUDGET_BYTES: usize = 32 * 1024;
+
+/// Package-local worker guides linked from the root `AGENTS.md` (D394),
+/// paired with the canonical docs each guide must link.
+pub const WORKER_GUIDES: &[(&str, &[&str])] = &[
+    (
+        "crates/compiler/guides/frontend.md",
+        &["docs/design.md", "docs/decisions.md", "docs/plan.md"],
+    ),
+    (
+        "crates/compiler/guides/ownership-dataflow.md",
+        &[
+            "docs/design.md",
+            "docs/decisions.md",
+            "docs/forward-design.md",
+        ],
+    ),
+    (
+        "crates/compiler/guides/proof.md",
+        &["docs/design.md", "docs/decisions.md", "docs/handover.md"],
+    ),
+    (
+        "crates/compiler/guides/backends.md",
+        &[
+            "docs/design.md",
+            "docs/decisions.md",
+            "docs/ci-matrix.md",
+            "docs/benchmarks.md",
+        ],
+    ),
+    (
+        "crates/devtool/guides/tooling.md",
+        &[
+            "docs/design.md",
+            "docs/decisions.md",
+            "docs/handover.md",
+            "docs/forward-design.md",
+        ],
+    ),
+];
+
 /// Canonical document roles and their required exact banner lines (D124).
 pub const CANONICAL_DOC_ROLES: &[(&str, &str)] = &[
     (
@@ -2632,6 +2674,69 @@ fn audit_doc_roles(root: &Path, findings: &mut Vec<String>) {
     }
 }
 
+fn check_agents_guide_text(text: &str, findings: &mut Vec<String>) {
+    let bytes = text.len();
+    if bytes > AGENTS_CONTEXT_BUDGET_BYTES {
+        findings.push(format!(
+            "AGENTS.md is {bytes} bytes, over the {AGENTS_CONTEXT_BUDGET_BYTES}-byte runtime context budget; move detail into package-local worker guides"
+        ));
+    }
+    if !text.contains("## Worker guides") {
+        findings.push(
+            "AGENTS.md is missing the `## Worker guides` section linking package-local guides"
+                .to_string(),
+        );
+    }
+    for (guide, _) in WORKER_GUIDES {
+        if !text.contains(guide) {
+            findings.push(format!(
+                "AGENTS.md must link package-local worker guide `{guide}`"
+            ));
+        }
+    }
+}
+
+fn check_worker_guide_text(
+    file: &str,
+    text: &str,
+    canonical_docs: &[&str],
+    findings: &mut Vec<String>,
+) {
+    if text.trim().is_empty() {
+        findings.push(format!("{file} is empty"));
+        return;
+    }
+    if !text.contains("AGENTS.md") {
+        findings.push(format!("{file} must link the root `AGENTS.md`"));
+    }
+    for doc in canonical_docs {
+        if !text.contains(doc) {
+            findings.push(format!("{file} must link canonical document `{doc}`"));
+        }
+    }
+    if text.contains("> **Canonical role:**") {
+        findings.push(format!(
+            "{file} is a worker guide, not a canonical document; link canonical docs instead of claiming a canonical role"
+        ));
+    }
+    check_no_suite_totals(file, text, findings);
+}
+
+fn audit_worker_guides(root: &Path, findings: &mut Vec<String>) {
+    match fs::read_to_string(root.join("AGENTS.md")) {
+        Ok(text) => check_agents_guide_text(&text, findings),
+        Err(error) => findings.push(format!("cannot read `AGENTS.md`: {error}")),
+    }
+    for (guide, canonical_docs) in WORKER_GUIDES {
+        match fs::read_to_string(root.join(guide)) {
+            Ok(text) => check_worker_guide_text(guide, &text, canonical_docs, findings),
+            Err(error) => findings.push(format!(
+                "missing package-local worker guide `{guide}`: {error}"
+            )),
+        }
+    }
+}
+
 fn defined_error_codes(root: &Path) -> Result<BTreeSet<String>, String> {
     let path = root.join("crates/compiler/src/diag.rs");
     let text = fs::read_to_string(&path)
@@ -2779,7 +2884,7 @@ pub fn audit(root: &Path) -> Vec<String> {
     match decision_ids(root) {
         Ok((max, valid, mut decision_findings)) => {
             findings.append(&mut decision_findings);
-            let doc_files = [
+            let mut doc_files = vec![
                 "AGENTS.md",
                 "README.md",
                 "docs/decisions.md",
@@ -2791,8 +2896,9 @@ pub fn audit(root: &Path) -> Vec<String> {
                 "docs/benchmarks.md",
                 "docs/research-notes.md",
             ];
+            doc_files.extend(WORKER_GUIDES.iter().map(|(guide, _)| *guide));
             scan_d_files(root, &doc_files, &valid, max, &mut findings);
-            let code_files = [
+            let mut code_files = vec![
                 "AGENTS.md",
                 "README.md",
                 "docs/design.md",
@@ -2801,6 +2907,7 @@ pub fn audit(root: &Path) -> Vec<String> {
                 "docs/plan.md",
                 "docs/ci-matrix.md",
             ];
+            code_files.extend(WORKER_GUIDES.iter().map(|(guide, _)| *guide));
             match defined_error_codes(root) {
                 Ok(codes) => scan_error_codes(root, &code_files, &codes, &mut findings),
                 Err(error) => findings.push(error),
@@ -2809,6 +2916,7 @@ pub fn audit(root: &Path) -> Vec<String> {
         Err(error) => findings.push(error),
     }
     audit_doc_roles(root, &mut findings);
+    audit_worker_guides(root, &mut findings);
     audit_fixtures(root, &mut findings);
     if let Err(error) = check_counts(root) {
         findings.push(error);
@@ -3014,6 +3122,95 @@ mod tests {
             &mut findings,
         );
         check_doc_role_text("docs/forward-design.md", &text, &mut findings);
+        assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
+    fn worker_guide_gate_enforces_root_context_budget_and_links() {
+        let mut findings = Vec::new();
+        check_agents_guide_text("# AGENTS\n", &mut findings);
+        assert!(
+            findings.iter().any(|f| f.contains("## Worker guides")),
+            "{findings:?}"
+        );
+        assert_eq!(
+            findings.iter().filter(|f| f.contains("must link")).count(),
+            WORKER_GUIDES.len()
+        );
+
+        let base = format!(
+            "## Worker guides\n{}\n",
+            WORKER_GUIDES
+                .iter()
+                .map(|(guide, _)| *guide)
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        assert!(base.len() < AGENTS_CONTEXT_BUDGET_BYTES);
+        let exact = format!(
+            "{base}{}",
+            "x".repeat(AGENTS_CONTEXT_BUDGET_BYTES - base.len())
+        );
+        assert_eq!(exact.len(), AGENTS_CONTEXT_BUDGET_BYTES);
+        let mut findings = Vec::new();
+        check_agents_guide_text(&exact, &mut findings);
+        assert!(findings.is_empty(), "{findings:?}");
+
+        let over = format!("{exact}x");
+        let mut findings = Vec::new();
+        check_agents_guide_text(&over, &mut findings);
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.contains("runtime context budget")),
+            "{findings:?}"
+        );
+    }
+
+    #[test]
+    fn worker_guide_gate_requires_canonical_links_and_forbids_totals() {
+        let mut findings = Vec::new();
+        check_worker_guide_text(
+            "crates/compiler/guides/proof.md",
+            "",
+            &["docs/design.md"],
+            &mut findings,
+        );
+        assert!(findings.iter().any(|f| f.contains("is empty")));
+
+        let mut findings = Vec::new();
+        check_worker_guide_text(
+            "crates/compiler/guides/proof.md",
+            "# Proof\nSee docs/design.md\ncompiler unit tests | 494 |\n",
+            &["docs/design.md", "docs/decisions.md"],
+            &mut findings,
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.contains("must link the root `AGENTS.md`")),
+            "{findings:?}"
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.contains("must link canonical document `docs/decisions.md`")),
+            "{findings:?}"
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.contains("duplicates measured totals")),
+            "{findings:?}"
+        );
+
+        let mut findings = Vec::new();
+        check_worker_guide_text(
+            "crates/compiler/guides/proof.md",
+            "# Proof\nSee [AGENTS.md](../../AGENTS.md) and docs/design.md.\n",
+            &["docs/design.md"],
+            &mut findings,
+        );
         assert!(findings.is_empty(), "{findings:?}");
     }
 

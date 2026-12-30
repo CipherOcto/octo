@@ -108,6 +108,47 @@ fn run_strip_proved_keeps_requires_checks() {
     assert!(err.contains("requires clause `x > 0` failed in function `fail_requires`"));
 }
 
+fn run_with_backend(args: &[&str], backend: Option<&str>) -> Output {
+    let mut command = octo();
+    if let Some(backend) = backend {
+        command.env("OCTO_BACKEND", backend);
+    }
+    command.args(args).output().expect("octo starts")
+}
+
+#[test]
+fn proved_strip_preserves_behavior_where_claims_hold() {
+    let fixture = "tests/strip/proved_agreement.octo";
+    let interpreter = run(&["trace", fixture]);
+    assert_eq!(interpreter.status.code(), Some(0));
+    assert_eq!(stdout(&interpreter), "42\n");
+
+    for backend in [None, Some("owned")] {
+        let unstripped = run_with_backend(&["run", fixture], backend);
+        assert_eq!(
+            unstripped.status.code(),
+            Some(0),
+            "unstripped run failed on {backend:?}: {}",
+            stderr(&unstripped)
+        );
+        assert_eq!(stdout(&unstripped), stdout(&interpreter));
+        assert_eq!(stderr(&unstripped), "");
+
+        let stripped = run_with_backend(&["run", fixture, "--strip-checks", "proved"], backend);
+        assert_eq!(
+            stripped.status.code(),
+            unstripped.status.code(),
+            "stripped run diverged on {backend:?}: {}",
+            stderr(&stripped)
+        );
+        assert_eq!(stdout(&stripped), stdout(&unstripped));
+        assert_eq!(
+            stderr(&stripped),
+            "note: --strip-checks=proved removed 2 runtime check(s)\n"
+        );
+    }
+}
+
 #[test]
 fn run_strip_all_skips_assert_but_keeps_bounds_trap() {
     let asserts = run(&["run", "tests/strip/asserts.octo", "--strip-checks", "all"]);

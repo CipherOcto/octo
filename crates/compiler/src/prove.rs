@@ -394,37 +394,116 @@ impl Report {
     }
 }
 
-/// Remove lowered runtime `ensures` checks whose proof-lite verdict is
-/// `proved` (D032). Only checks for clauses this analyzer actually proved are
-/// removed: `requires`, invariants, assertions, and `unknown`/`failed`
-/// `ensures` checks stay, as do arithmetic-overflow, bounds, and leak traps.
-/// Returns the number of removed `Stmt::Check`s.
-pub fn strip_proved_checks(hir: &Program, mir: &mut MirProgram) -> usize {
-    let mut proved: Vec<(String, Span)> = Vec::new();
-    let defs = hir.defs();
-    let summaries = compute_function_summaries(hir);
-    let mut_ref_sites = collect_mut_ref_sites(hir);
-    for function in &hir.functions {
+/// One `ensures` clause that proof-lite actually proved (D401). Constructible
+/// fields stay private so facts can only be minted by [`proved_check_facts`],
+/// never fabricated by a consumer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProvedCheckFact {
+    function: String,
+    symbol: String,
+    span: Span,
+    text: String,
+    provenance: ClauseProvenance,
+}
+
+impl ProvedCheckFact {
+    pub fn function(&self) -> &str {
+        &self.function
+    }
+
+    pub fn symbol(&self) -> &str {
+        &self.symbol
+    }
+
+    pub fn span(&self) -> Span {
+        self.span
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub fn provenance(&self) -> &ClauseProvenance {
+        &self.provenance
+    }
+}
+
+/// Verifier-minted set of proved `ensures` clauses (D401). Only
+/// [`proved_check_facts`] can construct one; consumers such as the explicit
+/// D032 check-stripping mode or future C7 transactions receive the token and
+/// can remove only checks backed by `proved` verdicts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProvedCheckFacts {
+    facts: Vec<ProvedCheckFact>,
+}
+
+impl ProvedCheckFacts {
+    pub fn is_empty(&self) -> bool {
+        self.facts.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.facts.len()
+    }
+
+    pub fn as_slice(&self) -> &[ProvedCheckFact] {
+        &self.facts
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &ProvedCheckFact> {
+        self.facts.iter()
+    }
+}
+
+/// Compute the proved `ensures` clauses for every function in one proof pass
+/// (D401). `requires` clauses, assertions, invariants, and `unknown`/`failed`
+/// `ensures` clauses never appear in the result.
+pub fn proved_check_facts(program: &Program) -> ProvedCheckFacts {
+    let mut facts = Vec::new();
+    let defs = program.defs();
+    let summaries = compute_function_summaries(program);
+    let mut_ref_sites = collect_mut_ref_sites(program);
+    for function in &program.functions {
         if function.ensures.is_empty() {
             continue;
         }
         let analysis = analyze_function(function, defs, &summaries, &mut_ref_sites);
-        for (clause, verdict) in function.ensures.iter().zip(analysis.ensures.iter()) {
+        for (index, (clause, verdict)) in function
+            .ensures
+            .iter()
+            .zip(analysis.ensures.iter())
+            .enumerate()
+        {
             if *verdict == Verdict::Proved {
-                proved.push((function.name.clone(), clause.span));
+                facts.push(ProvedCheckFact {
+                    function: function.name.clone(),
+                    symbol: function.symbol.clone(),
+                    span: clause.span,
+                    text: clause.text.clone(),
+                    provenance: analysis.provenance[index].clone(),
+                });
             }
         }
     }
-    if proved.is_empty() {
+    ProvedCheckFacts { facts }
+}
+
+/// Remove lowered runtime `ensures` checks backed by the minted proved facts
+/// (D401). Checks for other clauses, `unknown`/`failed` ensures, and all
+/// non-contract traps stay untouched. Returns the number of removed
+/// `Stmt::Check`s.
+pub fn strip_proved_check_facts(mir: &mut MirProgram, facts: &ProvedCheckFacts) -> usize {
+    if facts.is_empty() {
         return 0;
     }
     let mut removed = 0;
     for function in &mut mir.functions {
         let name = function.name.clone();
-        let spans: Vec<Span> = proved
+        let spans: Vec<Span> = facts
+            .facts
             .iter()
-            .filter(|(proved_name, _)| proved_name == &name)
-            .map(|(_, span)| *span)
+            .filter(|fact| fact.function == name)
+            .map(|fact| fact.span)
             .collect();
         if spans.is_empty() {
             continue;
@@ -436,6 +515,16 @@ pub fn strip_proved_checks(hir: &Program, mir: &mut MirProgram) -> usize {
         });
     }
     removed
+}
+
+/// Remove lowered runtime `ensures` checks whose proof-lite verdict is
+/// `proved` (D032). Only checks for clauses this analyzer actually proved are
+/// removed: `requires`, invariants, assertions, and `unknown`/`failed`
+/// `ensures` checks stay, as do arithmetic-overflow, bounds, and leak traps.
+/// Returns the number of removed `Stmt::Check`s.
+pub fn strip_proved_checks(hir: &Program, mir: &mut MirProgram) -> usize {
+    let facts = proved_check_facts(hir);
+    strip_proved_check_facts(mir, &facts)
 }
 
 /// Analyze every `requires`/`ensures` clause in the program.
@@ -15466,6 +15555,37 @@ def main():
             summary.provenance.unknown_causes,
             vec![UnknownCause::OutOfFragment]
         );
+    }
+
+    #[test]
+    fn exports_and_strips_only_proved_ensures() {
+        let source = "def good(x: Int) -> Int:\n    requires x >= 0\n    ensures result == x + 1\n    return x + 1\n\ndef unproved(x: Int) -> Int:\n    requires x >= 0\n    ensures result == x + 2\n    assert x >= 0\n    return x\n\ndef main():\n    return\n";
+        let hir = crate::compile_to_hir(source, "facts.octo").expect("source compiles");
+        let facts = proved_check_facts(&hir);
+        assert_eq!(facts.len(), 1);
+        let fact = &facts.as_slice()[0];
+        assert_eq!(fact.function(), "good");
+        assert!(!fact.symbol().is_empty());
+        assert_eq!(fact.text(), "result == x + 1");
+        assert_eq!(
+            fact.provenance().rules,
+            vec![ProofRule::LinearIntBoolSolver]
+        );
+        assert!(fact.provenance().unknown_causes.is_empty());
+
+        let mut direct_mir = crate::lower::lower(&hir);
+        let direct_removed = strip_proved_check_facts(&mut direct_mir, &facts);
+        assert!(direct_removed > 0);
+        let mut legacy_mir = crate::lower::lower(&hir);
+        let legacy_removed = strip_proved_checks(&hir, &mut legacy_mir);
+        assert_eq!(direct_removed, legacy_removed);
+
+        let unproved = "def unproved(x: Int) -> Int:\n    ensures result == x + 2\n    return x\n\ndef main():\n    return\n";
+        let hir = crate::compile_to_hir(unproved, "facts.octo").expect("source compiles");
+        let facts = proved_check_facts(&hir);
+        assert!(facts.is_empty());
+        let mut mir = crate::lower::lower(&hir);
+        assert_eq!(strip_proved_check_facts(&mut mir, &facts), 0);
     }
 
     #[test]

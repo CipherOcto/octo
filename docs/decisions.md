@@ -21266,3 +21266,48 @@ Solution implemented in the driver/compiler:
   `docs/forward-design.md` §14 C6.1, `docs/plan.md` history,
   `docs/handover.md` current state, pitfalls, and immediate next slice,
   `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D401 — Proof-lite minted proved-check facts and stripped behavior parity — 2026-12-30 — accepted
+
+- **Context:** C6.6 requires proved-check facts to be exposed to transaction
+  passes without allowing fabricated proofs, while keeping stripping behind
+  the explicit D032 mode and adding differential evidence that stripped and
+  unstripped behavior agree where claims hold. `strip_proved_checks` computed
+  private `(function, span)` pairs inline, so no validated fact set existed
+  for other consumers.
+- **Decision:** expose proved checks as an opaque verifier-minted token:
+  - `proved_check_facts(&Program) -> ProvedCheckFacts` runs one proof pass and
+    records only `Verdict::Proved` `ensures` clauses with function name,
+    symbol, clause span, normalized text, and `ClauseProvenance`.
+    `ProvedCheckFact` fields and the `ProvedCheckFacts` vector are private, so
+    only proof-lite can mint facts; consumers can read them through
+    accessors/iteration.
+  - `strip_proved_check_facts(&mut MirProgram, &ProvedCheckFacts) -> usize`
+    removes only `CheckKind::Ensures` checks matching the fact function and
+    span. `strip_proved_checks` now computes facts and delegates to this
+    function, preserving D032 behavior exactly: `requires`, invariants,
+    assertions, `unknown`/`failed` ensures, overflow/bounds/leak traps, and
+    interpreter paths remain untouched, and stripping is still reachable only
+    through explicit `--strip-checks <proved|all>`.
+- **Implementation:** `crates/compiler/src/prove.rs` (`ProvedCheckFact`,
+  `ProvedCheckFacts`, `proved_check_facts`, `strip_proved_check_facts`,
+  refactored `strip_proved_checks`).
+- **Tests and measured evidence (2026-12-30):**
+  - Compiler unit test `prove::tests::exports_and_strips_only_proved_ensures`
+    verifies fact fields/provenance, one-fact export for proved ensures,
+    exact removal-count parity with the legacy entry point, and zero facts or
+    removals for an unproved ensures plus assert.
+  - New CLI test `strip::proved_strip_preserves_behavior_where_claims_hold`
+    runs `tests/strip/proved_agreement.octo` through the interpreter and both
+    native backends: unstripped and `--strip-checks proved` runs agree on
+    stdout and exit code with identical note output on LLVM and owned.
+    Canonical counts live in the generated handover block; matrix results are
+    in `docs/ci-matrix.md`.
+- **Non-goals kept:** no new CLI flag or strip mode, no change to proof
+  verdicts, clauses, or check lowering, no automatic stripping, no optimizer
+  pass activation or pipeline transform, and no fabricated-fact bypass API.
+- **Canonical docs:** `docs/design.md` check-stripping contract,
+  `crates/compiler/guides/proof.md` proved-fact/strip invariants,
+  `docs/forward-design.md` §14 C6.6, `docs/plan.md` history,
+  `docs/handover.md` current state, pitfalls, and immediate next slice,
+  `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

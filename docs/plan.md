@@ -1020,7 +1020,9 @@ semantics, tests, and measurements.
      shapes relate lengths and tracked constant slots), closing nested
      conflicting-key, struct-field list, and depth-3 partition proofs while
      keeping inner symbolic-write/partitioned lists and unwritten slots
-     conservative.
+     conservative, and D401 exports opaque verifier-minted proof-lite
+     `ProvedCheckFacts` facts consumed by explicit D032 proved-check stripping
+     with interpreter/LLVM/owned stripped-vs-unstripped behavior parity.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

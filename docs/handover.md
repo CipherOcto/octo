@@ -190,7 +190,10 @@ export fixture), with audit and `m0` harness enforcement, and D400 extends
 proof-lite conditional partitions to shape-backed nested/parameter-backed list
 symbols by relating lengths and tracked constant slots under conditions for
 nested conflicting keys, struct-field lists, and depth-3 lists while keeping
-inner symbolic-write/partitioned lists and unwritten slots conservative.
+inner symbolic-write/partitioned lists and unwritten slots conservative, and
+D401 exposes opaque verifier-minted proof-lite `ProvedCheckFacts` consumed by
+explicit `--strip-checks proved` with stripped/unstripped behavior parity
+across the interpreter and both native backends.
 
 The canonical pipeline is:
 
@@ -204,7 +207,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-30, current D400 suite):
+Measured on the current host (2026-12-30, current D401 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -224,7 +227,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 501 |
+| compiler unit tests | 502 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -2392,6 +2395,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   cached symbolic reads for the list base, including summary constant writes
   passed through `apply_constant_list_write`. Parameter-backed nested list
   element conflict shapes remain conservative `unknown`.
+- **Proved-check facts and stripping (D401):** `proved_check_facts` mints an
+  opaque `ProvedCheckFacts` token carrying only `proved` ensures clauses
+  (function/symbol/span/text/provenance); fields are private so consumers
+  cannot fabricate facts. `strip_proved_check_facts`/`strip_proved_checks`
+  remove only matching `Ensures` checks; `requires`, invariants, asserts,
+  unknown/failed ensures, non-contract traps, and interpreter paths stay
+  intact. Do not widen the token or strip path without a recorded decision.
 - **Nested list conflict partitions (D400):** shape-backed parameter/nested
   list symbols (`items: None`) conditionally equate lengths and every
   constant write slot present on either side via exact writes or
@@ -2413,11 +2423,15 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D400 is the latest recorded slice (proof-lite conditional partitions extended
-to shape-backed parameter/nested list symbols: equal shapes relate lengths and
-constant slots written on either side, proving nested conflicting-key,
-struct-field list, and depth-3 partitions while keeping inner symbolic-write/
-partitioned lists and unwritten slots conservative; new
+D401 is the latest recorded slice (proof-lite minted opaque
+`ProvedCheckFacts` token carrying only proved ensures facts with provenance,
+consumed by explicit `--strip-checks proved` stripping while preserving D032
+strictness; unit coverage plus interpreter/LLVM/owned stripped-vs-unstripped
+behavior parity test), following D400 (proof-lite conditional partitions
+extended to shape-backed parameter/nested list symbols: equal shapes relate
+lengths and constant slots written on either side, proving nested
+conflicting-key, struct-field list, and depth-3 partitions while keeping inner
+symbolic-write/partitioned lists and unwritten slots conservative; new
 `nested_conflicting_symbolic_keys` prove fixture and unit coverage), following
 D399 (every `tests/run` fixture declares an
 audited `backends` directive: 80 `owned` parity fixtures including the 56

@@ -3504,7 +3504,12 @@ metadata, `interface.rs` (C4), `tests/prove/`, `octo-dev` legality evidence.
 6. **C6.6 proof/optimizer check integration.** Expose proved-check facts to
    C7 transaction passes; stripping still requires explicit D032 mode and must
    remove only `proved` checks; add differential tests that stripped and
-   unstripped behavior agree where proof claims hold.
+   unstripped behavior agree where proof claims hold. Implemented in D401:
+   proof-lite mints the opaque `ProvedCheckFacts` token (function, symbol,
+   span, text, provenance; private construction) consumed by D032
+   `strip_proved_check_facts`/`strip_proved_checks`, and the new interpreter/
+   LLVM/owned stripped-vs-unstripped behavior test covers proved claims;
+   actual C7 transaction pass wiring remains with C7.1/C7.2 activation.
 
 ### C7 — Vectorization planning and optimizer activation (V1–V3 / S5)
 

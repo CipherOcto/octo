@@ -1265,10 +1265,11 @@ def main():
   strip or alter lowered checks. The explicit `--strip-checks <proved|all>`
   switch (D032, on `build`/`run`/`emit`) can remove checks: `proved` removes
   only `ensures` checks whose proof-lite verdict is `proved` (matched by
-  function and clause span), while `all` removes every lowered
-  contract/invariant/assert `Check`; arithmetic-overflow, list-bounds, and
-  leak traps always remain, and interpreter paths stay fully checked. The
-  switch is never silent: it prints
+  function and clause span) and consumes only the opaque verifier-minted
+  `ProvedCheckFacts` token minted by proof-lite, while `all` removes every
+  lowered contract/invariant/assert `Check`; arithmetic-overflow,
+  list-bounds, and leak traps always remain, and interpreter paths stay fully
+  checked (D401). The switch is never silent: it prints
   `note: --strip-checks=<mode> removed <N> runtime check(s)` to stderr even
   when `N` is 0.
 

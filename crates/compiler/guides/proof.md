@@ -16,7 +16,11 @@
   `note: --strip-checks=<mode> removed <N> runtime check(s)` to stderr even
   when `N` is 0, `proved` may remove only proof-lite-proved `ensures` checks,
   `all` removes contract/invariant/assert `Check`s, and overflow/bounds/leak
-  traps and interpreter paths always stay checked. Clause reports keep
+  traps and interpreter paths always stay checked. Proved checks are exported
+  as the opaque verifier-minted `ProvedCheckFacts` token (`ProvedCheckFact`
+  accessors carry function/symbol/span/text/provenance); only proof-lite can
+  mint it, and stripping consumes only those proved `ensures` facts (D401).
+  Clause reports keep
   internal rule/unknown-cause provenance with deterministic budget caps while
   the user report format stays unchanged (D139); never turn a solver cap or
   unknown branch into `proved`. Variable `/`/`%` divisors are modeled for

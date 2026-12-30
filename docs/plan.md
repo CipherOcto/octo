@@ -1002,7 +1002,10 @@ semantics, tests, and measurements.
      modules/cache fixture tests, and D396 bounds proof-lite symbolic literal
      selection at 128 items per list under a shared 256-node literal-tree
      budget with nested-list enum write/budget-boundary prove fixtures and
-     silent DNF budget exhaustion.
+     silent DNF budget exhaustion, and D397 adds `octo test --native`
+     per-test native executables with interpreter-parity output on LLVM and
+     owned, uncached module-executable driver helpers, and selected-entry
+     symbol emission in the LLVM `@main` wrapper.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

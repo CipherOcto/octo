@@ -144,10 +144,16 @@
   are printed to stderr by `octo check|emit --self-profile` and can be saved
   and compared with `octo-dev bench save|compare` (host/toolchain context is
   always recorded; no test asserts timings) (D386).
-- `octo test <file> [-k <text>] [--list]` (D031): `-k` is a case-sensitive
-  substring filter on test names applied to both running and listing;
-  `--list` prints matching names one per line in declaration order with no
-  summary; a filter matching zero tests exits 2 with an explicit error on
-  stderr and empty stdout; usage errors exit 2. Keep this behavior stable
-  unless a new decision extends it (no regex/tags/seeds/parallelism yet).
+- `octo test <file> [-k <text>] [--list] [--native]` (D031/D397): `-k` is a
+  case-sensitive substring filter on test names applied to both running and
+  listing; `--list` prints matching names one per line in declaration order
+  with no summary; a filter matching zero tests exits 2 with an explicit error
+  on stderr and empty stdout; usage errors (including duplicate `--native`)
+  exit 2; `--native` runs each selected test as a separate uncached native
+  executable with `Program::main` set to that test's function on the selected
+  `OCTO_BACKEND` (LLVM or owned), discards body stdout like the interpreter,
+  maps nonempty stderr/nonzero exit to `FAILED: <trimmed stderr>`, and keeps
+  the interpreter's status/summary lines and exit codes. Keep this behavior
+  stable unless a new decision extends it (no regex/tags/seeds/parallelism
+  yet).
 

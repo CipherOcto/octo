@@ -21034,3 +21034,63 @@ Solution implemented in the driver/compiler:
   `docs/forward-design.md` §14 C6.1, `docs/plan.md` history,
   `docs/handover.md` current state, pitfalls, and immediate next slice,
   `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D397 — Native test execution mode with interpreter-parity output — 2026-12-29 — accepted
+
+- **Context:** P8 notes that `octo test` is interpreter-only; programs with
+  test definitions are accepted by native `run`/`build`, but there is no
+  native test runner or output contract. Test functions have no parameters and
+  return `None`, and the LLVM executable wrapper previously hardcoded the
+  `octo_fn_main` entry symbol instead of the function selected by
+  `Program::main`.
+- **Decision:** add an explicit `octo test --native` mode that runs each
+  selected test as its own native executable and preserves the interpreter
+  contract:
+  - `--native` is a `test`-only option (listed in `--help`); duplicate
+    `--native` is a usage error (exit 2). `--list` and `-k` selection,
+    declaration order, zero-filter-match error (exit 2), status lines
+    (`test <name> ... ok` / `FAILED: <reason>`), summary line, and exit codes
+    0/1 remain identical to the interpreter.
+  - For each selected test, the CLI clones the checked MIR program, sets
+    `Program::main` to that test's `FunctionId`, and compiles a native
+    executable using the selected backend (`OCTO_BACKEND=owned` or default
+    LLVM) at the native profile: single-module `emit_ll`/`x86_64::lower`,
+    or scoped multi-module `emit_modules_ll`/`emit_modules_owned` via new
+    uncached module-executable driver helpers. The native test executable is
+    removed after running.
+  - Test stdout is discarded exactly like the interpreter's captured
+    `run_function` stdout; nonempty stderr or nonzero exit reports the trimmed
+    stderr as the `FAILED` reason (falling back to
+    `runtime error: exit code <code>`), with test artifacts never printed to
+    stderr on success.
+  - The LLVM `@main` wrapper now calls the symbol of the function selected by
+    `Program::main` (falling back to `octo_fn_main` only when the index is
+    absent), matching owned x86-64's existing behavior and enabling test
+    entry selection.
+- **Implementation:** `crates/cli/src/main.rs` (`--native` parsing/help,
+  `run_native_tests`, `compile_native_test_exe`), `crates/compiler/src/driver.rs`
+  (`compile_modules_to_exe_uncached`,
+  `compile_owned_modules_to_exe_uncached`), `crates/compiler/src/llvm_ir.rs`
+  (selected-entry symbol in the executable wrapper).
+- **Tests and measured evidence (2026-12-29):**
+  - Compiler unit test:
+    `llvm_ir::tests::executable_entry_wrapper_calls_selected_main_symbol`.
+  - CLI integration tests (`crates/cli/tests/runner.rs`):
+    `native_test_mode_matches_interpreter_selection_output_and_exit` (passing
+    and failing fixtures, `-k`, `--list`, no-match filter on LLVM and owned),
+    `native_test_mode_reports_body_stdout_suppression_and_traps_like_interpreter`
+    (body prints suppressed; assertion trap message/line and exit parity),
+    `native_test_mode_runs_cross_module_tests_on_both_backends` (generic
+    cross-module test), and `native_test_mode_rejects_duplicate_flag`.
+    Interpreter behavior and existing `tests/test` goldens are unchanged;
+    workspace counts are in the generated handover block and matrix results in
+    `docs/ci-matrix.md`.
+- **Non-goals kept:** no new test syntax/tags/seeds/parallel execution, no
+  in-process owned test harness or test trap recovery, no change to
+  interpreter test execution, no cache writes for native test executables,
+  and no `octo --help` option beyond `--native`.
+- **Canonical docs:** `docs/design.md` test declaration/CLI notes,
+  `crates/compiler/guides/backends.md` test-runner invariants,
+  `docs/forward-design.md` §13 P8 and §14 C8.3, `docs/plan.md` history,
+  `docs/handover.md` current state, pitfalls, and immediate next slice,
+  `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

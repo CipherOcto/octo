@@ -2890,6 +2890,12 @@ changes them.
    and runner dispatch for owned, and verify trap/exit parity with the
    interpreter. Exit: `octo test` (or an explicit native test command) matches
    interpreter selection/output on owned with differential fixtures.
+   Implemented in D397: `octo test --native` runs each selected test as an
+   uncached native executable with `Program::main` set to the test function
+   on LLVM or `OCTO_BACKEND=owned`, preserving interpreter filter/list
+   selection, status/summary output, body-stdout suppression, trap messages,
+   and exit codes, with runner integration tests on both backends. A single
+   in-process owned dispatch/runner ABI remains optional future work.
 9. **P9 — Remaining owned language-lowering edge coverage (OW1).**
    Validation still has narrow labels that can surface for language-legal MIR:
    `rvalue-move`, `rvalue-clone`, `rvalue-len`, `rvalue-parallel-map`,
@@ -3578,7 +3584,9 @@ the worker execution breakdown.
    `crates/cli/src/main.rs`, keeping rejected spellings/cache isolation;
    implement owned per-module object emission/cache keys matching LLVM module
    identities; add owned native test runner contract after its decision; keep
-   wasm32 owned rejection until a target decision.
+   wasm32 owned rejection until a target decision. D397 adds `octo test
+   --native` per-test native executables with interpreter-parity output on
+   LLVM and owned.
 4. **C8.4 language edges and observability (P9/P11).** Use the differential
    corpus/fuzzer to enumerate reachable residual labels (`rvalue-*`,
    `assign-*`, `compound-*`, `match`, `destructure`, `for-list`, `expr-*`,

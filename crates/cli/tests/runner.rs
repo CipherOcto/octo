@@ -187,3 +187,135 @@ fn test_runner_suite_matches_expected_output() {
         );
     }
 }
+
+fn assert_same_output(left: &std::process::Output, right: &std::process::Output, what: &str) {
+    assert_eq!(left.status.code(), right.status.code(), "{what}: exit code");
+    assert_eq!(
+        String::from_utf8_lossy(&left.stdout),
+        String::from_utf8_lossy(&right.stdout),
+        "{what}: stdout"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&left.stderr),
+        String::from_utf8_lossy(&right.stderr),
+        "{what}: stderr"
+    );
+}
+
+fn octo_with_backend(backend: Option<&str>) -> Command {
+    let mut command = octo();
+    command.env_remove("OCTO_BACKEND");
+    command.env("OCTO_CACHE", "0");
+    if let Some(value) = backend {
+        command.env("OCTO_BACKEND", value);
+    }
+    command
+}
+
+#[test]
+fn native_test_mode_matches_interpreter_selection_output_and_exit() {
+    for args in [
+        &["test", "tests/test/passing/input.octo"][..],
+        &["test", "tests/test/failing/input.octo"][..],
+        &["test", "tests/test/failing/input.octo", "-k", "first"][..],
+        &["test", "--list", "tests/test/passing/input.octo"][..],
+        &["test", "-k", "missing", "tests/test/passing/input.octo"][..],
+    ] {
+        let interpreter = octo_with_backend(None)
+            .args(args)
+            .output()
+            .expect("interpreter test starts");
+        let mut native_args = vec!["test", "--native"];
+        native_args.extend_from_slice(&args[1..]);
+        for backend in [None, Some("owned")] {
+            let native = octo_with_backend(backend)
+                .args(&native_args)
+                .output()
+                .expect("native test starts");
+            assert_same_output(
+                &interpreter,
+                &native,
+                &format!("{args:?} backend={backend:?}"),
+            );
+        }
+    }
+}
+
+#[test]
+fn native_test_mode_reports_body_stdout_suppression_and_traps_like_interpreter() {
+    let source =
+        std::env::temp_dir().join(format!("octo-native-test-body-{}.octo", std::process::id()));
+    fs::write(
+        &source,
+        "def main():\n    print(\"main-unused\")\n\ntest \"prints and passes\":\n    print(\"inside\")\n    assert 1 + 1 == 2\n\ntest \"prints and fails\":\n    print(\"before trap\")\n    assert 2 == 3\n",
+    )
+    .expect("write native test probe source");
+    let source = source.to_str().expect("utf-8 path");
+    let interpreter = octo_with_backend(None)
+        .args(["test", source])
+        .output()
+        .expect("interpreter test starts");
+    for backend in [None, Some("owned")] {
+        let native = octo_with_backend(backend)
+            .args(["test", "--native", source])
+            .output()
+            .expect("native test starts");
+        assert_same_output(&interpreter, &native, &format!("backend={backend:?}"));
+        assert!(
+            !String::from_utf8_lossy(&native.stdout).contains("inside"),
+            "native test body stdout must stay suppressed like the interpreter"
+        );
+    }
+}
+
+#[test]
+fn native_test_mode_runs_cross_module_tests_on_both_backends() {
+    let root =
+        std::env::temp_dir().join(format!("octo-native-test-modules-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("lib")).expect("create module test dir");
+    fs::write(
+        root.join("lib/util.octo"),
+        "module util\nimport prelude\n\npub def wrap[T](x: T) -> List[T]:\n    return [x]\n",
+    )
+    .expect("write util module");
+    fs::write(
+        root.join("input.octo"),
+        "module app\nimport \"lib/util.octo\"\n\ndef main():\n    print(0)\n\ntest \"cross module\":\n    xs = wrap(7)\n    assert xs[0] == 7\n",
+    )
+    .expect("write entry module");
+    let source = root.join("input.octo");
+    let source = source.to_str().expect("utf-8 path");
+    let interpreter = octo_with_backend(None)
+        .args(["test", source])
+        .output()
+        .expect("interpreter test starts");
+    for backend in [None, Some("owned")] {
+        let native = octo_with_backend(backend)
+            .args(["test", "--native", source])
+            .output()
+            .expect("native test starts");
+        assert_same_output(&interpreter, &native, &format!("backend={backend:?}"));
+        assert_eq!(
+            String::from_utf8_lossy(&native.stdout),
+            "test cross module ... ok\n1 tests, 1 passed, 0 failed\n"
+        );
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn native_test_mode_rejects_duplicate_flag() {
+    let output = run_test(&[
+        "test",
+        "--native",
+        "--native",
+        "tests/test/passing/input.octo",
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("error: `--native` specified more than once")
+    );
+}

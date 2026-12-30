@@ -65,6 +65,9 @@ Options:
   -k <text>       With `test`: only run/list tests whose name contains <text>
                   (case-sensitive substring)
   --list          With `test`: list matching test names without running them
+  --native        With `test`: run selected tests as native executables using
+                  OCTO_BACKEND (`llvm` default or `owned`), preserving the
+                  interpreter's selection, output, and summary format
   --check         With `fmt`: exit 1 if the file is not already formatted
                   (never writes)
   -h, --help      Show this help
@@ -427,10 +430,11 @@ fn cmd_trace(args: &[String]) -> ExitCode {
 }
 
 /// Parse `test <file> [-k <text>] [--list]`, in any option order.
-fn parse_test_args(args: &[String]) -> Result<(Option<&str>, Option<&str>, bool), ExitCode> {
+fn parse_test_args(args: &[String]) -> Result<(Option<&str>, Option<&str>, bool, bool), ExitCode> {
     let mut file: Option<&str> = None;
     let mut filter: Option<&str> = None;
     let mut list = false;
+    let mut native = false;
     let mut index = 0;
     while index < args.len() {
         let arg = args[index].as_str();
@@ -451,6 +455,12 @@ fn parse_test_args(args: &[String]) -> Result<(Option<&str>, Option<&str>, bool)
                 return Err(ExitCode::from(2));
             }
             list = true;
+        } else if arg == "--native" {
+            if native {
+                eprintln!("error: `--native` specified more than once");
+                return Err(ExitCode::from(2));
+            }
+            native = true;
         } else if arg.starts_with('-') {
             eprintln!("error: unknown option `{arg}`");
             return Err(ExitCode::from(2));
@@ -462,11 +472,11 @@ fn parse_test_args(args: &[String]) -> Result<(Option<&str>, Option<&str>, bool)
         }
         index += 1;
     }
-    Ok((file, filter, list))
+    Ok((file, filter, list, native))
 }
 
 fn cmd_test(args: &[String]) -> ExitCode {
-    let (file, filter, list) = match parse_test_args(args) {
+    let (file, filter, list, native) = match parse_test_args(args) {
         Ok(parsed) => parsed,
         Err(code) => return code,
     };
@@ -495,6 +505,9 @@ fn cmd_test(args: &[String]) -> ExitCode {
         }
         return ExitCode::SUCCESS;
     }
+    if native {
+        return run_native_tests(&program, &selected);
+    }
     let total = selected.len();
     let mut failed = 0usize;
     for test in &selected {
@@ -516,6 +529,85 @@ fn cmd_test(args: &[String]) -> ExitCode {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(1)
+    }
+}
+
+fn run_native_tests(program: &Program, tests: &[&octo_compiler::mir::TestDef]) -> ExitCode {
+    let backend = match selected_backend() {
+        Ok(backend) => backend,
+        Err(code) => return code,
+    };
+    let total = tests.len();
+    let mut failed = 0usize;
+    for test in tests {
+        let mut test_program = program.clone();
+        test_program.main = test.function;
+        let exe = match compile_native_test_exe(&test_program, backend) {
+            Ok(exe) => exe,
+            Err(code) => return code,
+        };
+        let output = Command::new(&exe).output();
+        let _ = std::fs::remove_file(&exe);
+        let output = match output {
+            Ok(output) => output,
+            Err(error) => {
+                eprintln!("error: failed to run native test `{}`: {error}", test.name);
+                return ExitCode::from(1);
+            }
+        };
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let reason = stderr.trim_end();
+        if output.status.success() && reason.is_empty() {
+            println!("test {} ... ok", test.name);
+        } else {
+            failed += 1;
+            let reason = if reason.is_empty() {
+                format!(
+                    "runtime error: exit code {}",
+                    output.status.code().unwrap_or(1)
+                )
+            } else {
+                reason.to_string()
+            };
+            println!("test {} ... FAILED: {reason}", test.name);
+        }
+    }
+    println!(
+        "{total} tests, {} passed, {failed} failed",
+        total.saturating_sub(failed)
+    );
+    if failed == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
+fn compile_native_test_exe(program: &Program, backend: BackendKind) -> Result<PathBuf, ExitCode> {
+    let exe = temp_exe_path();
+    let separate_modules = code_module_names(program).len() > 1;
+    let result = if backend == BackendKind::OwnedX86_64 {
+        let profile = TargetProfile::native();
+        if separate_modules {
+            let modules = owned_modules(program)?;
+            driver::compile_owned_modules_to_exe_uncached(&modules, &exe, profile)
+        } else {
+            let assembly = owned_assembly(program)?;
+            driver::compile_asm_to_exe_with_profile(&assembly, &exe, profile)
+        }
+    } else if separate_modules {
+        let modules = emit_modules_ll(program);
+        driver::compile_modules_to_exe_uncached(&modules, &exe)
+    } else {
+        driver::compile_ll_to_exe(&emit_ll(program), &exe)
+    };
+    match result {
+        Ok(()) => Ok(exe),
+        Err(message) => {
+            let _ = std::fs::remove_file(&exe);
+            eprintln!("error: {message}");
+            Err(ExitCode::from(1))
+        }
     }
 }
 

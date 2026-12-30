@@ -112,7 +112,11 @@ def main():
   statements; `result` is available in `ensures` only for `Int` and `Bool`
   return types (D014). Loops may begin with `invariant` clauses before their
   body statements. `assert expr` is a statement. Top-level `test "name":`
-  blocks declare tests (D014).
+  blocks declare tests (D014). `octo test` runs selected tests on the
+  interpreter by default; `octo test --native` compiles each selected test as
+  its own native executable with the selected backend and preserves the same
+  selection, status/summary output, body-stdout suppression, trap reason, and
+  exit codes (D397).
 - A file may start with `module <name>` (`E0001` if late); otherwise its
   module name is the file stem. `import "relative/path.octo"` loads another
   file relative to the importing file; `import prelude` loads the

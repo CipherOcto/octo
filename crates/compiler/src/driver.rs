@@ -1863,6 +1863,60 @@ pub fn compile_owned_modules_to_exe_with_profile(
     )
 }
 
+/// Compile separate module IR to a native executable at `output` without
+/// consulting or populating the module executable cache (D397).
+pub fn compile_modules_to_exe_uncached(
+    modules: &[(String, String, String, String)],
+    output: &Path,
+) -> Result<(), String> {
+    let profile = TargetProfile::native();
+    require_target(
+        profile,
+        TargetKind::Native,
+        "native multi-module executable",
+    )?;
+    profile.validate()?;
+    if modules.is_empty() {
+        return Err("internal error: no modules to compile".to_string());
+    }
+    let (clang, clang_version) = resolve_clang_info()?;
+    compile_modules_to_exe_at(
+        modules,
+        output,
+        &[],
+        None,
+        &clang,
+        &clang_version,
+        profile,
+        ModuleLanguage::Llvm,
+    )
+}
+
+/// Like [`compile_modules_to_exe_uncached`] for owned x86-64 module assembly
+/// with an explicit native profile (D397).
+pub fn compile_owned_modules_to_exe_uncached(
+    modules: &[(String, String, String, String)],
+    output: &Path,
+    profile: TargetProfile,
+) -> Result<(), String> {
+    require_target(profile, TargetKind::Native, "owned multi-module executable")?;
+    profile.validate()?;
+    if modules.is_empty() {
+        return Err("internal error: no modules to compile".to_string());
+    }
+    let (clang, clang_version) = resolve_clang_info()?;
+    compile_modules_to_exe_at(
+        modules,
+        output,
+        &[],
+        None,
+        &clang,
+        &clang_version,
+        profile,
+        ModuleLanguage::OwnedAsm,
+    )
+}
+
 /// Compile owned separate-compilation module assembly to objects and link
 /// them with `--link` libraries and the runtime into `output` (D380). Linked
 /// builds bypass the owned module executable and object caches.

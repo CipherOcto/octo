@@ -896,12 +896,17 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target, scope: Option<&
             Some(module_name) => entry_module == Some(module_name),
         };
     if emit_main {
+        let main_symbol = program
+            .functions
+            .get(program.main as usize)
+            .map(|function| function.symbol.as_str())
+            .unwrap_or("octo_fn_main");
         let mut main = ir::Function::new("@main", RetType::plain(Type::I32));
         let mut entry = ir::Block::new("entry");
         entry.instructions.push(Instruction::call(
             None,
             RetType::plain(Type::Void),
-            Value::global("octo_fn_main"),
+            Value::global(main_symbol),
             vec![],
         ));
         entry.instructions.push(Instruction::call(
@@ -13679,6 +13684,24 @@ mod tests {
         let tuple = Ty::Tuple(vec![Ty::Int, Ty::Str]);
         assert_eq!(ty_key(&tuple), "T_2_Int__Str");
         assert_eq!(llvm_ty_name(&tuple), "%T.T_2_Int__Str");
+    }
+
+    #[test]
+    fn executable_entry_wrapper_calls_selected_main_symbol() {
+        let mut program = crate::compile_to_mir(
+            "def main():\n    print(1)\n\ntest \"case\":\n    assert True\n",
+            "test.octo",
+        )
+        .expect("compile test definition");
+        let test_function = program.tests[0].function;
+        program.main = test_function;
+        let symbol = program.functions[test_function as usize].symbol.clone();
+        let ir = emit(&program);
+        assert!(
+            ir.contains(&format!("call void @{symbol}()")),
+            "entry wrapper must call the selected main symbol `{symbol}`:\n{ir}"
+        );
+        assert!(!ir.contains("call void @octo_fn_main()"));
     }
 
     #[test]

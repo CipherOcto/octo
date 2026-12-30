@@ -176,7 +176,11 @@ dependency-trace query keys and cache-identity closure lines, and validates
 artifacts/closures before module-object reuse, and D396 raises proof-lite
 symbolic literal selection to 128 items per list under a shared 256-node
 literal-tree budget, adds nested-list enum write and budget-boundary fixtures,
-and silences DNF budget debug stderr output (see the latest decision entries).
+and silences DNF budget debug stderr output, and D397 adds explicit `octo
+test --native` execution of each selected test as an uncached native
+executable on the selected backend with interpreter-parity selection/output/
+trap/exit behavior and a selected-entry-symbol fix in the LLVM `@main`
+wrapper (see the latest decision entries).
 
 The canonical pipeline is:
 
@@ -190,7 +194,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-29, current D396 suite):
+Measured on the current host (2026-12-29, current D397 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -210,7 +214,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 498 |
+| compiler unit tests | 499 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -2363,6 +2367,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   model and report `unknown`. Conflicting symbolic keys still fall back to
   `unknown`/failed; `sat_bf_limited` DNF exhaustion returns
   `UnknownCause::DnfBudget` without printing to stderr.
+- **Native test mode (D397):** `octo test --native` sets `Program::main` to
+  each selected test function and compiles one uncached native executable per
+  test on the selected `OCTO_BACKEND` (LLVM or owned); child stdout is
+  discarded like the interpreter, nonempty stderr/nonzero exit becomes the
+  trimmed `FAILED: <reason>` line, and list/filter/status/summary/exit output
+  must stay byte-identical to the interpreter. The LLVM `@main` wrapper calls
+  the selected `Program::main` function symbol, not a hardcoded `octo_fn_main`.
 - **Measured vs target:** counts above are measured; timing results are
   measured in `docs/benchmarks.md` (no timing budgets are asserted), and
   matrix results are measured in `docs/ci-matrix.md`. Do not state unmeasured
@@ -2370,11 +2381,15 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D396 is the latest recorded slice (proof-lite literal selection bounded by a
-128-item per-list cap and 256-node total literal-tree budget shared across
-alternatives/slots, nested-list enum write and budget-boundary prove fixtures,
-unit coverage, and silent DNF budget exhaustion without stderr debug output),
-following D395 (canonical `octo-interface-artifact-v1`
+D397 is the latest recorded slice (explicit `octo test --native` per-test
+native executables on LLVM or `OCTO_BACKEND=owned` with interpreter-parity
+selection, status/summary output, body-stdout suppression, trap reasons, and
+exit codes; uncached module-executable driver helpers; LLVM selected-entry
+symbol fix; unit and CLI runner differential tests), following D396
+(proof-lite literal selection bounded by a 128-item per-list cap and 256-node
+total literal-tree budget shared across alternatives/slots, nested-list enum
+write and budget-boundary prove fixtures, unit coverage, and silent DNF
+budget exhaustion without stderr debug output), following D395 (canonical `octo-interface-artifact-v1`
 module artifacts with embedded interface, ordered dependency closure trace,
 and digest; `dependency_trace`/`module_query_key` ordered traces with
 cycle/missing handling; closure lines in cache identity; artifact/digest/

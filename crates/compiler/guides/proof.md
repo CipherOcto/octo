@@ -23,7 +23,11 @@
   The pass framework conveys facts only through `PassContext` carrying
   `&ProvedCheckFacts`; `ProvedCheckElimination` must fail with missing facts
   rather than stripping on a hint, and `VerifiedProgram` is minted only by
-  `pass::verify` with no bypass (D403).
+  `pass::verify` with no bypass (D403). Optimizer transactions (D404) start
+  only from a `VerifiedProgram`, apply named `MirPass` steps, and reject any
+  removed check that is not an `Ensures` check backed by minted
+  `ProvedCheckFacts`; never allow raw MIR or fabricated facts into a
+  transaction.
   Clause reports keep
   internal rule/unknown-cause provenance with deterministic budget caps while
   the user report format stays unchanged (D139); never turn a solver cap or

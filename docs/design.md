@@ -2053,6 +2053,17 @@ source(s) + imports/prelude
   selected by the default pipeline and change no default IR or codegen;
   `octo-dev pass-dump <file>` renders canonical dumps and `--bless` is the
   only snapshot-bless path for `tests/pass/<case>/expected.dump` (D403).
+  Optimizer transactions (`optimizer.rs`, D404) are the only apply/validate/
+  score/commit/revert surface: they begin from a verifier-minted
+  `VerifiedProgram`, accept only named `MirPass` steps through
+  `PassContext`, re-verify after each pass, record deterministic change-log
+  spans, validate MIR/CFG/trap/drop/move/order invariants plus unchanged
+  program/function identity and candidate-region isolation, re-run legality
+  and proved-fact check-integrity checks, require a measured scoreboard with
+  an explicit recorded threshold, and revert idempotently to the original
+  verified snapshot on every failure or budget miss. Automatic transform
+  selection remains `selection-disabled` and no default pipeline path selects
+  a transaction (D404).
 - Package manifest (D033): `octo.toml` in the current directory supplies
   `[package] name = "<name>"` and `entry = "<path>"`. When `<file>` is omitted,
   `check`/`build`/`run`/`trace`/`test`/`prove`/`emit` (and `fmt`, D034) use

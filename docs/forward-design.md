@@ -2524,8 +2524,12 @@ legality/plan/execute planning and Sandbox transactional pass discipline.
   apply/validate/score/commit/revert prototype with deterministic snapshots,
   atomic revert on every failure/budget miss, structural/CFG validation, and
   provenance/threshold/benchmark-gated scoring, while automatic selection
-  remains `selection-disabled` and no transform is activated. Exit: benchmark
-  comparison table, cost thresholds backed by data, no unmeasured autotuner.
+  remains `selection-disabled` and no transform is activated; D404 upgrades it
+  to verifier-minted `VerifiedProgram` transactions, named `MirPass` steps,
+  strengthened MIR/CFG verification, legality/proof-fact re-checks,
+  deterministic change-log spans, and failure-injection/idempotence tests.
+  Exit: benchmark comparison table, cost thresholds backed by data, no
+  unmeasured autotuner.
 - **S6 — Default flip for the chosen native target (decision).** Owned
   backend becomes canonical for x86-64 Linux; LLVM remains optional
   maintained backend/comparison; CI runs both differentially; docs/audit
@@ -2646,8 +2650,10 @@ tuning without data.
 
 This is the required model if a future decision authorizes an automatic
 transform; it is not implemented by V1/V2 (D280 provides a standalone Rust
-transaction prototype with validation/scoring/revert tests while keeping
-automatic selection disabled). A transaction targets one
+transaction prototype with validation/scoring/revert tests, and D404 upgrades
+it to verifier-minted tokens, named passes, strengthened MIR/CFG validation,
+legality/proved-fact re-checks, and deterministic change-log spans while
+keeping automatic selection disabled). A transaction targets one
 `CandidateKey` region and owns a staged change log (deterministic pass/region
 ordering, before/after snapshots or reversible edits, affected spans). Apply
 mutates only the staged copy; validation must re-run legality/proof evidence,
@@ -3555,7 +3561,17 @@ C5.1 CFG facts. No default transform changes without a decision.
    codes (`selection-disabled`, `legality-rejected`, `cost-unknown`,
    `threshold-missing`, `scoreboard-miss`, `validation-failed`). Only
    verifier-minted modules/passes may enter the transaction. Add failure
-   injection/idempotence tests.
+   injection/idempotence tests. Implemented in D404: transactions begin only
+   from `pass::VerifiedProgram`, apply named `MirPass` steps through
+   `PassContext`, re-verify after each pass, record deterministic change-log
+   spans/changed flags, strengthen MIR verification (locals, callees, checks,
+   CFG/liveness/move-state shapes), validate metadata/function identity,
+   candidate-region isolation, trap/drop/move/order invariants, re-run
+   legality and proved-fact check-integrity checks, and revert atomically on
+   every failure/budget miss with failure-injection/idempotence tests. The
+   machine-IR verification view stays unavailable until a canonical MIR
+   lowering exists (D274/D403); automatic selection and concrete recipe
+   transforms remain with C7.3/C7.4.
 3. **C7.3 recipe emission + cost inputs.** Implement each recipe's emitter
    alongside its cost estimator for existing legal alternatives (vector
    widths/shapes over D114–D120, `parallel_map` worker/chunking over D115/

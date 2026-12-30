@@ -201,7 +201,12 @@ with explicit pass order, verify-after-pass minting of an opaque
 `VerifiedProgram` token (no bypass), proof-lite-fact-gated proved-check
 elimination, deterministic MIR/CFG/machine-IR dumps, and `octo-dev pass-dump
 [--bless]` over audited `tests/pass` corpus snapshots with no default IR/code
-change.
+change, and D404 upgrades optimizer transactions to consume only
+verifier-minted `VerifiedProgram` tokens and named `MirPass` steps,
+strengthens MIR/CFG/trap/drop/move/order verification, re-checks legality and
+proved-fact check removal, records deterministic change-log spans, and reverts
+atomically with failure-injection/idempotence tests while automatic selection
+and default IR/code stay unchanged.
 
 The canonical pipeline is:
 
@@ -215,7 +220,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-30, current D403 suite):
+Measured on the current host (2026-12-30, current D404 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -235,7 +240,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 506 |
+| compiler unit tests | 508 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -2403,6 +2408,15 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   cached symbolic reads for the list base, including summary constant writes
   passed through `apply_constant_list_write`. Parameter-backed nested list
   element conflict shapes remain conservative `unknown`.
+- **Transactional MIR invariants (D404):** transactions enter only through
+  `pass::verify`-minted `VerifiedProgram` and named `MirPass` steps; do not add
+  raw-MIR constructors or arbitrary apply closures. Validation must keep
+  metadata/function identity and unrelated functions unchanged, record sorted
+  change-log spans, reject new candidate-region legality causes, and allow
+  removing a check only when it is an `Ensures` check backed by minted
+  `ProvedCheckFacts`; the machine-IR verification view stays unavailable until
+  a canonical MIR lowering exists (never fabricate it), and automatic
+  selection stays `selection-disabled`.
 - **Pass framework tokens and dumps (D403):** `VerifiedProgram` is minted only
   by `pass::verify` and `ProvedCheckFacts` only by proof-lite; do not add a
   public field/constructor or CLI bypass. Passes run in explicit
@@ -2444,11 +2458,17 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D403 is the latest recorded slice (deterministic named MIR pass manager with
-explicit order, verify-after-pass minting of opaque `VerifiedProgram` tokens
-without bypass, proof-lite-fact-gated proved-check elimination, deterministic
-MIR/CFG/machine-IR dumps, and `octo-dev pass-dump [--bless]` with audited
-`tests/pass` corpus snapshots and zero default IR/code change), following D402
+D404 is the latest recorded slice (verifier-minted optimizer transactions
+starting only from `VerifiedProgram`, named `MirPass` steps through
+`PassContext`, strengthened MIR/CFG/trap/drop/move/order verification,
+legality and proved-fact check-integrity re-checks, deterministic change-log
+spans, atomic revert with failure-injection/idempotence tests, and unchanged
+`selection-disabled`/default IR/code), following D403 (deterministic named MIR
+pass manager with explicit order, verify-after-pass minting of opaque
+`VerifiedProgram` tokens without bypass, proof-lite-fact-gated proved-check
+elimination, deterministic MIR/CFG/machine-IR dumps, and `octo-dev pass-dump
+[--bless]` with audited `tests/pass` corpus snapshots and zero default IR/code
+change), following D402
 (driver-owned memoized legality/plan analysis queries with canonical
 profile-scoped keys, proof-report-scoped evidence caching, unchanged
 `octo-dev` report output, and query/cache unit coverage), following D401

@@ -1030,7 +1030,12 @@ semantics, tests, and measurements.
      token (no bypass), proof-lite-fact-gated proved-check elimination,
      deterministic MIR/CFG/machine-IR dumps, and `octo-dev pass-dump
      [--bless]` with audited `tests/pass` corpus snapshots and no default
-     pipeline IR/code change.
+     pipeline IR/code change, and D404 upgrades the optimizer transaction
+     prototype to begin only from verifier-minted programs, apply named MIR
+     passes, strengthen MIR/CFG/trap/drop/move/order verification, re-check
+     legality and proved-fact check integrity, record deterministic change-log
+     spans, and revert atomically with failure-injection/idempotence tests
+     while automatic selection and default IR/code stay unchanged.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

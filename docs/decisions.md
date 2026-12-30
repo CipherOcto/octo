@@ -21408,3 +21408,63 @@ Solution implemented in the driver/compiler:
   and immediate next slice, `docs/ci-matrix.md` workspace marker,
   `crates/compiler/guides/proof.md`, `crates/devtool/guides/tooling.md`, and
   `README.md` decision range.
+
+## D404 — Verifier-minted transactional MIR apply/validate/score/revert — 2026-12-30 — accepted
+
+- **Context:** C7.2 requires replacing the standalone transaction prototype with
+  MIR transactions over one candidate region that consume only verifier-minted
+  modules and named passes, validate via MIR/CFG/trap/drop/move/order
+  invariants, re-run legality and proof checks, keep deterministic change-log
+  spans, and commit or revert atomically by the existing stable reason codes.
+- **Decision:** `crates/compiler/src/optimizer.rs` now starts transactions only
+  from an opaque `pass::VerifiedProgram` token and applies only named
+  `pass::MirPass` steps through `apply_pass(pass, context)`:
+  - Each pass runs on a staged clone; pass error, post-pass `pass::verify`
+    failure, or step-budget exhaustion reverts atomically with no partial
+    state. Successful application re-mints the staged token and records a
+    deterministic `ChangeEntry` with before/after snapshots, `changed`, pass
+    name, transaction region, and sorted deduplicated affected spans.
+  - `pass::verify` is strengthened into a MIR/CFG verifier: it validates local
+    references in statements/places/operands/init/call/destructure targets,
+    callee extern/function/parallel_map id ranges, check-function ownership,
+    function parameter locals, CFG `validate()`, and liveness/move-state shapes.
+  - Transaction `validate` additionally enforces unchanged program metadata,
+    type declarations, function identity/order, candidate-region isolation,
+    deterministic change-log region/pass/span ordering, CFG validation,
+    liveness/move-state local ranges, trap-site source ranges, non-copy drop
+    targets, re-runs `legality::analyze` rejecting new candidate-region
+    rejected findings with `legality-rejected`, and verifies that every
+    removed check is an `Ensures` check backed by a proof-lite-minted
+    `ProvedCheckFacts` fact recorded from a pass context; unproved removals
+    fail with `legality-rejected` and revert.
+  - `commit` still requires validation plus a passing measured scoreboard;
+    `revert` stays idempotent and restores the original verified snapshot with
+    an empty log; `select_automatic_transform` stays `selection-disabled` and
+    no pipeline/CLI/default IR/code path selects the transaction.
+- **Implementation:** `crates/compiler/src/optimizer.rs`,
+  `crates/compiler/src/pass.rs` (verifier split into `MirVerifier`), docs.
+- **Tests and measured evidence (2026-12-30):**
+  - Compiler unit test `pass::tests::verifier_rejects_invalid_local_callee_and_check_references`
+    (out-of-range local, callee id, and misattributed check rejected).
+  - Optimizer unit tests `optimizer::tests::commits_after_verified_pass_validation_and_measured_scoreboard`,
+    `optimizer::tests::validation_failure_reverts_atomically`,
+    `optimizer::tests::scoreboard_requires_threshold_provenance_and_improvement`,
+    `optimizer::tests::step_limit_reverts_and_apply_failure_discards_partial_state`,
+    and `optimizer::tests::missing_facts_and_unproved_check_removal_are_rejected`
+    cover verified-token pass application, deterministic spans, atomic
+    validation revert for identity/unrelated-function changes, scoreboard
+    gates, step limit, injected pass failure, missing proved facts, and
+    unproved check-removal rejection with idempotent revert. Canonical counts
+    live in the generated handover block; matrix results are in
+    `docs/ci-matrix.md`.
+- **Non-goals kept:** no automatic transform selection, no pipeline/CLI
+  activation or default snapshot change, no new reason codes, no new MIR
+  opcode, no fabricated tokens/facts, no cost threshold invention, and no
+  machine-IR projection claim while the standalone S2 prototype has no
+  canonical MIR lowering (validation runs the MIR/CFG verifiers and records
+  the machine-IR view as unavailable).
+- **Canonical docs:** `docs/design.md` transaction contract,
+  `docs/forward-design.md` §11 S5, §12 transactional design, and §14 C7.2,
+  `docs/plan.md` history, `docs/handover.md` current state, pitfalls, and
+  immediate next slice, `docs/ci-matrix.md` workspace marker,
+  `crates/compiler/guides/proof.md`, and `README.md` decision range.

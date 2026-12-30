@@ -9,6 +9,7 @@
 
 use std::fmt::Write as _;
 
+use crate::hir::{Callee, FunctionId, LocalId};
 use crate::mir;
 use crate::prove::ProvedCheckFacts;
 
@@ -69,14 +70,17 @@ impl VerifiedProgram {
     }
 }
 
-/// Verify structural/CFG/move-drop invariants and mint a [`VerifiedProgram`].
-/// This is the only constructor of the opaque token.
+/// Verify structural/MIR/CFG/move-drop invariants and mint a
+/// [`VerifiedProgram`]. This is the only constructor of the opaque token.
 pub fn verify(program: mir::Program) -> Result<VerifiedProgram, PassError> {
     if !program.functions.is_empty() && program.main as usize >= program.functions.len() {
         return Err(PassError::Verification(format!(
             "main function id {} is out of range",
             program.main
         )));
+    }
+    for function in &program.functions {
+        verify_function_mir(function, &program).map_err(PassError::Verification)?;
     }
     let cfgs = crate::cfg::build_program_cfgs(&program);
     if cfgs.len() != program.functions.len() {
@@ -85,10 +89,312 @@ pub fn verify(program: mir::Program) -> Result<VerifiedProgram, PassError> {
         ));
     }
     for cfg in &cfgs {
-        let _ = cfg.liveness();
-        let _ = cfg.move_states();
+        cfg.validate()
+            .map_err(|reason| PassError::Verification(format!("CFG verifier: {reason}")))?;
+        let liveness = cfg.liveness();
+        if liveness.live_in.len() != cfg.blocks.len() || liveness.live_out.len() != cfg.blocks.len()
+        {
+            return Err(PassError::Verification(format!(
+                "CFG liveness shape mismatch in `{}`",
+                cfg.name
+            )));
+        }
+        let move_states = cfg.move_states();
+        if move_states.state_in.len() != cfg.blocks.len()
+            || move_states.state_out.len() != cfg.blocks.len()
+        {
+            return Err(PassError::Verification(format!(
+                "CFG move-state shape mismatch in `{}`",
+                cfg.name
+            )));
+        }
     }
     Ok(VerifiedProgram { program })
+}
+
+struct MirVerifier<'a> {
+    function: &'a mir::Function,
+    program: &'a mir::Program,
+}
+
+impl<'a> MirVerifier<'a> {
+    fn verify(&self) -> Result<(), String> {
+        for param in &self.function.params {
+            self.check_local(*param, "parameter")?;
+        }
+        self.check_stmts(&self.function.body)
+    }
+
+    fn check_local(&self, local: LocalId, context: &str) -> Result<(), String> {
+        let locals = self.function.locals.len();
+        if local as usize >= locals {
+            Err(format!(
+                "function `{}` {context} references local {local} out of range (locals={locals})",
+                self.function.symbol
+            ))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn check_operand(&self, operand: &mir::Operand, context: &str) -> Result<(), String> {
+        if let mir::Operand::Local(local) = operand {
+            self.check_local(*local, context)?;
+        }
+        Ok(())
+    }
+
+    fn check_owned(&self, owned: &mir::OwnedVal, context: &str) -> Result<(), String> {
+        if let mir::OwnedVal::Local(local) = owned {
+            self.check_local(*local, context)?;
+        }
+        Ok(())
+    }
+
+    fn check_init(&self, init: &mir::Init, context: &str) -> Result<(), String> {
+        match init {
+            mir::Init::Copy(operand) => self.check_operand(operand, context),
+            mir::Init::Owned(owned) => self.check_owned(owned, context),
+        }
+    }
+
+    fn check_place(&self, place: &mir::Place, context: &str) -> Result<(), String> {
+        match place {
+            mir::Place::Local(local) => self.check_local(*local, context),
+            mir::Place::Field { base, .. } => self.check_place(base, context),
+            mir::Place::Index { base, index, .. } | mir::Place::Lane { base, index, .. } => {
+                self.check_place(base, context)?;
+                self.check_operand(index, context)
+            }
+        }
+    }
+
+    fn check_stmts(&self, stmts: &[mir::Stmt]) -> Result<(), String> {
+        for stmt in stmts {
+            match stmt {
+                mir::Stmt::Assign { local, value } => {
+                    self.check_local(*local, "assignment")?;
+                    self.check_rvalue(value)?;
+                }
+                mir::Stmt::AssignPlace { place, value, .. } => {
+                    self.check_place(place, "assignment place")?;
+                    self.check_rvalue(value)?;
+                }
+                mir::Stmt::CompoundAssign { place, value, .. } => {
+                    self.check_place(place, "compound assignment place")?;
+                    self.check_rvalue(value)?;
+                }
+                mir::Stmt::Swap { left, right, .. } => {
+                    self.check_place(left, "swap left")?;
+                    self.check_place(right, "swap right")?;
+                }
+                mir::Stmt::Destructure { value, targets, .. } => {
+                    self.check_rvalue(value)?;
+                    for target in targets {
+                        if let Some(local) = target.local {
+                            self.check_local(local, "destructure target")?;
+                        }
+                    }
+                }
+                mir::Stmt::Expr(value) => self.check_rvalue(value)?,
+                mir::Stmt::Drop(local) => self.check_local(*local, "drop")?,
+                mir::Stmt::Return { value, .. } => {
+                    if let Some(value) = value {
+                        self.check_operand(value, "return")?;
+                    }
+                }
+                mir::Stmt::If {
+                    cond,
+                    then_body,
+                    else_body,
+                } => {
+                    self.check_operand(cond, "if condition")?;
+                    self.check_stmts(then_body)?;
+                    self.check_stmts(else_body)?;
+                }
+                mir::Stmt::Loop { body } => self.check_stmts(body)?,
+                mir::Stmt::ForRange {
+                    var,
+                    start,
+                    end,
+                    body,
+                    ..
+                } => {
+                    self.check_local(*var, "range loop variable")?;
+                    self.check_operand(start, "range start")?;
+                    self.check_operand(end, "range end")?;
+                    self.check_stmts(body)?;
+                }
+                mir::Stmt::ForList {
+                    var, list, body, ..
+                } => {
+                    self.check_local(*var, "list loop variable")?;
+                    self.check_local(*list, "list loop source")?;
+                    self.check_stmts(body)?;
+                }
+                mir::Stmt::Match {
+                    scrutinee, arms, ..
+                } => {
+                    self.check_local(*scrutinee, "match scrutinee")?;
+                    for arm in arms {
+                        for binding in &arm.bindings {
+                            self.check_local(*binding, "match binding")?;
+                        }
+                        self.check_stmts(&arm.body)?;
+                    }
+                }
+                mir::Stmt::Break(_) | mir::Stmt::Continue(_) => {}
+                mir::Stmt::Check(check) => {
+                    self.check_operand(&check.cond, "check condition")?;
+                    if check.function != self.function.name {
+                        return Err(format!(
+                            "function `{}` check names `{}` instead of itself",
+                            self.function.name, check.function
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn check_rvalue(&self, value: &mir::RValue) -> Result<(), String> {
+        use mir::RValue;
+        match value {
+            RValue::Copy(operand) | RValue::Print { arg: operand } | RValue::Len { operand } => {
+                self.check_operand(operand, "operand")?
+            }
+            RValue::StrLit(_) => {}
+            RValue::MoveLocal(local) => self.check_local(*local, "move")?,
+            RValue::Clone { place, .. } => self.check_place(place, "clone place")?,
+            RValue::Unary { operand, .. } => self.check_operand(operand, "unary operand")?,
+            RValue::Binary { lhs, rhs, .. } => {
+                self.check_operand(lhs, "binary lhs")?;
+                self.check_operand(rhs, "binary rhs")?;
+            }
+            RValue::Call { callee, args, .. } => {
+                self.check_callee(callee)?;
+                for arg in args {
+                    match arg {
+                        mir::CallArg::Value(operand) => {
+                            self.check_operand(operand, "call argument")?
+                        }
+                        mir::CallArg::Owned(owned) => self.check_owned(owned, "call argument")?,
+                        mir::CallArg::Ref { local, .. } => {
+                            self.check_local(*local, "call ref argument")?
+                        }
+                        mir::CallArg::PlaceRef { place, .. } => {
+                            self.check_place(place, "call place-ref argument")?
+                        }
+                    }
+                }
+            }
+            RValue::IsVariant { value, .. } => self.check_operand(value, "variant test")?,
+            RValue::ParallelMap {
+                worker,
+                count,
+                context,
+                ..
+            } => {
+                if *worker as usize >= self.program.functions.len() {
+                    return Err(format!(
+                        "function `{}` parallel_map worker id {worker} is out of range",
+                        self.function.symbol
+                    ));
+                }
+                self.check_operand(count, "parallel_map count")?;
+                if let Some(context) = context {
+                    self.check_operand(context, "parallel_map context")?;
+                }
+            }
+            RValue::ListLit { elems, .. }
+            | RValue::TupleLit { elems, .. }
+            | RValue::StructLit { fields: elems, .. }
+            | RValue::EnumLit { fields: elems, .. } => {
+                for elem in elems {
+                    self.check_init(elem, "literal element")?;
+                }
+            }
+            RValue::Field { base, .. } => self.check_place(base, "field base")?,
+            RValue::Index { base, index, .. } => {
+                self.check_place(base, "index base")?;
+                self.check_operand(index, "index operand")?;
+            }
+            RValue::VectorLit { elems, .. } => {
+                for elem in elems {
+                    self.check_operand(elem, "vector element")?;
+                }
+            }
+            RValue::VectorSplat { value, .. }
+            | RValue::LaneExtract { vector: value, .. }
+            | RValue::VectorReduceAdd { vector: value, .. }
+            | RValue::VectorReduceMin { vector: value, .. }
+            | RValue::VectorReduceMax { vector: value, .. }
+            | RValue::VectorReverse { vector: value, .. } => {
+                self.check_operand(value, "vector operand")?
+            }
+            RValue::LaneInsert {
+                vector,
+                index,
+                value,
+                ..
+            } => {
+                self.check_operand(vector, "lane insert vector")?;
+                self.check_operand(index, "lane insert index")?;
+                self.check_operand(value, "lane insert value")?;
+            }
+            RValue::VectorSelect {
+                mask,
+                if_true,
+                if_false,
+                ..
+            } => {
+                self.check_operand(mask, "vector select mask")?;
+                self.check_operand(if_true, "vector select true")?;
+                self.check_operand(if_false, "vector select false")?;
+            }
+            RValue::VectorAny { mask, .. } | RValue::VectorAll { mask, .. } => {
+                self.check_operand(mask, "vector mask")?
+            }
+            RValue::VectorMin { lhs, rhs, .. } | RValue::VectorMax { lhs, rhs, .. } => {
+                self.check_operand(lhs, "vector lhs")?;
+                self.check_operand(rhs, "vector rhs")?;
+            }
+        }
+        Ok(())
+    }
+
+    fn check_callee(&self, callee: &Callee) -> Result<(), String> {
+        let check_function = |id: FunctionId, kind: &str| -> Result<(), String> {
+            if id as usize >= self.program.functions.len() {
+                Err(format!(
+                    "function `{}` {kind} function id {id} is out of range",
+                    self.function.symbol
+                ))
+            } else {
+                Ok(())
+            }
+        };
+        match callee {
+            Callee::Function(id) => check_function(*id, "call"),
+            Callee::ParallelMap(id) => check_function(*id, "parallel_map"),
+            Callee::Extern(id) => {
+                if *id as usize >= self.program.externs.len() {
+                    Err(format!(
+                        "function `{}` extern id {id} is out of range",
+                        self.function.symbol
+                    ))
+                } else {
+                    Ok(())
+                }
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+fn verify_function_mir(function: &mir::Function, program: &mir::Program) -> Result<(), String> {
+    MirVerifier { function, program }.verify()
 }
 
 /// Minted proof/strip context supplied to passes (D403). Only proof-lite can
@@ -304,8 +610,40 @@ mod tests {
             program: &mut mir::Program,
             _context: &PassContext<'_>,
         ) -> Result<(), PassError> {
+            fn rename(stmts: &mut [mir::Stmt], from: &str, to: &str) {
+                for stmt in stmts {
+                    match stmt {
+                        mir::Stmt::Check(check) => {
+                            if check.function == from {
+                                check.function = to.to_string();
+                            }
+                        }
+                        mir::Stmt::If {
+                            then_body,
+                            else_body,
+                            ..
+                        } => {
+                            rename(then_body, from, to);
+                            rename(else_body, from, to);
+                        }
+                        mir::Stmt::Loop { body } => rename(body, from, to),
+                        mir::Stmt::ForRange { body, .. } | mir::Stmt::ForList { body, .. } => {
+                            rename(body, from, to)
+                        }
+                        mir::Stmt::Match { arms, .. } => {
+                            for arm in arms {
+                                rename(&mut arm.body, from, to);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
             if let Some(function) = program.functions.first_mut() {
+                let from = function.name.clone();
                 function.name.push_str(self.suffix);
+                let to = function.name.clone();
+                rename(&mut function.body, &from, &to);
             }
             Ok(())
         }
@@ -368,6 +706,46 @@ mod tests {
             PassManager::with_passes(Vec::new()),
             Err(PassError::EmptyPassList)
         ));
+    }
+
+    #[test]
+    fn verifier_rejects_invalid_local_callee_and_check_references() {
+        let source = "def main():\n    x: Int = 1\n    print(x)\n";
+        let (_, program) = source_program(source);
+
+        let mut invalid_local = program.clone();
+        invalid_local.functions[0].body.push(mir::Stmt::Assign {
+            local: 99,
+            value: mir::RValue::Copy(mir::Operand::Int(1)),
+        });
+        let error = verify(invalid_local).err().expect("local rejected");
+        assert!(error.render().contains("references local 99 out of range"));
+
+        let mut invalid_callee = program.clone();
+        invalid_callee.functions[0].body.push(mir::Stmt::Assign {
+            local: 0,
+            value: mir::RValue::Call {
+                callee: Callee::Function(99),
+                args: Vec::new(),
+                ret_ty: crate::hir::Ty::None,
+            },
+        });
+        let error = verify(invalid_callee).err().expect("callee rejected");
+        assert!(error.render().contains("function id 99 is out of range"));
+
+        let mut invalid_check = program.clone();
+        let function_name = invalid_check.functions[0].name.clone();
+        invalid_check.functions[0]
+            .body
+            .push(mir::Stmt::Check(mir::Check {
+                kind: mir::CheckKind::Assert,
+                cond: mir::Operand::Bool(true),
+                span: crate::diag::Span::new(1, 1),
+                function: format!("{function_name}_other"),
+                clause: "True".to_string(),
+            }));
+        let error = verify(invalid_check).err().expect("check rejected");
+        assert!(error.render().contains("check names"));
     }
 
     #[test]

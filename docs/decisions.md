@@ -21348,3 +21348,63 @@ Solution implemented in the driver/compiler:
   §14 C7.1, `docs/plan.md` history, `docs/handover.md` current state, pitfalls,
   and immediate next slice, `docs/ci-matrix.md` workspace marker, and
   `README.md` decision range.
+
+## D403 — Deterministic MIR pass framework, verifier token, and pass-dump corpus — 2026-12-30 — accepted
+
+- **Context:** C7.1 requires a deterministic pass-manager contract with named
+  passes, explicit order, validate-after-pass enforcement, verifier-minted
+  opaque tokens with no bypass flag, deterministic before/after MIR/CFG/
+  machine-IR dumps, and a repository bless path for corpus snapshots, while
+  D402 left this remainder open and default IR/code must stay unchanged.
+- **Decision:** add `crates/compiler/src/pass.rs`:
+  - `VerifiedProgram` wraps a private `mir::Program` and is constructed only
+    by `verify(mir::Program)`, which checks the `main` id range, CFG function
+    count, and CFG liveness/move-state computation; there is no public field,
+    bypass constructor, or CLI flag.
+  - `PassContext` optionally carries a `&ProvedCheckFacts` token; only
+    proof-lite can mint it, so `ProvedCheckElimination` requires facts and
+    returns `MissingFacts` otherwise. It calls
+    `prove::strip_proved_check_facts` and removes only matching proved
+    `Ensures` checks.
+  - `MirPass` is the named pass trait. `PassManager::canonical()` selects the
+    explicit order `[proved-check-elimination]`; `with_passes` rejects empty
+    or duplicate pass lists; `run` executes in order, captures deterministic
+    before/after `PassDump` (`mir`, `cfg`, and static `machine-ir`
+    unavailable note because the standalone S2 prototype has no canonical MIR
+    lowering), re-verifies after every pass to mint the next token, and
+    reports `changed` from dump inequality.
+  - `octo-dev pass-dump <file>` compiles through the canonical front end,
+    borrow check, and lowering, mints proved-check facts, runs the canonical
+    pass manager, and prints `PassRun::render()`. `--bless` is the sole
+    snapshot update path: it refuses paths outside
+    `tests/pass/<case>/input.octo` and writes the sibling `expected.dump`.
+  - `docs/design.md` records the pass-manager contract; the pass manager is
+    not wired into default `compile_to_mir`/codegen and changes no default IR
+    or behavior.
+- **Implementation:** `crates/compiler/src/pass.rs`, `crates/compiler/src/lib.rs`,
+  `crates/devtool/src/lib.rs` (`pass_dump_file`, `pass_dump_bless_file`,
+  `audit_fixtures`), `crates/devtool/src/main.rs` (`pass-dump` help/dispatch),
+  fixtures `tests/pass/{proved_ensures,unproved_ensures}/{input.octo,expected.dump}`.
+- **Tests and measured evidence (2026-12-30):**
+  - Compiler unit tests `pass::tests::verifies_tokens_enforces_order_and_records_dumps`
+    (verified token, explicit order with before/after dump changes, duplicate/
+    empty rejection, rendered headers) and
+    `pass::tests::proved_check_elimination_requires_minted_facts_and_changes_only_proved_checks`
+    (facts required, proved ensures removed, unproved ensures/requires/assert
+    retained, dump/result parity with `strip_proved_check_facts`).
+  - Devtool integration tests in `crates/devtool/tests/devtool.rs`
+    (`pass_dump_matches_corpus_and_blesses_only_tests_pass`: deterministic
+    corpus snapshots, unchanged content after `--bless`, refusal outside
+    `tests/pass`, usage error) and lib unit test
+    `audit_fixtures_requires_pass_corpus_inputs_and_nonempty_dumps` (missing/
+    empty snapshot rejection). Canonical counts live in the generated handover
+    block; matrix results are in `docs/ci-matrix.md`.
+- **Non-goals kept:** no default pipeline pass selection or IR/code change, no
+  new `octo` CLI flag, no fabricated `VerifiedProgram`/`ProvedCheckFacts`
+  bypass, no machine-IR lowering claim for the standalone S2 prototype, and no
+  cache persistence or optimizer activation.
+- **Canonical docs:** `docs/design.md` pass framework, `docs/forward-design.md`
+  §14 C7.1, `docs/plan.md` history, `docs/handover.md` current state, pitfalls,
+  and immediate next slice, `docs/ci-matrix.md` workspace marker,
+  `crates/compiler/guides/proof.md`, `crates/devtool/guides/tooling.md`, and
+  `README.md` decision range.

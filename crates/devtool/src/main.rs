@@ -6,8 +6,8 @@ use std::process::ExitCode;
 use octo_dev::{
     audit, bench_compare, bench_save, check_counts, deps_file, derive_facts, differential_file,
     differential_fuzz, differential_fuzz_range, differential_fuzz_replay, find_root,
-    legality_evidence_file, legality_file, map_file, outline_file, plans_file, refresh, show_file,
-    write_counts, x86_64_file,
+    legality_evidence_file, legality_file, map_file, outline_file, pass_dump_bless_file,
+    pass_dump_file, plans_file, refresh, show_file, write_counts, x86_64_file,
 };
 
 const HELP: &str = "\
@@ -24,6 +24,7 @@ Usage:
   octo-dev legality <file>       Print deterministic V1 legality findings for a source file
   octo-dev legality-evidence <file>  Print V1 legality findings with proof-lite evidence
   octo-dev plans <file>          Print deterministic V2 plan recipes (default native profile)
+  octo-dev pass-dump <file> [--bless]  Print deterministic canonical pass MIR/CFG/machine-IR dumps (or bless tests/pass snapshot)
   octo-dev x86-64 <file>         Print deterministic S3a owned x86-64 assembly for a scalar subset
   octo-dev differential <file>   Compare interpreter, LLVM, and owned x86-64 execution
   octo-dev differential-fuzz <seed|first-last> <cases>  Run deterministic seeded three-way differential cases
@@ -55,6 +56,7 @@ fn main() -> ExitCode {
         "legality" => cmd_legality(&args[1..]),
         "legality-evidence" => cmd_legality_evidence(&args[1..]),
         "plans" => cmd_plans(&args[1..]),
+        "pass-dump" => cmd_pass_dump(&args[1..]),
         "x86-64" => cmd_x86_64(&args[1..]),
         "differential" => cmd_differential(&args[1..]),
         "differential-fuzz" => cmd_differential_fuzz(&args[1..]),
@@ -249,6 +251,39 @@ fn cmd_plans(args: &[String]) -> ExitCode {
     match plans_file(&root, &args[0]) {
         Ok(report) => {
             print!("{report}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn cmd_pass_dump(args: &[String]) -> ExitCode {
+    let (target, bless) = match args {
+        [target] if !target.starts_with('-') => (target.as_str(), false),
+        [target, flag] if !target.starts_with('-') && flag == "--bless" => (target.as_str(), true),
+        _ => {
+            eprintln!("error: `pass-dump` expects <file> or <file> --bless");
+            return ExitCode::from(2);
+        }
+    };
+    let root = match find_root() {
+        Ok(root) => root,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::from(1);
+        }
+    };
+    let result = if bless {
+        pass_dump_bless_file(&root, target)
+    } else {
+        pass_dump_file(&root, target)
+    };
+    match result {
+        Ok(text) => {
+            print!("{text}");
             ExitCode::SUCCESS
         }
         Err(error) => {

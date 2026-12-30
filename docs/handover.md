@@ -196,7 +196,12 @@ explicit `--strip-checks proved` with stripped/unstripped behavior parity
 across the interpreter and both native backends, and D402 promotes legality/
 plan analysis to driver-owned memoized queries keyed canonically by query
 kind, target/profile, and checked-program digest while keeping `octo-dev`
-report output unchanged.
+report output unchanged, and D403 adds a deterministic named MIR pass framework
+with explicit pass order, verify-after-pass minting of an opaque
+`VerifiedProgram` token (no bypass), proof-lite-fact-gated proved-check
+elimination, deterministic MIR/CFG/machine-IR dumps, and `octo-dev pass-dump
+[--bless]` over audited `tests/pass` corpus snapshots with no default IR/code
+change.
 
 The canonical pipeline is:
 
@@ -210,7 +215,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-30, current D402 suite):
+Measured on the current host (2026-12-30, current D403 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -230,7 +235,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 504 |
+| compiler unit tests | 506 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -2398,6 +2403,14 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   cached symbolic reads for the list base, including summary constant writes
   passed through `apply_constant_list_write`. Parameter-backed nested list
   element conflict shapes remain conservative `unknown`.
+- **Pass framework tokens and dumps (D403):** `VerifiedProgram` is minted only
+  by `pass::verify` and `ProvedCheckFacts` only by proof-lite; do not add a
+  public field/constructor or CLI bypass. Passes run in explicit
+  `PassManager` order and are re-verified after each pass; the default
+  pipeline must not select any pass. `tests/pass/<case>/expected.dump`
+  snapshots change only via `octo-dev pass-dump <file> --bless` (restricted to
+  `tests/pass/<case>/input.octo`), never by hand, and the machine-IR dump
+  stays the honest unavailable note until a canonical MIR lowering exists.
 - **Memoized analysis query keys (D402):** `query::AnalysisQueries` distinguishes
   analyses with `octo-query-v1:<kind>:<target>:<opt>/<cpu>:<digest>` over a
   digest of checked program structs/enums/functions; proof-evidence entries
@@ -2431,10 +2444,15 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D402 is the latest recorded slice (driver-owned memoized legality/plan
-analysis queries with canonical profile-scoped keys, proof-report-scoped
-evidence caching, unchanged `octo-dev` report output, and query/cache unit
-coverage), following D401 (proof-lite minted opaque
+D403 is the latest recorded slice (deterministic named MIR pass manager with
+explicit order, verify-after-pass minting of opaque `VerifiedProgram` tokens
+without bypass, proof-lite-fact-gated proved-check elimination, deterministic
+MIR/CFG/machine-IR dumps, and `octo-dev pass-dump [--bless]` with audited
+`tests/pass` corpus snapshots and zero default IR/code change), following D402
+(driver-owned memoized legality/plan analysis queries with canonical
+profile-scoped keys, proof-report-scoped evidence caching, unchanged
+`octo-dev` report output, and query/cache unit coverage), following D401
+(proof-lite minted opaque
 `ProvedCheckFacts` token carrying only proved ensures facts with provenance,
 consumed by explicit `--strip-checks proved` stripping while preserving D032
 strictness; unit coverage plus interpreter/LLVM/owned stripped-vs-unstripped

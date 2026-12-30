@@ -2043,7 +2043,16 @@ source(s) + imports/prelude
   kind, target/profile, and a deterministic digest of checked program
   declarations/functions; repeated queries hit the session cache and proof
   evidence is cached per proof-report digest, without changing default IR or
-  codegen.
+  codegen. A named MIR pass framework (`pass.rs`, D403) provides an explicit
+  ordered pass list (`PassManager` currently `proved-check-elimination` only),
+  validate-after-pass through the single verifier-minted opaque
+  `VerifiedProgram` token (no bypass constructor or flag), a `PassContext`
+  carrying only proof-lite-minted `ProvedCheckFacts`, and deterministic
+  before/after MIR/CFG/machine-IR dumps (`MACHINE_IR_VIEW_UNAVAILABLE` while
+  the standalone S2 prototype has no canonical MIR lowering). Passes are not
+  selected by the default pipeline and change no default IR or codegen;
+  `octo-dev pass-dump <file>` renders canonical dumps and `--bless` is the
+  only snapshot-bless path for `tests/pass/<case>/expected.dump` (D403).
 - Package manifest (D033): `octo.toml` in the current directory supplies
   `[package] name = "<name>"` and `entry = "<path>"`. When `<file>` is omitted,
   `check`/`build`/`run`/`trace`/`test`/`prove`/`emit` (and `fmt`, D034) use

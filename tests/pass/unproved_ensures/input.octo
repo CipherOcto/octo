@@ -1,0 +1,7 @@
+def maybe(x: Int) -> Int:
+    ensures result == x + 2
+    assert x >= 0
+    return x
+
+def main():
+    print(maybe(1))

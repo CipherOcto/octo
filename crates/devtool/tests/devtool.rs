@@ -99,7 +99,7 @@ fn counts_prints_derived_facts() {
     assert!(output.stderr.is_empty());
     let stdout = String::from_utf8_lossy(&output.stdout);
     for line in [
-        "compiler unit tests: 504",
+        "compiler unit tests: 506",
         "UI cases: 204",
         "run cases: 81",
         "oracle cases: 80",
@@ -492,6 +492,73 @@ fn legality_and_plans_commands_print_deterministic_reports() {
     let error = dev().args(["plans"]).output().expect("plans starts");
     assert_eq!(error.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&error.stderr).contains("expects exactly one"));
+}
+
+#[test]
+fn pass_dump_matches_corpus_and_blesses_only_tests_pass() {
+    let cases = fs::read_dir(repo_root().join("tests/pass"))
+        .expect("tests/pass readable")
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .map(|entry| entry.file_name().to_string_lossy().to_string())
+        .collect::<Vec<_>>();
+    assert!(!cases.is_empty());
+    for case in &cases {
+        let target = format!("tests/pass/{case}/input.octo");
+        let first = dev()
+            .args(["pass-dump", &target])
+            .output()
+            .expect("pass-dump starts");
+        assert_success_no_stderr(&first, "pass-dump");
+        let second = dev()
+            .args(["pass-dump", &target])
+            .output()
+            .expect("pass-dump starts");
+        assert_eq!(first.stdout, second.stdout);
+        let expected = fs::read(repo_root().join(format!("tests/pass/{case}/expected.dump")))
+            .expect("expected.dump readable");
+        assert_eq!(first.stdout, expected, "snapshot drift for {target}");
+        let text = String::from_utf8_lossy(&first.stdout);
+        assert!(
+            text.starts_with("pass-run order=[proved-check-elimination] steps=1 verified=true\n")
+        );
+        assert!(
+            text.contains(
+                "machine-ir: none (standalone S2 prototype has no canonical MIR lowering)"
+            )
+        );
+    }
+
+    let target = "tests/pass/proved_ensures/input.octo";
+    let expected_path = repo_root().join("tests/pass/proved_ensures/expected.dump");
+    let before = fs::read(&expected_path).expect("expected.dump readable");
+    let blessed = dev()
+        .args(["pass-dump", target, "--bless"])
+        .output()
+        .expect("pass-dump --bless starts");
+    assert_success_no_stderr(&blessed, "pass-dump --bless");
+    assert_eq!(
+        String::from_utf8_lossy(&blessed.stdout),
+        "blessed tests/pass/proved_ensures/expected.dump\n"
+    );
+    assert_eq!(
+        fs::read(&expected_path).expect("expected.dump readable"),
+        before
+    );
+
+    let refused = dev()
+        .args(["pass-dump", "tests/run/vector_run/input.octo", "--bless"])
+        .output()
+        .expect("pass-dump --bless starts");
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("cannot bless"));
+
+    let bad = dev()
+        .args(["pass-dump"])
+        .output()
+        .expect("pass-dump starts");
+    assert_eq!(bad.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("expects <file> or <file> --bless"));
 }
 
 #[test]

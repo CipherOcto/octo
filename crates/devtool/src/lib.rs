@@ -1158,6 +1158,71 @@ pub fn plans_file(root: &Path, target: &str) -> Result<String, String> {
     }
 }
 
+/// Render deterministic before/after MIR/CFG/machine-IR dumps for the
+/// canonical pass order with proof-lite minted facts (D403). The pass manager
+/// is never selected by the default compiler pipeline, so default compiler
+/// output is unchanged.
+pub fn pass_dump_file(root: &Path, target: &str) -> Result<String, String> {
+    let candidate = Path::new(target);
+    let path = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else {
+        root.join(candidate)
+    };
+    let source = fs::read_to_string(&path).map_err(|e| format!("cannot read `{target}`: {e}"))?;
+    let hir = octo_compiler::compile_to_hir(&source, target).map_err(|error| error.render())?;
+    if let Err(diagnostics) = octo_compiler::borrow::check(&hir) {
+        let error = octo_compiler::CompileError {
+            sources: hir.sources.clone(),
+            diagnostics,
+        };
+        return Err(error.render());
+    }
+    let program = octo_compiler::lower::lower(&hir);
+    let facts = octo_compiler::prove::proved_check_facts(&hir);
+    let verified = octo_compiler::pass::verify(program).map_err(|error| error.render())?;
+    let context = octo_compiler::pass::PassContext::new().with_proved_checks(&facts);
+    let run = octo_compiler::pass::PassManager::canonical()
+        .run(verified, &context)
+        .map_err(|error| error.render())?;
+    Ok(run.render())
+}
+
+/// Repository bless path for a `tests/pass` corpus snapshot (D403): write the
+/// deterministic canonical pass dump to the sibling `expected.dump`. Refuses
+/// paths outside `tests/pass` or inputs not named `input.octo`.
+pub fn pass_dump_bless_file(root: &Path, target: &str) -> Result<String, String> {
+    let candidate = Path::new(target);
+    let path = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else {
+        root.join(candidate)
+    };
+    let canonical =
+        fs::canonicalize(&path).map_err(|e| format!("cannot resolve `{target}`: {e}"))?;
+    let corpus = fs::canonicalize(root.join("tests/pass"))
+        .map_err(|e| format!("cannot resolve `tests/pass`: {e}"))?;
+    if canonical.file_name().and_then(|name| name.to_str()) != Some("input.octo")
+        || canonical.parent().and_then(|parent| parent.parent()) != Some(corpus.as_path())
+    {
+        return Err(format!(
+            "cannot bless `{target}`: expected tests/pass/<case>/input.octo"
+        ));
+    }
+    let dump = pass_dump_file(root, target)?;
+    let dump_path = canonical
+        .parent()
+        .expect("input path has parent")
+        .join("expected.dump");
+    fs::write(&dump_path, &dump).map_err(|e| format!("cannot write `expected.dump`: {e}"))?;
+    let case = canonical
+        .parent()
+        .and_then(|parent| parent.file_name())
+        .and_then(|name| name.to_str())
+        .unwrap_or("unknown");
+    Ok(format!("blessed tests/pass/{case}/expected.dump\n"))
+}
+
 /// Render deterministic S3a owned x86-64 textual assembly for `target`
 /// (D277) for the supported scalar MIR subset. Unsupported constructs return
 /// one rendered diagnostic per line; no assembly or fallback is produced.
@@ -2887,6 +2952,19 @@ fn audit_fixtures(root: &Path, findings: &mut Vec<String>) {
             }
         }
     }
+    if let Ok(names) = case_names(&root.join("tests/pass")) {
+        for name in names {
+            let dir = root.join("tests/pass").join(&name);
+            if !dir.join("input.octo").is_file() {
+                findings.push(format!("tests/pass/{name} is missing input.octo"));
+            }
+            match fs::read_to_string(dir.join("expected.dump")) {
+                Ok(text) if !text.trim().is_empty() => {}
+                Ok(_) => findings.push(format!("tests/pass/{name}/expected.dump is empty")),
+                Err(_) => findings.push(format!("tests/pass/{name} is missing expected.dump")),
+            }
+        }
+    }
     for rel in [
         "tests/rust_to_octo/expected.ll",
         "tests/wasm/expected.ll",
@@ -3023,6 +3101,44 @@ mod tests {
                 .any(|finding| finding.contains("unknown directive `wasm`")),
             "{findings:?}"
         );
+    }
+
+    #[test]
+    fn audit_fixtures_requires_pass_corpus_inputs_and_nonempty_dumps() {
+        let root = std::env::temp_dir().join(format!("octo_dev_pass_audit_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let write = |rel: &str, text: &str| {
+            let path = root.join(rel);
+            fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            fs::write(path, text).expect("write");
+        };
+        write("tests/pass/ok/input.octo", "def main():\n    print(1)\n");
+        write("tests/pass/ok/expected.dump", "pass-run order=[]\n");
+        write("tests/pass/empty/input.octo", "def main():\n    print(1)\n");
+        write("tests/pass/empty/expected.dump", " \n");
+        write(
+            "tests/pass/missing/input.octo",
+            "def main():\n    print(1)\n",
+        );
+
+        let mut findings = Vec::new();
+        audit_fixtures(&root, &mut findings);
+        let pass_findings: Vec<&String> = findings
+            .iter()
+            .filter(|finding| finding.contains("tests/pass/"))
+            .collect();
+        assert_eq!(pass_findings.len(), 2, "{findings:?}");
+        assert!(
+            pass_findings
+                .iter()
+                .any(|finding| finding.contains("tests/pass/empty/expected.dump is empty"))
+        );
+        assert!(
+            pass_findings
+                .iter()
+                .any(|finding| finding.contains("tests/pass/missing is missing expected.dump"))
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

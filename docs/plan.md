@@ -1024,7 +1024,13 @@ semantics, tests, and measurements.
      `ProvedCheckFacts` facts consumed by explicit D032 proved-check stripping
      with interpreter/LLVM/owned stripped-vs-unstripped behavior parity, and
      D402 promotes legality/plan analysis to driver-owned memoized queries with
-     canonical profile-scoped keys and unchanged `octo-dev` report output.
+     canonical profile-scoped keys and unchanged `octo-dev` report output,
+     and D403 adds a deterministic named MIR pass framework with explicit
+     pass order, verify-after-pass minting of an opaque `VerifiedProgram`
+     token (no bypass), proof-lite-fact-gated proved-check elimination,
+     deterministic MIR/CFG/machine-IR dumps, and `octo-dev pass-dump
+     [--bless]` with audited `tests/pass` corpus snapshots and no default
+     pipeline IR/code change.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

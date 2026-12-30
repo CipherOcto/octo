@@ -3536,12 +3536,17 @@ C5.1 CFG facts. No default transform changes without a decision.
    profile/target and memoized with canonical keys; keep default dump formats
    deterministic; add corpus snapshots and ensure zero default IR/code changes.
    Passes and consumers require a verifier-minted token (opaque `Verified*`
-   type) and have no bypass flag. Partially implemented in D402: driver-owned
+   type) and have no bypass flag. Implemented in D402/D403: driver-owned
    `query::AnalysisQueries` memoizes legality/plan (and proof-evidence) results
    under canonical `octo-query-v1:<kind>:<target>:<opt>/<cpu>:<digest>` keys,
    and `octo-dev` legality/evidence/plans report through that session with
-   unchanged output and default IR/code. The named pass manager, verifier
-   tokens, before/after dumps, and bless-path corpus snapshots remain open.
+   unchanged output and default IR/code; `pass::PassManager` defines named
+   passes in explicit order, verify-after-pass minting of opaque
+   `VerifiedProgram` tokens with no bypass, `PassContext` carrying only
+   proof-lite-minted `ProvedCheckFacts`, deterministic before/after MIR/CFG/
+   machine-IR dumps, and `octo-dev pass-dump [--bless]` with `tests/pass`
+   corpus snapshots. Default pipeline IR/code remains unchanged; pipeline
+   wiring and transactional optimizer activation remain under C7.2/C7.3.
 2. **C7.2 real MIR transactional apply/revert.** Replace prototype stages with
    MIR transactions over one candidate region: deterministic change log,
    clone/validate via MIR/CFG/machine-IR verifiers, re-run legality/proof

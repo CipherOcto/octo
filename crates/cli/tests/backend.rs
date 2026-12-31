@@ -27762,3 +27762,574 @@ def main():
     let expected = "<hi>\n13\n<lit>\n-1\nxy\n-2\n<ab>\n12\nmn\n5\n<ab>\n-1\n13\n<mn>\n10\n12\n";
     assert_eq!(stdout(&llvm_run), expected);
 }
+
+#[test]
+fn owned_library_exports_mixed_plain_user_struct_results_and_lists() {
+    let temp = TempDir::new("library-mixed-plain-struct-results");
+    let source = temp.path().join("owned_mixed_plain_struct_results.octo");
+    fs::write(
+        &source,
+        r#"struct Small:
+    v: Int
+
+struct Big:
+    a: Int
+    b: Bool
+    c: Int
+
+struct Aff:
+    id: Int
+    name: Str
+
+struct AffBig:
+    id: Int
+    flag: Bool
+    tag: Str
+
+export "C" def echo_small(x: Result[Small, Int]) -> Result[Small, Int]:
+    return x
+
+export "C" def make_small_ok() -> Result[Small, Int]:
+    return Ok(Small(5))
+
+export "C" def make_small_err() -> Result[Small, Int]:
+    return Err(-6)
+
+export "C" def echo_big(x: Result[Big, Bool]) -> Result[Big, Bool]:
+    return x
+
+export "C" def echo_int_big(x: Result[Int, Big]) -> Result[Int, Big]:
+    return x
+
+export "C" def make_big_ok() -> Result[Big, Bool]:
+    return Ok(Big(1, True, 3))
+
+export "C" def make_big_err() -> Result[Big, Bool]:
+    return Err(True)
+
+export "C" def echo_aff(x: Result[Aff, Int]) -> Result[Aff, Int]:
+    return x
+
+export "C" def echo_aff_rev(x: Result[Int, Aff]) -> Result[Int, Aff]:
+    return x
+
+export "C" def make_aff_owned() -> Result[Aff, Int]:
+    return Ok(Aff(2, "a" + "b"))
+
+export "C" def make_aff_lit() -> Result[Aff, Int]:
+    return Ok(Aff(3, "lit"))
+
+export "C" def make_aff_err() -> Result[Aff, Int]:
+    return Err(4)
+
+export "C" def echo_aff_big(x: Result[AffBig, Bool]) -> Result[AffBig, Bool]:
+    return x
+
+export "C" def rows_echo_small(xs: List[Result[Small, Int]]) -> List[Result[Small, Int]]:
+    return xs
+
+export "C" def rows_make_small() -> List[Result[Small, Int]]:
+    return [Ok(Small(1)), Err(2), Ok(Small(3))]
+
+export "C" def rows_echo_big(xs: List[Result[Big, Bool]]) -> List[Result[Big, Bool]]:
+    return xs
+
+export "C" def rows_make_big() -> List[Result[Big, Bool]]:
+    return [Ok(Big(1, True, 3)), Err(False)]
+
+export "C" def rows_echo_aff(xs: List[Result[Aff, Int]]) -> List[Result[Aff, Int]]:
+    return xs
+
+export "C" def rows_make_aff() -> List[Result[Aff, Int]]:
+    return [Ok(Aff(4, "c" + "d")), Err(5), Ok(Aff(6, "z"))]
+"#,
+    )
+    .expect("write mixed plain/user-struct result library fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let owned_archive = temp.path().join("libmixedplainstructown.a");
+    let llvm_archive = temp.path().join("libmixedplainstructllvm.a");
+    for (backend, archive) in [(Some("owned"), &owned_archive), (None, &llvm_archive)] {
+        let build = octo(backend)
+            .args([
+                "build",
+                source_str,
+                "--library",
+                "-o",
+                archive.to_str().unwrap(),
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "library build failed: {}",
+            stderr(&build)
+        );
+    }
+    let runtime = temp.path().join("libocto_runtime_host.a");
+    let runtime_build = octo(None)
+        .args(["runtime", "--host", "-o"])
+        .arg(&runtime)
+        .output()
+        .expect("octo runtime starts");
+    assert!(
+        runtime_build.status.success(),
+        "host runtime write failed: {}",
+        stderr(&runtime_build)
+    );
+    let host_source = temp.path().join("host.rs");
+    fs::write(
+        &host_source,
+        r#"#[repr(C)]
+#[derive(Clone, Copy)]
+struct CRes3 { outer: i64, a: i64, b: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CRes4 { outer: i64, a: i64, b: i64, c: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CRes5 { outer: i64, a: i64, b: i64, c: i64, d: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CList { ptr: *mut u8, len: i64 }
+unsafe extern "C" {
+    fn echo_small(x: CRes3) -> CRes3;
+    fn make_small_ok() -> CRes3;
+    fn make_small_err() -> CRes3;
+    fn echo_big(x: CRes4) -> CRes4;
+    fn echo_int_big(x: CRes4) -> CRes4;
+    fn make_big_ok() -> CRes4;
+    fn make_big_err() -> CRes4;
+    fn echo_aff(x: CRes4) -> CRes4;
+    fn echo_aff_rev(x: CRes4) -> CRes4;
+    fn make_aff_owned() -> CRes4;
+    fn make_aff_lit() -> CRes4;
+    fn make_aff_err() -> CRes4;
+    fn echo_aff_big(x: CRes5) -> CRes5;
+    fn rows_echo_small(xs: CList) -> CList;
+    fn rows_make_small() -> CList;
+    fn rows_echo_big(xs: CList) -> CList;
+    fn rows_make_big() -> CList;
+    fn rows_echo_aff(xs: CList) -> CList;
+    fn rows_make_aff() -> CList;
+    fn octo_alloc(size: i64) -> *mut u8;
+    fn octo_free(ptr: *mut u8);
+    fn octo_runtime_finish();
+}
+fn alloc_str(s: &str) -> (i64, i64) {
+    let p = unsafe { octo_alloc(s.len() as i64) };
+    if !s.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), p, s.len()) };
+    }
+    (p as i64, s.len() as i64)
+}
+fn read_str(ptr: i64, len: i64) -> String {
+    let bytes = if ptr == 0 || len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(ptr as *const u8, len as usize) }.to_vec()
+    };
+    if ptr != 0 {
+        unsafe { octo_free(ptr as *mut u8) };
+    }
+    String::from_utf8(bytes).unwrap()
+}
+fn show3(v: CRes3) -> String { format!("{},{},{}", v.outer, v.a, v.b) }
+fn show4(v: CRes4) -> String { format!("{},{},{},{}", v.outer, v.a, v.b, v.c) }
+fn show5(v: CRes5) -> String {
+    format!("{},{},{},{},{}", v.outer, v.a, v.b, v.c, v.d)
+}
+fn show_aff4(v: CRes4) -> String {
+    if v.outer == 0 {
+        format!("ok:{},{}", v.a, read_str(v.b, v.c))
+    } else {
+        format!("err:{},{}", v.a, v.b)
+    }
+}
+fn show_aff_rev4(v: CRes4) -> String {
+    if v.outer == 0 {
+        format!("ok:{},{},{}", v.a, v.b, v.c)
+    } else {
+        format!("err:{},{}", v.a, read_str(v.b, v.c))
+    }
+}
+fn show_affbig5(v: CRes5) -> String {
+    if v.outer == 0 {
+        format!("ok:{},{},{}", v.a, v.b, read_str(v.c, v.d))
+    } else {
+        format!("err:{},{},{},{}", v.a, v.b, v.c, v.d)
+    }
+}
+fn take_rows<T: Copy>(list: CList) -> Vec<T> {
+    let rows = if list.len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(list.ptr as *const T, list.len as usize) }.to_vec()
+    };
+    if !list.ptr.is_null() {
+        unsafe { octo_free(list.ptr) };
+    }
+    rows
+}
+fn rows_text<T: Copy>(rows: &[T], render: fn(T) -> String) -> String {
+    format!(
+        "{}:{}",
+        rows.len(),
+        rows.iter().map(|r| render(*r)).collect::<Vec<_>>().join(";")
+    )
+}
+fn main() {
+    unsafe {
+        println!("echo_small_ok={}", show3(echo_small(CRes3 { outer: 0, a: 5, b: 0 })));
+        println!("echo_small_pad={}", show3(echo_small(CRes3 { outer: 0, a: 9, b: 99 })));
+        println!("echo_small_err={}", show3(echo_small(CRes3 { outer: 7, a: 5, b: 99 })));
+        println!("make_small_ok={}", show3(make_small_ok()));
+        println!("make_small_err={}", show3(make_small_err()));
+        println!("echo_big_ok={}", show4(echo_big(CRes4 { outer: 0, a: 2, b: 7, c: 5 })));
+        println!("echo_big_err={}", show4(echo_big(CRes4 { outer: 5, a: 2, b: 0, c: 5 })));
+        println!("echo_big_false={}", show4(echo_big(CRes4 { outer: 0, a: 2, b: 0, c: 5 })));
+        println!("echo_big_err_false={}", show4(echo_big(CRes4 { outer: 9, a: 0, b: 0, c: 0 })));
+        println!("make_big_ok={}", show4(make_big_ok()));
+        println!("make_big_err={}", show4(make_big_err()));
+        println!("echo_int_big_ok={}", show4(echo_int_big(CRes4 { outer: 0, a: -9, b: 99, c: 99 })));
+        println!("echo_int_big_err={}", show4(echo_int_big(CRes4 { outer: 5, a: 3, b: 7, c: 6 })));
+        println!("echo_int_big_err_false={}", show4(echo_int_big(CRes4 { outer: 1, a: 3, b: 0, c: 6 })));
+        let (ptr, len) = alloc_str("hi");
+        println!("echo_aff_ok={}", show_aff4(echo_aff(CRes4 { outer: 0, a: 7, b: ptr, c: len })));
+        println!("echo_aff_err={}", show_aff4(echo_aff(CRes4 { outer: 5, a: 12, b: 0, c: 0 })));
+        let (ptr, len) = alloc_str("k");
+        println!("echo_aff_short={}", show_aff4(echo_aff(CRes4 { outer: 0, a: 8, b: ptr, c: len })));
+        println!("echo_aff_rev_ok={}", show_aff_rev4(echo_aff_rev(CRes4 { outer: 0, a: 15, b: 99, c: 99 })));
+        let (ptr, len) = alloc_str("zz");
+        println!("echo_aff_rev_err={}", show_aff_rev4(echo_aff_rev(CRes4 { outer: 5, a: 7, b: ptr, c: len })));
+        println!("make_aff_owned={}", show_aff4(make_aff_owned()));
+        println!("make_aff_lit={}", show_aff4(make_aff_lit()));
+        println!("make_aff_err={}", show_aff4(make_aff_err()));
+        let (ptr, len) = alloc_str("q");
+        println!("echo_affbig_ok={}", show_affbig5(echo_aff_big(CRes5 { outer: 0, a: 4, b: 7, c: ptr, d: len })));
+        let (ptr2, len2) = alloc_str("w");
+        println!("echo_affbig_false={}", show_affbig5(echo_aff_big(CRes5 { outer: 0, a: 4, b: 0, c: ptr2, d: len2 })));
+        println!("echo_affbig_err={}", show_affbig5(echo_aff_big(CRes5 { outer: 5, a: 9, b: 99, c: 99, d: 99 })));
+        let ptr = octo_alloc(3 * std::mem::size_of::<CRes3>() as i64);
+        (ptr as *mut CRes3).write(CRes3 { outer: 0, a: 1, b: 99 });
+        (ptr.add(std::mem::size_of::<CRes3>()) as *mut CRes3).write(CRes3 { outer: 7, a: 2, b: 99 });
+        (ptr.add(2 * std::mem::size_of::<CRes3>()) as *mut CRes3).write(CRes3 { outer: 0, a: 3, b: 0 });
+        let out = take_rows::<CRes3>(rows_echo_small(CList { ptr, len: 3 }));
+        println!("rows_echo_small={}", rows_text(&out, show3));
+        let out = take_rows::<CRes3>(rows_make_small());
+        println!("rows_make_small={}", rows_text(&out, show3));
+        let ptr = octo_alloc(2 * std::mem::size_of::<CRes4>() as i64);
+        (ptr as *mut CRes4).write(CRes4 { outer: 0, a: 1, b: 9, c: 2 });
+        (ptr.add(std::mem::size_of::<CRes4>()) as *mut CRes4).write(CRes4 { outer: 5, a: 3, b: 99, c: 99 });
+        let out = take_rows::<CRes4>(rows_echo_big(CList { ptr, len: 2 }));
+        println!("rows_echo_big={}", rows_text(&out, show4));
+        let out = take_rows::<CRes4>(rows_make_big());
+        println!("rows_make_big={}", rows_text(&out, show4));
+        let ptr = octo_alloc(2 * std::mem::size_of::<CRes4>() as i64);
+        let (sp, sl) = alloc_str("a");
+        (ptr as *mut CRes4).write(CRes4 { outer: 0, a: 3, b: sp, c: sl });
+        (ptr.add(std::mem::size_of::<CRes4>()) as *mut CRes4).write(CRes4 { outer: 1, a: 9, b: 0, c: 0 });
+        let out = take_rows::<CRes4>(rows_echo_aff(CList { ptr, len: 2 }));
+        println!("rows_echo_aff={}", rows_text(&out, show_aff4));
+        let out = take_rows::<CRes4>(rows_make_aff());
+        println!("rows_make_aff={}", rows_text(&out, show_aff4));
+        octo_runtime_finish();
+    }
+}
+"#,
+    )
+    .expect("write mixed plain/user-struct result host fixture");
+    let owned_host = compile_host_exe(
+        &host_source,
+        &temp,
+        "static=mixedplainstructown",
+        "host-owned",
+    );
+    let llvm_host = compile_host_exe(
+        &host_source,
+        &temp,
+        "static=mixedplainstructllvm",
+        "host-llvm",
+    );
+    let owned_ran = Command::new(&owned_host).output().expect("owned host runs");
+    let llvm_ran = Command::new(&llvm_host).output().expect("llvm host runs");
+    assert_eq!(
+        owned_ran.status.code(),
+        Some(0),
+        "owned stderr: {}",
+        stderr(&owned_ran)
+    );
+    assert_eq!(stderr(&owned_ran), "");
+    assert_eq!(
+        llvm_ran.status.code(),
+        Some(0),
+        "llvm stderr: {}",
+        stderr(&llvm_ran)
+    );
+    assert_eq!(stderr(&llvm_ran), "");
+    assert_eq!(
+        stdout(&owned_ran),
+        stdout(&llvm_ran),
+        "owned and LLVM library host outputs differ"
+    );
+    let expected = "echo_small_ok=0,5,0\necho_small_pad=0,9,0\necho_small_err=1,5,0\nmake_small_ok=0,5,0\nmake_small_err=1,-6,0\necho_big_ok=0,2,1,5\necho_big_err=1,1,0,0\necho_big_false=0,2,0,5\necho_big_err_false=1,0,0,0\nmake_big_ok=0,1,1,3\nmake_big_err=1,1,0,0\necho_int_big_ok=0,-9,0,0\necho_int_big_err=1,3,1,6\necho_int_big_err_false=1,3,0,6\necho_aff_ok=ok:7,hi\necho_aff_err=err:12,0\necho_aff_short=ok:8,k\necho_aff_rev_ok=ok:15,0,0\necho_aff_rev_err=err:7,zz\nmake_aff_owned=ok:2,ab\nmake_aff_lit=ok:3,lit\nmake_aff_err=err:4,0\necho_affbig_ok=ok:4,1,q\necho_affbig_false=ok:4,0,w\necho_affbig_err=err:1,0,0,0\nrows_echo_small=3:0,1,0;1,2,0;0,3,0\nrows_make_small=3:0,1,0;1,2,0;0,3,0\nrows_echo_big=2:0,1,1,2;1,1,0,0\nrows_make_big=2:0,1,1,3;1,0,0,0\nrows_echo_aff=2:ok:3,a;err:9,0\nrows_make_aff=3:ok:4,cd;err:5,0;ok:6,z\n";
+    assert_eq!(stdout(&owned_ran), expected);
+    assert_eq!(stdout(&llvm_ran), expected);
+}
+#[test]
+fn owned_extern_c_mixed_plain_user_struct_results_match_llvm() {
+    let temp = TempDir::new("extern-mixed-plain-struct-results");
+    let bridge_source = temp.path().join("bridge.rs");
+    fs::write(
+        &bridge_source,
+        r#"#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CRes3 { pub outer: i64, pub a: i64, pub b: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CRes4 { pub outer: i64, pub a: i64, pub b: i64, pub c: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CList { pub ptr: *mut u8, pub len: i64 }
+unsafe extern "C" {
+    fn octo_alloc(size: i64) -> *mut u8;
+}
+fn alloc_str(s: &str) -> (i64, i64) {
+    let p = unsafe { octo_alloc(s.len() as i64) };
+    unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), p, s.len()) };
+    (p as i64, s.len() as i64)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_small_make_ok() -> CRes3 { CRes3 { outer: 0, a: 5, b: 0 } }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_small_make_err() -> CRes3 { CRes3 { outer: 7, a: -6, b: 99 } }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_small_echo(x: CRes3) -> CRes3 { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_big_make() -> CRes4 { CRes4 { outer: 0, a: 1, b: 1, c: 3 } }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_big_echo(x: CRes4) -> CRes4 { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_int_big_make() -> CRes4 { CRes4 { outer: 5, a: 3, b: 1, c: 6 } }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_int_big_echo(x: CRes4) -> CRes4 { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_aff_make() -> CRes4 {
+    let (p, l) = alloc_str("hi");
+    CRes4 { outer: 0, a: 7, b: p, c: l }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_aff_err_make() -> CRes4 { CRes4 { outer: 5, a: 12, b: 0, c: 0 } }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_aff_echo(x: CRes4) -> CRes4 { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_aff_rev_make() -> CRes4 {
+    let (p, l) = alloc_str("zz");
+    CRes4 { outer: 5, a: 7, b: p, c: l }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_aff_rev_ok_make() -> CRes4 { CRes4 { outer: 0, a: 15, b: 0, c: 0 } }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_aff_rev_echo(x: CRes4) -> CRes4 { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rows_small_make() -> CList {
+    let rows = [
+        CRes3 { outer: 0, a: 1, b: 0 },
+        CRes3 { outer: 7, a: 2, b: 99 },
+        CRes3 { outer: 0, a: 3, b: 0 },
+    ];
+    let ptr = unsafe { octo_alloc((rows.len() * std::mem::size_of::<CRes3>()) as i64) };
+    for (index, row) in rows.iter().enumerate() {
+        unsafe { (ptr.add(index * std::mem::size_of::<CRes3>()) as *mut CRes3).write(*row) };
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rows_small_echo(xs: CList) -> CList { xs }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rows_big_make() -> CList {
+    let rows = [
+        CRes4 { outer: 0, a: 1, b: 1, c: 3 },
+        CRes4 { outer: 5, a: 0, b: 0, c: 0 },
+    ];
+    let ptr = unsafe { octo_alloc((rows.len() * std::mem::size_of::<CRes4>()) as i64) };
+    for (index, row) in rows.iter().enumerate() {
+        unsafe { (ptr.add(index * std::mem::size_of::<CRes4>()) as *mut CRes4).write(*row) };
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rows_aff_make() -> CList {
+    let (p1, l1) = alloc_str("ab");
+    let (p2, l2) = alloc_str("cd");
+    let rows = [
+        CRes4 { outer: 0, a: 4, b: p1, c: l1 },
+        CRes4 { outer: 1, a: 5, b: 0, c: 0 },
+        CRes4 { outer: 0, a: 6, b: p2, c: l2 },
+    ];
+    let ptr = unsafe { octo_alloc((rows.len() * std::mem::size_of::<CRes4>()) as i64) };
+    for (index, row) in rows.iter().enumerate() {
+        unsafe { (ptr.add(index * std::mem::size_of::<CRes4>()) as *mut CRes4).write(*row) };
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rows_aff_echo(xs: CList) -> CList { xs }
+"#,
+    )
+    .expect("write mixed plain/user-struct result bridge");
+    let bridge = temp.path().join("libocto_mixed_plain_struct_bridge.so");
+    compile_bridge_cdylib(&bridge_source, &bridge);
+    let source = temp.path().join("extern_mixed_plain_struct_results.octo");
+    fs::write(
+        &source,
+        r#"struct Small:
+    v: Int
+
+struct Big:
+    a: Int
+    b: Bool
+    c: Int
+
+struct Aff:
+    id: Int
+    name: Str
+
+extern "C":
+    def rs_small_make_ok() -> Result[Small, Int]
+    def rs_small_make_err() -> Result[Small, Int]
+    def rs_small_echo(x: Result[Small, Int]) -> Result[Small, Int]
+    def rs_big_make() -> Result[Big, Bool]
+    def rs_big_echo(x: Result[Big, Bool]) -> Result[Big, Bool]
+    def rs_int_big_make() -> Result[Int, Big]
+    def rs_int_big_echo(x: Result[Int, Big]) -> Result[Int, Big]
+    def rs_aff_make() -> Result[Aff, Int]
+    def rs_aff_err_make() -> Result[Aff, Int]
+    def rs_aff_echo(x: Result[Aff, Int]) -> Result[Aff, Int]
+    def rs_aff_rev_make() -> Result[Int, Aff]
+    def rs_aff_rev_ok_make() -> Result[Int, Aff]
+    def rs_aff_rev_echo(x: Result[Int, Aff]) -> Result[Int, Aff]
+    def rs_rows_small_make() -> List[Result[Small, Int]]
+    def rs_rows_small_echo(xs: List[Result[Small, Int]]) -> List[Result[Small, Int]]
+    def rs_rows_big_make() -> List[Result[Big, Bool]]
+    def rs_rows_aff_make() -> List[Result[Aff, Int]]
+    def rs_rows_aff_echo(xs: List[Result[Aff, Int]]) -> List[Result[Aff, Int]]
+
+def bit(value: Bool) -> Int:
+    if value:
+        return 1
+    return 0
+
+def show_small(r: Result[Small, Int]):
+    match r:
+        case Ok(s):
+            print(0)
+            print(s.v)
+        case Err(e):
+            print(1)
+            print(e)
+
+def show_big(r: Result[Big, Bool]):
+    match r:
+        case Ok(b):
+            print(0)
+            print(b.a)
+            print(bit(b.b))
+            print(b.c)
+        case Err(e):
+            print(1)
+            print(bit(e))
+
+def show_int_big(r: Result[Int, Big]):
+    match r:
+        case Ok(v):
+            print(0)
+            print(v)
+        case Err(b):
+            print(1)
+            print(b.a)
+            print(bit(b.b))
+            print(b.c)
+
+def show_aff(r: Result[Aff, Int]):
+    match r:
+        case Ok(a):
+            print(0)
+            print(a.id)
+            print(a.name)
+        case Err(e):
+            print(1)
+            print(e)
+
+def show_aff_rev(r: Result[Int, Aff]):
+    match r:
+        case Ok(v):
+            print(0)
+            print(v)
+        case Err(a):
+            print(1)
+            print(a.id)
+            print(a.name)
+
+def show_small_rows(xs: List[Result[Small, Int]]):
+    for i in 0..len(xs):
+        row: Result[Small, Int] = xs[i].clone()
+        show_small(row)
+
+def show_big_rows(xs: List[Result[Big, Bool]]):
+    for i in 0..len(xs):
+        row: Result[Big, Bool] = xs[i].clone()
+        show_big(row)
+
+def show_aff_rows(xs: List[Result[Aff, Int]]):
+    for i in 0..len(xs):
+        row: Result[Aff, Int] = xs[i].clone()
+        show_aff(row)
+
+def main():
+    show_small(rs_small_make_ok())
+    show_small(rs_small_make_err())
+    show_small(rs_small_echo(Ok(Small(9))))
+    show_small(rs_small_echo(Err(-4)))
+    show_big(rs_big_make())
+    show_big(rs_big_echo(Ok(Big(2, False, 5))))
+    show_big(rs_big_echo(Err(True)))
+    show_int_big(rs_int_big_make())
+    show_int_big(rs_int_big_echo(Ok(-9)))
+    show_int_big(rs_int_big_echo(Err(Big(3, True, 6))))
+    show_aff(rs_aff_make())
+    show_aff(rs_aff_err_make())
+    show_aff(rs_aff_echo(Ok(Aff(8, "k" + "k"))))
+    show_aff_rev(rs_aff_rev_make())
+    show_aff_rev(rs_aff_rev_ok_make())
+    show_aff_rev(rs_aff_rev_echo(Err(Aff(9, "z" + "z"))))
+    show_small_rows(rs_rows_small_make())
+    small_in: List[Result[Small, Int]] = [Ok(Small(4)), Err(5)]
+    show_small_rows(rs_rows_small_echo(small_in))
+    show_big_rows(rs_rows_big_make())
+    show_aff_rows(rs_rows_aff_make())
+    aff_in: List[Result[Aff, Int]] = [Ok(Aff(2, "x" + "y")), Err(3)]
+    show_aff_rows(rs_rows_aff_echo(aff_in))
+"#,
+    )
+    .expect("write extern mixed plain/user-struct result fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let bridge_str = bridge.to_str().expect("utf-8 path");
+    let llvm_run = octo(None)
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("llvm run starts");
+    let owned_run = octo(Some("owned"))
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("owned run starts");
+    assert_eq!(
+        owned_run.status.code(),
+        llvm_run.status.code(),
+        "exit mismatch; owned stderr: {}",
+        stderr(&owned_run)
+    );
+    assert_eq!(stdout(&owned_run), stdout(&llvm_run), "stdout mismatch");
+    assert_eq!(stderr(&owned_run), stderr(&llvm_run), "stderr mismatch");
+    let expected = "0\n5\n1\n-6\n0\n9\n1\n-4\n0\n1\n1\n3\n0\n2\n0\n5\n1\n1\n1\n3\n1\n6\n0\n-9\n1\n3\n1\n6\n0\n7\nhi\n1\n12\n0\n8\nkk\n1\n7\nzz\n0\n15\n1\n9\nzz\n0\n1\n1\n2\n0\n3\n0\n4\n1\n5\n0\n1\n1\n3\n1\n0\n0\n4\nab\n1\n5\n0\n6\ncd\n0\n2\nxy\n1\n3\n";
+    assert_eq!(stdout(&llvm_run), expected);
+}

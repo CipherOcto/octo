@@ -2894,7 +2894,11 @@ changes them.
    affine-payload user enums as `Option`/`Result` payload values and list
    rows, including mixed scalar/affine-enum and plain `Int`/`Bool` `Result`
    sides, with widened `%T.COptionEnum_<Name>`/`%T.CResultEnum_<Ok>_<Err>`
-   rows, shared SysV memory placement, and LLVM/owned/wasm conversions. D393
+   rows, shared SysV memory placement, and LLVM/owned/wasm conversions;
+   D430 extends mixed plain `Int`/`Bool` and user-struct `Result` C-ABI
+   sides (scalar and affine structs) to standalone values and list rows with
+   two-word plain side rows, widened `%T.CResultStruct` rows, and
+   LLVM/owned/wasm conversions. D393
    removes the six-GP
    parameter limit for the existing classified C shapes through the shared
    SysV planner (scalar stack arguments, memory aggregates, whole-value
@@ -3800,7 +3804,10 @@ the worker execution breakdown.
    same classification, row sizing, ownership transfer/cloning, and list-row
    conversion to `Option`/`Result` values and list rows over affine-payload
    user enums, including mixed scalar/affine-enum and plain `Int`/`Bool`
-   `Result` sides.
+   `Result` sides; D430 extends mixed plain `Int`/`Bool` and scalar/affine
+   user-struct `Result` sides to standalone values and list rows with
+   two-word plain side rows, `Bool` normalization, padding/zeroing, and
+   LLVM/owned/wasm conversions.
 3. **C8.3 profiles, targets, modules, native tests (P5–P8).** Forward
    `TargetProfile::clang_flags()` through owned assembly exe/library/link/
    rust-crate paths in `driver.rs` and remove owned profile gates in
@@ -3912,7 +3919,10 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    the same `Option`/`Result` payload/row classification, row sizing,
    ownership transfer/cloning, and list-row conversion to affine-payload
    user enums, including mixed scalar/affine-enum and plain `Int`/`Bool`
-   `Result` sides.
+   `Result` sides; D430 extends those mixed plain `Int`/`Bool` and
+   scalar/affine user-struct `Result` sides to standalone values and list
+   rows with two-word plain sides, `Bool` normalization, padding/zeroing, and
+   LLVM/owned/wasm conversions.
 2. **C9.2 widen parameter/return budgets across backends.** Add SysV stack
    argument/return handling through shared `FnAbi` descriptors in LLVM and
    owned wrappers/calls, keep wasm flattening consistent, and remove
@@ -4036,7 +4046,18 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    `wasm_payload_res_rows_make`, `wasm_payload_res_rev_rows_echo`, and
    `wasm_payload_res_mixed_rows_echo` exports for affine user-enum
    `Option`/`Result` payload values and list rows with host checks and
-   refreshed snapshots.
+   refreshed snapshots; D430 adds `wasm_mixed_struct_echo`,
+   `wasm_mixed_struct_ok`, `wasm_mixed_struct_err`,
+   `wasm_mixed_struct_big_echo`, `wasm_mixed_struct_big_ok`,
+   `wasm_mixed_struct_big_err`, `wasm_mixed_struct_int_big_echo`,
+   `wasm_mixed_struct_int_big_ok`, `wasm_mixed_struct_int_big_err`,
+   `wasm_mixed_struct_aff_echo`, `wasm_mixed_struct_aff_make`,
+   `wasm_mixed_struct_aff_rev_echo`, `wasm_mixed_struct_aff_rev_make`,
+   `wasm_mixed_struct_small_rows_echo`, `wasm_mixed_struct_small_rows_make`,
+   `wasm_mixed_struct_big_rows_echo`, `wasm_mixed_struct_big_rows_make`,
+   `wasm_mixed_struct_aff_rows_echo`, and `wasm_mixed_struct_aff_rows_make`
+   exports for mixed plain/user-struct `Result` values and list rows with
+   host checks and refreshed snapshots.
 
 ### C10 — Tooling, context interfaces, verification, benchmarks, and rollout
 

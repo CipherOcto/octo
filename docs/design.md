@@ -1432,7 +1432,9 @@ explicit `E0001` diagnostic and keeps user type names program-global
     `Option`/`Result` values, list rows, and `Option[List[...]]`
     compositions (D427: `%T.COptionStruct_<Name>`/`%T.CResultStruct_<Ok>_<Err>`
     rows of `1 + max(affine C words)` after the leading normalized tag with
-    active-side `Str` transfer/clone and inactive/absent words zeroed),
+    active-side `Str` transfer/clone and inactive/absent words zeroed; D430
+    extends those struct-payload `Result` rows to mixed plain `Int`/`Bool`
+    and scalar/affine user-struct sides),
     affine structural tuples with `Int`/`Bool`/`Str` leaves and at least one
     `Str` leaf (at least two elements, nested tuples allowed) as standalone
     values, list elements, and `Option`/`Result` payload values and list rows
@@ -2078,6 +2080,15 @@ explicit `E0001` diagnostic and keeps user type names program-global
   `byval`/hidden-`sret` descriptors and wasm32 uses an out-pointer plus one
   flattened `i64` per row word, while list rows use the padded C stride
   against the internal enum layout stride.
+  Mixed plain `Int`/`Bool` and scalar or affine user-struct `Result` sides
+  (`Result[struct, Int|Bool]` and reversed) are admitted by D430 as standalone
+  values and `List[Result[...]]` rows: the plain side contributes two
+  `{value, 0}` C words with `Bool` normalized to `0`/`1` in both directions,
+  narrow struct rows keep `%T.CResultStruct`, wider rows use
+  `%T.CResultStruct_<Ok>_<Err>` with plain-side tags `Int`/`Bool`, active-side
+  words are padded and inactive/short-side words zeroed, and any affine struct
+  side makes the value and its list rows non-Copy owned/caller-owned with
+  active-side `Str` transfer/clone and cleared drop flags after conversion.
   Affine structural tuples with at least two elements, every leaf recursively
   `Int`/`Bool`/`Str`, and at least one `Str` leaf are admitted by D428 as
   extern/export parameters and returns, C-ABI list elements (`List[T]`,
@@ -2184,7 +2195,8 @@ explicit `E0001` diagnostic and keeps user type names program-global
   `Option`/`Result` payloads of scalar user structs of any field count
   (D355/D420), and list rows of those struct-payload `Option`/`Result`
   values (D356/D420), `Option`/`Result` payloads of affine user structs
-  (D427),
+  (D427, including D430 mixed plain `Int`/`Bool` and user-struct `Result`
+  sides),
   standalone `Option`/`Result` payloads of
   scalar-payload or affine-payload user enums or built-in scalar
   `Option`/`Result` payloads (D357/D361/D429), list rows of those

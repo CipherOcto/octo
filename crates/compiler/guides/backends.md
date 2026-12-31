@@ -274,6 +274,25 @@
     affine-enum `Option`/`Result` rows through 32-byte-or-wider out buffers
     plus flattened row-word `i64` arguments, with explicit `Str` params as
     borrowed CStr `(ptr i32, len i64)`.
+  - D430 admits mixed plain `Int`/`Bool` and scalar or affine user-struct
+    `Result` C-ABI sides as standalone values and list rows. Shared
+    `abi.rs::is_c_abi_struct_result_shape` admits each side as plain
+    `Int`/`Bool` (two `{value, 0}` C words with `Bool` normalization) or an
+    eligible struct with at least one struct side (`machine_ir.rs` mirrors
+    via `is_c_abi_struct_result_sides`); plain/plain stays `ScalarResult`.
+    Narrow struct rows reuse `%T.CResultStruct`, wider rows use
+    `%T.CResultStruct_<Ok>_<Err>` with plain-side tags `Int`/`Bool` and
+    struct-side tags, active-side padding and inactive/short-side zeroing,
+    and matching C/internal list strides. Any affine struct side classifies
+    as non-Copy owned/caller-owned, lowers extern args to
+    `CallArg::Owned(OwnedVal::Local)`, transfers/clones only the active `Str`
+    side, and clears the enum drop flag after conversion. Owned wrappers and
+    legacy extern/export/list-row sites share
+    `c_abi_struct_result_side_ty`/`c_abi_struct_result_sides_ty`/
+    `c_abi_struct_result_side_bools`/`c_abi_struct_result_legacy_side`;
+    wasm32 exposes rows through out buffers plus flattened row-word `i64`
+    arguments while explicit `Str` params remain borrowed CStr `(ptr i32,
+    len i64)`.
   - pinned native Rust ABI: `extern "Rust":` / `export "Rust"` and
     `build --rust-crate` generated Rust crates (D026–D028), pinned to the
     measured `rust-1.96.0-x86_64-unknown-linux-gnu` profile (no aggregates or

@@ -316,7 +316,12 @@ LLVM/owned/wasm conversions, differential tests, and 16 `wasm_tup_*`
 exports, and D429 admits affine user-enum `Option`/`Result` payload values
 and list rows with `%T.COptionEnum_<Name>`/`%T.CResultEnum_<Ok>_<Err>` rows,
 shared `abi.rs` SysV placement, LLVM/owned/wasm conversions, differential
-tests, and 16 `wasm_payload_*` exports.
+tests, and 16 `wasm_payload_*` exports, and D430 extends mixed plain
+`Int`/`Bool` and scalar/affine user-struct `Result` C-ABI sides as standalone
+values and list rows with two-word plain side rows, `Bool` normalization,
+widened `%T.CResultStruct_<Ok>_<Err>` rows, shared `abi.rs` SysV placement,
+LLVM/owned/wasm conversions, differential tests, and 19
+`wasm_mixed_struct_*` exports.
 
 The canonical pipeline is:
 
@@ -330,7 +335,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-31, current D429 suite):
+Measured on the current host (2026-12-31, current D430 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -350,13 +355,13 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 556 |
+| compiler unit tests | 559 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
 | trace cases | 48 |
 | prove cases | 240 |
-| wasm C exports | 366 |
+| wasm C exports | 385 |
 <!-- octo-dev counts end -->
 
 Self-contained verification commands:
@@ -1314,7 +1319,8 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   leaves and at least one `Str` leaf as values, list rows, and `Option`/
   `Result` payload values and list rows (D428), affine-payload user enums
   as `Option`/`Result` payload values and list rows including mixed
-  scalar/affine-enum and plain `Int`/`Bool` `Result` sides (D429),
+  scalar/affine-enum and plain `Int`/`Bool` `Result` sides (D429), mixed
+  plain `Int`/`Bool` and scalar/affine user-struct `Result` sides (D430),
   struct- and tuple-payload `Option`/`Result` values and list rows over any
   scalar struct field count or scalar tuple arity, including recursively
   nested scalar structured tuples flattened to their scalar leaves (D420/D423),
@@ -2124,6 +2130,24 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   borrowed CStr `(ptr i32 Number, len i64 BigInt)`; hosts free returned
   output buffers/cloned strings but not transferred input row
   buffers/strings.
+- **Owned mixed plain/user-struct `Result` C-ABI pitfalls (D430):**
+  `abi.rs::is_c_abi_struct_result_shape` admits each `Result` side as plain
+  `Int`/`Bool` (two `{value, 0}` C words, `Bool` normalized in both
+  directions) or an eligible scalar/affine user struct, with at least one
+  struct side and plain/plain kept as `ScalarResult`. Result rows keep
+  `1 + max(ok C words, err C words)` width: narrow struct rows reuse
+  `%T.CResultStruct` (for example `Result[Small, Int]` is three words), wider
+  rows use `%T.CResultStruct_<Ok>_<Err>` with plain-side tags `Int`/`Bool`
+  and struct-side tags; active-side words pad and inactive/short-side words
+  zero in both directions. `machine_ir.rs::is_c_abi_struct_result_sides` and
+  `x86_64.rs::c_abi_struct_result_sides_ty`/`c_abi_struct_result_side_bools`/
+  `c_abi_struct_result_legacy_side` must stay aligned on per-side widths and
+  `Bool` flags, and all legacy extern/export/list-row result sites must use
+  the side-aware legacy helper. Any affine struct side makes the value non-Copy
+  owned/caller-owned, so extern arguments lower to
+  `CallArg::Owned(OwnedVal::Local)` and owned codegen clears the enum drop
+  flag after conversion while transferring/cloning only the active `Str`
+  side.
 - **Owned nested vector-list pitfalls (D342):** `nested_list_shape` and
   `nested_list_ty_value_ok` accept fixed-width vector leaves when
   `vector_parts` succeeds, with strides `lanes * 8`; vector leaves are copy
@@ -2470,7 +2494,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   `%T.CResultEnum_<Ok>_<Err>` rows of at least 32 bytes plus flattened
   row-word arguments and matching C list strides; mixed scalar/affine-enum
   and plain `Int`/`Bool` `Result` sides flatten each payload word while
-  explicit `Str` params use `(ptr i32, len i64)`), use
+  explicit `Str` params use `(ptr i32, len i64)`), mixed plain `Int`/`Bool`
+  and scalar/affine user-struct `Result` values and list rows (D430:
+  `%T.CResultStruct_<Ok>_<Err>` rows of 3/4/5 words for narrow/wide/affine
+  structs with two-word plain sides, flattened row-word arguments and
+  matching C list strides while explicit `Str` params use `(ptr i32, len
+  i64)`), use
   the same 24-byte or widened out buffer convention and
   flattened `(tag, inner tag, payload)` JS arguments, normalizing outer/inner
   tags and `Bool` payloads and zeroing inactive `None` inner words in both
@@ -2953,7 +2982,15 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D429 is the latest recorded slice (affine user-enum `Option`/`Result`
+D430 is the latest recorded slice (mixed plain `Int`/`Bool` and scalar or
+affine user-struct `Result` C-ABI sides as standalone values and list rows:
+two-word `{value, 0}` plain side rows with `Bool` normalization, widened
+`%T.CResultStruct_<Ok>_<Err>` rows with plain-side tags, active-side padding
+and inactive/short-side zeroing, legacy `%T.CResultStruct` reuse for narrow
+rows, non-Copy owned/caller-owned classification for affine struct sides,
+resolver acceptance and updated hints, LLVM/owned wrappers and extern calls,
+backend differential fixtures, and 19 new `wasm_mixed_struct_*` exports with
+host checks and refreshed snapshots), following D429 (affine user-enum `Option`/`Result`
 payload values and list rows: `%T.COptionEnum_<Name>`/
 `%T.CResultEnum_<Ok>_<Err>` rows with affine enum payloads contributing
 three C words, mixed scalar/affine-enum and plain `Int`/`Bool` `Result`

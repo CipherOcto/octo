@@ -385,6 +385,22 @@ fn is_c_abi_struct_payload(ty: &Type) -> bool {
     is_c_abi_scalar_struct_payload(ty) || is_c_abi_affine_struct(ty)
 }
 
+/// True when both `Result` sides are struct-result sides: each is a scalar or
+/// affine user struct or a plain `Int`/`Bool`, with at least one user struct
+/// (D430).
+fn is_c_abi_struct_result_sides(ok: &Type, err: &Type) -> bool {
+    let is_side = |ty: &Type| matches!(ty, Type::Int | Type::Bool) || is_c_abi_struct_payload(ty);
+    (is_c_abi_struct_payload(ok) || is_c_abi_struct_payload(err)) && is_side(ok) && is_side(err)
+}
+
+/// True for a standalone struct-shaped `Result` C-ABI value: both sides are
+/// user structs or plain `Int`/`Bool` with at least one user struct (D355,
+/// D420, D427, D430).
+fn is_c_abi_struct_result(ty: &Type) -> bool {
+    matches!(ty, Type::Result(ok, err)
+        if is_c_abi_struct_result_sides(ok.as_ref(), err.as_ref()))
+}
+
 /// True when `ty` is an `Option`/`Result` whose payload struct(s) are affine
 /// user structs (D427); such values carry owned `Str` buffers across the C
 /// ABI like standalone affine structs.
@@ -669,7 +685,7 @@ fn is_c_abi_nested_list_elem(ty: &Type) -> bool {
                 || (matches!(ok.as_ref(), Type::Int | Type::Bool) && err.as_ref() == &Type::Str)
                 || (ok.as_ref() == &Type::Str && matches!(err.as_ref(), Type::Int | Type::Bool))
                 || (is_c_abi_tuple_payload(ok.as_ref()) && is_c_abi_tuple_payload(err.as_ref()))
-                || (is_c_abi_struct_payload(ok.as_ref()) && is_c_abi_struct_payload(err.as_ref()))
+                || is_c_abi_struct_result_sides(ok.as_ref(), err.as_ref())
                 || (is_c_abi_scalar_vector_payload(ok.as_ref())
                     && is_c_abi_scalar_vector_payload(err.as_ref()))
                 || (is_c_abi_scalar_enum_list_payload(ok.as_ref())
@@ -716,7 +732,7 @@ fn is_c_abi_list_elem(ty: &Type) -> bool {
                 || (matches!(ok.as_ref(), Type::Int | Type::Bool) && err.as_ref() == &Type::Str)
                 || (ok.as_ref() == &Type::Str && matches!(err.as_ref(), Type::Int | Type::Bool))
                 || (is_c_abi_tuple_payload(ok.as_ref()) && is_c_abi_tuple_payload(err.as_ref()))
-                || (is_c_abi_struct_payload(ok.as_ref()) && is_c_abi_struct_payload(err.as_ref()))
+                || is_c_abi_struct_result_sides(ok.as_ref(), err.as_ref())
                 || (is_c_abi_scalar_vector_payload(ok.as_ref())
                     && is_c_abi_scalar_vector_payload(err.as_ref()))
                 || (is_c_abi_scalar_enum_list_payload(ok.as_ref())
@@ -778,7 +794,7 @@ fn c_abi_class(ty: &Type) -> AbiClass {
                 AbiClass::MixedStrResult
             } else if is_c_abi_tuple_payload(ok) && is_c_abi_tuple_payload(err) {
                 AbiClass::TupleResult
-            } else if is_c_abi_struct_payload(ok) && is_c_abi_struct_payload(err) {
+            } else if is_c_abi_struct_result(ty) {
                 AbiClass::StructResult
             } else if is_c_abi_scalar_vector_payload(ok) && is_c_abi_scalar_vector_payload(err) {
                 AbiClass::VectorResult
@@ -3616,6 +3632,97 @@ mod tests {
             assert_eq!(sig.params[0].ownership, AbiOwnership::Owned);
             assert_eq!(sig.ret_class, class);
             assert_eq!(sig.ret_ownership, AbiOwnership::CallerOwned);
+        }
+        // D430: mixed plain Int/Bool and user-struct Result values keep
+        // StructResult; scalar-struct sides stay copy while affine-struct
+        // sides and list rows are owned/caller-owned.
+        let scalar_struct = Type::Struct {
+            name: "Point".to_string(),
+            fields: vec![Type::Int, Type::Bool],
+        };
+        for (ty, class, owned) in [
+            (
+                Type::Result(Box::new(scalar_struct.clone()), Box::new(Type::Int)),
+                AbiClass::StructResult,
+                false,
+            ),
+            (
+                Type::Result(Box::new(Type::Bool), Box::new(scalar_struct.clone())),
+                AbiClass::StructResult,
+                false,
+            ),
+            (
+                Type::Result(Box::new(affine_struct.clone()), Box::new(Type::Int)),
+                AbiClass::StructResult,
+                true,
+            ),
+            (
+                Type::Result(Box::new(Type::Bool), Box::new(affine_struct.clone())),
+                AbiClass::StructResult,
+                true,
+            ),
+            (
+                Type::List(Box::new(Type::Result(
+                    Box::new(scalar_struct.clone()),
+                    Box::new(Type::Bool),
+                ))),
+                AbiClass::List,
+                true,
+            ),
+            (
+                Type::List(Box::new(Type::Result(
+                    Box::new(Type::Int),
+                    Box::new(affine_struct.clone()),
+                ))),
+                AbiClass::List,
+                true,
+            ),
+        ] {
+            let sig = Function {
+                symbol: "octo_fn_mixed_struct_result".to_string(),
+                entry: 0,
+                params: vec![(VReg(0), ty.clone())],
+                ret_ty: ty,
+                blocks: vec![Block {
+                    id: 0,
+                    insts: Vec::new(),
+                    terminator: Terminator::Return(None),
+                }],
+            }
+            .export_signature(AbiFlavor::C, "mixed_struct_result")
+            .expect("mixed plain/user-struct Result C signature");
+            assert_eq!(sig.params[0].abi_class, class);
+            assert_eq!(sig.ret_class, class);
+            if owned {
+                assert_eq!(sig.params[0].ownership, AbiOwnership::Owned);
+                assert_eq!(sig.ret_ownership, AbiOwnership::CallerOwned);
+            } else {
+                assert_eq!(sig.params[0].ownership, AbiOwnership::Copy);
+                assert_eq!(sig.ret_ownership, AbiOwnership::Copy);
+            }
+        }
+        for bad_ty in [
+            Type::Result(Box::new(scalar_struct.clone()), Box::new(Type::Str)),
+            Type::Result(
+                Box::new(Type::List(Box::new(Type::Int))),
+                Box::new(scalar_struct.clone()),
+            ),
+        ] {
+            let bad = Function {
+                symbol: "octo_fn_bad_mixed_struct".to_string(),
+                entry: 0,
+                params: vec![(VReg(0), bad_ty)],
+                ret_ty: Type::Unit,
+                blocks: vec![Block {
+                    id: 0,
+                    insts: Vec::new(),
+                    terminator: Terminator::Return(None),
+                }],
+            };
+            assert!(
+                bad.export_signature(AbiFlavor::C, "bad_mixed_struct")
+                    .is_err()
+            );
         }
         let bad_enum_value = Function {
             symbol: "octo_fn_bad_enum_value".to_string(),

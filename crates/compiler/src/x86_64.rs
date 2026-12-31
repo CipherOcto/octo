@@ -405,7 +405,7 @@ fn c_abi_nested_list_elem_ty(program: &mir::Program, ty: &Ty) -> bool {
                 || (matches!(ok.as_ref(), Ty::Int | Ty::Bool) && err.as_ref() == &Ty::Str)
                 || (ok.as_ref() == &Ty::Str && matches!(err.as_ref(), Ty::Int | Ty::Bool))
                 || (c_abi_tuple_payload_ty(ok.as_ref()) && c_abi_tuple_payload_ty(err.as_ref()))
-                || (c_abi_struct_payload_ty(program, ok) && c_abi_struct_payload_ty(program, err))
+                || c_abi_struct_result_sides_ty(program, ok.as_ref(), err.as_ref())
                 || (c_abi_scalar_vector_ty(ok.as_ref()) && c_abi_scalar_vector_ty(err.as_ref()))
                 || (c_abi_scalar_enum_payload_ty(program, ok)
                     && c_abi_scalar_enum_payload_ty(program, err))
@@ -456,7 +456,7 @@ fn c_abi_list_elem_ty(program: &mir::Program, ty: &Ty) -> bool {
                 || (matches!(ok.as_ref(), Ty::Int | Ty::Bool) && err.as_ref() == &Ty::Str)
                 || (ok.as_ref() == &Ty::Str && matches!(err.as_ref(), Ty::Int | Ty::Bool))
                 || (c_abi_tuple_payload_ty(ok.as_ref()) && c_abi_tuple_payload_ty(err.as_ref()))
-                || (c_abi_struct_payload_ty(program, ok) && c_abi_struct_payload_ty(program, err))
+                || c_abi_struct_result_sides_ty(program, ok.as_ref(), err.as_ref())
                 || (c_abi_scalar_vector_ty(ok.as_ref()) && c_abi_scalar_vector_ty(err.as_ref()))
                 || (c_abi_scalar_enum_payload_ty(program, ok)
                     && c_abi_scalar_enum_payload_ty(program, err))
@@ -644,6 +644,9 @@ fn c_abi_affine_user_enum_ty(program: &mir::Program, ty: &Ty) -> bool {
 /// `Option`/`Result` row (D420, D427): its `%T.CStruct_<Name>` or
 /// `%T.CStructAffine_<Name>` row width.
 fn c_abi_struct_payload_c_qwords(program: &mir::Program, ty: &Ty) -> usize {
+    if matches!(ty, Ty::Int | Ty::Bool) {
+        return 2;
+    }
     if c_abi_affine_struct_ty(program, ty) {
         c_abi_affine_struct_c_qwords(program, ty)
     } else {
@@ -770,6 +773,34 @@ fn c_abi_scalar_struct_field_bools(program: &mir::Program, ty: &Ty) -> Vec<bool>
         .collect()
 }
 
+/// Bool normalization flags for one side of a struct-shaped `Result` row
+/// (D430): scalar/affine struct sides use their field flags, while plain
+/// `Int`/`Bool` sides occupy one value word.
+fn c_abi_struct_result_side_bools(program: &mir::Program, ty: &Ty) -> Vec<bool> {
+    match ty {
+        Ty::Int => vec![false],
+        Ty::Bool => vec![true],
+        Ty::Struct(_) => c_abi_scalar_struct_field_bools(program, ty),
+        _ => unreachable!("validated struct result side"),
+    }
+}
+
+/// Internal payload qword width and first-two-word `Bool` normalization
+/// flags for one side of a legacy three-word struct-shaped `Result` row
+/// (D430): plain `Int`/`Bool` sides occupy one payload qword, while scalar
+/// user structs use their internal layout width and field flags.
+fn c_abi_struct_result_legacy_side(program: &mir::Program, ty: &Ty) -> (usize, bool, bool) {
+    match ty {
+        Ty::Int => (1, false, false),
+        Ty::Bool => (1, true, false),
+        Ty::Struct(_) => {
+            let (first, second) = c_abi_scalar_struct_bools(program, ty);
+            (c_abi_scalar_struct_qwords(program, ty), first, second)
+        }
+        _ => unreachable!("validated struct result side"),
+    }
+}
+
 /// Bool normalization flags for the flattened scalar leaves of a scalar
 /// structural tuple (D420, D423); one flag per C word, in flattening order.
 fn c_abi_scalar_tuple_elem_bools(ty: &Ty) -> Vec<bool> {
@@ -788,12 +819,27 @@ fn c_abi_struct_option_ty(program: &mir::Program, ty: &Ty) -> bool {
     matches!(ty, Ty::Option(inner) if c_abi_struct_payload_ty(program, inner))
 }
 
-/// True for a standalone `Result[S1, S2]` C-ABI value where both sides are
-/// validated scalar or affine user structs (D355, D420, D427).
+/// True for one `Result` side in the struct-shaped C-ABI family (D430):
+/// either a validated scalar or affine user struct, or a plain `Int`/`Bool`.
+fn c_abi_struct_result_side_ty(program: &mir::Program, ty: &Ty) -> bool {
+    matches!(ty, Ty::Int | Ty::Bool) || c_abi_struct_payload_ty(program, ty)
+}
+
+/// True when both `Result` sides are struct-result sides and at least one
+/// side is a user struct (D355, D420, D427, D430). Plain/plain results keep
+/// their scalar mapping.
+fn c_abi_struct_result_sides_ty(program: &mir::Program, ok: &Ty, err: &Ty) -> bool {
+    (c_abi_struct_payload_ty(program, ok) || c_abi_struct_payload_ty(program, err))
+        && c_abi_struct_result_side_ty(program, ok)
+        && c_abi_struct_result_side_ty(program, err)
+}
+
+/// True for a standalone `Result[S1, S2]` C-ABI value where each side is a
+/// validated scalar or affine user struct or a plain `Int`/`Bool`, with at
+/// least one user struct (D355, D420, D427, D430).
 fn c_abi_struct_result_ty(program: &mir::Program, ty: &Ty) -> bool {
     matches!(ty, Ty::Result(ok, err)
-        if c_abi_struct_payload_ty(program, ok)
-            && c_abi_struct_payload_ty(program, err))
+        if c_abi_struct_result_sides_ty(program, ok.as_ref(), err.as_ref()))
 }
 
 /// True when an `Option`/`Result` struct payload row involves at least one
@@ -9034,10 +9080,10 @@ impl<'a> Emitter<'a> {
                             };
                             let ok_ty = ok.as_ref();
                             let err_ty = err.as_ref();
-                            let ok_qwords = c_abi_scalar_struct_qwords(self.program, ok_ty);
-                            let (ok0, ok1) = c_abi_scalar_struct_bools(self.program, ok_ty);
-                            let err_qwords = c_abi_scalar_struct_qwords(self.program, err_ty);
-                            let (err0, err1) = c_abi_scalar_struct_bools(self.program, err_ty);
+                            let (ok_qwords, ok0, ok1) =
+                                c_abi_struct_result_legacy_side(self.program, ok_ty);
+                            let (err_qwords, err0, err1) =
+                                c_abi_struct_result_legacy_side(self.program, err_ty);
                             let err_label = self.label("extern_resstruct_err");
                             let ready = self.label("extern_resstruct_ready");
                             let field2 = self.scratch_slot(block, 2);
@@ -10483,10 +10529,10 @@ impl<'a> Emitter<'a> {
                     };
                     let ok_ty = ok.as_ref();
                     let err_ty = err.as_ref();
-                    let ok_qwords = c_abi_scalar_struct_qwords(self.program, ok_ty);
-                    let (ok0, ok1) = c_abi_scalar_struct_bools(self.program, ok_ty);
-                    let err_qwords = c_abi_scalar_struct_qwords(self.program, err_ty);
-                    let (err0, err1) = c_abi_scalar_struct_bools(self.program, err_ty);
+                    let (ok_qwords, ok0, ok1) =
+                        c_abi_struct_result_legacy_side(self.program, ok_ty);
+                    let (err_qwords, err0, err1) =
+                        c_abi_struct_result_legacy_side(self.program, err_ty);
                     let tag = self.scratch_slot(0, 0);
                     let field0 = self.scratch_slot(0, 1);
                     let field1 = self.scratch_slot(0, 2);
@@ -13665,8 +13711,8 @@ impl<'a> Emitter<'a> {
         };
         let ok_ty = ok.as_ref();
         let err_ty = err.as_ref();
-        let ok_bools = c_abi_scalar_struct_field_bools(self.program, ok_ty);
-        let err_bools = c_abi_scalar_struct_field_bools(self.program, err_ty);
+        let ok_bools = c_abi_struct_result_side_bools(self.program, ok_ty);
+        let err_bools = c_abi_struct_result_side_bools(self.program, err_ty);
         let ok_words = c_abi_struct_payload_c_qwords(self.program, ok_ty);
         let err_words = c_abi_struct_payload_c_qwords(self.program, err_ty);
         let max_words = ok_words.max(err_words);
@@ -14707,10 +14753,9 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(self.out, "  xor r11d, r11d");
             }
             Ty::Result(ok, err) => {
-                let ok_q = c_abi_scalar_struct_qwords(self.program, ok);
-                let err_q = c_abi_scalar_struct_qwords(self.program, err);
-                let (ok0, ok1) = c_abi_scalar_struct_bools(self.program, ok);
-                let (err0, err1) = c_abi_scalar_struct_bools(self.program, err);
+                let (ok_q, ok0, ok1) = c_abi_struct_result_legacy_side(self.program, ok.as_ref());
+                let (err_q, err0, err1) =
+                    c_abi_struct_result_legacy_side(self.program, err.as_ref());
                 payload_words = ok_q.max(err_q);
                 let err_label = self.label(&format!("{prefix}_structenum_err"));
                 let _ = writeln!(self.out, "  test r9, r9");
@@ -14844,10 +14889,9 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(self.out, "  xor r11d, r11d");
             }
             Ty::Result(ok, err) => {
-                let ok_q = c_abi_scalar_struct_qwords(self.program, ok);
-                let err_q = c_abi_scalar_struct_qwords(self.program, err);
-                let (ok0, ok1) = c_abi_scalar_struct_bools(self.program, ok);
-                let (err0, err1) = c_abi_scalar_struct_bools(self.program, err);
+                let (ok_q, ok0, ok1) = c_abi_struct_result_legacy_side(self.program, ok.as_ref());
+                let (err_q, err0, err1) =
+                    c_abi_struct_result_legacy_side(self.program, err.as_ref());
                 payload_words = ok_q.max(err_q);
                 if payload_words == 2 {
                     let _ = writeln!(self.out, "  mov r11, qword ptr [r8 + 16]");
@@ -16727,6 +16771,9 @@ impl<'a> Emitter<'a> {
     /// Internal qword width of a validated scalar or affine user-struct
     /// payload side (D427).
     fn struct_payload_internal_qwords(&self, side_ty: &Ty) -> usize {
+        if matches!(side_ty, Ty::Int | Ty::Bool) {
+            return 1;
+        }
         let Ty::Struct(name) = side_ty else {
             unreachable!("validated struct payload side")
         };
@@ -16748,6 +16795,14 @@ impl<'a> Emitter<'a> {
         dst: &str,
         dst_off: usize,
     ) {
+        if matches!(side_ty, Ty::Int | Ty::Bool) {
+            let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {src_off}]");
+            if *side_ty == Ty::Bool {
+                self.emit_normalize_bool_word("r10");
+            }
+            let _ = writeln!(self.out, "  mov qword ptr [{dst} + {dst_off}], r10");
+            return;
+        }
         if c_abi_affine_struct_ty(self.program, side_ty) {
             let _ = writeln!(self.out, "  mov r8, {src}");
             let _ = writeln!(self.out, "  add r8, {src_off}");
@@ -16791,6 +16846,21 @@ impl<'a> Emitter<'a> {
         saved_src: &str,
         saved_dst: &str,
     ) {
+        if matches!(side_ty, Ty::Int | Ty::Bool) {
+            let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {src_off}]");
+            if *side_ty == Ty::Bool {
+                self.emit_normalize_bool_word("r10");
+            }
+            let _ = writeln!(self.out, "  mov qword ptr [{dst} + {dst_off}], r10");
+            for word in 1..pad_words {
+                let _ = writeln!(
+                    self.out,
+                    "  mov qword ptr [{dst} + {}], 0",
+                    dst_off + word * 8
+                );
+            }
+            return;
+        }
         if c_abi_affine_struct_ty(self.program, side_ty) {
             let _ = writeln!(self.out, "  mov r8, {src}");
             let _ = writeln!(self.out, "  add r8, {src_off}");
@@ -19879,10 +19949,9 @@ impl<'a> Emitter<'a> {
                         };
                         let ok_ty = ok.as_ref();
                         let err_ty = err.as_ref();
-                        let ok_qwords = c_abi_scalar_struct_qwords(program, ok_ty);
-                        let (ok0, ok1) = c_abi_scalar_struct_bools(program, ok_ty);
-                        let err_qwords = c_abi_scalar_struct_qwords(program, err_ty);
-                        let (err0, err1) = c_abi_scalar_struct_bools(program, err_ty);
+                        let (ok_qwords, ok0, ok1) = c_abi_struct_result_legacy_side(program, ok_ty);
+                        let (err_qwords, err0, err1) =
+                            c_abi_struct_result_legacy_side(program, err_ty);
                         let tag_off = stack_off;
                         let err_label = self.label("export_resstruct_err");
                         let ready = self.label("export_resstruct_ready");
@@ -21370,10 +21439,10 @@ impl<'a> Emitter<'a> {
                     };
                     let ok_ty = ok.as_ref();
                     let err_ty = err.as_ref();
-                    let ok_qwords = c_abi_scalar_struct_qwords(self.program, ok_ty);
-                    let (ok0, ok1) = c_abi_scalar_struct_bools(self.program, ok_ty);
-                    let err_qwords = c_abi_scalar_struct_qwords(self.program, err_ty);
-                    let (err0, err1) = c_abi_scalar_struct_bools(self.program, err_ty);
+                    let (ok_qwords, ok0, ok1) =
+                        c_abi_struct_result_legacy_side(self.program, ok_ty);
+                    let (err_qwords, err0, err1) =
+                        c_abi_struct_result_legacy_side(self.program, err_ty);
                     let tag_slot = Self::wrapper_slot(64);
                     let field0_slot = Self::wrapper_slot(72);
                     let field1_slot = Self::wrapper_slot(80);
@@ -24050,6 +24119,61 @@ mod tests {
         assert!(executable.contains(".Lextern_nestedlist_arg_optstruct_none_"));
         assert!(executable.contains(".Lextern_nestedlist_ret_optstruct_none_"));
         assert!(executable.contains("call octo_str_clone@PLT"));
+    }
+
+    #[test]
+    fn lowers_c_abi_mixed_plain_scalar_user_struct_results_deterministically() {
+        let source = "struct Small:\n    v: Int\n\nstruct Rec:\n    id: Int\n    flag: Bool\n\nstruct Big:\n    a: Int\n    b: Bool\n    c: Int\n\nstruct Aff:\n    id: Int\n    name: Str\n\nstruct AffBig:\n    id: Int\n    flag: Bool\n    tag: Str\n\nextern \"C\":\n    def host_small(x: Result[Small, Int]) -> Result[Small, Int]\n    def host_big(x: Result[Big, Bool]) -> Result[Big, Bool]\n    def host_aff(x: Result[Aff, Int]) -> Result[Aff, Int]\n    def host_aff_rev(x: Result[Int, Aff]) -> Result[Int, Aff]\n\nexport \"C\" def echo_small(x: Result[Small, Int]) -> Result[Small, Int]:\n    return x\n\nexport \"C\" def make_small(ok: Bool) -> Result[Small, Int]:\n    if ok:\n        return Ok(Small(5))\n    return Err(-3)\n\nexport \"C\" def echo_big(x: Result[Big, Bool]) -> Result[Big, Bool]:\n    return x\n\nexport \"C\" def make_big(ok: Bool) -> Result[Big, Bool]:\n    if ok:\n        return Ok(Big(1, True, 3))\n    return Err(False)\n\nexport \"C\" def echo_aff(x: Result[Aff, Int]) -> Result[Aff, Int]:\n    return x\n\nexport \"C\" def echo_aff_rev(x: Result[Int, Aff]) -> Result[Int, Aff]:\n    return x\n\nexport \"C\" def make_aff(ok: Bool) -> Result[Aff, Int]:\n    if ok:\n        return Ok(Aff(2, \"a\" + \"b\"))\n    return Err(4)\n\nexport \"C\" def echo_aff_big(x: Result[AffBig, Bool]) -> Result[AffBig, Bool]:\n    return x\n\nexport \"C\" def rows_echo_small(xs: List[Result[Small, Int]]) -> List[Result[Small, Int]]:\n    return xs\n\nexport \"C\" def rows_echo_big(xs: List[Result[Big, Bool]]) -> List[Result[Big, Bool]]:\n    return xs\n\nexport \"C\" def rows_echo_aff(xs: List[Result[Aff, Int]]) -> List[Result[Aff, Int]]:\n    return xs\n\nexport \"C\" def rows_make_big() -> List[Result[Big, Bool]]:\n    return [Ok(Big(1, True, 3)), Err(False)]\n\ndef main():\n    a: Result[Small, Int] = host_small(Ok(Small(1)))\n    match a:\n        case Ok(v):\n            print(v.v)\n        case Err(e):\n            print(e)\n    b: Result[Big, Bool] = host_big(Ok(Big(1, True, 3)))\n    print(1)\n    c: Result[Aff, Int] = host_aff(Ok(Aff(2, \"x\" + \"y\")))\n    match c:\n        case Ok(v):\n            print(v.id)\n        case Err(e):\n            print(e)\n    d: Result[Int, Aff] = host_aff_rev(Err(Aff(3, \"z\")))\n    print(2)\n";
+        let program = compile(source);
+        let library = lower_library(&program).expect("mixed struct result exports lower");
+        let second = lower_library(&program).expect("mixed struct result exports lower twice");
+        assert_eq!(library, second);
+        for name in [
+            "echo_small",
+            "make_small",
+            "echo_big",
+            "make_big",
+            "echo_aff",
+            "echo_aff_rev",
+            "make_aff",
+            "echo_aff_big",
+            "rows_echo_small",
+            "rows_echo_big",
+            "rows_echo_aff",
+            "rows_make_big",
+        ] {
+            assert!(
+                library.contains(&format!(".globl {name}\n.type {name}, @function\n{name}:")),
+                "missing wrapper {name}"
+            );
+        }
+        assert!(library.contains("export_resstruct_err_"));
+        assert!(library.contains("export_resstruct_ret_err_"));
+        assert!(library.contains("export_resstruct_arg_resstruct_err_"));
+        assert!(library.contains("export_resstruct_ret_resstruct_err_"));
+        assert!(library.contains("export_resstruct_ret_ok_affstruct_clone_"));
+        assert!(library.contains("export_resstruct_ret_err_affstruct_clone_"));
+        assert!(library.contains("setne r10b"));
+        assert!(library.contains("call octo_str_clone@PLT"));
+        assert!(library.contains("imul rcx, rcx, 32"));
+        assert!(library.contains("imul rdi, rdi, 32"));
+        assert!(library.contains("imul rcx, rcx, 24"));
+        assert!(library.contains("imul rdi, rdi, 24"));
+        let executable = lower(&program).expect("mixed struct result externs lower");
+        let executable_second = lower(&program).expect("mixed struct result externs lower twice");
+        assert_eq!(executable, executable_second);
+        for symbol in ["host_small", "host_big", "host_aff", "host_aff_rev"] {
+            assert!(
+                executable.contains(&format!("call {symbol}@PLT")),
+                "missing extern call {symbol}"
+            );
+        }
+        assert!(executable.contains("extern_resstruct_err_"));
+        assert!(executable.contains("extern_resstruct_ret_err_"));
+        assert!(executable.contains("extern_resstruct_arg_resstruct_err_"));
+        assert!(executable.contains("extern_resstruct_ret_resstruct_err_"));
+        assert!(executable.contains("extern_resstruct_arg_ok_affstruct_clone_"));
+        assert!(executable.contains("extern_resstruct_arg_err_affstruct_clone_"));
     }
 
     #[test]

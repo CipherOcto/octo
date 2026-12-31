@@ -1791,3 +1791,77 @@ export "C" def wasm_tup_res_rows_echo(xs: List[Result[(Int, Str), (Bool, Str)]])
 export "C" def wasm_tup_res_rows_make() -> List[Result[(Int, Str), (Bool, Str)]]:
     text: Str = "c" + "d"
     return [Ok((3, text)), Err((False, "e" + "f")), Ok((4, "lit"))]
+
+struct WSmall:
+    v: Int
+
+struct WBig:
+    a: Int
+    b: Bool
+    c: Int
+
+struct WAff:
+    id: Int
+    name: Str
+
+export "C" def wasm_mixed_struct_echo(x: Result[WSmall, Int]) -> Result[WSmall, Int]:
+    return x
+
+export "C" def wasm_mixed_struct_ok() -> Result[WSmall, Int]:
+    return Ok(WSmall(5))
+
+export "C" def wasm_mixed_struct_err() -> Result[WSmall, Int]:
+    return Err(-6)
+
+export "C" def wasm_mixed_struct_big_echo(x: Result[WBig, Bool]) -> Result[WBig, Bool]:
+    return x
+
+export "C" def wasm_mixed_struct_big_ok() -> Result[WBig, Bool]:
+    return Ok(WBig(1, True, 3))
+
+export "C" def wasm_mixed_struct_big_err() -> Result[WBig, Bool]:
+    return Err(True)
+
+export "C" def wasm_mixed_struct_int_big_echo(x: Result[Int, WBig]) -> Result[Int, WBig]:
+    return x
+
+export "C" def wasm_mixed_struct_int_big_ok() -> Result[Int, WBig]:
+    return Ok(-9)
+
+export "C" def wasm_mixed_struct_int_big_err() -> Result[Int, WBig]:
+    return Err(WBig(3, True, 6))
+
+export "C" def wasm_mixed_struct_aff_echo(x: Result[WAff, Int]) -> Result[WAff, Int]:
+    return x
+
+export "C" def wasm_mixed_struct_aff_make(ok: Bool, s: Str) -> Result[WAff, Int]:
+    if ok:
+        return Ok(WAff(7, s))
+    return Err(12)
+
+export "C" def wasm_mixed_struct_aff_rev_echo(x: Result[Int, WAff]) -> Result[Int, WAff]:
+    return x
+
+export "C" def wasm_mixed_struct_aff_rev_make(ok: Bool, s: Str) -> Result[Int, WAff]:
+    if ok:
+        return Ok(15)
+    return Err(WAff(9, s))
+
+export "C" def wasm_mixed_struct_small_rows_echo(xs: List[Result[WSmall, Int]]) -> List[Result[WSmall, Int]]:
+    return xs
+
+export "C" def wasm_mixed_struct_small_rows_make() -> List[Result[WSmall, Int]]:
+    return [Ok(WSmall(1)), Err(2), Ok(WSmall(3))]
+
+export "C" def wasm_mixed_struct_big_rows_echo(xs: List[Result[WBig, Bool]]) -> List[Result[WBig, Bool]]:
+    return xs
+
+export "C" def wasm_mixed_struct_big_rows_make() -> List[Result[WBig, Bool]]:
+    return [Ok(WBig(1, True, 3)), Err(False)]
+
+export "C" def wasm_mixed_struct_aff_rows_echo(xs: List[Result[WAff, Int]]) -> List[Result[WAff, Int]]:
+    return xs
+
+export "C" def wasm_mixed_struct_aff_rows_make() -> List[Result[WAff, Int]]:
+    text: Str = "c" + "d"
+    return [Ok(WAff(4, text)), Err(5), Ok(WAff(6, "z"))]

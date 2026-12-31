@@ -1424,8 +1424,10 @@ fn cabi_tuple_payload_type_tag(ty: &Ty) -> String {
 /// struct-payload `Option`/`Result` row (D420): its type name.
 fn cabi_struct_payload_type_tag(ty: &Ty) -> String {
     match ty {
+        Ty::Int => "Int".to_string(),
+        Ty::Bool => "Bool".to_string(),
         Ty::Struct(name) => name.clone(),
-        _ => unreachable!("scalar struct payload expected"),
+        _ => unreachable!("struct or plain scalar payload expected"),
     }
 }
 
@@ -7917,10 +7919,26 @@ impl Codegen<'_> {
     }
 
     /// Extract the C-ABI `i64` words of a scalar or affine user struct value
-    /// (D355, D420, D427): converts the internal struct to its
-    /// `%T.CStruct_<Name>` or `%T.CStructAffine_<Name>` row and reads every
-    /// word in declaration order.
+    /// or a plain `Int`/`Bool` `Result` side (D355, D420, D427, D430):
+    /// converts the internal struct to its `%T.CStruct_<Name>` or
+    /// `%T.CStructAffine_<Name>` row and reads every word in declaration
+    /// order, while plain `Int`/`Bool` sides occupy the two-word
+    /// `{value, 0}` row with `Bool` zero-extended from `i1`.
     fn emit_struct_c_words(&mut self, ty: &Ty, value: &str) -> Vec<String> {
+        match ty {
+            Ty::Int => return vec![value.to_string(), String::from("0")],
+            Ty::Bool => {
+                let extended = self.new_temp();
+                self.ins(Instruction::zext(
+                    extended.clone(),
+                    Type::I1,
+                    Value::from(value),
+                    Type::I64,
+                ));
+                return vec![extended, String::from("0")];
+            }
+            _ => {}
+        }
         if is_c_abi_affine_struct_type(ty, self.defs) {
             let cstruct = self.emit_cabi_affine_struct_from_octo(ty, value);
             let cabi = cabi_affine_struct_llvm(ty);
@@ -7959,9 +7977,26 @@ impl Codegen<'_> {
     }
 
     /// Convert C-ABI `i64` words to an internal scalar or affine user struct
-    /// value (D355, D420, D427): builds the matching `%T.CStruct_<Name>` or
-    /// `%T.CStructAffine_<Name>` row and delegates to the struct conversion.
+    /// value or a plain `Int`/`Bool` `Result` side (D355, D420, D427, D430):
+    /// plain sides copy word 0 or normalize non-zero `Bool` word 0 to `i1`;
+    /// struct sides build the matching `%T.CStruct_<Name>` or
+    /// `%T.CStructAffine_<Name>` row and delegate to the struct conversion.
     fn emit_struct_from_c_words(&mut self, ty: &Ty, words: &[String]) -> String {
+        match ty {
+            Ty::Int => return words[0].clone(),
+            Ty::Bool => {
+                let normalized = self.new_temp();
+                self.ins(Instruction::icmp(
+                    normalized.clone(),
+                    CmpPred::Ne,
+                    Type::I64,
+                    Value::from(words[0].clone()),
+                    Value::from("0"),
+                ));
+                return normalized;
+            }
+            _ => {}
+        }
         if is_c_abi_affine_struct_type(ty, self.defs) {
             let cabi = cabi_affine_struct_llvm(ty);
             let c_words =
@@ -17677,6 +17712,69 @@ mod tests {
             "define %T.CResultStruct_Rec_Small @mixed_echo(%T.CResultStruct_Rec_Small %arg0)"
         ));
         assert!(wasm_library.contains("declare %T.CList @host_opt_rows(%T.CList)"));
+    }
+
+    #[test]
+    fn emits_c_abi_mixed_plain_scalar_user_struct_results() {
+        let program = crate::compile_to_mir(
+            "struct Small:\n    v: Int\n\nstruct Rec:\n    id: Int\n    flag: Bool\n\nstruct Big:\n    a: Int\n    b: Bool\n    c: Int\n\nstruct Aff:\n    id: Int\n    name: Str\n\nstruct AffBig:\n    id: Int\n    flag: Bool\n    tag: Str\n\nextern \"C\":\n    def host_small(x: Result[Small, Int]) -> Result[Small, Int]\n    def host_big(x: Result[Big, Bool]) -> Result[Big, Bool]\n    def host_int_big(x: Result[Int, Big]) -> Result[Int, Big]\n    def host_aff(x: Result[Aff, Int]) -> Result[Aff, Int]\n    def host_aff_big(x: Result[AffBig, Bool]) -> Result[AffBig, Bool]\n    def host_rows(xs: List[Result[Big, Int]]) -> List[Result[Big, Int]]\n\nexport \"C\" def echo_small(x: Result[Small, Int]) -> Result[Small, Int]:\n    return x\n\nexport \"C\" def make_small(ok: Bool) -> Result[Small, Int]:\n    if ok:\n        return Ok(Small(5))\n    return Err(-3)\n\nexport \"C\" def echo_big(x: Result[Big, Bool]) -> Result[Big, Bool]:\n    return x\n\nexport \"C\" def make_big(ok: Bool) -> Result[Big, Bool]:\n    if ok:\n        return Ok(Big(1, True, 3))\n    return Err(False)\n\nexport \"C\" def echo_aff(x: Result[Aff, Int]) -> Result[Aff, Int]:\n    return x\n\nexport \"C\" def make_aff(ok: Bool) -> Result[Aff, Int]:\n    if ok:\n        return Ok(Aff(2, \"a\" + \"b\"))\n    return Err(4)\n\nexport \"C\" def echo_aff_big(x: Result[AffBig, Bool]) -> Result[AffBig, Bool]:\n    return x\n\nexport \"C\" def rows_echo(xs: List[Result[Big, Int]]) -> List[Result[Big, Int]]:\n    return xs\n\nexport \"C\" def rows_make() -> List[Result[Big, Int]]:\n    return [Ok(Big(1, True, 3)), Err(7)]\n\ndef main():\n    r: Result[Small, Int] = host_small(Ok(Small(1)))\n    match r:\n        case Ok(v):\n            print(v.v)\n        case Err(e):\n            print(e)\n",
+            "test.octo",
+        )
+        .expect("compile mixed plain/user-struct result C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.CResultStruct = type { i64, i64, i64 }"));
+        assert!(library.contains("%T.CResultStruct_Big_Bool = type { i64, i64, i64, i64 }"));
+        assert!(library.contains("%T.CResultStruct_Big_Int = type { i64, i64, i64, i64 }"));
+        assert!(library.contains("%T.CResultStruct_Int_Big = type { i64, i64, i64, i64 }"));
+        assert!(library.contains("%T.CResultStruct_Aff_Int = type { i64, i64, i64, i64 }"));
+        assert!(
+            library.contains("%T.CResultStruct_AffBig_Bool = type { i64, i64, i64, i64, i64 }")
+        );
+        assert!(!library.contains("%T.CResultStruct_Small_Int"));
+        assert!(!library.contains("%T.CResultStruct_Rec_Int"));
+        assert!(library.contains("declare void @host_small(ptr sret(%T.CResultStruct) align 8, ptr byval(%T.CResultStruct) align 8)"));
+        assert!(library.contains("declare void @host_big(ptr sret(%T.CResultStruct_Big_Bool) align 8, ptr byval(%T.CResultStruct_Big_Bool) align 8)"));
+        assert!(library.contains("declare void @host_int_big(ptr sret(%T.CResultStruct_Int_Big) align 8, ptr byval(%T.CResultStruct_Int_Big) align 8)"));
+        assert!(library.contains("declare void @host_aff(ptr sret(%T.CResultStruct_Aff_Int) align 8, ptr byval(%T.CResultStruct_Aff_Int) align 8)"));
+        assert!(library.contains("declare void @host_aff_big(ptr sret(%T.CResultStruct_AffBig_Bool) align 8, ptr byval(%T.CResultStruct_AffBig_Bool) align 8)"));
+        assert!(library.contains("declare %T.CList @host_rows(%T.CList)"));
+        assert!(library.contains("define void @echo_small(ptr sret(%T.CResultStruct) align 8 %sret, ptr byval(%T.CResultStruct) align 8 %arg0)"));
+        assert!(library.contains(
+            "define void @make_small(ptr sret(%T.CResultStruct) align 8 %sret, i1 zeroext %arg0)"
+        ));
+        assert!(library.contains("define void @echo_big(ptr sret(%T.CResultStruct_Big_Bool) align 8 %sret, ptr byval(%T.CResultStruct_Big_Bool) align 8 %arg0)"));
+        assert!(library.contains("define void @make_big(ptr sret(%T.CResultStruct_Big_Bool) align 8 %sret, i1 zeroext %arg0)"));
+        assert!(library.contains("define void @echo_aff(ptr sret(%T.CResultStruct_Aff_Int) align 8 %sret, ptr byval(%T.CResultStruct_Aff_Int) align 8 %arg0)"));
+        assert!(library.contains("define void @echo_aff_big(ptr sret(%T.CResultStruct_AffBig_Bool) align 8 %sret, ptr byval(%T.CResultStruct_AffBig_Bool) align 8 %arg0)"));
+        assert!(library.contains("define %T.CList @rows_echo(%T.CList %arg0)"));
+        assert!(library.contains("define %T.CList @rows_make()"));
+        assert!(library.contains("icmp ne i64"));
+        assert!(library.contains("call ptr @octo_str_clone"));
+        assert!(
+            library
+                .lines()
+                .any(|line| line.contains("getelementptr %T.CResultStruct_Big_Int, ptr null"))
+        );
+        let executable = emit(&program);
+        assert!(executable.contains("%T.CResultStruct_Big_Bool = type { i64, i64, i64, i64 }"));
+        assert!(executable.contains("call void @host_small(ptr sret(%T.CResultStruct)"));
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(
+            wasm_library.contains("define %T.CResultStruct @echo_small(%T.CResultStruct %arg0)")
+        );
+        assert!(wasm_library.contains("define %T.CResultStruct @make_small(i1 zeroext %arg0)"));
+        assert!(wasm_library.contains(
+            "define %T.CResultStruct_Big_Bool @echo_big(%T.CResultStruct_Big_Bool %arg0)"
+        ));
+        assert!(wasm_library.contains(
+            "declare %T.CResultStruct_AffBig_Bool @host_aff_big(%T.CResultStruct_AffBig_Bool)"
+        ));
+        assert!(
+            wasm_library.contains(
+                "define %T.CResultStruct_Aff_Int @echo_aff(%T.CResultStruct_Aff_Int %arg0)"
+            )
+        );
+        assert!(wasm_library.contains("define %T.CList @rows_echo(%T.CList %arg0)"));
     }
 
     #[test]

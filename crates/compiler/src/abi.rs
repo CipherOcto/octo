@@ -235,7 +235,7 @@ fn is_c_abi_nested_list_element_type(ty: &Ty) -> bool {
                     && is_c_abi_tuple_payload_type(err.as_ref()))
                 || (is_c_abi_scalar_vector_payload_type(ok.as_ref())
                     && is_c_abi_scalar_vector_payload_type(err.as_ref()))
-                || (matches!(ok.as_ref(), Ty::Struct(_)) && matches!(err.as_ref(), Ty::Struct(_)))
+                || is_c_abi_struct_result_shape(ty)
                 || (is_c_abi_scalar_enum_payload_type(ok) && is_c_abi_scalar_enum_payload_type(err))
                 || c_abi_option_str_result_shape(ty).is_some()
         }
@@ -291,12 +291,26 @@ pub(crate) fn is_c_abi_list_element_type(ty: &Ty) -> bool {
                     && is_c_abi_tuple_payload_type(err.as_ref()))
                 || (is_c_abi_scalar_vector_payload_type(ok.as_ref())
                     && is_c_abi_scalar_vector_payload_type(err.as_ref()))
-                || (matches!(ok.as_ref(), Ty::Struct(_)) && matches!(err.as_ref(), Ty::Struct(_)))
+                || is_c_abi_struct_result_shape(ty)
                 || (is_c_abi_scalar_enum_payload_type(ok) && is_c_abi_scalar_enum_payload_type(err))
                 || c_abi_option_str_result_shape(ty).is_some()
         }
         _ => false,
     }
+}
+
+/// True when a `Result` is struct-shaped for the C ABI: each side is a
+/// plain `Int`/`Bool` or a `Ty::Struct` (profile-validated by the resolver
+/// through [`is_c_abi_struct_payload_type`]), and at least one side is a
+/// struct (D355, D420, D427, D430). Plain/plain results keep
+/// `CAbiClass::ScalarResult`.
+fn is_c_abi_struct_result_shape(ty: &Ty) -> bool {
+    let Ty::Result(ok, err) = ty else {
+        return false;
+    };
+    let side_shape = |side: &Ty| matches!(side, Ty::Int | Ty::Bool | Ty::Struct(_));
+    let has_struct = matches!(ok.as_ref(), Ty::Struct(_)) || matches!(err.as_ref(), Ty::Struct(_));
+    has_struct && side_shape(ok) && side_shape(err)
 }
 
 /// Classify an octo type for the stable C ABI (D016–D104).
@@ -340,8 +354,7 @@ pub(crate) fn c_abi_class(ty: &Ty) -> CAbiClass {
                 CAbiClass::MixedStrResult
             } else if is_c_abi_tuple_payload_type(ok) && is_c_abi_tuple_payload_type(err) {
                 CAbiClass::TupleResult
-            } else if matches!(ok.as_ref(), Ty::Struct(_)) && matches!(err.as_ref(), Ty::Struct(_))
-            {
+            } else if is_c_abi_struct_result_shape(ty) {
                 CAbiClass::StructResult
             } else if is_c_abi_scalar_vector_payload_type(ok)
                 && is_c_abi_scalar_vector_payload_type(err)
@@ -955,10 +968,14 @@ pub(crate) fn c_abi_enum_result_c_words(ty: &Ty, defs: TypeDefs<'_>) -> Option<u
 }
 
 /// C-row qword count of a struct-shaped payload stored inside an
-/// `Option`/`Result` C-ABI row (D420, D427): a scalar user struct uses its
-/// D416 C row width (`%T.CStruct_<Name>`), while an affine user struct uses
-/// its D426 `%T.CStructAffine_<Name>` width.
+/// `Option`/`Result` C-ABI row (D420, D427, D430): a scalar user struct uses
+/// its D416 C row width (`%T.CStruct_<Name>`), an affine user struct uses
+/// its D426 `%T.CStructAffine_<Name>` width, and a plain `Int`/`Bool` `Result`
+/// side uses the conceptual two-word `{value, 0}` side row.
 pub(crate) fn c_abi_struct_payload_c_words(ty: &Ty, defs: TypeDefs<'_>) -> Option<usize> {
+    if matches!(ty, Ty::Int | Ty::Bool) {
+        return Some(2);
+    }
     if is_c_abi_affine_struct_type(ty, defs) {
         return c_abi_affine_struct_c_words(ty, defs);
     }
@@ -994,8 +1011,9 @@ pub(crate) fn c_abi_struct_option_c_words(ty: &Ty, defs: TypeDefs<'_>) -> Option
 }
 
 /// C-row qword count of a struct-payload `Result[S1, S2]` C-ABI value
-/// (D355, D420): one outer tag word followed by the wider payload C row
-/// words. Narrow payloads keep the legacy three-word `%T.CResultStruct` row.
+/// (D355, D420, D430): one outer tag word followed by the wider payload C
+/// row words, where each side is a user struct or a plain `Int`/`Bool`.
+/// Narrow payloads keep the legacy three-word `%T.CResultStruct` row.
 pub(crate) fn c_abi_struct_result_c_words(ty: &Ty, defs: TypeDefs<'_>) -> Option<usize> {
     let Ty::Result(ok, err) = ty else {
         return None;
@@ -2612,7 +2630,7 @@ mod tests {
         assert!(is_c_abi_type(&point_opt));
         assert!(is_c_abi_type(&point_res));
         assert!(!is_c_abi_struct_option_type(&option(Ty::Int)));
-        assert!(!is_c_abi_struct_result_type(&result(Ty::Int, flag.clone())));
+        assert!(!is_c_abi_struct_result_type(&result(Ty::Str, flag.clone())));
         // D356: Option/Result struct payloads classify as C-ABI list leaves.
         for list_ty in [
             list(point_opt.clone()),
@@ -2833,6 +2851,53 @@ mod tests {
             c_abi_struct_option_c_words(&option(Ty::Struct("Empty".to_string())), defs),
             None
         );
+        // D430: mixed plain Int/Bool and user-struct Result sides use
+        // StructResult, two-word plain side rows, and widened rows.
+        assert_eq!(c_abi_struct_payload_c_words(&Ty::Int, defs), Some(2));
+        assert_eq!(c_abi_struct_payload_c_words(&Ty::Bool, defs), Some(2));
+        let rec_int_res = result(rec.clone(), Ty::Int);
+        let int_rec_res = result(Ty::Int, rec.clone());
+        let packed_bool_res = result(packed.clone(), Ty::Bool);
+        let bool_packed_res = result(Ty::Bool, packed.clone());
+        let scalar_int_res = result(scalar.clone(), Ty::Int);
+        let bool_scalar_res = result(Ty::Bool, scalar.clone());
+        let rec_bool_res = result(rec.clone(), Ty::Bool);
+        for res in [
+            &rec_int_res,
+            &int_rec_res,
+            &packed_bool_res,
+            &bool_packed_res,
+            &scalar_int_res,
+            &bool_scalar_res,
+            &rec_bool_res,
+        ] {
+            assert_eq!(c_abi_class(res), CAbiClass::StructResult, "{res:?}");
+            assert!(is_c_abi_struct_result_type(res), "{res:?}");
+            assert!(is_c_abi_type(res), "{res:?}");
+        }
+        assert_eq!(c_abi_struct_result_c_words(&rec_int_res, defs), Some(4));
+        assert_eq!(c_abi_struct_result_c_words(&int_rec_res, defs), Some(4));
+        assert_eq!(c_abi_struct_result_c_words(&packed_bool_res, defs), Some(7));
+        assert_eq!(c_abi_struct_result_c_words(&bool_packed_res, defs), Some(7));
+        assert_eq!(c_abi_struct_result_c_words(&scalar_int_res, defs), Some(3));
+        assert_eq!(c_abi_struct_result_c_words(&bool_scalar_res, defs), Some(3));
+        assert_eq!(c_abi_struct_result_c_words(&rec_bool_res, defs), Some(4));
+        assert_eq!(c_abi_large_bytes_with_defs(&rec_int_res, defs), 32);
+        assert_eq!(c_abi_large_bytes_with_defs(&packed_bool_res, defs), 56);
+        assert_eq!(c_abi_large_bytes_with_defs(&scalar_int_res, defs), 24);
+        for list_ty in [list(scalar_int_res.clone()), list(rec_int_res.clone())] {
+            assert_eq!(c_abi_class(&list_ty), CAbiClass::List, "{list_ty:?}");
+            assert!(is_c_abi_type(&list_ty), "{list_ty:?}");
+        }
+        for bad in [
+            result(rec.clone(), Ty::Str),
+            result(Ty::Str, rec.clone()),
+            result(rec.clone(), option(Ty::Int)),
+            result(list(rec.clone()), Ty::Int),
+        ] {
+            assert_eq!(c_abi_class(&bad), CAbiClass::Unsupported, "{bad:?}");
+            assert!(!is_c_abi_type(&bad), "{bad:?}");
+        }
     }
 
     #[test]

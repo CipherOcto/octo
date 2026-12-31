@@ -8331,6 +8331,224 @@ for (const row of payloadResMixedRowsEcho) freeResPayloadShape(row);
 if (payloadResMixedRowsEchoList.ptr) e.octo_free(payloadResMixedRowsEchoList.ptr);
 e.octo_free(payloadResMixedRowsEchoOut);
 
+
+// D430: mixed plain scalar and user-struct Result payloads and rows.
+function readCResAffInt(out) {
+  const view = new DataView(e.memory.buffer);
+  const tag = Number(view.getBigInt64(out, true));
+  const a = Number(view.getBigInt64(out + 8, true));
+  const b = Number(view.getBigInt64(out + 16, true));
+  const c = Number(view.getBigInt64(out + 24, true));
+  if (tag === 0) {
+    const text = c ? decoder.decode(new Uint8Array(e.memory.buffer, b, c)) : "";
+    return { tag: 0, id: a, err: 0, ptr: b, len: c, text };
+  }
+  return { tag: 1, id: 0, err: a, ptr: 0, len: 0, text: "" };
+}
+function showResAffInt(row) {
+  if (row.tag !== 0) return `err:${row.err}`;
+  return `ok:[${row.id},${row.text}]`;
+}
+function freeResAffInt(row) {
+  if (row.tag === 0 && row.ptr) e.octo_free(row.ptr);
+}
+function readCResIntAff(out) {
+  const view = new DataView(e.memory.buffer);
+  const tag = Number(view.getBigInt64(out, true));
+  const a = Number(view.getBigInt64(out + 8, true));
+  const b = Number(view.getBigInt64(out + 16, true));
+  const c = Number(view.getBigInt64(out + 24, true));
+  if (tag === 0) {
+    return { tag: 0, value: a, id: 0, ptr: 0, len: 0, text: "" };
+  }
+  const text = c ? decoder.decode(new Uint8Array(e.memory.buffer, b, c)) : "";
+  return { tag: 1, value: 0, id: a, ptr: b, len: c, text };
+}
+function showResIntAff(row) {
+  if (row.tag === 0) return `ok:${row.value}`;
+  return `err:[${row.id},${row.text}]`;
+}
+function freeResIntAff(row) {
+  if (row.tag !== 0 && row.ptr) e.octo_free(row.ptr);
+}
+function readResAffIntRows(list) {
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    rows.push(readCResAffInt(list.ptr + index * 32));
+  }
+  return rows;
+}
+const msOut = e.octo_alloc(24n);
+e.wasm_mixed_struct_ok(msOut);
+const msOk = readCWordsRow(msOut, 3);
+check(msOk.join(",") === "0,5,0", `mixed struct ok ${msOk}`);
+console.log(`wasm_mixed_struct_ok=${msOk.join(",")}`);
+e.wasm_mixed_struct_err(msOut);
+const msErr = readCWordsRow(msOut, 3);
+check(msErr.join(",") === "1,-6,0", `mixed struct err ${msErr}`);
+console.log(`wasm_mixed_struct_err=${msErr.join(",")}`);
+e.wasm_mixed_struct_echo(msOut, 0n, 9n, 99n);
+const msEchoOk = readCWordsRow(msOut, 3);
+check(msEchoOk.join(",") === "0,9,0", `mixed struct echo ok ${msEchoOk}`);
+console.log(`wasm_mixed_struct_echo_ok=${msEchoOk.join(",")}`);
+e.wasm_mixed_struct_echo(msOut, 7n, -4n, 99n);
+const msEchoErr = readCWordsRow(msOut, 3);
+check(msEchoErr.join(",") === "1,-4,0", `mixed struct echo err ${msEchoErr}`);
+console.log(`wasm_mixed_struct_echo_err=${msEchoErr.join(",")}`);
+e.octo_free(msOut);
+
+const mbOut = e.octo_alloc(32n);
+e.wasm_mixed_struct_big_ok(mbOut);
+const mbOk = readCWordsRow(mbOut, 4);
+check(mbOk.join(",") === "0,1,1,3", `mixed big ok ${mbOk}`);
+console.log(`wasm_mixed_struct_big_ok=${mbOk.join(",")}`);
+e.wasm_mixed_struct_big_err(mbOut);
+const mbErr = readCWordsRow(mbOut, 4);
+check(mbErr.join(",") === "1,1,0,0", `mixed big err ${mbErr}`);
+console.log(`wasm_mixed_struct_big_err=${mbErr.join(",")}`);
+e.wasm_mixed_struct_big_echo(mbOut, 0n, 2n, 0n, 5n);
+const mbEchoOk = readCWordsRow(mbOut, 4);
+check(mbEchoOk.join(",") === "0,2,0,5", `mixed big echo ok ${mbEchoOk}`);
+console.log(`wasm_mixed_struct_big_echo_ok=${mbEchoOk.join(",")}`);
+e.wasm_mixed_struct_big_echo(mbOut, 5n, 2n, 1n, 5n);
+const mbEchoErr = readCWordsRow(mbOut, 4);
+check(mbEchoErr.join(",") === "1,1,0,0", `mixed big echo err ${mbEchoErr}`);
+console.log(`wasm_mixed_struct_big_echo_err=${mbEchoErr.join(",")}`);
+e.octo_free(mbOut);
+
+const mibOut = e.octo_alloc(32n);
+e.wasm_mixed_struct_int_big_ok(mibOut);
+const mibOk = readCWordsRow(mibOut, 4);
+check(mibOk.join(",") === "0,-9,0,0", `mixed int big ok ${mibOk}`);
+console.log(`wasm_mixed_struct_int_big_ok=${mibOk.join(",")}`);
+e.wasm_mixed_struct_int_big_err(mibOut);
+const mibErr = readCWordsRow(mibOut, 4);
+check(mibErr.join(",") === "1,3,1,6", `mixed int big err ${mibErr}`);
+console.log(`wasm_mixed_struct_int_big_err=${mibErr.join(",")}`);
+e.wasm_mixed_struct_int_big_echo(mibOut, 0n, 12n, 99n, 99n);
+const mibEchoOk = readCWordsRow(mibOut, 4);
+check(mibEchoOk.join(",") === "0,12,0,0", `mixed int big echo ok ${mibEchoOk}`);
+console.log(`wasm_mixed_struct_int_big_echo_ok=${mibEchoOk.join(",")}`);
+e.wasm_mixed_struct_int_big_echo(mibOut, 5n, 3n, 1n, 6n);
+const mibEchoErr = readCWordsRow(mibOut, 4);
+check(mibEchoErr.join(",") === "1,3,1,6", `mixed int big echo err ${mibEchoErr}`);
+console.log(`wasm_mixed_struct_int_big_echo_err=${mibEchoErr.join(",")}`);
+e.octo_free(mibOut);
+
+const maffOut = e.octo_alloc(32n);
+const maffName = allocString("hi");
+e.wasm_mixed_struct_aff_echo(maffOut, 0n, 7n, BigInt(maffName.ptr), BigInt(maffName.len));
+const maffEchoOk = readCResAffInt(maffOut);
+check(showResAffInt(maffEchoOk) === "ok:[7,hi]", `mixed aff echo ok ${showResAffInt(maffEchoOk)}`);
+console.log(`wasm_mixed_struct_aff_echo_ok=${showResAffInt(maffEchoOk)}`);
+freeResAffInt(maffEchoOk);
+e.wasm_mixed_struct_aff_echo(maffOut, 5n, 12n, 0n, 0n);
+const maffEchoErr = readCResAffInt(maffOut);
+check(showResAffInt(maffEchoErr) === "err:12", `mixed aff echo err ${showResAffInt(maffEchoErr)}`);
+console.log(`wasm_mixed_struct_aff_echo_err=${showResAffInt(maffEchoErr)}`);
+const maffName2 = allocString("ok");
+e.wasm_mixed_struct_aff_make(maffOut, 1, maffName2.ptr, BigInt(maffName2.len));
+e.octo_free(maffName2.ptr);
+const maffMakeOk = readCResAffInt(maffOut);
+check(showResAffInt(maffMakeOk) === "ok:[7,ok]", `mixed aff make ok ${showResAffInt(maffMakeOk)}`);
+console.log(`wasm_mixed_struct_aff_make_ok=${showResAffInt(maffMakeOk)}`);
+freeResAffInt(maffMakeOk);
+const maffErrName = allocString("no");
+e.wasm_mixed_struct_aff_make(maffOut, 0, maffErrName.ptr, BigInt(maffErrName.len));
+e.octo_free(maffErrName.ptr);
+const maffMakeErr = readCResAffInt(maffOut);
+check(showResAffInt(maffMakeErr) === "err:12", `mixed aff make err ${showResAffInt(maffMakeErr)}`);
+console.log(`wasm_mixed_struct_aff_make_err=${showResAffInt(maffMakeErr)}`);
+e.octo_free(maffOut);
+
+const mrevOut = e.octo_alloc(32n);
+e.wasm_mixed_struct_aff_rev_echo(mrevOut, 0n, 15n, 0n, 0n);
+const mrevEchoOk = readCResIntAff(mrevOut);
+check(showResIntAff(mrevEchoOk) === "ok:15", `mixed rev echo ok ${showResIntAff(mrevEchoOk)}`);
+console.log(`wasm_mixed_struct_aff_rev_echo_ok=${showResIntAff(mrevEchoOk)}`);
+const mrevName = allocString("zz");
+e.wasm_mixed_struct_aff_rev_echo(mrevOut, 5n, 9n, BigInt(mrevName.ptr), BigInt(mrevName.len));
+const mrevEchoErr = readCResIntAff(mrevOut);
+check(showResIntAff(mrevEchoErr) === "err:[9,zz]", `mixed rev echo err ${showResIntAff(mrevEchoErr)}`);
+console.log(`wasm_mixed_struct_aff_rev_echo_err=${showResIntAff(mrevEchoErr)}`);
+freeResIntAff(mrevEchoErr);
+const mrevMakeName = allocString("mm");
+e.wasm_mixed_struct_aff_rev_make(mrevOut, 1, mrevMakeName.ptr, BigInt(mrevMakeName.len));
+e.octo_free(mrevMakeName.ptr);
+const mrevMakeOk = readCResIntAff(mrevOut);
+check(showResIntAff(mrevMakeOk) === "ok:15", `mixed rev make ok ${showResIntAff(mrevMakeOk)}`);
+console.log(`wasm_mixed_struct_aff_rev_make_ok=${showResIntAff(mrevMakeOk)}`);
+const mrevMakeErrName = allocString("er");
+e.wasm_mixed_struct_aff_rev_make(mrevOut, 0, mrevMakeErrName.ptr, BigInt(mrevMakeErrName.len));
+e.octo_free(mrevMakeErrName.ptr);
+const mrevMakeErr = readCResIntAff(mrevOut);
+check(showResIntAff(mrevMakeErr) === "err:[9,er]", `mixed rev make err ${showResIntAff(mrevMakeErr)}`);
+console.log(`wasm_mixed_struct_aff_rev_make_err=${showResIntAff(mrevMakeErr)}`);
+freeResIntAff(mrevMakeErr);
+e.octo_free(mrevOut);
+
+const msrEchoOut = e.octo_alloc(16n);
+const msrEchoInput = allocQwordRows([[0, 1, 0], [1, 2, 99], [0, 3, 0]], 3);
+e.wasm_mixed_struct_small_rows_echo(msrEchoOut, msrEchoInput.ptr, BigInt(msrEchoInput.len));
+const msrEchoList = readCList(msrEchoOut);
+const msrEchoText = readCWordsRowList(msrEchoList, 3);
+check(msrEchoText === "3:[0,1,0];[1,2,0];[0,3,0]", `mixed small rows echo ${msrEchoText}`);
+console.log(`wasm_mixed_struct_small_rows_echo=${msrEchoText}`);
+if (msrEchoList.ptr) e.octo_free(msrEchoList.ptr);
+e.octo_free(msrEchoOut);
+const msrMakeOut = e.octo_alloc(16n);
+e.wasm_mixed_struct_small_rows_make(msrMakeOut);
+const msrMakeList = readCList(msrMakeOut);
+const msrMakeText = readCWordsRowList(msrMakeList, 3);
+check(msrMakeText === "3:[0,1,0];[1,2,0];[0,3,0]", `mixed small rows make ${msrMakeText}`);
+console.log(`wasm_mixed_struct_small_rows_make=${msrMakeText}`);
+if (msrMakeList.ptr) e.octo_free(msrMakeList.ptr);
+e.octo_free(msrMakeOut);
+
+const mbrEchoOut = e.octo_alloc(16n);
+const mbrEchoInput = allocQwordRows([[0, 1, 1, 3], [5, 0, 0, 0]], 4);
+e.wasm_mixed_struct_big_rows_echo(mbrEchoOut, mbrEchoInput.ptr, BigInt(mbrEchoInput.len));
+const mbrEchoList = readCList(mbrEchoOut);
+const mbrEchoText = readCWordsRowList(mbrEchoList, 4);
+check(mbrEchoText === "2:[0,1,1,3];[1,0,0,0]", `mixed big rows echo ${mbrEchoText}`);
+console.log(`wasm_mixed_struct_big_rows_echo=${mbrEchoText}`);
+if (mbrEchoList.ptr) e.octo_free(mbrEchoList.ptr);
+e.octo_free(mbrEchoOut);
+const mbrMakeOut = e.octo_alloc(16n);
+e.wasm_mixed_struct_big_rows_make(mbrMakeOut);
+const mbrMakeList = readCList(mbrMakeOut);
+const mbrMakeText = readCWordsRowList(mbrMakeList, 4);
+check(mbrMakeText === "2:[0,1,1,3];[1,0,0,0]", `mixed big rows make ${mbrMakeText}`);
+console.log(`wasm_mixed_struct_big_rows_make=${mbrMakeText}`);
+if (mbrMakeList.ptr) e.octo_free(mbrMakeList.ptr);
+e.octo_free(mbrMakeOut);
+
+const marEchoText = allocString("mm");
+const marEchoOut = e.octo_alloc(16n);
+const marEchoInput = allocQwordRows(
+  [[0, 3, marEchoText.ptr, BigInt(marEchoText.len)], [1, 5, 0, 0]],
+  4,
+);
+e.wasm_mixed_struct_aff_rows_echo(marEchoOut, marEchoInput.ptr, BigInt(marEchoInput.len));
+const marEchoList = readCList(marEchoOut);
+const marEchoRows = readResAffIntRows(marEchoList);
+const marEchoRendered = marEchoRows.map(showResAffInt).join(";");
+check(marEchoRendered === "ok:[3,mm];err:5", `mixed aff rows echo ${marEchoRendered}`);
+console.log(`wasm_mixed_struct_aff_rows_echo=${marEchoRendered}`);
+for (const row of marEchoRows) freeResAffInt(row);
+if (marEchoList.ptr) e.octo_free(marEchoList.ptr);
+e.octo_free(marEchoOut);
+const marMakeOut = e.octo_alloc(16n);
+e.wasm_mixed_struct_aff_rows_make(marMakeOut);
+const marMakeList = readCList(marMakeOut);
+const marMakeRows = readResAffIntRows(marMakeList);
+const marMakeRendered = marMakeRows.map(showResAffInt).join(";");
+check(marMakeRendered === "ok:[4,cd];err:5;ok:[6,z]", `mixed aff rows make ${marMakeRendered}`);
+console.log(`wasm_mixed_struct_aff_rows_make=${marMakeRendered}`);
+for (const row of marMakeRows) freeResAffInt(row);
+if (marMakeList.ptr) e.octo_free(marMakeList.ptr);
+e.octo_free(marMakeOut);
+
 e.octo_runtime_finish();
 console.log("wasm_finish=ok");
 

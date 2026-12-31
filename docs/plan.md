@@ -1150,7 +1150,11 @@ semantics, tests, and measurements.
      `Option`/`Result` payload values and list rows with widened
      `%T.COptionEnum_<Name>`/`%T.CResultEnum_<Ok>_<Err>` rows, shared
      `abi.rs` SysV memory placement, LLVM/owned/wasm conversions, and
-     differential/wasm fixtures.
+     differential/wasm fixtures, and D430 extends mixed plain `Int`/`Bool`
+     and scalar/affine user-struct `Result` C-ABI sides as standalone values
+     and list rows with two-word plain side rows, widened
+     `%T.CResultStruct_<Ok>_<Err>` rows, shared `abi.rs` SysV memory
+     placement, LLVM/owned/wasm conversions, and differential/wasm fixtures.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

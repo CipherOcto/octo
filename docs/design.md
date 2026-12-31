@@ -2204,21 +2204,24 @@ explicit `E0001` diagnostic and keeps user type names program-global
     `Option`/`Result` payloads, and Rust-ABI vector signatures remain
     rejected. Vectors stay copy values with unchanged internal layout and
     semantics.
-  Affine-payload user enums (D346/D347/D431/D437, C ABI list elements and
+  Affine-payload user enums (D346/D347/D431/D437/D441, C ABI list elements and
   standalone parameters and returns) are mapped as
   list elements (`List[E]`, recursively nested `List[List[E]]`, and composed
   with scalar `Option[List[...]]` and other existing list element types) and
   as standalone parameters and returns (D347). An
   eligible affine user enum has at least one variant, every variant has zero
   or more fields of type `Int`, `Bool`, `Str`, a nested scalar user struct
-  (D435 profile), a scalar structural tuple (D417/D423 profile), or a
-  fixed-width scalar vector `Vector[Int|Bool, N]` with `1 <= N <= 16`, and at
-  least one variant has a `Str` field (D437). Each value maps to a flattened C
+  (D435 profile), a scalar structural tuple (D417/D423 profile), a
+  fixed-width scalar vector `Vector[Int|Bool, N]` with `1 <= N <= 16`, or an
+  affine structural tuple (D439 profile, D441), and at least one variant
+  contains a `Str` leaf directly or through an affine structural tuple
+  (D437/D441). Each value maps to a flattened C
   row of `max(3, 1 + widest variant C payload words)` `i64` words (tag word
   plus one word per flattened scalar leaf and two per `Str` in field order:
   `Int`/`Bool` fields and the scalar leaves of nested scalar user struct,
   scalar structural tuple, and fixed-width scalar vector fields flatten
-  depth-first, D437): rows that fit
+  depth-first, D437; affine structural tuple fields contribute their recursive
+  tuple row words, D441): rows that fit
   exactly three words use `%T.CEnumAffine = type { i64, i64, i64 }`, wider
   multi-field rows use `%T.CEnumAffine_<Name> = { i64, ... }` (D431). Tag is
   the variant index; unit variants store zero payload words; active fields
@@ -2232,7 +2235,9 @@ explicit `E0001` diagnostic and keeps user type names program-global
   is `{tag, fields...}` with `Int`/`Bool` one qword and `Str` three qwords
   `{ptr, len, owned}` at the variant's computed layout offsets; nested scalar
   aggregate fields occupy their depth-first leaf qwords, matching the C leaf
-  order (D437). Standalone
+  order (D437); affine structural tuple fields occupy their tuple layout
+  qwords with three-qword owned `Str` leaves, matching the C tuple row order
+  (D441). Standalone
   affine user-enum parameters and returns use the same C row with SysV
   `byval`/hidden-`sret` memory passing natively and aggregate value lowering
   on wasm32, transferring/cloning `Str` fields and normalizing tags and
@@ -2251,8 +2256,9 @@ explicit `E0001` diagnostic and keeps user type names program-global
   `Option[Result[E, Int]]`, `Result[Option[E], E2]`, and
   `Result[Option[Unit], Option[Unit]]`) as standalone values, list rows, and
   extern/export signatures; nested scalar user struct, scalar structural
-  tuple, and fixed-width scalar vector variant fields are part of the D437
-  profile while affine aggregate or user-enum fields remain rejected. An
+  tuple, fixed-width scalar vector, and affine structural tuple variant fields
+  are part of the D437/D441 profile while other affine aggregate or user-enum
+  fields remain rejected. An
   affine payload contributes its full flattened
   `%T.CEnumAffine`/`%T.CEnumAffine_<Name>` C row words, so
   `%T.COptionEnum_<Name>`/`%T.CResultEnum_<Ok>_<Err>` rows widen to
@@ -2289,9 +2295,10 @@ explicit `E0001` diagnostic and keeps user type names program-global
   enum-payload `Option`/`Result` values (D358/D362/D419/D429, including
   built-in scalar `Option`/`Result` payloads, any-width scalar user enums,
   and affine user enums),
-  user enums with fields beyond `Int`/`Bool`/`Str` and nested scalar user
-  struct, scalar structural tuple, or fixed-width scalar vector fields (as list
-  elements, standalone signatures, or `Option`/`Result` payloads), structural tuples
+  user enums with fields beyond `Int`/`Bool`/`Str`, nested scalar user
+  struct, scalar structural tuple, fixed-width scalar vector, or affine
+  structural tuple fields (as list elements, standalone signatures, or
+  `Option`/`Result` payloads), structural tuples
   other than
   standalone/list-element scalar tuples with at least two `Int`/`Bool`
   elements and standalone/`List[Option[...]]`/`List[Result[...]]`
@@ -2959,7 +2966,8 @@ path in trap strings) and snapshotted exactly.
   scalar user enums with nested scalar user struct, scalar structural tuple, or
   fixed-width scalar vector variant fields from D436,
   affine user enums with nested scalar user struct, scalar structural tuple,
-  or fixed-width scalar vector and `Str` variant fields from D437,
+  fixed-width scalar vector, or affine structural tuple and `Str` variant
+  fields from D437/D441,
   affine user structs with nested scalar user struct, scalar structural tuple,
   or fixed-width scalar vector and `Str` fields from D438,
   affine user structs with nested affine structural tuple and `Str` leaves

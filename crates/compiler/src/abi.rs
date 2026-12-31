@@ -1301,15 +1301,34 @@ pub(crate) fn c_abi_scalar_user_enum_is_memory(max_fields: usize) -> bool {
     max_fields > 1
 }
 
-/// True when `ty` is a user enum whose variant fields are each `Str` or an
+/// True when `ty` is an admissible affine user-enum variant field (D346,
+/// D431, D437, D441): `Str`, an admissible scalar user-struct field (nested
+/// scalar user struct, scalar structural tuple, or fixed-width scalar
+/// vector), or an affine structural tuple whose elements satisfy the D439
+/// profile.
+fn is_c_abi_affine_user_enum_field_type(ty: &Ty, defs: TypeDefs<'_>) -> bool {
+    ty == &Ty::Str
+        || is_c_abi_scalar_struct_field_type(ty, defs)
+        || (is_c_abi_affine_tuple_type(ty) && c_abi_tuple_c_words(ty, defs).is_some())
+}
+
+/// True when an admissible affine user-enum variant field carries a `Str`
+/// leaf directly or through an affine structural tuple (D441).
+fn c_abi_affine_user_enum_field_has_str(ty: &Ty) -> bool {
+    ty == &Ty::Str || (matches!(ty, Ty::Tuple(_)) && is_c_abi_affine_tuple_type(ty))
+}
+
+/// True when `ty` is a user enum whose variant fields are each `Str`, an
 /// admissible scalar user-struct field (`Int`, `Bool`, nested scalar user
-/// struct, scalar structural tuple, fixed-width scalar vector) with at least
-/// one `Str` field somewhere (D346/D347, D431, D437). Such enums are affine
-/// and map to a `{ i64 tag, ... }` C-ABI row of `1 + max flattened C words`
-/// words (one word per scalar leaf, two per `Str`, at least three words; the
-/// legacy three-word `%T.CEnumAffine` row covers rows that fit it, wider
-/// rows use `%T.CEnumAffine_<Name>`). An active `Str` field transfers or
-/// clones its buffer. Other payload shapes remain unsupported.
+/// struct, scalar structural tuple, fixed-width scalar vector), or an affine
+/// structural tuple (D441), with at least one `Str` leaf recursively
+/// (D346/D347, D431, D437, D441). Such enums are affine and map to a
+/// `{ i64 tag, ... }` C-ABI row of `1 + max flattened C words` words (one
+/// word per scalar leaf, two per `Str`, the recursive tuple row words per
+/// affine structural tuple field, at least three words; the legacy
+/// three-word `%T.CEnumAffine` row covers rows that fit it, wider rows use
+/// `%T.CEnumAffine_<Name>`). An active `Str` leaf transfers or clones its
+/// buffer. Other payload shapes remain unsupported.
 pub(crate) fn is_c_abi_affine_user_enum_type(ty: &Ty, defs: TypeDefs<'_>) -> bool {
     let Ty::Enum(name) = ty else {
         return false;
@@ -1322,17 +1341,20 @@ pub(crate) fn is_c_abi_affine_user_enum_type(ty: &Ty, defs: TypeDefs<'_>) -> boo
             variant
                 .fields
                 .iter()
-                .all(|field| *field == Ty::Str || is_c_abi_scalar_struct_field_type(field, defs))
+                .all(|field| is_c_abi_affine_user_enum_field_type(field, defs))
         })
-        && def
-            .variants
-            .iter()
-            .any(|variant| variant.fields.iter().any(|field| *field == Ty::Str))
+        && def.variants.iter().any(|variant| {
+            variant
+                .fields
+                .iter()
+                .any(|field| c_abi_affine_user_enum_field_has_str(field))
+        })
 }
 
-/// C-ABI qword count of an affine user enum (D431, D437): one tag word plus
-/// the widest variant's flattened C payload words (one word per scalar leaf,
-/// two per `Str`), padded to at least three words so every affine enum row
+/// C-ABI qword count of an affine user enum (D431, D437, D441): one tag word
+/// plus the widest variant's flattened C payload words (one word per scalar
+/// leaf, two per `Str`, the recursive tuple row words per affine structural
+/// tuple field), padded to at least three words so every affine enum row
 /// stays a memory-passed/returned aggregate.
 pub(crate) fn c_abi_affine_user_enum_c_words(ty: &Ty, defs: TypeDefs<'_>) -> Option<usize> {
     if !is_c_abi_affine_user_enum_type(ty, defs) {
@@ -1341,27 +1363,22 @@ pub(crate) fn c_abi_affine_user_enum_c_words(ty: &Ty, defs: TypeDefs<'_>) -> Opt
     let Ty::Enum(name) = ty else {
         return None;
     };
-    defs.enum_def(name).map(|def| {
-        let max_payload_words = def
-            .variants
-            .iter()
-            .map(|variant| {
-                variant
-                    .fields
-                    .iter()
-                    .map(|field| {
-                        if *field == Ty::Str {
-                            2
-                        } else {
-                            c_abi_scalar_struct_field_leaf_count(field, defs).unwrap_or(0)
-                        }
-                    })
-                    .sum::<usize>()
-            })
-            .max()
-            .unwrap_or(0);
-        (1 + max_payload_words).max(3)
-    })
+    let def = defs.enum_def(name)?;
+    let mut max_payload_words = 0usize;
+    for variant in &def.variants {
+        let mut words = 0usize;
+        for field in &variant.fields {
+            words += if *field == Ty::Str {
+                2
+            } else if matches!(field, Ty::Tuple(_)) {
+                c_abi_tuple_c_words(field, defs)?
+            } else {
+                c_abi_scalar_struct_field_leaf_count(field, defs)?
+            };
+        }
+        max_payload_words = max_payload_words.max(words);
+    }
+    Some((1 + max_payload_words).max(3))
 }
 
 /// Shared SysV placement of an affine user enum (D346, D431): every affine
@@ -3280,7 +3297,10 @@ mod tests {
                 type_param_bounds: Vec::new(),
                 variants: vec![variant(
                     "T",
-                    vec![Ty::Str, Ty::Tuple(vec![Ty::Int, Ty::Str])],
+                    vec![
+                        Ty::Str,
+                        Ty::Tuple(vec![Ty::Struct("Label".to_string()), Ty::Str]),
+                    ],
                 )],
             },
         ];
@@ -3303,6 +3323,150 @@ mod tests {
         assert_eq!(c_abi_enum_option_c_words(&ae_opt, defs), Some(10));
         assert_eq!(c_abi_large_bytes_with_defs(&ae_opt, defs), 80);
         for name in ["BadAffLabel", "BadAffTuple"] {
+            let ty = Ty::Enum(name.to_string());
+            assert!(!is_c_abi_affine_user_enum_type(&ty, defs), "{name}");
+            assert!(!is_c_abi_scalar_user_enum_type(&ty, defs), "{name}");
+        }
+    }
+
+    #[test]
+    fn classifies_nested_affine_tuple_affine_user_enum_fields() {
+        use crate::hir::{FieldDef, StructDef};
+        let field = |name: &str, ty: Ty| FieldDef {
+            name: name.to_string(),
+            ty,
+            span: Span::new(0, 0),
+            visible: true,
+        };
+        let variant = |name: &str, fields: Vec<Ty>| VariantDef {
+            name: name.to_string(),
+            fields,
+            span: Span::new(0, 0),
+        };
+        let inner = || Ty::Struct("Inner".to_string());
+        let tup = || Ty::Tuple(vec![Ty::Int, Ty::Str]);
+        let deep_tup = || Ty::Tuple(vec![Ty::Bool, Ty::Tuple(vec![inner(), Ty::Str])]);
+        let mix_tup = || {
+            Ty::Tuple(vec![
+                Ty::Tuple(vec![Ty::Int, Ty::Bool]),
+                Ty::Tuple(vec![Ty::Vector(Box::new(Ty::Bool), 2), Ty::Str]),
+            ])
+        };
+        let structs = vec![
+            StructDef {
+                name: "Inner".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![field("a", Ty::Int), field("b", Ty::Bool)],
+            },
+            StructDef {
+                name: "Label".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![field("text", Ty::Str)],
+            },
+        ];
+        let enums = vec![
+            EnumDef {
+                name: "Ev".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                variants: vec![
+                    variant("Empty", vec![]),
+                    variant("Text", vec![Ty::Str]),
+                    variant("Flat", vec![Ty::Int, Ty::Bool, Ty::Str]),
+                    variant("Tup", vec![Ty::Str, tup()]),
+                    variant("Deep", vec![deep_tup(), Ty::Str]),
+                    variant("Mix", vec![Ty::Str, mix_tup()]),
+                ],
+            },
+            EnumDef {
+                name: "TupOnly".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                variants: vec![variant("T", vec![Ty::Str, tup()])],
+            },
+            EnumDef {
+                name: "BadAffLabel".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                variants: vec![variant("S", vec![Ty::Str, Ty::Struct("Label".to_string())])],
+            },
+            EnumDef {
+                name: "BadAffTuple".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                variants: vec![variant(
+                    "T",
+                    vec![
+                        Ty::Str,
+                        Ty::Tuple(vec![Ty::Struct("Label".to_string()), Ty::Str]),
+                    ],
+                )],
+            },
+            EnumDef {
+                name: "BadOption".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                variants: vec![variant("T", vec![Ty::Str, Ty::Option(Box::new(Ty::Int))])],
+            },
+            EnumDef {
+                name: "BadList".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                variants: vec![variant(
+                    "T",
+                    vec![
+                        Ty::Str,
+                        Ty::Tuple(vec![Ty::List(Box::new(Ty::Int)), Ty::Str]),
+                    ],
+                )],
+            },
+        ];
+        let defs = TypeDefs {
+            structs: &structs,
+            enums: &enums,
+        };
+        let ev = Ty::Enum("Ev".to_string());
+        assert!(is_c_abi_affine_user_enum_type(&ev, defs));
+        assert!(!is_c_abi_scalar_user_enum_type(&ev, defs));
+        // Mix = Str(2) + ((Int1 + Bool1) + (Vector2 + Str2)) = 8 payload
+        // words -> 9-word row.
+        assert_eq!(c_abi_affine_user_enum_c_words(&ev, defs), Some(9));
+        assert_eq!(
+            c_abi_affine_user_enum_passing(&ev, defs),
+            CAbiArgPassing::Memory(72)
+        );
+        assert_eq!(c_abi_large_bytes_with_defs(&ev, defs), 72);
+        let ev_opt = option(ev.clone());
+        assert_eq!(c_abi_class(&ev_opt), CAbiClass::EnumOption);
+        assert_eq!(c_abi_enum_option_c_words(&ev_opt, defs), Some(10));
+        assert_eq!(c_abi_large_bytes_with_defs(&ev_opt, defs), 80);
+        let tup_only = Ty::Enum("TupOnly".to_string());
+        assert!(is_c_abi_affine_user_enum_type(&tup_only, defs));
+        // TupOnly = Str(2) + (Int1 + Str2) = 5 payload words -> 6-word row.
+        assert_eq!(c_abi_affine_user_enum_c_words(&tup_only, defs), Some(6));
+        assert_eq!(
+            c_abi_affine_user_enum_passing(&tup_only, defs),
+            CAbiArgPassing::Memory(48)
+        );
+        for name in ["BadAffLabel", "BadAffTuple", "BadOption", "BadList"] {
             let ty = Ty::Enum(name.to_string());
             assert!(!is_c_abi_affine_user_enum_type(&ty, defs), "{name}");
             assert!(!is_c_abi_scalar_user_enum_type(&ty, defs), "{name}");

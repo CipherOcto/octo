@@ -10666,6 +10666,295 @@ if (wuRowsEchoList.ptr) e.octo_free(wuRowsEchoList.ptr);
 e.octo_free(wuRowsOut);
 e.octo_free(wuOut);
 
+// D441: affine user enums with nested affine tuple fields.
+function showWVeAt(base) {
+  const w = readCWordsRow(base, 9);
+  const read = (ptr, len) => {
+    if (!ptr) return "";
+    const text = decoder.decode(new Uint8Array(e.memory.buffer, ptr, len));
+    e.octo_free(ptr);
+    return text;
+  };
+  if (w[0] === 0) return "empty";
+  if (w[0] === 1) return `text:${read(w[1], w[2])}`;
+  if (w[0] === 2) return `pair:${w[1]},${w[2]},${read(w[3], w[4])}`;
+  if (w[0] === 3) return `tup:${read(w[1], w[2])},${w[3]},${read(w[4], w[5])}`;
+  if (w[0] === 4) {
+    return `deep:${w[1]},${w[2]},${w[3]},${read(w[4], w[5])},${read(w[6], w[7])}`;
+  }
+  if (w[0] === 5) {
+    return `mix:${read(w[1], w[2])},${w[3]},${w[4]},${w[5]},${w[6]},${read(w[7], w[8])}`;
+  }
+  return `bad:${w.join(",")}`;
+}
+function showWVeOptAt(base) {
+  const w = readCWordsRow(base, 10);
+  if (w[0] === 0) return `some:${showWVeAt(base + 8)}`;
+  return `none:${w.slice(1).join(",")}`;
+}
+function showWVeResAt(base) {
+  const w = readCWordsRow(base, 10);
+  if (w[0] === 0) return `ok:${showWVeAt(base + 8)}`;
+  return `err:${showWVeAt(base + 8)}`;
+}
+function showWVeRows(list) {
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    rows.push(showWVeAt(list.ptr + index * 72));
+  }
+  return `${list.len}:${rows.join(";")}`;
+}
+function showWVeOptRows(list) {
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    rows.push(showWVeOptAt(list.ptr + index * 80));
+  }
+  return `${list.len}:${rows.join(";")}`;
+}
+const weOut = e.octo_alloc(160n);
+for (const [name, expected] of [
+  ["make_empty", "empty"],
+  ["make_text", "text:tx"],
+  ["make_pair", "pair:3,1,pr"],
+  ["make_tup", "tup:tp,4,tu"],
+  ["make_deep", "deep:1,5,0,dn,ds"],
+  ["make_mix", "mix:mx,6,1,1,0,mt"],
+]) {
+  e[`wasm_aff_enum_tuple_${name}`](weOut);
+  const got = showWVeAt(weOut);
+  check(got === expected, `aff enum tuple ${name} ${got}`);
+  console.log(`wasm_aff_enum_tuple_${name}=${got}`);
+}
+{
+  const got = Number(e.wasm_aff_enum_tuple_desc(0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n));
+  check(got === 0, `aff enum tuple desc empty ${got}`);
+  console.log(`wasm_aff_enum_tuple_desc_empty=${got}`);
+}
+{
+  const s1 = allocString("tp");
+  const s2 = allocString("tu");
+  const got = Number(
+    e.wasm_aff_enum_tuple_desc(
+      3n,
+      BigInt(s1.ptr),
+      BigInt(s1.len),
+      4n,
+      BigInt(s2.ptr),
+      BigInt(s2.len),
+      0n,
+      0n,
+      0n,
+    ),
+  );
+  check(got === 8, `aff enum tuple desc tup ${got}`);
+  console.log(`wasm_aff_enum_tuple_desc_tup=${got}`);
+}
+{
+  const s1 = allocString("dn");
+  const s2 = allocString("ds");
+  const got = Number(
+    e.wasm_aff_enum_tuple_desc(
+      4n,
+      1n,
+      5n,
+      0n,
+      BigInt(s1.ptr),
+      BigInt(s1.len),
+      BigInt(s2.ptr),
+      BigInt(s2.len),
+      0n,
+    ),
+  );
+  check(got === 104, `aff enum tuple desc deep ${got}`);
+  console.log(`wasm_aff_enum_tuple_desc_deep=${got}`);
+}
+{
+  const s1 = allocString("mt");
+  const s2 = allocString("mx");
+  const got = Number(
+    e.wasm_aff_enum_tuple_desc(
+      5n,
+      BigInt(s2.ptr),
+      BigInt(s2.len),
+      6n,
+      1n,
+      1n,
+      0n,
+      BigInt(s1.ptr),
+      BigInt(s1.len),
+    ),
+  );
+  check(got === 3010, `aff enum tuple desc mix ${got}`);
+  console.log(`wasm_aff_enum_tuple_desc_mix=${got}`);
+}
+{
+  const s1 = allocString("et");
+  const s2 = allocString("ex");
+  e.wasm_aff_enum_tuple_echo(
+    weOut,
+    3n,
+    BigInt(s1.ptr),
+    BigInt(s1.len),
+    8n,
+    BigInt(s2.ptr),
+    BigInt(s2.len),
+    0n,
+    0n,
+    0n,
+  );
+  const got = showWVeAt(weOut);
+  check(got === "tup:et,8,ex", `aff enum tuple echo tup ${got}`);
+  console.log(`wasm_aff_enum_tuple_echo_tup=${got}`);
+}
+{
+  const s1 = allocString("em");
+  const s2 = allocString("ex");
+  e.wasm_aff_enum_tuple_echo(
+    weOut,
+    5n,
+    BigInt(s1.ptr),
+    BigInt(s1.len),
+    2n,
+    0n,
+    1n,
+    1n,
+    BigInt(s2.ptr),
+    BigInt(s2.len),
+  );
+  const got = showWVeAt(weOut);
+  check(got === "mix:em,2,0,1,1,ex", `aff enum tuple echo mix ${got}`);
+  console.log(`wasm_aff_enum_tuple_echo_mix=${got}`);
+}
+e.wasm_aff_enum_tuple_opt_some(weOut);
+const weOptSome = showWVeOptAt(weOut);
+check(weOptSome === "some:tup:os,7,ot", `aff enum tuple opt some ${weOptSome}`);
+console.log(`wasm_aff_enum_tuple_opt_some=${weOptSome}`);
+e.wasm_aff_enum_tuple_opt_none(weOut);
+const weOptNone = showWVeOptAt(weOut);
+check(
+  weOptNone === "none:0,0,0,0,0,0,0,0,0",
+  `aff enum tuple opt none ${weOptNone}`,
+);
+console.log(`wasm_aff_enum_tuple_opt_none=${weOptNone}`);
+{
+  const s1 = allocString("oe");
+  const s2 = allocString("ot");
+  e.wasm_aff_enum_tuple_opt_echo(
+    weOut,
+    0n,
+    3n,
+    BigInt(s1.ptr),
+    BigInt(s1.len),
+    7n,
+    BigInt(s2.ptr),
+    BigInt(s2.len),
+    0n,
+    0n,
+    0n,
+  );
+  const got = showWVeOptAt(weOut);
+  check(got === "some:tup:oe,7,ot", `aff enum tuple opt echo ${got}`);
+  console.log(`wasm_aff_enum_tuple_opt_echo=${got}`);
+}
+e.wasm_aff_enum_tuple_res_ok(weOut);
+const weResOk = showWVeResAt(weOut);
+check(weResOk === "ok:deep:0,8,1,ok,os", `aff enum tuple res ok ${weResOk}`);
+console.log(`wasm_aff_enum_tuple_res_ok=${weResOk}`);
+e.wasm_aff_enum_tuple_res_err(weOut);
+const weResErr = showWVeResAt(weOut);
+check(
+  weResErr === "err:mix:er,9,0,0,1,ee",
+  `aff enum tuple res err ${weResErr}`,
+);
+console.log(`wasm_aff_enum_tuple_res_err=${weResErr}`);
+{
+  const s1 = allocString("re");
+  const s2 = allocString("rd");
+  e.wasm_aff_enum_tuple_res_echo(
+    weOut,
+    0n,
+    4n,
+    0n,
+    2n,
+    1n,
+    BigInt(s1.ptr),
+    BigInt(s1.len),
+    BigInt(s2.ptr),
+    BigInt(s2.len),
+    0n,
+  );
+  const got = showWVeResAt(weOut);
+  check(got === "ok:deep:0,2,1,re,rd", `aff enum tuple res echo ok ${got}`);
+  console.log(`wasm_aff_enum_tuple_res_echo_ok=${got}`);
+}
+{
+  const s1 = allocString("ex");
+  const s2 = allocString("ee");
+  e.wasm_aff_enum_tuple_res_echo(
+    weOut,
+    1n,
+    5n,
+    BigInt(s1.ptr),
+    BigInt(s1.len),
+    2n,
+    1n,
+    1n,
+    0n,
+    BigInt(s2.ptr),
+    BigInt(s2.len),
+  );
+  const got = showWVeResAt(weOut);
+  check(got === "err:mix:ex,2,1,1,0,ee", `aff enum tuple res echo err ${got}`);
+  console.log(`wasm_aff_enum_tuple_res_echo_err=${got}`);
+}
+e.wasm_aff_enum_tuple_rows_make(weOut);
+const weRowsMakeList = readCList(weOut);
+const weRowsMake = showWVeRows(weRowsMakeList);
+check(
+  weRowsMake === "2:pair:1,1,aa;tup:bb,2,bc",
+  `aff enum tuple rows make ${weRowsMake}`,
+);
+console.log(`wasm_aff_enum_tuple_rows_make=${weRowsMake}`);
+if (weRowsMakeList.ptr) e.octo_free(weRowsMakeList.ptr);
+{
+  const s1 = allocString("aa");
+  const s2 = allocString("bb");
+  const s3 = allocString("cc");
+  const weRowsIn = allocQwordRows(
+    [
+      [2, 1, 1, s1.ptr, s1.len, 0, 0, 0, 0],
+      [3, s2.ptr, s2.len, 2, s3.ptr, s3.len, 0, 0, 0],
+    ],
+    9,
+  );
+  e.wasm_aff_enum_tuple_rows_echo(weOut, weRowsIn.ptr, BigInt(weRowsIn.len));
+  const list = readCList(weOut);
+  const got = showWVeRows(list);
+  check(got === "2:pair:1,1,aa;tup:bb,2,cc", `aff enum tuple rows echo ${got}`);
+  console.log(`wasm_aff_enum_tuple_rows_echo=${got}`);
+  if (list.ptr) e.octo_free(list.ptr);
+}
+{
+  const s1 = allocString("op");
+  const weOptRowsIn = allocQwordRows(
+    [
+      [0, 2, 1, 0, s1.ptr, s1.len, 0, 0, 0, 0],
+      [1, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    ],
+    10,
+  );
+  e.wasm_aff_enum_tuple_opt_rows_echo(weOut, weOptRowsIn.ptr, BigInt(weOptRowsIn.len));
+  const list = readCList(weOut);
+  const got = showWVeOptRows(list);
+  check(
+    got === "2:some:pair:1,0,op;none:0,0,0,0,0,0,0,0,0",
+    `aff enum tuple opt rows echo ${got}`,
+  );
+  console.log(`wasm_aff_enum_tuple_opt_rows_echo=${got}`);
+  if (list.ptr) e.octo_free(list.ptr);
+}
+e.octo_free(weOut);
+
 e.octo_free(nsOut);
 
 e.octo_free(nnOut);

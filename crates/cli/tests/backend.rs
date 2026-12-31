@@ -34519,3 +34519,643 @@ def main():
     let expected = "rec\n3\n4\n1\nrt\nrs\nrec\n7\n8\n0\nec\nes\ndeep\n1\n5\n6\n0\ndn\nds\ndeep\n0\n2\n3\n1\ned\neq\nmix\n1\n2\n1\n0\n1\nmt\nms\nmix\n4\n5\n0\n1\n0\nem\nex\nsome\nrec\n1\n2\n1\not\nos\nnone\nsome\nrec\n1\n2\n0\noe\nos\nnone\nok\ndeep\n0\n7\n8\n1\nok\nos\nerr\nrec\n9\n10\n0\ner\nes\nok\ndeep\n1\n1\n2\n0\nre\nrq\nerr\nrec\n4\n5\n1\nee\nez\n2\nrec\n1\n2\n1\naa\nsa\nrec\n5\n6\n0\nbb\nsb\n2\nrec\n1\n2\n0\ncc\ncs\nrec\n5\n6\n1\ndd\nds\n";
     assert_eq!(stdout(&llvm_run), expected);
 }
+
+#[test]
+fn owned_library_exports_nested_affine_tuple_enum_fields() {
+    let temp = TempDir::new("library-nested-affine-tuple-enums");
+    let source = temp.path().join("owned_nested_affine_tuple_enums.octo");
+    fs::write(
+        &source,
+        r##"struct Inn:
+    a: Int
+    b: Bool
+
+enum Ev:
+    Empty
+    Text(Str)
+    Pair(Int, Bool, Str)
+    Tup(Str, (Int, Str))
+    Deep((Bool, (Inn, Str)), Str)
+    Mix(Str, ((Int, Bool), (Vector[Bool, 2], Str)))
+
+export "C" def ev_echo(x: Ev) -> Ev:
+    return x
+
+export "C" def ev_make_empty() -> Ev:
+    return Ev.Empty
+
+export "C" def ev_make_text() -> Ev:
+    return Ev.Text("tx")
+
+export "C" def ev_make_pair() -> Ev:
+    return Ev.Pair(3, True, "pr")
+
+export "C" def ev_make_tup() -> Ev:
+    return Ev.Tup("tp", (4, "tu"))
+
+export "C" def ev_make_deep() -> Ev:
+    return Ev.Deep((True, (Inn(5, False), "dn")), "ds")
+
+export "C" def ev_make_mix() -> Ev:
+    return Ev.Mix("mx", ((6, True), ([True, False], "mt")))
+
+export "C" def ev_desc(x: Ev) -> Int:
+    match x:
+        case Ev.Empty:
+            return 0
+        case Ev.Text(s):
+            return len(s)
+        case Ev.Pair(a, b, s):
+            t: Int = a + len(s)
+            if b:
+                t += 10
+            return t
+        case Ev.Tup(s, t):
+            return len(s) + t.0 + len(t.1)
+        case Ev.Deep(t, s):
+            u: Int = len(s) + len(t.1.1)
+            if t.0:
+                u += 100
+            if t.1.0.b:
+                u += 200
+            return u
+        case Ev.Mix(s, t):
+            u: Int = len(s) + t.0.0 + len(t.1.1)
+            if t.0.1:
+                u += 1000
+            if t.1.0[0]:
+                u += 2000
+            if t.1.0[1]:
+                u += 4000
+            return u
+
+export "C" def opt_echo(x: Option[Ev]) -> Option[Ev]:
+    return x
+
+export "C" def opt_some() -> Option[Ev]:
+    return Some(Ev.Tup("os", (7, "ot")))
+
+export "C" def opt_none() -> Option[Ev]:
+    o: Option[Ev] = None
+    return o
+
+export "C" def res_echo(x: Result[Ev, Ev]) -> Result[Ev, Ev]:
+    return x
+
+export "C" def res_ok() -> Result[Ev, Ev]:
+    return Ok(Ev.Deep((False, (Inn(8, True), "ok")), "os"))
+
+export "C" def res_err() -> Result[Ev, Ev]:
+    return Err(Ev.Mix("er", ((9, False), ([False, True], "ee"))))
+
+export "C" def rows_echo(xs: List[Ev]) -> List[Ev]:
+    return xs
+
+export "C" def rows_make() -> List[Ev]:
+    return [Ev.Pair(1, True, "aa"), Ev.Tup("bb", (2, "bc"))]
+
+export "C" def opt_rows_echo(xs: List[Option[Ev]]) -> List[Option[Ev]]:
+    return xs
+
+def main():
+    print(0)
+"##,
+    )
+    .expect("write nested affine tuple enum library fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let owned_archive = temp.path().join("libnestedafftupleenumown.a");
+    let llvm_archive = temp.path().join("libnestedafftupleenumllvm.a");
+    for (backend, archive) in [(Some("owned"), &owned_archive), (None, &llvm_archive)] {
+        let build = octo(backend)
+            .args([
+                "build",
+                source_str,
+                "--library",
+                "-o",
+                archive.to_str().unwrap(),
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "library build failed: {}",
+            stderr(&build)
+        );
+    }
+    let runtime = temp.path().join("libocto_runtime_host.a");
+    let runtime_build = octo(None)
+        .args(["runtime", "--host", "-o"])
+        .arg(&runtime)
+        .output()
+        .expect("octo runtime starts");
+    assert!(
+        runtime_build.status.success(),
+        "host runtime write failed: {}",
+        stderr(&runtime_build)
+    );
+    let host_source = temp.path().join("host.rs");
+    fs::write(
+        &host_source,
+        r##"#[repr(C)]
+#[derive(Clone, Copy)]
+struct EvRow { w: [i64; 9] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct OptRow { w: [i64; 10] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ResRow { w: [i64; 10] }
+#[repr(C)]
+struct CList { ptr: *mut u8, len: i64 }
+unsafe extern "C" {
+    fn ev_echo(x: EvRow) -> EvRow;
+    fn ev_make_empty() -> EvRow;
+    fn ev_make_text() -> EvRow;
+    fn ev_make_pair() -> EvRow;
+    fn ev_make_tup() -> EvRow;
+    fn ev_make_deep() -> EvRow;
+    fn ev_make_mix() -> EvRow;
+    fn ev_desc(x: EvRow) -> i64;
+    fn opt_echo(x: OptRow) -> OptRow;
+    fn opt_some() -> OptRow;
+    fn opt_none() -> OptRow;
+    fn res_echo(x: ResRow) -> ResRow;
+    fn res_ok() -> ResRow;
+    fn res_err() -> ResRow;
+    fn rows_echo(xs: CList) -> CList;
+    fn rows_make() -> CList;
+    fn opt_rows_echo(xs: CList) -> CList;
+    fn octo_alloc(size: i64) -> *mut u8;
+    fn octo_free(ptr: *mut u8);
+    fn octo_runtime_finish();
+}
+fn alloc_str(s: &str) -> (i64, i64) {
+    let p = unsafe { octo_alloc(s.len() as i64) };
+    if !s.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), p, s.len()) };
+    }
+    (p as i64, s.len() as i64)
+}
+fn read_str(ptr: i64, len: i64) -> String {
+    let bytes = if ptr == 0 || len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(ptr as *const u8, len as usize) }.to_vec()
+    };
+    if ptr != 0 {
+        unsafe { octo_free(ptr as *mut u8) };
+    }
+    String::from_utf8(bytes).unwrap()
+}
+fn tail(w: &[i64]) -> String {
+    w.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(",")
+}
+fn show_ev(w: &[i64]) -> String {
+    match w[0] {
+        0 => "empty".to_string(),
+        1 => format!("text:{}", read_str(w[1], w[2])),
+        2 => format!("pair:{},{},{}", w[1], w[2], read_str(w[3], w[4])),
+        3 => format!(
+            "tup:{},{},{}",
+            read_str(w[1], w[2]),
+            w[3],
+            read_str(w[4], w[5])
+        ),
+        4 => format!(
+            "deep:{},{},{},{},{}",
+            w[1],
+            w[2],
+            w[3],
+            read_str(w[4], w[5]),
+            read_str(w[6], w[7])
+        ),
+        5 => format!(
+            "mix:{},{},{},{},{},{}",
+            read_str(w[1], w[2]),
+            w[3],
+            w[4],
+            w[5],
+            w[6],
+            read_str(w[7], w[8])
+        ),
+        _ => format!("bad:{}", tail(w)),
+    }
+}
+fn show_opt(o: &[i64]) -> String {
+    if o[0] == 0 {
+        format!("some:{}", show_ev(&o[1..10]))
+    } else {
+        format!("none:{}", tail(&o[1..10]))
+    }
+}
+fn show_res(r: &[i64]) -> String {
+    if r[0] == 0 {
+        format!("ok:{}", show_ev(&r[1..10]))
+    } else {
+        format!("err:{}", show_ev(&r[1..10]))
+    }
+}
+fn read_rows(ptr: *mut u8, len: i64, words: usize) -> Vec<Vec<i64>> {
+    let mut out = Vec::new();
+    for i in 0..len as usize {
+        let row =
+            unsafe { std::slice::from_raw_parts(ptr.add(i * words * 8) as *const i64, words) };
+        out.push(row.to_vec());
+    }
+    out
+}
+fn main() {
+    println!("empty={}", show_ev(&unsafe { ev_make_empty() }.w));
+    println!("text={}", show_ev(&unsafe { ev_make_text() }.w));
+    println!("pair={}", show_ev(&unsafe { ev_make_pair() }.w));
+    println!("tup={}", show_ev(&unsafe { ev_make_tup() }.w));
+    println!("deep={}", show_ev(&unsafe { ev_make_deep() }.w));
+    println!("mix={}", show_ev(&unsafe { ev_make_mix() }.w));
+    let (p, l) = alloc_str("zz");
+    let (p2, l2) = alloc_str("tp");
+    println!(
+        "desc_tup={}",
+        unsafe { ev_desc(EvRow { w: [3, p2, l2, 4, p, l, 0, 0, 0] }) }
+    );
+    let (p, l) = alloc_str("dn");
+    let (p2, l2) = alloc_str("ds");
+    println!(
+        "desc_deep={}",
+        unsafe { ev_desc(EvRow { w: [4, 1, 5, 0, p, l, p2, l2, 0] }) }
+    );
+    let (p, l) = alloc_str("mt");
+    let (p2, l2) = alloc_str("mx");
+    println!(
+        "desc_mix={}",
+        unsafe { ev_desc(EvRow { w: [5, p2, l2, 6, 1, 1, 0, p, l] }) }
+    );
+    let (p, l) = alloc_str("et");
+    let (p2, l2) = alloc_str("ex");
+    let echoed = unsafe { ev_echo(EvRow { w: [3, p, l, 8, p2, l2, 0, 0, 0] }) };
+    println!("echo_tup={}", show_ev(&echoed.w));
+    let (p, l) = alloc_str("em");
+    let (p2, l2) = alloc_str("ex");
+    let echoed = unsafe { ev_echo(EvRow { w: [5, p, l, 2, 0, 1, 1, p2, l2] }) };
+    println!("echo_mix={}", show_ev(&echoed.w));
+    println!("opt_some={}", show_opt(&unsafe { opt_some() }.w));
+    println!("opt_none={}", show_opt(&unsafe { opt_none() }.w));
+    let (p, l) = alloc_str("oe");
+    let (p2, l2) = alloc_str("ot");
+    let oi = OptRow { w: [0, 3, p, l, 7, p2, l2, 0, 0, 0] };
+    println!("opt_echo={}", show_opt(&unsafe { opt_echo(oi) }.w));
+    println!("res_ok={}", show_res(&unsafe { res_ok() }.w));
+    println!("res_err={}", show_res(&unsafe { res_err() }.w));
+    let (p, l) = alloc_str("re");
+    let (p2, l2) = alloc_str("rd");
+    let ri = ResRow { w: [0, 4, 0, 2, 1, p, l, p2, l2, 0] };
+    println!("res_echo_ok={}", show_res(&unsafe { res_echo(ri) }.w));
+    let (p, l) = alloc_str("ex");
+    let (p2, l2) = alloc_str("ee");
+    let mut err_in = [0i64; 10];
+    err_in[0] = 1;
+    err_in[1..10].copy_from_slice(&[5, p, l, 2, 1, 1, 0, p2, l2]);
+    println!(
+        "res_echo_err={}",
+        show_res(&unsafe { res_echo(ResRow { w: err_in }) }.w)
+    );
+    let rows = unsafe { rows_make() };
+    let list = read_rows(rows.ptr, rows.len, 9);
+    println!(
+        "rows_make={}",
+        list.iter().map(|x| show_ev(x)).collect::<Vec<_>>().join(";")
+    );
+    unsafe { octo_free(rows.ptr) };
+    let (p1, l1) = alloc_str("aa");
+    let (p2, l2) = alloc_str("bb");
+    let (p3, l3) = alloc_str("cc");
+    let p = unsafe { octo_alloc(72 * 2) };
+    let w0: [i64; 9] = [2, 1, 1, p1, l1, 0, 0, 0, 0];
+    let w1: [i64; 9] = [3, p2, l2, 2, p3, l3, 0, 0, 0];
+    unsafe {
+        std::ptr::copy_nonoverlapping(w0.as_ptr() as *const u8, p, 72);
+        std::ptr::copy_nonoverlapping(w1.as_ptr() as *const u8, p.add(72), 72);
+    }
+    let rr = unsafe { rows_echo(CList { ptr: p, len: 2 }) };
+    let list2 = read_rows(rr.ptr, rr.len, 9);
+    println!(
+        "rows_echo={}",
+        list2.iter().map(|x| show_ev(x)).collect::<Vec<_>>().join(";")
+    );
+    unsafe { octo_free(rr.ptr) };
+    let (p1, l1) = alloc_str("op");
+    let p = unsafe { octo_alloc(80 * 2) };
+    let o0: [i64; 10] = [0, 2, 1, 0, p1, l1, 0, 0, 0, 0];
+    let mut o1 = [0i64; 10];
+    o1[0] = 1;
+    unsafe {
+        std::ptr::copy_nonoverlapping(o0.as_ptr() as *const u8, p, 80);
+        std::ptr::copy_nonoverlapping(o1.as_ptr() as *const u8, p.add(80), 80);
+    }
+    let ro = unsafe { opt_rows_echo(CList { ptr: p, len: 2 }) };
+    let list3 = read_rows(ro.ptr, ro.len, 10);
+    println!(
+        "opt_rows_echo={}",
+        list3.iter().map(|x| show_opt(x)).collect::<Vec<_>>().join(";")
+    );
+    unsafe { octo_free(ro.ptr) };
+    unsafe { octo_runtime_finish() };
+}
+"##,
+    )
+    .expect("write nested affine tuple enum host fixture");
+    let owned_host = compile_host_exe(
+        &host_source,
+        &temp,
+        "static=nestedafftupleenumown",
+        "host-owned",
+    );
+    let llvm_host = compile_host_exe(
+        &host_source,
+        &temp,
+        "static=nestedafftupleenumllvm",
+        "host-llvm",
+    );
+    let owned_ran = Command::new(&owned_host).output().expect("owned host runs");
+    let llvm_ran = Command::new(&llvm_host).output().expect("llvm host runs");
+    assert_eq!(
+        owned_ran.status.code(),
+        Some(0),
+        "owned stderr: {}",
+        stderr(&owned_ran)
+    );
+    assert_eq!(stderr(&owned_ran), "");
+    assert_eq!(
+        llvm_ran.status.code(),
+        Some(0),
+        "llvm stderr: {}",
+        stderr(&llvm_ran)
+    );
+    assert_eq!(stderr(&llvm_ran), "");
+    assert_eq!(
+        stdout(&owned_ran),
+        stdout(&llvm_ran),
+        "owned and LLVM library host outputs differ"
+    );
+    let expected = "empty=empty\ntext=text:tx\npair=pair:3,1,pr\ntup=tup:tp,4,tu\ndeep=deep:1,5,0,dn,ds\nmix=mix:mx,6,1,1,0,mt\ndesc_tup=8\ndesc_deep=104\ndesc_mix=3010\necho_tup=tup:et,8,ex\necho_mix=mix:em,2,0,1,1,ex\nopt_some=some:tup:os,7,ot\nopt_none=none:0,0,0,0,0,0,0,0,0\nopt_echo=some:tup:oe,7,ot\nres_ok=ok:deep:0,8,1,ok,os\nres_err=err:mix:er,9,0,0,1,ee\nres_echo_ok=ok:deep:0,2,1,re,rd\nres_echo_err=err:mix:ex,2,1,1,0,ee\nrows_make=pair:1,1,aa;tup:bb,2,bc\nrows_echo=pair:1,1,aa;tup:bb,2,cc\nopt_rows_echo=some:pair:1,0,op;none:0,0,0,0,0,0,0,0,0\n";
+    assert_eq!(stdout(&owned_ran), expected);
+    assert_eq!(stdout(&llvm_ran), expected);
+}
+
+#[test]
+fn owned_extern_c_nested_affine_tuple_enum_fields_match_llvm() {
+    let temp = TempDir::new("extern-nested-affine-tuple-enums");
+    let bridge_source = temp.path().join("bridge.rs");
+    fs::write(
+        &bridge_source,
+        r##"#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct EvRow { pub w: [i64; 9] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct OptRow { pub w: [i64; 10] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ResRow { pub w: [i64; 10] }
+#[repr(C)]
+pub struct CList { pub ptr: *mut u8, pub len: i64 }
+unsafe extern "C" {
+    fn octo_alloc(size: i64) -> *mut u8;
+}
+fn alloc_str(s: &str) -> (i64, i64) {
+    let p = unsafe { octo_alloc(s.len() as i64) };
+    if !s.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), p, s.len()) };
+    }
+    (p as i64, s.len() as i64)
+}
+fn make_pair(a: i64, b: i64, s: &str) -> EvRow {
+    let (p, l) = alloc_str(s);
+    EvRow { w: [2, a, b, p, l, 0, 0, 0, 0] }
+}
+fn make_tup(s: &str, n: i64, t: &str) -> EvRow {
+    let (p, l) = alloc_str(s);
+    let (p2, l2) = alloc_str(t);
+    EvRow { w: [3, p, l, n, p2, l2, 0, 0, 0] }
+}
+fn make_deep(y: i64, a: i64, b: i64, t: &str, s: &str) -> EvRow {
+    let (p, l) = alloc_str(t);
+    let (p2, l2) = alloc_str(s);
+    EvRow { w: [4, y, a, b, p, l, p2, l2, 0] }
+}
+fn make_mix(n: i64, f: i64, v0: i64, v1: i64, t: &str, s: &str) -> EvRow {
+    let (p, l) = alloc_str(t);
+    let (p2, l2) = alloc_str(s);
+    EvRow { w: [5, p, l, n, f, v0, v1, p2, l2] }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_ev_make_tup() -> EvRow { make_tup("et", 5, "eo") }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_ev_make_mix() -> EvRow { make_mix(2, 1, 1, 0, "em", "ex") }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_ev_echo(x: EvRow) -> EvRow { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_some() -> OptRow {
+    let r = make_tup("ot", 7, "ou");
+    let mut w = [0i64; 10];
+    w[1..10].copy_from_slice(&r.w);
+    OptRow { w }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_none() -> OptRow {
+    let mut w = [0i64; 10];
+    w[0] = 1;
+    OptRow { w }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_echo(x: OptRow) -> OptRow { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_ok() -> ResRow {
+    let r = make_deep(0, 8, 1, "ok", "os");
+    let mut w = [0i64; 10];
+    w[1..10].copy_from_slice(&r.w);
+    ResRow { w }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_err() -> ResRow {
+    let r = make_mix(9, 0, 0, 1, "er", "ee");
+    let mut w = [0i64; 10];
+    w[0] = 1;
+    w[1..10].copy_from_slice(&r.w);
+    ResRow { w }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_echo(x: ResRow) -> ResRow { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rows_make() -> CList {
+    let rows = [make_pair(1, 1, "ra"), make_tup("rb", 2, "rc")];
+    let ptr = unsafe { octo_alloc((rows.len() * 72) as i64) };
+    for (i, row) in rows.iter().enumerate() {
+        unsafe { (ptr.add(i * 72) as *mut EvRow).write(*row) };
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rows_echo(xs: CList) -> CList { xs }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_rows_make() -> CList {
+    let some = make_pair(4, 0, "op");
+    let mut w0 = [0i64; 10];
+    w0[1..10].copy_from_slice(&some.w);
+    let mut w1 = [0i64; 10];
+    w1[0] = 1;
+    let rows = [w0, w1];
+    let ptr = unsafe { octo_alloc((rows.len() * 80) as i64) };
+    for (i, row) in rows.iter().enumerate() {
+        unsafe { (ptr.add(i * 80) as *mut [i64; 10]).write(*row) };
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_rows_echo(xs: CList) -> CList { xs }
+"##,
+    )
+    .expect("write nested affine tuple enum bridge");
+    let bridge = temp
+        .path()
+        .join("libocto_nested_affine_tuple_enum_bridge.so");
+    compile_bridge_cdylib(&bridge_source, &bridge);
+    let source = temp.path().join("extern_nested_affine_tuple_enums.octo");
+    fs::write(
+        &source,
+        r##"struct Inn:
+    a: Int
+    b: Bool
+
+enum Ev:
+    Empty
+    Text(Str)
+    Pair(Int, Bool, Str)
+    Tup(Str, (Int, Str))
+    Deep((Bool, (Inn, Str)), Str)
+    Mix(Str, ((Int, Bool), (Vector[Bool, 2], Str)))
+
+extern "C":
+    def rs_ev_make_tup() -> Ev
+    def rs_ev_make_mix() -> Ev
+    def rs_ev_echo(x: Ev) -> Ev
+    def rs_opt_some() -> Option[Ev]
+    def rs_opt_none() -> Option[Ev]
+    def rs_opt_echo(x: Option[Ev]) -> Option[Ev]
+    def rs_res_ok() -> Result[Ev, Ev]
+    def rs_res_err() -> Result[Ev, Ev]
+    def rs_res_echo(x: Result[Ev, Ev]) -> Result[Ev, Ev]
+    def rs_rows_make() -> List[Ev]
+    def rs_rows_echo(xs: List[Ev]) -> List[Ev]
+    def rs_opt_rows_make() -> List[Option[Ev]]
+    def rs_opt_rows_echo(xs: List[Option[Ev]]) -> List[Option[Ev]]
+
+def bit(value: Bool) -> Int:
+    if value:
+        return 1
+    return 0
+
+def show_ev(x: Ev):
+    match x:
+        case Ev.Empty:
+            print("empty")
+        case Ev.Text(s):
+            print("text")
+            print(s)
+        case Ev.Pair(a, b, s):
+            print("pair")
+            print(a)
+            print(bit(b))
+            print(s)
+        case Ev.Tup(s, t):
+            print("tup")
+            print(s)
+            print(t.0)
+            print(t.1)
+        case Ev.Deep(t, s):
+            print("deep")
+            print(bit(t.0))
+            print(t.1.0.a)
+            print(bit(t.1.0.b))
+            print(t.1.1)
+            print(s)
+        case Ev.Mix(s, t):
+            print("mix")
+            print(s)
+            print(t.0.0)
+            print(bit(t.0.1))
+            print(bit(t.1.0[0]))
+            print(bit(t.1.0[1]))
+            print(t.1.1)
+
+def show_opt(o: Option[Ev]):
+    match o:
+        case Some(x):
+            print("some")
+            show_ev(x)
+        case None:
+            print("none")
+
+def show_res(r: Result[Ev, Ev]):
+    match r:
+        case Ok(x):
+            print("ok")
+            show_ev(x)
+        case Err(x):
+            print("err")
+            show_ev(x)
+
+def show_rows(xs: List[Ev]):
+    print(len(xs))
+    for i in 0..len(xs):
+        row: Ev = xs[i].clone()
+        show_ev(row)
+
+def show_opt_rows(xs: List[Option[Ev]]):
+    print(len(xs))
+    for i in 0..len(xs):
+        row: Option[Ev] = xs[i].clone()
+        show_opt(row)
+
+def main():
+    show_ev(rs_ev_make_tup())
+    show_ev(rs_ev_make_mix())
+    show_ev(rs_ev_echo(Ev.Deep((True, (Inn(4, False), "ed")), "ee")))
+    show_opt(rs_opt_some())
+    show_opt(rs_opt_none())
+    show_opt(rs_opt_echo(Some(Ev.Tup("oe", (6, "of")))))
+    none_v: Option[Ev] = None
+    show_opt(rs_opt_echo(none_v))
+    show_res(rs_res_ok())
+    show_res(rs_res_err())
+    show_res(rs_res_echo(Ok(Ev.Mix("rm", ((3, True), ([True, False], "rn"))))))
+    show_res(rs_res_echo(Err(Ev.Pair(5, False, "re"))))
+    show_rows(rs_rows_make())
+    rows_in: List[Ev] = [Ev.Pair(7, False, "cc"), Ev.Deep((False, (Inn(8, True), "dd")), "de")]
+    show_rows(rs_rows_echo(rows_in))
+    show_opt_rows(rs_opt_rows_make())
+    opt_rows_in: List[Option[Ev]] = [Some(Ev.Text("qx")), None]
+    show_opt_rows(rs_opt_rows_echo(opt_rows_in))
+"##,
+    )
+    .expect("write extern nested affine tuple enum fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let bridge_str = bridge.to_str().expect("utf-8 path");
+    let llvm_run = octo(None)
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("llvm run starts");
+    let owned_run = octo(Some("owned"))
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("owned run starts");
+    assert_eq!(
+        owned_run.status.code(),
+        llvm_run.status.code(),
+        "exit mismatch; owned stderr: {}",
+        stderr(&owned_run)
+    );
+    assert_eq!(stdout(&owned_run), stdout(&llvm_run), "stdout mismatch");
+    assert_eq!(stderr(&owned_run), stderr(&llvm_run), "stderr mismatch");
+    let expected = "tup\net\n5\neo\nmix\nem\n2\n1\n1\n0\nex\ndeep\n1\n4\n0\ned\nee\nsome\ntup\not\n7\nou\nnone\nsome\ntup\noe\n6\nof\nnone\nok\ndeep\n0\n8\n1\nok\nos\nerr\nmix\ner\n9\n0\n0\n1\nee\nok\nmix\nrm\n3\n1\n1\n0\nrn\nerr\npair\n5\n0\nre\n2\npair\n1\n1\nra\ntup\nrb\n2\nrc\n2\npair\n7\n0\ncc\ndeep\n0\n8\n1\ndd\nde\n2\nsome\npair\n4\n0\nop\nnone\n2\nsome\ntext\nqx\nnone\n";
+    assert_eq!(stdout(&llvm_run), expected);
+}

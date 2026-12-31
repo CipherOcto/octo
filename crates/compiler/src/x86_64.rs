@@ -645,11 +645,12 @@ fn c_abi_scalar_user_enum_variant_count(program: &mir::Program, ty: &Ty) -> usiz
         .len()
 }
 
-/// True for an affine-payload user enum (`Ty::Enum`, D346, D431, D437): the
-/// definition exists with at least one variant, every variant field is `Str`
-/// or an admissible scalar user-struct field (`Int`, `Bool`, nested scalar
-/// user struct, scalar structural tuple, or fixed-width scalar vector), and
-/// at least one field somewhere is `Str`.
+/// True for an affine-payload user enum (`Ty::Enum`, D346, D431, D437,
+/// D441): the definition exists with at least one variant, every variant
+/// field is `Str`, an admissible scalar user-struct field (`Int`, `Bool`,
+/// nested scalar user struct, scalar structural tuple, or fixed-width scalar
+/// vector), or an affine structural tuple, and at least one `Str` leaf exists
+/// somewhere directly or through an affine structural tuple.
 fn c_abi_affine_user_enum_ty(program: &mir::Program, ty: &Ty) -> bool {
     let Ty::Enum(name) = ty else {
         return false;
@@ -659,20 +660,25 @@ fn c_abi_affine_user_enum_ty(program: &mir::Program, ty: &Ty) -> bool {
     };
     !def.variants.is_empty()
         && def.variants.iter().all(|variant| {
+            variant.fields.iter().all(|field| {
+                *field == Ty::Str
+                    || c_abi_scalar_struct_field_ty(program, field)
+                    || (c_abi_affine_tuple_ty(field)
+                        && c_abi_tuple_c_qwords(program, field).is_some())
+            })
+        })
+        && def.variants.iter().any(|variant| {
             variant
                 .fields
                 .iter()
-                .all(|field| *field == Ty::Str || c_abi_scalar_struct_field_ty(program, field))
+                .any(|field| *field == Ty::Str || c_abi_affine_tuple_ty(field))
         })
-        && def
-            .variants
-            .iter()
-            .any(|variant| variant.fields.iter().any(|field| *field == Ty::Str))
 }
 
-/// C-ABI qword count of an affine user enum (D431, D437): one tag word plus
-/// the widest variant's flattened C payload words (one word per scalar leaf,
-/// two per `Str`), padded to at least three words.
+/// C-ABI qword count of an affine user enum (D431, D437, D441): one tag word
+/// plus the widest variant's flattened C payload words (one word per scalar
+/// leaf, two per `Str`, the recursive tuple row words per affine structural
+/// tuple field), padded to at least three words.
 fn c_abi_affine_user_enum_c_qwords(program: &mir::Program, ty: &Ty) -> usize {
     let Ty::Enum(name) = ty else {
         unreachable!("affine user enum type expected")
@@ -692,6 +698,8 @@ fn c_abi_affine_user_enum_c_qwords(program: &mir::Program, ty: &Ty) -> usize {
                 .map(|field| {
                     if *field == Ty::Str {
                         2
+                    } else if matches!(field, Ty::Tuple(_)) {
+                        c_abi_tuple_c_qwords(program, field).unwrap_or(1)
                     } else {
                         c_abi_scalar_struct_field_leaf_count(program, field)
                     }
@@ -18192,10 +18200,11 @@ impl<'a> Emitter<'a> {
     }
 
     /// Emit the C-row-to-internal case body for one affine user-enum variant
-    /// (D346, D431). `r8` points at the C row, `rdx` at the internal row, and
-    /// `r9` holds the tag. Each field reads its flattened C words in order
-    /// (`Int`/`Bool` one word, `Str` pointer+length) and writes the internal
-    /// layout qwords at the variant field offsets.
+    /// (D346, D431, D441). `r8` points at the C row, `rdx` at the internal
+    /// row, and `r9` holds the tag. Each field reads its flattened C words in
+    /// order (`Int`/`Bool` one word, `Str` pointer+length, affine structural
+    /// tuple its recursive flattened row) and writes the internal layout
+    /// qwords at the variant field offsets.
     fn emit_affine_user_enum_c_case_body(
         &mut self,
         fields: &[(Ty, usize)],
@@ -18230,6 +18239,12 @@ impl<'a> Emitter<'a> {
                     );
                     let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], 1", (offset + 2) * 8);
                     word += 2;
+                }
+                field_ty if c_abi_affine_tuple_ty(field_ty) => {
+                    let tuple_words = c_abi_tuple_c_qwords(self.program, field_ty)
+                        .expect("validated affine tuple");
+                    self.emit_c_affine_tuple_row_at(field_ty, "r8", word * 8, "rdx", offset * 8);
+                    word += tuple_words;
                 }
                 field_ty @ (Ty::Struct(_) | Ty::Tuple(_) | Ty::Vector(..)) => {
                     let mut bools = Vec::new();
@@ -18313,10 +18328,12 @@ impl<'a> Emitter<'a> {
     }
 
     /// Emit the internal-row-to-C case body for one affine user-enum variant
-    /// (D346, D431). `r8` points at the internal row, `rdx` at the C row, and
-    /// `r9` holds the tag. Each field writes its flattened C words in order;
-    /// borrowed `Str` fields clone their buffer through `octo_str_clone` and
-    /// restore the saved row bases before storing the result.
+    /// (D346, D431, D441). `r8` points at the internal row, `rdx` at the C
+    /// row, and `r9` holds the tag. Each field writes its flattened C words in
+    /// order; borrowed `Str` fields clone their buffer through `octo_str_clone`
+    /// and restore the saved row bases before storing the result, and affine
+    /// structural tuple fields convert through the shared recursive tuple
+    /// row helper.
     #[allow(clippy::too_many_arguments)]
     fn emit_affine_user_enum_c_row_case_body(
         &mut self,
@@ -18370,6 +18387,22 @@ impl<'a> Emitter<'a> {
                     let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], r11", (word + 1) * 8);
                     let _ = writeln!(self.out, "{ready_label}:");
                     word += 2;
+                }
+                field_ty if c_abi_affine_tuple_ty(field_ty) => {
+                    let tuple_words = c_abi_tuple_c_qwords(self.program, field_ty)
+                        .expect("validated affine tuple");
+                    self.emit_internal_affine_tuple_row_padded_at(
+                        field_ty,
+                        prefix,
+                        "r8",
+                        offset * 8,
+                        "rdx",
+                        word * 8,
+                        saved_r8,
+                        saved_dst,
+                        tuple_words,
+                    );
+                    word += tuple_words;
                 }
                 field_ty @ (Ty::Struct(_) | Ty::Tuple(_) | Ty::Vector(..)) => {
                     let mut bools = Vec::new();
@@ -26500,6 +26533,110 @@ def main():
             lower(&program).expect("nested affine tuple struct externs lower twice");
         assert_eq!(executable, executable_second);
         for symbol in ["host_rec", "host_opt", "host_res", "host_rows"] {
+            assert!(
+                executable.contains(&format!("call {symbol}@PLT")),
+                "missing extern call {symbol}"
+            );
+        }
+        assert!(executable.contains("call octo_str_clone@PLT"));
+    }
+
+    #[test]
+    fn lowers_c_abi_nested_affine_tuple_enum_field_values_deterministically() {
+        let source = r#"struct Inner:
+    a: Int
+    b: Bool
+
+enum Ev:
+    Empty
+    Text(Str)
+    Pair(Int, Bool, Str)
+    Tup(Str, (Int, Str))
+    Deep((Bool, (Inner, Str)), Str)
+    Mix(Str, ((Int, Bool), (Vector[Bool, 2], Str)))
+
+extern "C":
+    def host_ev(x: Ev) -> Ev
+    def host_opt(x: Option[Ev]) -> Option[Ev]
+    def host_res(x: Result[Ev, Ev]) -> Result[Ev, Ev]
+    def host_rows(xs: List[Ev]) -> List[Ev]
+
+export "C" def ev_echo(x: Ev) -> Ev:
+    return x
+
+export "C" def ev_make_mix() -> Ev:
+    return Ev.Mix("a" + "b", ((1, True), ([True, False], "c" + "d")))
+
+export "C" def ev_desc(x: Ev) -> Int:
+    match x:
+        case Ev.Empty:
+            return 0
+        case Ev.Text(s):
+            return len(s)
+        case Ev.Pair(a, b, s):
+            return a + len(s)
+        case Ev.Tup(s, t):
+            return len(s) + t.0 + len(t.1)
+        case Ev.Deep(t, s):
+            return len(s) + len(t.1.1)
+        case Ev.Mix(s, t):
+            return len(s) + t.0.0 + len(t.1.1)
+
+export "C" def opt_echo(x: Option[Ev]) -> Option[Ev]:
+    return x
+
+export "C" def res_echo(x: Result[Ev, Ev]) -> Result[Ev, Ev]:
+    return x
+
+export "C" def rows_echo(xs: List[Ev]) -> List[Ev]:
+    return xs
+
+def main():
+    y: Ev = host_ev(Ev.Mix("e" + "f", ((2, True), ([True, False], "g" + "h"))))
+    print(ev_desc(y))
+    o: Option[Ev] = host_opt(Some(Ev.Tup("i" + "j", (3, "k" + "l"))))
+    match o:
+        case Some(v):
+            print(ev_desc(v))
+        case None:
+            print(-1)
+    rows: List[Ev] = [Ev.Pair(1, True, "m" + "n")]
+    out_rows: List[Ev] = host_rows(rows)
+    print(len(out_rows))
+    r: Result[Ev, Ev] = host_res(Ok(Ev.Tup("q" + "r", (4, "s" + "t"))))
+    match r:
+        case Ok(v):
+            print(ev_desc(v))
+        case Err(e):
+            print(ev_desc(e))
+"#;
+        let program = compile(source);
+        let library = lower_library(&program).expect("nested affine tuple enum exports lower");
+        let second = lower_library(&program).expect("nested affine tuple enum exports lower twice");
+        assert_eq!(library, second);
+        for name in [
+            "ev_echo",
+            "ev_make_mix",
+            "ev_desc",
+            "opt_echo",
+            "res_echo",
+            "rows_echo",
+        ] {
+            assert!(
+                library.contains(&format!(".globl {name}\n.type {name}, @function\n{name}:")),
+                "missing wrapper {name}"
+            );
+        }
+        assert!(library.contains("setne r10b"));
+        assert!(library.contains("movzx r10d, r10b"));
+        assert!(library.contains("call octo_str_clone@PLT"));
+        assert!(library.contains("call octo_alloc@PLT"));
+        assert!(library.contains("call octo_free@PLT"));
+        let executable = lower(&program).expect("nested affine tuple enum externs lower");
+        let executable_second =
+            lower(&program).expect("nested affine tuple enum externs lower twice");
+        assert_eq!(executable, executable_second);
+        for symbol in ["host_ev", "host_opt", "host_res", "host_rows"] {
             assert!(
                 executable.contains(&format!("call {symbol}@PLT")),
                 "missing extern call {symbol}"

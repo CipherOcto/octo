@@ -678,23 +678,28 @@ fn is_c_abi_affine_user_enum_payload(ty: &Type) -> bool {
     }
 }
 
-/// True for a user enum with the D346/D431/D437 affine C-ABI profile: at
-/// least one variant, every variant field is `Str` or a nested scalar user
-/// struct, scalar structural tuple, fixed-width scalar vector, `Int`, or
-/// `Bool`, and at least one field somewhere is `Str`.
+/// True for a user enum with the D346/D431/D437/D441 affine C-ABI profile:
+/// at least one variant, every variant field is `Str`, a nested scalar user
+/// struct, scalar structural tuple, fixed-width scalar vector, `Int`, `Bool`,
+/// or an affine structural tuple, and at least one `Str` leaf exists
+/// somewhere directly or through an affine structural tuple.
 fn is_c_abi_affine_user_enum(ty: &Type) -> bool {
     let Type::Enum { variants, .. } = ty else {
         return false;
     };
     !variants.is_empty()
         && variants.iter().all(|fields| {
+            fields.iter().all(|field| {
+                *field == Type::Str
+                    || is_c_abi_scalar_struct_field_type(field)
+                    || is_c_abi_affine_tuple(field)
+            })
+        })
+        && variants.iter().any(|fields| {
             fields
                 .iter()
-                .all(|field| *field == Type::Str || is_c_abi_scalar_struct_field_type(field))
+                .any(|field| *field == Type::Str || is_c_abi_affine_tuple(field))
         })
-        && variants
-            .iter()
-            .any(|fields| fields.iter().any(|field| *field == Type::Str))
 }
 
 fn is_c_abi_nested_list_elem(ty: &Type) -> bool {
@@ -6321,6 +6326,118 @@ mod tests {
             },
         ] {
             assert_eq!(c_abi_class(&bad), AbiClass::Unsupported, "{bad}");
+        }
+    }
+
+    #[test]
+    fn classifies_nested_affine_tuple_enum_fields() {
+        let inner = Type::Struct {
+            name: "Inner".to_string(),
+            fields: vec![Type::Int, Type::Bool],
+        };
+        let ev = Type::Enum {
+            name: "Ev".to_string(),
+            variants: vec![
+                vec![],
+                vec![Type::Str],
+                vec![Type::Int, Type::Bool, Type::Str],
+                vec![Type::Str, Type::Tuple(vec![Type::Int, Type::Str])],
+                vec![
+                    Type::Tuple(vec![Type::Bool, Type::Tuple(vec![inner, Type::Str])]),
+                    Type::Str,
+                ],
+                vec![
+                    Type::Str,
+                    Type::Tuple(vec![
+                        Type::Tuple(vec![Type::Int, Type::Bool]),
+                        Type::Tuple(vec![
+                            Type::Vector {
+                                elem: VectorElem::Bool,
+                                lanes: 2,
+                            },
+                            Type::Str,
+                        ]),
+                    ]),
+                ],
+            ],
+        };
+        for (ty, class) in [
+            (ev.clone(), AbiClass::AffineUserEnum),
+            (Type::Option(Box::new(ev.clone())), AbiClass::EnumOption),
+            (
+                Type::Result(Box::new(ev.clone()), Box::new(ev.clone())),
+                AbiClass::EnumResult,
+            ),
+            (Type::List(Box::new(ev.clone())), AbiClass::List),
+            (
+                Type::List(Box::new(Type::Option(Box::new(ev.clone())))),
+                AbiClass::List,
+            ),
+        ] {
+            let function = Function {
+                symbol: "octo_fn_nested_affine_tuple_enum".to_string(),
+                entry: 0,
+                params: vec![(VReg(0), ty.clone())],
+                ret_ty: ty.clone(),
+                blocks: vec![Block {
+                    id: 0,
+                    insts: Vec::new(),
+                    terminator: Terminator::Return(None),
+                }],
+            };
+            let sig = function
+                .export_signature(AbiFlavor::C, "nested_affine_tuple_enum")
+                .expect("nested affine tuple enum C signature");
+            assert_eq!(sig.params[0].abi_class, class);
+            assert_eq!(sig.params[0].ownership, AbiOwnership::Owned);
+            assert_eq!(sig.ret_class, class);
+            assert_eq!(sig.ret_ownership, AbiOwnership::CallerOwned);
+        }
+        let label = Type::Struct {
+            name: "Label".to_string(),
+            fields: vec![Type::Str],
+        };
+        for bad in [
+            Type::Enum {
+                name: "BadA".to_string(),
+                variants: vec![vec![Type::Str, label.clone()]],
+            },
+            Type::Enum {
+                name: "BadB".to_string(),
+                variants: vec![vec![Type::Str, Type::Tuple(vec![label, Type::Str])]],
+            },
+            Type::Enum {
+                name: "BadC".to_string(),
+                variants: vec![vec![Type::Str, Type::List(Box::new(Type::Int))]],
+            },
+            Type::Enum {
+                name: "BadD".to_string(),
+                variants: vec![vec![
+                    Type::Str,
+                    Type::Enum {
+                        name: "Inner".to_string(),
+                        variants: vec![vec![]],
+                    },
+                ]],
+            },
+        ] {
+            let function = Function {
+                symbol: "octo_fn_bad_affine_tuple_enum".to_string(),
+                entry: 0,
+                params: vec![(VReg(0), bad.clone())],
+                ret_ty: bad.clone(),
+                blocks: vec![Block {
+                    id: 0,
+                    insts: Vec::new(),
+                    terminator: Terminator::Return(None),
+                }],
+            };
+            assert!(
+                function
+                    .export_signature(AbiFlavor::C, "bad_affine_tuple_enum")
+                    .is_err(),
+                "{bad}"
+            );
         }
     }
 }

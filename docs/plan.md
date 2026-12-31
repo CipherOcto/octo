@@ -1201,6 +1201,10 @@ semantics, tests, and measurements.
      and D440 extends affine user structs to nested affine structural tuple
      fields alongside scalar aggregate and `Str` fields with widened
      `%T.CStructAffine_<Name>` row words, recursive tuple conversion,
+     LLVM/owned differential fixtures, and wasm fixtures, and D441 extends
+     affine-payload user enums to nested affine structural tuple variant fields
+     alongside scalar aggregate and `Str` fields with widened
+     `%T.CEnumAffine_<Name>` row words, recursive tuple conversion,
      LLVM/owned differential fixtures, and wasm fixtures.
      The complete
      remaining owned-backend completeness inventory (structural capacity,

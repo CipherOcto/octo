@@ -2945,7 +2945,10 @@ changes them.
    across LLVM/owned/wasm; D440 extends affine user structs to affine
    structural tuple fields alongside scalar aggregate and `Str` fields with
    `Str` leaf transfer/cloning and recursive tuple conversion across
-   LLVM/owned/wasm.
+   LLVM/owned/wasm; D441 extends affine-payload user enums to affine
+   structural tuple variant fields alongside scalar aggregate and `Str` fields
+   with widened enum row words, recursive tuple conversion, and `Str` leaf
+   transfer/cloning across LLVM/owned/wasm.
    D393
    removes the six-GP
    parameter limit for the existing classified C shapes through the shared
@@ -4031,7 +4034,10 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    conversion across LLVM/owned/wasm; D440 extends affine user structs to
    affine structural tuple fields alongside scalar aggregate and `Str` fields
    with `Str` leaf transfer/cloning, widened struct row words, and recursive
-   tuple conversion across LLVM/owned/wasm.
+   tuple conversion across LLVM/owned/wasm; D441 extends affine-payload user
+   enums to affine structural tuple variant fields alongside scalar aggregate
+   and `Str` fields with `Str` leaf transfer/cloning, widened enum row words,
+   and recursive tuple conversion across LLVM/owned/wasm.
 2. **C9.2 widen parameter/return budgets across backends.** Add SysV stack
    argument/return handling through shared `FnAbi` descriptors in LLVM and
    owned wrappers/calls, keep wasm flattening consistent, and remove
@@ -4268,7 +4274,18 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    `wasm_aff_struct_tuple_res_echo`, `wasm_aff_struct_tuple_rows_make`, and
    `wasm_aff_struct_tuple_rows_echo` exports for affine user structs with
    nested affine structural tuple fields with host checks and refreshed
-   snapshots.
+   snapshots; D441 adds `wasm_aff_enum_tuple_echo`,
+   `wasm_aff_enum_tuple_make_empty`, `wasm_aff_enum_tuple_make_text`,
+   `wasm_aff_enum_tuple_make_pair`, `wasm_aff_enum_tuple_make_tup`,
+   `wasm_aff_enum_tuple_make_deep`, `wasm_aff_enum_tuple_make_mix`,
+   `wasm_aff_enum_tuple_desc`, `wasm_aff_enum_tuple_opt_echo`,
+   `wasm_aff_enum_tuple_opt_some`, `wasm_aff_enum_tuple_opt_none`,
+   `wasm_aff_enum_tuple_res_echo`, `wasm_aff_enum_tuple_res_ok`,
+   `wasm_aff_enum_tuple_res_err`, `wasm_aff_enum_tuple_rows_make`,
+   `wasm_aff_enum_tuple_rows_echo`, and
+   `wasm_aff_enum_tuple_opt_rows_echo` exports for affine-payload user enums
+   with nested affine structural tuple variant fields with host checks and
+   refreshed snapshots.
 
 ### C10 — Tooling, context interfaces, verification, benchmarks, and rollout
 

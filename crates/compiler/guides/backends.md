@@ -399,6 +399,19 @@
     `emit_octo_affine_tuple_from_cabi`, and owned `x86_64.rs` uses the
     offset-aware `emit_c_affine_tuple_row_at`/
     `emit_internal_affine_tuple_row_padded_at` helpers.
+  - D441 extends affine-payload user enums to nested affine structural tuple
+    variant fields alongside scalar aggregate and `Str` fields. Both `abi.rs`
+    and the owned `x86_64.rs` predicate/width helpers accept an affine tuple
+    field whose `c_abi_tuple_c_words` is defined and require at least one
+    `Str` leaf recursively; `c_abi_affine_user_enum_c_words` sums per-field
+    words (`Str` two, scalar aggregate leaf count, affine tuple recursive row
+    words) and `collect_c_abi_affine_tuples` recurses through enum variant
+    fields so every `%T.CTupleAffine<W>` type is emitted. LLVM converts tuple
+    fields with `emit_cabi_affine_tuple_from_octo`/
+    `emit_octo_affine_tuple_from_cabi`, and owned `x86_64.rs` uses the
+    offset-aware `emit_c_affine_tuple_row_at`/
+    `emit_internal_affine_tuple_row_padded_at` helpers inside the enum case
+    bodies.
   - D435 extends scalar user structs to nested scalar user struct, scalar
     structural tuple, and fixed-width scalar vector fields (`1 <= N <= 16`).
     `abi.rs` adds leaf-count descriptors

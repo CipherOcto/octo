@@ -2616,7 +2616,7 @@ fn collect_c_abi_scalar_tuples(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<us
 }
 
 /// Collect every affine structural tuple flattened C word count used by a
-/// C-ABI type (D428).
+/// C-ABI type (D428, D441).
 fn collect_c_abi_affine_tuples(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<usize>) {
     match ty {
         Ty::Tuple(elems) if is_c_abi_affine_tuple_type(ty) => {
@@ -2629,6 +2629,18 @@ fn collect_c_abi_affine_tuples(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<us
             if let Some(def) = defs.struct_def(name) {
                 for field in &def.fields {
                     collect_c_abi_affine_tuples(&field.ty, defs, set);
+                }
+            }
+        }
+        Ty::Enum(name)
+            if is_c_abi_scalar_user_enum_type(ty, defs)
+                || is_c_abi_affine_user_enum_type(ty, defs) =>
+        {
+            if let Some(def) = defs.enum_def(name) {
+                for variant in &def.variants {
+                    for field in &variant.fields {
+                        collect_c_abi_affine_tuples(field, defs, set);
+                    }
                 }
             }
         }
@@ -5236,11 +5248,13 @@ impl Codegen<'_> {
     }
 
     /// Emit the flattened C payload words for one affine user-enum variant
-    /// from the internal enum value (D346, D431, D437), zero-padding through
-    /// `payload_words`. Unit variants produce all zeros, each active `Str`
-    /// field transfers an owned buffer or clones a borrowed literal through
-    /// `octo_str_clone`, and every scalar field (`Int`/`Bool` or nested
-    /// scalar user struct/tuple/vector) flattens through the D435 helper.
+    /// from the internal enum value (D346, D431, D437, D441), zero-padding
+    /// through `payload_words`. Unit variants produce all zeros, each active
+    /// `Str` field transfers an owned buffer or clones a borrowed literal
+    /// through `octo_str_clone`, every scalar field (`Int`/`Bool` or nested
+    /// scalar user struct/tuple/vector) flattens through the D435 helper, and
+    /// every affine structural tuple field converts through the D439 tuple
+    /// helper and splices its flattened words.
     #[allow(clippy::too_many_arguments)]
     fn emit_cabi_affine_user_enum_variant_words(
         &mut self,
@@ -5344,6 +5358,14 @@ impl Codegen<'_> {
                 ));
                 words.push(word);
                 words.push(len);
+            } else if is_c_abi_affine_tuple_type(field_ty) {
+                let converted = self.emit_cabi_affine_tuple_from_octo(field_ty, &field);
+                let cabi_tuple = cabi_affine_tuple_llvm(field_ty, self.defs);
+                let tuple_words = crate::abi::c_abi_tuple_c_words(field_ty, self.defs)
+                    .expect("validated affine tuple field");
+                for index in 0..tuple_words {
+                    words.push(self.emit_extract_cabi_flat_word(&cabi_tuple, &converted, index));
+                }
             } else {
                 words.extend(self.emit_cabi_scalar_struct_field_words(field_ty, &field));
             }
@@ -5475,11 +5497,12 @@ impl Codegen<'_> {
     }
 
     /// Convert a C-ABI `%T.CEnumAffine` or `%T.CEnumAffine_<Name>` row to an
-    /// internal affine-payload user enum (D346, D431, D437). Tags
+    /// internal affine-payload user enum (D346, D431, D437, D441). Tags
     /// `0..variant_count-1` select their variant; other tags normalize to the
     /// last variant. Each variant reads its fields from the flattened C
     /// payload words: scalar fields (`Int`/`Bool` or nested scalar user
-    /// struct/tuple/vector) rebuild through the D435 helper, and each active
+    /// struct/tuple/vector) rebuild through the D435 helper, affine structural
+    /// tuple fields rebuild through the D439 tuple helper, and each active
     /// `Str` field transfers its ptr/len pair into an owning `%T.Str`.
     fn emit_octo_affine_user_enum_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
         let Ty::Enum(name) = ty else {
@@ -5570,6 +5593,26 @@ impl Codegen<'_> {
                         2,
                     ));
                     (Type::named("%T.Str"), s2)
+                } else if is_c_abi_affine_tuple_type(field_ty) {
+                    let tuple_words = crate::abi::c_abi_tuple_c_words(field_ty, self.defs)
+                        .expect("validated affine tuple field");
+                    let raw_words: Vec<String> = (0..tuple_words)
+                        .map(|leaf| {
+                            let raw = self.new_temp();
+                            self.ins(Instruction::extract_value(
+                                raw.clone(),
+                                Type::named(cabi.clone()),
+                                Value::from(value),
+                                (1 + word + leaf) as u32,
+                            ));
+                            raw
+                        })
+                        .collect();
+                    word += tuple_words;
+                    let tuple_cabi = cabi_affine_tuple_llvm(field_ty, self.defs);
+                    let built = self.emit_build_cabi_flat_row(&tuple_cabi, &raw_words);
+                    let rebuilt = self.emit_octo_affine_tuple_from_cabi(field_ty, &built);
+                    (Type::from(llvm_ty(field_ty)), rebuilt)
                 } else {
                     let leaves = c_abi_scalar_struct_field_leaf_count(field_ty, self.defs)
                         .expect("validated affine user enum scalar field");
@@ -19752,5 +19795,131 @@ def main():
                 .contains("%T.CStructAffine_Rec = type { i64, i64, i64, i64, i64, i64, i64 }")
         );
         assert!(wasm_library.contains("\"wasm-export-name\"=\"rec_echo\""));
+    }
+
+    #[test]
+    fn emits_c_abi_nested_affine_tuple_enum_field_values() {
+        let program = crate::compile_to_mir(
+            r#"struct Inner:
+    a: Int
+    b: Bool
+
+enum Ev:
+    Empty
+    Text(Str)
+    Pair(Int, Bool, Str)
+    Tup(Str, (Int, Str))
+    Deep((Bool, (Inner, Str)), Str)
+    Mix(Str, ((Int, Bool), (Vector[Bool, 2], Str)))
+
+extern "C":
+    def host_ev(x: Ev) -> Ev
+    def host_opt(x: Option[Ev]) -> Option[Ev]
+    def host_res(x: Result[Ev, Ev]) -> Result[Ev, Ev]
+    def host_rows(xs: List[Ev]) -> List[Ev]
+
+export "C" def ev_echo(x: Ev) -> Ev:
+    return x
+
+export "C" def ev_make_mix() -> Ev:
+    return Ev.Mix("a" + "b", ((1, True), ([True, False], "c" + "d")))
+
+export "C" def ev_desc(x: Ev) -> Int:
+    match x:
+        case Ev.Empty:
+            return 0
+        case Ev.Text(s):
+            return len(s)
+        case Ev.Pair(a, b, s):
+            return a + len(s)
+        case Ev.Tup(s, t):
+            return len(s) + t.0 + len(t.1)
+        case Ev.Deep(t, s):
+            return len(s) + len(t.1.1)
+        case Ev.Mix(s, t):
+            return len(s) + t.0.0 + len(t.1.1)
+
+export "C" def opt_echo(x: Option[Ev]) -> Option[Ev]:
+    return x
+
+export "C" def res_echo(x: Result[Ev, Ev]) -> Result[Ev, Ev]:
+    return x
+
+export "C" def rows_echo(xs: List[Ev]) -> List[Ev]:
+    return xs
+
+def main():
+    y: Ev = host_ev(Ev.Mix("e" + "f", ((2, True), ([True, False], "g" + "h"))))
+    print(ev_desc(y))
+    o: Option[Ev] = host_opt(Some(Ev.Tup("i" + "j", (3, "k" + "l"))))
+    match o:
+        case Some(v):
+            print(ev_desc(v))
+        case None:
+            print(-1)
+    rows: List[Ev] = [Ev.Pair(1, True, "m" + "n")]
+    out_rows: List[Ev] = host_rows(rows)
+    print(len(out_rows))
+    r: Result[Ev, Ev] = host_res(Ok(Ev.Tup("q" + "r", (4, "s" + "t"))))
+    match r:
+        case Ok(v):
+            print(ev_desc(v))
+        case Err(e):
+            print(ev_desc(e))
+"#,
+            "test.octo",
+        )
+        .expect("compile nested affine tuple enum fixture");
+        let library = emit_library(&program);
+        for ty in [
+            "%T.CEnumAffine_Ev = type { i64, i64, i64, i64, i64, i64, i64, i64, i64 }",
+            "%T.COptionEnum_Ev = type { i64, i64, i64, i64, i64, i64, i64, i64, i64, i64 }",
+            "%T.CResultEnum_Ev_Ev = type { i64, i64, i64, i64, i64, i64, i64, i64, i64, i64 }",
+            "%T.CTupleAffine3 = type { i64, i64, i64 }",
+            "%T.CTupleAffine5 = type { i64, i64, i64, i64, i64 }",
+            "%T.CTupleAffine6 = type { i64, i64, i64, i64, i64, i64 }",
+            "%T.CStruct_Inner = type { i64, i64 }",
+            "%T.CVector_2 = type { i64, i64 }",
+        ] {
+            assert!(library.contains(ty), "missing {ty}");
+        }
+        assert!(!library.contains("%T.CEnumAffine = type"));
+        assert!(library.contains(
+            "declare void @host_ev(ptr sret(%T.CEnumAffine_Ev) align 8, ptr byval(%T.CEnumAffine_Ev) align 8)"
+        ));
+        assert!(library.contains(
+            "declare void @host_opt(ptr sret(%T.COptionEnum_Ev) align 8, ptr byval(%T.COptionEnum_Ev) align 8)"
+        ));
+        assert!(library.contains(
+            "declare void @host_res(ptr sret(%T.CResultEnum_Ev_Ev) align 8, ptr byval(%T.CResultEnum_Ev_Ev) align 8)"
+        ));
+        assert!(library.contains("declare %T.CList @host_rows(%T.CList)"));
+        assert!(library.contains(
+            "define void @ev_echo(ptr sret(%T.CEnumAffine_Ev) align 8 %sret, ptr byval(%T.CEnumAffine_Ev) align 8 %arg0)"
+        ));
+        assert!(
+            library.contains("define void @ev_make_mix(ptr sret(%T.CEnumAffine_Ev) align 8 %sret)")
+        );
+        assert!(library.contains("define void @opt_echo(ptr sret(%T.COptionEnum_Ev)"));
+        assert!(library.contains("define void @res_echo(ptr sret(%T.CResultEnum_Ev_Ev)"));
+        assert!(library.contains("define %T.CList @rows_echo(%T.CList %arg0)"));
+        assert!(library.contains("call ptr @octo_str_clone"));
+        assert!(library.contains("zext i1"));
+        assert!(library.contains("icmp ne i64"));
+        let executable = emit(&program);
+        assert!(
+            executable.contains(
+                "%T.CEnumAffine_Ev = type { i64, i64, i64, i64, i64, i64, i64, i64, i64 }"
+            )
+        );
+        assert!(executable.contains("call void @host_ev(ptr sret(%T.CEnumAffine_Ev)"));
+        assert!(executable.contains("call void @host_res(ptr sret(%T.CResultEnum_Ev_Ev)"));
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(
+            wasm_library.contains(
+                "%T.CEnumAffine_Ev = type { i64, i64, i64, i64, i64, i64, i64, i64, i64 }"
+            )
+        );
+        assert!(wasm_library.contains("\"wasm-export-name\"=\"ev_echo\""));
     }
 }

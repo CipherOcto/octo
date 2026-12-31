@@ -429,19 +429,23 @@ fn is_c_abi_affine_struct_payload(ty: &Type) -> bool {
     }
 }
 
-/// True for an affine user struct (D426, D438): at least one field, every
-/// field `Str` or an admissible scalar user-struct field (nested scalar user
-/// struct, scalar structural tuple, or fixed-width scalar vector), and at
-/// least one `Str` field.
+/// True for an affine user struct (D426, D438, D440): at least one field,
+/// every field `Str`, an admissible scalar user-struct field (nested scalar
+/// user struct, scalar structural tuple, or fixed-width scalar vector), or an
+/// affine structural tuple, and at least one `Str` leaf recursively.
 fn is_c_abi_affine_struct(ty: &Type) -> bool {
     let Type::Struct { fields, .. } = ty else {
         return false;
     };
     !fields.is_empty()
+        && fields.iter().all(|field| {
+            *field == Type::Str
+                || is_c_abi_scalar_struct_field_type(field)
+                || is_c_abi_affine_tuple(field)
+        })
         && fields
             .iter()
-            .all(|field| *field == Type::Str || is_c_abi_scalar_struct_field_type(field))
-        && fields.iter().any(|field| matches!(field, Type::Str))
+            .any(|field| matches!(field, Type::Str) || is_c_abi_affine_tuple(field))
 }
 
 /// True for a fixed-width scalar vector `Vector[Int|Bool, N]` with `N` in
@@ -6216,6 +6220,105 @@ mod tests {
             Type::Tuple(vec![Type::List(Box::new(Type::Int)), Type::Str]),
             Type::Tuple(vec![Type::Option(Box::new(Type::Int)), Type::Str]),
             Type::Tuple(vec![Type::Int, Type::Tuple(vec![label, Type::Int])]),
+        ] {
+            assert_eq!(c_abi_class(&bad), AbiClass::Unsupported, "{bad}");
+        }
+    }
+
+    #[test]
+    fn classifies_nested_affine_tuple_struct_fields() {
+        let inner = Type::Struct {
+            name: "Inner".to_string(),
+            fields: vec![Type::Int, Type::Bool],
+        };
+        let rec = Type::Struct {
+            name: "Rec".to_string(),
+            fields: vec![
+                Type::Int,
+                Type::Tuple(vec![inner.clone(), Type::Str]),
+                Type::Str,
+            ],
+        };
+        let deep = Type::Struct {
+            name: "Deep".to_string(),
+            fields: vec![
+                Type::Bool,
+                Type::Tuple(vec![Type::Int, Type::Tuple(vec![inner.clone(), Type::Str])]),
+                Type::Str,
+            ],
+        };
+        let mix = Type::Struct {
+            name: "Mix".to_string(),
+            fields: vec![
+                Type::Int,
+                Type::Tuple(vec![
+                    Type::Tuple(vec![Type::Int, Type::Bool]),
+                    Type::Tuple(vec![
+                        Type::Vector {
+                            elem: VectorElem::Bool,
+                            lanes: 2,
+                        },
+                        Type::Str,
+                    ]),
+                ]),
+                Type::Str,
+            ],
+        };
+        for ty in [rec.clone(), deep.clone(), mix] {
+            for (param_ty, class) in [
+                (ty.clone(), AbiClass::AffineUserStruct),
+                (Type::Option(Box::new(ty.clone())), AbiClass::StructOption),
+                (
+                    Type::Result(Box::new(ty.clone()), Box::new(rec.clone())),
+                    AbiClass::StructResult,
+                ),
+                (Type::List(Box::new(ty.clone())), AbiClass::List),
+            ] {
+                let function = Function {
+                    symbol: "octo_fn_nested_affine_tuple_struct".to_string(),
+                    entry: 0,
+                    params: vec![(VReg(0), param_ty.clone())],
+                    ret_ty: param_ty.clone(),
+                    blocks: vec![Block {
+                        id: 0,
+                        insts: Vec::new(),
+                        terminator: Terminator::Return(None),
+                    }],
+                };
+                let sig = function
+                    .export_signature(AbiFlavor::C, "nested_affine_tuple_struct")
+                    .expect("nested affine tuple struct C signature");
+                assert_eq!(sig.params[0].abi_class, class);
+                assert_eq!(sig.params[0].ownership, AbiOwnership::Owned);
+                assert_eq!(sig.ret_class, class);
+                assert_eq!(sig.ret_ownership, AbiOwnership::CallerOwned);
+            }
+        }
+        let label = Type::Struct {
+            name: "Label".to_string(),
+            fields: vec![Type::Str],
+        };
+        for bad in [
+            Type::Struct {
+                name: "BadNoStr".to_string(),
+                fields: vec![
+                    Type::Int,
+                    Type::Tuple(vec![inner.clone(), Type::Int]),
+                    Type::Str,
+                ],
+            },
+            Type::Struct {
+                name: "BadAffTuple".to_string(),
+                fields: vec![Type::Int, Type::Tuple(vec![label, Type::Str]), Type::Str],
+            },
+            Type::Struct {
+                name: "BadListTuple".to_string(),
+                fields: vec![
+                    Type::Int,
+                    Type::Tuple(vec![Type::List(Box::new(Type::Int)), Type::Str]),
+                    Type::Str,
+                ],
+            },
         ] {
             assert_eq!(c_abi_class(&bad), AbiClass::Unsupported, "{bad}");
         }

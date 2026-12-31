@@ -2619,8 +2619,18 @@ fn collect_c_abi_scalar_tuples(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<us
 /// C-ABI type (D428).
 fn collect_c_abi_affine_tuples(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<usize>) {
     match ty {
-        Ty::Tuple(_) if is_c_abi_affine_tuple_type(ty) => {
+        Ty::Tuple(elems) if is_c_abi_affine_tuple_type(ty) => {
             set.insert(crate::abi::c_abi_tuple_c_words(ty, defs).expect("affine tuple words"));
+            for elem in elems {
+                collect_c_abi_affine_tuples(elem, defs, set);
+            }
+        }
+        Ty::Struct(name) if is_c_abi_affine_struct_type(ty, defs) => {
+            if let Some(def) = defs.struct_def(name) {
+                for field in &def.fields {
+                    collect_c_abi_affine_tuples(&field.ty, defs, set);
+                }
+            }
         }
         Ty::List(inner) | Ty::Option(inner) => collect_c_abi_affine_tuples(inner, defs, set),
         Ty::Result(ok, err) => {
@@ -4799,6 +4809,19 @@ impl Codegen<'_> {
                     words.push(word);
                     words.push(len);
                 }
+                field_ty if is_c_abi_affine_tuple_type(field_ty) => {
+                    let converted = self.emit_cabi_affine_tuple_from_octo(field_ty, &extracted);
+                    let cabi_tuple = cabi_affine_tuple_llvm(field_ty, self.defs);
+                    let tuple_words = crate::abi::c_abi_tuple_c_words(field_ty, self.defs)
+                        .expect("validated affine tuple field");
+                    for index in 0..tuple_words {
+                        words.push(self.emit_extract_cabi_flat_word(
+                            &cabi_tuple,
+                            &converted,
+                            index,
+                        ));
+                    }
+                }
                 field_ty @ (Ty::Struct(_) | Ty::Tuple(_) | Ty::Vector(..)) => {
                     words.extend(self.emit_cabi_scalar_struct_field_words(field_ty, &extracted));
                 }
@@ -4945,6 +4968,25 @@ impl Codegen<'_> {
                         index as u32,
                     ));
                     word += 2;
+                }
+                field_ty if is_c_abi_affine_tuple_type(field_ty) => {
+                    let tuple_words = crate::abi::c_abi_tuple_c_words(field_ty, self.defs)
+                        .expect("validated affine tuple field");
+                    let words: Vec<String> = (0..tuple_words)
+                        .map(|leaf| self.emit_extract_cabi_flat_word(&cabi, value, word + leaf))
+                        .collect();
+                    word += tuple_words;
+                    let tuple_cabi = cabi_affine_tuple_llvm(field_ty, self.defs);
+                    let built = self.emit_build_cabi_flat_row(&tuple_cabi, &words);
+                    let field_value = self.emit_octo_affine_tuple_from_cabi(field_ty, &built);
+                    self.ins(Instruction::insert_value(
+                        next.clone(),
+                        Type::from(ll.clone()),
+                        Value::from(base),
+                        Type::from(llvm_ty(field_ty)),
+                        Value::from(field_value),
+                        index as u32,
+                    ));
                 }
                 field_ty @ (Ty::Struct(_) | Ty::Tuple(_) | Ty::Vector(..)) => {
                     let leaves =
@@ -19601,5 +19643,114 @@ def main():
             "%T.CTupleAffine10 = type { i64, i64, i64, i64, i64, i64, i64, i64, i64, i64 }"
         ));
         assert!(wasm_library.contains("\"wasm-export-name\"=\"big_echo\""));
+    }
+
+    #[test]
+    fn emits_c_abi_nested_affine_tuple_struct_fields() {
+        let program = crate::compile_to_mir(
+            r#"struct Inner:
+    a: Int
+    b: Bool
+
+struct Rec:
+    x: Int
+    t: (Inner, Str)
+    s: Str
+
+struct Deep:
+    y: Bool
+    p: (Int, (Inner, Str))
+    q: Str
+
+struct Mix:
+    n: Int
+    t: ((Int, Bool), (Vector[Bool, 2], Str))
+    s: Str
+
+extern "C":
+    def host_rec(x: Rec) -> Rec
+    def host_opt(x: Option[Rec]) -> Option[Rec]
+    def host_res(x: Result[Deep, Rec]) -> Result[Deep, Rec]
+    def host_rows(xs: List[Rec]) -> List[Rec]
+
+export "C" def rec_echo(x: Rec) -> Rec:
+    return x
+
+export "C" def rec_make() -> Rec:
+    return Rec(3, (Inner(4, True), "a" + "b"), "c" + "d")
+
+export "C" def deep_echo(x: Deep) -> Deep:
+    return x
+
+export "C" def mix_echo(x: Mix) -> Mix:
+    return x
+
+export "C" def opt_echo(x: Option[Rec]) -> Option[Rec]:
+    return x
+
+export "C" def res_echo(x: Result[Deep, Rec]) -> Result[Deep, Rec]:
+    return x
+
+export "C" def rows_echo(xs: List[Rec]) -> List[Rec]:
+    return xs
+
+def main():
+    y: Rec = host_rec(Rec(1, (Inner(2, True), "e" + "f"), "g" + "h"))
+    print(y.x)
+    o: Option[Rec] = host_opt(Some(Rec(1, (Inner(2, True), "i" + "j"), "k" + "l")))
+    match o:
+        case Some(v):
+            print(v.x)
+        case None:
+            print(-1)
+    rows: List[Rec] = host_rows([Rec(1, (Inner(2, True), "m" + "n"), "o" + "p")])
+    print(len(rows))
+"#,
+            "test.octo",
+        )
+        .expect("compile nested affine tuple struct fixture");
+        let library = emit_library(&program);
+        for ty in [
+            "%T.CStructAffine_Rec = type { i64, i64, i64, i64, i64, i64, i64 }",
+            "%T.CStructAffine_Deep = type { i64, i64, i64, i64, i64, i64, i64, i64 }",
+            "%T.CStructAffine_Mix = type { i64, i64, i64, i64, i64, i64, i64, i64, i64 }",
+            "%T.CTupleAffine4 = type { i64, i64, i64, i64 }",
+            "%T.CTupleAffine5 = type { i64, i64, i64, i64, i64 }",
+            "%T.CTupleAffine6 = type { i64, i64, i64, i64, i64, i64 }",
+            "%T.COptionStruct_Rec = type { i64, i64, i64, i64, i64, i64, i64, i64 }",
+            "%T.CResultStruct_Deep_Rec = type { i64, i64, i64, i64, i64, i64, i64, i64, i64 }",
+            "%T.CStruct_Inner = type { i64, i64 }",
+            "%T.CTuple2 = type { i64, i64 }",
+            "%T.CVector_2 = type { i64, i64 }",
+        ] {
+            assert!(library.contains(ty), "missing {ty}");
+        }
+        assert!(library.contains(
+            "declare void @host_rec(ptr sret(%T.CStructAffine_Rec) align 8, ptr byval(%T.CStructAffine_Rec) align 8)"
+        ));
+        assert!(library.contains(
+            "define void @rec_echo(ptr sret(%T.CStructAffine_Rec) align 8 %sret, ptr byval(%T.CStructAffine_Rec) align 8 %arg0)"
+        ));
+        assert!(
+            library.contains("define void @rec_make(ptr sret(%T.CStructAffine_Rec) align 8 %sret)")
+        );
+        assert!(library.contains("define void @opt_echo(ptr sret(%T.COptionStruct_Rec)"));
+        assert!(library.contains("define void @res_echo(ptr sret(%T.CResultStruct_Deep_Rec)"));
+        assert!(library.contains("declare %T.CList @host_rows(%T.CList)"));
+        assert!(library.contains("call ptr @octo_str_clone"));
+        assert!(library.contains("zext i1"));
+        assert!(library.contains("icmp ne i64"));
+        let executable = emit(&program);
+        assert!(
+            executable
+                .contains("%T.CStructAffine_Rec = type { i64, i64, i64, i64, i64, i64, i64 }")
+        );
+        assert!(executable.contains("call void @host_rec(ptr sret(%T.CStructAffine_Rec)"));
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(
+            wasm_library
+                .contains("%T.CStructAffine_Rec = type { i64, i64, i64, i64, i64, i64, i64 }")
+        );
+        assert!(wasm_library.contains("\"wasm-export-name\"=\"rec_echo\""));
     }
 }

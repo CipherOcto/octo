@@ -387,6 +387,18 @@
     owned `x86_64.rs` copies/normalizes flattened leaf words at tuple layout
     offsets via `c_abi_scalar_struct_field_leaf_bools`. Internal layout keeps
     nested scalar element leaves contiguous in qword order.
+  - D440 extends affine user structs to nested affine structural tuple fields
+    alongside scalar aggregate and `Str` fields. Both `abi.rs` and the owned
+    `x86_64.rs` predicate/width helpers accept an affine tuple field whose
+    `c_abi_tuple_c_words` is defined and require at least one `Str` leaf
+    recursively; `c_abi_affine_struct_c_words` sums per-field words (`Str` two,
+    scalar aggregate leaf count, affine tuple recursive row words) and
+    `collect_c_abi_affine_tuples` recurses through affine struct fields and
+    nested tuple elements so every `%T.CTupleAffine<W>` type is emitted. LLVM
+    converts tuple fields with `emit_cabi_affine_tuple_from_octo`/
+    `emit_octo_affine_tuple_from_cabi`, and owned `x86_64.rs` uses the
+    offset-aware `emit_c_affine_tuple_row_at`/
+    `emit_internal_affine_tuple_row_padded_at` helpers.
   - D435 extends scalar user structs to nested scalar user struct, scalar
     structural tuple, and fixed-width scalar vector fields (`1 <= N <= 16`).
     `abi.rs` adds leaf-count descriptors

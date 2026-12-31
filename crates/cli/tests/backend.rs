@@ -33949,3 +33949,573 @@ def main():
     let expected = "nest\n4\n1\nne\nstup\n7\n1\nst\nvec\n1\n0\nve\nnested\n5\n6\n0\nns\nbig\n1\n2\n1\n3\n0\n1\n0\nbg\n1\nbig\n1\n2\n0\n3\n1\n0\n1\nec\n0\nnest\n7\n1\nne\nstup\n2\n0\nst\nvec\n0\n1\nve\nnested\n7\n8\n1\nns\nsome\nbig\n1\n2\n1\n3\n0\n1\n0\nop\n1\nnone\nsome\nbig\n1\n2\n0\n3\n1\n0\n1\noe\n0\nnone\nok\nbig\n1\n2\n1\n3\n0\n1\n0\nok\n1\nerr\nnest\n4\n0\nee\nok\nbig\n1\n2\n0\n3\n1\n0\n1\nre\n0\nerr\nnest\n4\n1\nee\n2\nbig\n1\n2\n1\n3\n0\n1\n0\naa\n1\nbig\n5\n6\n0\n7\n1\n0\n1\nbb\n0\n2\nbig\n1\n2\n0\n3\n1\n0\n1\ncc\n0\nbig\n5\n6\n1\n7\n0\n1\n0\ndd\n1\n";
     assert_eq!(stdout(&llvm_run), expected);
 }
+
+#[test]
+fn owned_library_exports_nested_affine_tuple_struct_fields() {
+    let temp = TempDir::new("library-nested-affine-tuple-structs");
+    let source = temp.path().join("owned_nested_affine_tuple_structs.octo");
+    fs::write(
+        &source,
+        r##"struct Inn:
+    a: Int
+    b: Bool
+
+struct Rec:
+    x: Int
+    t: (Inn, Str)
+    s: Str
+
+struct Deep:
+    y: Bool
+    p: (Int, (Inn, Str))
+    q: Str
+
+struct Mix:
+    n: Int
+    t: ((Int, Bool), (Vector[Bool, 2], Str))
+    s: Str
+
+export "C" def rec_echo(x: Rec) -> Rec:
+    return x
+
+export "C" def rec_make() -> Rec:
+    return Rec(3, (Inn(4, True), "rt"), "rs")
+
+export "C" def rec_desc(x: Rec) -> Int:
+    t: Int = x.x + x.t.0.a + len(x.t.1) + len(x.s)
+    if x.t.0.b:
+        t += 10
+    return t
+
+export "C" def deep_echo(x: Deep) -> Deep:
+    return x
+
+export "C" def deep_make() -> Deep:
+    return Deep(True, (5, (Inn(6, False), "dn")), "ds")
+
+export "C" def mix_echo(x: Mix) -> Mix:
+    return x
+
+export "C" def mix_make() -> Mix:
+    return Mix(1, ((2, True), ([False, True], "mt")), "ms")
+
+export "C" def opt_rec_echo(x: Option[Rec]) -> Option[Rec]:
+    return x
+
+export "C" def opt_rec_some() -> Option[Rec]:
+    return Some(Rec(1, (Inn(2, True), "ot"), "os"))
+
+export "C" def opt_rec_none() -> Option[Rec]:
+    o: Option[Rec] = None
+    return o
+
+export "C" def res_echo(x: Result[Deep, Rec]) -> Result[Deep, Rec]:
+    return x
+
+export "C" def res_make_ok() -> Result[Deep, Rec]:
+    return Ok(Deep(False, (7, (Inn(8, True), "ok")), "os"))
+
+export "C" def res_make_err() -> Result[Deep, Rec]:
+    return Err(Rec(9, (Inn(10, False), "er"), "es"))
+
+export "C" def rows_echo(xs: List[Rec]) -> List[Rec]:
+    return xs
+
+export "C" def rows_make() -> List[Rec]:
+    return [Rec(1, (Inn(2, True), "aa"), "sa"), Rec(5, (Inn(6, False), "bb"), "sb")]
+
+export "C" def opt_rows_echo(xs: List[Option[Rec]]) -> List[Option[Rec]]:
+    return xs
+"##,
+    )
+    .expect("write nested affine tuple struct library fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let owned_archive = temp.path().join("libnestedafftuplestructown.a");
+    let llvm_archive = temp.path().join("libnestedafftuplestructllvm.a");
+    for (backend, archive) in [(Some("owned"), &owned_archive), (None, &llvm_archive)] {
+        let build = octo(backend)
+            .args([
+                "build",
+                source_str,
+                "--library",
+                "-o",
+                archive.to_str().unwrap(),
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "library build failed: {}",
+            stderr(&build)
+        );
+    }
+    let runtime = temp.path().join("libocto_runtime_host.a");
+    let runtime_build = octo(None)
+        .args(["runtime", "--host", "-o"])
+        .arg(&runtime)
+        .output()
+        .expect("octo runtime starts");
+    assert!(
+        runtime_build.status.success(),
+        "host runtime write failed: {}",
+        stderr(&runtime_build)
+    );
+    let host_source = temp.path().join("host.rs");
+    fs::write(
+        &host_source,
+        r##"#[repr(C)]
+#[derive(Clone, Copy)]
+struct RecTup { w: [i64; 7] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DeepTup { w: [i64; 8] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct MixTup { w: [i64; 9] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct OptRec { w: [i64; 8] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ResTup { w: [i64; 9] }
+#[repr(C)]
+struct CList { ptr: *mut u8, len: i64 }
+unsafe extern "C" {
+    fn rec_echo(x: RecTup) -> RecTup;
+    fn rec_make() -> RecTup;
+    fn rec_desc(x: RecTup) -> i64;
+    fn deep_echo(x: DeepTup) -> DeepTup;
+    fn deep_make() -> DeepTup;
+    fn mix_echo(x: MixTup) -> MixTup;
+    fn mix_make() -> MixTup;
+    fn opt_rec_echo(x: OptRec) -> OptRec;
+    fn opt_rec_some() -> OptRec;
+    fn opt_rec_none() -> OptRec;
+    fn res_echo(x: ResTup) -> ResTup;
+    fn res_make_ok() -> ResTup;
+    fn res_make_err() -> ResTup;
+    fn rows_echo(xs: CList) -> CList;
+    fn rows_make() -> CList;
+    fn opt_rows_echo(xs: CList) -> CList;
+    fn octo_alloc(size: i64) -> *mut u8;
+    fn octo_free(ptr: *mut u8);
+    fn octo_runtime_finish();
+}
+fn alloc_str(s: &str) -> (i64, i64) {
+    let p = unsafe { octo_alloc(s.len() as i64) };
+    if !s.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), p, s.len()) };
+    }
+    (p as i64, s.len() as i64)
+}
+fn read_str(ptr: i64, len: i64) -> String {
+    let bytes = if ptr == 0 || len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(ptr as *const u8, len as usize) }.to_vec()
+    };
+    if ptr != 0 {
+        unsafe { octo_free(ptr as *mut u8) };
+    }
+    String::from_utf8(bytes).unwrap()
+}
+fn tail(w: &[i64]) -> String {
+    w.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(",")
+}
+fn show_rec(w: &[i64]) -> String {
+    format!(
+        "rec:{},{},{},{},{}",
+        w[0], w[1], w[2], read_str(w[3], w[4]), read_str(w[5], w[6])
+    )
+}
+fn show_deep(w: &[i64]) -> String {
+    format!(
+        "deep:{},{},{},{},{},{}",
+        w[0], w[1], w[2], w[3], read_str(w[4], w[5]), read_str(w[6], w[7])
+    )
+}
+fn show_mix(w: &[i64]) -> String {
+    format!(
+        "mix:{},{},{},{},{},{},{}",
+        w[0], w[1], w[2], w[3], w[4], read_str(w[5], w[6]), read_str(w[7], w[8])
+    )
+}
+fn show_opt_rec(o: &[i64]) -> String {
+    if o[0] == 0 {
+        format!("some:{}", show_rec(&o[1..8]))
+    } else {
+        format!("none:{}", tail(&o[1..8]))
+    }
+}
+fn show_res(r: &[i64]) -> String {
+    if r[0] == 0 {
+        format!("ok:{}", show_deep(&r[1..9]))
+    } else {
+        format!("err:{}", show_rec(&r[1..8]))
+    }
+}
+fn read_rows(ptr: *mut u8, len: i64, words: usize) -> Vec<Vec<i64>> {
+    let mut out = Vec::new();
+    for i in 0..len as usize {
+        let row = unsafe { std::slice::from_raw_parts(ptr.add(i * words * 8) as *const i64, words) };
+        out.push(row.to_vec());
+    }
+    out
+}
+fn main() {
+    println!("rec_make={}", show_rec(&unsafe { rec_make() }.w));
+    let (p, l) = alloc_str("rsx");
+    let (p2, l2) = alloc_str("rt");
+    let ri = RecTup { w: [9, 4, 1, p2, l2, p, l] };
+    println!("rec_desc={}", unsafe { rec_desc(ri) });
+    let (p, l) = alloc_str("rt");
+    let (p2, l2) = alloc_str("rx");
+    let r = unsafe { rec_echo(RecTup { w: [7, 8, 0, p, l, p2, l2] }) };
+    println!("rec_echo={}", show_rec(&r.w));
+    let (p, l) = alloc_str("dn");
+    let (p2, l2) = alloc_str("dx");
+    let d = unsafe { deep_echo(DeepTup { w: [0, 1, 2, 1, p, l, p2, l2] }) };
+    println!("deep_echo={}", show_deep(&d.w));
+    println!("deep_make={}", show_deep(&unsafe { deep_make() }.w));
+    println!("mix_make={}", show_mix(&unsafe { mix_make() }.w));
+    let (p, l) = alloc_str("mt");
+    let (p2, l2) = alloc_str("mx");
+    let m = unsafe { mix_echo(MixTup { w: [4, 5, 0, 1, 0, p, l, p2, l2] }) };
+    println!("mix_echo={}", show_mix(&m.w));
+    println!("opt_rec_some={}", show_opt_rec(&unsafe { opt_rec_some() }.w));
+    println!("opt_rec_none={}", show_opt_rec(&unsafe { opt_rec_none() }.w));
+    let (p, l) = alloc_str("oe");
+    let (p2, l2) = alloc_str("os");
+    let oi = OptRec { w: [0, 1, 2, 0, p, l, p2, l2] };
+    println!("opt_rec_echo={}", show_opt_rec(&unsafe { opt_rec_echo(oi) }.w));
+    println!("res_make_ok={}", show_res(&unsafe { res_make_ok() }.w));
+    println!("res_make_err={}", show_res(&unsafe { res_make_err() }.w));
+    let (p, l) = alloc_str("re");
+    let (p2, l2) = alloc_str("rd");
+    let ok_in = ResTup { w: [0, 1, 2, 3, 1, p, l, p2, l2] };
+    println!("res_echo_ok={}", show_res(&unsafe { res_echo(ok_in) }.w));
+    let (p, l) = alloc_str("er");
+    let (p2, l2) = alloc_str("es");
+    let mut err_in = [0i64; 9];
+    err_in[0] = 1;
+    err_in[1..8].copy_from_slice(&[9, 10, 0, p, l, p2, l2]);
+    println!("res_echo_err={}", show_res(&unsafe { res_echo(ResTup { w: err_in }) }.w));
+    let rows = unsafe { rows_make() };
+    let list = read_rows(rows.ptr, rows.len, 7);
+    println!("rows_make={}", list.iter().map(|x| show_rec(x)).collect::<Vec<_>>().join(";"));
+    unsafe { octo_free(rows.ptr) };
+    let (p1, l1) = alloc_str("cs");
+    let (p2, l2) = alloc_str("cc");
+    let (p3, l3) = alloc_str("ds");
+    let (p4, l4) = alloc_str("dd");
+    let p = unsafe { octo_alloc(56 * 2) };
+    let w0: [i64; 7] = [1, 2, 1, p2, l2, p1, l1];
+    let w1: [i64; 7] = [5, 6, 0, p4, l4, p3, l3];
+    unsafe {
+        std::ptr::copy_nonoverlapping(w0.as_ptr() as *const u8, p, 56);
+        std::ptr::copy_nonoverlapping(w1.as_ptr() as *const u8, p.add(56), 56);
+    }
+    let rr = unsafe { rows_echo(CList { ptr: p, len: 2 }) };
+    let list2 = read_rows(rr.ptr, rr.len, 7);
+    println!("rows_echo={}", list2.iter().map(|x| show_rec(x)).collect::<Vec<_>>().join(";"));
+    unsafe { octo_free(rr.ptr) };
+    let (p1, l1) = alloc_str("ex");
+    let (p2, l2) = alloc_str("ee");
+    let p = unsafe { octo_alloc(64 * 2) };
+    let o0: [i64; 8] = [0, 1, 2, 1, p2, l2, p1, l1];
+    let o1: [i64; 8] = [1, 0, 0, 0, 0, 0, 0, 0];
+    unsafe {
+        std::ptr::copy_nonoverlapping(o0.as_ptr() as *const u8, p, 64);
+        std::ptr::copy_nonoverlapping(o1.as_ptr() as *const u8, p.add(64), 64);
+    }
+    let ro = unsafe { opt_rows_echo(CList { ptr: p, len: 2 }) };
+    let list3 = read_rows(ro.ptr, ro.len, 8);
+    println!("opt_rows_echo={}", list3.iter().map(|x| show_opt_rec(x)).collect::<Vec<_>>().join(";"));
+    unsafe { octo_free(ro.ptr) };
+    unsafe { octo_runtime_finish() };
+}
+"##,
+    )
+    .expect("write nested affine tuple struct host fixture");
+    let owned_host = compile_host_exe(
+        &host_source,
+        &temp,
+        "static=nestedafftuplestructown",
+        "host-owned",
+    );
+    let llvm_host = compile_host_exe(
+        &host_source,
+        &temp,
+        "static=nestedafftuplestructllvm",
+        "host-llvm",
+    );
+    let owned_ran = Command::new(&owned_host).output().expect("owned host runs");
+    let llvm_ran = Command::new(&llvm_host).output().expect("llvm host runs");
+    assert_eq!(
+        owned_ran.status.code(),
+        Some(0),
+        "owned stderr: {}",
+        stderr(&owned_ran)
+    );
+    assert_eq!(stderr(&owned_ran), "");
+    assert_eq!(
+        llvm_ran.status.code(),
+        Some(0),
+        "llvm stderr: {}",
+        stderr(&llvm_ran)
+    );
+    assert_eq!(stderr(&llvm_ran), "");
+    assert_eq!(
+        stdout(&owned_ran),
+        stdout(&llvm_ran),
+        "owned and LLVM library host outputs differ"
+    );
+    let expected = "rec_make=rec:3,4,1,rt,rs\nrec_desc=28\nrec_echo=rec:7,8,0,rt,rx\ndeep_echo=deep:0,1,2,1,dn,dx\ndeep_make=deep:1,5,6,0,dn,ds\nmix_make=mix:1,2,1,0,1,mt,ms\nmix_echo=mix:4,5,0,1,0,mt,mx\nopt_rec_some=some:rec:1,2,1,ot,os\nopt_rec_none=none:0,0,0,0,0,0,0\nopt_rec_echo=some:rec:1,2,0,oe,os\nres_make_ok=ok:deep:0,7,8,1,ok,os\nres_make_err=err:rec:9,10,0,er,es\nres_echo_ok=ok:deep:1,2,3,1,re,rd\nres_echo_err=err:rec:9,10,0,er,es\nrows_make=rec:1,2,1,aa,sa;rec:5,6,0,bb,sb\nrows_echo=rec:1,2,1,cc,cs;rec:5,6,0,dd,ds\nopt_rows_echo=some:rec:1,2,1,ee,ex;none:0,0,0,0,0,0,0\n";
+    assert_eq!(stdout(&owned_ran), expected);
+    assert_eq!(stdout(&llvm_ran), expected);
+}
+
+#[test]
+fn owned_extern_c_nested_affine_tuple_struct_fields_match_llvm() {
+    let temp = TempDir::new("extern-nested-affine-tuple-structs");
+    let bridge_source = temp.path().join("bridge.rs");
+    fs::write(
+        &bridge_source,
+        r##"#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct RecTup { pub w: [i64; 7] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DeepTup { pub w: [i64; 8] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct MixTup { pub w: [i64; 9] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct OptRec { pub w: [i64; 8] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ResTup { pub w: [i64; 9] }
+#[repr(C)]
+pub struct CList { pub ptr: *mut u8, pub len: i64 }
+unsafe extern "C" {
+    fn octo_alloc(size: i64) -> *mut u8;
+}
+fn alloc_str(s: &str) -> (i64, i64) {
+    let p = unsafe { octo_alloc(s.len() as i64) };
+    if !s.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), p, s.len()) };
+    }
+    (p as i64, s.len() as i64)
+}
+fn rec(x: i64, a: i64, b: i64, t: &str, s: &str) -> RecTup {
+    let (tp, tl) = alloc_str(t);
+    let (sp, sl) = alloc_str(s);
+    RecTup { w: [x, a, b, tp, tl, sp, sl] }
+}
+fn deep(y: i64, n: i64, a: i64, b: i64, t: &str, q: &str) -> DeepTup {
+    let (tp, tl) = alloc_str(t);
+    let (qp, ql) = alloc_str(q);
+    DeepTup { w: [y, n, a, b, tp, tl, qp, ql] }
+}
+fn mix(n: i64, a: i64, b: i64, v0: i64, v1: i64, t: &str, s: &str) -> MixTup {
+    let (tp, tl) = alloc_str(t);
+    let (sp, sl) = alloc_str(s);
+    MixTup { w: [n, a, b, v0, v1, tp, tl, sp, sl] }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rec_make() -> RecTup { rec(3, 4, 1, "rt", "rs") }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rec_echo(x: RecTup) -> RecTup { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_deep_make() -> DeepTup { deep(1, 5, 6, 0, "dn", "ds") }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_deep_echo(x: DeepTup) -> DeepTup { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_mix_make() -> MixTup { mix(1, 2, 1, 0, 1, "mt", "ms") }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_mix_echo(x: MixTup) -> MixTup { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_some() -> OptRec {
+    let r = rec(1, 2, 1, "ot", "os");
+    let mut w = [0i64; 8];
+    w[1..8].copy_from_slice(&r.w);
+    OptRec { w }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_none() -> OptRec {
+    OptRec { w: [1, 0, 0, 0, 0, 0, 0, 0] }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_echo(x: OptRec) -> OptRec { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_ok() -> ResTup {
+    let d = deep(0, 7, 8, 1, "ok", "os");
+    let mut w = [0i64; 9];
+    w[1..9].copy_from_slice(&d.w);
+    ResTup { w }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_err() -> ResTup {
+    let r = rec(9, 10, 0, "er", "es");
+    let mut w = [0i64; 9];
+    w[0] = 1;
+    w[1..8].copy_from_slice(&r.w);
+    ResTup { w }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_echo(x: ResTup) -> ResTup { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rows_make() -> CList {
+    let rows = [rec(1, 2, 1, "aa", "sa"), rec(5, 6, 0, "bb", "sb")];
+    let ptr = unsafe { octo_alloc((rows.len() * 56) as i64) };
+    for (i, row) in rows.iter().enumerate() {
+        unsafe { (ptr.add(i * 56) as *mut RecTup).write(*row) };
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rows_echo(xs: CList) -> CList { xs }
+"##,
+    )
+    .expect("write nested affine tuple struct bridge");
+    let bridge = temp
+        .path()
+        .join("libocto_nested_affine_tuple_struct_bridge.so");
+    compile_bridge_cdylib(&bridge_source, &bridge);
+    let source = temp.path().join("extern_nested_affine_tuple_structs.octo");
+    fs::write(
+        &source,
+        r##"struct Inn:
+    a: Int
+    b: Bool
+
+struct Rec:
+    x: Int
+    t: (Inn, Str)
+    s: Str
+
+struct Deep:
+    y: Bool
+    p: (Int, (Inn, Str))
+    q: Str
+
+struct Mix:
+    n: Int
+    t: ((Int, Bool), (Vector[Bool, 2], Str))
+    s: Str
+
+extern "C":
+    def rs_rec_make() -> Rec
+    def rs_rec_echo(x: Rec) -> Rec
+    def rs_deep_make() -> Deep
+    def rs_deep_echo(x: Deep) -> Deep
+    def rs_mix_make() -> Mix
+    def rs_mix_echo(x: Mix) -> Mix
+    def rs_opt_some() -> Option[Rec]
+    def rs_opt_none() -> Option[Rec]
+    def rs_opt_echo(x: Option[Rec]) -> Option[Rec]
+    def rs_res_ok() -> Result[Deep, Rec]
+    def rs_res_err() -> Result[Deep, Rec]
+    def rs_res_echo(x: Result[Deep, Rec]) -> Result[Deep, Rec]
+    def rs_rows_make() -> List[Rec]
+    def rs_rows_echo(xs: List[Rec]) -> List[Rec]
+
+def bit(value: Bool) -> Int:
+    if value:
+        return 1
+    return 0
+
+def show_rec(x: Rec):
+    print("rec")
+    print(x.x)
+    print(x.t.0.a)
+    print(bit(x.t.0.b))
+    print(x.t.1)
+    print(x.s)
+
+def show_deep(x: Deep):
+    print("deep")
+    print(bit(x.y))
+    print(x.p.0)
+    print(x.p.1.0.a)
+    print(bit(x.p.1.0.b))
+    print(x.p.1.1)
+    print(x.q)
+
+def show_mix(x: Mix):
+    print("mix")
+    print(x.n)
+    print(x.t.0.0)
+    print(bit(x.t.0.1))
+    print(bit(x.t.1.0[0]))
+    print(bit(x.t.1.0[1]))
+    print(x.t.1.1)
+    print(x.s)
+
+def show_opt(o: Option[Rec]):
+    match o:
+        case Some(x):
+            print("some")
+            show_rec(x)
+        case None:
+            print("none")
+
+def show_res(r: Result[Deep, Rec]):
+    match r:
+        case Ok(x):
+            print("ok")
+            show_deep(x)
+        case Err(x):
+            print("err")
+            show_rec(x)
+
+def show_rows(xs: List[Rec]):
+    print(len(xs))
+    for i in 0..len(xs):
+        row: Rec = xs[i].clone()
+        show_rec(row)
+
+def main():
+    show_rec(rs_rec_make())
+    show_rec(rs_rec_echo(Rec(7, (Inn(8, False), "ec"), "es")))
+    show_deep(rs_deep_make())
+    show_deep(rs_deep_echo(Deep(False, (2, (Inn(3, True), "ed")), "eq")))
+    show_mix(rs_mix_make())
+    show_mix(rs_mix_echo(Mix(4, ((5, False), ([True, False], "em")), "ex")))
+    show_opt(rs_opt_some())
+    show_opt(rs_opt_none())
+    show_opt(rs_opt_echo(Some(Rec(1, (Inn(2, False), "oe"), "os"))))
+    none_v: Option[Rec] = None
+    show_opt(rs_opt_echo(none_v))
+    show_res(rs_res_ok())
+    show_res(rs_res_err())
+    show_res(rs_res_echo(Ok(Deep(True, (1, (Inn(2, False), "re")), "rq"))))
+    show_res(rs_res_echo(Err(Rec(4, (Inn(5, True), "ee"), "ez"))))
+    show_rows(rs_rows_make())
+    rows_in: List[Rec] = [Rec(1, (Inn(2, False), "cc"), "cs"), Rec(5, (Inn(6, True), "dd"), "ds")]
+    show_rows(rs_rows_echo(rows_in))
+"##,
+    )
+    .expect("write extern nested affine tuple struct fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let bridge_str = bridge.to_str().expect("utf-8 path");
+    let llvm_run = octo(None)
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("llvm run starts");
+    let owned_run = octo(Some("owned"))
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("owned run starts");
+    assert_eq!(
+        owned_run.status.code(),
+        llvm_run.status.code(),
+        "exit mismatch; owned stderr: {}",
+        stderr(&owned_run)
+    );
+    assert_eq!(stdout(&owned_run), stdout(&llvm_run), "stdout mismatch");
+    assert_eq!(stderr(&owned_run), stderr(&llvm_run), "stderr mismatch");
+    let expected = "rec\n3\n4\n1\nrt\nrs\nrec\n7\n8\n0\nec\nes\ndeep\n1\n5\n6\n0\ndn\nds\ndeep\n0\n2\n3\n1\ned\neq\nmix\n1\n2\n1\n0\n1\nmt\nms\nmix\n4\n5\n0\n1\n0\nem\nex\nsome\nrec\n1\n2\n1\not\nos\nnone\nsome\nrec\n1\n2\n0\noe\nos\nnone\nok\ndeep\n0\n7\n8\n1\nok\nos\nerr\nrec\n9\n10\n0\ner\nes\nok\ndeep\n1\n1\n2\n0\nre\nrq\nerr\nrec\n4\n5\n1\nee\nez\n2\nrec\n1\n2\n1\naa\nsa\nrec\n5\n6\n0\nbb\nsb\n2\nrec\n1\n2\n0\ncc\ncs\nrec\n5\n6\n1\ndd\nds\n";
+    assert_eq!(stdout(&llvm_run), expected);
+}

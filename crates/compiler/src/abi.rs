@@ -866,23 +866,40 @@ pub(crate) fn is_c_abi_scalar_struct_payload_type(ty: &Ty, defs: TypeDefs<'_>) -
 /// True when `ty` is a scalar or affine user struct admissible as an
 /// `Option`/`Result` C-ABI payload (D355, D420, D427): a scalar struct with
 /// at least one `Int`/`Bool` field, or an affine struct with `Str`,
-/// `Int`/`Bool`, nested scalar user struct, scalar structural tuple, or
-/// fixed-width scalar vector fields and at least one `Str` field. Both kinds
-/// use widened
+/// `Int`/`Bool`, nested scalar user struct, scalar structural tuple,
+/// fixed-width scalar vector, or affine structural tuple fields and at least
+/// one `Str` leaf (D440). Both kinds use widened
 /// `1 + max(payload C words)` `Option`/`Result` rows.
 pub(crate) fn is_c_abi_struct_payload_type(ty: &Ty, defs: TypeDefs<'_>) -> bool {
     is_c_abi_scalar_struct_payload_type(ty, defs) || is_c_abi_affine_struct_type(ty, defs)
 }
 
+/// True when `ty` is an admissible affine user-struct field (D438, D440):
+/// `Str`, an admissible scalar user-struct field (nested scalar user struct,
+/// scalar structural tuple, or fixed-width scalar vector, D435), or an affine
+/// structural tuple whose elements satisfy the D439 profile.
+fn is_c_abi_affine_struct_field_type(ty: &Ty, defs: TypeDefs<'_>) -> bool {
+    ty == &Ty::Str
+        || is_c_abi_scalar_struct_field_type(ty, defs)
+        || (is_c_abi_affine_tuple_type(ty) && c_abi_tuple_c_words(ty, defs).is_some())
+}
+
+/// True when an admissible affine user-struct field carries a `Str` leaf
+/// directly or through a nested affine structural tuple (D438, D440).
+fn c_abi_affine_struct_field_has_str(ty: &Ty) -> bool {
+    ty == &Ty::Str || (matches!(ty, Ty::Tuple(_)) && is_c_abi_affine_tuple_type(ty))
+}
+
 /// True for an affine user struct with at least one field, every field
-/// `Str` or an admissible scalar user-struct field (nested scalar user
-/// struct, scalar structural tuple, or fixed-width scalar vector, D435), and
-/// at least one `Str` field (D426, D438). Such a struct maps to a
-/// `%T.CStructAffine_<Name>` memory row whose words follow declaration order:
-/// one word per flattened scalar leaf and two words (`ptr`, `len`) per `Str`
-/// field, padded to at least three words. Every `Bool` leaf normalizes to
-/// `0`/`1`; every `Str` field transfers or clones its buffer like an affine
-/// user-enum payload.
+/// `Str`, an admissible scalar user-struct field (nested scalar user struct,
+/// scalar structural tuple, or fixed-width scalar vector, D435), or an affine
+/// structural tuple (D440), and at least one `Str` leaf recursively (D426,
+/// D438). Such a struct maps to a `%T.CStructAffine_<Name>` memory row whose
+/// words follow declaration order: one word per flattened scalar leaf, two
+/// words (`ptr`, `len`) per `Str` field, and an affine structural tuple field
+/// contributes its flattened tuple row words, padded to at least three words.
+/// Every `Bool` leaf normalizes to `0`/`1`; every `Str` field transfers or
+/// clones its buffer like an affine user-enum payload.
 pub(crate) fn is_c_abi_affine_struct_type(ty: &Ty, defs: TypeDefs<'_>) -> bool {
     let Ty::Struct(name) = ty else {
         return false;
@@ -894,13 +911,17 @@ pub(crate) fn is_c_abi_affine_struct_type(ty: &Ty, defs: TypeDefs<'_>) -> bool {
         && def
             .fields
             .iter()
-            .all(|field| field.ty == Ty::Str || is_c_abi_scalar_struct_field_type(&field.ty, defs))
-        && def.fields.iter().any(|field| field.ty == Ty::Str)
+            .all(|field| is_c_abi_affine_struct_field_type(&field.ty, defs))
+        && def
+            .fields
+            .iter()
+            .any(|field| c_abi_affine_struct_field_has_str(&field.ty))
 }
 
-/// C-ABI qword count of an affine user struct (D426, D438): one word per
-/// flattened scalar leaf, two words per `Str` field, and at least three words
-/// so every affine struct has a uniform memory-passed/returned row.
+/// C-ABI qword count of an affine user struct (D426, D438, D440): one word
+/// per flattened scalar leaf, two words per `Str` field, the recursive tuple
+/// row words per affine structural tuple field, and at least three words so
+/// every affine struct has a uniform memory-passed/returned row.
 pub(crate) fn c_abi_affine_struct_c_words(ty: &Ty, defs: TypeDefs<'_>) -> Option<usize> {
     if !is_c_abi_affine_struct_type(ty, defs) {
         return None;
@@ -908,20 +929,18 @@ pub(crate) fn c_abi_affine_struct_c_words(ty: &Ty, defs: TypeDefs<'_>) -> Option
     let Ty::Struct(name) = ty else {
         return None;
     };
-    defs.struct_def(name).map(|def| {
-        let words = def
-            .fields
-            .iter()
-            .map(|field| {
-                if field.ty == Ty::Str {
-                    2
-                } else {
-                    c_abi_scalar_struct_field_leaf_count(&field.ty, defs).unwrap_or(1)
-                }
-            })
-            .sum::<usize>();
-        words.max(3)
-    })
+    let def = defs.struct_def(name)?;
+    let mut words = 0usize;
+    for field in &def.fields {
+        words += if field.ty == Ty::Str {
+            2
+        } else if matches!(field.ty, Ty::Tuple(_)) {
+            c_abi_tuple_c_words(&field.ty, defs)?
+        } else {
+            c_abi_scalar_struct_field_leaf_count(&field.ty, defs)?
+        };
+    }
+    Some(words.max(3))
 }
 
 /// Shared SysV placement of an affine user struct (D426): every affine row
@@ -3382,7 +3401,10 @@ mod tests {
                 type_params: Vec::new(),
                 type_param_bounds: Vec::new(),
                 fields: vec![
-                    field("pr", Ty::Tuple(vec![Ty::Int, Ty::Str])),
+                    field(
+                        "pr",
+                        Ty::Tuple(vec![Ty::Struct("Label".to_string()), Ty::Str]),
+                    ),
                     field("tag", Ty::Str),
                 ],
             },
@@ -4079,5 +4101,148 @@ mod tests {
         let odd = sysv_call_layout(&[ArgGp(1); 7], false);
         assert_eq!(odd.stack_bytes, 8);
         assert_eq!(odd.stack_size_aligned(), 16);
+    }
+
+    #[test]
+    fn classifies_nested_affine_tuple_affine_struct_fields() {
+        use crate::hir::{FieldDef, StructDef};
+        let field = |name: &str, ty: Ty| FieldDef {
+            name: name.to_string(),
+            ty,
+            span: Span::new(0, 0),
+            visible: true,
+        };
+        let inner = || Ty::Struct("Inner".to_string());
+        let rec_tup = || Ty::Tuple(vec![inner(), Ty::Str]);
+        let deep_tup = || Ty::Tuple(vec![Ty::Int, Ty::Tuple(vec![inner(), Ty::Str])]);
+        let mix_tup = || {
+            Ty::Tuple(vec![
+                Ty::Tuple(vec![Ty::Int, Ty::Bool]),
+                Ty::Tuple(vec![Ty::Vector(Box::new(Ty::Bool), 2), Ty::Str]),
+            ])
+        };
+        let structs = vec![
+            StructDef {
+                name: "Inner".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![field("a", Ty::Int), field("b", Ty::Bool)],
+            },
+            StructDef {
+                name: "Rec".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![
+                    field("x", Ty::Int),
+                    field("t", rec_tup()),
+                    field("s", Ty::Str),
+                ],
+            },
+            StructDef {
+                name: "Deep".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![
+                    field("y", Ty::Bool),
+                    field("p", deep_tup()),
+                    field("q", Ty::Str),
+                ],
+            },
+            StructDef {
+                name: "Mix".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![
+                    field("n", Ty::Int),
+                    field("t", mix_tup()),
+                    field("s", Ty::Str),
+                ],
+            },
+            StructDef {
+                name: "Label".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![field("text", Ty::Str)],
+            },
+            StructDef {
+                name: "BadNoStr".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![
+                    field("x", Ty::Int),
+                    field("t", Ty::Tuple(vec![inner(), Ty::Int])),
+                    field("s", Ty::Str),
+                ],
+            },
+            StructDef {
+                name: "BadAffTuple".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![
+                    field("x", Ty::Int),
+                    field(
+                        "t",
+                        Ty::Tuple(vec![Ty::Struct("Label".to_string()), Ty::Str]),
+                    ),
+                    field("s", Ty::Str),
+                ],
+            },
+        ];
+        let defs = TypeDefs {
+            structs: &structs,
+            enums: &[],
+        };
+        for (name, words) in [("Rec", 7usize), ("Deep", 8), ("Mix", 9)] {
+            let ty = Ty::Struct(name.to_string());
+            assert!(is_c_abi_affine_struct_type(&ty, defs), "{name}");
+            assert_eq!(
+                c_abi_affine_struct_c_words(&ty, defs),
+                Some(words),
+                "{name}"
+            );
+            assert_eq!(
+                c_abi_affine_struct_passing(&ty, defs),
+                CAbiArgPassing::Memory(words * 8),
+                "{name}"
+            );
+            assert!(is_c_abi_struct_payload_type(&ty, defs), "{name}");
+            assert_eq!(c_abi_large_bytes_with_defs(&ty, defs), words * 8, "{name}");
+        }
+        let rec = Ty::Struct("Rec".to_string());
+        let deep = Ty::Struct("Deep".to_string());
+        let rec_opt = option(rec.clone());
+        let res = result(deep.clone(), rec.clone());
+        assert_eq!(c_abi_class(&rec_opt), CAbiClass::StructOption);
+        assert_eq!(c_abi_struct_option_c_words(&rec_opt, defs), Some(8));
+        assert_eq!(c_abi_large_bytes_with_defs(&rec_opt, defs), 64);
+        assert_eq!(c_abi_class(&res), CAbiClass::StructResult);
+        assert_eq!(c_abi_struct_result_c_words(&res, defs), Some(9));
+        assert_eq!(c_abi_large_bytes_with_defs(&res, defs), 72);
+        for list_ty in [list(rec.clone()), list(rec_opt), list(res)] {
+            assert_eq!(c_abi_class(&list_ty), CAbiClass::List, "{list_ty:?}");
+            assert!(is_c_abi_type(&list_ty), "{list_ty:?}");
+        }
+        for name in ["BadNoStr", "BadAffTuple"] {
+            let ty = Ty::Struct(name.to_string());
+            assert!(!is_c_abi_affine_struct_type(&ty, defs), "{name}");
+            assert_eq!(c_abi_affine_struct_c_words(&ty, defs), None, "{name}");
+        }
+        let aff_label = Ty::Tuple(vec![Ty::Struct("Label".to_string()), Ty::Str]);
+        assert!(is_c_abi_affine_tuple_type(&aff_label));
+        assert_eq!(c_abi_tuple_c_words(&aff_label, defs), None);
     }
 }

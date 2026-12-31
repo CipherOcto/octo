@@ -1430,7 +1430,9 @@ explicit `E0001` diagnostic and keeps user type names program-global
     standalone and list-element scalar
     user structs with any non-empty count of `Int`/`Bool` fields (D353,
     D354, D416), standalone and list-element affine user structs with
-    `Int`/`Bool`/`Str` fields and at least one `Str` field (D426), their
+    `Int`/`Bool`/`Str`, nested scalar user struct, scalar structural tuple,
+    fixed-width scalar vector, or affine structural tuple fields and at least
+    one `Str` leaf (D426/D438/D440), their
     `Option`/`Result` values, list rows, and `Option[List[...]]`
     compositions (D427: `%T.COptionStruct_<Name>`/`%T.CResultStruct_<Ok>_<Err>`
     rows of `1 + max(affine C words)` after the leading normalized tag with
@@ -2093,19 +2095,22 @@ explicit `E0001` diagnostic and keeps user type names program-global
     `Option`/`Result` rows over structs with three or more fields to
     `1 + max(struct C words)` words with matching list strides. Zero-field
     structs and non-scalar fields remain rejected.
-  Standalone and list-element affine user structs (D426/D438, C ABI only)
-  admit a struct definition with at least one field, every field `Str` or an
-  admissible scalar user-struct field (nested scalar user struct, scalar
+  Standalone and list-element affine user structs (D426/D438/D440, C ABI
+  only) admit a struct definition with at least one field, every field `Str`,
+  an admissible scalar user-struct field (nested scalar user struct, scalar
   structural tuple, or fixed-width scalar vector `Vector[Int|Bool, N]` with
-  `1 <= N <= 16`, D435 profile), and at least one `Str` field (D438), as
-  extern/export parameters and returns
+  `1 <= N <= 16`, D435 profile), or an affine structural tuple (D439 profile,
+  D440), and at least one `Str` leaf recursively (D438), as extern/export
+  parameters and returns
   and as C-ABI list elements (`List[S]`, recursively nested lists, and
   `Option[List[...]]` compositions). Each struct name maps to a
   `%T.CStructAffine_<Name> = type { i64, ... }` row of `max(3, words)` words
   emitted only when a C-ABI signature uses it: scalar fields flatten
-  depth-first to one word per scalar leaf (`Bool` leaves normalize to `0`/`1`)
-  and `Str` fields occupy `{ptr, len}` two words in declaration order (D438),
-  with rows shorter than three words zero-padded in both directions. `%T.CStructAffine_<Name>` rows always
+  depth-first to one word per scalar leaf (`Bool` leaves normalize to `0`/`1`),
+  `Str` fields occupy `{ptr, len}` two words in declaration order (D438), and
+  affine structural tuple fields contribute their flattened tuple row words
+  with recursive `Str` transfer/cloning and `Bool` normalization (D440), with
+  rows shorter than three words zero-padded in both directions. `%T.CStructAffine_<Name>` rows always
   cross by memory on native SysV (`byval` parameter and hidden `sret` return,
   through the shared `abi.rs` `is_c_abi_affine_struct_type`/
   `c_abi_affine_struct_c_words`/`c_abi_affine_struct_passing` descriptors),
@@ -2117,7 +2122,8 @@ explicit `E0001` diagnostic and keeps user type names program-global
   stride against the internal struct layout stride.
   `Option[Rec]`/`Result[S1, S2]` values and their `List[Option[Rec]]`/
   `List[Result[S1, S2]]`, nested-list, and `Option[List[...]]` rows over
-  affine user structs are admitted by D427 (over the D426/D438 struct profile):
+  affine user structs are admitted by D427 (over the D426/D438/D440 struct
+  profile):
   `%T.COptionStruct_<Name>` rows
   hold `1 + max(affine C words)` normalized `i64` words (at least four) and
   `%T.CResultStruct_<Ok>_<Err>` rows hold `1 + max(ok C words, err C words)`
@@ -2269,8 +2275,9 @@ explicit `E0001` diagnostic and keeps user type names program-global
   scalar user struct, scalar structural tuple, or fixed-width scalar vector
   fields and list elements of those structs (D353/D354/D416/D435), standalone affine user
   structs with `Str`, `Int`/`Bool`, nested scalar user struct, scalar
-  structural tuple, or fixed-width scalar vector fields containing at least one
-  `Str` and their list elements (D426/D438), standalone
+  structural tuple, fixed-width scalar vector, or affine structural tuple
+  fields containing at least one `Str` leaf and their list elements
+  (D426/D438/D440), standalone
   `Option`/`Result` payloads of scalar user structs of any field count
   (D355/D420), and list rows of those struct-payload `Option`/`Result`
   values (D356/D420), `Option`/`Result` payloads of affine user structs
@@ -2955,6 +2962,8 @@ path in trap strings) and snapshotted exactly.
   or fixed-width scalar vector and `Str` variant fields from D437,
   affine user structs with nested scalar user struct, scalar structural tuple,
   or fixed-width scalar vector and `Str` fields from D438,
+  affine user structs with nested affine structural tuple and `Str` leaves
+  from D440,
   affine structural tuples with nested scalar user struct, scalar structural
   tuple, or fixed-width scalar vector and `Str` elements from D439,
   standalone mixed scalar/`Str` `Result` values

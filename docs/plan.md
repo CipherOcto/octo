@@ -1197,7 +1197,11 @@ semantics, tests, and measurements.
      structural tuple, and fixed-width scalar vector elements alongside `Str`
      elements flattened to one C word per scalar leaf with leaf-count
      `%T.CTupleAffine<W>` rows, shared SysV memory placement, recursive
-     element conversion, LLVM/owned differential fixtures, and wasm fixtures.
+     element conversion, LLVM/owned differential fixtures, and wasm fixtures,
+     and D440 extends affine user structs to nested affine structural tuple
+     fields alongside scalar aggregate and `Str` fields with widened
+     `%T.CStructAffine_<Name>` row words, recursive tuple conversion,
+     LLVM/owned differential fixtures, and wasm fixtures.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

@@ -2534,3 +2534,56 @@ export "C" def wasm_aff_tuple_nested_rows_make() -> List[(Int, WAtInner, (Int, B
 
 export "C" def wasm_aff_tuple_nested_opt_rows_echo(xs: List[Option[(Int, WAtInner, (Int, Bool), Vector[Bool, 2], Str, Bool)]]) -> List[Option[(Int, WAtInner, (Int, Bool), Vector[Bool, 2], Str, Bool)]]:
     return xs
+
+struct WAsInn:
+    a: Int
+    b: Bool
+
+struct WAsRec:
+    x: Int
+    t: (WAsInn, Str)
+    s: Str
+
+struct WAsDeep:
+    y: Bool
+    p: (Int, (WAsInn, Str))
+    q: Str
+
+struct WAsMix:
+    n: Int
+    t: ((Int, Bool), (Vector[Bool, 2], Str))
+    s: Str
+
+export "C" def wasm_aff_struct_tuple_rec_make() -> WAsRec:
+    return WAsRec(3, (WAsInn(4, True), "rt"), "rs")
+
+export "C" def wasm_aff_struct_tuple_rec_echo(x: WAsRec) -> WAsRec:
+    return x
+
+export "C" def wasm_aff_struct_tuple_deep_make() -> WAsDeep:
+    return WAsDeep(True, (5, (WAsInn(6, False), "dn")), "ds")
+
+export "C" def wasm_aff_struct_tuple_deep_echo(x: WAsDeep) -> WAsDeep:
+    return x
+
+export "C" def wasm_aff_struct_tuple_mix_make() -> WAsMix:
+    return WAsMix(1, ((2, True), ([False, True], "mt")), "ms")
+
+export "C" def wasm_aff_struct_tuple_mix_echo(x: WAsMix) -> WAsMix:
+    return x
+
+export "C" def wasm_aff_struct_tuple_opt_echo(x: Option[WAsRec]) -> Option[WAsRec]:
+    return x
+
+export "C" def wasm_aff_struct_tuple_opt_none() -> Option[WAsRec]:
+    o: Option[WAsRec] = None
+    return o
+
+export "C" def wasm_aff_struct_tuple_res_echo(x: Result[WAsDeep, WAsRec]) -> Result[WAsDeep, WAsRec]:
+    return x
+
+export "C" def wasm_aff_struct_tuple_rows_make() -> List[WAsRec]:
+    return [WAsRec(1, (WAsInn(2, True), "aa"), "sa"), WAsRec(5, (WAsInn(6, False), "bb"), "sb")]
+
+export "C" def wasm_aff_struct_tuple_rows_echo(xs: List[WAsRec]) -> List[WAsRec]:
+    return xs

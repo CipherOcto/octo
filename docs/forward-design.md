@@ -2942,7 +2942,10 @@ changes them.
    user struct, scalar structural tuple, and fixed-width scalar vector elements
    alongside `Str` elements flattened to one C word per scalar leaf (leaf-count
    row words, shared SysV memory placement, recursive element conversion)
-   across LLVM/owned/wasm.
+   across LLVM/owned/wasm; D440 extends affine user structs to affine
+   structural tuple fields alongside scalar aggregate and `Str` fields with
+   `Str` leaf transfer/cloning and recursive tuple conversion across
+   LLVM/owned/wasm.
    D393
    removes the six-GP
    parameter limit for the existing classified C shapes through the shared
@@ -4025,7 +4028,10 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    user struct, scalar structural tuple, and fixed-width scalar vector elements
    alongside `Str` elements flattened to one C word per scalar leaf with
    leaf-count rows, shared SysV memory placement, and recursive element
-   conversion across LLVM/owned/wasm.
+   conversion across LLVM/owned/wasm; D440 extends affine user structs to
+   affine structural tuple fields alongside scalar aggregate and `Str` fields
+   with `Str` leaf transfer/cloning, widened struct row words, and recursive
+   tuple conversion across LLVM/owned/wasm.
 2. **C9.2 widen parameter/return budgets across backends.** Add SysV stack
    argument/return handling through shared `FnAbi` descriptors in LLVM and
    owned wrappers/calls, keep wasm flattening consistent, and remove
@@ -4254,7 +4260,15 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    `wasm_aff_tuple_nested_rows_echo`, `wasm_aff_tuple_nested_rows_make`, and
    `wasm_aff_tuple_nested_opt_rows_echo` exports for affine structural tuples
    with nested scalar struct, tuple, and vector elements alongside `Str`
-   elements with host checks and refreshed snapshots.
+   elements with host checks and refreshed snapshots; D440 adds
+   `wasm_aff_struct_tuple_rec_make`, `wasm_aff_struct_tuple_rec_echo`,
+   `wasm_aff_struct_tuple_deep_make`, `wasm_aff_struct_tuple_deep_echo`,
+   `wasm_aff_struct_tuple_mix_make`, `wasm_aff_struct_tuple_mix_echo`,
+   `wasm_aff_struct_tuple_opt_echo`, `wasm_aff_struct_tuple_opt_none`,
+   `wasm_aff_struct_tuple_res_echo`, `wasm_aff_struct_tuple_rows_make`, and
+   `wasm_aff_struct_tuple_rows_echo` exports for affine user structs with
+   nested affine structural tuple fields with host checks and refreshed
+   snapshots.
 
 ### C10 — Tooling, context interfaces, verification, benchmarks, and rollout
 

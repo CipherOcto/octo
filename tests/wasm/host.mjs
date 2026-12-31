@@ -10466,6 +10466,206 @@ if (wtOptRowsList.ptr) e.octo_free(wtOptRowsList.ptr);
 e.octo_free(wtRowsOut);
 e.octo_free(wtOut);
 
+// D440: affine user structs with nested affine tuple fields.
+function showWAsRecAt(base) {
+  const w = readCWordsRow(base, 7);
+  const t =
+    w[4] ? decoder.decode(new Uint8Array(e.memory.buffer, w[3], w[4])) : "";
+  const s =
+    w[6] ? decoder.decode(new Uint8Array(e.memory.buffer, w[5], w[6])) : "";
+  if (w[3]) e.octo_free(w[3]);
+  if (w[5]) e.octo_free(w[5]);
+  return `rec:${w[0]},${w[1]},${w[2]},${t},${s}`;
+}
+function showWAsDeepAt(base) {
+  const w = readCWordsRow(base, 8);
+  const t =
+    w[5] ? decoder.decode(new Uint8Array(e.memory.buffer, w[4], w[5])) : "";
+  const q =
+    w[7] ? decoder.decode(new Uint8Array(e.memory.buffer, w[6], w[7])) : "";
+  if (w[4]) e.octo_free(w[4]);
+  if (w[6]) e.octo_free(w[6]);
+  return `deep:${w[0]},${w[1]},${w[2]},${w[3]},${t},${q}`;
+}
+function showWAsMixAt(base) {
+  const w = readCWordsRow(base, 9);
+  const t =
+    w[6] ? decoder.decode(new Uint8Array(e.memory.buffer, w[5], w[6])) : "";
+  const s =
+    w[8] ? decoder.decode(new Uint8Array(e.memory.buffer, w[7], w[8])) : "";
+  if (w[5]) e.octo_free(w[5]);
+  if (w[7]) e.octo_free(w[7]);
+  return `mix:${w[0]},${w[1]},${w[2]},${w[3]},${w[4]},${t},${s}`;
+}
+function showWAsOptRecAt(base) {
+  const w = readCWordsRow(base, 8);
+  if (w[0] === 0) {
+    return `some:${showWAsRecAt(base + 8)}`;
+  }
+  return `none:${w.slice(1).join(",")}`;
+}
+function showWAsResAt(base) {
+  const w = readCWordsRow(base, 9);
+  if (w[0] === 0) {
+    return `ok:${showWAsDeepAt(base + 8)}`;
+  }
+  return `err:${showWAsRecAt(base + 8)}`;
+}
+function showWAsRows(list) {
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    rows.push(showWAsRecAt(list.ptr + index * 56));
+  }
+  return `${list.len}:${rows.join(";")}`;
+}
+const wuOut = e.octo_alloc(160n);
+e.wasm_aff_struct_tuple_rec_make(wuOut);
+const wuRecMake = showWAsRecAt(wuOut);
+check(wuRecMake === "rec:3,4,1,rt,rs", `aff struct tuple rec make ${wuRecMake}`);
+console.log(`wasm_aff_struct_tuple_rec_make=${wuRecMake}`);
+const wuRecText1 = allocString("rt");
+const wuRecText2 = allocString("rx");
+e.wasm_aff_struct_tuple_rec_echo(
+  wuOut,
+  7n,
+  8n,
+  0n,
+  BigInt(wuRecText1.ptr),
+  BigInt(wuRecText1.len),
+  BigInt(wuRecText2.ptr),
+  BigInt(wuRecText2.len),
+);
+const wuRecEcho = showWAsRecAt(wuOut);
+check(wuRecEcho === "rec:7,8,0,rt,rx", `aff struct tuple rec echo ${wuRecEcho}`);
+console.log(`wasm_aff_struct_tuple_rec_echo=${wuRecEcho}`);
+e.wasm_aff_struct_tuple_deep_make(wuOut);
+const wuDeepMake = showWAsDeepAt(wuOut);
+check(wuDeepMake === "deep:1,5,6,0,dn,ds", `aff struct tuple deep make ${wuDeepMake}`);
+console.log(`wasm_aff_struct_tuple_deep_make=${wuDeepMake}`);
+const wuDeepText1 = allocString("dn");
+const wuDeepText2 = allocString("dx");
+e.wasm_aff_struct_tuple_deep_echo(
+  wuOut,
+  0n,
+  2n,
+  3n,
+  1n,
+  BigInt(wuDeepText1.ptr),
+  BigInt(wuDeepText1.len),
+  BigInt(wuDeepText2.ptr),
+  BigInt(wuDeepText2.len),
+);
+const wuDeepEcho = showWAsDeepAt(wuOut);
+check(wuDeepEcho === "deep:0,2,3,1,dn,dx", `aff struct tuple deep echo ${wuDeepEcho}`);
+console.log(`wasm_aff_struct_tuple_deep_echo=${wuDeepEcho}`);
+e.wasm_aff_struct_tuple_mix_make(wuOut);
+const wuMixMake = showWAsMixAt(wuOut);
+check(wuMixMake === "mix:1,2,1,0,1,mt,ms", `aff struct tuple mix make ${wuMixMake}`);
+console.log(`wasm_aff_struct_tuple_mix_make=${wuMixMake}`);
+const wuMixText1 = allocString("mt");
+const wuMixText2 = allocString("mx");
+e.wasm_aff_struct_tuple_mix_echo(
+  wuOut,
+  4n,
+  5n,
+  0n,
+  1n,
+  0n,
+  BigInt(wuMixText1.ptr),
+  BigInt(wuMixText1.len),
+  BigInt(wuMixText2.ptr),
+  BigInt(wuMixText2.len),
+);
+const wuMixEcho = showWAsMixAt(wuOut);
+check(wuMixEcho === "mix:4,5,0,1,0,mt,mx", `aff struct tuple mix echo ${wuMixEcho}`);
+console.log(`wasm_aff_struct_tuple_mix_echo=${wuMixEcho}`);
+const wuOptText1 = allocString("oe");
+const wuOptText2 = allocString("os");
+e.wasm_aff_struct_tuple_opt_echo(
+  wuOut,
+  0n,
+  1n,
+  2n,
+  0n,
+  BigInt(wuOptText1.ptr),
+  BigInt(wuOptText1.len),
+  BigInt(wuOptText2.ptr),
+  BigInt(wuOptText2.len),
+);
+const wuOptEcho = showWAsOptRecAt(wuOut);
+check(wuOptEcho === "some:rec:1,2,0,oe,os", `aff struct tuple opt echo ${wuOptEcho}`);
+console.log(`wasm_aff_struct_tuple_opt_echo=${wuOptEcho}`);
+e.wasm_aff_struct_tuple_opt_none(wuOut);
+const wuOptNone = showWAsOptRecAt(wuOut);
+check(wuOptNone === "none:0,0,0,0,0,0,0", `aff struct tuple opt none ${wuOptNone}`);
+console.log(`wasm_aff_struct_tuple_opt_none=${wuOptNone}`);
+const wuResText1 = allocString("re");
+const wuResText2 = allocString("rq");
+e.wasm_aff_struct_tuple_res_echo(
+  wuOut,
+  0n,
+  1n,
+  2n,
+  3n,
+  1n,
+  BigInt(wuResText1.ptr),
+  BigInt(wuResText1.len),
+  BigInt(wuResText2.ptr),
+  BigInt(wuResText2.len),
+);
+const wuResEchoOk = showWAsResAt(wuOut);
+check(wuResEchoOk === "ok:deep:1,2,3,1,re,rq", `aff struct tuple res echo ok ${wuResEchoOk}`);
+console.log(`wasm_aff_struct_tuple_res_echo_ok=${wuResEchoOk}`);
+const wuResText3 = allocString("er");
+const wuResText4 = allocString("es");
+e.wasm_aff_struct_tuple_res_echo(
+  wuOut,
+  1n,
+  9n,
+  10n,
+  0n,
+  BigInt(wuResText3.ptr),
+  BigInt(wuResText3.len),
+  BigInt(wuResText4.ptr),
+  BigInt(wuResText4.len),
+  0n,
+);
+const wuResEchoErr = showWAsResAt(wuOut);
+check(wuResEchoErr === "err:rec:9,10,0,er,es", `aff struct tuple res echo err ${wuResEchoErr}`);
+console.log(`wasm_aff_struct_tuple_res_echo_err=${wuResEchoErr}`);
+const wuRowsOut = e.octo_alloc(16n);
+e.wasm_aff_struct_tuple_rows_make(wuRowsOut);
+const wuRowsMakeList = readCList(wuRowsOut);
+const wuRowsMake = showWAsRows(wuRowsMakeList);
+check(
+  wuRowsMake === "2:rec:1,2,1,aa,sa;rec:5,6,0,bb,sb",
+  `aff struct tuple rows make ${wuRowsMake}`,
+);
+console.log(`wasm_aff_struct_tuple_rows_make=${wuRowsMake}`);
+if (wuRowsMakeList.ptr) e.octo_free(wuRowsMakeList.ptr);
+const wuRowsText1 = allocString("cc");
+const wuRowsText2 = allocString("cs");
+const wuRowsText3 = allocString("dd");
+const wuRowsText4 = allocString("ds");
+const wuRowsIn = allocQwordRows(
+  [
+    [1, 2, 1, wuRowsText1.ptr, wuRowsText1.len, wuRowsText2.ptr, wuRowsText2.len],
+    [5, 6, 0, wuRowsText3.ptr, wuRowsText3.len, wuRowsText4.ptr, wuRowsText4.len],
+  ],
+  7,
+);
+e.wasm_aff_struct_tuple_rows_echo(wuRowsOut, wuRowsIn.ptr, BigInt(wuRowsIn.len));
+const wuRowsEchoList = readCList(wuRowsOut);
+const wuRowsEcho = showWAsRows(wuRowsEchoList);
+check(
+  wuRowsEcho === "2:rec:1,2,1,cc,cs;rec:5,6,0,dd,ds",
+  `aff struct tuple rows echo ${wuRowsEcho}`,
+);
+console.log(`wasm_aff_struct_tuple_rows_echo=${wuRowsEcho}`);
+if (wuRowsEchoList.ptr) e.octo_free(wuRowsEchoList.ptr);
+e.octo_free(wuRowsOut);
+e.octo_free(wuOut);
+
 e.octo_free(nsOut);
 
 e.octo_free(nnOut);

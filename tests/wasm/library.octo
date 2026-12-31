@@ -2797,3 +2797,82 @@ export "C" def wasm_aff_nested_box_rows_echo(xs: List[WVnBox]) -> List[WVnBox]:
 
 export "C" def wasm_aff_nested_opt_tree_rows_echo(xs: List[Option[WVnTree]]) -> List[Option[WVnTree]]:
     return xs
+
+struct WVtLabel:
+    text: Str
+
+enum WVtTone:
+    Silent
+    Sound(Str)
+    Duo(Int, Str)
+
+struct WVtShelf:
+    pair: (WVtLabel, WVtTone)
+    tag: Str
+
+enum WVtWrap:
+    Empty
+    Hold((WVtLabel, WVtTone))
+
+def wvt_tone_len(t: WVtTone) -> Int:
+    match t:
+        case WVtTone.Silent:
+            return 0
+        case WVtTone.Sound(s):
+            return len(s)
+        case WVtTone.Duo(n, s):
+            return n + len(s)
+
+def wvt_pair() -> (WVtLabel, WVtTone):
+    return (WVtLabel("lt"), WVtTone.Duo(4, "td"))
+
+export "C" def wasm_aff_tuple_label_tone_echo(x: (WVtLabel, WVtTone)) -> (WVtLabel, WVtTone):
+    return x
+
+export "C" def wasm_aff_tuple_label_tone_make() -> (WVtLabel, WVtTone):
+    return (WVtLabel("mk"), WVtTone.Sound("sq"))
+
+export "C" def wasm_aff_tuple_label_tone_desc(x: (WVtLabel, WVtTone)) -> Int:
+    t: WVtTone = x.1.clone()
+    a: Int = len(x.0.text) + len(x.0.text) + len(x.0.text)
+    return a + wvt_tone_len(t)
+
+export "C" def wasm_aff_tuple_nested_echo(x: ((WVtLabel, Int), Str)) -> ((WVtLabel, Int), Str):
+    return x
+
+export "C" def wasm_aff_tuple_opt_echo(x: Option[(WVtLabel, WVtTone)]) -> Option[(WVtLabel, WVtTone)]:
+    return x
+
+export "C" def wasm_aff_tuple_opt_some() -> Option[(WVtLabel, WVtTone)]:
+    return Some(wvt_pair())
+
+export "C" def wasm_aff_tuple_opt_none() -> Option[(WVtLabel, WVtTone)]:
+    o: Option[(WVtLabel, WVtTone)] = None
+    return o
+
+export "C" def wasm_aff_tuple_res_echo(x: Result[(WVtLabel, WVtTone), (WVtTone, Str)]) -> Result[(WVtLabel, WVtTone), (WVtTone, Str)]:
+    return x
+
+export "C" def wasm_aff_tuple_res_ok() -> Result[(WVtLabel, WVtTone), (WVtTone, Str)]:
+    return Ok(wvt_pair())
+
+export "C" def wasm_aff_tuple_res_err() -> Result[(WVtLabel, WVtTone), (WVtTone, Str)]:
+    return Err((WVtTone.Duo(6, "er"), "es"))
+
+export "C" def wasm_aff_tuple_rows_make() -> List[(WVtLabel, WVtTone)]:
+    return [(WVtLabel("a1"), WVtTone.Silent), (WVtLabel("b2"), WVtTone.Duo(3, "cs"))]
+
+export "C" def wasm_aff_tuple_rows_echo(xs: List[(WVtLabel, WVtTone)]) -> List[(WVtLabel, WVtTone)]:
+    return xs
+
+export "C" def wasm_aff_tuple_shelf_echo(x: WVtShelf) -> WVtShelf:
+    return x
+
+export "C" def wasm_aff_tuple_shelf_make() -> WVtShelf:
+    return WVtShelf(wvt_pair(), "sg")
+
+export "C" def wasm_aff_tuple_wrap_echo(x: WVtWrap) -> WVtWrap:
+    return x
+
+export "C" def wasm_aff_tuple_wrap_make() -> WVtWrap:
+    return WVtWrap.Hold((WVtLabel("wp"), WVtTone.Sound("ws")))

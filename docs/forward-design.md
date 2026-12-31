@@ -2952,7 +2952,10 @@ changes them.
    and affine-payload user enums to nested affine user struct and
    affine-payload user enum fields alongside scalar aggregate, affine tuple,
    and `Str` fields with recursive struct/enum row words and conversion across
-   LLVM/owned/wasm.
+   LLVM/owned/wasm; D443 extends affine structural tuples to nested affine user
+   struct and affine-payload user enum elements alongside scalar aggregate,
+   affine tuple, and `Str` elements with recursive
+   struct/enum row words and conversion across LLVM/owned/wasm.
    D393
    removes the six-GP
    parameter limit for the existing classified C shapes through the shared
@@ -4045,7 +4048,10 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    user structs and affine-payload user enums to nested affine user struct and
    affine-payload user enum fields alongside scalar aggregate, affine tuple,
    and `Str` fields with recursive struct/enum row words and conversion across
-   LLVM/owned/wasm.
+   LLVM/owned/wasm; D443 extends affine structural tuples to nested affine user
+   struct and affine-payload user enum elements alongside scalar aggregate,
+   affine tuple, and `Str` elements with recursive struct/enum row words and
+   conversion across LLVM/owned/wasm.
 2. **C9.2 widen parameter/return budgets across backends.** Add SysV stack
    argument/return handling through shared `FnAbi` descriptors in LLVM and
    owned wrappers/calls, keep wasm flattening consistent, and remove
@@ -4296,7 +4302,9 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    refreshed snapshots; D442 adds 21 `wasm_aff_nested_*` exports for affine
    user structs and affine-payload user enums with nested affine user struct
    and affine-payload user enum fields with host checks and refreshed
-   snapshots.
+   snapshots; D443 adds 16 `wasm_aff_tuple_*` exports for affine structural
+   tuples with affine user struct and affine-payload user enum elements with
+   host checks and refreshed snapshots.
 
 ### C10 — Tooling, context interfaces, verification, benchmarks, and rollout
 

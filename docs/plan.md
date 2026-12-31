@@ -1210,7 +1210,11 @@ semantics, tests, and measurements.
      struct and affine-payload user enum fields with recursive
      `%T.CStructAffine_<Name>`/`%T.CEnumAffine_<Name>` row words, recursive
      struct/enum conversion, LLVM/owned differential fixtures, and wasm
-     fixtures.
+     fixtures, and D443 extends affine structural tuples to nested affine user
+     struct and affine-payload user enum elements with recursive
+     `%T.CStructAffine_<Name>`/`%T.CEnumAffine_<Name>`/`%T.CTupleAffine<W>` row
+     words, recursive struct/enum/tuple conversion, LLVM/owned differential
+     fixtures, and wasm fixtures.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

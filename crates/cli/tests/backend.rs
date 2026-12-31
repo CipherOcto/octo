@@ -35993,3 +35993,611 @@ def main():
     let expected = "box\nduo\n9\nrb\nleaf\n11\nrl\n13\n1\n1\nrx\n17\nry\ntone_duo\nduo\n6\nrd\none\nbox\nduo\n9\nrb\nleaf\n11\nrl\n13\n1\n1\nrx\n17\nry\nthree\nt3\n1\nt4\nleaf\n21\nel\n22\n1\nsound\nst\nbox\nsilent\nleaf\n31\neb\n32\n0\n1\nel\n33\nep\nthree\ntt\n1\ntp\nsome\none\nbox\nsound\nos\nleaf\n41\nol\n42\n1\n0\nob\n43\nop\nnone\nok\nthree\nrs\n0\nrp\nerr\ntwo\nduo\n5\nrt\nleaf\n51\nrl\n52\n1\nrows\n1\nbox\nduo\n9\nrb\nleaf\n11\nrl\n13\n1\n1\nrx\n17\nry\nrows\n1\nbox\nsound\nhs\nleaf\n61\nhl\n62\n0\n1\nhb\n63\nhp\n";
     assert_eq!(stdout(&llvm_run), expected);
 }
+
+#[test]
+fn owned_library_exports_affine_tuple_affine_struct_enum_elements() {
+    let temp = TempDir::new("library-affine-tuple-affine-elements");
+    let source = temp.path().join("owned_affine_tuple_affine_elements.octo");
+    fs::write(
+        &source,
+        r##"struct Label:
+    text: Str
+
+enum Tone:
+    Silent
+    Sound(Str)
+    Duo(Int, Str)
+
+struct Shelf:
+    pair: (Label, Tone)
+    tag: Str
+
+enum Wrap:
+    Empty
+    Hold((Label, Tone))
+
+def tone_len(t: Tone) -> Int:
+    match t:
+        case Tone.Silent:
+            return 0
+        case Tone.Sound(s):
+            return len(s)
+        case Tone.Duo(n, s):
+            return n + len(s)
+
+def make_pair() -> (Label, Tone):
+    return (Label("lt"), Tone.Duo(4, "td"))
+
+export "C" def pair_echo(x: (Label, Tone)) -> (Label, Tone):
+    return x
+
+export "C" def pair_make() -> (Label, Tone):
+    return make_pair()
+
+export "C" def pair_desc(x: (Label, Tone)) -> Int:
+    t: Tone = x.1.clone()
+    return len(x.0.text) + tone_len(t)
+
+export "C" def nested_echo(x: ((Label, Int), Str)) -> ((Label, Int), Str):
+    return x
+
+export "C" def opt_pair_echo(x: Option[(Label, Tone)]) -> Option[(Label, Tone)]:
+    return x
+
+export "C" def opt_pair_some() -> Option[(Label, Tone)]:
+    return Some(make_pair())
+
+export "C" def opt_pair_none() -> Option[(Label, Tone)]:
+    o: Option[(Label, Tone)] = None
+    return o
+
+export "C" def res_pair_echo(x: Result[(Label, Tone), (Tone, Str)]) -> Result[(Label, Tone), (Tone, Str)]:
+    return x
+
+export "C" def res_pair_ok() -> Result[(Label, Tone), (Tone, Str)]:
+    return Ok(make_pair())
+
+export "C" def res_pair_err() -> Result[(Label, Tone), (Tone, Str)]:
+    return Err((Tone.Duo(6, "er"), "es"))
+
+export "C" def pair_rows_echo(xs: List[(Label, Tone)]) -> List[(Label, Tone)]:
+    return xs
+
+export "C" def pair_rows_make() -> List[(Label, Tone)]:
+    return [(Label("a1"), Tone.Silent), (Label("b2"), Tone.Duo(3, "cs"))]
+
+export "C" def shelf_echo(x: Shelf) -> Shelf:
+    return x
+
+export "C" def shelf_make() -> Shelf:
+    return Shelf(make_pair(), "sg")
+
+export "C" def wrap_echo(x: Wrap) -> Wrap:
+    return x
+
+export "C" def wrap_make() -> Wrap:
+    return Wrap.Hold(make_pair())
+
+def main():
+    print(0)
+"##,
+    )
+    .expect("write affine tuple affine elements library fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let owned_archive = temp.path().join("libafftupleaffown.a");
+    let llvm_archive = temp.path().join("libafftupleaffllvm.a");
+    for (backend, archive) in [(Some("owned"), &owned_archive), (None, &llvm_archive)] {
+        let build = octo(backend)
+            .args([
+                "build",
+                source_str,
+                "--library",
+                "-o",
+                archive.to_str().unwrap(),
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "library build failed: {}",
+            stderr(&build)
+        );
+    }
+    let runtime = temp.path().join("libocto_runtime_host.a");
+    let runtime_build = octo(None)
+        .args(["runtime", "--host", "-o"])
+        .arg(&runtime)
+        .output()
+        .expect("octo runtime starts");
+    assert!(
+        runtime_build.status.success(),
+        "host runtime write failed: {}",
+        stderr(&runtime_build)
+    );
+    let host_source = temp.path().join("host.rs");
+    fs::write(
+        &host_source,
+        r##"#[repr(C)]
+#[derive(Clone, Copy)]
+struct TpRow { w: [i64; 7] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct NestedRow { w: [i64; 6] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct OptTpRow { w: [i64; 8] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ResTpRow { w: [i64; 8] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ShelfRow { w: [i64; 9] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct WrapRow { w: [i64; 8] }
+#[repr(C)]
+struct CList { ptr: *mut u8, len: i64 }
+unsafe extern "C" {
+    fn pair_echo(x: TpRow) -> TpRow;
+    fn pair_make() -> TpRow;
+    fn pair_desc(x: TpRow) -> i64;
+    fn nested_echo(x: NestedRow) -> NestedRow;
+    fn opt_pair_echo(x: OptTpRow) -> OptTpRow;
+    fn opt_pair_some() -> OptTpRow;
+    fn opt_pair_none() -> OptTpRow;
+    fn res_pair_echo(x: ResTpRow) -> ResTpRow;
+    fn res_pair_ok() -> ResTpRow;
+    fn res_pair_err() -> ResTpRow;
+    fn pair_rows_echo(xs: CList) -> CList;
+    fn pair_rows_make() -> CList;
+    fn shelf_echo(x: ShelfRow) -> ShelfRow;
+    fn shelf_make() -> ShelfRow;
+    fn wrap_echo(x: WrapRow) -> WrapRow;
+    fn wrap_make() -> WrapRow;
+    fn octo_alloc(size: i64) -> *mut u8;
+    fn octo_free(ptr: *mut u8);
+    fn octo_runtime_finish();
+}
+fn alloc_str(s: &str) -> (i64, i64) {
+    let p = unsafe { octo_alloc(s.len() as i64) };
+    if !s.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), p, s.len()) };
+    }
+    (p as i64, s.len() as i64)
+}
+fn read_str(ptr: i64, len: i64) -> String {
+    let bytes = if ptr == 0 || len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(ptr as *const u8, len as usize) }.to_vec()
+    };
+    if ptr != 0 {
+        unsafe { octo_free(ptr as *mut u8) };
+    }
+    String::from_utf8(bytes).unwrap()
+}
+fn show_tone(w: &[i64], off: usize) -> String {
+    match w[off] {
+        0 => "tone:silent".to_string(),
+        1 => format!("tone:sound({})", read_str(w[off + 1], w[off + 2])),
+        2 => format!(
+            "tone:duo({},{})",
+            w[off + 1],
+            read_str(w[off + 2], w[off + 3])
+        ),
+        t => format!("tone:bad({t})"),
+    }
+}
+fn show_pair(w: &[i64], off: usize) -> String {
+    let label = read_str(w[off], w[off + 1]);
+    let tone = show_tone(w, off + 3);
+    format!("pair({label};{tone})")
+}
+fn show_opt_pair(w: &[i64], off: usize) -> String {
+    if w[off] == 0 {
+        format!("some[{}]", show_pair(w, off + 1))
+    } else {
+        "none".to_string()
+    }
+}
+fn show_res_pair(w: &[i64], off: usize) -> String {
+    if w[off] == 0 {
+        format!("ok[{}]", show_pair(w, off + 1))
+    } else {
+        let tone = show_tone(w, off + 1);
+        let text = read_str(w[off + 5], w[off + 6]);
+        format!("err[{tone},{text}]")
+    }
+}
+fn show_shelf(w: &[i64], off: usize) -> String {
+    let pair = show_pair(w, off);
+    let tag = read_str(w[off + 7], w[off + 8]);
+    format!("shelf({pair};{tag})")
+}
+fn show_wrap(w: &[i64], off: usize) -> String {
+    match w[off] {
+        0 => "empty".to_string(),
+        1 => format!("hold({})", show_pair(w, off + 1)),
+        t => format!("wrap:bad({t})"),
+    }
+}
+fn show_rows(ptr: *mut u8, len: i64) -> String {
+    let mut out = Vec::new();
+    for i in 0..len as usize {
+        let row = unsafe { std::slice::from_raw_parts(ptr.add(i * 56) as *const i64, 7) };
+        out.push(show_pair(row, 0));
+    }
+    format!("{len}:{}", out.join(";"))
+}
+fn main() {
+    let made = unsafe { pair_make() };
+    println!("pair_make={}", show_pair(&made.w, 0));
+    let (p1, l1) = alloc_str("lt2");
+    let (p2, l2) = alloc_str("du2");
+    let echoed = unsafe {
+        pair_echo(TpRow {
+            w: [p1, l1, 0, 2, 6, p2, l2],
+        })
+    };
+    println!("pair_echo={}", show_pair(&echoed.w, 0));
+    let (p1, l1) = alloc_str("xy");
+    let (p2, l2) = alloc_str("zz");
+    let desc = unsafe { pair_desc(TpRow { w: [p1, l1, 0, 2, 6, p2, l2] }) };
+    println!("pair_desc={desc}");
+    let (p1, l1) = alloc_str("nl");
+    let (p2, l2) = alloc_str("ns");
+    let nested = unsafe {
+        nested_echo(NestedRow {
+            w: [p1, l1, 0, 42, p2, l2],
+        })
+    };
+    println!(
+        "nested_echo=nested({},{},{})",
+        read_str(nested.w[0], nested.w[1]),
+        nested.w[3],
+        read_str(nested.w[4], nested.w[5])
+    );
+    let some = unsafe { opt_pair_some() };
+    println!("opt_pair_some={}", show_opt_pair(&some.w, 0));
+    let none = unsafe { opt_pair_none() };
+    println!("opt_pair_none={}", show_opt_pair(&none.w, 0));
+    let (p1, l1) = alloc_str("op");
+    let (p2, l2) = alloc_str("od");
+    let opt_echo = unsafe {
+        opt_pair_echo(OptTpRow {
+            w: [0, p1, l1, 0, 1, p2, l2, 0],
+        })
+    };
+    println!("opt_pair_echo={}", show_opt_pair(&opt_echo.w, 0));
+    let ok = unsafe { res_pair_ok() };
+    println!("res_pair_ok={}", show_res_pair(&ok.w, 0));
+    let err = unsafe { res_pair_err() };
+    println!("res_pair_err={}", show_res_pair(&err.w, 0));
+    let (p1, l1) = alloc_str("ek");
+    let (p2, l2) = alloc_str("ed");
+    let res_echo = unsafe {
+        res_pair_echo(ResTpRow {
+            w: [0, p1, l1, 0, 1, p2, l2, 0],
+        })
+    };
+    println!("res_pair_echo={}", show_res_pair(&res_echo.w, 0));
+    let rows = unsafe { pair_rows_make() };
+    println!("pair_rows_make={}", show_rows(rows.ptr, rows.len));
+    unsafe { octo_free(rows.ptr) };
+    let (s1p, s1l) = alloc_str("h1");
+    let (s2p, s2l) = alloc_str("h2");
+    let (s3p, s3l) = alloc_str("h3");
+    let (s4p, s4l) = alloc_str("h4");
+    let p = unsafe { octo_alloc(56 * 2) };
+    let w0: [i64; 7] = [s1p, s1l, 0, 1, s2p, s2l, 0];
+    let w1: [i64; 7] = [s3p, s3l, 0, 2, 5, s4p, s4l];
+    unsafe {
+        std::ptr::copy_nonoverlapping(w0.as_ptr() as *const u8, p, 56);
+        std::ptr::copy_nonoverlapping(w1.as_ptr() as *const u8, p.add(56), 56);
+    }
+    let rr = unsafe { pair_rows_echo(CList { ptr: p, len: 2 }) };
+    println!("pair_rows_echo={}", show_rows(rr.ptr, rr.len));
+    unsafe { octo_free(rr.ptr) };
+    let shelf = unsafe { shelf_make() };
+    println!("shelf_make={}", show_shelf(&shelf.w, 0));
+    let (p1, l1) = alloc_str("sl");
+    let (p2, l2) = alloc_str("sd");
+    let (p3, l3) = alloc_str("st");
+    let shelf_out = unsafe {
+        shelf_echo(ShelfRow {
+            w: [p1, l1, 0, 2, 8, p2, l2, p3, l3],
+        })
+    };
+    println!("shelf_echo={}", show_shelf(&shelf_out.w, 0));
+    let wrap = unsafe { wrap_make() };
+    println!("wrap_make={}", show_wrap(&wrap.w, 0));
+    let (p1, l1) = alloc_str("wl");
+    let (p2, l2) = alloc_str("wd");
+    let wrap_out = unsafe {
+        wrap_echo(WrapRow {
+            w: [1, p1, l1, 0, 2, 7, p2, l2],
+        })
+    };
+    println!("wrap_echo={}", show_wrap(&wrap_out.w, 0));
+    let empty = unsafe { wrap_echo(WrapRow { w: [0; 8] }) };
+    println!("wrap_empty={}", show_wrap(&empty.w, 0));
+    unsafe { octo_runtime_finish() };
+}
+
+"##,
+    )
+    .expect("write affine tuple affine elements host fixture");
+    let owned_host = compile_host_exe(&host_source, &temp, "static=afftupleaffown", "host-owned");
+    let llvm_host = compile_host_exe(&host_source, &temp, "static=afftupleaffllvm", "host-llvm");
+    let owned_ran = Command::new(&owned_host).output().expect("owned host runs");
+    let llvm_ran = Command::new(&llvm_host).output().expect("llvm host runs");
+    assert_eq!(
+        owned_ran.status.code(),
+        Some(0),
+        "owned stderr: {}",
+        stderr(&owned_ran)
+    );
+    assert_eq!(stderr(&owned_ran), "");
+    assert_eq!(
+        llvm_ran.status.code(),
+        Some(0),
+        "llvm stderr: {}",
+        stderr(&llvm_ran)
+    );
+    assert_eq!(stderr(&llvm_ran), "");
+    assert_eq!(
+        stdout(&owned_ran),
+        stdout(&llvm_ran),
+        "owned and LLVM library host outputs differ"
+    );
+    let expected = "pair_make=pair(lt;tone:duo(4,td))\npair_echo=pair(lt2;tone:duo(6,du2))\npair_desc=10\nnested_echo=nested(nl,42,ns)\nopt_pair_some=some[pair(lt;tone:duo(4,td))]\nopt_pair_none=none\nopt_pair_echo=some[pair(op;tone:sound(od))]\nres_pair_ok=ok[pair(lt;tone:duo(4,td))]\nres_pair_err=err[tone:duo(6,er),es]\nres_pair_echo=ok[pair(ek;tone:sound(ed))]\npair_rows_make=2:pair(a1;tone:silent);pair(b2;tone:duo(3,cs))\npair_rows_echo=2:pair(h1;tone:sound(h2));pair(h3;tone:duo(5,h4))\nshelf_make=shelf(pair(lt;tone:duo(4,td));sg)\nshelf_echo=shelf(pair(sl;tone:duo(8,sd));st)\nwrap_make=hold(pair(lt;tone:duo(4,td)))\nwrap_echo=hold(pair(wl;tone:duo(7,wd)))\nwrap_empty=empty\n";
+    assert_eq!(stdout(&owned_ran), expected);
+    assert_eq!(stdout(&llvm_ran), expected);
+}
+
+#[test]
+fn owned_extern_c_affine_tuple_affine_struct_enum_elements_match_llvm() {
+    let temp = TempDir::new("extern-affine-tuple-affine-elements");
+    let bridge_source = temp.path().join("bridge.rs");
+    fs::write(
+        &bridge_source,
+        r##"#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct TpRow { pub w: [i64; 7] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct NestedRow { pub w: [i64; 6] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct OptTpRow { pub w: [i64; 8] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ResTpRow { pub w: [i64; 8] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ShelfRow { pub w: [i64; 9] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct WrapRow { pub w: [i64; 8] }
+#[repr(C)]
+pub struct CList { pub ptr: *mut u8, pub len: i64 }
+unsafe extern "C" {
+    fn octo_alloc(size: i64) -> *mut u8;
+}
+fn alloc_str(s: &str) -> (i64, i64) {
+    let p = unsafe { octo_alloc(s.len() as i64) };
+    if !s.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), p, s.len()) };
+    }
+    (p as i64, s.len() as i64)
+}
+fn make_pair(label: &str, n: i64, text: &str) -> TpRow {
+    let (lp, ll) = alloc_str(label);
+    let (tp, tl) = alloc_str(text);
+    TpRow {
+        w: [lp, ll, 0, 2, n, tp, tl],
+    }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_pair_echo(x: TpRow) -> TpRow { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_pair_make() -> TpRow { make_pair("lt", 4, "td") }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_nested_echo(x: NestedRow) -> NestedRow { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_pair_echo(x: OptTpRow) -> OptTpRow { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_pair_make() -> OptTpRow {
+    let p = make_pair("om", 3, "od");
+    let mut w = [0i64; 8];
+    w[0] = 0;
+    w[1..8].copy_from_slice(&p.w);
+    OptTpRow { w }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_pair_echo(x: ResTpRow) -> ResTpRow { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_pair_make_err() -> ResTpRow {
+    let (tp, tl) = alloc_str("rx");
+    let (sp, sl) = alloc_str("ry");
+    ResTpRow {
+        w: [1, 1, tp, tl, 0, sp, sl, 0],
+    }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_pair_rows_echo(xs: CList) -> CList { xs }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_pair_rows_make() -> CList {
+    let a = make_pair("r1", 2, "ra");
+    let b = make_pair("r2", 5, "rb");
+    let ptr = unsafe { octo_alloc(112) };
+    unsafe {
+        (ptr as *mut TpRow).write(a);
+        (ptr.add(56) as *mut TpRow).write(b);
+    }
+    CList { ptr, len: 2 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_shelf_echo(x: ShelfRow) -> ShelfRow { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_shelf_make() -> ShelfRow {
+    let p = make_pair("sm", 9, "sd");
+    let (gp, gl) = alloc_str("sg");
+    let mut w = [0i64; 9];
+    w[0..7].copy_from_slice(&p.w);
+    w[7] = gp;
+    w[8] = gl;
+    ShelfRow { w }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_wrap_echo(x: WrapRow) -> WrapRow { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_wrap_make() -> WrapRow {
+    let p = make_pair("wm", 6, "ws");
+    let mut w = [0i64; 8];
+    w[0] = 1;
+    w[1..8].copy_from_slice(&p.w);
+    WrapRow { w }
+}
+"##,
+    )
+    .expect("write affine tuple affine elements bridge");
+    let bridge = temp.path().join("libocto_affine_tuple_affine_bridge.so");
+    compile_bridge_cdylib(&bridge_source, &bridge);
+    let source = temp.path().join("extern_affine_tuple_affine_elements.octo");
+    fs::write(
+        &source,
+        r##"struct Label:
+    text: Str
+
+enum Tone:
+    Silent
+    Sound(Str)
+    Duo(Int, Str)
+
+struct Shelf:
+    pair: (Label, Tone)
+    tag: Str
+
+enum Wrap:
+    Empty
+    Hold((Label, Tone))
+
+extern "C":
+    def rs_pair_echo(x: (Label, Tone)) -> (Label, Tone)
+    def rs_pair_make() -> (Label, Tone)
+    def rs_nested_echo(x: ((Label, Int), Str)) -> ((Label, Int), Str)
+    def rs_opt_pair_echo(x: Option[(Label, Tone)]) -> Option[(Label, Tone)]
+    def rs_opt_pair_make() -> Option[(Label, Tone)]
+    def rs_res_pair_echo(x: Result[(Label, Tone), (Tone, Str)]) -> Result[(Label, Tone), (Tone, Str)]
+    def rs_res_pair_make_err() -> Result[(Label, Tone), (Tone, Str)]
+    def rs_pair_rows_echo(xs: List[(Label, Tone)]) -> List[(Label, Tone)]
+    def rs_pair_rows_make() -> List[(Label, Tone)]
+    def rs_shelf_echo(x: Shelf) -> Shelf
+    def rs_shelf_make() -> Shelf
+    def rs_wrap_echo(x: Wrap) -> Wrap
+    def rs_wrap_make() -> Wrap
+
+def show_tone(t: Tone):
+    match t:
+        case Tone.Silent:
+            print("silent")
+        case Tone.Sound(s):
+            print("sound")
+            print(s)
+        case Tone.Duo(n, s):
+            print("duo")
+            print(n)
+            print(s)
+
+def show_pair(p: (Label, Tone)):
+    print("pair")
+    print(p.0.text)
+    show_tone(p.1.clone())
+
+def show_opt_pair(o: Option[(Label, Tone)]):
+    match o:
+        case Some(p):
+            print("some")
+            show_pair(p)
+        case None:
+            print("none")
+
+def show_res_pair(r: Result[(Label, Tone), (Tone, Str)]):
+    match r:
+        case Ok(p):
+            print("ok")
+            show_pair(p)
+        case Err(e):
+            print("err")
+            show_tone(e.0.clone())
+            print(e.1)
+
+def show_shelf(s: Shelf):
+    print("shelf")
+    show_pair(s.pair.clone())
+    print(s.tag)
+
+def show_wrap(w: Wrap):
+    match w:
+        case Wrap.Empty:
+            print("empty")
+        case Wrap.Hold(p):
+            print("hold")
+            show_pair(p)
+
+def show_nested(x: ((Label, Int), Str)):
+    print("nested")
+    print(x.0.0.text)
+    print(x.0.1)
+    print(x.1)
+
+def show_rows(xs: List[(Label, Tone)]):
+    print("rows")
+    print(len(xs))
+    for i in 0..len(xs):
+        row: (Label, Tone) = xs[i].clone()
+        show_pair(row)
+
+def main():
+    show_pair(rs_pair_echo((Label("el"), Tone.Duo(5, "ed"))))
+    show_pair(rs_pair_make())
+    show_nested(rs_nested_echo(((Label("nl"), 7), "ns")))
+    show_opt_pair(rs_opt_pair_make())
+    none_v: Option[(Label, Tone)] = None
+    show_opt_pair(rs_opt_pair_echo(none_v))
+    show_opt_pair(rs_opt_pair_echo(Some((Label("op"), Tone.Sound("os")))))
+    show_res_pair(rs_res_pair_echo(Ok((Label("ro"), Tone.Silent))))
+    show_res_pair(rs_res_pair_make_err())
+    show_shelf(rs_shelf_echo(Shelf((Label("sl"), Tone.Duo(2, "sd")), "st")))
+    show_shelf(rs_shelf_make())
+    show_wrap(rs_wrap_echo(Wrap.Empty))
+    show_wrap(rs_wrap_echo(Wrap.Hold((Label("wh"), Tone.Sound("ws")))))
+    show_wrap(rs_wrap_make())
+    show_rows(rs_pair_rows_make())
+    rows_in: List[(Label, Tone)] = [(Label("h1"), Tone.Sound("h2")), (Label("h3"), Tone.Duo(5, "h4"))]
+    show_rows(rs_pair_rows_echo(rows_in))
+"##,
+    )
+    .expect("write extern affine tuple affine elements fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let bridge_str = bridge.to_str().expect("utf-8 path");
+    let llvm_run = octo(None)
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("llvm run starts");
+    let owned_run = octo(Some("owned"))
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("owned run starts");
+    assert_eq!(
+        owned_run.status.code(),
+        llvm_run.status.code(),
+        "exit mismatch; owned stderr: {}",
+        stderr(&owned_run)
+    );
+    assert_eq!(stdout(&owned_run), stdout(&llvm_run), "stdout mismatch");
+    assert_eq!(stderr(&owned_run), stderr(&llvm_run), "stderr mismatch");
+    let expected = "pair\nel\nduo\n5\ned\npair\nlt\nduo\n4\ntd\nnested\nnl\n7\nns\nsome\npair\nom\nduo\n3\nod\nnone\nsome\npair\nop\nsound\nos\nok\npair\nro\nsilent\nerr\nsound\nrx\nry\nshelf\npair\nsl\nduo\n2\nsd\nst\nshelf\npair\nsm\nduo\n9\nsd\nsg\nempty\nhold\npair\nwh\nsound\nws\nhold\npair\nwm\nduo\n6\nws\nrows\n2\npair\nr1\nduo\n2\nra\npair\nr2\nduo\n5\nrb\nrows\n2\npair\nh1\nsound\nh2\npair\nh3\nduo\n5\nh4\n";
+    assert_eq!(stdout(&llvm_run), expected);
+}

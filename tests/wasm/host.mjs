@@ -11336,9 +11336,281 @@ e.wasm_aff_nested_box_rows_make(wnOut);
   console.log(`wasm_aff_nested_opt_tree_rows_echo=${got}`);
   if (list.ptr) e.octo_free(list.ptr);
 }
+// D443: affine structural tuple elements accepting affine user structs and
+// affine-payload user enums.
+function showWVtToneAt(base) {
+  const w = readCWordsRow(base, 4);
+  if (w[0] === 0) return "tone:silent";
+  if (w[0] === 1) return `tone:sound(${wvnRead(w[1], w[2])})`;
+  if (w[0] === 2) return `tone:duo(${w[1]},${wvnRead(w[2], w[3])})`;
+  return `tone:bad(${w.join(",")})`;
+}
+function showWVtPairAt(base) {
+  const w = readCWordsRow(base, 7);
+  const label = wvnRead(w[0], w[1]);
+  const tone = showWVtToneAt(base + 24);
+  return `pair(${label};${tone})`;
+}
+function showWVtNestedAt(base) {
+  const w = readCWordsRow(base, 6);
+  return `nested(${wvnRead(w[0], w[1])},${w[3]},${wvnRead(w[4], w[5])})`;
+}
+function showWVtOptAt(base) {
+  const w = readCWordsRow(base, 8);
+  if (w[0] === 0) return `some[${showWVtPairAt(base + 8)}]`;
+  return "none";
+}
+function showWVtResAt(base) {
+  const w = readCWordsRow(base, 8);
+  if (w[0] === 0) return `ok[${showWVtPairAt(base + 8)}]`;
+  const tone = showWVtToneAt(base + 8);
+  const text = wvnRead(w[5], w[6]);
+  return `err[${tone},${text}]`;
+}
+function showWVtShelfAt(base) {
+  const w = readCWordsRow(base, 9);
+  const pair = showWVtPairAt(base);
+  const tag = wvnRead(w[7], w[8]);
+  return `shelf(${pair};${tag})`;
+}
+function showWVtWrapAt(base) {
+  const w = readCWordsRow(base, 8);
+  if (w[0] === 0) return "empty";
+  if (w[0] === 1) return `hold(${showWVtPairAt(base + 8)})`;
+  return `wrap:bad(${w.join(",")})`;
+}
+function showWVtPairRows(list) {
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    rows.push(showWVtPairAt(list.ptr + index * 56));
+  }
+  return `${list.len}:${rows.join(";")}`;
+}
+const wtrOut = e.octo_alloc(320n);
+{
+  const s1 = allocString("lt2");
+  const s2 = allocString("du2");
+  e.wasm_aff_tuple_label_tone_echo(
+    wtrOut,
+    BigInt(s1.ptr),
+    BigInt(s1.len),
+    0n,
+    2n,
+    6n,
+    BigInt(s2.ptr),
+    BigInt(s2.len),
+  );
+  const got = showWVtPairAt(wtrOut);
+  check(got === "pair(lt2;tone:duo(6,du2))", `aff tuple echo ${got}`);
+  console.log(`wasm_aff_tuple_label_tone_echo=${got}`);
+}
+e.wasm_aff_tuple_label_tone_make(wtrOut);
+{
+  const got = showWVtPairAt(wtrOut);
+  check(got === "pair(mk;tone:sound(sq))", `aff tuple make ${got}`);
+  console.log(`wasm_aff_tuple_label_tone_make=${got}`);
+}
+{
+  const s1 = allocString("xy");
+  const s2 = allocString("zz");
+  const got = Number(
+    e.wasm_aff_tuple_label_tone_desc(
+      BigInt(s1.ptr),
+      BigInt(s1.len),
+      0n,
+      2n,
+      6n,
+      BigInt(s2.ptr),
+      BigInt(s2.len),
+    ),
+  );
+  check(got === 14, `aff tuple desc ${got}`);
+  console.log(`wasm_aff_tuple_label_tone_desc=${got}`);
+}
+{
+  const s1 = allocString("nl");
+  const s2 = allocString("ns");
+  e.wasm_aff_tuple_nested_echo(
+    wtrOut,
+    BigInt(s1.ptr),
+    BigInt(s1.len),
+    0n,
+    42n,
+    BigInt(s2.ptr),
+    BigInt(s2.len),
+  );
+  const got = showWVtNestedAt(wtrOut);
+  check(got === "nested(nl,42,ns)", `aff tuple nested echo ${got}`);
+  console.log(`wasm_aff_tuple_nested_echo=${got}`);
+}
+e.wasm_aff_tuple_opt_some(wtrOut);
+{
+  const got = showWVtOptAt(wtrOut);
+  check(got === "some[pair(lt;tone:duo(4,td))]", `aff tuple opt some ${got}`);
+  console.log(`wasm_aff_tuple_opt_some=${got}`);
+}
+e.wasm_aff_tuple_opt_none(wtrOut);
+{
+  const got = showWVtOptAt(wtrOut);
+  check(got === "none", `aff tuple opt none ${got}`);
+  console.log(`wasm_aff_tuple_opt_none=${got}`);
+}
+{
+  const s1 = allocString("op");
+  const s2 = allocString("od");
+  e.wasm_aff_tuple_opt_echo(
+    wtrOut,
+    0n,
+    BigInt(s1.ptr),
+    BigInt(s1.len),
+    0n,
+    2n,
+    9n,
+    BigInt(s2.ptr),
+    BigInt(s2.len),
+  );
+  const got = showWVtOptAt(wtrOut);
+  check(got === "some[pair(op;tone:duo(9,od))]", `aff tuple opt echo ${got}`);
+  console.log(`wasm_aff_tuple_opt_echo=${got}`);
+}
+e.wasm_aff_tuple_res_ok(wtrOut);
+{
+  const got = showWVtResAt(wtrOut);
+  check(got === "ok[pair(lt;tone:duo(4,td))]", `aff tuple res ok ${got}`);
+  console.log(`wasm_aff_tuple_res_ok=${got}`);
+}
+e.wasm_aff_tuple_res_err(wtrOut);
+{
+  const got = showWVtResAt(wtrOut);
+  check(got === "err[tone:duo(6,er),es]", `aff tuple res err ${got}`);
+  console.log(`wasm_aff_tuple_res_err=${got}`);
+}
+{
+  const s1 = allocString("ek");
+  const s2 = allocString("ed");
+  e.wasm_aff_tuple_res_echo(
+    wtrOut,
+    0n,
+    BigInt(s1.ptr),
+    BigInt(s1.len),
+    0n,
+    1n,
+    BigInt(s2.ptr),
+    BigInt(s2.len),
+    0n,
+  );
+  const got = showWVtResAt(wtrOut);
+  check(got === "ok[pair(ek;tone:sound(ed))]", `aff tuple res echo ${got}`);
+  console.log(`wasm_aff_tuple_res_echo=${got}`);
+}
+e.wasm_aff_tuple_rows_make(wtrOut);
+{
+  const list = readCList(wtrOut);
+  const got = showWVtPairRows(list);
+  check(
+    got === "2:pair(a1;tone:silent);pair(b2;tone:duo(3,cs))",
+    `aff tuple rows make ${got}`,
+  );
+  console.log(`wasm_aff_tuple_rows_make=${got}`);
+  if (list.ptr) e.octo_free(list.ptr);
+}
+{
+  const s1 = allocString("h1");
+  const s2 = allocString("h2");
+  const s3 = allocString("h3");
+  const s4 = allocString("h4");
+  const rows = allocQwordRows(
+    [
+      [s1.ptr, s1.len, 0, 1, s2.ptr, s2.len, 0],
+      [s3.ptr, s3.len, 0, 2, 5, s4.ptr, s4.len],
+    ],
+    7,
+  );
+  e.wasm_aff_tuple_rows_echo(wtrOut, rows.ptr, BigInt(rows.len));
+  const list = readCList(wtrOut);
+  const got = showWVtPairRows(list);
+  check(
+    got === "2:pair(h1;tone:sound(h2));pair(h3;tone:duo(5,h4))",
+    `aff tuple rows echo ${got}`,
+  );
+  console.log(`wasm_aff_tuple_rows_echo=${got}`);
+  if (list.ptr) e.octo_free(list.ptr);
+}
+e.wasm_aff_tuple_shelf_make(wtrOut);
+{
+  const got = showWVtShelfAt(wtrOut);
+  check(got === "shelf(pair(lt;tone:duo(4,td));sg)", `aff tuple shelf make ${got}`);
+  console.log(`wasm_aff_tuple_shelf_make=${got}`);
+}
+{
+  const s1 = allocString("sl");
+  const s2 = allocString("sd");
+  const s3 = allocString("st");
+  e.wasm_aff_tuple_shelf_echo(
+    wtrOut,
+    BigInt(s1.ptr),
+    BigInt(s1.len),
+    0n,
+    2n,
+    8n,
+    BigInt(s2.ptr),
+    BigInt(s2.len),
+    BigInt(s3.ptr),
+    BigInt(s3.len),
+  );
+  const got = showWVtShelfAt(wtrOut);
+  check(
+    got === "shelf(pair(sl;tone:duo(8,sd));st)",
+    `aff tuple shelf echo ${got}`,
+  );
+  console.log(`wasm_aff_tuple_shelf_echo=${got}`);
+}
+e.wasm_aff_tuple_wrap_make(wtrOut);
+{
+  const got = showWVtWrapAt(wtrOut);
+  check(got === "hold(pair(wp;tone:sound(ws)))", `aff tuple wrap make ${got}`);
+  console.log(`wasm_aff_tuple_wrap_make=${got}`);
+}
+{
+  const s1 = allocString("wl");
+  const s2 = allocString("wd");
+  e.wasm_aff_tuple_wrap_echo(
+    wtrOut,
+    1n,
+    BigInt(s1.ptr),
+    BigInt(s1.len),
+    0n,
+    2n,
+    7n,
+    BigInt(s2.ptr),
+    BigInt(s2.len),
+  );
+  const got = showWVtWrapAt(wtrOut);
+  check(got === "hold(pair(wl;tone:duo(7,wd)))", `aff tuple wrap echo ${got}`);
+  console.log(`wasm_aff_tuple_wrap_echo=${got}`);
+}
+{
+  e.wasm_aff_tuple_wrap_echo(
+    wtrOut,
+    0n,
+    0n,
+    0n,
+    0n,
+    0n,
+    0n,
+    0n,
+    0n,
+  );
+  const got = showWVtWrapAt(wtrOut);
+  check(got === "empty", `aff tuple wrap empty ${got}`);
+  console.log(`wasm_aff_tuple_wrap_empty=${got}`);
+}
+e.octo_free(wtrOut);
+
 e.octo_free(wnOut);
 
 e.octo_free(nsOut);
+
 
 e.octo_free(nnOut);
 

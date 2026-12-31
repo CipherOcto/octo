@@ -307,9 +307,9 @@ fn is_c_abi_scalar_tuple_payload(ty: &Type) -> bool {
 }
 
 /// True when `ty` is a structural tuple shape with at least two elements
-/// whose leaves are `Int`, `Bool`, `Str`, scalar user structs, fixed-width
-/// scalar vectors, or nested scalar/affine structural tuples recursively
-/// (D428, D439).
+/// whose leaves are `Int`, `Bool`, `Str`, scalar/affine user structs,
+/// affine-payload user enums, fixed-width scalar vectors, or nested
+/// scalar/affine structural tuples recursively (D428, D439, D443).
 fn is_c_abi_tuple_shape(ty: &Type) -> bool {
     let Type::Tuple(elems) = ty else {
         return false;
@@ -317,7 +317,8 @@ fn is_c_abi_tuple_shape(ty: &Type) -> bool {
     elems.len() >= 2
         && elems.iter().all(|elem| match elem {
             Type::Int | Type::Bool | Type::Str => true,
-            Type::Struct { .. } => is_c_abi_scalar_struct(elem),
+            Type::Struct { .. } => is_c_abi_scalar_struct(elem) || is_c_abi_affine_struct(elem),
+            Type::Enum { .. } => is_c_abi_affine_user_enum(elem),
             Type::Vector { .. } => is_c_abi_scalar_vector(elem),
             Type::Tuple(_) => is_c_abi_scalar_tuple(elem) || is_c_abi_affine_tuple(elem),
             _ => false,
@@ -333,6 +334,8 @@ fn c_abi_tuple_has_str(ty: &Type) -> bool {
     }
     elems.iter().any(|elem| match elem {
         Type::Str => true,
+        Type::Struct { .. } => is_c_abi_affine_struct(elem),
+        Type::Enum { .. } => is_c_abi_affine_user_enum(elem),
         Type::Tuple(_) => c_abi_tuple_has_str(elem),
         _ => false,
     })
@@ -6223,14 +6226,14 @@ mod tests {
         }
         let label = Type::Struct {
             name: "Label".to_string(),
-            fields: vec![Type::Str],
+            fields: vec![Type::Str, Type::List(Box::new(Type::Int))],
         };
         for bad in [
             Type::Tuple(vec![label.clone(), Type::Str]),
             Type::Tuple(vec![
                 Type::Enum {
                     name: "E".to_string(),
-                    variants: vec![vec![Type::Str]],
+                    variants: vec![vec![Type::Int]],
                 },
                 Type::Str,
             ]),
@@ -6313,7 +6316,7 @@ mod tests {
         }
         let label = Type::Struct {
             name: "Label".to_string(),
-            fields: vec![Type::Str],
+            fields: vec![Type::Str, Type::List(Box::new(Type::Int))],
         };
         for bad in [
             Type::Struct {
@@ -6549,7 +6552,7 @@ mod tests {
                     Type::Tuple(vec![
                         Type::Struct {
                             name: "Label".to_string(),
-                            fields: vec![Type::Str],
+                            fields: vec![Type::Str, Type::List(Box::new(Type::Int))],
                         },
                         Type::Str,
                     ]),
@@ -6573,6 +6576,67 @@ mod tests {
                     .is_err(),
                 "{bad}"
             );
+        }
+    }
+
+    #[test]
+    fn classifies_affine_tuple_affine_struct_enum_elements() {
+        let small = Type::Struct {
+            name: "Small".to_string(),
+            fields: vec![Type::Int, Type::Bool],
+        };
+        let label = Type::Struct {
+            name: "Label".to_string(),
+            fields: vec![Type::Str],
+        };
+        let tone = Type::Enum {
+            name: "Tone".to_string(),
+            variants: vec![vec![], vec![Type::Str], vec![Type::Int, Type::Str]],
+        };
+        let lt = Type::Tuple(vec![label.clone(), tone.clone()]);
+        let ts = Type::Tuple(vec![tone, Type::Str]);
+        for (ty, class) in [
+            (lt.clone(), AbiClass::AffineTuple),
+            (Type::Option(Box::new(lt.clone())), AbiClass::TupleOption),
+            (
+                Type::Result(Box::new(lt.clone()), Box::new(ts)),
+                AbiClass::TupleResult,
+            ),
+            (Type::List(Box::new(lt.clone())), AbiClass::List),
+        ] {
+            let function = Function {
+                symbol: "octo_fn_affine_tuple_affine_struct_enum".to_string(),
+                entry: 0,
+                params: vec![(VReg(0), ty.clone())],
+                ret_ty: ty.clone(),
+                blocks: vec![Block {
+                    id: 0,
+                    insts: Vec::new(),
+                    terminator: Terminator::Return(None),
+                }],
+            };
+            let sig = function
+                .export_signature(AbiFlavor::C, "affine_tuple_affine_struct_enum")
+                .expect("affine tuple affine struct/enum element C signature");
+            assert_eq!(sig.params[0].abi_class, class);
+            assert_eq!(sig.params[0].ownership, AbiOwnership::Owned);
+            assert_eq!(sig.ret_class, class);
+            assert_eq!(sig.ret_ownership, AbiOwnership::CallerOwned);
+        }
+        let bad_aff = Type::Struct {
+            name: "BadAff".to_string(),
+            fields: vec![Type::Str, Type::List(Box::new(Type::Int))],
+        };
+        let scalar_enum = Type::Enum {
+            name: "SE".to_string(),
+            variants: vec![vec![]],
+        };
+        for bad in [
+            Type::Tuple(vec![scalar_enum, Type::Str]),
+            Type::Tuple(vec![bad_aff, Type::Str]),
+            Type::Tuple(vec![small, Type::Int]),
+        ] {
+            assert_eq!(c_abi_class(&bad), AbiClass::Unsupported, "{bad}");
         }
     }
 }

@@ -397,7 +397,14 @@ enum fields alongside scalar aggregate, affine tuple, and `Str` fields
 SysV memory placement, recursive LLVM struct/enum conversion, `Str` leaf
 transfer/cloning, leaf-flag owned normalization and list strides, resolver
 acceptance and updated hints, LLVM/owned differential fixtures) with 21
-`wasm_aff_nested_*` exports.
+`wasm_aff_nested_*` exports, and D443 extends affine structural tuples to
+nested affine user struct and affine-payload user enum elements alongside
+scalar aggregate, affine tuple, and `Str` elements (recursive
+`%T.CStructAffine_<Name>`/`%T.CEnumAffine_<Name>` row words contributing to
+`%T.CTupleAffine<W>` and widened `Option`/`Result` rows, recursive LLVM and
+owned struct/enum/tuple conversion, `Str` transfer/cloning, `Bool`
+normalization, list strides, resolver acceptance and updated hints, LLVM/owned
+differential fixtures) with 16 `wasm_aff_tuple_*` exports.
 
 The canonical pipeline is:
 
@@ -411,7 +418,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-31, current D442 suite):
+Measured on the current host (2026-12-31, current D443 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -431,13 +438,13 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 605 |
+| compiler unit tests | 610 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
 | trace cases | 48 |
 | prove cases | 240 |
-| wasm C exports | 575 |
+| wasm C exports | 591 |
 <!-- octo-dev counts end -->
 
 Self-contained verification commands:
@@ -2291,6 +2298,26 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   dedicated top-level struct/tuple option/result paths keep handling those
   outer shapes. C list strides are 40/32/48 bytes for 5/4/6-word rows
   against matching internal layout strides.
+- **Affine structural tuple affine struct/enum element pitfalls (D443):**
+  affine structural tuple elements may be `Str`, `Int`/`Bool`, a scalar or
+  affine user struct (D440 profile), an affine-payload user enum (D441
+  profile), a fixed-width scalar vector, or a nested scalar/affine structural
+  tuple, and at least one `Str` leaf must be present recursively; scalar-payload
+  user enums and `Option`/`Result`/`List` elements remain rejected. Nested
+  affine user struct/enum elements contribute their own full recursive C row
+  words to `%T.CTupleAffine<W>`; `abi.rs` `c_abi_tuple_c_words` delegates to a
+  visited-set `_inner` helper, and the tuple arm of
+  `c_abi_affine_struct_field_has_str`/`c_abi_affine_user_enum_field_has_str`
+  must require `is_c_abi_affine_tuple_type(ty) && c_abi_tuple_c_words(...).is_some()`
+  so scalar tuples inside scalar structs do not become affine. Owned
+  `x86_64.rs` `emit_affine_user_enum_c_row_case_body`'s `Str` clone path must
+  load the pointer and length into scratch `r9`/`r10` and save the base
+  registers before assigning `rdi`/`rsi`; emitting `mov rdi,[rdi+...]` then
+  `mov rsi,[rdi+...]` clobbers the base when the tuple/option conversion passes
+  `rdi`/`rsi` as `src`/`dst` and passes string bytes as the length (caught by
+  the owned CLI differential test, pinned by a unit-test assertion). Nested
+  affine struct/enum arms use the offset-aware `emit_c_affine_struct_row_at`/
+  `emit_c_affine_user_enum_dispatch_at` and internal padded/dispatch mirrors.
 - **Nested affine struct/enum field pitfalls (D442):**
   affine user struct and affine-payload user enum fields may be `Str`, any
   `is_c_abi_scalar_struct_field_type` scalar aggregate, an affine structural
@@ -2824,7 +2851,11 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   affine-payload user enums with nested affine user struct, affine-payload user
   enum, affine tuple, scalar struct, tuple, vector, and `Str` fields (D442:
   5/15/16-word values and 16/17-word `Option`/`Result` rows with 120/136-byte
-  C list strides and flattened out-pointer-plus-row-word arguments), use
+  C list strides and flattened out-pointer-plus-row-word arguments), and
+  affine structural tuples with affine user struct and affine-payload user
+  enum elements (D443: 6/7/8/9-word values and 8-word `Option`/`Result` rows
+  with 56-byte C list strides and flattened out-pointer-plus-row-word
+  arguments), use
   the same 24-byte or widened out buffer convention and
   flattened `(tag, inner tag, payload)` JS arguments, normalizing outer/inner
   tags and `Bool` payloads and zeroing inactive `None` inner words in both
@@ -3307,9 +3338,18 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D442 is the latest recorded slice (affine user structs and affine-payload user
-enums with nested affine user struct and affine-payload user enum fields
-alongside scalar aggregate, affine tuple, and `Str` fields: recursive
+D443 is the latest recorded slice (affine structural tuples with affine user
+struct and affine-payload user enum elements alongside scalar aggregate,
+affine tuple, and `Str` elements: recursive
+`%T.CStructAffine_<Name>`/`%T.CEnumAffine_<Name>` row words contributing to
+`%T.CTupleAffine<W>` and widened `Option`/`Result` rows, shared SysV memory
+placement, recursive LLVM/owned struct/enum/tuple conversion, `Str`
+transfer/cloning, `Bool` normalization, list strides, resolver acceptance and
+updated hints, LLVM/owned backend differential fixtures, and 16 new
+`wasm_aff_tuple_*` exports with host checks and refreshed snapshots), following
+D442 (affine user structs and affine-payload user enums with nested affine
+user struct and affine-payload user enum fields alongside scalar aggregate,
+affine tuple, and `Str` fields: recursive
 `%T.CStructAffine_<Name>`/`%T.CEnumAffine_<Name>` row words and shared SysV
 memory placement, recursive LLVM struct/enum conversion, `Str` leaf
 transfer/cloning, leaf-flag owned normalization and list strides, resolver

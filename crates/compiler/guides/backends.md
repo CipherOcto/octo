@@ -429,6 +429,23 @@
     counterparts). `Option`/`Result`/list and scalar-payload user-enum fields
     remain rejected, and affine user structs remain rejected inside affine
     structural tuples.
+  - D443 extends affine structural tuples to affine user struct and
+    affine-payload user enum elements. `abi.rs` `c_abi_tuple_c_words` delegates
+    to a visited-set `_inner` helper that sums affine struct/enum element row
+    words, treats affine struct/enum elements as possible `Str` carriers, and
+    requires a recursive `Str` leaf (`c_abi_affine_tuple_has_str_inner`);
+    tuple arms of the affine field predicates require
+    `is_c_abi_affine_tuple_type(ty) && c_abi_tuple_c_words(...).is_some()` so
+    scalar tuples inside scalar structs stay scalar. `machine_ir.rs` and
+    `resolve.rs` mirror the profile and hints. LLVM recurses both collectors
+    through affine tuple elements and converts struct/enum elements via the
+    affine struct/enum helpers (`emit_cabi_affine_struct_from_octo`/
+    `emit_cabi_affine_user_enum_from_octo` and reverse). Owned `x86_64.rs`
+    adds affine struct/enum arms to `emit_c_affine_tuple_row_at` and
+    `emit_internal_affine_tuple_row_padded_at`, and its enum internal-to-C
+    `Str` clone path loads pointer/length into `r9`/`r10` and saves base
+    registers before `rdi`/`rsi` calls (D443 fix). Scalar-payload user enums
+    and `Option`/`Result`/`List` elements remain rejected.
   - D435 extends scalar user structs to nested scalar user struct, scalar
     structural tuple, and fixed-width scalar vector fields (`1 <= N <= 16`).
     `abi.rs` adds leaf-count descriptors

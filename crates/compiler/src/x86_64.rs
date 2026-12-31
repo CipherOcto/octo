@@ -17242,6 +17242,24 @@ impl<'a> Emitter<'a> {
                     c_off += c_abi_tuple_c_qwords(self.program, &field_ty)
                         .expect("validated affine tuple");
                 }
+                Ty::Struct(_) if c_abi_affine_struct_ty(self.program, &field_ty) => {
+                    let struct_words = c_abi_affine_struct_c_qwords(self.program, &field_ty);
+                    self.emit_c_affine_struct_row_at(&field_ty, src, c_byte, dst, int_byte);
+                    c_off += struct_words;
+                }
+                Ty::Enum(_) if c_abi_affine_user_enum_ty(self.program, &field_ty) => {
+                    let enum_words = c_abi_affine_user_enum_c_qwords(self.program, &field_ty);
+                    let nested_prefix = self.fresh_prefix("afftuple_enum");
+                    self.emit_c_affine_user_enum_dispatch_at(
+                        &field_ty,
+                        &nested_prefix,
+                        src,
+                        c_byte,
+                        dst,
+                        int_byte,
+                    );
+                    c_off += enum_words;
+                }
                 elem_ty @ (Ty::Struct(_) | Ty::Tuple(_) | Ty::Vector(..)) => {
                     let mut bools = Vec::new();
                     c_abi_scalar_struct_field_leaf_bools(self.program, elem_ty, &mut bools);
@@ -17356,6 +17374,37 @@ impl<'a> Emitter<'a> {
                         nested_words,
                     );
                     c_off += nested_words;
+                }
+                Ty::Struct(_) if c_abi_affine_struct_ty(self.program, &field_ty) => {
+                    let struct_words = c_abi_affine_struct_c_qwords(self.program, &field_ty);
+                    let nested_prefix = self.fresh_prefix("afftuple_struct");
+                    self.emit_internal_affine_struct_row_padded_at(
+                        &field_ty,
+                        &nested_prefix,
+                        src,
+                        int_byte,
+                        dst,
+                        c_byte,
+                        saved_src,
+                        saved_dst,
+                        struct_words,
+                    );
+                    c_off += struct_words;
+                }
+                Ty::Enum(_) if c_abi_affine_user_enum_ty(self.program, &field_ty) => {
+                    let enum_words = c_abi_affine_user_enum_c_qwords(self.program, &field_ty);
+                    let nested_prefix = self.fresh_prefix("afftuple_enum");
+                    self.emit_affine_user_enum_internal_dispatch_at(
+                        &field_ty,
+                        &nested_prefix,
+                        src,
+                        int_byte,
+                        dst,
+                        c_byte,
+                        saved_src,
+                        saved_dst,
+                    );
+                    c_off += enum_words;
                 }
                 elem_ty @ (Ty::Struct(_) | Ty::Tuple(_) | Ty::Vector(..)) => {
                     let mut bools = Vec::new();
@@ -18577,8 +18626,12 @@ impl<'a> Emitter<'a> {
                     ));
                     let _ = writeln!(self.out, "  cmp qword ptr [{src} + {}], 0", int_byte + 16);
                     let _ = writeln!(self.out, "  jne {owned_label}");
-                    let _ = writeln!(self.out, "  mov rdi, qword ptr [{src} + {int_byte}]");
-                    let _ = writeln!(self.out, "  mov rsi, qword ptr [{src} + {}]", int_byte + 8);
+                    let _ = writeln!(self.out, "  mov r9, qword ptr [{src} + {int_byte}]");
+                    let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {}]", int_byte + 8);
+                    let _ = writeln!(self.out, "  mov qword ptr {saved_src}, {src}");
+                    let _ = writeln!(self.out, "  mov qword ptr {saved_dst}, {dst}");
+                    let _ = writeln!(self.out, "  mov rdi, r9");
+                    let _ = writeln!(self.out, "  mov rsi, r10");
                     let _ = writeln!(self.out, "  call octo_str_clone@PLT");
                     let _ = writeln!(self.out, "  mov {src}, qword ptr {saved_src}");
                     let _ = writeln!(self.out, "  mov {dst}, qword ptr {saved_dst}");
@@ -26972,5 +27025,87 @@ def main():
         }
         assert!(library.contains("setne r10b"));
         assert!(library.contains("call octo_str_clone@PLT"));
+    }
+
+    #[test]
+    fn lowers_c_abi_affine_tuple_affine_struct_enum_elements_deterministically() {
+        let source = r#"struct Label:
+    text: Str
+
+enum Tone:
+    Silent
+    Sound(Str)
+    Duo(Int, Str)
+
+struct Shelf:
+    pair: (Label, Tone)
+    tag: Str
+
+extern "C":
+    def host_lt(x: (Label, Tone)) -> (Label, Tone)
+    def host_opt(x: Option[(Label, Tone)]) -> Option[(Label, Tone)]
+    def host_rows(xs: List[(Label, Tone)]) -> List[(Label, Tone)]
+    def host_shelf(x: Shelf) -> Shelf
+
+export "C" def lt_echo(x: (Label, Tone)) -> (Label, Tone):
+    return x
+
+export "C" def lt_make() -> (Label, Tone):
+    return (Label("a" + "b"), Tone.Duo(2, "c" + "d"))
+
+export "C" def opt_echo(x: Option[(Label, Tone)]) -> Option[(Label, Tone)]:
+    return x
+
+export "C" def rows_echo(xs: List[(Label, Tone)]) -> List[(Label, Tone)]:
+    return xs
+
+export "C" def shelf_echo(x: Shelf) -> Shelf:
+    return x
+
+def main():
+    t: (Label, Tone) = host_lt((Label("e" + "f"), Tone.Sound("g" + "h")))
+    print(t.0.text)
+    o: Option[(Label, Tone)] = host_opt(Some((Label("i" + "j"), Tone.Duo(3, "k" + "l"))))
+    match o:
+        case Some(v):
+            print(v.0.text)
+        case None:
+            print(-1)
+    rows: List[(Label, Tone)] = [(Label("m" + "n"), Tone.Silent)]
+    out_rows: List[(Label, Tone)] = host_rows(rows)
+    print(len(out_rows))
+    s: Shelf = host_shelf(Shelf((Label("o" + "p"), Tone.Duo(4, "q" + "r")), "s" + "t"))
+    print(s.tag)
+"#;
+        let program = compile(source);
+        let library = lower_library(&program).expect("affine tuple struct/enum exports lower");
+        let second = lower_library(&program).expect("affine tuple struct/enum exports lower twice");
+        assert_eq!(library, second);
+        for name in ["lt_echo", "lt_make", "opt_echo", "rows_echo", "shelf_echo"] {
+            assert!(
+                library.contains(&format!(".globl {name}\n.type {name}, @function\n{name}:")),
+                "missing wrapper {name}"
+            );
+        }
+        assert!(library.contains("setne r10b"));
+        assert!(library.contains("movzx r10d, r10b"));
+        assert!(library.contains("call octo_str_clone@PLT"));
+        assert!(library.contains("call octo_alloc@PLT"));
+        assert!(library.contains("call octo_free@PLT"));
+        assert!(
+            !library.contains("mov rdi, qword ptr [rdi +"),
+            "affine enum clone path must load Str pointer/length before using rdi/rsi"
+        );
+        let executable = lower(&program).expect("affine tuple struct/enum externs lower");
+        let executable_second =
+            lower(&program).expect("affine tuple struct/enum externs lower twice");
+        assert_eq!(executable, executable_second);
+        for symbol in ["host_lt", "host_opt", "host_rows", "host_shelf"] {
+            assert!(
+                executable.contains(&format!("call {symbol}@PLT")),
+                "missing extern call {symbol}"
+            );
+        }
+        assert!(executable.contains("call octo_str_clone@PLT"));
     }
 }

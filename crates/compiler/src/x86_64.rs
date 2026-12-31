@@ -646,11 +646,12 @@ fn c_abi_scalar_user_enum_variant_count(program: &mir::Program, ty: &Ty) -> usiz
 }
 
 /// True for an affine-payload user enum (`Ty::Enum`, D346, D431, D437,
-/// D441): the definition exists with at least one variant, every variant
-/// field is `Str`, an admissible scalar user-struct field (`Int`, `Bool`,
-/// nested scalar user struct, scalar structural tuple, or fixed-width scalar
-/// vector), or an affine structural tuple, and at least one `Str` leaf exists
-/// somewhere directly or through an affine structural tuple.
+/// D441, D442): the definition exists with at least one variant, every
+/// variant field is `Str`, an admissible scalar user-struct field (`Int`,
+/// `Bool`, nested scalar user struct, scalar structural tuple, or
+/// fixed-width scalar vector), a nested affine user struct or affine-payload
+/// user enum, or an affine structural tuple, and at least one `Str` leaf
+/// exists somewhere directly or through those nested affine fields.
 fn c_abi_affine_user_enum_ty(program: &mir::Program, ty: &Ty) -> bool {
     let Ty::Enum(name) = ty else {
         return false;
@@ -663,22 +664,27 @@ fn c_abi_affine_user_enum_ty(program: &mir::Program, ty: &Ty) -> bool {
             variant.fields.iter().all(|field| {
                 *field == Ty::Str
                     || c_abi_scalar_struct_field_ty(program, field)
+                    || c_abi_affine_struct_ty(program, field)
+                    || c_abi_affine_user_enum_ty(program, field)
                     || (c_abi_affine_tuple_ty(field)
                         && c_abi_tuple_c_qwords(program, field).is_some())
             })
         })
         && def.variants.iter().any(|variant| {
-            variant
-                .fields
-                .iter()
-                .any(|field| *field == Ty::Str || c_abi_affine_tuple_ty(field))
+            variant.fields.iter().any(|field| {
+                *field == Ty::Str
+                    || c_abi_affine_struct_ty(program, field)
+                    || c_abi_affine_user_enum_ty(program, field)
+                    || c_abi_affine_tuple_ty(field)
+            })
         })
 }
 
-/// C-ABI qword count of an affine user enum (D431, D437, D441): one tag word
-/// plus the widest variant's flattened C payload words (one word per scalar
-/// leaf, two per `Str`, the recursive tuple row words per affine structural
-/// tuple field), padded to at least three words.
+/// C-ABI qword count of an affine user enum (D431, D437, D441, D442): one
+/// tag word plus the widest variant's flattened C payload words (one word per
+/// scalar leaf, two per `Str`, the recursive row words per nested affine
+/// struct, affine enum, or affine structural tuple field), padded to at least
+/// three words.
 fn c_abi_affine_user_enum_c_qwords(program: &mir::Program, ty: &Ty) -> usize {
     let Ty::Enum(name) = ty else {
         unreachable!("affine user enum type expected")
@@ -700,6 +706,10 @@ fn c_abi_affine_user_enum_c_qwords(program: &mir::Program, ty: &Ty) -> usize {
                         2
                     } else if matches!(field, Ty::Tuple(_)) {
                         c_abi_tuple_c_qwords(program, field).unwrap_or(1)
+                    } else if c_abi_affine_struct_ty(program, field) {
+                        c_abi_affine_struct_c_qwords(program, field)
+                    } else if c_abi_affine_user_enum_ty(program, field) {
+                        c_abi_affine_user_enum_c_qwords(program, field)
                     } else {
                         c_abi_scalar_struct_field_leaf_count(program, field)
                     }
@@ -1148,12 +1158,13 @@ fn c_abi_scalar_struct_qwords(program: &mir::Program, ty: &Ty) -> usize {
         .expect("validated scalar struct")
 }
 
-/// True for an affine user struct (`Ty::Struct`, D426, D438, D440): the
-/// definition exists with at least one field, every field is `Str`, an
+/// True for an affine user struct (`Ty::Struct`, D426, D438, D440, D442):
+/// the definition exists with at least one field, every field is `Str`, an
 /// admissible scalar user-struct field (nested scalar user struct, scalar
-/// structural tuple, or fixed-width scalar vector), or an affine structural
-/// tuple, and at least one `Str` leaf is present recursively. Such a struct
-/// maps to a memory-passed `%T.CStructAffine_<Name>` C row.
+/// structural tuple, or fixed-width scalar vector), a nested affine user
+/// struct or affine-payload user enum, or an affine structural tuple, and at
+/// least one `Str` leaf is present recursively. Such a struct maps to a
+/// memory-passed `%T.CStructAffine_<Name>` C row.
 fn c_abi_affine_struct_ty(program: &mir::Program, ty: &Ty) -> bool {
     let Ty::Struct(name) = ty else {
         return false;
@@ -1165,13 +1176,17 @@ fn c_abi_affine_struct_ty(program: &mir::Program, ty: &Ty) -> bool {
         && def.fields.iter().all(|field| {
             field.ty == Ty::Str
                 || c_abi_scalar_struct_field_ty(program, &field.ty)
+                || c_abi_affine_struct_ty(program, &field.ty)
+                || c_abi_affine_user_enum_ty(program, &field.ty)
                 || (c_abi_affine_tuple_ty(&field.ty)
                     && c_abi_tuple_c_qwords(program, &field.ty).is_some())
         })
-        && def
-            .fields
-            .iter()
-            .any(|field| field.ty == Ty::Str || c_abi_affine_tuple_ty(&field.ty))
+        && def.fields.iter().any(|field| {
+            field.ty == Ty::Str
+                || c_abi_affine_struct_ty(program, &field.ty)
+                || c_abi_affine_user_enum_ty(program, &field.ty)
+                || c_abi_affine_tuple_ty(&field.ty)
+        })
 }
 
 /// Field types of a validated affine user struct (D426).
@@ -1187,10 +1202,10 @@ fn c_abi_affine_struct_fields(program: &mir::Program, ty: &Ty) -> Vec<Ty> {
     def.fields.iter().map(|field| field.ty.clone()).collect()
 }
 
-/// C-ABI qword count of an affine user struct row (D426, D438, D440): one
-/// word per flattened scalar leaf, two words per `Str` field, the recursive
-/// tuple row words per affine structural tuple field, and at least three
-/// words.
+/// C-ABI qword count of an affine user struct row (D426, D438, D440, D442):
+/// one word per flattened scalar leaf, two words per `Str` field, the
+/// recursive row words per nested affine user struct, affine-payload user
+/// enum, or affine structural tuple field, and at least three words.
 fn c_abi_affine_struct_c_qwords(program: &mir::Program, ty: &Ty) -> usize {
     c_abi_affine_struct_fields(program, ty)
         .iter()
@@ -1199,6 +1214,10 @@ fn c_abi_affine_struct_c_qwords(program: &mir::Program, ty: &Ty) -> usize {
                 2
             } else if matches!(field_ty, Ty::Tuple(_)) {
                 c_abi_tuple_c_qwords(program, field_ty).unwrap_or(1)
+            } else if c_abi_affine_struct_ty(program, field_ty) {
+                c_abi_affine_struct_c_qwords(program, field_ty)
+            } else if c_abi_affine_user_enum_ty(program, field_ty) {
+                c_abi_affine_user_enum_c_qwords(program, field_ty)
             } else {
                 c_abi_scalar_struct_field_leaf_count(program, field_ty)
             }
@@ -3838,6 +3857,13 @@ impl<'a> Emitter<'a> {
         let id = self.next_label;
         self.next_label += 1;
         format!(".L{prefix}_{id}")
+    }
+
+    /// A unique label prefix for a nested helper emitting its own labels.
+    fn fresh_prefix(&mut self, base: &str) -> String {
+        let id = self.next_label;
+        self.next_label += 1;
+        format!("{base}_{id}")
     }
 
     /// Four qwords per local: scalar value or `Str` pointer, length, owned
@@ -16538,21 +16564,34 @@ impl<'a> Emitter<'a> {
     /// three-qword internal string (`ptr`, `len`, owned flag `1`). No calls;
     /// `r10`/`r11` are scratch and `rax`/`rcx` are preserved.
     fn emit_c_affine_struct_row(&mut self, elem_ty: &Ty, src: &str, dst: &str) {
+        self.emit_c_affine_struct_row_at(elem_ty, src, 0, dst, 0);
+    }
+
+    /// Offset-aware affine user-struct C-to-internal conversion (D442).
+    fn emit_c_affine_struct_row_at(
+        &mut self,
+        elem_ty: &Ty,
+        src: &str,
+        src_off: usize,
+        dst: &str,
+        dst_off: usize,
+    ) {
         let Ty::Struct(name) = elem_ty else {
             unreachable!("validated affine struct row")
         };
         let layout = struct_layout(self.program, name).expect("validated affine struct");
         let mut c_off = 0usize;
         for (field_ty, int_off) in &layout.fields {
-            let int_byte = *int_off * 8;
+            let int_byte = dst_off + *int_off * 8;
+            let c_byte = src_off + c_off * 8;
             match field_ty {
                 Ty::Int => {
-                    let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {}]", c_off * 8);
+                    let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {c_byte}]");
                     let _ = writeln!(self.out, "  mov qword ptr [{dst} + {int_byte}], r10");
                     c_off += 1;
                 }
                 Ty::Bool => {
-                    let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {}]", c_off * 8);
+                    let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {c_byte}]");
                     let _ = writeln!(self.out, "  test r10, r10");
                     let _ = writeln!(self.out, "  setne r10b");
                     let _ = writeln!(self.out, "  movzx r10d, r10b");
@@ -16560,7 +16599,6 @@ impl<'a> Emitter<'a> {
                     c_off += 1;
                 }
                 Ty::Str => {
-                    let c_byte = c_off * 8;
                     let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {c_byte}]");
                     let _ = writeln!(self.out, "  mov r11, qword ptr [{src} + {}]", c_byte + 8);
                     let _ = writeln!(self.out, "  mov qword ptr [{dst} + {int_byte}], r10");
@@ -16571,16 +16609,34 @@ impl<'a> Emitter<'a> {
                 field_ty if c_abi_affine_tuple_ty(field_ty) => {
                     let tuple_words = c_abi_tuple_c_qwords(self.program, field_ty)
                         .expect("validated affine tuple");
-                    self.emit_c_affine_tuple_row_at(field_ty, src, c_off * 8, dst, int_byte);
+                    self.emit_c_affine_tuple_row_at(field_ty, src, c_byte, dst, int_byte);
                     c_off += tuple_words;
+                }
+                field_ty if c_abi_affine_struct_ty(self.program, field_ty) => {
+                    let struct_words = c_abi_affine_struct_c_qwords(self.program, field_ty);
+                    self.emit_c_affine_struct_row_at(field_ty, src, c_byte, dst, int_byte);
+                    c_off += struct_words;
+                }
+                field_ty if c_abi_affine_user_enum_ty(self.program, field_ty) => {
+                    let enum_words = c_abi_affine_user_enum_c_qwords(self.program, field_ty);
+                    let nested_prefix = self.fresh_prefix("affstruct_enum");
+                    self.emit_c_affine_user_enum_dispatch_at(
+                        field_ty,
+                        &nested_prefix,
+                        src,
+                        c_byte,
+                        dst,
+                        int_byte,
+                    );
+                    c_off += enum_words;
                 }
                 field_ty @ (Ty::Struct(_) | Ty::Tuple(_) | Ty::Vector(..)) => {
                     let mut bools = Vec::new();
                     c_abi_scalar_struct_field_leaf_bools(self.program, field_ty, &mut bools);
                     for (leaf, is_bool) in bools.iter().enumerate() {
-                        let c_byte = (c_off + leaf) * 8;
+                        let c_leaf = c_byte + leaf * 8;
                         let int_leaf_byte = int_byte + leaf * 8;
-                        let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {c_byte}]");
+                        let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {c_leaf}]");
                         if *is_bool {
                             let _ = writeln!(self.out, "  test r10, r10");
                             let _ = writeln!(self.out, "  setne r10b");
@@ -16633,17 +16689,37 @@ impl<'a> Emitter<'a> {
         saved_dst: &str,
         pad_words: usize,
     ) {
+        self.emit_internal_affine_struct_row_padded_at(
+            elem_ty, prefix, src, 0, dst, 0, saved_src, saved_dst, pad_words,
+        );
+    }
+
+    /// Offset-aware affine user-struct internal-to-C conversion (D442).
+    #[allow(clippy::too_many_arguments)]
+    fn emit_internal_affine_struct_row_padded_at(
+        &mut self,
+        elem_ty: &Ty,
+        prefix: &str,
+        src: &str,
+        src_off: usize,
+        dst: &str,
+        dst_off: usize,
+        saved_src: &str,
+        saved_dst: &str,
+        pad_words: usize,
+    ) {
         let Ty::Struct(name) = elem_ty else {
             unreachable!("validated affine struct row")
         };
         let layout = struct_layout(self.program, name).expect("validated affine struct");
         let mut c_off = 0usize;
         for (field_ty, int_off) in &layout.fields {
-            let int_byte = *int_off * 8;
+            let int_byte = src_off + *int_off * 8;
+            let c_byte = dst_off + c_off * 8;
             match field_ty {
                 Ty::Int => {
                     let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {int_byte}]");
-                    let _ = writeln!(self.out, "  mov qword ptr [{dst} + {}], r10", c_off * 8);
+                    let _ = writeln!(self.out, "  mov qword ptr [{dst} + {c_byte}], r10");
                     c_off += 1;
                 }
                 Ty::Bool => {
@@ -16651,11 +16727,10 @@ impl<'a> Emitter<'a> {
                     let _ = writeln!(self.out, "  test r10, r10");
                     let _ = writeln!(self.out, "  setne r10b");
                     let _ = writeln!(self.out, "  movzx r10d, r10b");
-                    let _ = writeln!(self.out, "  mov qword ptr [{dst} + {}], r10", c_off * 8);
+                    let _ = writeln!(self.out, "  mov qword ptr [{dst} + {c_byte}], r10");
                     c_off += 1;
                 }
                 Ty::Str => {
-                    let c_byte = c_off * 8;
                     let clone = self.label(&format!("{prefix}_affstruct_clone"));
                     let ready = self.label(&format!("{prefix}_affstruct_ready"));
                     let _ = writeln!(self.out, "  mov r9, qword ptr [{src} + {int_byte}]");
@@ -16689,19 +16764,50 @@ impl<'a> Emitter<'a> {
                         src,
                         int_byte,
                         dst,
-                        c_off * 8,
+                        c_byte,
                         saved_src,
                         saved_dst,
                         tuple_words,
                     );
                     c_off += tuple_words;
                 }
+                field_ty if c_abi_affine_struct_ty(self.program, field_ty) => {
+                    let struct_words = c_abi_affine_struct_c_qwords(self.program, field_ty);
+                    let nested_prefix = self.fresh_prefix("affstruct_struct");
+                    self.emit_internal_affine_struct_row_padded_at(
+                        field_ty,
+                        &nested_prefix,
+                        src,
+                        int_byte,
+                        dst,
+                        c_byte,
+                        saved_src,
+                        saved_dst,
+                        struct_words,
+                    );
+                    c_off += struct_words;
+                }
+                field_ty if c_abi_affine_user_enum_ty(self.program, field_ty) => {
+                    let enum_words = c_abi_affine_user_enum_c_qwords(self.program, field_ty);
+                    let nested_prefix = self.fresh_prefix("affstruct_enum");
+                    self.emit_affine_user_enum_internal_dispatch_at(
+                        field_ty,
+                        &nested_prefix,
+                        src,
+                        int_byte,
+                        dst,
+                        c_byte,
+                        saved_src,
+                        saved_dst,
+                    );
+                    c_off += enum_words;
+                }
                 field_ty @ (Ty::Struct(_) | Ty::Tuple(_) | Ty::Vector(..)) => {
                     let mut bools = Vec::new();
                     c_abi_scalar_struct_field_leaf_bools(self.program, field_ty, &mut bools);
                     for (leaf, is_bool) in bools.iter().enumerate() {
                         let int_leaf_byte = int_byte + leaf * 8;
-                        let c_byte = (c_off + leaf) * 8;
+                        let c_leaf = c_byte + leaf * 8;
                         let _ =
                             writeln!(self.out, "  mov r10, qword ptr [{src} + {int_leaf_byte}]");
                         if *is_bool {
@@ -16709,7 +16815,7 @@ impl<'a> Emitter<'a> {
                             let _ = writeln!(self.out, "  setne r10b");
                             let _ = writeln!(self.out, "  movzx r10d, r10b");
                         }
-                        let _ = writeln!(self.out, "  mov qword ptr [{dst} + {c_byte}], r10");
+                        let _ = writeln!(self.out, "  mov qword ptr [{dst} + {c_leaf}], r10");
                     }
                     c_off += bools.len();
                 }
@@ -16717,7 +16823,11 @@ impl<'a> Emitter<'a> {
             }
         }
         for pad in c_off..pad_words {
-            let _ = writeln!(self.out, "  mov qword ptr [{dst} + {}], 0", pad * 8);
+            let _ = writeln!(
+                self.out,
+                "  mov qword ptr [{dst} + {}], 0",
+                dst_off + pad * 8
+            );
         }
     }
 
@@ -18177,94 +18287,149 @@ impl<'a> Emitter<'a> {
     /// normalize to `0`/`1`, and `Str` fields take ownership of the C
     /// buffer (`owned = 1`).
     fn emit_c_affine_user_enum_dispatch(&mut self, elem_ty: &Ty, prefix: &str) {
+        self.emit_c_affine_user_enum_dispatch_at(elem_ty, prefix, "r8", 0, "rdx", 0);
+    }
+
+    /// Offset-aware affine user-enum C-to-internal dispatch (D442): reads the
+    /// C row at `[src + src_off]` and writes the internal row at
+    /// `[dst + dst_off]`.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_c_affine_user_enum_dispatch_at(
+        &mut self,
+        elem_ty: &Ty,
+        prefix: &str,
+        src: &str,
+        src_off: usize,
+        dst: &str,
+        dst_off: usize,
+    ) {
         let info = enum_info_ty(self.program, elem_ty).expect("validated");
         let last = info.variants.len() - 1;
         let done = self.label(&format!("{prefix}_affuenum_done"));
         let case_labels: Vec<String> = (0..last)
             .map(|index| self.label(&format!("{prefix}_affuenum_case_{index}")))
             .collect();
-        let _ = writeln!(self.out, "  mov r9, qword ptr [r8]");
+        let _ = writeln!(self.out, "  mov r9, qword ptr [{src} + {src_off}]");
         for word in 1..info.qwords {
-            let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], 0", word * 8);
+            let _ = writeln!(
+                self.out,
+                "  mov qword ptr [{dst} + {}], 0",
+                dst_off + word * 8
+            );
         }
         for (index, label) in case_labels.iter().enumerate() {
             let _ = writeln!(self.out, "  cmp r9, {index}");
             let _ = writeln!(self.out, "  je {label}");
         }
-        self.emit_affine_user_enum_c_case_body(&info.variants[last], last, &done);
+        self.emit_affine_user_enum_c_case_body(
+            &info.variants[last],
+            last,
+            &done,
+            src,
+            src_off,
+            dst,
+            dst_off,
+        );
         for (index, label) in case_labels.iter().enumerate() {
             let _ = writeln!(self.out, "{label}:");
-            self.emit_affine_user_enum_c_case_body(&info.variants[index], index, &done);
+            self.emit_affine_user_enum_c_case_body(
+                &info.variants[index],
+                index,
+                &done,
+                src,
+                src_off,
+                dst,
+                dst_off,
+            );
         }
         let _ = writeln!(self.out, "{done}:");
     }
 
     /// Emit the C-row-to-internal case body for one affine user-enum variant
-    /// (D346, D431, D441). `r8` points at the C row, `rdx` at the internal
-    /// row, and `r9` holds the tag. Each field reads its flattened C words in
-    /// order (`Int`/`Bool` one word, `Str` pointer+length, affine structural
-    /// tuple its recursive flattened row) and writes the internal layout
-    /// qwords at the variant field offsets.
+    /// (D346, D431, D441, D442). `src`/`dst` point at the C row and internal
+    /// row bases with byte offsets `src_off`/`dst_off`, and `r9` holds the
+    /// tag. Each field reads its flattened C words in order (`Int`/`Bool` one
+    /// word, `Str` pointer+length, affine structural tuple its recursive
+    /// flattened row, nested affine struct/enum its recursive row) and writes
+    /// the internal layout qwords at the variant field offsets.
+    #[allow(clippy::too_many_arguments)]
     fn emit_affine_user_enum_c_case_body(
         &mut self,
         fields: &[(Ty, usize)],
         variant_index: usize,
         done: &str,
+        src: &str,
+        src_off: usize,
+        dst: &str,
+        dst_off: usize,
     ) {
-        let _ = writeln!(self.out, "  mov qword ptr [rdx], {variant_index}");
+        let _ = writeln!(
+            self.out,
+            "  mov qword ptr [{dst} + {dst_off}], {variant_index}"
+        );
         let mut word = 1usize;
         for (field_ty, offset) in fields {
+            let int_byte = dst_off + offset * 8;
+            let c_byte = src_off + word * 8;
             match field_ty {
                 Ty::Int => {
-                    let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + {}]", word * 8);
-                    let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], r10", offset * 8);
+                    let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {c_byte}]");
+                    let _ = writeln!(self.out, "  mov qword ptr [{dst} + {int_byte}], r10");
                     word += 1;
                 }
                 Ty::Bool => {
-                    let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + {}]", word * 8);
+                    let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {c_byte}]");
                     let _ = writeln!(self.out, "  test r10, r10");
                     let _ = writeln!(self.out, "  setne r10b");
                     let _ = writeln!(self.out, "  movzx r10d, r10b");
-                    let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], r10", offset * 8);
+                    let _ = writeln!(self.out, "  mov qword ptr [{dst} + {int_byte}], r10");
                     word += 1;
                 }
                 Ty::Str => {
-                    let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + {}]", word * 8);
-                    let _ = writeln!(self.out, "  mov r11, qword ptr [r8 + {}]", (word + 1) * 8);
-                    let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], r10", offset * 8);
-                    let _ = writeln!(
-                        self.out,
-                        "  mov qword ptr [rdx + {}], r11",
-                        (offset + 1) * 8
-                    );
-                    let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], 1", (offset + 2) * 8);
+                    let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {c_byte}]");
+                    let _ = writeln!(self.out, "  mov r11, qword ptr [{src} + {}]", c_byte + 8);
+                    let _ = writeln!(self.out, "  mov qword ptr [{dst} + {int_byte}], r10");
+                    let _ = writeln!(self.out, "  mov qword ptr [{dst} + {}], r11", int_byte + 8);
+                    let _ = writeln!(self.out, "  mov qword ptr [{dst} + {}], 1", int_byte + 16);
                     word += 2;
                 }
                 field_ty if c_abi_affine_tuple_ty(field_ty) => {
                     let tuple_words = c_abi_tuple_c_qwords(self.program, field_ty)
                         .expect("validated affine tuple");
-                    self.emit_c_affine_tuple_row_at(field_ty, "r8", word * 8, "rdx", offset * 8);
+                    self.emit_c_affine_tuple_row_at(field_ty, src, c_byte, dst, int_byte);
                     word += tuple_words;
+                }
+                field_ty if c_abi_affine_struct_ty(self.program, field_ty) => {
+                    let struct_words = c_abi_affine_struct_c_qwords(self.program, field_ty);
+                    self.emit_c_affine_struct_row_at(field_ty, src, c_byte, dst, int_byte);
+                    word += struct_words;
+                }
+                field_ty if c_abi_affine_user_enum_ty(self.program, field_ty) => {
+                    let enum_words = c_abi_affine_user_enum_c_qwords(self.program, field_ty);
+                    let nested_prefix = self.fresh_prefix("affenum_enum");
+                    self.emit_c_affine_user_enum_dispatch_at(
+                        field_ty,
+                        &nested_prefix,
+                        src,
+                        c_byte,
+                        dst,
+                        int_byte,
+                    );
+                    word += enum_words;
                 }
                 field_ty @ (Ty::Struct(_) | Ty::Tuple(_) | Ty::Vector(..)) => {
                     let mut bools = Vec::new();
                     c_abi_scalar_struct_field_leaf_bools(self.program, field_ty, &mut bools);
                     for (leaf, is_bool) in bools.iter().enumerate() {
-                        let _ = writeln!(
-                            self.out,
-                            "  mov r10, qword ptr [r8 + {}]",
-                            (word + leaf) * 8
-                        );
+                        let c_leaf = c_byte + leaf * 8;
+                        let int_leaf = int_byte + leaf * 8;
+                        let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {c_leaf}]");
                         if *is_bool {
                             let _ = writeln!(self.out, "  test r10, r10");
                             let _ = writeln!(self.out, "  setne r10b");
                             let _ = writeln!(self.out, "  movzx r10d, r10b");
                         }
-                        let _ = writeln!(
-                            self.out,
-                            "  mov qword ptr [rdx + {}], r10",
-                            (offset + leaf) * 8
-                        );
+                        let _ = writeln!(self.out, "  mov qword ptr [{dst} + {int_leaf}], r10");
                     }
                     word += bools.len();
                 }
@@ -18288,6 +18453,26 @@ impl<'a> Emitter<'a> {
         saved_r8: &str,
         saved_dst: &str,
     ) {
+        self.emit_affine_user_enum_internal_dispatch_at(
+            elem_ty, prefix, "r8", 0, "rdx", 0, saved_r8, saved_dst,
+        );
+    }
+
+    /// Offset-aware affine user-enum internal-to-C dispatch (D442): reads the
+    /// internal row at `[src + src_off]` and writes the C row at
+    /// `[dst + dst_off]`.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_affine_user_enum_internal_dispatch_at(
+        &mut self,
+        elem_ty: &Ty,
+        prefix: &str,
+        src: &str,
+        src_off: usize,
+        dst: &str,
+        dst_off: usize,
+        saved_src: &str,
+        saved_dst: &str,
+    ) {
         let info = enum_info_ty(self.program, elem_ty).expect("validated");
         let c_words = c_abi_affine_user_enum_c_qwords(self.program, elem_ty);
         let last = info.variants.len() - 1;
@@ -18295,11 +18480,15 @@ impl<'a> Emitter<'a> {
         let case_labels: Vec<String> = (0..last)
             .map(|index| self.label(&format!("{prefix}_affuenum_case_{index}")))
             .collect();
-        let _ = writeln!(self.out, "  mov qword ptr {saved_r8}, r8");
-        let _ = writeln!(self.out, "  mov qword ptr {saved_dst}, rdx");
-        let _ = writeln!(self.out, "  mov r9, qword ptr [r8]");
+        let _ = writeln!(self.out, "  mov qword ptr {saved_src}, {src}");
+        let _ = writeln!(self.out, "  mov qword ptr {saved_dst}, {dst}");
+        let _ = writeln!(self.out, "  mov r9, qword ptr [{src} + {src_off}]");
         for word in 1..c_words {
-            let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], 0", word * 8);
+            let _ = writeln!(
+                self.out,
+                "  mov qword ptr [{dst} + {}], 0",
+                dst_off + word * 8
+            );
         }
         for (index, label) in case_labels.iter().enumerate() {
             let _ = writeln!(self.out, "  cmp r9, {index}");
@@ -18310,7 +18499,11 @@ impl<'a> Emitter<'a> {
             last,
             prefix,
             &done,
-            saved_r8,
+            src,
+            src_off,
+            dst,
+            dst_off,
+            saved_src,
             saved_dst,
         );
         for (index, label) in case_labels.iter().enumerate() {
@@ -18320,7 +18513,11 @@ impl<'a> Emitter<'a> {
                 index,
                 prefix,
                 &done,
-                saved_r8,
+                src,
+                src_off,
+                dst,
+                dst_off,
+                saved_src,
                 saved_dst,
             );
         }
@@ -18328,12 +18525,12 @@ impl<'a> Emitter<'a> {
     }
 
     /// Emit the internal-row-to-C case body for one affine user-enum variant
-    /// (D346, D431, D441). `r8` points at the internal row, `rdx` at the C
-    /// row, and `r9` holds the tag. Each field writes its flattened C words in
-    /// order; borrowed `Str` fields clone their buffer through `octo_str_clone`
-    /// and restore the saved row bases before storing the result, and affine
-    /// structural tuple fields convert through the shared recursive tuple
-    /// row helper.
+    /// (D346, D431, D441, D442). `src`/`dst` point at the internal row and C
+    /// row bases with byte offsets `src_off`/`dst_off`, and `r9` holds the
+    /// tag. Each field writes its flattened C words in order; borrowed `Str`
+    /// fields clone their buffer through `octo_str_clone` and restore the
+    /// saved row bases before storing the result, and tuple/struct/enum
+    /// fields convert through the shared recursive row helpers.
     #[allow(clippy::too_many_arguments)]
     fn emit_affine_user_enum_c_row_case_body(
         &mut self,
@@ -18341,25 +18538,34 @@ impl<'a> Emitter<'a> {
         variant_index: usize,
         prefix: &str,
         done: &str,
-        saved_r8: &str,
+        src: &str,
+        src_off: usize,
+        dst: &str,
+        dst_off: usize,
+        saved_src: &str,
         saved_dst: &str,
     ) {
-        let _ = writeln!(self.out, "  mov qword ptr [rdx], {variant_index}");
+        let _ = writeln!(
+            self.out,
+            "  mov qword ptr [{dst} + {dst_off}], {variant_index}"
+        );
         let mut word = 1usize;
         let mut field_index = 0usize;
         for (field_ty, offset) in fields {
+            let int_byte = src_off + offset * 8;
+            let c_byte = dst_off + word * 8;
             match field_ty {
                 Ty::Int => {
-                    let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + {}]", offset * 8);
-                    let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], r10", word * 8);
+                    let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {int_byte}]");
+                    let _ = writeln!(self.out, "  mov qword ptr [{dst} + {c_byte}], r10");
                     word += 1;
                 }
                 Ty::Bool => {
-                    let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + {}]", offset * 8);
+                    let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {int_byte}]");
                     let _ = writeln!(self.out, "  test r10, r10");
                     let _ = writeln!(self.out, "  setne r10b");
                     let _ = writeln!(self.out, "  movzx r10d, r10b");
-                    let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], r10", word * 8);
+                    let _ = writeln!(self.out, "  mov qword ptr [{dst} + {c_byte}], r10");
                     word += 1;
                 }
                 Ty::Str => {
@@ -18369,22 +18575,22 @@ impl<'a> Emitter<'a> {
                     let ready_label = self.label(&format!(
                         "{prefix}_affuenum_ready_{variant_index}_{field_index}"
                     ));
-                    let _ = writeln!(self.out, "  cmp qword ptr [r8 + {}], 0", (offset + 2) * 8);
+                    let _ = writeln!(self.out, "  cmp qword ptr [{src} + {}], 0", int_byte + 16);
                     let _ = writeln!(self.out, "  jne {owned_label}");
-                    let _ = writeln!(self.out, "  mov rdi, qword ptr [r8 + {}]", offset * 8);
-                    let _ = writeln!(self.out, "  mov rsi, qword ptr [r8 + {}]", (offset + 1) * 8);
+                    let _ = writeln!(self.out, "  mov rdi, qword ptr [{src} + {int_byte}]");
+                    let _ = writeln!(self.out, "  mov rsi, qword ptr [{src} + {}]", int_byte + 8);
                     let _ = writeln!(self.out, "  call octo_str_clone@PLT");
-                    let _ = writeln!(self.out, "  mov r8, qword ptr {saved_r8}");
-                    let _ = writeln!(self.out, "  mov rdx, qword ptr {saved_dst}");
-                    let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], rax", word * 8);
-                    let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + {}]", (offset + 1) * 8);
-                    let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], r10", (word + 1) * 8);
+                    let _ = writeln!(self.out, "  mov {src}, qword ptr {saved_src}");
+                    let _ = writeln!(self.out, "  mov {dst}, qword ptr {saved_dst}");
+                    let _ = writeln!(self.out, "  mov qword ptr [{dst} + {c_byte}], rax");
+                    let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {}]", int_byte + 8);
+                    let _ = writeln!(self.out, "  mov qword ptr [{dst} + {}], r10", c_byte + 8);
                     let _ = writeln!(self.out, "  jmp {ready_label}");
                     let _ = writeln!(self.out, "{owned_label}:");
-                    let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + {}]", offset * 8);
-                    let _ = writeln!(self.out, "  mov r11, qword ptr [r8 + {}]", (offset + 1) * 8);
-                    let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], r10", word * 8);
-                    let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], r11", (word + 1) * 8);
+                    let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {int_byte}]");
+                    let _ = writeln!(self.out, "  mov r11, qword ptr [{src} + {}]", int_byte + 8);
+                    let _ = writeln!(self.out, "  mov qword ptr [{dst} + {c_byte}], r10");
+                    let _ = writeln!(self.out, "  mov qword ptr [{dst} + {}], r11", c_byte + 8);
                     let _ = writeln!(self.out, "{ready_label}:");
                     word += 2;
                 }
@@ -18394,35 +18600,60 @@ impl<'a> Emitter<'a> {
                     self.emit_internal_affine_tuple_row_padded_at(
                         field_ty,
                         prefix,
-                        "r8",
-                        offset * 8,
-                        "rdx",
-                        word * 8,
-                        saved_r8,
+                        src,
+                        int_byte,
+                        dst,
+                        c_byte,
+                        saved_src,
                         saved_dst,
                         tuple_words,
                     );
                     word += tuple_words;
                 }
+                field_ty if c_abi_affine_struct_ty(self.program, field_ty) => {
+                    let struct_words = c_abi_affine_struct_c_qwords(self.program, field_ty);
+                    let nested_prefix = self.fresh_prefix("affenum_struct");
+                    self.emit_internal_affine_struct_row_padded_at(
+                        field_ty,
+                        &nested_prefix,
+                        src,
+                        int_byte,
+                        dst,
+                        c_byte,
+                        saved_src,
+                        saved_dst,
+                        struct_words,
+                    );
+                    word += struct_words;
+                }
+                field_ty if c_abi_affine_user_enum_ty(self.program, field_ty) => {
+                    let enum_words = c_abi_affine_user_enum_c_qwords(self.program, field_ty);
+                    let nested_prefix = self.fresh_prefix("affenum_enum");
+                    self.emit_affine_user_enum_internal_dispatch_at(
+                        field_ty,
+                        &nested_prefix,
+                        src,
+                        int_byte,
+                        dst,
+                        c_byte,
+                        saved_src,
+                        saved_dst,
+                    );
+                    word += enum_words;
+                }
                 field_ty @ (Ty::Struct(_) | Ty::Tuple(_) | Ty::Vector(..)) => {
                     let mut bools = Vec::new();
                     c_abi_scalar_struct_field_leaf_bools(self.program, field_ty, &mut bools);
                     for (leaf, is_bool) in bools.iter().enumerate() {
-                        let _ = writeln!(
-                            self.out,
-                            "  mov r10, qword ptr [r8 + {}]",
-                            (offset + leaf) * 8
-                        );
+                        let int_leaf = int_byte + leaf * 8;
+                        let c_leaf = c_byte + leaf * 8;
+                        let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {int_leaf}]");
                         if *is_bool {
                             let _ = writeln!(self.out, "  test r10, r10");
                             let _ = writeln!(self.out, "  setne r10b");
                             let _ = writeln!(self.out, "  movzx r10d, r10b");
                         }
-                        let _ = writeln!(
-                            self.out,
-                            "  mov qword ptr [rdx + {}], r10",
-                            (word + leaf) * 8
-                        );
+                        let _ = writeln!(self.out, "  mov qword ptr [{dst} + {c_leaf}], r10");
                     }
                     word += bools.len();
                 }
@@ -26643,5 +26874,103 @@ def main():
             );
         }
         assert!(executable.contains("call octo_str_clone@PLT"));
+    }
+
+    #[test]
+    fn lowers_c_abi_nested_affine_struct_enum_values_deterministically() {
+        let source = r#"struct Small:
+    a: Int
+    b: Bool
+
+struct Leaf:
+    tag: Int
+    name: Str
+    small: Small
+
+enum Tone:
+    Silent
+    Sound(Str)
+    Duo(Int, Str)
+
+struct Box:
+    tone: Tone
+    leaf: Leaf
+    flag: Bool
+    label: Str
+    pair: (Int, Str)
+
+enum Tree:
+    Nil
+    One(Box)
+    Two(Tone, Leaf)
+    Three(Str, (Bool, Str))
+
+extern "C":
+    def host_box(x: Box) -> Box
+    def host_tree(x: Tree) -> Tree
+    def host_opt(x: Option[Box]) -> Option[Box]
+    def host_res(x: Result[Tree, Tree]) -> Result[Tree, Tree]
+    def host_rows(xs: List[Box]) -> List[Box]
+
+export "C" def box_echo(x: Box) -> Box:
+    return x
+
+export "C" def tree_echo(x: Tree) -> Tree:
+    return x
+
+export "C" def box_make() -> Box:
+    return Box(Tone.Sound("sn"), Leaf(7, "lf", Small(3, True)), True, "bx", (9, "pr"))
+
+export "C" def tree_make_one() -> Tree:
+    return Tree.One(Box(Tone.Duo(2, "db"), Leaf(1, "r2", Small(1, False)), False, "b2", (3, "qr")))
+
+export "C" def tree_desc(x: Tree) -> Int:
+    match x:
+        case Tree.Nil:
+            return 0
+        case Tree.One(b):
+            return b.leaf.tag
+        case Tree.Two(t, l):
+            return l.tag
+        case Tree.Three(s, p):
+            return len(s) + len(p.1)
+
+export "C" def opt_box_echo(x: Option[Box]) -> Option[Box]:
+    return x
+
+export "C" def res_tree_echo(x: Result[Tree, Tree]) -> Result[Tree, Tree]:
+    return x
+
+export "C" def box_rows_echo(xs: List[Box]) -> List[Box]:
+    return xs
+
+def main():
+    b: Box = box_make()
+    print(b.leaf.tag)
+    t: Tree = tree_make_one()
+    print(tree_desc(t))
+"#;
+        let program = compile(source);
+        let library = lower_library(&program).expect("nested affine struct enum exports lower");
+        let second =
+            lower_library(&program).expect("nested affine struct enum exports lower twice");
+        assert_eq!(library, second);
+        for name in [
+            "box_echo",
+            "tree_echo",
+            "box_make",
+            "tree_make_one",
+            "tree_desc",
+            "opt_box_echo",
+            "res_tree_echo",
+            "box_rows_echo",
+        ] {
+            assert!(
+                library.contains(&format!(".globl {name}\n.type {name}, @function\n{name}:")),
+                "missing wrapper {name}"
+            );
+        }
+        assert!(library.contains("setne r10b"));
+        assert!(library.contains("call octo_str_clone@PLT"));
     }
 }

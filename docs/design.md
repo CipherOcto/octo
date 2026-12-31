@@ -1431,8 +1431,9 @@ explicit `E0001` diagnostic and keeps user type names program-global
     user structs with any non-empty count of `Int`/`Bool` fields (D353,
     D354, D416), standalone and list-element affine user structs with
     `Int`/`Bool`/`Str`, nested scalar user struct, scalar structural tuple,
-    fixed-width scalar vector, or affine structural tuple fields and at least
-    one `Str` leaf (D426/D438/D440), their
+    fixed-width scalar vector, affine structural tuple, nested affine user
+    struct, or nested affine-payload user enum fields and at least one `Str`
+    leaf (D426/D438/D440/D442), their
     `Option`/`Result` values, list rows, and `Option[List[...]]`
     compositions (D427: `%T.COptionStruct_<Name>`/`%T.CResultStruct_<Ok>_<Err>`
     rows of `1 + max(affine C words)` after the leading normalized tag with
@@ -2204,7 +2205,7 @@ explicit `E0001` diagnostic and keeps user type names program-global
     `Option`/`Result` payloads, and Rust-ABI vector signatures remain
     rejected. Vectors stay copy values with unchanged internal layout and
     semantics.
-  Affine-payload user enums (D346/D347/D431/D437/D441, C ABI list elements and
+  Affine-payload user enums (D346/D347/D431/D437/D441/D442, C ABI list elements and
   standalone parameters and returns) are mapped as
   list elements (`List[E]`, recursively nested `List[List[E]]`, and composed
   with scalar `Option[List[...]]` and other existing list element types) and
@@ -2212,16 +2213,19 @@ explicit `E0001` diagnostic and keeps user type names program-global
   eligible affine user enum has at least one variant, every variant has zero
   or more fields of type `Int`, `Bool`, `Str`, a nested scalar user struct
   (D435 profile), a scalar structural tuple (D417/D423 profile), a
-  fixed-width scalar vector `Vector[Int|Bool, N]` with `1 <= N <= 16`, or an
-  affine structural tuple (D439 profile, D441), and at least one variant
-  contains a `Str` leaf directly or through an affine structural tuple
-  (D437/D441). Each value maps to a flattened C
+  fixed-width scalar vector `Vector[Int|Bool, N]` with `1 <= N <= 16`, an
+  affine structural tuple (D439 profile, D441), a nested affine user struct
+  (D442 profile, D442), or a nested affine-payload user enum (D442 profile,
+  D442), and at least one variant contains a `Str` leaf directly or through a
+  nested affine user struct, affine-payload user enum, or affine structural
+  tuple (D437/D441/D442). Each value maps to a flattened C
   row of `max(3, 1 + widest variant C payload words)` `i64` words (tag word
   plus one word per flattened scalar leaf and two per `Str` in field order:
   `Int`/`Bool` fields and the scalar leaves of nested scalar user struct,
   scalar structural tuple, and fixed-width scalar vector fields flatten
   depth-first, D437; affine structural tuple fields contribute their recursive
-  tuple row words, D441): rows that fit
+  tuple row words, D441; nested affine user struct and affine-payload user enum
+  fields contribute their own recursive full C row words, D442): rows that fit
   exactly three words use `%T.CEnumAffine = type { i64, i64, i64 }`, wider
   multi-field rows use `%T.CEnumAffine_<Name> = { i64, ... }` (D431). Tag is
   the variant index; unit variants store zero payload words; active fields
@@ -2237,7 +2241,9 @@ explicit `E0001` diagnostic and keeps user type names program-global
   aggregate fields occupy their depth-first leaf qwords, matching the C leaf
   order (D437); affine structural tuple fields occupy their tuple layout
   qwords with three-qword owned `Str` leaves, matching the C tuple row order
-  (D441). Standalone
+  (D441); nested affine user struct and affine-payload user enum fields occupy
+  their internal layout qwords with three-qword owned `Str` leaves, matching
+  the nested struct/enum C row order (D442). Standalone
   affine user-enum parameters and returns use the same C row with SysV
   `byval`/hidden-`sret` memory passing natively and aggregate value lowering
   on wasm32, transferring/cloning `Str` fields and normalizing tags and
@@ -2256,9 +2262,10 @@ explicit `E0001` diagnostic and keeps user type names program-global
   `Option[Result[E, Int]]`, `Result[Option[E], E2]`, and
   `Result[Option[Unit], Option[Unit]]`) as standalone values, list rows, and
   extern/export signatures; nested scalar user struct, scalar structural
-  tuple, fixed-width scalar vector, and affine structural tuple variant fields
-  are part of the D437/D441 profile while other affine aggregate or user-enum
-  fields remain rejected. An
+  tuple, fixed-width scalar vector, affine structural tuple, nested affine
+  user struct, and nested affine-payload user enum variant fields are part of
+  the D437/D441/D442 profile while other affine aggregate (`Option`/`Result`/
+  list) or scalar-payload user-enum fields remain rejected. An
   affine payload contributes its full flattened
   `%T.CEnumAffine`/`%T.CEnumAffine_<Name>` C row words, so
   `%T.COptionEnum_<Name>`/`%T.CResultEnum_<Ok>_<Err>` rows widen to
@@ -2966,12 +2973,15 @@ path in trap strings) and snapshotted exactly.
   scalar user enums with nested scalar user struct, scalar structural tuple, or
   fixed-width scalar vector variant fields from D436,
   affine user enums with nested scalar user struct, scalar structural tuple,
-  fixed-width scalar vector, or affine structural tuple and `Str` variant
-  fields from D437/D441,
+  fixed-width scalar vector, affine structural tuple, nested affine user
+  struct, or nested affine-payload user enum and `Str` variant fields from
+  D437/D441/D442,
   affine user structs with nested scalar user struct, scalar structural tuple,
   or fixed-width scalar vector and `Str` fields from D438,
   affine user structs with nested affine structural tuple and `Str` leaves
   from D440,
+  affine user structs and affine-payload user enums with nested affine user
+  struct or affine-payload user enum fields and `Str` leaves from D442,
   affine structural tuples with nested scalar user struct, scalar structural
   tuple, or fixed-width scalar vector and `Str` elements from D439,
   standalone mixed scalar/`Str` `Result` values

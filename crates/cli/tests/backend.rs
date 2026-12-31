@@ -35159,3 +35159,837 @@ def main():
     let expected = "tup\net\n5\neo\nmix\nem\n2\n1\n1\n0\nex\ndeep\n1\n4\n0\ned\nee\nsome\ntup\not\n7\nou\nnone\nsome\ntup\noe\n6\nof\nnone\nok\ndeep\n0\n8\n1\nok\nos\nerr\nmix\ner\n9\n0\n0\n1\nee\nok\nmix\nrm\n3\n1\n1\n0\nrn\nerr\npair\n5\n0\nre\n2\npair\n1\n1\nra\ntup\nrb\n2\nrc\n2\npair\n7\n0\ncc\ndeep\n0\n8\n1\ndd\nde\n2\nsome\npair\n4\n0\nop\nnone\n2\nsome\ntext\nqx\nnone\n";
     assert_eq!(stdout(&llvm_run), expected);
 }
+
+#[test]
+fn owned_library_exports_nested_affine_struct_enum_fields() {
+    let temp = TempDir::new("library-nested-affine-struct-enums");
+    let source = temp.path().join("owned_nested_affine_struct_enums.octo");
+    fs::write(
+        &source,
+        r##"struct Small:
+    a: Int
+    b: Bool
+
+struct Leaf:
+    tag: Int
+    name: Str
+    small: Small
+
+enum Tone:
+    Silent
+    Sound(Str)
+    Duo(Int, Str)
+
+struct Box:
+    tone: Tone
+    leaf: Leaf
+    flag: Bool
+    label: Str
+    pair: (Int, Str)
+
+enum Tree:
+    Nil
+    One(Box)
+    Two(Tone, Leaf)
+    Three(Str, (Bool, Str))
+
+def tone_len(t: Tone) -> Int:
+    match t:
+        case Tone.Silent:
+            return 0
+        case Tone.Sound(s):
+            return len(s)
+        case Tone.Duo(n, s):
+            return n + len(s)
+
+def make_box() -> Box:
+    return Box(Tone.Sound("sn"), Leaf(7, "lf", Small(3, True)), True, "bx", (9, "pr"))
+
+def make_tree_two() -> Tree:
+    return Tree.Two(Tone.Duo(5, "du"), Leaf(8, "t2", Small(4, False)))
+
+def make_tree_three() -> Tree:
+    return Tree.Three("th", (False, "tr"))
+
+export "C" def leaf_echo(x: Leaf) -> Leaf:
+    return x
+
+export "C" def tone_echo(x: Tone) -> Tone:
+    return x
+
+export "C" def box_echo(x: Box) -> Box:
+    return x
+
+export "C" def tree_echo(x: Tree) -> Tree:
+    return x
+
+export "C" def box_make() -> Box:
+    return make_box()
+
+export "C" def tree_make_nil() -> Tree:
+    return Tree.Nil
+
+export "C" def tree_make_one() -> Tree:
+    return Tree.One(make_box())
+
+export "C" def tree_make_two() -> Tree:
+    return make_tree_two()
+
+export "C" def tree_make_three() -> Tree:
+    return make_tree_three()
+
+export "C" def tree_desc(x: Tree) -> Int:
+    match x:
+        case Tree.Nil:
+            return 0
+        case Tree.One(b):
+            t: Int = tone_len(b.tone.clone()) + b.leaf.tag + len(b.leaf.name) + b.leaf.small.a + len(b.label) + len(b.pair.1)
+            if b.flag:
+                t += 10
+            if b.leaf.small.b:
+                t += 20
+            return t
+        case Tree.Two(tn, lf):
+            u: Int = tone_len(tn) + lf.tag + len(lf.name) + lf.small.a
+            if lf.small.b:
+                u += 100
+            return u
+        case Tree.Three(s, p):
+            v: Int = len(s) + len(p.1)
+            if p.0:
+                v += 1000
+            return v
+
+export "C" def opt_box_echo(x: Option[Box]) -> Option[Box]:
+    return x
+
+export "C" def opt_box_some() -> Option[Box]:
+    return Some(make_box())
+
+export "C" def opt_box_none() -> Option[Box]:
+    o: Option[Box] = None
+    return o
+
+export "C" def res_tree_echo(x: Result[Tree, Tree]) -> Result[Tree, Tree]:
+    return x
+
+export "C" def res_tree_ok() -> Result[Tree, Tree]:
+    return Ok(Tree.One(make_box()))
+
+export "C" def res_tree_err() -> Result[Tree, Tree]:
+    return Err(make_tree_two())
+
+export "C" def box_rows_echo(xs: List[Box]) -> List[Box]:
+    return xs
+
+export "C" def box_rows_make() -> List[Box]:
+    return [make_box(), Box(Tone.Duo(2, "db"), Leaf(1, "r2", Small(1, False)), False, "b2", (3, "qr"))]
+
+export "C" def opt_tree_rows_echo(xs: List[Option[Tree]]) -> List[Option[Tree]]:
+    return xs
+
+def main():
+    print(0)
+"##,
+    )
+    .expect("write nested affine struct enum library fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let owned_archive = temp.path().join("libnestedaffstructenumown.a");
+    let llvm_archive = temp.path().join("libnestedaffstructenumllvm.a");
+    for (backend, archive) in [(Some("owned"), &owned_archive), (None, &llvm_archive)] {
+        let build = octo(backend)
+            .args([
+                "build",
+                source_str,
+                "--library",
+                "-o",
+                archive.to_str().unwrap(),
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "library build failed: {}",
+            stderr(&build)
+        );
+    }
+    let runtime = temp.path().join("libocto_runtime_host.a");
+    let runtime_build = octo(None)
+        .args(["runtime", "--host", "-o"])
+        .arg(&runtime)
+        .output()
+        .expect("octo runtime starts");
+    assert!(
+        runtime_build.status.success(),
+        "host runtime write failed: {}",
+        stderr(&runtime_build)
+    );
+    let host_source = temp.path().join("host.rs");
+    fs::write(
+        &host_source,
+        r##"#[repr(C)]
+#[derive(Clone, Copy)]
+struct LeafRow { w: [i64; 5] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ToneRow { w: [i64; 4] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct BoxRow { w: [i64; 15] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct TreeRow { w: [i64; 16] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct OptBoxRow { w: [i64; 16] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ResTreeRow { w: [i64; 17] }
+#[repr(C)]
+struct CList { ptr: *mut u8, len: i64 }
+unsafe extern "C" {
+    fn leaf_echo(x: LeafRow) -> LeafRow;
+    fn tone_echo(x: ToneRow) -> ToneRow;
+    fn box_echo(x: BoxRow) -> BoxRow;
+    fn tree_echo(x: TreeRow) -> TreeRow;
+    fn box_make() -> BoxRow;
+    fn tree_make_nil() -> TreeRow;
+    fn tree_make_one() -> TreeRow;
+    fn tree_make_two() -> TreeRow;
+    fn tree_make_three() -> TreeRow;
+    fn tree_desc(x: TreeRow) -> i64;
+    fn opt_box_echo(x: OptBoxRow) -> OptBoxRow;
+    fn opt_box_some() -> OptBoxRow;
+    fn opt_box_none() -> OptBoxRow;
+    fn res_tree_echo(x: ResTreeRow) -> ResTreeRow;
+    fn res_tree_ok() -> ResTreeRow;
+    fn res_tree_err() -> ResTreeRow;
+    fn box_rows_echo(xs: CList) -> CList;
+    fn box_rows_make() -> CList;
+    fn opt_tree_rows_echo(xs: CList) -> CList;
+    fn octo_alloc(size: i64) -> *mut u8;
+    fn octo_free(ptr: *mut u8);
+    fn octo_runtime_finish();
+}
+fn alloc_str(s: &str) -> (i64, i64) {
+    let p = unsafe { octo_alloc(s.len() as i64) };
+    if !s.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), p, s.len()) };
+    }
+    (p as i64, s.len() as i64)
+}
+fn read_str(ptr: i64, len: i64) -> String {
+    let bytes = if ptr == 0 || len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(ptr as *const u8, len as usize) }.to_vec()
+    };
+    if ptr != 0 {
+        unsafe { octo_free(ptr as *mut u8) };
+    }
+    String::from_utf8(bytes).unwrap()
+}
+fn show_tone(w: &[i64], off: usize) -> String {
+    match w[off] {
+        0 => "tone:silent".to_string(),
+        1 => format!("tone:sound({})", read_str(w[off + 1], w[off + 2])),
+        2 => format!(
+            "tone:duo({},{})",
+            w[off + 1],
+            read_str(w[off + 2], w[off + 3])
+        ),
+        t => format!("tone:bad({t})"),
+    }
+}
+fn show_leaf_row(w: &[i64], off: usize) -> String {
+    let tag = w[off];
+    let name = read_str(w[off + 1], w[off + 2]);
+    let a = w[off + 3];
+    let b = w[off + 4];
+    format!("leaf({tag},{name},{a},{b})")
+}
+fn show_box(w: &[i64], off: usize) -> String {
+    let tone = show_tone(w, off);
+    let leaf = show_leaf_row(w, off + 4);
+    let flag = w[off + 9];
+    let label = read_str(w[off + 10], w[off + 11]);
+    let pair_int = w[off + 12];
+    let pair_str = read_str(w[off + 13], w[off + 14]);
+    format!("box({tone};{leaf};{flag};{label};{pair_int},{pair_str})")
+}
+fn show_tree(w: &[i64], off: usize) -> String {
+    match w[off] {
+        0 => "nil".to_string(),
+        1 => format!("one({})", show_box(w, off + 1)),
+        2 => format!(
+            "two({};{})",
+            show_tone(w, off + 1),
+            show_leaf_row(w, off + 5)
+        ),
+        3 => format!(
+            "three({},{},{})",
+            read_str(w[off + 1], w[off + 2]),
+            w[off + 3],
+            read_str(w[off + 4], w[off + 5])
+        ),
+        t => format!("bad({t})"),
+    }
+}
+fn read_rows(ptr: *mut u8, len: i64, words: usize) -> Vec<Vec<i64>> {
+    let mut out = Vec::new();
+    for i in 0..len as usize {
+        let row =
+            unsafe { std::slice::from_raw_parts(ptr.add(i * words * 8) as *const i64, words) };
+        out.push(row.to_vec());
+    }
+    out
+}
+fn main() {
+    // leaf echo
+    let (p, l) = alloc_str("le");
+    let out = unsafe { leaf_echo(LeafRow { w: [12, p, l, 34, 1] }) };
+    println!("leaf_echo={}", show_leaf_row(&out.w, 0));
+    // tone echoes
+    let (p, l) = alloc_str("ts");
+    let out = unsafe { tone_echo(ToneRow { w: [1, p, l, 0] }) };
+    println!("tone_sound={}", show_tone(&out.w, 0));
+    let (p, l) = alloc_str("td");
+    let out = unsafe { tone_echo(ToneRow { w: [2, 6, p, l] }) };
+    println!("tone_duo={}", show_tone(&out.w, 0));
+    let out = unsafe { tone_echo(ToneRow { w: [0, 0, 0, 0] }) };
+    println!("tone_silent={}", show_tone(&out.w, 0));
+    // box make/echo
+    let made = unsafe { box_make() };
+    println!("box_make={}", show_box(&made.w, 0));
+    let (p1, l1) = alloc_str("sn2");
+    let (p2, l2) = alloc_str("lf2");
+    let (p3, l3) = alloc_str("bx2");
+    let (p4, l4) = alloc_str("pr2");
+    let in_box = BoxRow {
+        w: [
+            1, p1, l1, 0,
+            22, p2, l2, 44, 0,
+            0,
+            p3, l3,
+            55, p4, l4,
+        ],
+    };
+    let echoed = unsafe { box_echo(in_box) };
+    println!("box_echo={}", show_box(&echoed.w, 0));
+    // tree make variants
+    let nil = unsafe { tree_make_nil() };
+    println!("tree_nil={}", show_tree(&nil.w, 0));
+    let one = unsafe { tree_make_one() };
+    println!("tree_one={}", show_tree(&one.w, 0));
+    let two = unsafe { tree_make_two() };
+    println!("tree_two={}", show_tree(&two.w, 0));
+    let three = unsafe { tree_make_three() };
+    println!("tree_three={}", show_tree(&three.w, 0));
+    // tree echo
+    let (pa, la) = alloc_str("e3");
+    let (pb, lb) = alloc_str("et");
+    let in_tree = TreeRow {
+        w: [
+            3, pa, la, 1, pb, lb,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ],
+    };
+    let echoed = unsafe { tree_echo(in_tree) };
+    println!("tree_echo_three={}", show_tree(&echoed.w, 0));
+    // tree_desc on each variant (consumes strings)
+    let (p1, l1) = alloc_str("sd");
+    let (p2, l2) = alloc_str("df");
+    let (p3, l3) = alloc_str("bl");
+    let (p4, l4) = alloc_str("pl");
+    let d1 = unsafe {
+        tree_desc(TreeRow {
+            w: [
+                1,
+                1, p1, l1, 0,
+                17, p2, l2, 23, 1,
+                1,
+                p3, l3,
+                31, p4, l4,
+            ],
+        })
+    };
+    println!("desc_one={d1}");
+    let (p1, l1) = alloc_str("du2");
+    let (p2, l2) = alloc_str("lf3");
+    let d2 = unsafe {
+        tree_desc(TreeRow {
+            w: [
+                2,
+                2, 8, p1, l1,
+                41, p2, l2, 52, 0,
+                0, 0, 0, 0, 0, 0,
+            ],
+        })
+    };
+    println!("desc_two={d2}");
+    let (p1, l1) = alloc_str("ss");
+    let (p2, l2) = alloc_str("sp");
+    let d3 = unsafe {
+        tree_desc(TreeRow {
+            w: [
+                3, p1, l1, 1, p2, l2,
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            ],
+        })
+    };
+    println!("desc_three={d3}");
+    // option box
+    println!("opt_box_some={}", {
+        let o = unsafe { opt_box_some() };
+        format!("some[{}]", show_box(&o.w, 1))
+    });
+    println!("opt_box_none={}", {
+        let o = unsafe { opt_box_none() };
+        format!("none[{}]", o.w[1])
+    });
+    let (p1, l1) = alloc_str("op1");
+    let (p2, l2) = alloc_str("op2");
+    let (p3, l3) = alloc_str("op3");
+    let (p4, l4) = alloc_str("op4");
+    let o_in = OptBoxRow {
+        w: [
+            0,
+            2, 9, p1, l1,
+            3, p2, l2, 5, 1,
+            0,
+            p3, l3,
+            7, p4, l4,
+        ],
+    };
+    let o_out = unsafe { opt_box_echo(o_in) };
+    println!("opt_box_echo={}", {
+        if o_out.w[0] == 0 {
+            format!("some[{}]", show_box(&o_out.w, 1))
+        } else {
+            "none".to_string()
+        }
+    });
+    // result tree
+    println!("res_tree_ok={}", {
+        let r = unsafe { res_tree_ok() };
+        if r.w[0] == 0 {
+            format!("ok[{}]", show_tree(&r.w, 1))
+        } else {
+            format!("err[{}]", show_tree(&r.w, 1))
+        }
+    });
+    println!("res_tree_err={}", {
+        let r = unsafe { res_tree_err() };
+        if r.w[0] == 0 {
+            format!("ok[{}]", show_tree(&r.w, 1))
+        } else {
+            format!("err[{}]", show_tree(&r.w, 1))
+        }
+    });
+    // mirrored echo with a concrete ok tree
+    let (pa, la) = alloc_str("rt");
+    let (pb, lb) = alloc_str("rp");
+    let r_in = ResTreeRow {
+        w: [
+            0,
+            3, pa, la, 0, pb, lb,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ],
+    };
+    let r_out = unsafe { res_tree_echo(r_in) };
+    println!("res_tree_echo={}", {
+        if r_out.w[0] == 0 {
+            format!("ok[{}]", show_tree(&r_out.w, 1))
+        } else {
+            format!("err[{}]", show_tree(&r_out.w, 1))
+        }
+    });
+    // box rows
+    let rows = unsafe { box_rows_make() };
+    let list = read_rows(rows.ptr, rows.len, 15);
+    println!(
+        "box_rows_make={}",
+        list.iter().map(|x| show_box(x, 0)).collect::<Vec<_>>().join(";")
+    );
+    unsafe { octo_free(rows.ptr) };
+    let (p1, l1) = alloc_str("h1");
+    let (p2, l2) = alloc_str("h2");
+    let (p3, l3) = alloc_str("h3");
+    let (p4, l4) = alloc_str("h4");
+    let p = unsafe { octo_alloc(120 * 2) };
+    let w0: [i64; 15] = [
+        0, 0, 0, 0,
+        1, p1, l1, 2, 0,
+        1,
+        p2, l2,
+        3, p3, l3,
+    ];
+    let w1: [i64; 15] = [
+        2, 4, p4, l4,
+        9, 0, 0, 0, 0,
+        0,
+        0, 0,
+        0, 0, 0,
+    ];
+    unsafe {
+        std::ptr::copy_nonoverlapping(w0.as_ptr() as *const u8, p, 120);
+        std::ptr::copy_nonoverlapping(w1.as_ptr() as *const u8, p.add(120), 120);
+    }
+    let rr = unsafe { box_rows_echo(CList { ptr: p, len: 2 }) };
+    let list2 = read_rows(rr.ptr, rr.len, 15);
+    println!(
+        "box_rows_echo={}",
+        list2.iter().map(|x| show_box(x, 0)).collect::<Vec<_>>().join(";")
+    );
+    unsafe { octo_free(rr.ptr) };
+    // opt tree rows
+    let (p1, l1) = alloc_str("oo");
+    let (p2, l2) = alloc_str("ot");
+    let p = unsafe { octo_alloc(136 * 2) };
+    let mut o0 = [0i64; 17];
+    o0[0] = 0;
+    o0[1] = 3;
+    o0[2] = p1;
+    o0[3] = l1;
+    o0[4] = 0;
+    o0[5] = p2;
+    o0[6] = l2;
+    let mut o1 = [0i64; 17];
+    o1[0] = 1;
+    // second row is None
+    unsafe {
+        std::ptr::copy_nonoverlapping(o0.as_ptr() as *const u8, p, 136);
+        std::ptr::copy_nonoverlapping(o1.as_ptr() as *const u8, p.add(136), 136);
+    }
+    let ro = unsafe { opt_tree_rows_echo(CList { ptr: p, len: 2 }) };
+    let list3 = read_rows(ro.ptr, ro.len, 17);
+    println!(
+        "opt_tree_rows_echo={}",
+        list3
+            .iter()
+            .map(|x| if x[0] == 0 {
+                format!("some[{}]", show_tree(x, 1))
+            } else {
+                "none".to_string()
+            })
+            .collect::<Vec<_>>()
+            .join(";")
+    );
+    unsafe { octo_free(ro.ptr) };
+    unsafe { octo_runtime_finish() };
+}
+
+"##,
+    )
+    .expect("write nested affine struct enum host fixture");
+    let owned_host = compile_host_exe(
+        &host_source,
+        &temp,
+        "static=nestedaffstructenumown",
+        "host-owned",
+    );
+    let llvm_host = compile_host_exe(
+        &host_source,
+        &temp,
+        "static=nestedaffstructenumllvm",
+        "host-llvm",
+    );
+    let owned_ran = Command::new(&owned_host).output().expect("owned host runs");
+    let llvm_ran = Command::new(&llvm_host).output().expect("llvm host runs");
+    assert_eq!(
+        owned_ran.status.code(),
+        Some(0),
+        "owned stderr: {}",
+        stderr(&owned_ran)
+    );
+    assert_eq!(stderr(&owned_ran), "");
+    assert_eq!(
+        llvm_ran.status.code(),
+        Some(0),
+        "llvm stderr: {}",
+        stderr(&llvm_ran)
+    );
+    assert_eq!(stderr(&llvm_ran), "");
+    assert_eq!(
+        stdout(&owned_ran),
+        stdout(&llvm_ran),
+        "owned and LLVM library host outputs differ"
+    );
+    let expected = "leaf_echo=leaf(12,le,34,1)\ntone_sound=tone:sound(ts)\ntone_duo=tone:duo(6,td)\ntone_silent=tone:silent\nbox_make=box(tone:sound(sn);leaf(7,lf,3,1);1;bx;9,pr)\nbox_echo=box(tone:sound(sn2);leaf(22,lf2,44,0);0;bx2;55,pr2)\ntree_nil=nil\ntree_one=one(box(tone:sound(sn);leaf(7,lf,3,1);1;bx;9,pr))\ntree_two=two(tone:duo(5,du);leaf(8,t2,4,0))\ntree_three=three(th,0,tr)\ntree_echo_three=three(e3,1,et)\ndesc_one=78\ndesc_two=107\ndesc_three=1004\nopt_box_some=some[box(tone:sound(sn);leaf(7,lf,3,1);1;bx;9,pr)]\nopt_box_none=none[0]\nopt_box_echo=some[box(tone:duo(9,op1);leaf(3,op2,5,1);0;op3;7,op4)]\nres_tree_ok=ok[one(box(tone:sound(sn);leaf(7,lf,3,1);1;bx;9,pr))]\nres_tree_err=err[two(tone:duo(5,du);leaf(8,t2,4,0))]\nres_tree_echo=ok[three(rt,0,rp)]\nbox_rows_make=box(tone:sound(sn);leaf(7,lf,3,1);1;bx;9,pr);box(tone:duo(2,db);leaf(1,r2,1,0);0;b2;3,qr)\nbox_rows_echo=box(tone:silent;leaf(1,h1,2,0);1;h2;3,h3);box(tone:duo(4,h4);leaf(9,,0,0);0;;0,)\nopt_tree_rows_echo=some[three(oo,0,ot)];none\n";
+    assert_eq!(stdout(&owned_ran), expected);
+    assert_eq!(stdout(&llvm_ran), expected);
+}
+
+#[test]
+fn owned_extern_c_nested_affine_struct_enum_fields_match_llvm() {
+    let temp = TempDir::new("extern-nested-affine-struct-enums");
+    let bridge_source = temp.path().join("bridge.rs");
+    fs::write(
+        &bridge_source,
+        r##"#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct LeafRow { pub w: [i64; 5] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ToneRow { pub w: [i64; 4] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct BoxRow { pub w: [i64; 15] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct TreeRow { pub w: [i64; 16] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct OptTreeRow { pub w: [i64; 17] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ResTreeRow { pub w: [i64; 17] }
+#[repr(C)]
+pub struct CList { pub ptr: *mut u8, pub len: i64 }
+unsafe extern "C" {
+    fn octo_alloc(size: i64) -> *mut u8;
+}
+fn alloc_str(s: &str) -> (i64, i64) {
+    let p = unsafe { octo_alloc(s.len() as i64) };
+    if !s.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), p, s.len()) };
+    }
+    (p as i64, s.len() as i64)
+}
+fn make_leaf(tag: i64, name: &str, a: i64, b: i64) -> LeafRow {
+    let (p, l) = alloc_str(name);
+    LeafRow { w: [tag, p, l, a, b] }
+}
+fn make_tone_duo(n: i64, s: &str) -> ToneRow {
+    let (p, l) = alloc_str(s);
+    ToneRow { w: [2, n, p, l] }
+}
+fn make_box() -> BoxRow {
+    let tone = make_tone_duo(9, "rb");
+    let leaf = make_leaf(11, "rl", 13, 1);
+    let (p, l) = alloc_str("rx");
+    let (q, m) = alloc_str("ry");
+    BoxRow {
+        w: [
+            tone.w[0], tone.w[1], tone.w[2], tone.w[3],
+            leaf.w[0], leaf.w[1], leaf.w[2], leaf.w[3], leaf.w[4],
+            1,
+            p, l,
+            17, q, m,
+        ],
+    }
+}
+fn make_tree_three() -> TreeRow {
+    let (p, l) = alloc_str("t3");
+    let (q, m) = alloc_str("t4");
+    let mut w = [0i64; 16];
+    w[0] = 3;
+    w[1] = p;
+    w[2] = l;
+    w[3] = 1;
+    w[4] = q;
+    w[5] = m;
+    TreeRow { w }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_box_make() -> BoxRow { make_box() }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_tone_make_duo() -> ToneRow { make_tone_duo(6, "rd") }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_tree_make_one() -> TreeRow {
+    let b = make_box();
+    let mut w = [0i64; 16];
+    w[0] = 1;
+    w[1..16].copy_from_slice(&b.w);
+    TreeRow { w }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_tree_make_three() -> TreeRow { make_tree_three() }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_leaf_echo(x: LeafRow) -> LeafRow { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_tone_echo(x: ToneRow) -> ToneRow { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_box_echo(x: BoxRow) -> BoxRow { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_tree_echo(x: TreeRow) -> TreeRow { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_tree_echo(x: OptTreeRow) -> OptTreeRow { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_tree_echo(x: ResTreeRow) -> ResTreeRow { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_box_rows_echo(xs: CList) -> CList { xs }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_box_rows_make() -> CList {
+    let rows = [make_box()];
+    let ptr = unsafe { octo_alloc(120) };
+    unsafe { (ptr as *mut BoxRow).write(rows[0]) };
+    CList { ptr, len: 1 }
+}
+"##,
+    )
+    .expect("write nested affine struct enum bridge");
+    let bridge = temp
+        .path()
+        .join("libocto_nested_affine_struct_enum_bridge.so");
+    compile_bridge_cdylib(&bridge_source, &bridge);
+    let source = temp.path().join("extern_nested_affine_struct_enums.octo");
+    fs::write(
+        &source,
+        r##"struct Small:
+    a: Int
+    b: Bool
+
+struct Leaf:
+    tag: Int
+    name: Str
+    small: Small
+
+enum Tone:
+    Silent
+    Sound(Str)
+    Duo(Int, Str)
+
+struct Box:
+    tone: Tone
+    leaf: Leaf
+    flag: Bool
+    label: Str
+    pair: (Int, Str)
+
+enum Tree:
+    Nil
+    One(Box)
+    Two(Tone, Leaf)
+    Three(Str, (Bool, Str))
+
+extern "C":
+    def rs_box_make() -> Box
+    def rs_tone_make_duo() -> Tone
+    def rs_tree_make_one() -> Tree
+    def rs_tree_make_three() -> Tree
+    def rs_leaf_echo(x: Leaf) -> Leaf
+    def rs_tone_echo(x: Tone) -> Tone
+    def rs_box_echo(x: Box) -> Box
+    def rs_tree_echo(x: Tree) -> Tree
+    def rs_opt_tree_echo(x: Option[Tree]) -> Option[Tree]
+    def rs_res_tree_echo(x: Result[Tree, Tree]) -> Result[Tree, Tree]
+    def rs_box_rows_echo(xs: List[Box]) -> List[Box]
+    def rs_box_rows_make() -> List[Box]
+
+def bit(value: Bool) -> Int:
+    if value:
+        return 1
+    return 0
+
+def show_leaf(x: Leaf):
+    print("leaf")
+    print(x.tag)
+    print(x.name)
+    print(x.small.a)
+    print(bit(x.small.b))
+
+def show_tone(x: Tone):
+    match x:
+        case Tone.Silent:
+            print("silent")
+        case Tone.Sound(s):
+            print("sound")
+            print(s)
+        case Tone.Duo(n, s):
+            print("duo")
+            print(n)
+            print(s)
+
+def show_box(x: Box):
+    print("box")
+    show_tone(x.tone.clone())
+    show_leaf(x.leaf.clone())
+    print(bit(x.flag))
+    print(x.label)
+    print(x.pair.0)
+    print(x.pair.1)
+
+def show_tree(x: Tree):
+    match x:
+        case Tree.Nil:
+            print("nil")
+        case Tree.One(b):
+            print("one")
+            show_box(b)
+        case Tree.Two(t, l):
+            print("two")
+            show_tone(t)
+            show_leaf(l)
+        case Tree.Three(s, p):
+            print("three")
+            print(s)
+            print(bit(p.0))
+            print(p.1)
+
+def show_opt_tree(o: Option[Tree]):
+    match o:
+        case Some(x):
+            print("some")
+            show_tree(x)
+        case None:
+            print("none")
+
+def show_res_tree(r: Result[Tree, Tree]):
+    match r:
+        case Ok(x):
+            print("ok")
+            show_tree(x)
+        case Err(x):
+            print("err")
+            show_tree(x)
+
+def show_box_rows(xs: List[Box]):
+    print("rows")
+    print(len(xs))
+    for i in 0..len(xs):
+        row: Box = xs[i].clone()
+        show_box(row)
+
+def main():
+    show_box(rs_box_make())
+    print("tone_duo")
+    show_tone(rs_tone_make_duo())
+    show_tree(rs_tree_make_one())
+    show_tree(rs_tree_make_three())
+    show_leaf(rs_leaf_echo(Leaf(21, "el", Small(22, True))))
+    show_tone(rs_tone_echo(Tone.Sound("st")))
+    show_box(rs_box_echo(Box(Tone.Silent, Leaf(31, "eb", Small(32, False)), True, "el", (33, "ep"))))
+    show_tree(rs_tree_echo(Tree.Three("tt", (True, "tp"))))
+    show_opt_tree(rs_opt_tree_echo(Some(Tree.One(Box(Tone.Sound("os"), Leaf(41, "ol", Small(42, True)), False, "ob", (43, "op"))))))
+    none_v: Option[Tree] = None
+    show_opt_tree(rs_opt_tree_echo(none_v))
+    show_res_tree(rs_res_tree_echo(Ok(Tree.Three("rs", (False, "rp")))))
+    show_res_tree(rs_res_tree_echo(Err(Tree.Two(Tone.Duo(5, "rt"), Leaf(51, "rl", Small(52, True))))))
+    show_box_rows(rs_box_rows_make())
+    rows_in: List[Box] = [Box(Tone.Sound("hs"), Leaf(61, "hl", Small(62, False)), True, "hb", (63, "hp"))]
+    show_box_rows(rs_box_rows_echo(rows_in))
+"##,
+    )
+    .expect("write extern nested affine struct enum fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let bridge_str = bridge.to_str().expect("utf-8 path");
+    let llvm_run = octo(None)
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("llvm run starts");
+    let owned_run = octo(Some("owned"))
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("owned run starts");
+    assert_eq!(
+        owned_run.status.code(),
+        llvm_run.status.code(),
+        "exit mismatch; owned stderr: {}",
+        stderr(&owned_run)
+    );
+    assert_eq!(stdout(&owned_run), stdout(&llvm_run), "stdout mismatch");
+    assert_eq!(stderr(&owned_run), stderr(&llvm_run), "stderr mismatch");
+    let expected = "box\nduo\n9\nrb\nleaf\n11\nrl\n13\n1\n1\nrx\n17\nry\ntone_duo\nduo\n6\nrd\none\nbox\nduo\n9\nrb\nleaf\n11\nrl\n13\n1\n1\nrx\n17\nry\nthree\nt3\n1\nt4\nleaf\n21\nel\n22\n1\nsound\nst\nbox\nsilent\nleaf\n31\neb\n32\n0\n1\nel\n33\nep\nthree\ntt\n1\ntp\nsome\none\nbox\nsound\nos\nleaf\n41\nol\n42\n1\n0\nob\n43\nop\nnone\nok\nthree\nrs\n0\nrp\nerr\ntwo\nduo\n5\nrt\nleaf\n51\nrl\n52\n1\nrows\n1\nbox\nduo\n9\nrb\nleaf\n11\nrl\n13\n1\n1\nrx\n17\nry\nrows\n1\nbox\nsound\nhs\nleaf\n61\nhl\n62\n0\n1\nhb\n63\nhp\n";
+    assert_eq!(stdout(&llvm_run), expected);
+}

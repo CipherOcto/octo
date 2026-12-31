@@ -5,6 +5,7 @@
 //! `Ty` shape or generic substitution has one place to extend.
 
 use crate::hir::{Ty, TypeDefs};
+use std::collections::HashSet;
 
 /// The C-ABI mapping class for an octo type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -785,19 +786,50 @@ pub(crate) fn is_c_abi_scalar_struct_field_type(ty: &Ty, defs: TypeDefs<'_>) -> 
 /// the C-ABI `%T.CStruct_<Name> = { i64, ... }` row with `max(2, leaves)`
 /// words and scalar `Bool` leaves normalized to `0`/`1`; a one-leaf row pads
 /// a second zero word. Zero-field and affine/non-scalar-field structs remain
-/// unsupported.
+/// unsupported; by-value recursive definitions are rejected by the resolver
+/// and fail classification here without looping.
 pub(crate) fn is_c_abi_scalar_struct_type(ty: &Ty, defs: TypeDefs<'_>) -> bool {
+    let mut visited = HashSet::new();
+    is_c_abi_scalar_struct_type_inner(ty, defs, &mut visited)
+}
+
+fn is_c_abi_scalar_struct_type_inner(
+    ty: &Ty,
+    defs: TypeDefs<'_>,
+    visited: &mut HashSet<String>,
+) -> bool {
     let Ty::Struct(name) = ty else {
         return false;
     };
+    let key = format!("S:{name}");
+    if !visited.insert(key.clone()) {
+        return false;
+    }
     let Some(def) = defs.struct_def(name) else {
+        visited.remove(&key);
         return false;
     };
-    !def.fields.is_empty()
+    let result = !def.fields.is_empty()
         && def
             .fields
             .iter()
-            .all(|field| is_c_abi_scalar_struct_field_type(&field.ty, defs))
+            .all(|field| is_c_abi_scalar_struct_field_type_inner(&field.ty, defs, visited));
+    visited.remove(&key);
+    result
+}
+
+fn is_c_abi_scalar_struct_field_type_inner(
+    ty: &Ty,
+    defs: TypeDefs<'_>,
+    visited: &mut HashSet<String>,
+) -> bool {
+    match ty {
+        Ty::Int | Ty::Bool => true,
+        Ty::Struct(_) => is_c_abi_scalar_struct_type_inner(ty, defs, visited),
+        Ty::Tuple(_) if is_c_abi_scalar_tuple_type(ty) => true,
+        Ty::Vector(..) if is_c_abi_scalar_vector_type(ty) => true,
+        _ => false,
+    }
 }
 
 /// Flattened scalar leaf count of one admissible scalar user struct field
@@ -874,54 +906,86 @@ pub(crate) fn is_c_abi_struct_payload_type(ty: &Ty, defs: TypeDefs<'_>) -> bool 
     is_c_abi_scalar_struct_payload_type(ty, defs) || is_c_abi_affine_struct_type(ty, defs)
 }
 
-/// True when `ty` is an admissible affine user-struct field (D438, D440):
-/// `Str`, an admissible scalar user-struct field (nested scalar user struct,
-/// scalar structural tuple, or fixed-width scalar vector, D435), or an affine
+/// True when `ty` is an admissible affine user-struct field (D438, D440,
+/// D442): `Str`, an admissible scalar user-struct field (nested scalar user
+/// struct, scalar structural tuple, or fixed-width scalar vector, D435), a
+/// nested affine user struct, a nested affine-payload user enum, or an affine
 /// structural tuple whose elements satisfy the D439 profile.
-fn is_c_abi_affine_struct_field_type(ty: &Ty, defs: TypeDefs<'_>) -> bool {
+fn is_c_abi_affine_struct_field_type(
+    ty: &Ty,
+    defs: TypeDefs<'_>,
+    visited: &mut HashSet<String>,
+) -> bool {
     ty == &Ty::Str
-        || is_c_abi_scalar_struct_field_type(ty, defs)
+        || is_c_abi_scalar_struct_field_type_inner(ty, defs, visited)
+        || (matches!(ty, Ty::Struct(_)) && is_c_abi_affine_struct_type_inner(ty, defs, visited))
+        || (matches!(ty, Ty::Enum(_)) && is_c_abi_affine_user_enum_type_inner(ty, defs, visited))
         || (is_c_abi_affine_tuple_type(ty) && c_abi_tuple_c_words(ty, defs).is_some())
 }
 
 /// True when an admissible affine user-struct field carries a `Str` leaf
-/// directly or through a nested affine structural tuple (D438, D440).
-fn c_abi_affine_struct_field_has_str(ty: &Ty) -> bool {
-    ty == &Ty::Str || (matches!(ty, Ty::Tuple(_)) && is_c_abi_affine_tuple_type(ty))
+/// directly, through a nested affine user struct or affine-payload user enum,
+/// or through a nested affine structural tuple (D438, D440, D442).
+fn c_abi_affine_struct_field_has_str(ty: &Ty, defs: TypeDefs<'_>) -> bool {
+    ty == &Ty::Str
+        || (matches!(ty, Ty::Tuple(_)) && is_c_abi_affine_tuple_type(ty))
+        || (matches!(ty, Ty::Struct(_)) && is_c_abi_affine_struct_type(ty, defs))
+        || (matches!(ty, Ty::Enum(_)) && is_c_abi_affine_user_enum_type(ty, defs))
 }
 
 /// True for an affine user struct with at least one field, every field
 /// `Str`, an admissible scalar user-struct field (nested scalar user struct,
-/// scalar structural tuple, or fixed-width scalar vector, D435), or an affine
+/// scalar structural tuple, or fixed-width scalar vector, D435), a nested
+/// affine user struct or affine-payload user enum (D442), or an affine
 /// structural tuple (D440), and at least one `Str` leaf recursively (D426,
 /// D438). Such a struct maps to a `%T.CStructAffine_<Name>` memory row whose
 /// words follow declaration order: one word per flattened scalar leaf, two
-/// words (`ptr`, `len`) per `Str` field, and an affine structural tuple field
-/// contributes its flattened tuple row words, padded to at least three words.
-/// Every `Bool` leaf normalizes to `0`/`1`; every `Str` field transfers or
-/// clones its buffer like an affine user-enum payload.
+/// words (`ptr`, `len`) per `Str` field, a nested affine struct first emits
+/// its own row (so nested rows are complete), a nested affine enum emits its
+/// tag plus payload row words, and an affine structural tuple field
+/// contributes its flattened tuple row words, padded to at least three
+/// words. Every `Bool` leaf normalizes to `0`/`1`; every `Str` field
+/// transfers or clones its buffer like an affine user-enum payload. By-value
+/// recursive definitions fail classification without looping.
 pub(crate) fn is_c_abi_affine_struct_type(ty: &Ty, defs: TypeDefs<'_>) -> bool {
+    let mut visited = HashSet::new();
+    is_c_abi_affine_struct_type_inner(ty, defs, &mut visited)
+}
+
+fn is_c_abi_affine_struct_type_inner(
+    ty: &Ty,
+    defs: TypeDefs<'_>,
+    visited: &mut HashSet<String>,
+) -> bool {
     let Ty::Struct(name) = ty else {
         return false;
     };
+    let key = format!("S:{name}");
+    if !visited.insert(key.clone()) {
+        return false;
+    }
     let Some(def) = defs.struct_def(name) else {
+        visited.remove(&key);
         return false;
     };
-    !def.fields.is_empty()
+    let result = !def.fields.is_empty()
         && def
             .fields
             .iter()
-            .all(|field| is_c_abi_affine_struct_field_type(&field.ty, defs))
+            .all(|field| is_c_abi_affine_struct_field_type(&field.ty, defs, visited))
         && def
             .fields
             .iter()
-            .any(|field| c_abi_affine_struct_field_has_str(&field.ty))
+            .any(|field| c_abi_affine_struct_field_has_str(&field.ty, defs));
+    visited.remove(&key);
+    result
 }
 
-/// C-ABI qword count of an affine user struct (D426, D438, D440): one word
-/// per flattened scalar leaf, two words per `Str` field, the recursive tuple
-/// row words per affine structural tuple field, and at least three words so
-/// every affine struct has a uniform memory-passed/returned row.
+/// C-ABI qword count of an affine user struct (D426, D438, D440, D442): one
+/// word per flattened scalar leaf, two words per `Str` field, the recursive
+/// row words per nested affine user struct, affine-payload user enum, or
+/// affine structural tuple field, and at least three words so every affine
+/// struct has a uniform memory-passed/returned row.
 pub(crate) fn c_abi_affine_struct_c_words(ty: &Ty, defs: TypeDefs<'_>) -> Option<usize> {
     if !is_c_abi_affine_struct_type(ty, defs) {
         return None;
@@ -936,6 +1000,12 @@ pub(crate) fn c_abi_affine_struct_c_words(ty: &Ty, defs: TypeDefs<'_>) -> Option
             2
         } else if matches!(field.ty, Ty::Tuple(_)) {
             c_abi_tuple_c_words(&field.ty, defs)?
+        } else if matches!(field.ty, Ty::Struct(_)) && is_c_abi_affine_struct_type(&field.ty, defs)
+        {
+            c_abi_affine_struct_c_words(&field.ty, defs)?
+        } else if matches!(field.ty, Ty::Enum(_)) && is_c_abi_affine_user_enum_type(&field.ty, defs)
+        {
+            c_abi_affine_user_enum_c_words(&field.ty, defs)?
         } else {
             c_abi_scalar_struct_field_leaf_count(&field.ty, defs)?
         };
@@ -1302,60 +1372,89 @@ pub(crate) fn c_abi_scalar_user_enum_is_memory(max_fields: usize) -> bool {
 }
 
 /// True when `ty` is an admissible affine user-enum variant field (D346,
-/// D431, D437, D441): `Str`, an admissible scalar user-struct field (nested
-/// scalar user struct, scalar structural tuple, or fixed-width scalar
-/// vector), or an affine structural tuple whose elements satisfy the D439
-/// profile.
-fn is_c_abi_affine_user_enum_field_type(ty: &Ty, defs: TypeDefs<'_>) -> bool {
+/// D431, D437, D441, D442): `Str`, an admissible scalar user-struct field
+/// (nested scalar user struct, scalar structural tuple, or fixed-width scalar
+/// vector), a nested affine user struct, a nested affine-payload user enum,
+/// or an affine structural tuple whose elements satisfy the D439 profile.
+fn is_c_abi_affine_user_enum_field_type(
+    ty: &Ty,
+    defs: TypeDefs<'_>,
+    visited: &mut HashSet<String>,
+) -> bool {
     ty == &Ty::Str
-        || is_c_abi_scalar_struct_field_type(ty, defs)
+        || is_c_abi_scalar_struct_field_type_inner(ty, defs, visited)
+        || (matches!(ty, Ty::Struct(_)) && is_c_abi_affine_struct_type_inner(ty, defs, visited))
+        || (matches!(ty, Ty::Enum(_)) && is_c_abi_affine_user_enum_type_inner(ty, defs, visited))
         || (is_c_abi_affine_tuple_type(ty) && c_abi_tuple_c_words(ty, defs).is_some())
 }
 
 /// True when an admissible affine user-enum variant field carries a `Str`
-/// leaf directly or through an affine structural tuple (D441).
-fn c_abi_affine_user_enum_field_has_str(ty: &Ty) -> bool {
-    ty == &Ty::Str || (matches!(ty, Ty::Tuple(_)) && is_c_abi_affine_tuple_type(ty))
+/// leaf directly, through a nested affine user struct or affine-payload user
+/// enum, or through an affine structural tuple (D441, D442).
+fn c_abi_affine_user_enum_field_has_str(ty: &Ty, defs: TypeDefs<'_>) -> bool {
+    ty == &Ty::Str
+        || (matches!(ty, Ty::Tuple(_)) && is_c_abi_affine_tuple_type(ty))
+        || (matches!(ty, Ty::Struct(_)) && is_c_abi_affine_struct_type(ty, defs))
+        || (matches!(ty, Ty::Enum(_)) && is_c_abi_affine_user_enum_type(ty, defs))
 }
 
 /// True when `ty` is a user enum whose variant fields are each `Str`, an
 /// admissible scalar user-struct field (`Int`, `Bool`, nested scalar user
-/// struct, scalar structural tuple, fixed-width scalar vector), or an affine
+/// struct, scalar structural tuple, fixed-width scalar vector), a nested
+/// affine user struct or affine-payload user enum (D442), or an affine
 /// structural tuple (D441), with at least one `Str` leaf recursively
 /// (D346/D347, D431, D437, D441). Such enums are affine and map to a
 /// `{ i64 tag, ... }` C-ABI row of `1 + max flattened C words` words (one
-/// word per scalar leaf, two per `Str`, the recursive tuple row words per
-/// affine structural tuple field, at least three words; the legacy
-/// three-word `%T.CEnumAffine` row covers rows that fit it, wider rows use
-/// `%T.CEnumAffine_<Name>`). An active `Str` leaf transfers or clones its
-/// buffer. Other payload shapes remain unsupported.
+/// word per scalar leaf, two per `Str`, the recursive row words per nested
+/// affine struct, affine enum, or affine structural tuple field, at least
+/// three words; the legacy three-word `%T.CEnumAffine` row covers rows that
+/// fit it, wider rows use `%T.CEnumAffine_<Name>`). An active `Str` leaf
+/// transfers or clones its buffer. Other payload shapes remain unsupported.
+/// By-value recursive definitions fail classification without looping.
 pub(crate) fn is_c_abi_affine_user_enum_type(ty: &Ty, defs: TypeDefs<'_>) -> bool {
+    let mut visited = HashSet::new();
+    is_c_abi_affine_user_enum_type_inner(ty, defs, &mut visited)
+}
+
+fn is_c_abi_affine_user_enum_type_inner(
+    ty: &Ty,
+    defs: TypeDefs<'_>,
+    visited: &mut HashSet<String>,
+) -> bool {
     let Ty::Enum(name) = ty else {
         return false;
     };
+    let key = format!("E:{name}");
+    if !visited.insert(key.clone()) {
+        return false;
+    }
     let Some(def) = defs.enum_def(name) else {
+        visited.remove(&key);
         return false;
     };
-    !def.variants.is_empty()
+    let result = !def.variants.is_empty()
         && def.variants.iter().all(|variant| {
             variant
                 .fields
                 .iter()
-                .all(|field| is_c_abi_affine_user_enum_field_type(field, defs))
+                .all(|field| is_c_abi_affine_user_enum_field_type(field, defs, visited))
         })
         && def.variants.iter().any(|variant| {
             variant
                 .fields
                 .iter()
-                .any(|field| c_abi_affine_user_enum_field_has_str(field))
-        })
+                .any(|field| c_abi_affine_user_enum_field_has_str(field, defs))
+        });
+    visited.remove(&key);
+    result
 }
 
-/// C-ABI qword count of an affine user enum (D431, D437, D441): one tag word
-/// plus the widest variant's flattened C payload words (one word per scalar
-/// leaf, two per `Str`, the recursive tuple row words per affine structural
-/// tuple field), padded to at least three words so every affine enum row
-/// stays a memory-passed/returned aggregate.
+/// C-ABI qword count of an affine user enum (D431, D437, D441, D442): one
+/// tag word plus the widest variant's flattened C payload words (one word per
+/// scalar leaf, two per `Str`, the recursive row words per nested affine
+/// struct, affine enum, or affine structural tuple field), padded to at least
+/// three words so every affine enum row stays a memory-passed/returned
+/// aggregate.
 pub(crate) fn c_abi_affine_user_enum_c_words(ty: &Ty, defs: TypeDefs<'_>) -> Option<usize> {
     if !is_c_abi_affine_user_enum_type(ty, defs) {
         return None;
@@ -1372,6 +1471,10 @@ pub(crate) fn c_abi_affine_user_enum_c_words(ty: &Ty, defs: TypeDefs<'_>) -> Opt
                 2
             } else if matches!(field, Ty::Tuple(_)) {
                 c_abi_tuple_c_words(field, defs)?
+            } else if matches!(field, Ty::Struct(_)) && is_c_abi_affine_struct_type(field, defs) {
+                c_abi_affine_struct_c_words(field, defs)?
+            } else if matches!(field, Ty::Enum(_)) && is_c_abi_affine_user_enum_type(field, defs) {
+                c_abi_affine_user_enum_c_words(field, defs)?
             } else {
                 c_abi_scalar_struct_field_leaf_count(field, defs)?
             };
@@ -3260,6 +3363,17 @@ mod tests {
                 type_param_bounds: Vec::new(),
                 fields: vec![field("text", Ty::Str)],
             },
+            StructDef {
+                name: "BadAff".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![
+                    field("text", Ty::Str),
+                    field("items", Ty::List(Box::new(Ty::Int))),
+                ],
+            },
         ];
         let enums = vec![
             EnumDef {
@@ -3287,7 +3401,10 @@ mod tests {
                 visible: true,
                 type_params: Vec::new(),
                 type_param_bounds: Vec::new(),
-                variants: vec![variant("S", vec![Ty::Str, Ty::Struct("Label".to_string())])],
+                variants: vec![variant(
+                    "S",
+                    vec![Ty::Str, Ty::Struct("BadAff".to_string())],
+                )],
             },
             EnumDef {
                 name: "BadAffTuple".to_string(),
@@ -3369,6 +3486,17 @@ mod tests {
                 type_param_bounds: Vec::new(),
                 fields: vec![field("text", Ty::Str)],
             },
+            StructDef {
+                name: "BadAff".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![
+                    field("text", Ty::Str),
+                    field("items", Ty::List(Box::new(Ty::Int))),
+                ],
+            },
         ];
         let enums = vec![
             EnumDef {
@@ -3400,7 +3528,10 @@ mod tests {
                 visible: true,
                 type_params: Vec::new(),
                 type_param_bounds: Vec::new(),
-                variants: vec![variant("S", vec![Ty::Str, Ty::Struct("Label".to_string())])],
+                variants: vec![variant(
+                    "S",
+                    vec![Ty::Str, Ty::Struct("BadAff".to_string())],
+                )],
             },
             EnumDef {
                 name: "BadAffTuple".to_string(),
@@ -3548,13 +3679,24 @@ mod tests {
                 fields: vec![field("text", Ty::Str)],
             },
             StructDef {
+                name: "BadAff".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![
+                    field("text", Ty::Str),
+                    field("items", Ty::List(Box::new(Ty::Int))),
+                ],
+            },
+            StructDef {
                 name: "BadAffNested".to_string(),
                 module: "main".to_string(),
                 visible: true,
                 type_params: Vec::new(),
                 type_param_bounds: Vec::new(),
                 fields: vec![
-                    field("inner", Ty::Struct("Label".to_string())),
+                    field("inner", Ty::Struct("BadAff".to_string())),
                     field("tag", Ty::Str),
                 ],
             },
@@ -4408,5 +4550,244 @@ mod tests {
         let aff_label = Ty::Tuple(vec![Ty::Struct("Label".to_string()), Ty::Str]);
         assert!(is_c_abi_affine_tuple_type(&aff_label));
         assert_eq!(c_abi_tuple_c_words(&aff_label, defs), None);
+    }
+
+    #[test]
+    fn classifies_nested_affine_struct_enum_fields() {
+        use crate::hir::{FieldDef, StructDef};
+        let field = |name: &str, ty: Ty| FieldDef {
+            name: name.to_string(),
+            ty,
+            span: Span::new(0, 0),
+            visible: true,
+        };
+        let variant = |name: &str, fields: Vec<Ty>| VariantDef {
+            name: name.to_string(),
+            fields,
+            span: Span::new(0, 0),
+        };
+        let small = || Ty::Struct("Small".to_string());
+        let leaf = || Ty::Struct("Leaf".to_string());
+        let tone = || Ty::Enum("Tone".to_string());
+        let box_ty = || Ty::Struct("Box".to_string());
+        let tree = || Ty::Enum("Tree".to_string());
+        let pair_tup = || Ty::Tuple(vec![Ty::Int, Ty::Str]);
+        let structs = vec![
+            StructDef {
+                name: "Small".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![field("a", Ty::Int), field("b", Ty::Bool)],
+            },
+            StructDef {
+                name: "Leaf".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![
+                    field("tag", Ty::Int),
+                    field("name", Ty::Str),
+                    field("small", small()),
+                ],
+            },
+            StructDef {
+                name: "Box".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![
+                    field("tone", tone()),
+                    field("leaf", leaf()),
+                    field("flag", Ty::Bool),
+                    field("label", Ty::Str),
+                    field("pair", pair_tup()),
+                ],
+            },
+            StructDef {
+                name: "BadOption".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![
+                    field("text", Ty::Str),
+                    field("opt", Ty::Option(Box::new(Ty::Int))),
+                ],
+            },
+            StructDef {
+                name: "BadList".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![
+                    field("text", Ty::Str),
+                    field("items", Ty::List(Box::new(Ty::Int))),
+                ],
+            },
+            StructDef {
+                name: "BadScalarEnumField".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![
+                    field("text", Ty::Str),
+                    field("e", Ty::Enum("SE".to_string())),
+                ],
+            },
+            StructDef {
+                name: "Node".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![
+                    field("text", Ty::Str),
+                    field("next", Ty::Struct("Node".to_string())),
+                ],
+            },
+            StructDef {
+                name: "MutA".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![
+                    field("text", Ty::Str),
+                    field("b", Ty::Struct("MutB".to_string())),
+                ],
+            },
+            StructDef {
+                name: "MutB".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![field("a", Ty::Struct("MutA".to_string()))],
+            },
+        ];
+        let enums = vec![
+            EnumDef {
+                name: "SE".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                variants: vec![variant("A", vec![])],
+            },
+            EnumDef {
+                name: "Tone".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                variants: vec![
+                    variant("Silent", vec![]),
+                    variant("Sound", vec![Ty::Str]),
+                    variant("Duo", vec![Ty::Int, Ty::Str]),
+                ],
+            },
+            EnumDef {
+                name: "Tree".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                variants: vec![
+                    variant("Nil", vec![]),
+                    variant("One", vec![box_ty()]),
+                    variant("Two", vec![tone(), leaf()]),
+                    variant("Three", vec![Ty::Str, Ty::Tuple(vec![Ty::Bool, Ty::Str])]),
+                ],
+            },
+            EnumDef {
+                name: "BadOEnum".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                variants: vec![variant("T", vec![Ty::Str, Ty::Option(Box::new(Ty::Int))])],
+            },
+            EnumDef {
+                name: "BadTupleEnum".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                variants: vec![variant(
+                    "T",
+                    vec![Ty::Str, Ty::Tuple(vec![leaf(), Ty::Str])],
+                )],
+            },
+        ];
+        let defs = TypeDefs {
+            structs: &structs,
+            enums: &enums,
+        };
+        assert!(is_c_abi_affine_struct_type(&leaf(), defs));
+        assert!(is_c_abi_affine_struct_type(&box_ty(), defs));
+        assert!(!is_c_abi_affine_struct_type(&small(), defs));
+        assert_eq!(c_abi_affine_struct_c_words(&leaf(), defs), Some(5));
+        assert_eq!(c_abi_affine_struct_c_words(&box_ty(), defs), Some(15));
+        assert_eq!(
+            c_abi_affine_struct_passing(&leaf(), defs),
+            CAbiArgPassing::Memory(40)
+        );
+        assert_eq!(
+            c_abi_affine_struct_passing(&box_ty(), defs),
+            CAbiArgPassing::Memory(120)
+        );
+        assert!(is_c_abi_affine_user_enum_type(&tone(), defs));
+        assert!(is_c_abi_affine_user_enum_type(&tree(), defs));
+        assert_eq!(c_abi_affine_user_enum_c_words(&tone(), defs), Some(4));
+        assert_eq!(c_abi_affine_user_enum_c_words(&tree(), defs), Some(16));
+        assert_eq!(
+            c_abi_affine_user_enum_passing(&tone(), defs),
+            CAbiArgPassing::Memory(32)
+        );
+        assert_eq!(
+            c_abi_affine_user_enum_passing(&tree(), defs),
+            CAbiArgPassing::Memory(128)
+        );
+        let mut option_counts = vec![option(box_ty()), option(tree())];
+        let res_tree = result(tree(), tree());
+        let mut result_counts = vec![res_tree.clone()];
+        for ty in &mut option_counts {
+            assert_eq!(
+                c_abi_large_bytes_with_defs(ty, defs),
+                if *ty == option(box_ty()) { 128 } else { 136 }
+            );
+        }
+        for ty in &mut result_counts {
+            assert_eq!(c_abi_large_bytes_with_defs(ty, defs), 136);
+        }
+        assert_eq!(
+            c_abi_struct_option_c_words(&option(box_ty()), defs),
+            Some(16)
+        );
+        assert_eq!(c_abi_enum_option_c_words(&option(tree()), defs), Some(17));
+        assert_eq!(c_abi_enum_result_c_words(&res_tree, defs), Some(17));
+        for name in [
+            "BadOption",
+            "BadList",
+            "BadScalarEnumField",
+            "Node",
+            "MutA",
+            "MutB",
+        ] {
+            let ty = Ty::Struct(name.to_string());
+            assert!(!is_c_abi_affine_struct_type(&ty, defs), "{name}");
+            assert_eq!(c_abi_affine_struct_c_words(&ty, defs), None, "{name}");
+        }
+        for name in ["BadOEnum", "BadTupleEnum"] {
+            let ty = Ty::Enum(name.to_string());
+            assert!(!is_c_abi_affine_user_enum_type(&ty, defs), "{name}");
+            assert_eq!(c_abi_affine_user_enum_c_words(&ty, defs), None, "{name}");
+        }
     }
 }

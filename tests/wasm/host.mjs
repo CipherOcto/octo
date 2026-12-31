@@ -10955,6 +10955,389 @@ if (weRowsMakeList.ptr) e.octo_free(weRowsMakeList.ptr);
 }
 e.octo_free(weOut);
 
+
+// D442: affine user structs and affine-payload user enums with nested
+// affine user struct / affine-payload user enum fields.
+function wvnRead(ptr, len) {
+  if (!ptr) return "";
+  const text = decoder.decode(new Uint8Array(e.memory.buffer, ptr, len));
+  e.octo_free(ptr);
+  return text;
+}
+function showWVnToneAt(base) {
+  const w = readCWordsRow(base, 4);
+  if (w[0] === 0) return "tone:silent";
+  if (w[0] === 1) return `tone:sound(${wvnRead(w[1], w[2])})`;
+  if (w[0] === 2) return `tone:duo(${w[1]},${wvnRead(w[2], w[3])})`;
+  return `tone:bad(${w.join(",")})`;
+}
+function showWVnLeafAt(base) {
+  const w = readCWordsRow(base, 5);
+  return `leaf(${w[0]},${wvnRead(w[1], w[2])},${w[3]},${w[4]})`;
+}
+function showWVnBoxAt(base) {
+  const w = readCWordsRow(base, 15);
+  const tone = showWVnToneAt(base);
+  const leaf = showWVnLeafAt(base + 32);
+  const flag = w[9];
+  const label = wvnRead(w[10], w[11]);
+  const pairInt = w[12];
+  const pairStr = wvnRead(w[13], w[14]);
+  return `box(${tone};${leaf};${flag};${label};${pairInt},${pairStr})`;
+}
+function showWVnTreeAt(base) {
+  const w = readCWordsRow(base, 16);
+  if (w[0] === 0) return "nil";
+  if (w[0] === 1) return `one(${showWVnBoxAt(base + 8)})`;
+  if (w[0] === 2) {
+    return `two(${showWVnToneAt(base + 8)};${showWVnLeafAt(base + 40)})`;
+  }
+  if (w[0] === 3) {
+    return `three(${wvnRead(w[1], w[2])},${w[3]},${wvnRead(w[4], w[5])})`;
+  }
+  return `tree:bad(${w.join(",")})`;
+}
+function showWVnOptBoxAt(base) {
+  const w = readCWordsRow(base, 16);
+  if (w[0] === 0) return `some[${showWVnBoxAt(base + 8)}]`;
+  return "none";
+}
+function showWVnResTreeAt(base) {
+  const w = readCWordsRow(base, 17);
+  if (w[0] === 0) return `ok[${showWVnTreeAt(base + 8)}]`;
+  return `err[${showWVnTreeAt(base + 8)}]`;
+}
+function showWVnBoxRows(list) {
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    rows.push(showWVnBoxAt(list.ptr + index * 120));
+  }
+  return `${list.len}:${rows.join(";")}`;
+}
+function showWVnOptTreeAt(base) {
+  const w = readCWordsRow(base, 17);
+  if (w[0] === 0) return `some[${showWVnTreeAt(base + 8)}]`;
+  return "none";
+}
+function showWVnOptTreeRows(list) {
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    rows.push(showWVnOptTreeAt(list.ptr + index * 136));
+  }
+  return `${list.len}:${rows.join(";")}`;
+}
+const wnOut = e.octo_alloc(320n);
+{
+  const s = allocString("el");
+  e.wasm_aff_nested_leaf_echo(wnOut, 12n, BigInt(s.ptr), BigInt(s.len), 34n, 1n);
+  const got = showWVnLeafAt(wnOut);
+  check(got === "leaf(12,el,34,1)", `aff nested leaf echo ${got}`);
+  console.log(`wasm_aff_nested_leaf_echo=${got}`);
+}
+{
+  const s = allocString("td");
+  e.wasm_aff_nested_tone_echo(wnOut, 2n, 6n, BigInt(s.ptr), BigInt(s.len));
+  const got = showWVnToneAt(wnOut);
+  check(got === "tone:duo(6,td)", `aff nested tone echo ${got}`);
+  console.log(`wasm_aff_nested_tone_echo=${got}`);
+}
+e.wasm_aff_nested_box_make(wnOut);
+{
+  const got = showWVnBoxAt(wnOut);
+  check(got === "box(tone:sound(sn);leaf(7,lf,3,1);1;bx;9,pr)", `aff nested box make ${got}`);
+  console.log(`wasm_aff_nested_box_make=${got}`);
+}
+for (const [name, expected] of [
+  ["make_nil", "nil"],
+  ["make_one", "one(box(tone:sound(sn);leaf(7,lf,3,1);1;bx;9,pr))"],
+  ["make_two", "two(tone:duo(5,du);leaf(8,t2,4,0))"],
+  ["make_three", "three(th,0,tr)"],
+]) {
+  e[`wasm_aff_nested_tree_${name}`](wnOut);
+  const got = showWVnTreeAt(wnOut);
+  check(got === expected, `aff nested tree ${name} ${got}`);
+  console.log(`wasm_aff_nested_tree_${name}=${got}`);
+}
+{
+  const s1 = allocString("bx2");
+  const s2 = allocString("bd2");
+  const s3 = allocString("bl2");
+  const s4 = allocString("bp2");
+  e.wasm_aff_nested_box_echo(
+    wnOut,
+    2n,
+    6n,
+    BigInt(s2.ptr),
+    BigInt(s2.len),
+    22n,
+    BigInt(s3.ptr),
+    BigInt(s3.len),
+    44n,
+    0n,
+    0n,
+    BigInt(s1.ptr),
+    BigInt(s1.len),
+    55n,
+    BigInt(s4.ptr),
+    BigInt(s4.len),
+  );
+  const got = showWVnBoxAt(wnOut);
+  check(
+    got === "box(tone:duo(6,bd2);leaf(22,bl2,44,0);0;bx2;55,bp2)",
+    `aff nested box echo ${got}`,
+  );
+  console.log(`wasm_aff_nested_box_echo=${got}`);
+}
+{
+  const s1 = allocString("t3");
+  const s2 = allocString("t4");
+  e.wasm_aff_nested_tree_echo(
+    wnOut,
+    3n,
+    BigInt(s1.ptr),
+    BigInt(s1.len),
+    1n,
+    BigInt(s2.ptr),
+    BigInt(s2.len),
+    0n,
+    0n,
+    0n,
+    0n,
+    0n,
+    0n,
+    0n,
+    0n,
+    0n,
+    0n,
+  );
+  const got = showWVnTreeAt(wnOut);
+  check(got === "three(t3,1,t4)", `aff nested tree echo ${got}`);
+  console.log(`wasm_aff_nested_tree_echo=${got}`);
+}
+{
+  const s1 = allocString("d3");
+  const s2 = allocString("d4");
+  const got = Number(
+    e.wasm_aff_nested_tree_desc(
+      3n,
+      BigInt(s1.ptr),
+      BigInt(s1.len),
+      1n,
+      BigInt(s2.ptr),
+      BigInt(s2.len),
+      0n,
+      0n,
+      0n,
+      0n,
+      0n,
+      0n,
+      0n,
+      0n,
+      0n,
+      0n,
+    ),
+  );
+  check(got === 1004, `aff nested tree desc three ${got}`);
+  console.log(`wasm_aff_nested_tree_desc_three=${got}`);
+}
+{
+  const s1 = allocString("sd");
+  const s2 = allocString("df");
+  const s3 = allocString("bl");
+  const s4 = allocString("pl");
+  const got = Number(
+    e.wasm_aff_nested_tree_desc(
+      1n,
+      1n,
+      BigInt(s1.ptr),
+      BigInt(s1.len),
+      0n,
+      17n,
+      BigInt(s2.ptr),
+      BigInt(s2.len),
+      23n,
+      1n,
+      1n,
+      BigInt(s3.ptr),
+      BigInt(s3.len),
+      31n,
+      BigInt(s4.ptr),
+      BigInt(s4.len),
+    ),
+  );
+  check(got === 78, `aff nested tree desc one ${got}`);
+  console.log(`wasm_aff_nested_tree_desc_one=${got}`);
+}
+{
+  const s1 = allocString("du2");
+  const s2 = allocString("lf3");
+  const got = Number(
+    e.wasm_aff_nested_tree_desc(
+      2n,
+      2n,
+      8n,
+      BigInt(s1.ptr),
+      BigInt(s1.len),
+      41n,
+      BigInt(s2.ptr),
+      BigInt(s2.len),
+      52n,
+      0n,
+      0n,
+      0n,
+      0n,
+      0n,
+      0n,
+      0n,
+    ),
+  );
+  check(got === 107, `aff nested tree desc two ${got}`);
+  console.log(`wasm_aff_nested_tree_desc_two=${got}`);
+}
+e.wasm_aff_nested_opt_box_some(wnOut);
+{
+  const got = showWVnOptBoxAt(wnOut);
+  check(
+    got === "some[box(tone:sound(sn);leaf(7,lf,3,1);1;bx;9,pr)]",
+    `aff nested opt box some ${got}`,
+  );
+  console.log(`wasm_aff_nested_opt_box_some=${got}`);
+}
+e.wasm_aff_nested_opt_box_none(wnOut);
+{
+  const got = showWVnOptBoxAt(wnOut);
+  check(got === "none", `aff nested opt box none ${got}`);
+  console.log(`wasm_aff_nested_opt_box_none=${got}`);
+}
+{
+  const s1 = allocString("op1");
+  const s2 = allocString("op2");
+  const s3 = allocString("op3");
+  const s4 = allocString("op4");
+  e.wasm_aff_nested_opt_box_echo(
+    wnOut,
+    0n,
+    2n,
+    9n,
+    BigInt(s1.ptr),
+    BigInt(s1.len),
+    3n,
+    BigInt(s2.ptr),
+    BigInt(s2.len),
+    5n,
+    1n,
+    0n,
+    BigInt(s3.ptr),
+    BigInt(s3.len),
+    7n,
+    BigInt(s4.ptr),
+    BigInt(s4.len),
+  );
+  const got = showWVnOptBoxAt(wnOut);
+  check(
+    got === "some[box(tone:duo(9,op1);leaf(3,op2,5,1);0;op3;7,op4)]",
+    `aff nested opt box echo ${got}`,
+  );
+  console.log(`wasm_aff_nested_opt_box_echo=${got}`);
+}
+e.wasm_aff_nested_res_tree_ok(wnOut);
+{
+  const got = showWVnResTreeAt(wnOut);
+  check(
+    got === "ok[one(box(tone:sound(sn);leaf(7,lf,3,1);1;bx;9,pr))]",
+    `aff nested res tree ok ${got}`,
+  );
+  console.log(`wasm_aff_nested_res_tree_ok=${got}`);
+}
+e.wasm_aff_nested_res_tree_err(wnOut);
+{
+  const got = showWVnResTreeAt(wnOut);
+  check(
+    got === "err[two(tone:duo(5,du);leaf(8,t2,4,0))]",
+    `aff nested res tree err ${got}`,
+  );
+  console.log(`wasm_aff_nested_res_tree_err=${got}`);
+}
+{
+  const s1 = allocString("rt");
+  const s2 = allocString("rp");
+  e.wasm_aff_nested_res_tree_echo(
+    wnOut,
+    0n,
+    3n,
+    BigInt(s1.ptr),
+    BigInt(s1.len),
+    0n,
+    BigInt(s2.ptr),
+    BigInt(s2.len),
+    0n,
+    0n,
+    0n,
+    0n,
+    0n,
+    0n,
+    0n,
+    0n,
+    0n,
+    0n,
+  );
+  const got = showWVnResTreeAt(wnOut);
+  check(got === "ok[three(rt,0,rp)]", `aff nested res tree echo ${got}`);
+  console.log(`wasm_aff_nested_res_tree_echo=${got}`);
+}
+e.wasm_aff_nested_box_rows_make(wnOut);
+{
+  const list = readCList(wnOut);
+  const got = showWVnBoxRows(list);
+  check(
+    got === "2:box(tone:sound(sn);leaf(7,lf,3,1);1;bx;9,pr);box(tone:duo(2,db);leaf(1,r2,1,0);0;b2;3,qr)",
+    `aff nested box rows make ${got}`,
+  );
+  console.log(`wasm_aff_nested_box_rows_make=${got}`);
+  if (list.ptr) e.octo_free(list.ptr);
+}
+{
+  const s1 = allocString("h1");
+  const s2 = allocString("h2");
+  const s3 = allocString("h3");
+  const s4 = allocString("h4");
+  const rows = allocQwordRows(
+    [
+      [0, 0, 0, 0, 1, s1.ptr, s1.len, 2, 0, 1, s2.ptr, s2.len, 3, s3.ptr, s3.len],
+      [2, 4, s4.ptr, s4.len, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    ],
+    15,
+  );
+  e.wasm_aff_nested_box_rows_echo(wnOut, rows.ptr, BigInt(rows.len));
+  const list = readCList(wnOut);
+  const got = showWVnBoxRows(list);
+  check(
+    got === "2:box(tone:silent;leaf(1,h1,2,0);1;h2;3,h3);box(tone:duo(4,h4);leaf(9,,0,0);0;;0,)",
+    `aff nested box rows echo ${got}`,
+  );
+  console.log(`wasm_aff_nested_box_rows_echo=${got}`);
+  if (list.ptr) e.octo_free(list.ptr);
+}
+{
+  const s1 = allocString("oo");
+  const s2 = allocString("ot");
+  const row0 = [0, 3, s1.ptr, s1.len, 0, s2.ptr, s2.len];
+  while (row0.length < 17) row0.push(0);
+  const row1 = [1];
+  while (row1.length < 17) row1.push(0);
+  const rows = allocQwordRows([row0, row1], 17);
+  e.wasm_aff_nested_opt_tree_rows_echo(wnOut, rows.ptr, BigInt(rows.len));
+  const list = readCList(wnOut);
+  const got = showWVnOptTreeRows(list);
+  check(
+    got === "2:some[three(oo,0,ot)];none",
+    `aff nested opt tree rows echo ${got}`,
+  );
+  console.log(`wasm_aff_nested_opt_tree_rows_echo=${got}`);
+  if (list.ptr) e.octo_free(list.ptr);
+}
+e.octo_free(wnOut);
+
 e.octo_free(nsOut);
 
 e.octo_free(nnOut);

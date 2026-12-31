@@ -2678,3 +2678,122 @@ export "C" def wasm_aff_enum_tuple_rows_echo(xs: List[WVe]) -> List[WVe]:
 
 export "C" def wasm_aff_enum_tuple_opt_rows_echo(xs: List[Option[WVe]]) -> List[Option[WVe]]:
     return xs
+
+struct WVnSmall:
+    a: Int
+    b: Bool
+
+struct WVnLeaf:
+    tag: Int
+    name: Str
+    small: WVnSmall
+
+enum WVnTone:
+    Silent
+    Sound(Str)
+    Duo(Int, Str)
+
+struct WVnBox:
+    tone: WVnTone
+    leaf: WVnLeaf
+    flag: Bool
+    label: Str
+    pair: (Int, Str)
+
+enum WVnTree:
+    Nil
+    One(WVnBox)
+    Two(WVnTone, WVnLeaf)
+    Three(Str, (Bool, Str))
+
+def wvn_tone_len(t: WVnTone) -> Int:
+    match t:
+        case WVnTone.Silent:
+            return 0
+        case WVnTone.Sound(s):
+            return len(s)
+        case WVnTone.Duo(n, s):
+            return n + len(s)
+
+def wvn_box() -> WVnBox:
+    return WVnBox(WVnTone.Sound("sn"), WVnLeaf(7, "lf", WVnSmall(3, True)), True, "bx", (9, "pr"))
+
+def wvn_tree_two() -> WVnTree:
+    return WVnTree.Two(WVnTone.Duo(5, "du"), WVnLeaf(8, "t2", WVnSmall(4, False)))
+
+export "C" def wasm_aff_nested_leaf_echo(x: WVnLeaf) -> WVnLeaf:
+    return x
+
+export "C" def wasm_aff_nested_tone_echo(x: WVnTone) -> WVnTone:
+    return x
+
+export "C" def wasm_aff_nested_box_echo(x: WVnBox) -> WVnBox:
+    return x
+
+export "C" def wasm_aff_nested_tree_echo(x: WVnTree) -> WVnTree:
+    return x
+
+export "C" def wasm_aff_nested_box_make() -> WVnBox:
+    return wvn_box()
+
+export "C" def wasm_aff_nested_tree_make_nil() -> WVnTree:
+    return WVnTree.Nil
+
+export "C" def wasm_aff_nested_tree_make_one() -> WVnTree:
+    return WVnTree.One(wvn_box())
+
+export "C" def wasm_aff_nested_tree_make_two() -> WVnTree:
+    return wvn_tree_two()
+
+export "C" def wasm_aff_nested_tree_make_three() -> WVnTree:
+    return WVnTree.Three("th", (False, "tr"))
+
+export "C" def wasm_aff_nested_tree_desc(x: WVnTree) -> Int:
+    match x:
+        case WVnTree.Nil:
+            return 0
+        case WVnTree.One(b):
+            t: Int = wvn_tone_len(b.tone.clone()) + b.leaf.tag + len(b.leaf.name) + b.leaf.small.a + len(b.label) + len(b.pair.1)
+            if b.flag:
+                t += 10
+            if b.leaf.small.b:
+                t += 20
+            return t
+        case WVnTree.Two(tn, lf):
+            u: Int = wvn_tone_len(tn) + lf.tag + len(lf.name) + lf.small.a
+            if lf.small.b:
+                u += 100
+            return u
+        case WVnTree.Three(s, p):
+            v: Int = len(s) + len(p.1)
+            if p.0:
+                v += 1000
+            return v
+
+export "C" def wasm_aff_nested_opt_box_echo(x: Option[WVnBox]) -> Option[WVnBox]:
+    return x
+
+export "C" def wasm_aff_nested_opt_box_some() -> Option[WVnBox]:
+    return Some(wvn_box())
+
+export "C" def wasm_aff_nested_opt_box_none() -> Option[WVnBox]:
+    o: Option[WVnBox] = None
+    return o
+
+export "C" def wasm_aff_nested_res_tree_echo(x: Result[WVnTree, WVnTree]) -> Result[WVnTree, WVnTree]:
+    return x
+
+export "C" def wasm_aff_nested_res_tree_ok() -> Result[WVnTree, WVnTree]:
+    return Ok(WVnTree.One(wvn_box()))
+
+export "C" def wasm_aff_nested_res_tree_err() -> Result[WVnTree, WVnTree]:
+    return Err(wvn_tree_two())
+
+export "C" def wasm_aff_nested_box_rows_make() -> List[WVnBox]:
+    return [wvn_box(), WVnBox(WVnTone.Duo(2, "db"), WVnLeaf(1, "r2", WVnSmall(1, False)), False, "b2", (3, "qr"))]
+
+export "C" def wasm_aff_nested_box_rows_echo(xs: List[WVnBox]) -> List[WVnBox]:
+    return xs
+
+export "C" def wasm_aff_nested_opt_tree_rows_echo(xs: List[Option[WVnTree]]) -> List[Option[WVnTree]]:
+    return xs

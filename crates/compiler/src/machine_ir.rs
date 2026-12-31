@@ -429,9 +429,10 @@ fn is_c_abi_affine_struct_payload(ty: &Type) -> bool {
     }
 }
 
-/// True for an affine user struct (D426, D438, D440): at least one field,
-/// every field `Str`, an admissible scalar user-struct field (nested scalar
-/// user struct, scalar structural tuple, or fixed-width scalar vector), or an
+/// True for an affine user struct (D426, D438, D440, D442): at least one
+/// field, every field `Str`, an admissible scalar user-struct field (nested
+/// scalar user struct, scalar structural tuple, or fixed-width scalar
+/// vector), a nested affine user struct or affine-payload user enum, or an
 /// affine structural tuple, and at least one `Str` leaf recursively.
 fn is_c_abi_affine_struct(ty: &Type) -> bool {
     let Type::Struct { fields, .. } = ty else {
@@ -442,10 +443,15 @@ fn is_c_abi_affine_struct(ty: &Type) -> bool {
             *field == Type::Str
                 || is_c_abi_scalar_struct_field_type(field)
                 || is_c_abi_affine_tuple(field)
+                || is_c_abi_affine_struct(field)
+                || is_c_abi_affine_user_enum(field)
         })
-        && fields
-            .iter()
-            .any(|field| matches!(field, Type::Str) || is_c_abi_affine_tuple(field))
+        && fields.iter().any(|field| {
+            *field == Type::Str
+                || is_c_abi_affine_tuple(field)
+                || is_c_abi_affine_struct(field)
+                || is_c_abi_affine_user_enum(field)
+        })
 }
 
 /// True for a fixed-width scalar vector `Vector[Int|Bool, N]` with `N` in
@@ -678,11 +684,12 @@ fn is_c_abi_affine_user_enum_payload(ty: &Type) -> bool {
     }
 }
 
-/// True for a user enum with the D346/D431/D437/D441 affine C-ABI profile:
-/// at least one variant, every variant field is `Str`, a nested scalar user
-/// struct, scalar structural tuple, fixed-width scalar vector, `Int`, `Bool`,
-/// or an affine structural tuple, and at least one `Str` leaf exists
-/// somewhere directly or through an affine structural tuple.
+/// True for a user enum with the D346/D431/D437/D441/D442 affine C-ABI
+/// profile: at least one variant, every variant field is `Str`, a nested
+/// scalar user struct, scalar structural tuple, fixed-width scalar vector,
+/// `Int`, `Bool`, a nested affine user struct or affine-payload user enum, or
+/// an affine structural tuple, and at least one `Str` leaf exists somewhere
+/// directly or through those nested affine fields.
 fn is_c_abi_affine_user_enum(ty: &Type) -> bool {
     let Type::Enum { variants, .. } = ty else {
         return false;
@@ -693,12 +700,17 @@ fn is_c_abi_affine_user_enum(ty: &Type) -> bool {
                 *field == Type::Str
                     || is_c_abi_scalar_struct_field_type(field)
                     || is_c_abi_affine_tuple(field)
+                    || is_c_abi_affine_struct(field)
+                    || is_c_abi_affine_user_enum(field)
             })
         })
         && variants.iter().any(|fields| {
-            fields
-                .iter()
-                .any(|field| *field == Type::Str || is_c_abi_affine_tuple(field))
+            fields.iter().any(|field| {
+                *field == Type::Str
+                    || is_c_abi_affine_tuple(field)
+                    || is_c_abi_affine_struct(field)
+                    || is_c_abi_affine_user_enum(field)
+            })
         })
 }
 
@@ -6395,7 +6407,7 @@ mod tests {
         }
         let label = Type::Struct {
             name: "Label".to_string(),
-            fields: vec![Type::Str],
+            fields: vec![Type::Str, Type::List(Box::new(Type::Int))],
         };
         for bad in [
             Type::Enum {
@@ -6435,6 +6447,129 @@ mod tests {
             assert!(
                 function
                     .export_signature(AbiFlavor::C, "bad_affine_tuple_enum")
+                    .is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn classifies_nested_affine_struct_enum_fields() {
+        let small = Type::Struct {
+            name: "Small".to_string(),
+            fields: vec![Type::Int, Type::Bool],
+        };
+        let leaf = Type::Struct {
+            name: "Leaf".to_string(),
+            fields: vec![Type::Int, Type::Str, small.clone()],
+        };
+        let tone = Type::Enum {
+            name: "Tone".to_string(),
+            variants: vec![vec![], vec![Type::Str], vec![Type::Int, Type::Str]],
+        };
+        let box_ty = Type::Struct {
+            name: "Box".to_string(),
+            fields: vec![
+                tone.clone(),
+                leaf.clone(),
+                Type::Bool,
+                Type::Str,
+                Type::Tuple(vec![Type::Int, Type::Str]),
+            ],
+        };
+        let tree = Type::Enum {
+            name: "Tree".to_string(),
+            variants: vec![
+                vec![],
+                vec![box_ty.clone()],
+                vec![tone.clone(), leaf.clone()],
+                vec![Type::Str, Type::Tuple(vec![Type::Bool, Type::Str])],
+            ],
+        };
+        for (ty, class) in [
+            (leaf.clone(), AbiClass::AffineUserStruct),
+            (tone.clone(), AbiClass::AffineUserEnum),
+            (box_ty.clone(), AbiClass::AffineUserStruct),
+            (tree.clone(), AbiClass::AffineUserEnum),
+            (
+                Type::Option(Box::new(box_ty.clone())),
+                AbiClass::StructOption,
+            ),
+            (Type::Option(Box::new(tree.clone())), AbiClass::EnumOption),
+            (
+                Type::Result(Box::new(tree.clone()), Box::new(tree.clone())),
+                AbiClass::EnumResult,
+            ),
+            (Type::List(Box::new(box_ty.clone())), AbiClass::List),
+            (
+                Type::List(Box::new(Type::Option(Box::new(tree.clone())))),
+                AbiClass::List,
+            ),
+        ] {
+            let function = Function {
+                symbol: "octo_fn_nested_affine_struct_enum".to_string(),
+                entry: 0,
+                params: vec![(VReg(0), ty.clone())],
+                ret_ty: ty.clone(),
+                blocks: vec![Block {
+                    id: 0,
+                    insts: Vec::new(),
+                    terminator: Terminator::Return(None),
+                }],
+            };
+            let sig = function
+                .export_signature(AbiFlavor::C, "nested_affine_struct_enum")
+                .expect("nested affine struct enum C signature");
+            assert_eq!(sig.params[0].abi_class, class);
+            assert_eq!(sig.params[0].ownership, AbiOwnership::Owned);
+            assert_eq!(sig.ret_class, class);
+            assert_eq!(sig.ret_ownership, AbiOwnership::CallerOwned);
+        }
+        let scalar_enum = Type::Enum {
+            name: "SE".to_string(),
+            variants: vec![vec![]],
+        };
+        for bad in [
+            Type::Struct {
+                name: "BadOption".to_string(),
+                fields: vec![Type::Str, Type::Option(Box::new(Type::Int))],
+            },
+            Type::Struct {
+                name: "BadList".to_string(),
+                fields: vec![Type::Str, Type::List(Box::new(Type::Int))],
+            },
+            Type::Struct {
+                name: "BadScalarEnum".to_string(),
+                fields: vec![Type::Str, scalar_enum],
+            },
+            Type::Enum {
+                name: "BadTupleEnum".to_string(),
+                variants: vec![vec![
+                    Type::Str,
+                    Type::Tuple(vec![
+                        Type::Struct {
+                            name: "Label".to_string(),
+                            fields: vec![Type::Str],
+                        },
+                        Type::Str,
+                    ]),
+                ]],
+            },
+        ] {
+            let function = Function {
+                symbol: "octo_fn_bad_nested_affine_struct_enum".to_string(),
+                entry: 0,
+                params: vec![(VReg(0), bad.clone())],
+                ret_ty: bad.clone(),
+                blocks: vec![Block {
+                    id: 0,
+                    insts: Vec::new(),
+                    terminator: Terminator::Return(None),
+                }],
+            };
+            assert!(
+                function
+                    .export_signature(AbiFlavor::C, "bad_nested_affine_struct_enum")
                     .is_err(),
                 "{bad}"
             );

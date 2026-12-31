@@ -2262,6 +2262,36 @@ fn collect_affine_user_enum_uses(
             } else {
                 wide.insert(name.clone(), words);
             }
+            if let Some(def) = defs.enum_def(name) {
+                for variant in &def.variants {
+                    for field in &variant.fields {
+                        collect_affine_user_enum_uses(field, defs, legacy, wide);
+                    }
+                }
+            }
+        }
+        Ty::Enum(name) if is_c_abi_scalar_user_enum_type(ty, defs) => {
+            if let Some(def) = defs.enum_def(name) {
+                for variant in &def.variants {
+                    for field in &variant.fields {
+                        collect_affine_user_enum_uses(field, defs, legacy, wide);
+                    }
+                }
+            }
+        }
+        Ty::Struct(name) if is_c_abi_affine_struct_type(ty, defs) => {
+            if let Some(def) = defs.struct_def(name) {
+                for field in &def.fields {
+                    collect_affine_user_enum_uses(&field.ty, defs, legacy, wide);
+                }
+            }
+        }
+        Ty::Struct(name) if is_c_abi_scalar_struct_type(ty, defs) => {
+            if let Some(def) = defs.struct_def(name) {
+                for field in &def.fields {
+                    collect_affine_user_enum_uses(&field.ty, defs, legacy, wide);
+                }
+            }
         }
         Ty::List(inner) | Ty::Option(inner) => {
             collect_affine_user_enum_uses(inner, defs, legacy, wide);
@@ -2558,6 +2588,30 @@ fn collect_c_abi_affine_structs(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<S
     match ty {
         Ty::Struct(name) if is_c_abi_affine_struct_type(ty, defs) => {
             set.insert(name.clone());
+            if let Some(def) = defs.struct_def(name) {
+                for field in &def.fields {
+                    collect_c_abi_affine_structs(&field.ty, defs, set);
+                }
+            }
+        }
+        Ty::Struct(name) if is_c_abi_scalar_struct_type(ty, defs) => {
+            if let Some(def) = defs.struct_def(name) {
+                for field in &def.fields {
+                    collect_c_abi_affine_structs(&field.ty, defs, set);
+                }
+            }
+        }
+        Ty::Enum(name)
+            if is_c_abi_scalar_user_enum_type(ty, defs)
+                || is_c_abi_affine_user_enum_type(ty, defs) =>
+        {
+            if let Some(def) = defs.enum_def(name) {
+                for variant in &def.variants {
+                    for field in &variant.fields {
+                        collect_c_abi_affine_structs(field, defs, set);
+                    }
+                }
+            }
         }
         Ty::List(inner) | Ty::Option(inner) => collect_c_abi_affine_structs(inner, defs, set),
         Ty::Result(ok, err) => {
@@ -4834,6 +4888,28 @@ impl Codegen<'_> {
                         ));
                     }
                 }
+                field_ty if is_c_abi_affine_struct_type(field_ty, self.defs) => {
+                    let converted = self.emit_cabi_affine_struct_from_octo(field_ty, &extracted);
+                    let cabi_struct = cabi_affine_struct_llvm(field_ty);
+                    let struct_words = c_abi_affine_struct_c_words(field_ty, self.defs)
+                        .expect("validated affine struct field");
+                    for index in 0..struct_words {
+                        words.push(self.emit_extract_cabi_flat_word(
+                            &cabi_struct,
+                            &converted,
+                            index,
+                        ));
+                    }
+                }
+                field_ty if is_c_abi_affine_user_enum_type(field_ty, self.defs) => {
+                    let converted = self.emit_cabi_affine_user_enum_from_octo(field_ty, &extracted);
+                    let cabi_enum = cabi_affine_user_enum_llvm(field_ty, self.defs);
+                    let enum_words = c_abi_affine_user_enum_c_words(field_ty, self.defs)
+                        .expect("validated affine enum field");
+                    for index in 0..enum_words {
+                        words.push(self.emit_extract_cabi_flat_word(&cabi_enum, &converted, index));
+                    }
+                }
                 field_ty @ (Ty::Struct(_) | Ty::Tuple(_) | Ty::Vector(..)) => {
                     words.extend(self.emit_cabi_scalar_struct_field_words(field_ty, &extracted));
                 }
@@ -4991,6 +5067,44 @@ impl Codegen<'_> {
                     let tuple_cabi = cabi_affine_tuple_llvm(field_ty, self.defs);
                     let built = self.emit_build_cabi_flat_row(&tuple_cabi, &words);
                     let field_value = self.emit_octo_affine_tuple_from_cabi(field_ty, &built);
+                    self.ins(Instruction::insert_value(
+                        next.clone(),
+                        Type::from(ll.clone()),
+                        Value::from(base),
+                        Type::from(llvm_ty(field_ty)),
+                        Value::from(field_value),
+                        index as u32,
+                    ));
+                }
+                field_ty if is_c_abi_affine_struct_type(field_ty, self.defs) => {
+                    let struct_words = c_abi_affine_struct_c_words(field_ty, self.defs)
+                        .expect("validated affine struct field");
+                    let words: Vec<String> = (0..struct_words)
+                        .map(|leaf| self.emit_extract_cabi_flat_word(&cabi, value, word + leaf))
+                        .collect();
+                    word += struct_words;
+                    let struct_cabi = cabi_affine_struct_llvm(field_ty);
+                    let built = self.emit_build_cabi_flat_row(&struct_cabi, &words);
+                    let field_value = self.emit_octo_affine_struct_from_cabi(field_ty, &built);
+                    self.ins(Instruction::insert_value(
+                        next.clone(),
+                        Type::from(ll.clone()),
+                        Value::from(base),
+                        Type::from(llvm_ty(field_ty)),
+                        Value::from(field_value),
+                        index as u32,
+                    ));
+                }
+                field_ty if is_c_abi_affine_user_enum_type(field_ty, self.defs) => {
+                    let enum_words = c_abi_affine_user_enum_c_words(field_ty, self.defs)
+                        .expect("validated affine enum field");
+                    let words: Vec<String> = (0..enum_words)
+                        .map(|leaf| self.emit_extract_cabi_flat_word(&cabi, value, word + leaf))
+                        .collect();
+                    word += enum_words;
+                    let enum_cabi = cabi_affine_user_enum_llvm(field_ty, self.defs);
+                    let built = self.emit_build_cabi_flat_row(&enum_cabi, &words);
+                    let field_value = self.emit_octo_affine_user_enum_from_cabi(field_ty, &built);
                     self.ins(Instruction::insert_value(
                         next.clone(),
                         Type::from(ll.clone()),
@@ -5366,6 +5480,22 @@ impl Codegen<'_> {
                 for index in 0..tuple_words {
                     words.push(self.emit_extract_cabi_flat_word(&cabi_tuple, &converted, index));
                 }
+            } else if is_c_abi_affine_struct_type(field_ty, self.defs) {
+                let converted = self.emit_cabi_affine_struct_from_octo(field_ty, &field);
+                let cabi_struct = cabi_affine_struct_llvm(field_ty);
+                let struct_words = c_abi_affine_struct_c_words(field_ty, self.defs)
+                    .expect("validated affine struct field");
+                for index in 0..struct_words {
+                    words.push(self.emit_extract_cabi_flat_word(&cabi_struct, &converted, index));
+                }
+            } else if is_c_abi_affine_user_enum_type(field_ty, self.defs) {
+                let converted = self.emit_cabi_affine_user_enum_from_octo(field_ty, &field);
+                let cabi_enum = cabi_affine_user_enum_llvm(field_ty, self.defs);
+                let enum_words = c_abi_affine_user_enum_c_words(field_ty, self.defs)
+                    .expect("validated affine enum field");
+                for index in 0..enum_words {
+                    words.push(self.emit_extract_cabi_flat_word(&cabi_enum, &converted, index));
+                }
             } else {
                 words.extend(self.emit_cabi_scalar_struct_field_words(field_ty, &field));
             }
@@ -5612,6 +5742,46 @@ impl Codegen<'_> {
                     let tuple_cabi = cabi_affine_tuple_llvm(field_ty, self.defs);
                     let built = self.emit_build_cabi_flat_row(&tuple_cabi, &raw_words);
                     let rebuilt = self.emit_octo_affine_tuple_from_cabi(field_ty, &built);
+                    (Type::from(llvm_ty(field_ty)), rebuilt)
+                } else if is_c_abi_affine_struct_type(field_ty, self.defs) {
+                    let struct_words = c_abi_affine_struct_c_words(field_ty, self.defs)
+                        .expect("validated affine struct field");
+                    let raw_words: Vec<String> = (0..struct_words)
+                        .map(|leaf| {
+                            let raw = self.new_temp();
+                            self.ins(Instruction::extract_value(
+                                raw.clone(),
+                                Type::named(cabi.clone()),
+                                Value::from(value),
+                                (1 + word + leaf) as u32,
+                            ));
+                            raw
+                        })
+                        .collect();
+                    word += struct_words;
+                    let struct_cabi = cabi_affine_struct_llvm(field_ty);
+                    let built = self.emit_build_cabi_flat_row(&struct_cabi, &raw_words);
+                    let rebuilt = self.emit_octo_affine_struct_from_cabi(field_ty, &built);
+                    (Type::from(llvm_ty(field_ty)), rebuilt)
+                } else if is_c_abi_affine_user_enum_type(field_ty, self.defs) {
+                    let enum_words = c_abi_affine_user_enum_c_words(field_ty, self.defs)
+                        .expect("validated affine enum field");
+                    let raw_words: Vec<String> = (0..enum_words)
+                        .map(|leaf| {
+                            let raw = self.new_temp();
+                            self.ins(Instruction::extract_value(
+                                raw.clone(),
+                                Type::named(cabi.clone()),
+                                Value::from(value),
+                                (1 + word + leaf) as u32,
+                            ));
+                            raw
+                        })
+                        .collect();
+                    word += enum_words;
+                    let enum_cabi = cabi_affine_user_enum_llvm(field_ty, self.defs);
+                    let built = self.emit_build_cabi_flat_row(&enum_cabi, &raw_words);
+                    let rebuilt = self.emit_octo_affine_user_enum_from_cabi(field_ty, &built);
                     (Type::from(llvm_ty(field_ty)), rebuilt)
                 } else {
                     let leaves = c_abi_scalar_struct_field_leaf_count(field_ty, self.defs)
@@ -19921,5 +20091,141 @@ def main():
             )
         );
         assert!(wasm_library.contains("\"wasm-export-name\"=\"ev_echo\""));
+    }
+
+    #[test]
+    fn emits_c_abi_nested_affine_struct_enum_values() {
+        let program = crate::compile_to_mir(
+            r#"struct Small:
+    a: Int
+    b: Bool
+
+struct Leaf:
+    tag: Int
+    name: Str
+    small: Small
+
+enum Tone:
+    Silent
+    Sound(Str)
+    Duo(Int, Str)
+
+struct Box:
+    tone: Tone
+    leaf: Leaf
+    flag: Bool
+    label: Str
+    pair: (Int, Str)
+
+enum Tree:
+    Nil
+    One(Box)
+    Two(Tone, Leaf)
+    Three(Str, (Bool, Str))
+
+extern "C":
+    def host_box(x: Box) -> Box
+    def host_tree(x: Tree) -> Tree
+    def host_opt(x: Option[Box]) -> Option[Box]
+    def host_opt_tree(x: Option[Tree]) -> Option[Tree]
+    def host_res(x: Result[Tree, Tree]) -> Result[Tree, Tree]
+    def host_rows(xs: List[Box]) -> List[Box]
+
+export "C" def box_echo(x: Box) -> Box:
+    return x
+
+export "C" def tree_echo(x: Tree) -> Tree:
+    return x
+
+export "C" def box_make() -> Box:
+    return Box(Tone.Sound("sn"), Leaf(7, "lf", Small(3, True)), True, "bx", (9, "pr"))
+
+export "C" def tree_make_one() -> Tree:
+    return Tree.One(Box(Tone.Duo(2, "db"), Leaf(1, "r2", Small(1, False)), False, "b2", (3, "qr")))
+
+export "C" def tree_desc(x: Tree) -> Int:
+    match x:
+        case Tree.Nil:
+            return 0
+        case Tree.One(b):
+            return b.leaf.tag
+        case Tree.Two(t, l):
+            return l.tag
+        case Tree.Three(s, p):
+            return len(s) + len(p.1)
+
+export "C" def opt_box_echo(x: Option[Box]) -> Option[Box]:
+    return x
+
+export "C" def res_tree_echo(x: Result[Tree, Tree]) -> Result[Tree, Tree]:
+    return x
+
+export "C" def box_rows_echo(xs: List[Box]) -> List[Box]:
+    return xs
+
+def main():
+    b: Box = host_box(box_make())
+    print(b.leaf.tag)
+    t: Tree = host_tree(tree_make_one())
+    print(tree_desc(t))
+"#,
+            "test.octo",
+        )
+        .expect("compile nested affine struct enum fixture");
+        let library = emit_library(&program);
+        for ty in [
+            "%T.CStruct_Small = type { i64, i64 }",
+            "%T.CStructAffine_Leaf = type { i64, i64, i64, i64, i64 }",
+            "%T.CEnumAffine_Tone = type { i64, i64, i64, i64 }",
+            "%T.CStructAffine_Box = type { i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64 }",
+            "%T.CEnumAffine_Tree = type { i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64 }",
+            "%T.COptionStruct_Box = type { i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64 }",
+            "%T.COptionEnum_Tree = type { i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64 }",
+            "%T.CResultEnum_Tree_Tree = type { i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64 }",
+            "%T.CTupleAffine3 = type { i64, i64, i64 }",
+        ] {
+            assert!(library.contains(ty), "missing {ty}");
+        }
+        assert!(!library.contains("%T.CEnumAffine = type"));
+        assert!(library.contains(
+            "declare void @host_box(ptr sret(%T.CStructAffine_Box) align 8, ptr byval(%T.CStructAffine_Box) align 8)"
+        ));
+        assert!(library.contains(
+            "declare void @host_tree(ptr sret(%T.CEnumAffine_Tree) align 8, ptr byval(%T.CEnumAffine_Tree) align 8)"
+        ));
+        assert!(library.contains(
+            "declare void @host_opt(ptr sret(%T.COptionStruct_Box) align 8, ptr byval(%T.COptionStruct_Box) align 8)"
+        ));
+        assert!(library.contains(
+            "declare void @host_opt_tree(ptr sret(%T.COptionEnum_Tree) align 8, ptr byval(%T.COptionEnum_Tree) align 8)"
+        ));
+        assert!(library.contains(
+            "declare void @host_res(ptr sret(%T.CResultEnum_Tree_Tree) align 8, ptr byval(%T.CResultEnum_Tree_Tree) align 8)"
+        ));
+        assert!(library.contains("declare %T.CList @host_rows(%T.CList)"));
+        assert!(library.contains(
+            "define void @box_echo(ptr sret(%T.CStructAffine_Box) align 8 %sret, ptr byval(%T.CStructAffine_Box) align 8 %arg0)"
+        ));
+        assert!(library.contains(
+            "define void @tree_echo(ptr sret(%T.CEnumAffine_Tree) align 8 %sret, ptr byval(%T.CEnumAffine_Tree) align 8 %arg0)"
+        ));
+        assert!(
+            library.contains("define void @box_make(ptr sret(%T.CStructAffine_Box) align 8 %sret)")
+        );
+        assert!(library.contains("define void @opt_box_echo(ptr sret(%T.COptionStruct_Box)"));
+        assert!(library.contains("define void @res_tree_echo(ptr sret(%T.CResultEnum_Tree_Tree)"));
+        assert!(library.contains("define %T.CList @box_rows_echo(%T.CList %arg0)"));
+        assert!(library.contains("call ptr @octo_str_clone"));
+        assert!(library.contains("zext i1"));
+        let executable = emit(&program);
+        assert!(executable.contains(
+            "%T.CEnumAffine_Tree = type { i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64 }"
+        ));
+        assert!(executable.contains("call void @host_box(ptr sret(%T.CStructAffine_Box)"));
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(wasm_library.contains(
+            "%T.CStructAffine_Box = type { i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64 }"
+        ));
+        assert!(wasm_library.contains("\"wasm-export-name\"=\"box_echo\""));
     }
 }

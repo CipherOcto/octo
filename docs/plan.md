@@ -1205,7 +1205,12 @@ semantics, tests, and measurements.
      affine-payload user enums to nested affine structural tuple variant fields
      alongside scalar aggregate and `Str` fields with widened
      `%T.CEnumAffine_<Name>` row words, recursive tuple conversion,
-     LLVM/owned differential fixtures, and wasm fixtures.
+     LLVM/owned differential fixtures, and wasm fixtures, and D442 extends
+     affine user structs and affine-payload user enums to nested affine user
+     struct and affine-payload user enum fields with recursive
+     `%T.CStructAffine_<Name>`/`%T.CEnumAffine_<Name>` row words, recursive
+     struct/enum conversion, LLVM/owned differential fixtures, and wasm
+     fixtures.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

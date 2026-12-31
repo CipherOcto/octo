@@ -2948,7 +2948,11 @@ changes them.
    LLVM/owned/wasm; D441 extends affine-payload user enums to affine
    structural tuple variant fields alongside scalar aggregate and `Str` fields
    with widened enum row words, recursive tuple conversion, and `Str` leaf
-   transfer/cloning across LLVM/owned/wasm.
+   transfer/cloning across LLVM/owned/wasm; D442 extends affine user structs
+   and affine-payload user enums to nested affine user struct and
+   affine-payload user enum fields alongside scalar aggregate, affine tuple,
+   and `Str` fields with recursive struct/enum row words and conversion across
+   LLVM/owned/wasm.
    D393
    removes the six-GP
    parameter limit for the existing classified C shapes through the shared
@@ -4037,7 +4041,11 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    tuple conversion across LLVM/owned/wasm; D441 extends affine-payload user
    enums to affine structural tuple variant fields alongside scalar aggregate
    and `Str` fields with `Str` leaf transfer/cloning, widened enum row words,
-   and recursive tuple conversion across LLVM/owned/wasm.
+   and recursive tuple conversion across LLVM/owned/wasm; D442 extends affine
+   user structs and affine-payload user enums to nested affine user struct and
+   affine-payload user enum fields alongside scalar aggregate, affine tuple,
+   and `Str` fields with recursive struct/enum row words and conversion across
+   LLVM/owned/wasm.
 2. **C9.2 widen parameter/return budgets across backends.** Add SysV stack
    argument/return handling through shared `FnAbi` descriptors in LLVM and
    owned wrappers/calls, keep wasm flattening consistent, and remove
@@ -4285,7 +4293,10 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    `wasm_aff_enum_tuple_rows_echo`, and
    `wasm_aff_enum_tuple_opt_rows_echo` exports for affine-payload user enums
    with nested affine structural tuple variant fields with host checks and
-   refreshed snapshots.
+   refreshed snapshots; D442 adds 21 `wasm_aff_nested_*` exports for affine
+   user structs and affine-payload user enums with nested affine user struct
+   and affine-payload user enum fields with host checks and refreshed
+   snapshots.
 
 ### C10 — Tooling, context interfaces, verification, benchmarks, and rollout
 

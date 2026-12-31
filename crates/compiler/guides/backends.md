@@ -412,6 +412,23 @@
     offset-aware `emit_c_affine_tuple_row_at`/
     `emit_internal_affine_tuple_row_padded_at` helpers inside the enum case
     bodies.
+  - D442 extends affine user structs and affine-payload user enums to nested
+    affine user struct and affine-payload user enum fields alongside scalar
+    aggregate, affine tuple, and `Str` fields. Both `abi.rs` and owned
+    `x86_64.rs` predicate/width helpers accept nested affine struct/enum fields
+    and sum their recursive C row words (`abi.rs` predicates use a per-call
+    visited set so recursive type definitions fail classification instead of
+    looping); `machine_ir.rs` mirrors the predicates. LLVM converts nested
+    fields with `emit_cabi_affine_struct_from_octo`/
+    `emit_cabi_affine_user_enum_variant_words` and splices flattened words,
+    rebuilds via `emit_build_cabi_flat_row` and the affine struct/enum reverse
+    helpers, and recurses `collect_affine_user_enum_uses`/
+    `collect_c_abi_affine_structs`. Owned `x86_64.rs` converts nested fields
+    with the offset-aware `emit_c_affine_struct_row_at` and
+    `emit_c_affine_user_enum_dispatch_at` helpers (and internal padded
+    counterparts). `Option`/`Result`/list and scalar-payload user-enum fields
+    remain rejected, and affine user structs remain rejected inside affine
+    structural tuples.
   - D435 extends scalar user structs to nested scalar user struct, scalar
     structural tuple, and fixed-width scalar vector fields (`1 <= N <= 16`).
     `abi.rs` adds leaf-count descriptors

@@ -2193,6 +2193,22 @@ fn cabi_affine_user_enum_llvm(ty: &Ty, defs: TypeDefs<'_>) -> String {
     }
 }
 
+/// True when an enum-shaped payload side contains an affine user enum
+/// anywhere in its nested `Option`/`Result` structure (D432): forward
+/// conversions must then branch with `cond_br` so an inactive `None` or
+/// short-side payload is never cloned or consumed.
+fn enum_payload_side_contains_affine(ty: &Ty, defs: TypeDefs<'_>) -> bool {
+    match ty {
+        Ty::Enum(_) => is_c_abi_affine_user_enum_type(ty, defs),
+        Ty::Option(inner) => enum_payload_side_contains_affine(inner, defs),
+        Ty::Result(ok, err) => {
+            enum_payload_side_contains_affine(ok, defs)
+                || enum_payload_side_contains_affine(err, defs)
+        }
+        _ => false,
+    }
+}
+
 /// Collect affine user-enum C-row named-type uses (D431): rows that fit the
 /// legacy three-word `%T.CEnumAffine` row mark `legacy`, while wider rows
 /// record `%T.CEnumAffine_<Name>` sized to their C word count.
@@ -8458,7 +8474,7 @@ impl Codegen<'_> {
             Value::from(tag),
             Value::from("0"),
         ));
-        if is_c_abi_affine_user_enum_type(inner_ty, self.defs) {
+        if enum_payload_side_contains_affine(inner_ty, self.defs) {
             let some_label = self.new_label("cabi_optenum_affine_some");
             let none_label = self.new_label("cabi_optenum_affine_none");
             let merge_label = self.new_label("cabi_optenum_affine_merge");
@@ -10168,8 +10184,8 @@ impl Codegen<'_> {
             Value::from(tag),
             Value::from("0"),
         ));
-        if is_c_abi_affine_user_enum_type(ok_ty, self.defs)
-            || is_c_abi_affine_user_enum_type(err_ty, self.defs)
+        if enum_payload_side_contains_affine(ok_ty, self.defs)
+            || enum_payload_side_contains_affine(err_ty, self.defs)
         {
             let ok_label = self.new_label("cabi_resenum_affine_ok");
             let err_label = self.new_label("cabi_resenum_affine_err");
@@ -18050,6 +18066,126 @@ mod tests {
         assert!(
             wasm_library.contains("define %T.CEnumAffine_Payload @make_wide(i1 zeroext %arg0)")
         );
+    }
+
+    #[test]
+    fn emits_c_abi_nested_enum_payload_compositions() {
+        let program = crate::compile_to_mir(
+            "enum Unit:\n    A\n    B\n\nenum Small:\n    Empty\n    One(Int)\n    Two(Bool, Int)\n\nenum Payload:\n    Empty\n    Pair(Str, Int)\n    Wide(Bool, Str, Int, Str)\n\nextern \"C\":\n    def host_oo(x: Option[Option[Payload]]) -> Option[Option[Payload]]\n    def host_rop(x: Result[Option[Payload], Small]) -> Result[Option[Payload], Small]\n    def host_rso(x: Result[Small, Option[Payload]]) -> Result[Small, Option[Payload]]\n    def host_opt_res(x: Option[Result[Small, Payload]]) -> Option[Result[Small, Payload]]\n    def host_os(x: Option[Small]) -> Option[Small]\n    def host_oos(x: Option[Option[Small]]) -> Option[Option[Small]]\n    def host_ru(x: Result[Option[Unit], Option[Unit]]) -> Result[Option[Unit], Option[Unit]]\n    def host_oo_rows(xs: List[Option[Option[Payload]]]) -> List[Option[Option[Payload]]]\n    def host_rop_rows(xs: List[Result[Option[Payload], Small]]) -> List[Result[Option[Payload], Small]]\n\nexport \"C\" def oo_echo(x: Option[Option[Payload]]) -> Option[Option[Payload]]:\n    return x\n\nexport \"C\" def rop_echo(x: Result[Option[Payload], Small]) -> Result[Option[Payload], Small]:\n    return x\n\nexport \"C\" def rso_echo(x: Result[Small, Option[Payload]]) -> Result[Small, Option[Payload]]:\n    return x\n\nexport \"C\" def opt_res_echo(x: Option[Result[Small, Payload]]) -> Option[Result[Small, Payload]]:\n    return x\n\nexport \"C\" def os_echo(x: Option[Small]) -> Option[Small]:\n    return x\n\nexport \"C\" def oos_echo(x: Option[Option[Small]]) -> Option[Option[Small]]:\n    return x\n\nexport \"C\" def ru_echo(x: Result[Option[Unit], Option[Unit]]) -> Result[Option[Unit], Option[Unit]]:\n    return x\n\nexport \"C\" def oo_rows_echo(xs: List[Option[Option[Payload]]]) -> List[Option[Option[Payload]]]:\n    return xs\n\nexport \"C\" def rop_rows_echo(xs: List[Result[Option[Payload], Small]]) -> List[Result[Option[Payload], Small]]:\n    return xs\n\ndef main():\n    inner: Option[Payload] = None\n    oo: Option[Option[Payload]] = Some(inner)\n    oo_out: Option[Option[Payload]] = host_oo(oo)\n    os: Option[Small] = Some(Small.Two(True, 1))\n    os_out: Option[Small] = host_os(os)\n    inner2: Option[Payload] = None\n    row0: Option[Option[Payload]] = Some(inner2)\n    row1: Option[Option[Payload]] = None\n    rows: List[Option[Option[Payload]]] = [row0, row1]\n    rows_out: List[Option[Option[Payload]]] = host_oo_rows(rows)\n    print(len(rows_out))\n",
+            "test.octo",
+        )
+        .expect("compile nested enum payload composition fixture");
+        let library = emit_library(&program);
+        for ty in [
+            "%T.COptionEnum_Option_Payload = type { i64, i64, i64, i64, i64, i64, i64, i64, i64 }",
+            "%T.COptionEnum_Option_Small = type { i64, i64, i64, i64, i64 }",
+            "%T.CResultEnum_Option_Payload_Small = type { i64, i64, i64, i64, i64, i64, i64, i64, i64 }",
+            "%T.CResultEnum_Small_Option_Payload = type { i64, i64, i64, i64, i64, i64, i64, i64, i64 }",
+            "%T.COptionEnum_Result_Small_Payload = type { i64, i64, i64, i64, i64, i64, i64, i64, i64 }",
+            "%T.COptionEnum_Small = type { i64, i64, i64, i64 }",
+            "%T.CResultEnum_Option_Unit_Option_Unit = type { i64, i64, i64, i64 }",
+        ] {
+            assert!(library.contains(ty), "missing named C row {ty}");
+        }
+        for ty in [
+            "%T.O_O_E_Payload = type",
+            "%T.O_O_E_Small = type",
+            "%T.R_O_E_Payload_E_Small = type",
+            "%T.R_E_Small_O_E_Payload = type",
+            "%T.O_R_E_Small_E_Payload = type",
+            "%T.O_E_Small = type",
+            "%T.R_O_E_Unit_O_E_Unit = type",
+        ] {
+            assert!(library.contains(ty), "missing internal enum row {ty}");
+        }
+        for elem in [
+            "%T.COptionEnum_Option_Payload",
+            "%T.O_O_E_Payload",
+            "%T.CResultEnum_Option_Payload_Small",
+            "%T.R_O_E_Payload_E_Small",
+        ] {
+            assert!(
+                library
+                    .lines()
+                    .any(|line| line.contains(&format!("getelementptr {elem}, ptr null"))),
+                "missing list element array GEP for {elem}"
+            );
+        }
+        for name in [
+            "host_oo",
+            "host_rop",
+            "host_oos",
+            "host_rso",
+            "host_opt_res",
+            "host_os",
+            "host_ru",
+            "host_oo_rows",
+            "host_rop_rows",
+        ] {
+            assert!(library.contains(name), "missing extern {name}");
+        }
+        for row in [
+            "%T.COptionEnum_Option_Payload",
+            "%T.CResultEnum_Option_Payload_Small",
+            "%T.CResultEnum_Small_Option_Payload",
+            "%T.COptionEnum_Result_Small_Payload",
+            "%T.COptionEnum_Small",
+            "%T.CResultEnum_Option_Unit_Option_Unit",
+        ] {
+            assert!(
+                library.contains(&format!("sret({row})")),
+                "missing sret for {row}"
+            );
+            assert!(
+                library.contains(&format!("byval({row})")),
+                "missing byval for {row}"
+            );
+        }
+        assert!(library.contains("define void @oo_echo(ptr sret(%T.COptionEnum_Option_Payload)"));
+        assert!(
+            library.contains("define void @rop_echo(ptr sret(%T.CResultEnum_Option_Payload_Small)")
+        );
+        assert!(
+            library.contains("define void @rso_echo(ptr sret(%T.CResultEnum_Small_Option_Payload)")
+        );
+        assert!(
+            library.contains(
+                "define void @opt_res_echo(ptr sret(%T.COptionEnum_Result_Small_Payload)"
+            )
+        );
+        assert!(library.contains("define void @os_echo(ptr sret(%T.COptionEnum_Small)"));
+        assert!(library.contains("define void @oos_echo(ptr sret(%T.COptionEnum_Option_Small)"));
+        assert!(
+            library
+                .contains("define void @ru_echo(ptr sret(%T.CResultEnum_Option_Unit_Option_Unit)")
+        );
+        assert!(library.contains("define %T.CList @oo_rows_echo(%T.CList %arg0)"));
+        assert!(library.contains("define %T.CList @rop_rows_echo(%T.CList %arg0)"));
+        assert!(library.contains("call void @host_oo(ptr sret(%T.COptionEnum_Option_Payload)"));
+        assert!(library.contains("call %T.CList @host_oo_rows(%T.CList"));
+        assert!(library.contains("cabi_optenum_affine_some"));
+        assert!(library.contains("cabi_resenum_affine_ok"));
+        let executable = emit(&program);
+        assert!(executable.contains(
+            "%T.COptionEnum_Option_Payload = type { i64, i64, i64, i64, i64, i64, i64, i64, i64 }"
+        ));
+        assert!(executable.contains("call void @host_oo(ptr sret(%T.COptionEnum_Option_Payload)"));
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(wasm_library.contains(
+            "%T.COptionEnum_Option_Payload = type { i64, i64, i64, i64, i64, i64, i64, i64, i64 }"
+        ));
+        assert!(wasm_library.contains(
+            "define %T.COptionEnum_Option_Payload @oo_echo(%T.COptionEnum_Option_Payload %arg0)"
+        ));
+        assert!(wasm_library.contains(
+            "declare %T.COptionEnum_Option_Payload @host_oo(%T.COptionEnum_Option_Payload)"
+        ));
+        assert!(wasm_library.contains(
+            "define %T.CResultEnum_Option_Payload_Small @rop_echo(%T.CResultEnum_Option_Payload_Small %arg0)"
+        ));
+        assert!(wasm_library.contains(
+            "define %T.CResultEnum_Option_Unit_Option_Unit @ru_echo(%T.CResultEnum_Option_Unit_Option_Unit %arg0)"
+        ));
     }
 
     #[test]

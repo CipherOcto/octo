@@ -319,6 +319,31 @@
     four-argument dispatch contract (`r8`/`rdx` bases plus saved-slot names)
     is shared by extern args/returns, export wrapper args/returns, option/
     result side conversions, and list rows.
+  - D432 admits nested enum-shaped `Option`/`Result` compositions whose
+    leaves are plain `Int`/`Bool`, scalar-payload user enums, or affine-payload
+    user enums, standalone and as list rows. `abi.rs`/
+    `machine_ir.rs` recurse the nested option/composite side predicates and
+    ownership (`side_contains_affine` makes any nested composition containing
+    an affine user enum non-Copy owned/caller-owned);
+    `c_abi_enum_payload_c_words` recurses as `1 + max(side C words)` and
+    nested C rows are tagged recursively (`%T.COptionEnum_Option_<Name>`,
+    `%T.CResultEnum_<Ok>_<Err>`) while internal rows recurse via
+    `enum_info_ty`. LLVM forward conversions branch with `cond_br` whenever a
+    side contains an affine enum anywhere
+    (`enum_payload_side_contains_affine`); reverse conversions stay
+    branchless. Owned `x86_64.rs` uses generic directional
+    `emit_enum_side_from_c`/`emit_enum_side_to_c` with compile-time offsets,
+    per-depth temp slots, `pad_words - 1` recursion, scalar-enum
+    `emit_wide_scalar_user_enum_row_at` normalization and zeroing from
+    `1 + max_fields`, and affine-enum dispatch saving/restoring `rdi`/`rsi`;
+    `from_c` writes internal capacity and ignores extra C padding while `to_c`
+    writes C capacity and zero-fills. Wide standalone/export/extern/list-row
+    conversions route through `emit_enum_option_row_from_c`/`to_c` and
+    `emit_enum_result_row_from_c`/`to_c`, extern wide returns copy C scratch
+    rows before converting, and `type_scratch_qwords`/`max_temp_depth` cover
+    recursive widths and extern signature types. Wasm32 exposes nested rows
+    as out buffers plus flattened row-word `i64` arguments and padded C list
+    strides against internal layout strides.
   - pinned native Rust ABI: `extern "Rust":` / `export "Rust"` and
     `build --rust-crate` generated Rust crates (D026–D028), pinned to the
     measured `rust-1.96.0-x86_64-unknown-linux-gnu` profile (no aggregates or

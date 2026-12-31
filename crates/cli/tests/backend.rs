@@ -28809,3 +28809,935 @@ def main():
     let expected = "pair\nhi\n7\nwide\n1\nwide\n9\ntail\nempty\npair\nab\n3\nwide\n1\ncd\n4\ne\nsome\nwide\n1\ngh\n3\ni\nnone\nsome\nwide\n0\nfg\n5\nh\nnone\nok\npair\njk\n5\nerr\n-8\nok\npair\nij\n6\nerr\n14\n3\nempty\npair\nmn\n1\nwide\n1\nop\n2\nq\n3\nempty\npair\nkl\n7\nwide\n1\nmn\n8\no\n";
     assert_eq!(stdout(&llvm_run), expected);
 }
+
+#[test]
+fn owned_library_exports_nested_enum_payload_compositions() {
+    let temp = TempDir::new("library-nested-enum-compositions");
+    let source = temp.path().join("owned_nested_enum_compositions.octo");
+    fs::write(
+        &source,
+        r#"enum Unit:
+    A
+    B
+
+enum Small:
+    Empty
+    One(Int)
+    Two(Bool, Int)
+
+enum Payload:
+    Empty
+    Pair(Str, Int)
+    Wide(Bool, Str, Int, Str)
+
+export "C" def oo_payload_echo(x: Option[Option[Payload]]) -> Option[Option[Payload]]:
+    return x
+
+export "C" def oo_payload_make_some() -> Option[Option[Payload]]:
+    return Some(Some(Payload.Pair("a" + "b", 7)))
+
+export "C" def oo_payload_make_nested_none() -> Option[Option[Payload]]:
+    inner: Option[Payload] = None
+    return Some(inner)
+
+export "C" def oo_payload_make_none() -> Option[Option[Payload]]:
+    outer: Option[Option[Payload]] = None
+    return outer
+
+export "C" def res_opt_small_echo(x: Result[Option[Payload], Small]) -> Result[Option[Payload], Small]:
+    return x
+
+export "C" def res_opt_small_make_ok() -> Result[Option[Payload], Small]:
+    return Ok(Some(Payload.Wide(True, "c" + "d", 9, "lit")))
+
+export "C" def res_opt_small_make_ok_none() -> Result[Option[Payload], Small]:
+    inner: Option[Payload] = None
+    return Ok(inner)
+
+export "C" def res_opt_small_make_err() -> Result[Option[Payload], Small]:
+    return Err(Small.Two(True, -4))
+
+export "C" def res_small_opt_echo(x: Result[Small, Option[Payload]]) -> Result[Small, Option[Payload]]:
+    return x
+
+export "C" def res_small_opt_make_ok() -> Result[Small, Option[Payload]]:
+    return Ok(Small.One(5))
+
+export "C" def res_small_opt_make_err() -> Result[Small, Option[Payload]]:
+    return Err(Some(Payload.Pair("e" + "f", -1)))
+
+export "C" def opt_res_echo(x: Option[Result[Small, Payload]]) -> Option[Result[Small, Payload]]:
+    return x
+
+export "C" def opt_res_make_ok() -> Option[Result[Small, Payload]]:
+    return Some(Ok(Small.Two(False, 6)))
+
+export "C" def opt_res_make_err() -> Option[Result[Small, Payload]]:
+    return Some(Err(Payload.Pair("g" + "h", 2)))
+
+export "C" def opt_res_make_none() -> Option[Result[Small, Payload]]:
+    o: Option[Result[Small, Payload]] = None
+    return o
+
+export "C" def opt_small_echo(x: Option[Small]) -> Option[Small]:
+    return x
+
+export "C" def opt_small_make_some() -> Option[Small]:
+    return Some(Small.Two(True, 8))
+
+export "C" def opt_small_make_none() -> Option[Small]:
+    o: Option[Small] = None
+    return o
+
+export "C" def res_unit_echo(x: Result[Option[Unit], Option[Unit]]) -> Result[Option[Unit], Option[Unit]]:
+    return x
+
+export "C" def res_unit_make_ok() -> Result[Option[Unit], Option[Unit]]:
+    return Ok(Some(Unit.B))
+
+export "C" def res_unit_make_err() -> Result[Option[Unit], Option[Unit]]:
+    return Err(Some(Unit.A))
+
+export "C" def oo_rows_echo(xs: List[Option[Option[Payload]]]) -> List[Option[Option[Payload]]]:
+    return xs
+
+export "C" def oo_rows_make() -> List[Option[Option[Payload]]]:
+    row0_inner: Option[Payload] = Some(Payload.Pair("i" + "j", 3))
+    row1_inner: Option[Payload] = None
+    r0: Option[Option[Payload]] = Some(row0_inner)
+    r1: Option[Option[Payload]] = Some(row1_inner)
+    r2: Option[Option[Payload]] = None
+    return [r0, r1, r2]
+
+export "C" def rop_rows_echo(xs: List[Result[Option[Payload], Small]]) -> List[Result[Option[Payload], Small]]:
+    return xs
+
+export "C" def rop_rows_make() -> List[Result[Option[Payload], Small]]:
+    return [Ok(Some(Payload.Pair("k" + "l", 1))), Err(Small.Two(True, 2))]
+
+export "C" def runit_rows_echo(xs: List[Result[Option[Unit], Option[Unit]]]) -> List[Result[Option[Unit], Option[Unit]]]:
+    return xs
+
+export "C" def runit_rows_make() -> List[Result[Option[Unit], Option[Unit]]]:
+    return [Ok(Some(Unit.B)), Err(Some(Unit.A))]
+"#,
+    )
+    .expect("write nested enum payload library fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let owned_archive = temp.path().join("libnestedenumown.a");
+    let llvm_archive = temp.path().join("libnestedenumllvm.a");
+    for (backend, archive) in [(Some("owned"), &owned_archive), (None, &llvm_archive)] {
+        let build = octo(backend)
+            .args([
+                "build",
+                source_str,
+                "--library",
+                "-o",
+                archive.to_str().unwrap(),
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "library build failed: {}",
+            stderr(&build)
+        );
+    }
+    let runtime = temp.path().join("libocto_runtime_host.a");
+    let runtime_build = octo(None)
+        .args(["runtime", "--host", "-o"])
+        .arg(&runtime)
+        .output()
+        .expect("octo runtime starts");
+    assert!(
+        runtime_build.status.success(),
+        "host runtime write failed: {}",
+        stderr(&runtime_build)
+    );
+    let host_source = temp.path().join("host.rs");
+    fs::write(
+        &host_source,
+        r##"#[repr(C)]
+#[derive(Clone, Copy)]
+struct C9 { w: [i64; 9] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct C4 { w: [i64; 4] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CList { ptr: *mut u8, len: i64 }
+unsafe extern "C" {
+    fn oo_payload_echo(x: C9) -> C9;
+    fn oo_payload_make_some() -> C9;
+    fn oo_payload_make_nested_none() -> C9;
+    fn oo_payload_make_none() -> C9;
+    fn res_opt_small_echo(x: C9) -> C9;
+    fn res_opt_small_make_ok() -> C9;
+    fn res_opt_small_make_ok_none() -> C9;
+    fn res_opt_small_make_err() -> C9;
+    fn res_small_opt_echo(x: C9) -> C9;
+    fn res_small_opt_make_ok() -> C9;
+    fn res_small_opt_make_err() -> C9;
+    fn opt_res_echo(x: C9) -> C9;
+    fn opt_res_make_ok() -> C9;
+    fn opt_res_make_err() -> C9;
+    fn opt_res_make_none() -> C9;
+    fn opt_small_echo(x: C4) -> C4;
+    fn opt_small_make_some() -> C4;
+    fn opt_small_make_none() -> C4;
+    fn res_unit_echo(x: C4) -> C4;
+    fn res_unit_make_ok() -> C4;
+    fn res_unit_make_err() -> C4;
+    fn oo_rows_echo(xs: CList) -> CList;
+    fn oo_rows_make() -> CList;
+    fn rop_rows_echo(xs: CList) -> CList;
+    fn rop_rows_make() -> CList;
+    fn runit_rows_echo(xs: CList) -> CList;
+    fn runit_rows_make() -> CList;
+    fn octo_alloc(size: i64) -> *mut u8;
+    fn octo_free(ptr: *mut u8);
+    fn octo_runtime_finish();
+}
+fn alloc_str(s: &str) -> (i64, i64) {
+    let p = unsafe { octo_alloc(s.len() as i64) };
+    if !s.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), p, s.len()) };
+    }
+    (p as i64, s.len() as i64)
+}
+fn read_str(ptr: i64, len: i64) -> String {
+    let bytes = if ptr == 0 || len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(ptr as *const u8, len as usize) }.to_vec()
+    };
+    if ptr != 0 {
+        unsafe { octo_free(ptr as *mut u8) };
+    }
+    String::from_utf8(bytes).unwrap()
+}
+fn tail(words: &[i64]) -> String {
+    words.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(",")
+}
+fn payload_empty() -> [i64; 7] { [0, 0, 0, 0, 0, 0, 0] }
+fn payload_pair(s: &str, n: i64) -> [i64; 7] {
+    let (ptr, len) = alloc_str(s);
+    [1, ptr, len, n, 0, 0, 0]
+}
+fn payload_wide(flag: i64, s: &str, n: i64, t: &str) -> [i64; 7] {
+    let (p1, l1) = alloc_str(s);
+    let (p2, l2) = alloc_str(t);
+    [2, flag, p1, l1, n, p2, l2]
+}
+fn small(tag: i64, a: i64, b: i64) -> [i64; 3] { [tag, a, b] }
+fn opt_payload_some(p: [i64; 7]) -> [i64; 8] {
+    let mut w = [0i64; 8];
+    w[1..8].copy_from_slice(&p);
+    w
+}
+fn opt_payload_none() -> [i64; 8] { [1, 0, 0, 0, 0, 0, 0, 0] }
+fn c9(outer: i64, inner: [i64; 8]) -> C9 {
+    let mut w = [0i64; 9];
+    w[0] = outer;
+    w[1..9].copy_from_slice(&inner);
+    C9 { w }
+}
+fn c9_result_opt_small(ok: bool, inner: [i64; 8]) -> C9 {
+    let mut w = [0i64; 9];
+    w[0] = if ok { 0 } else { 1 };
+    w[1..9].copy_from_slice(&inner);
+    C9 { w }
+}
+fn c9_err_small(s: [i64; 3]) -> C9 {
+    let mut w = [0i64; 9];
+    w[0] = 1;
+    w[1..4].copy_from_slice(&s);
+    C9 { w }
+}
+fn c9_ok_small(s: [i64; 3]) -> C9 {
+    let mut w = [0i64; 9];
+    w[1..4].copy_from_slice(&s);
+    C9 { w }
+}
+fn c9_opt_res(the_tag: i64, res_tag: i64, side: [i64; 7]) -> C9 {
+    let mut w = [0i64; 9];
+    w[0] = the_tag;
+    w[1] = res_tag;
+    w[2..9].copy_from_slice(&side);
+    C9 { w }
+}
+fn c9_opt_res_ok_small(the_tag: i64, s: [i64; 3]) -> C9 {
+    let mut w = [0i64; 9];
+    w[0] = the_tag;
+    w[1] = 0;
+    w[2..5].copy_from_slice(&s);
+    C9 { w }
+}
+fn c4_opt_small(tag: i64, s: [i64; 3]) -> C4 {
+    let mut w = [0i64; 4];
+    w[0] = tag;
+    w[1..4].copy_from_slice(&s);
+    C4 { w }
+}
+fn c4_opt_unit(outer: i64, inner: i64, payload: i64) -> C4 {
+    C4 { w: [outer, inner, payload, 0] }
+}
+fn c4_result_unit(ok: bool, opt: [i64; 3]) -> C4 {
+    let mut w = [0i64; 4];
+    w[0] = if ok { 0 } else { 1 };
+    w[1..4].copy_from_slice(&opt);
+    C4 { w }
+}
+fn show_payload(p: [i64; 7]) -> String {
+    match p[0] {
+        0 => format!("empty[{}]", tail(&p[1..7])),
+        1 => format!("pair[{},{},{}]", read_str(p[1], p[2]), p[3], tail(&p[4..7])),
+        t => format!(
+            "wide[tag={},b={},{},{},{}]",
+            t,
+            p[1],
+            read_str(p[2], p[3]),
+            p[4],
+            read_str(p[5], p[6])
+        ),
+    }
+}
+fn show_opt_payload(w: &[i64; 8]) -> String {
+    if w[0] == 0 {
+        let mut p = [0i64; 7];
+        p.copy_from_slice(&w[1..8]);
+        format!("some[{}]", show_payload(p))
+    } else {
+        format!("none[{}]", tail(&w[1..8]))
+    }
+}
+fn show_small(s: [i64; 3]) -> String { format!("small[{}]", tail(&s)) }
+fn show_oo(c: C9) -> String {
+    if c.w[0] != 0 {
+        return format!("none[{}]", tail(&c.w[1..9]));
+    }
+    let mut inner = [0i64; 8];
+    inner.copy_from_slice(&c.w[1..9]);
+    format!("some[{}]", show_opt_payload(&inner))
+}
+fn show_rop(c: C9) -> String {
+    if c.w[0] == 0 {
+        let mut inner = [0i64; 8];
+        inner.copy_from_slice(&c.w[1..9]);
+        format!("ok[{}]", show_opt_payload(&inner))
+    } else {
+        let mut s = [0i64; 3];
+        s.copy_from_slice(&c.w[1..4]);
+        format!("err[{},{}]", show_small(s), tail(&c.w[4..9]))
+    }
+}
+fn show_rso(c: C9) -> String {
+    if c.w[0] == 0 {
+        let mut s = [0i64; 3];
+        s.copy_from_slice(&c.w[1..4]);
+        format!("ok[{},{}]", show_small(s), tail(&c.w[4..9]))
+    } else {
+        let mut inner = [0i64; 8];
+        inner.copy_from_slice(&c.w[1..9]);
+        format!("err[{}]", show_opt_payload(&inner))
+    }
+}
+fn show_opt_res(c: C9) -> String {
+    if c.w[0] != 0 {
+        return format!("none[{}]", tail(&c.w[1..9]));
+    }
+    if c.w[1] == 0 {
+        let mut s = [0i64; 3];
+        s.copy_from_slice(&c.w[2..5]);
+        format!("some[ok[{},{}]]", show_small(s), tail(&c.w[5..9]))
+    } else {
+        let mut p = [0i64; 7];
+        p.copy_from_slice(&c.w[2..9]);
+        format!("some[err[{}]]", show_payload(p))
+    }
+}
+fn show_opt_small(c: C4) -> String {
+    let mut s = [0i64; 3];
+    s.copy_from_slice(&c.w[1..4]);
+    if c.w[0] == 0 {
+        format!("some[{}]", show_small(s))
+    } else {
+        format!("none[{}]", tail(&s))
+    }
+}
+fn show_res_unit(c: C4) -> String {
+    let tag = if c.w[0] == 0 { "ok" } else { "err" };
+    format!("{}[{}]", tag, tail(&c.w[1..4]))
+}
+fn take_c9(list: CList, stride: usize) -> Vec<C9> {
+    let count = list.len as usize;
+    let rows = if count == 0 {
+        Vec::new()
+    } else {
+        let mut rows = Vec::with_capacity(count);
+        for i in 0..count {
+            let mut c = C9 { w: [0; 9] };
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    list.ptr.add(i * stride) as *const i64,
+                    c.w.as_mut_ptr(),
+                    9,
+                );
+            }
+            rows.push(c);
+        }
+        rows
+    };
+    if !list.ptr.is_null() {
+        unsafe { octo_free(list.ptr) };
+    }
+    rows
+}
+fn take_c4(list: CList, stride: usize) -> Vec<C4> {
+    let count = list.len as usize;
+    let rows = if count == 0 {
+        Vec::new()
+    } else {
+        let mut rows = Vec::with_capacity(count);
+        for i in 0..count {
+            let mut c = C4 { w: [0; 4] };
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    list.ptr.add(i * stride) as *const i64,
+                    c.w.as_mut_ptr(),
+                    4,
+                );
+            }
+            rows.push(c);
+        }
+        rows
+    };
+    if !list.ptr.is_null() {
+        unsafe { octo_free(list.ptr) };
+    }
+    rows
+}
+fn put_c9(rows: &[C9], stride: usize) -> CList {
+    let ptr = unsafe { octo_alloc((rows.len() * stride) as i64) };
+    for (i, row) in rows.iter().enumerate() {
+        unsafe {
+            (ptr.add(i * stride) as *mut u8).write_bytes(0, stride);
+            std::ptr::copy_nonoverlapping(
+                row.w.as_ptr() as *const u8,
+                ptr.add(i * stride),
+                std::mem::size_of::<C9>(),
+            );
+        }
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+fn put_c4(rows: &[C4], stride: usize) -> CList {
+    let ptr = unsafe { octo_alloc((rows.len() * stride) as i64) };
+    for (i, row) in rows.iter().enumerate() {
+        unsafe {
+            (ptr.add(i * stride) as *mut u8).write_bytes(0, stride);
+            std::ptr::copy_nonoverlapping(
+                row.w.as_ptr() as *const u8,
+                ptr.add(i * stride),
+                std::mem::size_of::<C4>(),
+            );
+        }
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+fn main() {
+    unsafe {
+        println!("oo_echo_some={}", show_oo(oo_payload_echo(c9(0, opt_payload_some(payload_pair("hi", 41))))));
+        println!("oo_echo_nested_none={}", show_oo(oo_payload_echo(c9(0, opt_payload_none()))));
+        println!("oo_echo_none={}", show_oo(oo_payload_echo(C9 { w: [5, 99, 98, 97, 96, 95, 94, 93, 92] })));
+        println!("oo_make_some={}", show_oo(oo_payload_make_some()));
+        println!("oo_make_nested_none={}", show_oo(oo_payload_make_nested_none()));
+        println!("oo_make_none={}", show_oo(oo_payload_make_none()));
+        println!("rop_echo_ok={}", show_rop(res_opt_small_echo(c9_result_opt_small(true, opt_payload_some(payload_wide(5, "xy", 3, "z"))))));
+        println!("rop_echo_ok_none={}", show_rop(res_opt_small_echo(c9_result_opt_small(true, opt_payload_none()))));
+        println!("rop_echo_err={}", show_rop(res_opt_small_echo(c9_err_small(small(99, 5, 7)))));
+        println!("rop_make_ok={}", show_rop(res_opt_small_make_ok()));
+        println!("rop_make_ok_none={}", show_rop(res_opt_small_make_ok_none()));
+        println!("rop_make_err={}", show_rop(res_opt_small_make_err()));
+        println!("rso_echo_ok={}", show_rso(res_small_opt_echo(c9_ok_small(small(1, 11, 0)))));
+        println!("rso_echo_err={}", show_rso(res_small_opt_echo(c9_result_opt_small(false, opt_payload_some(payload_pair("mn", 4))))));
+        println!("rso_make_ok={}", show_rso(res_small_opt_make_ok()));
+        println!("rso_make_err={}", show_rso(res_small_opt_make_err()));
+        println!("opt_res_echo_ok={}", show_opt_res(opt_res_echo(c9_opt_res_ok_small(0, small(2, 1, 9)))));
+        println!("opt_res_echo_err={}", show_opt_res(opt_res_echo(c9_opt_res(0, 1, payload_pair("op", 12)))));
+        println!("opt_res_echo_none={}", show_opt_res(opt_res_echo(c9_opt_res(3, 0, payload_empty()))));
+        println!("opt_res_make_ok={}", show_opt_res(opt_res_make_ok()));
+        println!("opt_res_make_err={}", show_opt_res(opt_res_make_err()));
+        println!("opt_res_make_none={}", show_opt_res(opt_res_make_none()));
+        println!("opt_small_echo_some={}", show_opt_small(opt_small_echo(c4_opt_small(0, small(2, 5, 6)))));
+        println!("opt_small_echo_none={}", show_opt_small(opt_small_echo(c4_opt_small(4, small(9, 9, 9)))));
+        println!("opt_small_make_some={}", show_opt_small(opt_small_make_some()));
+        println!("opt_small_make_none={}", show_opt_small(opt_small_make_none()));
+        println!("res_unit_echo_ok={}", show_res_unit(res_unit_echo(c4_result_unit(true, [0, 7, 99]))));
+        println!("res_unit_echo_none={}", show_res_unit(res_unit_echo(c4_result_unit(true, [1, 6, 5]))));
+        println!("res_unit_echo_err={}", show_res_unit(res_unit_echo(c4_result_unit(false, [0, 0, 8]))));
+        println!("res_unit_make_ok={}", show_res_unit(res_unit_make_ok()));
+        println!("res_unit_make_err={}", show_res_unit(res_unit_make_err()));
+        let in_oo = [
+            c9(0, opt_payload_some(payload_pair("ab", 1))),
+            c9(0, opt_payload_none()),
+            C9 { w: [1, 9, 9, 9, 9, 9, 9, 9, 9] },
+        ];
+        let out_oo = take_c9(oo_rows_echo(put_c9(&in_oo, 72)), 72);
+        println!(
+            "oo_rows_echo={}",
+            out_oo.iter().map(|c| show_oo(*c)).collect::<Vec<_>>().join(";")
+        );
+        let made_oo = take_c9(oo_rows_make(), 72);
+        println!(
+            "oo_rows_make={}",
+            made_oo.iter().map(|c| show_oo(*c)).collect::<Vec<_>>().join(";")
+        );
+        let in_rop = [
+            c9_result_opt_small(true, opt_payload_some(payload_pair("cd", 2))),
+            c9_err_small(small(2, 1, 5)),
+        ];
+        let out_rop = take_c9(rop_rows_echo(put_c9(&in_rop, 72)), 72);
+        println!(
+            "rop_rows_echo={}",
+            out_rop.iter().map(|c| show_rop(*c)).collect::<Vec<_>>().join(";")
+        );
+        let made_rop = take_c9(rop_rows_make(), 72);
+        println!(
+            "rop_rows_make={}",
+            made_rop.iter().map(|c| show_rop(*c)).collect::<Vec<_>>().join(";")
+        );
+        let in_runit = [
+            c4_result_unit(true, [0, 1, 0]),
+            c4_result_unit(false, [0, 0, 0]),
+        ];
+        let out_runit = take_c4(runit_rows_echo(put_c4(&in_runit, 32)), 32);
+        println!(
+            "runit_rows_echo={}",
+            out_runit
+                .iter()
+                .map(|c| show_res_unit(*c))
+                .collect::<Vec<_>>()
+                .join(";")
+        );
+        let made_runit = take_c4(runit_rows_make(), 32);
+        println!(
+            "runit_rows_make={}",
+            made_runit
+                .iter()
+                .map(|c| show_res_unit(*c))
+                .collect::<Vec<_>>()
+                .join(";")
+        );
+        octo_runtime_finish();
+    }
+}
+"##,
+    )
+    .expect("write nested enum payload host fixture");
+    let owned_host = compile_host_exe(&host_source, &temp, "static=nestedenumown", "host-owned");
+    let llvm_host = compile_host_exe(&host_source, &temp, "static=nestedenumllvm", "host-llvm");
+    let owned_ran = Command::new(&owned_host).output().expect("owned host runs");
+    let llvm_ran = Command::new(&llvm_host).output().expect("llvm host runs");
+    assert_eq!(
+        owned_ran.status.code(),
+        Some(0),
+        "owned stderr: {}",
+        stderr(&owned_ran)
+    );
+    assert_eq!(stderr(&owned_ran), "");
+    assert_eq!(
+        llvm_ran.status.code(),
+        Some(0),
+        "llvm stderr: {}",
+        stderr(&llvm_ran)
+    );
+    assert_eq!(stderr(&llvm_ran), "");
+    assert_eq!(
+        stdout(&owned_ran),
+        stdout(&llvm_ran),
+        "owned and LLVM nested enum host outputs differ"
+    );
+    let expected = concat!(
+        "oo_echo_some=some[some[pair[hi,41,0,0,0]]]\n",
+        "oo_echo_nested_none=some[none[0,0,0,0,0,0,0]]\n",
+        "oo_echo_none=none[0,0,0,0,0,0,0,0]\n",
+        "oo_make_some=some[some[pair[ab,7,0,0,0]]]\n",
+        "oo_make_nested_none=some[none[0,0,0,0,0,0,0]]\n",
+        "oo_make_none=none[0,0,0,0,0,0,0,0]\n",
+        "rop_echo_ok=ok[some[wide[tag=2,b=1,xy,3,z]]]\n",
+        "rop_echo_ok_none=ok[none[0,0,0,0,0,0,0]]\n",
+        "rop_echo_err=err[small[2,1,7],0,0,0,0,0]\n",
+        "rop_make_ok=ok[some[wide[tag=2,b=1,cd,9,lit]]]\n",
+        "rop_make_ok_none=ok[none[0,0,0,0,0,0,0]]\n",
+        "rop_make_err=err[small[2,1,-4],0,0,0,0,0]\n",
+        "rso_echo_ok=ok[small[1,11,0],0,0,0,0,0]\n",
+        "rso_echo_err=err[some[pair[mn,4,0,0,0]]]\n",
+        "rso_make_ok=ok[small[1,5,0],0,0,0,0,0]\n",
+        "rso_make_err=err[some[pair[ef,-1,0,0,0]]]\n",
+        "opt_res_echo_ok=some[ok[small[2,1,9],0,0,0,0]]\n",
+        "opt_res_echo_err=some[err[pair[op,12,0,0,0]]]\n",
+        "opt_res_echo_none=none[0,0,0,0,0,0,0,0]\n",
+        "opt_res_make_ok=some[ok[small[2,0,6],0,0,0,0]]\n",
+        "opt_res_make_err=some[err[pair[gh,2,0,0,0]]]\n",
+        "opt_res_make_none=none[0,0,0,0,0,0,0,0]\n",
+        "opt_small_echo_some=some[small[2,1,6]]\n",
+        "opt_small_echo_none=none[0,0,0]\n",
+        "opt_small_make_some=some[small[2,1,8]]\n",
+        "opt_small_make_none=none[0,0,0]\n",
+        "res_unit_echo_ok=ok[0,1,0]\n",
+        "res_unit_echo_none=ok[1,0,0]\n",
+        "res_unit_echo_err=err[0,0,0]\n",
+        "res_unit_make_ok=ok[0,1,0]\n",
+        "res_unit_make_err=err[0,0,0]\n",
+        "oo_rows_echo=some[some[pair[ab,1,0,0,0]]];some[none[0,0,0,0,0,0,0]];none[0,0,0,0,0,0,0,0]\n",
+        "oo_rows_make=some[some[pair[ij,3,0,0,0]]];some[none[0,0,0,0,0,0,0]];none[0,0,0,0,0,0,0,0]\n",
+        "rop_rows_echo=ok[some[pair[cd,2,0,0,0]]];err[small[2,1,5],0,0,0,0,0]\n",
+        "rop_rows_make=ok[some[pair[kl,1,0,0,0]]];err[small[2,1,2],0,0,0,0,0]\n",
+        "runit_rows_echo=ok[0,1,0];err[0,0,0]\n",
+        "runit_rows_make=ok[0,1,0];err[0,0,0]\n",
+    );
+    assert_eq!(stdout(&owned_ran), expected);
+    assert_eq!(stdout(&llvm_ran), expected);
+}
+
+#[test]
+fn owned_extern_c_nested_enum_payload_compositions_match_llvm() {
+    let temp = TempDir::new("extern-nested-enum-compositions");
+    let bridge_source = temp.path().join("bridge.rs");
+    fs::write(
+        &bridge_source,
+        r##"#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct C9 { pub w: [i64; 9] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct C4 { pub w: [i64; 4] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CList { pub ptr: *mut u8, pub len: i64 }
+unsafe extern "C" {
+    fn octo_alloc(size: i64) -> *mut u8;
+}
+fn alloc_str(s: &str) -> (i64, i64) {
+    let p = unsafe { octo_alloc(s.len() as i64) };
+    if !s.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), p, s.len()) };
+    }
+    (p as i64, s.len() as i64)
+}
+fn pair(s: &str, n: i64) -> [i64; 7] {
+    let (ptr, len) = alloc_str(s);
+    [1, ptr, len, n, 0, 0, 0]
+}
+fn wide(flag: i64, s: &str, n: i64, t: &str) -> [i64; 7] {
+    let (p1, l1) = alloc_str(s);
+    let (p2, l2) = alloc_str(t);
+    [2, flag, p1, l1, n, p2, l2]
+}
+fn opt_some(p: [i64; 7]) -> [i64; 8] {
+    let mut w = [0i64; 8];
+    w[1..8].copy_from_slice(&p);
+    w
+}
+fn opt_none() -> [i64; 8] { [1, 0, 0, 0, 0, 0, 0, 0] }
+fn c9(outer: i64, inner: [i64; 8]) -> C9 {
+    let mut w = [0i64; 9];
+    w[0] = outer;
+    w[1..9].copy_from_slice(&inner);
+    C9 { w }
+}
+fn c9_err_small(s: [i64; 3]) -> C9 {
+    let mut w = [0i64; 9];
+    w[0] = 1;
+    w[1..4].copy_from_slice(&s);
+    C9 { w }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_oo_some_some() -> C9 { c9(0, opt_some(pair("hi", 1))) }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_oo_none() -> C9 { c9(1, opt_none()) }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_oo_echo(x: C9) -> C9 { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rop_ok() -> C9 { c9(0, opt_some(pair("jk", 2))) }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rop_err() -> C9 { c9_err_small([2, 1, 5]) }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rop_err_bad() -> C9 { c9_err_small([99, 5, 7]) }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rop_echo(x: C9) -> C9 { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_small_some() -> C4 {
+    C4 { w: [0, 2, 5, 6] }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_small_echo(x: C4) -> C4 { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_unit_ok() -> C4 {
+    C4 { w: [0, 0, 1, 0] }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_unit_bad() -> C4 {
+    C4 { w: [1, 0, 7, 99] }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_unit_echo(x: C4) -> C4 { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_oo_rows_make() -> CList {
+    let row0 = c9(0, opt_some(pair("mn", 3)));
+    let row1 = c9(0, opt_none());
+    let rows = [row0, row1];
+    let stride = 72usize;
+    let ptr = unsafe { octo_alloc((rows.len() * stride) as i64) };
+    for (i, row) in rows.iter().enumerate() {
+        unsafe {
+            (ptr.add(i * stride) as *mut u8).write_bytes(0, stride);
+            std::ptr::copy_nonoverlapping(
+                row.w.as_ptr() as *const u8,
+                ptr.add(i * stride),
+                72,
+            );
+        }
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_oo_rows_echo(xs: CList) -> CList { xs }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_wide_ret() -> C9 { c9(0, opt_some(wide(1, "uv", 8, "w"))) }
+"##,
+    )
+    .expect("write nested enum payload bridge");
+    let bridge = temp.path().join("libocto_nested_enum_bridge.so");
+    compile_bridge_cdylib(&bridge_source, &bridge);
+    let source = temp.path().join("extern_nested_enum_compositions.octo");
+    fs::write(
+        &source,
+        r#"enum Unit:
+    A
+    B
+
+enum Small:
+    Empty
+    One(Int)
+    Two(Bool, Int)
+
+enum Payload:
+    Empty
+    Pair(Str, Int)
+    Wide(Bool, Str, Int, Str)
+
+extern "C":
+    def rs_oo_some_some() -> Option[Option[Payload]]
+    def rs_oo_none() -> Option[Option[Payload]]
+    def rs_oo_echo(x: Option[Option[Payload]]) -> Option[Option[Payload]]
+    def rs_rop_ok() -> Result[Option[Payload], Small]
+    def rs_rop_err() -> Result[Option[Payload], Small]
+    def rs_rop_err_bad() -> Result[Option[Payload], Small]
+    def rs_rop_echo(x: Result[Option[Payload], Small]) -> Result[Option[Payload], Small]
+    def rs_opt_small_some() -> Option[Small]
+    def rs_opt_small_echo(x: Option[Small]) -> Option[Small]
+    def rs_res_unit_ok() -> Result[Option[Unit], Option[Unit]]
+    def rs_res_unit_bad() -> Result[Option[Unit], Option[Unit]]
+    def rs_res_unit_echo(x: Result[Option[Unit], Option[Unit]]) -> Result[Option[Unit], Option[Unit]]
+    def rs_oo_rows_make() -> List[Option[Option[Payload]]]
+    def rs_oo_rows_echo(xs: List[Option[Option[Payload]]]) -> List[Option[Option[Payload]]]
+    def rs_wide_ret() -> Option[Option[Payload]]
+
+def bit(b: Bool) -> Int:
+    if b:
+        return 1
+    return 0
+
+def show_payload(p: Payload):
+    match p:
+        case Payload.Empty:
+            print("empty")
+        case Payload.Pair(s, n):
+            print("pair")
+            print(s)
+            print(n)
+        case Payload.Wide(b, s, n, t):
+            print("wide")
+            print(bit(b))
+            print(s)
+            print(n)
+            print(t)
+
+def show_opt_payload(o: Option[Payload]):
+    match o:
+        case Some(p):
+            print("some")
+            show_payload(p)
+        case None:
+            print("none")
+
+def show_oo(o: Option[Option[Payload]]):
+    match o:
+        case Some(inner):
+            print("oo-some")
+            show_opt_payload(inner)
+        case None:
+            print("oo-none")
+
+def show_small(s: Small):
+    match s:
+        case Small.Empty:
+            print("s-empty")
+        case Small.One(n):
+            print("s-one")
+            print(n)
+        case Small.Two(b, n):
+            print("s-two")
+            print(bit(b))
+            print(n)
+
+def show_rop(r: Result[Option[Payload], Small]):
+    match r:
+        case Ok(o):
+            print("rop-ok")
+            show_opt_payload(o)
+        case Err(s):
+            print("rop-err")
+            show_small(s)
+
+def show_opt_small(o: Option[Small]):
+    match o:
+        case Some(s):
+            print("os-some")
+            show_small(s)
+        case None:
+            print("os-none")
+
+def show_res_unit(r: Result[Option[Unit], Option[Unit]]):
+    match r:
+        case Ok(o):
+            print("ru-ok")
+            match o:
+                case Some(u):
+                    print("unit-some")
+                    match u:
+                        case Unit.A:
+                            print(0)
+                        case Unit.B:
+                            print(1)
+                case None:
+                    print("unit-none")
+        case Err(o):
+            print("ru-err")
+            match o:
+                case Some(u):
+                    print("unit-some")
+                    match u:
+                        case Unit.A:
+                            print(0)
+                        case Unit.B:
+                            print(1)
+                case None:
+                    print("unit-none")
+
+def main():
+    print("==oo_some")
+    show_oo(rs_oo_some_some())
+    print("==oo_none")
+    show_oo(rs_oo_none())
+    print("==oo_echo")
+    built_inner: Option[Payload] = Some(Payload.Wide(True, "a" + "b", 5, "lit"))
+    built: Option[Option[Payload]] = Some(built_inner)
+    show_oo(rs_oo_echo(built))
+    print("==rop_ok")
+    show_rop(rs_rop_ok())
+    print("==rop_err")
+    show_rop(rs_rop_err())
+    print("==rop_bad")
+    show_rop(rs_rop_err_bad())
+    print("==rop_echo")
+    built_rop: Result[Option[Payload], Small] = Ok(Some(Payload.Pair("c" + "d", 6)))
+    show_rop(rs_rop_echo(built_rop))
+    print("==opt_small")
+    show_opt_small(rs_opt_small_some())
+    print("==opt_small_echo")
+    built_small: Option[Small] = Some(Small.Two(True, 9))
+    show_opt_small(rs_opt_small_echo(built_small))
+    print("==res_unit")
+    show_res_unit(rs_res_unit_ok())
+    show_res_unit(rs_res_unit_bad())
+    print("==res_unit_echo")
+    built_none: Option[Unit] = None
+    rb0: Result[Option[Unit], Option[Unit]] = Ok(built_none)
+    rb1: Result[Option[Unit], Option[Unit]] = Err(Some(Unit.A))
+    show_res_unit(rs_res_unit_echo(rb0))
+    show_res_unit(rs_res_unit_echo(rb1))
+    print("==rows")
+    rows: List[Option[Option[Payload]]] = rs_oo_rows_make()
+    print(len(rows))
+    row_inner: Option[Payload] = Some(Payload.Pair("e" + "f", 7))
+    row0: Option[Option[Payload]] = Some(row_inner)
+    row_none: Option[Payload] = None
+    row1: Option[Option[Payload]] = Some(row_none)
+    made: List[Option[Option[Payload]]] = [row0, row1]
+    echoed: List[Option[Option[Payload]]] = rs_oo_rows_echo(made)
+    print(len(echoed))
+    print("==wide")
+    show_oo(rs_wide_ret())
+"#,
+    )
+    .expect("write nested enum payload extern fixture");
+    let owned_exe = temp.path().join("owned-nested-enum-extern");
+    let llvm_exe = temp.path().join("llvm-nested-enum-extern");
+    for (backend, exe) in [(Some("owned"), &owned_exe), (None, &llvm_exe)] {
+        let build = octo(backend)
+            .args([
+                "build",
+                source.to_str().unwrap(),
+                "--link",
+                bridge.to_str().unwrap(),
+                "-o",
+                exe.to_str().unwrap(),
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "extern build failed: {}",
+            stderr(&build)
+        );
+    }
+    let owned_ran = Command::new(&owned_exe).output().expect("owned exe runs");
+    let llvm_ran = Command::new(&llvm_exe).output().expect("llvm exe runs");
+    assert_eq!(
+        owned_ran.status.code(),
+        Some(0),
+        "owned stderr: {}",
+        stderr(&owned_ran)
+    );
+    assert_eq!(
+        llvm_ran.status.code(),
+        Some(0),
+        "llvm stderr: {}",
+        stderr(&llvm_ran)
+    );
+    assert_eq!(
+        stdout(&owned_ran),
+        stdout(&llvm_ran),
+        "owned and LLVM nested enum extern outputs differ"
+    );
+    let expected = concat!(
+        "==oo_some\noo-some\nsome\npair\nhi\n1\n",
+        "==oo_none\noo-none\n",
+        "==oo_echo\noo-some\nsome\nwide\n1\nab\n5\nlit\n",
+        "==rop_ok\nrop-ok\nsome\npair\njk\n2\n",
+        "==rop_err\nrop-err\ns-two\n1\n5\n",
+        "==rop_bad\nrop-err\ns-two\n1\n7\n",
+        "==rop_echo\nrop-ok\nsome\npair\ncd\n6\n",
+        "==opt_small\nos-some\ns-two\n1\n6\n",
+        "==opt_small_echo\nos-some\ns-two\n1\n9\n",
+        "==res_unit\nru-ok\nunit-some\n1\nru-err\nunit-some\n1\n",
+        "==res_unit_echo\nru-ok\nunit-none\nru-err\nunit-some\n0\n",
+        "==rows\n2\n2\n",
+        "==wide\noo-some\nsome\nwide\n1\nuv\n8\nw\n",
+    );
+    assert_eq!(stdout(&owned_ran), expected);
+    assert_eq!(stdout(&llvm_ran), expected);
+}

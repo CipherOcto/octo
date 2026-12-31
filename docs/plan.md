@@ -1161,7 +1161,11 @@ semantics, tests, and measurements.
      per-enum `%T.CEnumAffine_<Name>` flattened rows, widened
      `%T.COptionEnum_<Name>`/`%T.CResultEnum_<Ok>_<Err>` rows, shared
      `abi.rs` SysV memory placement, LLVM/owned/wasm conversions, and
-     differential/wasm fixtures.
+     differential/wasm fixtures, and D432 admits nested enum-shaped
+     `Option`/`Result` compositions over plain scalars and scalar or
+     affine user enums as standalone values, list rows, and extern/export
+     signatures with recursive per-side widths, recursively tagged named
+     rows, recursive owned conversion, and LLVM/owned/wasm conversions.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

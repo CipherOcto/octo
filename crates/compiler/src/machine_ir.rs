@@ -512,9 +512,8 @@ fn is_c_abi_option_str_result_option(ty: &Type) -> bool {
 }
 
 /// True for an `Option` chain (depth `1..=MAX_NESTED_OPTION_CHAIN_DEPTH`)
-/// over nested scalar option chains, a scalar `Result`, or plain scalars
-/// (D425): safe nested enum-shaped option sides whose internal layout width
-/// equals their C row width.
+/// over nested scalar option chains, a scalar `Result`, plain scalars, or a
+/// user enum (D425, D432): safe nested enum-shaped option sides.
 fn is_c_abi_safe_enum_option_side(ty: &Type) -> bool {
     let mut depth = 0usize;
     let mut current = ty;
@@ -532,16 +531,17 @@ fn is_c_abi_safe_enum_option_side(ty: &Type) -> bool {
         Type::Result(ok, err) => {
             is_c_abi_safe_enum_composite_side(ok) && is_c_abi_safe_enum_composite_side(err)
         }
+        Type::Enum { .. } => true,
         _ => false,
     }
 }
 
-/// True for a nested enum-shaped composite side (D425): plain `Int`/`Bool`,
-/// safe option compositions, or recursively nested scalar `Result`s over
-/// those.
+/// True for a nested enum-shaped composite side (D425, D432): plain
+/// `Int`/`Bool`, a user enum (profile-validated by the resolver), safe
+/// option compositions, or recursively nested scalar `Result`s over those.
 fn is_c_abi_safe_enum_composite_side(ty: &Type) -> bool {
     match ty {
-        Type::Int | Type::Bool => true,
+        Type::Int | Type::Bool | Type::Enum { .. } => true,
         Type::Option(_) => is_c_abi_safe_enum_option_side(ty),
         Type::Result(ok, err) => {
             is_c_abi_safe_enum_composite_side(ok) && is_c_abi_safe_enum_composite_side(err)
@@ -618,14 +618,25 @@ fn is_c_abi_scalar_user_enum_list_payload(ty: &Type) -> bool {
     is_c_abi_scalar_user_enum(ty)
 }
 
-/// True when `ty` is an `Option`/`Result` whose payload enum is a scalar or
-/// affine user enum (D357, D419, D429); affine enum payloads carry owned
-/// `Str` buffers across the C ABI like standalone affine enums.
+/// True when `ty` is an `Option`/`Result` enum-shaped payload whose nested
+/// payload contains an affine user enum anywhere (D357, D419, D429, D432);
+/// affine enum payloads carry owned `Str` buffers across the C ABI like
+/// standalone affine enums.
 fn is_c_abi_affine_user_enum_payload(ty: &Type) -> bool {
+    fn side_contains_affine_enum(ty: &Type) -> bool {
+        match ty {
+            Type::Enum { .. } => is_c_abi_affine_user_enum(ty),
+            Type::Option(inner) => side_contains_affine_enum(inner.as_ref()),
+            Type::Result(ok, err) => {
+                side_contains_affine_enum(ok.as_ref()) || side_contains_affine_enum(err.as_ref())
+            }
+            _ => false,
+        }
+    }
     match ty {
-        Type::Option(inner) => is_c_abi_affine_user_enum(inner.as_ref()),
+        Type::Option(inner) => side_contains_affine_enum(inner.as_ref()),
         Type::Result(ok, err) => {
-            is_c_abi_affine_user_enum(ok.as_ref()) || is_c_abi_affine_user_enum(err.as_ref())
+            side_contains_affine_enum(ok.as_ref()) || side_contains_affine_enum(err.as_ref())
         }
         _ => false,
     }
@@ -3527,6 +3538,46 @@ mod tests {
                 ))),
                 AbiClass::List,
             ),
+            // D432: nested enum-shaped compositions containing an affine
+            // user enum stay owned/caller-owned in both directions.
+            (
+                Type::Option(Box::new(Type::Option(Box::new(msg_ty.clone())))),
+                AbiClass::EnumOption,
+            ),
+            (
+                Type::Result(
+                    Box::new(Type::Option(Box::new(msg_ty.clone()))),
+                    Box::new(Type::Int),
+                ),
+                AbiClass::EnumResult,
+            ),
+            (
+                Type::Result(
+                    Box::new(Type::Int),
+                    Box::new(Type::Option(Box::new(msg_ty.clone()))),
+                ),
+                AbiClass::EnumResult,
+            ),
+            (
+                Type::Option(Box::new(Type::Result(
+                    Box::new(msg_ty.clone()),
+                    Box::new(Type::Int),
+                ))),
+                AbiClass::EnumOption,
+            ),
+            (
+                Type::List(Box::new(Type::Option(Box::new(Type::Option(Box::new(
+                    msg_ty.clone(),
+                )))))),
+                AbiClass::List,
+            ),
+            (
+                Type::List(Box::new(Type::Result(
+                    Box::new(Type::Option(Box::new(msg_ty.clone()))),
+                    Box::new(Type::Int),
+                ))),
+                AbiClass::List,
+            ),
         ] {
             let sig = Function {
                 symbol: "octo_fn_affine_enum_payload".to_string(),
@@ -4248,6 +4299,63 @@ mod tests {
         assert_eq!(enum_result_sig.params[0].ownership, AbiOwnership::Copy);
         assert_eq!(enum_result_sig.ret_class, AbiClass::EnumResult);
         assert_eq!(enum_result_sig.ret_ownership, AbiOwnership::Copy);
+        // D432: nested scalar-enum Option/Result compositions remain Copy.
+        for ty in [
+            Type::Option(Box::new(Type::Option(Box::new(shape_ty())))),
+            Type::Result(
+                Box::new(Type::Option(Box::new(shape_ty()))),
+                Box::new(unit_ty()),
+            ),
+            Type::Option(Box::new(Type::Result(
+                Box::new(shape_ty()),
+                Box::new(unit_ty()),
+            ))),
+        ] {
+            let sig = Function {
+                symbol: "octo_fn_nested_scalar_enum_payload".to_string(),
+                entry: 0,
+                params: vec![(VReg(0), ty.clone())],
+                ret_ty: ty,
+                blocks: vec![Block {
+                    id: 0,
+                    insts: Vec::new(),
+                    terminator: Terminator::Return(None),
+                }],
+            }
+            .export_signature(AbiFlavor::C, "nested_scalar_enum_payload")
+            .expect("nested scalar enum payload C signature");
+            assert_eq!(sig.params[0].ownership, AbiOwnership::Copy);
+            assert_eq!(sig.ret_ownership, AbiOwnership::Copy);
+        }
+        let nested_scalar_enum_list = Function {
+            symbol: "octo_fn_nested_scalar_enum_list".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::List(Box::new(Type::Option(Box::new(Type::Option(Box::new(
+                    shape_ty(),
+                )))))),
+            )],
+            ret_ty: Type::List(Box::new(Type::Option(Box::new(Type::Option(Box::new(
+                shape_ty(),
+            )))))),
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let nested_scalar_enum_list_sig = nested_scalar_enum_list
+            .export_signature(AbiFlavor::C, "nested_scalar_enum_list")
+            .expect("nested scalar enum list C signature");
+        assert_eq!(
+            nested_scalar_enum_list_sig.params[0].ownership,
+            AbiOwnership::Owned
+        );
+        assert_eq!(
+            nested_scalar_enum_list_sig.ret_ownership,
+            AbiOwnership::CallerOwned
+        );
         // D361: built-in scalar Option/Result payloads are accepted in
         // standalone enum-shaped Option/Result values, while nested scalar
         // Option[Option[...]] keeps its own class and mixed plain payloads

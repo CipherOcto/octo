@@ -8726,6 +8726,229 @@ check(mfRowsMakeText === "3:empty;pair:mn,1;wide:1,op,2,q", `mf rows make ${mfRo
 console.log(`wasm_mf_rows_make=${mfRowsMakeText}`);
 if (mfRowsMakeList.ptr) e.octo_free(mfRowsMakeList.ptr);
 e.octo_free(mfRowsMakeOut);
+function showOptWPayloadAt(base) {
+  const words = readCWordsRow(base, 8);
+  if (words[0] === 0) return `some:${showPayloadAt(base + 8)}`;
+  return `none:${words.slice(1).join(",")}`;
+}
+function showOOAt(base) {
+  const words = readCWordsRow(base, 9);
+  if (words[0] !== 0) return `none:${words.slice(1).join(",")}`;
+  return `some:${showOptWPayloadAt(base + 8)}`;
+}
+function showROPTinyAt(base) {
+  const words = readCWordsRow(base, 9);
+  if (words[0] === 0) return `ok:${showOptWPayloadAt(base + 8)}`;
+  return `err:${words.slice(1).join(",")}`;
+}
+function showResUnitAt(base) {
+  const words = readCWordsRow(base, 4);
+  const tag = words[0] === 0 ? "ok" : "err";
+  const opt = words[1] === 0 ? `some:${words[2]}` : `none:${words.slice(2).join(",")}`;
+  return `${tag}:${opt}`;
+}
+function freeOOAt(base) {
+  const words = readCWordsRow(base, 9);
+  if (words[0] === 0 && words[1] === 0) freePayloadAt(base + 16);
+}
+function freeROPTinyAt(base) {
+  const words = readCWordsRow(base, 9);
+  if (words[0] === 0 && words[1] === 0) freePayloadAt(base + 16);
+}
+// D432: nested enum-shaped Option/Result compositions over user enums.
+const nnOut = e.octo_alloc(96n);
+e.wasm_nested_oo_make_some(nnOut);
+const nnMakeSome = showOOAt(nnOut);
+check(nnMakeSome === "some:some:pair:ab,7", `nested oo make some ${nnMakeSome}`);
+console.log(`wasm_nested_oo_make_some=${nnMakeSome}`);
+freeOOAt(nnOut);
+e.wasm_nested_oo_make_nested_none(nnOut);
+const nnMakeNestedNone = showOOAt(nnOut);
+check(nnMakeNestedNone === "some:none:0,0,0,0,0,0,0", `nested oo make nested none ${nnMakeNestedNone}`);
+console.log(`wasm_nested_oo_make_nested_none=${nnMakeNestedNone}`);
+e.wasm_nested_oo_make_none(nnOut);
+const nnMakeNone = showOOAt(nnOut);
+check(nnMakeNone === "none:0,0,0,0,0,0,0,0", `nested oo make none ${nnMakeNone}`);
+console.log(`wasm_nested_oo_make_none=${nnMakeNone}`);
+const nnText = allocString("hi");
+e.wasm_nested_oo_echo(nnOut, 0n, 0n, 1n, BigInt(nnText.ptr), BigInt(nnText.len), 41n, 0n, 0n, 0n);
+const nnEchoSome = showOOAt(nnOut);
+check(nnEchoSome === "some:some:pair:hi,41", `nested oo echo some ${nnEchoSome}`);
+console.log(`wasm_nested_oo_echo_some=${nnEchoSome}`);
+freeOOAt(nnOut);
+e.wasm_nested_oo_echo(nnOut, 7n, 99n, 98n, 97n, 96n, 95n, 94n, 93n, 92n);
+const nnEchoNone = showOOAt(nnOut);
+check(nnEchoNone === "none:0,0,0,0,0,0,0,0", `nested oo echo none ${nnEchoNone}`);
+console.log(`wasm_nested_oo_echo_none=${nnEchoNone}`);
+
+e.wasm_nested_rop_make_ok(nnOut);
+const nnRopOk = showROPTinyAt(nnOut);
+check(nnRopOk === "ok:some:wide:1,cd,9,lit", `nested rop make ok ${nnRopOk}`);
+console.log(`wasm_nested_rop_make_ok=${nnRopOk}`);
+freeROPTinyAt(nnOut);
+e.wasm_nested_rop_make_err(nnOut);
+const nnRopErr = showROPTinyAt(nnOut);
+check(nnRopErr === "err:2,1,-4,0,0,0,0,0", `nested rop make err ${nnRopErr}`);
+console.log(`wasm_nested_rop_make_err=${nnRopErr}`);
+const nnP1 = allocString("xy");
+const nnP2 = allocString("z");
+e.wasm_nested_rop_echo(
+  nnOut,
+  0n,
+  0n,
+  2n,
+  1n,
+  BigInt(nnP1.ptr),
+  BigInt(nnP1.len),
+  3n,
+  BigInt(nnP2.ptr),
+  BigInt(nnP2.len),
+);
+const nnRopEchoOk = showROPTinyAt(nnOut);
+check(nnRopEchoOk === "ok:some:wide:1,xy,3,z", `nested rop echo ok ${nnRopEchoOk}`);
+console.log(`wasm_nested_rop_echo_ok=${nnRopEchoOk}`);
+freeROPTinyAt(nnOut);
+e.wasm_nested_rop_echo(nnOut, 1n, 99n, 5n, 7n, 0n, 0n, 0n, 0n, 0n);
+const nnRopEchoErr = showROPTinyAt(nnOut);
+check(nnRopEchoErr === "err:2,1,7,0,0,0,0,0", `nested rop echo err ${nnRopEchoErr}`);
+console.log(`wasm_nested_rop_echo_err=${nnRopEchoErr}`);
+
+e.wasm_nested_os_make_some(nnOut);
+const nnOsMakeSome = readCWordsRow(nnOut, 4);
+check(nnOsMakeSome.join(",") === "0,2,1,8", `nested os make some ${nnOsMakeSome}`);
+console.log(`wasm_nested_os_make_some=${nnOsMakeSome.join(",")}`);
+e.wasm_nested_os_make_none(nnOut);
+const nnOsMakeNone = readCWordsRow(nnOut, 4);
+check(nnOsMakeNone.join(",") === "1,0,0,0", `nested os make none ${nnOsMakeNone}`);
+console.log(`wasm_nested_os_make_none=${nnOsMakeNone.join(",")}`);
+e.wasm_nested_os_echo(nnOut, 0n, 2n, 1n, 6n);
+const nnOsEchoSome = readCWordsRow(nnOut, 4);
+check(nnOsEchoSome.join(",") === "0,2,1,6", `nested os echo some ${nnOsEchoSome}`);
+console.log(`wasm_nested_os_echo_some=${nnOsEchoSome.join(",")}`);
+e.wasm_nested_os_echo(nnOut, 7n, 99n, 99n, 99n);
+const nnOsEchoNone = readCWordsRow(nnOut, 4);
+check(nnOsEchoNone.join(",") === "1,0,0,0", `nested os echo none ${nnOsEchoNone}`);
+console.log(`wasm_nested_os_echo_none=${nnOsEchoNone.join(",")}`);
+
+e.wasm_nested_ru_make_ok(nnOut);
+const nnRuOk = showResUnitAt(nnOut);
+check(nnRuOk === "ok:some:1", `nested ru make ok ${nnRuOk}`);
+console.log(`wasm_nested_ru_make_ok=${nnRuOk}`);
+e.wasm_nested_ru_make_err(nnOut);
+const nnRuErr = showResUnitAt(nnOut);
+check(nnRuErr === "err:some:0", `nested ru make err ${nnRuErr}`);
+console.log(`wasm_nested_ru_make_err=${nnRuErr}`);
+e.wasm_nested_ru_echo(nnOut, 0n, 0n, 7n, 9n);
+const nnRuEchoClamp = showResUnitAt(nnOut);
+check(nnRuEchoClamp === "ok:some:1", `nested ru echo clamp ${nnRuEchoClamp}`);
+console.log(`wasm_nested_ru_echo_clamp=${nnRuEchoClamp}`);
+e.wasm_nested_ru_echo(nnOut, 0n, 1n, 0n, 0n);
+const nnRuEchoNone = showResUnitAt(nnOut);
+check(nnRuEchoNone === "ok:none:0,0", `nested ru echo none ${nnRuEchoNone}`);
+console.log(`wasm_nested_ru_echo_none=${nnRuEchoNone}`);
+
+const nnRowsText = allocString("ab");
+const nnOoRowsIn = allocQwordRows(
+  [
+    [0, 0, 1, nnRowsText.ptr, nnRowsText.len, 5, 0, 0, 0],
+    [0, 1, 0, 0, 0, 0, 0, 0, 0],
+    [1, 9, 9, 9, 9, 9, 9, 9, 9],
+  ],
+  9,
+);
+const nnOoRowsOut = e.octo_alloc(16n);
+e.wasm_nested_oo_rows_echo(nnOoRowsOut, nnOoRowsIn.ptr, BigInt(nnOoRowsIn.len));
+const nnOoRowsList = readCList(nnOoRowsOut);
+const nnOoRowsRendered = [];
+for (let index = 0; index < nnOoRowsList.len; index += 1) {
+  const base = nnOoRowsList.ptr + index * 72;
+  nnOoRowsRendered.push(showOOAt(base));
+  freeOOAt(base);
+}
+const nnOoRowsEchoText = `${nnOoRowsList.len}:${nnOoRowsRendered.join(";")}`;
+check(nnOoRowsEchoText === "3:some:some:pair:ab,5;some:none:0,0,0,0,0,0,0;none:0,0,0,0,0,0,0,0", `nested oo rows echo ${nnOoRowsEchoText}`);
+console.log(`wasm_nested_oo_rows_echo=${nnOoRowsEchoText}`);
+if (nnOoRowsList.ptr) e.octo_free(nnOoRowsList.ptr);
+e.octo_free(nnOoRowsOut);
+const nnOoRowsMakeOut = e.octo_alloc(16n);
+e.wasm_nested_oo_rows_make(nnOoRowsMakeOut);
+const nnOoRowsMakeList = readCList(nnOoRowsMakeOut);
+const nnOoRowsMakeRendered = [];
+for (let index = 0; index < nnOoRowsMakeList.len; index += 1) {
+  const base = nnOoRowsMakeList.ptr + index * 72;
+  nnOoRowsMakeRendered.push(showOOAt(base));
+  freeOOAt(base);
+}
+const nnOoRowsMakeText = `${nnOoRowsMakeList.len}:${nnOoRowsMakeRendered.join(";")}`;
+check(nnOoRowsMakeText === "3:some:some:pair:ij,3;some:none:0,0,0,0,0,0,0;none:0,0,0,0,0,0,0,0", `nested oo rows make ${nnOoRowsMakeText}`);
+console.log(`wasm_nested_oo_rows_make=${nnOoRowsMakeText}`);
+if (nnOoRowsMakeList.ptr) e.octo_free(nnOoRowsMakeList.ptr);
+e.octo_free(nnOoRowsMakeOut);
+
+const nnRopText = allocString("cd");
+const nnRopRowsIn = allocQwordRows(
+  [
+    [0, 0, 1, nnRopText.ptr, nnRopText.len, 2, 0, 0, 0],
+    [1, 2, 1, -4, 0, 0, 0, 0, 0],
+  ],
+  9,
+);
+const nnRopRowsOut = e.octo_alloc(16n);
+e.wasm_nested_rop_rows_echo(nnRopRowsOut, nnRopRowsIn.ptr, BigInt(nnRopRowsIn.len));
+const nnRopRowsList = readCList(nnRopRowsOut);
+const nnRopRowsRendered = [];
+for (let index = 0; index < nnRopRowsList.len; index += 1) {
+  const base = nnRopRowsList.ptr + index * 72;
+  nnRopRowsRendered.push(showROPTinyAt(base));
+  freeROPTinyAt(base);
+}
+const nnRopRowsEchoText = `${nnRopRowsList.len}:${nnRopRowsRendered.join(";")}`;
+check(nnRopRowsEchoText === "2:ok:some:pair:cd,2;err:2,1,-4,0,0,0,0,0", `nested rop rows echo ${nnRopRowsEchoText}`);
+console.log(`wasm_nested_rop_rows_echo=${nnRopRowsEchoText}`);
+if (nnRopRowsList.ptr) e.octo_free(nnRopRowsList.ptr);
+e.octo_free(nnRopRowsOut);
+const nnRopRowsMakeOut = e.octo_alloc(16n);
+e.wasm_nested_rop_rows_make(nnRopRowsMakeOut);
+const nnRopRowsMakeList = readCList(nnRopRowsMakeOut);
+const nnRopRowsMakeRendered = [];
+for (let index = 0; index < nnRopRowsMakeList.len; index += 1) {
+  const base = nnRopRowsMakeList.ptr + index * 72;
+  nnRopRowsMakeRendered.push(showROPTinyAt(base));
+  freeROPTinyAt(base);
+}
+const nnRopRowsMakeText = `${nnRopRowsMakeList.len}:${nnRopRowsMakeRendered.join(";")}`;
+check(nnRopRowsMakeText === "2:ok:some:pair:kl,1;err:2,1,2,0,0,0,0,0", `nested rop rows make ${nnRopRowsMakeText}`);
+console.log(`wasm_nested_rop_rows_make=${nnRopRowsMakeText}`);
+if (nnRopRowsMakeList.ptr) e.octo_free(nnRopRowsMakeList.ptr);
+e.octo_free(nnRopRowsMakeOut);
+
+const nnRuRowsIn = allocQwordRows([[0, 0, 1, 0], [1, 0, 0, 0]], 4);
+const nnRuRowsOut = e.octo_alloc(16n);
+e.wasm_nested_ru_rows_echo(nnRuRowsOut, nnRuRowsIn.ptr, BigInt(nnRuRowsIn.len));
+const nnRuRowsList = readCList(nnRuRowsOut);
+const nnRuRowsRendered = [];
+for (let index = 0; index < nnRuRowsList.len; index += 1) {
+  nnRuRowsRendered.push(showResUnitAt(nnRuRowsList.ptr + index * 32));
+}
+const nnRuRowsEchoText = `${nnRuRowsList.len}:${nnRuRowsRendered.join(";")}`;
+check(nnRuRowsEchoText === "2:ok:some:1;err:some:0", `nested ru rows echo ${nnRuRowsEchoText}`);
+console.log(`wasm_nested_ru_rows_echo=${nnRuRowsEchoText}`);
+if (nnRuRowsList.ptr) e.octo_free(nnRuRowsList.ptr);
+e.octo_free(nnRuRowsOut);
+const nnRuRowsMakeOut = e.octo_alloc(16n);
+e.wasm_nested_ru_rows_make(nnRuRowsMakeOut);
+const nnRuRowsMakeList = readCList(nnRuRowsMakeOut);
+const nnRuRowsMakeRendered = [];
+for (let index = 0; index < nnRuRowsMakeList.len; index += 1) {
+  nnRuRowsMakeRendered.push(showResUnitAt(nnRuRowsMakeList.ptr + index * 32));
+}
+const nnRuRowsMakeText = `${nnRuRowsMakeList.len}:${nnRuRowsMakeRendered.join(";")}`;
+check(nnRuRowsMakeText === "2:ok:some:1;err:some:0", `nested ru rows make ${nnRuRowsMakeText}`);
+console.log(`wasm_nested_ru_rows_make=${nnRuRowsMakeText}`);
+if (nnRuRowsMakeList.ptr) e.octo_free(nnRuRowsMakeList.ptr);
+e.octo_free(nnRuRowsMakeOut);
+e.octo_free(nnOut);
+
 e.octo_free(mfOut);
 
 e.octo_runtime_finish();

@@ -327,7 +327,13 @@ somewhere) with flattened per-field C rows (`%T.CEnumAffine_<Name>` when
 wider than three words), widened `%T.COptionEnum_<Name>`/
 `%T.CResultEnum_<Ok>_<Err>` payload rows, shared `abi.rs` SysV placement,
 LLVM/owned/wasm conversions, differential tests, and 12 `wasm_mf_*`
-exports.
+exports, and D432 admits nested enum-shaped `Option`/`Result` compositions
+whose leaves are plain `Int`/`Bool`, scalar-payload user enums, or
+affine-payload user enums (for example `Option[Option[E]]`,
+`Option[Result[E, Int]]`, `Result[Option[E], E2]`, and
+`Result[Option[Unit], Option[Unit]]`) as standalone values, list rows, and
+extern/export signatures with recursive per-side widths, recursively tagged
+named rows, recursive owned conversion, and 19 `wasm_nested_*` exports.
 
 The canonical pipeline is:
 
@@ -341,7 +347,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-31, current D431 suite):
+Measured on the current host (2026-12-31, current D432 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -361,13 +367,13 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 561 |
+| compiler unit tests | 564 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
 | trace cases | 48 |
 | prove cases | 240 |
-| wasm C exports | 397 |
+| wasm C exports | 416 |
 <!-- octo-dev counts end -->
 
 Self-contained verification commands:
@@ -2176,6 +2182,34 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   `enum_info_ty(...).qwords * 8`; option/result side helpers thread two
   dispatch save slots and pad trailing C words to the wider sibling side.
   All existing D346/D347 three-word fixtures stay on `%T.CEnumAffine`.
+- **Nested enum-shaped composition pitfalls (D432):**
+  `abi.rs`/`machine_ir.rs` recurse nested `Option`/`Result` leaves over
+  plain `Int`/`Bool`, scalar-payload user enums, and affine-payload user
+  enums via `is_c_abi_safe_enum_option_side`/`is_c_abi_safe_enum_composite_side`
+  and `is_c_abi_affine_user_enum_payload` (`side_contains_affine`), so any
+  affine user enum anywhere makes the whole composition non-Copy
+  owned/caller-owned (extern args lower to `CallArg::Owned(OwnedVal::Local)`
+  and owned codegen clears the enum drop flag).
+  `c_abi_enum_payload_c_words` recurses as `1 + max(side C words)` with
+  scalar user enum C width `max(2, 1 + max_fields)` and affine user enum
+  width from D431; nested C rows are tagged recursively (for example
+  `%T.COptionEnum_Option_<Name>` and `%T.CResultEnum_<Ok>_<Err>`) and
+  internal rows use `enum_info_ty` recursion (`%T.O_...`/`%T.R_...`). LLVM
+  forward conversions branch with `cond_br` whenever a side contains an
+  affine enum anywhere (`enum_payload_side_contains_affine`), while reverse
+  conversions stay branchless. Owned `x86_64.rs` uses generic directional
+  `emit_enum_side_from_c`/`emit_enum_side_to_c` helpers with compile-time
+  offsets and per-depth temp slots: `Option`/`Result` recurse with
+  `pad_words - 1`, scalar enums normalize via `emit_wide_scalar_user_enum_row_at`
+  and zero from `1 + max_fields`, affine enums dispatch while saving/restoring
+  `rdi`/`rsi`; `from_c` writes internal capacity and ignores extra C padding,
+  `to_c` writes C capacity and zero-fills. All wide standalone/export/extern/
+  list-row conversions route through `emit_enum_option_row_from_c`/`to_c` and
+  `emit_enum_result_row_from_c`/`to_c`; extern wide returns copy C scratch
+  row before converting; `type_scratch_qwords` and `max_temp_depth` cover
+  recursive widths and extern signature types. C list strides are the padded
+  C width (for example 72 bytes for 9-word nested rows, 32 bytes for 4-word
+  unit rows) against internal layout strides (88 and 24 bytes respectively).
 - **Owned nested vector-list pitfalls (D342):** `nested_list_shape` and
   `nested_list_ty_value_ok` accept fixed-width vector leaves when
   `vector_parts` succeeds, with strides `lanes * 8`; vector leaves are copy
@@ -2531,7 +2565,10 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   and list rows (D431: 56-byte `%T.CEnumAffine_<Name>` / 64-byte
   `%T.COptionEnum_<Name>`/`%T.CResultEnum_<Ok>_<Err>` out buffers plus
   flattened row-word arguments and matching C list strides while explicit
-  `Str` params use `(ptr i32, len i64)`), use
+  `Str` params use `(ptr i32, len i64)`), nested enum-shaped
+  `Option`/`Result` compositions (D432: 9-word/4-word nested rows and
+  72/32-byte C list strides with 88/24-byte internal strides, flattened
+  row-word arguments, and explicit `Str` params as `(ptr i32, len i64)`), use
   the same 24-byte or widened out buffer convention and
   flattened `(tag, inner tag, payload)` JS arguments, normalizing outer/inner
   tags and `Bool` payloads and zeroing inactive `None` inner words in both
@@ -3014,9 +3051,15 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D431 is the latest recorded slice (multi-field affine-payload user enum
-variants with any number of `Int`/`Bool`/`Str` fields per variant and at
-least one `Str` field somewhere: flattened per-field C rows of
+D432 is the latest recorded slice (nested enum-shaped `Option`/`Result`
+compositions whose leaves are plain `Int`/`Bool`, scalar-payload user enums,
+or affine-payload user enums: recursive per-side widths, recursively tagged
+named rows, recursive affine ownership/branching, generic directional owned
+conversion helpers, resolver acceptance and updated hints, LLVM/owned
+backend differential fixtures, and 19 new `wasm_nested_*` exports with host
+checks and refreshed snapshots), following D431 (multi-field affine-payload
+user enum variants with any number of `Int`/`Bool`/`Str` fields per variant
+and at least one `Str` field somewhere: flattened per-field C rows of
 `max(3, 1 + widest variant words)` with `%T.CEnumAffine_<Name>` for wider
 rows, widened `%T.COptionEnum_<Name>`/`%T.CResultEnum_<Ok>_<Err>` payload
 rows, per-field LLVM/owned conversions with `Str` transfer/clone and `Bool`

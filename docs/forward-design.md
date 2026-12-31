@@ -2901,7 +2901,14 @@ changes them.
    LLVM/owned/wasm conversions; D431 generalizes affine-payload user enum
    variants to any number of `Int`/`Bool`/`Str` fields (at least one `Str`
    field somewhere) with per-enum `%T.CEnumAffine_<Name>` flattened rows,
-   widened `Option`/`Result` payload rows, and LLVM/owned/wasm conversions.
+   widened `Option`/`Result` payload rows, and LLVM/owned/wasm conversions;
+   D432 admits nested enum-shaped `Option`/`Result` compositions whose leaves
+   are plain `Int`/`Bool`, scalar-payload user enums, or affine-payload user
+   enums (such as `Option[Option[E]]`, `Option[Result[E, Int]]`,
+   `Result[Option[E], E2]`, and `Result[Option[Unit], Option[Unit]]`) as
+   standalone values, list rows, and extern/export signatures with recursive
+   per-side widths, recursively tagged named rows, recursive owned
+   conversion, and LLVM/owned/wasm conversions.
    D393
    removes the six-GP
    parameter limit for the existing classified C shapes through the shared
@@ -3814,7 +3821,11 @@ the worker execution breakdown.
    LLVM/owned/wasm conversions; D431 generalizes affine-payload user enum
    variants to any number of `Int`/`Bool`/`Str` fields with flattened
    per-field C rows (`%T.CEnumAffine_<Name>` when wider than three words),
-   widened `Option`/`Result` payload rows, and LLVM/owned/wasm conversions.
+   widened `Option`/`Result` payload rows, and LLVM/owned/wasm conversions;
+   D432 admits nested enum-shaped `Option`/`Result` compositions over plain
+   `Int`/`Bool`, scalar-payload user enums, and affine-payload user enums as
+   standalone values and list rows with recursive per-side widths,
+   recursively tagged named rows, and LLVM/owned/wasm conversions.
 3. **C8.3 profiles, targets, modules, native tests (P5–P8).** Forward
    `TargetProfile::clang_flags()` through owned assembly exe/library/link/
    rust-crate paths in `driver.rs` and remove owned profile gates in
@@ -3932,7 +3943,10 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    LLVM/owned/wasm conversions; D431 generalizes affine-payload user enum
    variants to any number of `Int`/`Bool`/`Str` fields with flattened
    per-field C rows and widened `Option`/`Result` payload rows across
-   LLVM/owned/wasm.
+   LLVM/owned/wasm; D432 admits nested enum-shaped `Option`/`Result`
+   compositions over nested scalar option chains, plain scalars, and
+   scalar/affine-payload user enums with recursive width/tag/ownership
+   handling across LLVM/owned/wasm.
 2. **C9.2 widen parameter/return budgets across backends.** Add SysV stack
    argument/return handling through shared `FnAbi` descriptors in LLVM and
    owned wrappers/calls, keep wasm flattening consistent, and remove
@@ -4073,7 +4087,19 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    `wasm_mf_res_echo`, `wasm_mf_res_ok`, `wasm_mf_res_err`,
    `wasm_mf_rows_echo`, and `wasm_mf_rows_make` exports for multi-field
    affine-payload user enum values, `Option`/`Result` payloads, and list
-   rows with host checks and refreshed snapshots.
+   rows with host checks and refreshed snapshots; D432 adds
+   `wasm_nested_oo_echo`, `wasm_nested_oo_make_some`,
+   `wasm_nested_oo_make_nested_none`, `wasm_nested_oo_make_none`,
+   `wasm_nested_rop_echo`, `wasm_nested_rop_make_ok`,
+   `wasm_nested_rop_make_err`, `wasm_nested_os_echo`,
+   `wasm_nested_os_make_some`, `wasm_nested_os_make_none`,
+   `wasm_nested_ru_echo`, `wasm_nested_ru_make_ok`,
+   `wasm_nested_ru_make_err`, `wasm_nested_oo_rows_echo`,
+   `wasm_nested_oo_rows_make`, `wasm_nested_rop_rows_echo`,
+   `wasm_nested_rop_rows_make`, `wasm_nested_ru_rows_echo`, and
+   `wasm_nested_ru_rows_make` exports for nested enum-shaped `Option`/`Result`
+   compositions over scalar and affine user enums with host checks and
+   refreshed snapshots.
 
 ### C10 — Tooling, context interfaces, verification, benchmarks, and rollout
 

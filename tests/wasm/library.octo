@@ -1907,3 +1907,77 @@ export "C" def wasm_mf_rows_echo(xs: List[WPayload]) -> List[WPayload]:
 
 export "C" def wasm_mf_rows_make() -> List[WPayload]:
     return [WPayload.Empty, WPayload.Pair("m" + "n", 1), WPayload.Wide(True, "o" + "p", 2, "q")]
+
+enum WUnit:
+    A
+    B
+
+enum WTiny:
+    Empty
+    One(Int)
+    Two(Bool, Int)
+
+export "C" def wasm_nested_oo_echo(x: Option[Option[WPayload]]) -> Option[Option[WPayload]]:
+    return x
+
+export "C" def wasm_nested_oo_make_some() -> Option[Option[WPayload]]:
+    return Some(Some(WPayload.Pair("a" + "b", 7)))
+
+export "C" def wasm_nested_oo_make_nested_none() -> Option[Option[WPayload]]:
+    inner: Option[WPayload] = None
+    return Some(inner)
+
+export "C" def wasm_nested_oo_make_none() -> Option[Option[WPayload]]:
+    outer: Option[Option[WPayload]] = None
+    return outer
+
+export "C" def wasm_nested_rop_echo(x: Result[Option[WPayload], WTiny]) -> Result[Option[WPayload], WTiny]:
+    return x
+
+export "C" def wasm_nested_rop_make_ok() -> Result[Option[WPayload], WTiny]:
+    return Ok(Some(WPayload.Wide(True, "c" + "d", 9, "lit")))
+
+export "C" def wasm_nested_rop_make_err() -> Result[Option[WPayload], WTiny]:
+    return Err(WTiny.Two(True, -4))
+
+export "C" def wasm_nested_os_echo(x: Option[WTiny]) -> Option[WTiny]:
+    return x
+
+export "C" def wasm_nested_os_make_some() -> Option[WTiny]:
+    return Some(WTiny.Two(True, 8))
+
+export "C" def wasm_nested_os_make_none() -> Option[WTiny]:
+    o: Option[WTiny] = None
+    return o
+
+export "C" def wasm_nested_ru_echo(x: Result[Option[WUnit], Option[WUnit]]) -> Result[Option[WUnit], Option[WUnit]]:
+    return x
+
+export "C" def wasm_nested_ru_make_ok() -> Result[Option[WUnit], Option[WUnit]]:
+    return Ok(Some(WUnit.B))
+
+export "C" def wasm_nested_ru_make_err() -> Result[Option[WUnit], Option[WUnit]]:
+    return Err(Some(WUnit.A))
+
+export "C" def wasm_nested_oo_rows_echo(xs: List[Option[Option[WPayload]]]) -> List[Option[Option[WPayload]]]:
+    return xs
+
+export "C" def wasm_nested_oo_rows_make() -> List[Option[Option[WPayload]]]:
+    inner0: Option[WPayload] = Some(WPayload.Pair("i" + "j", 3))
+    inner1: Option[WPayload] = None
+    r0: Option[Option[WPayload]] = Some(inner0)
+    r1: Option[Option[WPayload]] = Some(inner1)
+    r2: Option[Option[WPayload]] = None
+    return [r0, r1, r2]
+
+export "C" def wasm_nested_rop_rows_echo(xs: List[Result[Option[WPayload], WTiny]]) -> List[Result[Option[WPayload], WTiny]]:
+    return xs
+
+export "C" def wasm_nested_rop_rows_make() -> List[Result[Option[WPayload], WTiny]]:
+    return [Ok(Some(WPayload.Pair("k" + "l", 1))), Err(WTiny.Two(True, 2))]
+
+export "C" def wasm_nested_ru_rows_echo(xs: List[Result[Option[WUnit], Option[WUnit]]]) -> List[Result[Option[WUnit], Option[WUnit]]]:
+    return xs
+
+export "C" def wasm_nested_ru_rows_make() -> List[Result[Option[WUnit], Option[WUnit]]]:
+    return [Ok(Some(WUnit.B)), Err(Some(WUnit.A))]

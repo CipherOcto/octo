@@ -666,9 +666,12 @@ c_abi_class_predicates! {
 }
 
 /// True when `ty` is an `Option` chain (depth `1..=MAX_NESTED_OPTION_CHAIN_DEPTH`)
-/// over nested scalar option chains, a scalar `Result`, or plain scalars
-/// (D425): such option sides are safe nested enum-shaped composites because
-/// their internal enum layout width equals their C row width.
+/// over nested scalar option chains, a scalar `Result`, plain scalars, or a
+/// user enum (D425, D432): such option sides are safe nested enum-shaped
+/// composites. Nested compositions are admitted by the resolver only when
+/// every nested user enum satisfies the scalar/affine payload profiles, and
+/// conversion helpers use explicit per-side C/row widths rather than
+/// symmetric word copies.
 pub(crate) fn is_c_abi_safe_enum_option_side(ty: &Ty) -> bool {
     let mut depth = 0usize;
     let mut current = ty;
@@ -684,18 +687,18 @@ pub(crate) fn is_c_abi_safe_enum_option_side(ty: &Ty) -> bool {
         Ty::Result(ok, err) => {
             is_c_abi_safe_enum_composite_side(ok) && is_c_abi_safe_enum_composite_side(err)
         }
+        Ty::Enum(_) => true,
         _ => false,
     }
 }
 
-/// True for a nested enum-shaped composite side (D425): plain `Int`/`Bool`,
-/// safe option compositions, or recursively nested scalar `Result`s over
-/// those. User enums are excluded from nested composites so legacy
-/// unit-only `%T.CEnum` padding can never widen an internal enum layout
-/// relative to its C row.
+/// True for a nested enum-shaped composite side (D425, D432): plain
+/// `Int`/`Bool`, a user enum (validated by the resolver against the
+/// scalar/affine payload profiles), safe option compositions, or recursively
+/// nested scalar `Result`s over those.
 pub(crate) fn is_c_abi_safe_enum_composite_side(ty: &Ty) -> bool {
     match ty {
-        Ty::Int | Ty::Bool => true,
+        Ty::Int | Ty::Bool | Ty::Enum(_) => true,
         Ty::Option(_) => is_c_abi_safe_enum_option_side(ty),
         Ty::Result(ok, err) => {
             is_c_abi_safe_enum_composite_side(ok) && is_c_abi_safe_enum_composite_side(err)
@@ -2154,14 +2157,21 @@ mod tests {
             c_abi_class(&option(option(option(option(Ty::Int))))),
             CAbiClass::NestedScalarOption
         );
-        // Unsupported nested compositions remain rejected: user enums cannot
-        // appear inside nested enum-shaped Results/Options.
+        // D432: user enums are admitted inside nested enum-shaped
+        // Option/Result compositions; the resolver validates enum profiles.
+        let nested_shape_opt = option(result(shape.clone(), Ty::Int));
+        let nested_shape_res = result(option(shape.clone()), Ty::Int);
+        assert_eq!(c_abi_class(&nested_shape_opt), CAbiClass::EnumOption);
+        assert_eq!(c_abi_enum_option_c_words(&nested_shape_opt, defs), Some(4));
+        assert_eq!(c_abi_class(&nested_shape_res), CAbiClass::EnumResult);
+        assert_eq!(c_abi_enum_result_c_words(&nested_shape_res, defs), Some(4));
+        // Non-scalar sides remain unsupported inside nested compositions.
         assert_eq!(
-            c_abi_class(&option(result(shape.clone(), Ty::Int))),
+            c_abi_class(&option(result(shape.clone(), Ty::Str))),
             CAbiClass::Unsupported
         );
         assert_eq!(
-            c_abi_class(&result(option(shape.clone()), Ty::Int)),
+            c_abi_class(&result(option(shape.clone()), Ty::Str)),
             CAbiClass::Unsupported
         );
         assert_eq!(
@@ -2407,7 +2417,14 @@ mod tests {
             assert!(is_c_abi_type(&list_ty), "{list_ty:?}");
         }
         assert!(is_c_abi_type(&msg_opt));
-        assert!(!is_c_abi_type(&option(msg_opt)));
+        let msg_opt_opt = option(msg_opt.clone());
+        assert_eq!(c_abi_class(&msg_opt_opt), CAbiClass::EnumOption);
+        assert_eq!(c_abi_enum_option_c_words(&msg_opt_opt, defs), Some(5));
+        assert!(is_c_abi_type(&msg_opt_opt));
+        let nested_aff_res = result(option(all_text.clone()), option(msg.clone()));
+        assert_eq!(c_abi_class(&nested_aff_res), CAbiClass::EnumResult);
+        assert_eq!(c_abi_enum_result_c_words(&nested_aff_res, defs), Some(5));
+        assert!(is_c_abi_type(&nested_aff_res));
         assert!(!is_c_abi_type(&result(msg.clone(), Ty::Str)));
         assert!(!is_c_abi_affine_user_enum_type(&Ty::Int, defs));
         assert!(!is_c_abi_affine_user_enum_type(

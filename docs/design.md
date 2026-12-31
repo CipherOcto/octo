@@ -1474,7 +1474,11 @@ explicit `E0001` diagnostic and keeps user type names program-global
     `%T.COptionEnum_<Name>`/`%T.CResultEnum_<Ok>_<Err>` rows of
     `1 + max(payload C words)` with mixed scalar/affine-enum and plain
     `Int`/`Bool` `Result` sides, guarded active-side `Str` transfer/clone,
-    and zeroed inactive/short-side words), and standalone mixed scalar/`Str` `Result`
+    and zeroed inactive/short-side words; D432 admits arbitrarily nested
+    `Option`/`Result` compositions whose leaves are plain `Int`/`Bool`,
+    scalar-payload user enums, or affine-payload user enums, with recursive
+    per-side widths, recursively tagged named rows, recursive owned
+    conversion, and list rows of the same shapes), and standalone mixed scalar/`Str` `Result`
     values (D359: `Result[Int|Bool, Str]` and `Result[Str, Int|Bool]` as
     24-byte `%T.CResultMixed` aggregates with normalized tags and zeroed
     inactive payload words), and those mixed scalar/`Str` `Result` values as
@@ -1493,8 +1497,11 @@ explicit `E0001` diagnostic and keeps user type names program-global
     safe enum-shaped scalar `Option`/`Result` compositions such as
     `Result[Option[Option[Int]], Int]`, `Option[Result[Option[Int], Int]]`,
     `Option[Result[Option[Option[Int]], Int]]`, and nested scalar `Result`
-    sides, with recursive per-side widths and recursively tagged named rows),
-    and
+    sides, with recursive per-side widths and recursively tagged named rows;
+    D432 extends those nested compositions to leaves that are plain `Int`/`Bool`,
+    scalar-payload user enums, or affine-payload user enums such as
+    `Option[Option[E]]`, `Option[Result[E, Int]]`, `Result[Option[E], E2]`, and
+    `Result[Option[Unit], Option[Unit]]`), and
     C-ABI list rows of those built-in enum-shaped `Option`/`Result` payloads
     (D362: `List[Option[Result[...]]]`, `List[Result[Option[...], ...]]`,
     `List[Result[Result[...], ...]]`, and combinations with user-enum
@@ -2174,9 +2181,13 @@ explicit `E0001` diagnostic and keeps user type names program-global
   Affine-payload user enums are also admitted by D429/D431 as `Option[E]`/
   `Result[E1, E2]` payload values and `List[Option[E]]`/`List[Result[E1, E2]]`
   rows (including mixed scalar/affine-enum `Result` sides and plain
-  `Int`/`Bool` mixed `Result` sides), while nested compositions over user
-  enums such as `Option[Option[E]]` and nested/other aggregate enum fields
-  remain rejected. An affine payload contributes its full flattened
+  `Int`/`Bool` mixed `Result` sides), and D432 admits nested `Option`/`Result`
+  compositions whose leaves are plain `Int`/`Bool`, scalar-payload user
+  enums, or affine-payload user enums (for example `Option[Option[E]]`,
+  `Option[Result[E, Int]]`, `Result[Option[E], E2]`, and
+  `Result[Option[Unit], Option[Unit]]`) as standalone values, list rows, and
+  extern/export signatures; nested/other aggregate enum fields remain
+  rejected. An affine payload contributes its full flattened
   `%T.CEnumAffine`/`%T.CEnumAffine_<Name>` C row words, so
   `%T.COptionEnum_<Name>`/`%T.CResultEnum_<Ok>_<Err>` rows widen to
   `1 + max(payload C words)` words with the leading normalized `0`/`1` tag;
@@ -2868,7 +2879,9 @@ path in trap strings) and snapshotted exactly.
   D343, standalone scalar-payload user-enum values from D344, C-ABI lists of
   affine-payload user-enum elements from D346, standalone affine-payload
   user-enum values from D347, affine-payload user-enum `Option`/`Result`
-  values and list rows from D429, standalone mixed scalar/`Str` `Result` values
+  values and list rows from D429, nested enum-shaped `Option`/`Result`
+  compositions over plain scalars and scalar/affine user enums from D432,
+  standalone mixed scalar/`Str` `Result` values
   from D359, their C-ABI list rows from D360, standalone enum-shaped
   `Option`/`Result` values over built-in scalar `Option`/`Result` payloads
   from D361, their C-ABI list rows from D362, depth-three and deeper scalar

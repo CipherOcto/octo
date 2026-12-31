@@ -250,6 +250,30 @@
     codegen clears the enum/tuple drop flag after conversion. Wasm32 exposes
     affine tuple rows through out buffers plus flattened row-word arguments
     and matching C list strides.
+  - D429 admits affine-payload user enums (zero/one `Int`/`Bool`/`Str`
+    field per variant, at least one `Str` variant) as `Option`/`Result`
+    payload values and `List[...]` rows, alongside mixed scalar/affine-enum
+    `Result` sides and plain `Int`/`Bool` mixed `Result` sides. Shared
+    `abi.rs` predicates `is_c_abi_user_enum_payload_type`/
+    `is_c_abi_user_enum_list_payload_type` mirror scalar-enum-plus-affine-enum
+    admission, and `c_abi_enum_payload_c_words` returns three words for an
+    affine enum (`%T.CEnumAffine` widened to `1 + 3` rows). `Option[E]`/
+    `Result[E1, E2]` rows reuse `%T.COptionEnum_<Name>`/
+    `%T.CResultEnum_<Ok>_<Err>` with three-word affine payload sides; machine
+    IR and owned code classify those values as non-Copy owned/caller-owned,
+    so extern arguments lower to `CallArg::Owned(OwnedVal::Local)` and owned
+    codegen clears the enum drop flag after conversion. LLVM forward
+    conversions branch with `cond_br` so inactive affine payloads never
+    clone/consume, while reverse conversions stay branchless because inactive
+    payloads are not dropped. Owned helpers `emit_enum_side_from_c`/`to_c`,
+    `emit_enum_option_row_from_c`/`to_c`, and
+    `emit_enum_result_row_from_c`/`to_c` convert only the active side,
+    preserve base pointers in conv slots 5/6/7 across `octo_str_clone`, and
+    restore destination registers; `emit_affine_user_enum_c_case` `Bool`
+    writes via `r11` so internal dispatch preserves `rsi`. Wasm32 exposes
+    affine-enum `Option`/`Result` rows through 32-byte-or-wider out buffers
+    plus flattened row-word `i64` arguments, with explicit `Str` params as
+    borrowed CStr `(ptr i32, len i64)`.
   - pinned native Rust ABI: `extern "Rust":` / `export "Rust"` and
     `build --rust-crate` generated Rust crates (D026–D028), pinned to the
     measured `rust-1.96.0-x86_64-unknown-linux-gnu` profile (no aggregates or

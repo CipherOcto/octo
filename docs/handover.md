@@ -313,7 +313,10 @@ list elements, `Option`/`Result` payload values, and list rows with
 `%T.CTupleAffine<W>` and widened `%T.COptionTuple_A<W>`/
 `%T.CResultTuple_<OkTag>_<ErrTag>` rows, shared `abi.rs` SysV placement,
 LLVM/owned/wasm conversions, differential tests, and 16 `wasm_tup_*`
-exports.
+exports, and D429 admits affine user-enum `Option`/`Result` payload values
+and list rows with `%T.COptionEnum_<Name>`/`%T.CResultEnum_<Ok>_<Err>` rows,
+shared `abi.rs` SysV placement, LLVM/owned/wasm conversions, differential
+tests, and 16 `wasm_payload_*` exports.
 
 The canonical pipeline is:
 
@@ -327,7 +330,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-31, current D428 suite):
+Measured on the current host (2026-12-31, current D429 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -347,13 +350,13 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 552 |
+| compiler unit tests | 556 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
 | trace cases | 48 |
 | prove cases | 240 |
-| wasm C exports | 350 |
+| wasm C exports | 366 |
 <!-- octo-dev counts end -->
 
 Self-contained verification commands:
@@ -1309,7 +1312,9 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   `Str` field as values and list rows (D426), their `Option`/`Result` values
   and list rows (D427), affine structural tuples with `Int`/`Bool`/`Str`
   leaves and at least one `Str` leaf as values, list rows, and `Option`/
-  `Result` payload values and list rows (D428),
+  `Result` payload values and list rows (D428), affine-payload user enums
+  as `Option`/`Result` payload values and list rows including mixed
+  scalar/affine-enum and plain `Int`/`Bool` `Result` sides (D429),
   struct- and tuple-payload `Option`/`Result` values and list rows over any
   scalar struct field count or scalar tuple arity, including recursively
   nested scalar structured tuples flattened to their scalar leaves (D420/D423),
@@ -2086,6 +2091,39 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   not free input row buffers/strings transferred to echo/sum exports (Octo
   consumes and frees them), while explicit borrowed `Str` argument buffers
   are host-freed after the call.
+- **Owned affine user-enum `Option`/`Result` C-ABI pitfalls (D429):**
+  `abi.rs` admits affine-payload user enums as `Option`/`Result` payloads
+  and list rows through `is_c_abi_user_enum_payload_type`/
+  `is_c_abi_user_enum_list_payload_type` (scalar enum OR affine enum); an
+  affine enum contributes a three-word `%T.CEnumAffine` C row, so
+  `c_abi_enum_payload_c_words` returns three and rows widen to
+  `1 + max(payload C words)` while internal affine-enum rows are four
+  qwords `{tag, ptr/val, len, owned}` and can be wider than C payloads
+  (`Option[Msg]` internal 5 qwords vs C 4). Mixed scalar/affine-enum and
+  plain `Int`/`Bool` `Result` sides use per-side C words (`2` for plain
+  `Int`/`Bool`, scalar-enum row width, or `3` for affine enum) with padding
+  and zeroing. Machine IR and owned code classify affine-enum payload
+  `Option`/`Result` values as non-Copy owned/caller-owned, so extern
+  arguments lower to `CallArg::Owned(OwnedVal::Local)` (owned validation
+  must include `c_abi_enum_payload_has_affine` in the `CallArg::Owned`
+  guard) and owned codegen clears the enum drop flag after conversion. LLVM
+  forward conversions must branch with `cond_br` (not eager
+  extract/select) so an inactive `None`/short-side affine payload is never
+  cloned or consumed; reverse conversions stay branchless because inactive
+  payloads are not dropped. Owned conversions use
+  `emit_enum_side_from_c`/`to_c`, `emit_enum_option_row_from_c`/`to_c`, and
+  `emit_enum_result_row_from_c`/`to_c`: `from_c` keeps src `rdi` and dst
+  `rcx`, `to_c` keeps src `rdi` and dst `rdx`, affine dispatch saves
+  src/len/dst in conv slots 5/6/7 across `octo_str_clone`, and each row
+  helper restores its destination register. `emit_affine_user_enum_c_case`
+  must write `Bool` payloads via `r11` (not `rsi`) so internal dispatch
+  preserves `rsi`; `emit_internal_enum_enum_list_row` threads `base`/`depth`
+  into those conv slots. Wasm32 exposes affine-enum `Option`/`Result` values
+  as out-buffer pointers plus flattened row-word `i64` BigInt arguments and
+  list rows through `%T.CList`, while explicit `Str` export params remain
+  borrowed CStr `(ptr i32 Number, len i64 BigInt)`; hosts free returned
+  output buffers/cloned strings but not transferred input row
+  buffers/strings.
 - **Owned nested vector-list pitfalls (D342):** `nested_list_shape` and
   `nested_list_ty_value_ok` accept fixed-width vector leaves when
   `vector_parts` succeeds, with strides `lanes * 8`; vector leaves are copy
@@ -2427,7 +2465,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   `%T.COptionTuple_A<W>`/`%T.CResultTuple_<OkTag>_<ErrTag>` rows of at least
   32/40 bytes plus flattened row-word arguments and matching C list strides;
   nested tuple params flatten to `i64` fields while explicit `Str` params
-  use `(ptr i32, len i64)`), use
+  use `(ptr i32, len i64)`), affine user-enum `Option`/`Result` payload
+  values and list rows (D429: `%T.COptionEnum_<Name>`/
+  `%T.CResultEnum_<Ok>_<Err>` rows of at least 32 bytes plus flattened
+  row-word arguments and matching C list strides; mixed scalar/affine-enum
+  and plain `Int`/`Bool` `Result` sides flatten each payload word while
+  explicit `Str` params use `(ptr i32, len i64)`), use
   the same 24-byte or widened out buffer convention and
   flattened `(tag, inner tag, payload)` JS arguments, normalizing outer/inner
   tags and `Bool` payloads and zeroing inactive `None` inner words in both
@@ -2910,17 +2953,22 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D428 is the latest recorded slice (affine structural tuples with
-`Int`/`Bool`/`Str` leaves and at least one `Str` leaf as standalone values,
-list elements, `Option`/`Result` payload values, and list rows:
-`%T.CTupleAffine<W>` rows of `Int/Bool leaves + 2 * Str leaves` words,
-widened `%T.COptionTuple_A<W>`/`%T.CResultTuple_<OkTag>_<ErrTag>` rows with
-`1 + max(side C words)` words, non-Copy owned/caller-owned classification in
-`machine_ir.rs` and owned `x86_64.rs`, offset-aware recursive conversions with
-active-side `Str` transfer/clone and inactive/short-side zeroing, resolver
-acceptance and updated hints, LLVM/owned wrappers and extern calls, backend
-differential fixtures, and 16 new `wasm_tup_*` exports with host checks and
-refreshed snapshots), following D427 (affine user-struct `Option`/`Result`
+D429 is the latest recorded slice (affine user-enum `Option`/`Result`
+payload values and list rows: `%T.COptionEnum_<Name>`/
+`%T.CResultEnum_<Ok>_<Err>` rows with affine enum payloads contributing
+three C words, mixed scalar/affine-enum and plain `Int`/`Bool` `Result`
+sides, non-Copy owned/caller-owned classification in `machine_ir.rs` and
+owned `x86_64.rs`, guarded LLVM forward conversions and branchless reverse
+conversions, active-side `Str` transfer/clone and inactive/short-side
+zeroing, resolver acceptance and updated hints, LLVM/owned wrappers and
+extern calls, backend differential fixtures, and 16 new `wasm_payload_*`
+exports with host checks and refreshed snapshots), following D428 (affine
+structural tuples with `Int`/`Bool`/`Str` leaves and at least one `Str` leaf
+as standalone values, list elements, `Option`/`Result` payload values, and
+list rows with `%T.CTupleAffine<W>` rows of `Int/Bool leaves + 2 * Str
+leaves` words, widened `%T.COptionTuple_A<W>`/`%T.CResultTuple_<OkTag>_<ErrTag>`
+rows, offset-aware recursive conversions, and 16 new `wasm_tup_*` exports
+with host checks and refreshed snapshots), following D427 (affine user-struct `Option`/`Result`
 payload values and list rows: non-Copy owned/caller-owned classification in
 `machine_ir.rs` and owned `x86_64.rs`, `%T.COptionStruct_<Name>`/
 `%T.CResultStruct_<Ok>_<Err>` C rows of `1 + max(payload C words)` words,

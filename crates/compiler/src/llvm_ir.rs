@@ -1605,6 +1605,7 @@ fn cabi_scalar_user_enum_llvm(ty: &Ty, defs: TypeDefs<'_>) -> String {
 /// `Result[Int|Bool, Int|Bool]` uses `%T.CResult`.
 fn cabi_enum_payload_llvm(ty: &Ty, defs: TypeDefs<'_>) -> String {
     match ty {
+        Ty::Enum(_) if is_c_abi_affine_user_enum_type(ty, defs) => "%T.CEnumAffine".to_string(),
         Ty::Enum(_) => cabi_scalar_user_enum_llvm(ty, defs),
         Ty::Option(_) if is_c_abi_scalar_option_type(ty) => "%T.COption".to_string(),
         Ty::Option(_) if is_c_abi_nested_scalar_option_type(ty) => {
@@ -8180,6 +8181,9 @@ impl Codegen<'_> {
     /// composition.
     fn emit_cabi_enum_shape_from_octo(&mut self, ty: &Ty, value: &str) -> String {
         match ty {
+            Ty::Enum(_) if is_c_abi_affine_user_enum_type(ty, self.defs) => {
+                self.emit_cabi_affine_user_enum_from_octo(ty, value)
+            }
             Ty::Enum(_) => self.emit_cabi_scalar_user_enum_from_octo(ty, value),
             Ty::Option(_) if is_c_abi_scalar_option_type(ty) => {
                 self.emit_cabi_option_from_octo(ty, value)
@@ -8293,6 +8297,9 @@ impl Codegen<'_> {
     /// scalar option chain, or nested enum-shaped `Option`/`Result`.
     fn emit_octo_enum_shape_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
         match ty {
+            Ty::Enum(_) if is_c_abi_affine_user_enum_type(ty, self.defs) => {
+                self.emit_octo_affine_user_enum_from_cabi(ty, value)
+            }
             Ty::Enum(_) => self.emit_octo_scalar_user_enum_from_cabi(ty, value),
             Ty::Option(_) if is_c_abi_scalar_option_type(ty) => {
                 self.emit_octo_option_from_cabi(ty, value)
@@ -8350,7 +8357,6 @@ impl Codegen<'_> {
             Value::from(payload),
             0,
         ));
-        let inner_side_words = self.emit_cabi_enum_side_words_from_octo(inner_ty, &inner_enum);
         let is_some = self.new_temp();
         self.ins(Instruction::icmp(
             is_some.clone(),
@@ -8359,6 +8365,48 @@ impl Codegen<'_> {
             Value::from(tag),
             Value::from("0"),
         ));
+        if is_c_abi_affine_user_enum_type(inner_ty, self.defs) {
+            let some_label = self.new_label("cabi_optenum_affine_some");
+            let none_label = self.new_label("cabi_optenum_affine_none");
+            let merge_label = self.new_label("cabi_optenum_affine_merge");
+            self.ins(Instruction::cond_br(
+                Value::from(is_some),
+                some_label.clone(),
+                none_label.clone(),
+            ));
+            self.begin_block(&some_label);
+            let words = self.emit_cabi_enum_side_words_from_octo(inner_ty, &inner_enum);
+            let mut some_words = Vec::with_capacity(inner_words + 1);
+            some_words.push(String::from("0"));
+            some_words.extend(words);
+            while some_words.len() < inner_words + 1 {
+                some_words.push(String::from("0"));
+            }
+            let some_row = self.emit_build_cabi_flat_row(&outer_ll, &some_words);
+            let some_exit = self.current_block.clone();
+            self.ins(Instruction::br(merge_label.clone()));
+            self.begin_block(&none_label);
+            let mut none_words = Vec::with_capacity(inner_words + 1);
+            none_words.push(String::from("1"));
+            for _ in 0..inner_words {
+                none_words.push(String::from("0"));
+            }
+            let none_row = self.emit_build_cabi_flat_row(&outer_ll, &none_words);
+            let none_exit = self.current_block.clone();
+            self.ins(Instruction::br(merge_label.clone()));
+            self.begin_block(&merge_label);
+            let row = self.new_temp();
+            self.ins(Instruction::phi(
+                row.clone(),
+                Type::named(outer_ll.clone()),
+                vec![
+                    (Value::from(some_row), some_exit),
+                    (Value::from(none_row), none_exit),
+                ],
+            ));
+            return row;
+        }
+        let inner_side_words = self.emit_cabi_enum_side_words_from_octo(inner_ty, &inner_enum);
         let norm_tag = self.new_temp();
         self.ins(Instruction::select(
             norm_tag.clone(),
@@ -10019,6 +10067,77 @@ impl Codegen<'_> {
             Value::from(value),
             0,
         ));
+        let is_ok = self.new_temp();
+        self.ins(Instruction::icmp(
+            is_ok.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(tag),
+            Value::from("0"),
+        ));
+        if is_c_abi_affine_user_enum_type(ok_ty, self.defs)
+            || is_c_abi_affine_user_enum_type(err_ty, self.defs)
+        {
+            let ok_label = self.new_label("cabi_resenum_affine_ok");
+            let err_label = self.new_label("cabi_resenum_affine_err");
+            let merge_label = self.new_label("cabi_resenum_affine_merge");
+            self.ins(Instruction::cond_br(
+                Value::from(is_ok),
+                ok_label.clone(),
+                err_label.clone(),
+            ));
+            self.begin_block(&ok_label);
+            let ok_payload = self.new_temp();
+            self.ins(Instruction::extract_value(
+                ok_payload.clone(),
+                Type::from(ll.clone()),
+                Value::from(value),
+                1,
+            ));
+            let ok_enum = self.new_temp();
+            self.ins(Instruction::extract_value(
+                ok_enum.clone(),
+                Type::from(format!("%T.P_{}_0", key)),
+                Value::from(ok_payload),
+                0,
+            ));
+            let ok_side = self.emit_cabi_enum_side_words_from_octo(ok_ty, &ok_enum);
+            let ok_row =
+                self.emit_build_cabi_struct_result_row(&outer_ll, "0", &ok_side, max_words);
+            let ok_exit = self.current_block.clone();
+            self.ins(Instruction::br(merge_label.clone()));
+            self.begin_block(&err_label);
+            let err_payload = self.new_temp();
+            self.ins(Instruction::extract_value(
+                err_payload.clone(),
+                Type::from(ll.clone()),
+                Value::from(value),
+                2,
+            ));
+            let err_enum = self.new_temp();
+            self.ins(Instruction::extract_value(
+                err_enum.clone(),
+                Type::from(format!("%T.P_{}_1", key)),
+                Value::from(err_payload),
+                0,
+            ));
+            let err_side = self.emit_cabi_enum_side_words_from_octo(err_ty, &err_enum);
+            let err_row =
+                self.emit_build_cabi_struct_result_row(&outer_ll, "1", &err_side, max_words);
+            let err_exit = self.current_block.clone();
+            self.ins(Instruction::br(merge_label.clone()));
+            self.begin_block(&merge_label);
+            let row = self.new_temp();
+            self.ins(Instruction::phi(
+                row.clone(),
+                Type::named(outer_ll.clone()),
+                vec![
+                    (Value::from(ok_row), ok_exit),
+                    (Value::from(err_row), err_exit),
+                ],
+            ));
+            return row;
+        }
         let ok_payload = self.new_temp();
         self.ins(Instruction::extract_value(
             ok_payload.clone(),
@@ -10049,14 +10168,6 @@ impl Codegen<'_> {
         ));
         let ok_side = self.emit_cabi_enum_side_words_from_octo(ok_ty, &ok_enum);
         let err_side = self.emit_cabi_enum_side_words_from_octo(err_ty, &err_enum);
-        let is_ok = self.new_temp();
-        self.ins(Instruction::icmp(
-            is_ok.clone(),
-            CmpPred::Eq,
-            Type::I64,
-            Value::from(tag),
-            Value::from("0"),
-        ));
         let norm_tag = self.new_temp();
         self.ins(Instruction::select(
             norm_tag.clone(),
@@ -17732,6 +17843,117 @@ mod tests {
         assert!(wasm_library.contains("define %T.CEnumAffine @echo_msg(%T.CEnumAffine %arg0)"));
         assert!(wasm_library.contains("define %T.CEnumAffine @make_msg()"));
         assert!(!wasm_library.contains("@echo_msg(%T.CEnum %arg0)"));
+    }
+
+    #[test]
+    fn emits_c_abi_affine_user_enum_option_result_values() {
+        let program = crate::compile_to_mir(
+            "enum Msg:\n    Text(Str)\n    Count(Int)\n    Flag(Bool)\n    Blank\n\nenum Small:\n    Empty\n    One(Int)\n    Two(Bool)\n\nextern \"C\":\n    def host_opt(x: Option[Msg]) -> Option[Msg]\n    def host_res(x: Result[Msg, Int]) -> Result[Msg, Int]\n    def host_res_rev(x: Result[Int, Msg]) -> Result[Int, Msg]\n    def host_res_mixed(x: Result[Msg, Small]) -> Result[Msg, Small]\nexport \"C\" def opt_echo(x: Option[Msg]) -> Option[Msg]:\n    return x\n\nexport \"C\" def opt_make(n: Int) -> Option[Msg]:\n    if n < 0:\n        none: Option[Msg] = None\n        return none\n    return Some(Msg.Text(\"a\" + \"b\"))\n\nexport \"C\" def res_echo(x: Result[Msg, Int]) -> Result[Msg, Int]:\n    return x\n\nexport \"C\" def res_make(ok: Bool) -> Result[Msg, Int]:\n    if ok:\n        return Ok(Msg.Text(\"k\"))\n    return Err(4)\n\nexport \"C\" def res_rev_echo(x: Result[Int, Msg]) -> Result[Int, Msg]:\n    return x\n\nexport \"C\" def res_rev_make(ok: Bool) -> Result[Int, Msg]:\n    if ok:\n        return Ok(1)\n    return Err(Msg.Text(\"e\" + \"r\"))\n\nexport \"C\" def res_mixed_echo(x: Result[Msg, Small]) -> Result[Msg, Small]:\n    return x\n\nexport \"C\" def res_msg_msg_echo(x: Result[Msg, Msg]) -> Result[Msg, Msg]:\n    return x\n\ndef main():\n    o: Option[Msg] = host_opt(Some(Msg.Text(\"x\" + \"y\")))\n    match o:\n        case Some(m):\n            print(1)\n        case None:\n            print(0)\n    r: Result[Msg, Int] = host_res(Ok(Msg.Count(2)))\n    match r:\n        case Ok(m):\n            print(2)\n        case Err(n):\n            print(n)\n    rr: Result[Int, Msg] = host_res_rev(Err(Msg.Flag(True)))\n    match rr:\n        case Ok(n):\n            print(n)\n        case Err(m):\n            print(3)\n    rm: Result[Msg, Small] = host_res_mixed(Ok(Msg.Blank))\n    match rm:\n        case Ok(m):\n            print(4)\n        case Err(s):\n            print(5)\n",
+            "test.octo",
+        )
+        .expect("compile affine user enum option/result C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.CEnumAffine = type { i64, i64, i64 }"));
+        assert!(library.contains("%T.COptionEnum_Msg = type { i64, i64, i64, i64 }"));
+        assert!(library.contains("%T.CResultEnum_Msg_Int = type { i64, i64, i64, i64 }"));
+        assert!(library.contains("%T.CResultEnum_Int_Msg = type { i64, i64, i64, i64 }"));
+        assert!(library.contains("%T.CResultEnum_Msg_Small = type { i64, i64, i64, i64 }"));
+        assert!(library.contains("%T.CResultEnum_Msg_Msg = type { i64, i64, i64, i64 }"));
+        assert!(!library.contains("%T.COptionEnum = type"));
+        assert!(!library.contains("%T.CResultEnum = type"));
+        assert!(library.contains("sret(%T.COptionEnum_Msg)"));
+        assert!(library.contains("byval(%T.COptionEnum_Msg)"));
+        assert!(library.contains("sret(%T.CResultEnum_Msg_Int)"));
+        assert!(library.contains("sret(%T.CResultEnum_Int_Msg)"));
+        assert!(library.contains("sret(%T.CResultEnum_Msg_Small)"));
+        assert!(library.contains("sret(%T.CResultEnum_Msg_Msg)"));
+        assert!(library.contains("declare void @host_opt(ptr sret(%T.COptionEnum_Msg)"));
+        assert!(library.contains("call void @host_opt(ptr sret(%T.COptionEnum_Msg)"));
+        assert!(library.contains("declare void @host_res(ptr sret(%T.CResultEnum_Msg_Int)"));
+        assert!(library.contains("declare void @host_res_rev(ptr sret(%T.CResultEnum_Int_Msg)"));
+        assert!(
+            library.contains("declare void @host_res_mixed(ptr sret(%T.CResultEnum_Msg_Small)")
+        );
+        assert!(library.contains("define void @opt_echo(ptr sret(%T.COptionEnum_Msg)"));
+        assert!(library.contains("define void @opt_make(ptr sret(%T.COptionEnum_Msg)"));
+        assert!(library.contains("define void @res_echo(ptr sret(%T.CResultEnum_Msg_Int)"));
+        assert!(library.contains("define void @res_make(ptr sret(%T.CResultEnum_Msg_Int)"));
+        assert!(library.contains("define void @res_rev_echo(ptr sret(%T.CResultEnum_Int_Msg)"));
+        assert!(library.contains("define void @res_rev_make(ptr sret(%T.CResultEnum_Int_Msg)"));
+        assert!(library.contains("define void @res_mixed_echo(ptr sret(%T.CResultEnum_Msg_Small)"));
+        assert!(library.contains("define void @res_msg_msg_echo(ptr sret(%T.CResultEnum_Msg_Msg)"));
+        assert!(library.contains("call ptr @octo_str_clone"));
+        assert!(library.contains("cabi_optenum_affine_some"));
+        assert!(library.contains("cabi_resenum_affine_ok"));
+        let executable = emit(&program);
+        assert!(executable.contains("%T.COptionEnum_Msg = type { i64, i64, i64, i64 }"));
+        assert!(executable.contains("call void @host_res(ptr sret(%T.CResultEnum_Msg_Int)"));
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(wasm_library.contains("%T.COptionEnum_Msg = type { i64, i64, i64, i64 }"));
+        assert!(wasm_library.contains("%T.CResultEnum_Msg_Int = type { i64, i64, i64, i64 }"));
+        assert!(wasm_library.contains("declare %T.COptionEnum_Msg @host_opt(%T.COptionEnum_Msg)"));
+        assert!(
+            wasm_library
+                .contains("declare %T.CResultEnum_Msg_Int @host_res(%T.CResultEnum_Msg_Int)")
+        );
+        assert!(
+            wasm_library.contains("define %T.COptionEnum_Msg @opt_echo(%T.COptionEnum_Msg %arg0)")
+        );
+        assert!(
+            wasm_library
+                .contains("define %T.CResultEnum_Msg_Int @res_echo(%T.CResultEnum_Msg_Int %arg0)")
+        );
+    }
+
+    #[test]
+    fn emits_c_abi_affine_user_enum_option_result_rows() {
+        let program = crate::compile_to_mir(
+            "enum Msg:\n    Text(Str)\n    Count(Int)\n    Flag(Bool)\n    Blank\n\nenum Small:\n    Empty\n    One(Int)\n    Two(Bool)\n\nextern \"C\":\n    def host_opt_rows(xs: List[Option[Msg]]) -> List[Option[Msg]]\n    def host_res_rows(xs: List[Result[Msg, Int]]) -> List[Result[Msg, Int]]\n    def host_res_rev_rows(xs: List[Result[Int, Msg]]) -> List[Result[Int, Msg]]\n    def host_res_mixed_rows(xs: List[Result[Msg, Small]]) -> List[Result[Msg, Small]]\n\nexport \"C\" def opt_rows_echo(xs: List[Option[Msg]]) -> List[Option[Msg]]:\n    return xs\n\nexport \"C\" def opt_rows_make() -> List[Option[Msg]]:\n    none: Option[Msg] = None\n    return [Some(Msg.Text(\"a\" + \"b\")), none]\n\nexport \"C\" def res_rows_echo(xs: List[Result[Msg, Int]]) -> List[Result[Msg, Int]]:\n    return xs\n\nexport \"C\" def res_rows_make() -> List[Result[Msg, Int]]:\n    return [Ok(Msg.Text(\"c\")), Err(5)]\n\nexport \"C\" def res_rev_rows_echo(xs: List[Result[Int, Msg]]) -> List[Result[Int, Msg]]:\n    return xs\n\nexport \"C\" def res_mixed_rows_echo(xs: List[Result[Msg, Small]]) -> List[Result[Msg, Small]]:\n    return xs\n\nexport \"C\" def opt_rows_opt_make(flag: Bool) -> Option[List[Option[Msg]]]:\n    if not flag:\n        none: Option[List[Option[Msg]]] = None\n        return none\n    none_row: Option[Msg] = None\n    return Some([Some(Msg.Text(\"d\")), none_row])\n\ndef main():\n    xs: List[Option[Msg]] = [Some(Msg.Text(\"a\" + \"b\")), None]\n    ys: List[Option[Msg]] = host_opt_rows(xs)\n    print(len(ys))\n    rs: List[Result[Msg, Int]] = [Ok(Msg.Blank), Err(6)]\n    out: List[Result[Msg, Int]] = host_res_rows(rs)\n    print(len(out))\n    rev: List[Result[Int, Msg]] = [Ok(1), Err(Msg.Text(\"e\" + \"r\"))]\n    rev_out: List[Result[Int, Msg]] = host_res_rev_rows(rev)\n    print(len(rev_out))\n    mixed: List[Result[Msg, Small]] = [Ok(Msg.Count(2)), Err(Small.Two(True))]\n    mixed_out: List[Result[Msg, Small]] = host_res_mixed_rows(mixed)\n    print(len(mixed_out))\n",
+            "test.octo",
+        )
+        .expect("compile affine user enum option/result rows C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.COptionEnum_Msg = type { i64, i64, i64, i64 }"));
+        assert!(library.contains("%T.CResultEnum_Msg_Int = type { i64, i64, i64, i64 }"));
+        assert!(library.contains("%T.CResultEnum_Int_Msg = type { i64, i64, i64, i64 }"));
+        assert!(library.contains("%T.CResultEnum_Msg_Small = type { i64, i64, i64, i64 }"));
+        assert!(library.contains("%T.COptionList = type { i64, %T.CList }"));
+        assert!(library.contains("%T.L_O_E_Msg = type"));
+        assert!(library.contains("%T.L_R_E_Msg_Int = type"));
+        assert!(library.contains("%T.O_E_Msg = type"));
+        for elem in [
+            "%T.COptionEnum_Msg",
+            "%T.CResultEnum_Msg_Int",
+            "%T.O_E_Msg",
+            "%T.R_E_Msg_Int",
+        ] {
+            assert!(
+                library
+                    .lines()
+                    .any(|line| line.contains(&format!("getelementptr {elem}, ptr null"))),
+                "missing list element array GEP for {elem}"
+            );
+        }
+        assert!(library.contains("declare %T.CList @host_opt_rows(%T.CList)"));
+        assert!(library.contains("call %T.CList @host_opt_rows(%T.CList"));
+        assert!(library.contains("declare %T.CList @host_res_rows(%T.CList)"));
+        assert!(library.contains("declare %T.CList @host_res_rev_rows(%T.CList)"));
+        assert!(library.contains("define %T.CList @opt_rows_echo(%T.CList %arg0)"));
+        assert!(library.contains("define %T.CList @opt_rows_make()"));
+        assert!(library.contains("define %T.CList @res_rows_echo(%T.CList %arg0)"));
+        assert!(library.contains("define %T.CList @res_rows_make()"));
+        assert!(library.contains("define %T.CList @res_rev_rows_echo(%T.CList %arg0)"));
+        assert!(library.contains("define %T.CList @res_mixed_rows_echo(%T.CList %arg0)"));
+        assert!(library.contains(
+            "define void @opt_rows_opt_make(ptr sret(%T.COptionList) align 8 %sret, i1 zeroext %arg0)"
+        ));
+        assert!(library.contains("call ptr @octo_str_clone"));
+        let executable = emit(&program);
+        assert!(executable.contains("%T.COptionEnum_Msg = type { i64, i64, i64, i64 }"));
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(wasm_library.contains("define %T.CList @opt_rows_echo(%T.CList %arg0)"));
+        assert!(wasm_library.contains("define %T.CList @res_rows_make()"));
+        assert!(wasm_library.contains("declare %T.CList @host_opt_rows(%T.CList)"));
     }
 
     #[test]

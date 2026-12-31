@@ -1146,6 +1146,10 @@ semantics, tests, and measurements.
      values and list rows with `%T.CTupleAffine<W>` rows,
      `%T.COptionTuple_A<W>`/`%T.CResultTuple_<OkTag>_<ErrTag>` widened rows,
      shared `abi.rs` SysV memory placement, LLVM/owned/wasm conversions, and
+     differential/wasm fixtures, and D429 admits affine-payload user enums as
+     `Option`/`Result` payload values and list rows with widened
+     `%T.COptionEnum_<Name>`/`%T.CResultEnum_<Ok>_<Err>` rows, shared
+     `abi.rs` SysV memory placement, LLVM/owned/wasm conversions, and
      differential/wasm fixtures.
      The complete
      remaining owned-backend completeness inventory (structural capacity,

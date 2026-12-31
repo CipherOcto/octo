@@ -27184,3 +27184,581 @@ err
 "###
     );
 }
+
+#[test]
+fn owned_library_exports_affine_user_enum_options_and_results() {
+    let temp = TempDir::new("library-affine-enum-enums");
+    let source = temp.path().join("owned_affine_enum_enums.octo");
+    fs::write(
+        &source,
+        r#"enum Msg:
+    Blank
+    Count(Int)
+    Flag(Bool)
+    Text(Str)
+
+export "C" def opt_echo(x: Option[Msg]) -> Option[Msg]:
+    return x
+
+export "C" def opt_make(n: Int, s: Str) -> Option[Msg]:
+    if n < 0:
+        none: Option[Msg] = None
+        return none
+    if n == 0:
+        return Some(Msg.Blank)
+    if n == 1:
+        return Some(Msg.Count(42))
+    if n == 2:
+        return Some(Msg.Flag(True))
+    return Some(Msg.Text(s))
+
+export "C" def opt_lit() -> Option[Msg]:
+    return Some(Msg.Text("lit"))
+
+export "C" def res_echo(x: Result[Msg, Int]) -> Result[Msg, Int]:
+    return x
+
+export "C" def res_make(ok: Bool, n: Int, s: Str) -> Result[Msg, Int]:
+    if ok:
+        return Ok(Msg.Text(s))
+    return Err(n)
+
+export "C" def res_lit() -> Result[Msg, Int]:
+    return Ok(Msg.Text("ok" + "!"))
+
+export "C" def res_rev_echo(x: Result[Int, Msg]) -> Result[Int, Msg]:
+    return x
+
+export "C" def res_rev_make(ok: Bool, n: Int) -> Result[Int, Msg]:
+    if ok:
+        return Ok(n)
+    return Err(Msg.Text("e" + "r"))
+
+export "C" def opt_rows_echo(xs: List[Option[Msg]]) -> List[Option[Msg]]:
+    return xs
+
+export "C" def opt_rows_make() -> List[Option[Msg]]:
+    none: Option[Msg] = None
+    return [Some(Msg.Text("a" + "b")), none, Some(Msg.Text("z"))]
+
+export "C" def res_rows_echo(xs: List[Result[Msg, Int]]) -> List[Result[Msg, Int]]:
+    return xs
+
+export "C" def res_rows_make() -> List[Result[Msg, Int]]:
+    return [Ok(Msg.Text("m" + "n")), Err(9), Ok(Msg.Blank)]
+"#,
+    )
+    .expect("write affine enum library fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let owned_archive = temp.path().join("libaffenumown.a");
+    let llvm_archive = temp.path().join("libaffenumllvm.a");
+    for (backend, archive) in [(Some("owned"), &owned_archive), (None, &llvm_archive)] {
+        let build = octo(backend)
+            .args([
+                "build",
+                source_str,
+                "--library",
+                "-o",
+                archive.to_str().unwrap(),
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "library build failed: {}",
+            stderr(&build)
+        );
+    }
+    let runtime = temp.path().join("libocto_runtime_host.a");
+    let runtime_build = octo(None)
+        .args(["runtime", "--host", "-o"])
+        .arg(&runtime)
+        .output()
+        .expect("octo runtime starts");
+    assert!(
+        runtime_build.status.success(),
+        "host runtime write failed: {}",
+        stderr(&runtime_build)
+    );
+    let host_source = temp.path().join("host.rs");
+    fs::write(
+        &host_source,
+        r#"#[repr(C)]
+#[derive(Clone, Copy)]
+struct COptMsg { tag: i64, inner: i64, payload: i64, len: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CResMsgInt { tag: i64, w0: i64, w1: i64, w2: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CResIntMsg { tag: i64, w0: i64, w1: i64, w2: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CListOptMsg { ptr: *mut COptMsg, len: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CListResMsgInt { ptr: *mut CResMsgInt, len: i64 }
+unsafe extern "C" {
+    fn opt_echo(x: COptMsg) -> COptMsg;
+    fn opt_make(n: i64, s_ptr: i64, s_len: i64) -> COptMsg;
+    fn opt_lit() -> COptMsg;
+    fn res_echo(x: CResMsgInt) -> CResMsgInt;
+    fn res_make(ok: bool, n: i64, s_ptr: i64, s_len: i64) -> CResMsgInt;
+    fn res_lit() -> CResMsgInt;
+    fn res_rev_echo(x: CResIntMsg) -> CResIntMsg;
+    fn res_rev_make(ok: bool, n: i64) -> CResIntMsg;
+    fn opt_rows_echo(xs: CListOptMsg) -> CListOptMsg;
+    fn opt_rows_make() -> CListOptMsg;
+    fn res_rows_echo(xs: CListResMsgInt) -> CListResMsgInt;
+    fn res_rows_make() -> CListResMsgInt;
+    fn octo_alloc(size: i64) -> *mut u8;
+    fn octo_free(ptr: *mut u8);
+    fn octo_runtime_finish();
+}
+fn alloc_str(s: &str) -> (i64, i64) {
+    let p = unsafe { octo_alloc(s.len() as i64) };
+    if !s.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), p, s.len()) };
+    }
+    (p as i64, s.len() as i64)
+}
+fn take_str(ptr: i64, len: i64) -> String {
+    let bytes = if ptr == 0 || len == 0 {
+        vec![]
+    } else {
+        unsafe { std::slice::from_raw_parts(ptr as *const u8, len as usize) }.to_vec()
+    };
+    if ptr != 0 {
+        unsafe { octo_free(ptr as *mut u8) };
+    }
+    String::from_utf8(bytes).unwrap()
+}
+fn show_msg(inner: i64, payload: i64, len: i64) -> String {
+    match inner {
+        0 => format!("blank:pad{}", payload == 0 && len == 0),
+        1 => format!("count:{}:pad{}", payload, len == 0),
+        2 => format!("flag:{}:pad{}", payload, len == 0),
+        3 => format!("text:{}", take_str(payload, len)),
+        _ => format!("bad:{inner}"),
+    }
+}
+fn opt_some_text(s: &str) -> COptMsg {
+    let (ptr, len) = alloc_str(s);
+    COptMsg { tag: 0, inner: 3, payload: ptr, len }
+}
+fn opt_some_count(n: i64) -> COptMsg {
+    COptMsg { tag: 0, inner: 1, payload: n, len: 0 }
+}
+fn opt_none() -> COptMsg {
+    COptMsg { tag: 1, inner: 0, payload: 0, len: 0 }
+}
+fn show_opt(r: COptMsg) -> String {
+    if r.tag == 0 {
+        format!("some:{}", show_msg(r.inner, r.payload, r.len))
+    } else {
+        format!("none:pad{}", r.inner == 0 && r.payload == 0 && r.len == 0)
+    }
+}
+fn res_ok_text(s: &str) -> CResMsgInt {
+    let (ptr, len) = alloc_str(s);
+    CResMsgInt { tag: 0, w0: 3, w1: ptr, w2: len }
+}
+fn res_ok_count(n: i64) -> CResMsgInt {
+    CResMsgInt { tag: 0, w0: 1, w1: n, w2: 0 }
+}
+fn res_err_int(v: i64) -> CResMsgInt {
+    CResMsgInt { tag: 1, w0: v, w1: 0, w2: 0 }
+}
+fn show_res(r: CResMsgInt) -> String {
+    if r.tag == 0 {
+        format!("ok:{}", show_msg(r.w0, r.w1, r.w2))
+    } else {
+        format!("err:{}:pad{}", r.w0, r.w1 == 0 && r.w2 == 0)
+    }
+}
+fn res_rev_ok_int(v: i64) -> CResIntMsg {
+    CResIntMsg { tag: 0, w0: v, w1: 0, w2: 0 }
+}
+fn res_rev_err_text(s: &str) -> CResIntMsg {
+    let (ptr, len) = alloc_str(s);
+    CResIntMsg { tag: 1, w0: 3, w1: ptr, w2: len }
+}
+fn show_res_rev(r: CResIntMsg) -> String {
+    if r.tag == 0 {
+        format!("ok:{}:pad{}", r.w0, r.w1 == 0 && r.w2 == 0)
+    } else {
+        format!("err:{}", show_msg(r.w0, r.w1, r.w2))
+    }
+}
+fn alloc_opt_rows(rows: &[COptMsg]) -> CListOptMsg {
+    let p = unsafe { octo_alloc((rows.len() * 32) as i64) } as *mut COptMsg;
+    for (index, row) in rows.iter().enumerate() {
+        unsafe { p.add(index).write(*row) };
+    }
+    CListOptMsg { ptr: p, len: rows.len() as i64 }
+}
+fn show_opt_rows(list: CListOptMsg) -> String {
+    let rows = if list.len == 0 {
+        vec![]
+    } else {
+        unsafe { std::slice::from_raw_parts(list.ptr, list.len as usize) }.to_vec()
+    };
+    if !list.ptr.is_null() {
+        unsafe { octo_free(list.ptr as *mut u8) };
+    }
+    rows.iter().map(|r| show_opt(*r)).collect::<Vec<_>>().join(",")
+}
+fn alloc_res_rows(rows: &[CResMsgInt]) -> CListResMsgInt {
+    let p = unsafe { octo_alloc((rows.len() * 32) as i64) } as *mut CResMsgInt;
+    for (index, row) in rows.iter().enumerate() {
+        unsafe { p.add(index).write(*row) };
+    }
+    CListResMsgInt { ptr: p, len: rows.len() as i64 }
+}
+fn show_res_rows(list: CListResMsgInt) -> String {
+    let rows = if list.len == 0 {
+        vec![]
+    } else {
+        unsafe { std::slice::from_raw_parts(list.ptr, list.len as usize) }.to_vec()
+    };
+    if !list.ptr.is_null() {
+        unsafe { octo_free(list.ptr as *mut u8) };
+    }
+    rows.iter().map(|r| show_res(*r)).collect::<Vec<_>>().join(",")
+}
+fn main() {
+    unsafe {
+        println!("opt_echo={}", show_opt(opt_echo(opt_some_text("hi"))));
+        println!("opt_echo_count={}", show_opt(opt_echo(opt_some_count(7))));
+        println!("opt_echo_none={}", show_opt(opt_echo(opt_none())));
+        let (p, l) = alloc_str("ab");
+        let made = opt_make(5, p, l);
+        octo_free(p as *mut u8);
+        println!("opt_make_text={}", show_opt(made));
+        let (p, l) = alloc_str("unused");
+        let none = opt_make(-1, p, l);
+        octo_free(p as *mut u8);
+        println!("opt_make_none={}", show_opt(none));
+        println!("opt_make_count={}", show_opt(opt_make(1, 0, 0)));
+        println!("opt_make_flag={}", show_opt(opt_make(2, 0, 0)));
+        println!("opt_make_blank={}", show_opt(opt_make(0, 0, 0)));
+        println!("opt_lit={}", show_opt(opt_lit()));
+        println!("res_echo_ok={}", show_res(res_echo(res_ok_text("xy"))));
+        println!("res_echo_err={}", show_res(res_echo(res_err_int(-4))));
+        let (p, l) = alloc_str("ab");
+        let made = res_make(true, 8, p, l);
+        octo_free(p as *mut u8);
+        println!("res_make_ok={}", show_res(made));
+        let (p, l) = alloc_str("unused");
+        let made = res_make(false, 13, p, l);
+        octo_free(p as *mut u8);
+        println!("res_make_err={}", show_res(made));
+        println!("res_lit={}", show_res(res_lit()));
+        println!("res_rev_echo_ok={}", show_res_rev(res_rev_echo(res_rev_ok_int(5))));
+        println!(
+            "res_rev_echo_err={}",
+            show_res_rev(res_rev_echo(res_rev_err_text("xy")))
+        );
+        println!("res_rev_make_ok={}", show_res_rev(res_rev_make(true, 6)));
+        println!("res_rev_make_err={}", show_res_rev(res_rev_make(false, 0)));
+        println!("opt_rows_echo={}", show_opt_rows(opt_rows_echo(alloc_opt_rows(&[opt_some_text("ab"), opt_none(), opt_some_count(3)]))));
+        println!("opt_rows_make={}", show_opt_rows(opt_rows_make()));
+        println!("res_rows_echo={}", show_res_rows(res_rows_echo(alloc_res_rows(&[res_ok_text("ab"), res_err_int(2)]))));
+        println!("res_rows_make={}", show_res_rows(res_rows_make()));
+        octo_runtime_finish();
+    }
+}
+"#,
+    )
+    .expect("write affine enum host");
+    let host_exe = compile_host_exe(&host_source, &temp, "affenumllvm", "affenum-host");
+    let llvm_out = Command::new(&host_exe).output().expect("host runs");
+    assert!(
+        llvm_out.status.success(),
+        "LLVM host failed: {}",
+        stderr(&llvm_out)
+    );
+    let owned_host_exe = compile_host_exe(&host_source, &temp, "affenumown", "affenum-owned-host");
+    let owned_out = Command::new(&owned_host_exe)
+        .output()
+        .expect("owned host runs");
+    assert!(
+        owned_out.status.success(),
+        "owned host failed: {}",
+        stderr(&owned_out)
+    );
+    // Replace the LLVM archive symlink/name used by compile_host_exe.
+    let _ = (&owned_archive, &llvm_archive);
+    assert_eq!(stdout(&llvm_out), stdout(&owned_out));
+}
+
+#[test]
+fn owned_extern_c_affine_user_enum_options_and_results_match_llvm() {
+    let temp = TempDir::new("extern-affine-enum-enums");
+    let bridge_source = temp.path().join("bridge.rs");
+    fs::write(
+        &bridge_source,
+        r#"use std::ffi::c_void;
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct COptMsg { pub tag: i64, pub inner: i64, pub payload: i64, pub len: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CResMsgInt { pub tag: i64, pub w0: i64, pub w1: i64, pub w2: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CList { pub ptr: *mut c_void, pub len: i64 }
+unsafe extern "C" {
+    fn octo_alloc(size: i64) -> *mut c_void;
+    fn octo_free(ptr: *mut c_void);
+}
+unsafe fn alloc_bytes(bytes: &[u8]) -> (i64, i64) {
+    let p = unsafe { octo_alloc(bytes.len() as i64) };
+    if !bytes.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), p as *mut u8, bytes.len()) };
+    }
+    (p as i64, bytes.len() as i64)
+}
+unsafe fn take_bytes(ptr: i64, len: i64, free: bool) -> Vec<u8> {
+    let data = if ptr == 0 || len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(ptr as *const u8, len as usize) }.to_vec()
+    };
+    if free && ptr != 0 {
+        unsafe { octo_free(ptr as *mut c_void) };
+    }
+    data
+}
+unsafe fn wrap(data: &[u8]) -> (i64, i64) {
+    let mut out = Vec::with_capacity(data.len() + 2);
+    out.push(b'<');
+    out.extend_from_slice(data);
+    out.push(b'>');
+    unsafe { alloc_bytes(&out) }
+}
+unsafe fn free_opt_msg(row: &COptMsg) {
+    if row.tag == 0 && row.inner == 3 && row.payload != 0 {
+        unsafe { octo_free(row.payload as *mut c_void) };
+    }
+}
+unsafe fn free_res_msg_int(row: &CResMsgInt) {
+    if row.tag == 0 && row.w0 == 3 && row.w1 != 0 {
+        unsafe { octo_free(row.w1 as *mut c_void) };
+    }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_echo(x: COptMsg) -> COptMsg {
+    if x.tag != 0 {
+        return COptMsg { tag: 0, inner: 0, payload: 0, len: 0 };
+    }
+    match x.inner {
+        1 => COptMsg { tag: 0, inner: 1, payload: x.payload + 10, len: 0 },
+        3 => {
+            let data = unsafe { take_bytes(x.payload, x.len, true) };
+            let (payload, len) = unsafe { wrap(&data) };
+            COptMsg { tag: 0, inner: 3, payload, len }
+        }
+        0 => COptMsg { tag: 0, inner: 0, payload: 0, len: 0 },
+        _ => {
+            unsafe { free_opt_msg(&x) };
+            COptMsg { tag: 0, inner: 2, payload: 1, len: 0 }
+        }
+    }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_make(n: i64, p: i64, len: i64) -> COptMsg {
+    if n == 0 {
+        return COptMsg { tag: 1, inner: 0, payload: 0, len: 0 };
+    }
+    let data = unsafe { take_bytes(p, len, false) };
+    let (payload, len) = unsafe { alloc_bytes(&data) };
+    COptMsg { tag: 0, inner: 3, payload, len }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_echo(x: CResMsgInt) -> CResMsgInt {
+    if x.tag == 0 {
+        match x.w0 {
+            1 => CResMsgInt { tag: 0, w0: 1, w1: x.w1 + 10, w2: 0 },
+            3 => {
+                let data = unsafe { take_bytes(x.w1, x.w2, true) };
+                let (p, len) = unsafe { wrap(&data) };
+                CResMsgInt { tag: 0, w0: 3, w1: p, w2: len }
+            }
+            _ => {
+                unsafe { free_res_msg_int(&x) };
+                CResMsgInt { tag: 0, w0: 0, w1: 0, w2: 0 }
+            }
+        }
+    } else {
+        CResMsgInt { tag: 1, w0: x.w0 + 5, w1: 0, w2: 0 }
+    }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_make(ok: bool, n: i64, p: i64, len: i64) -> CResMsgInt {
+    if ok {
+        let data = unsafe { take_bytes(p, len, false) };
+        let (payload, len) = unsafe { alloc_bytes(&data) };
+        CResMsgInt { tag: 0, w0: 3, w1: payload, w2: len }
+    } else {
+        CResMsgInt { tag: 1, w0: n, w1: 0, w2: 0 }
+    }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_rows(xs: CList) -> CList {
+    let raw: Vec<COptMsg> = if xs.len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(xs.ptr as *const COptMsg, xs.len as usize) }.to_vec()
+    };
+    if !xs.ptr.is_null() {
+        unsafe { octo_free(xs.ptr) };
+    }
+    let out = unsafe { octo_alloc((raw.len() * 32) as i64) } as *mut COptMsg;
+    for (i, row) in raw.iter().enumerate() {
+        let out_row = if row.tag != 0 {
+            COptMsg { tag: 0, inner: 0, payload: 0, len: 0 }
+        } else {
+            match row.inner {
+                1 => COptMsg { tag: 0, inner: 1, payload: row.payload + 10, len: 0 },
+                3 => {
+                    let data = unsafe { take_bytes(row.payload, row.len, true) };
+                    let (payload, len) = unsafe { wrap(&data) };
+                    COptMsg { tag: 0, inner: 3, payload, len }
+                }
+                _ => COptMsg { tag: 0, inner: 0, payload: 0, len: 0 },
+            }
+        };
+        unsafe { out.add(i).write(out_row) };
+    }
+    CList { ptr: out as *mut c_void, len: raw.len() as i64 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_rows(xs: CList) -> CList {
+    let raw: Vec<CResMsgInt> = if xs.len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(xs.ptr as *const CResMsgInt, xs.len as usize) }.to_vec()
+    };
+    if !xs.ptr.is_null() {
+        unsafe { octo_free(xs.ptr) };
+    }
+    let out = unsafe { octo_alloc((raw.len() * 32) as i64) } as *mut CResMsgInt;
+    for (i, row) in raw.iter().enumerate() {
+        let out_row = if row.tag == 0 {
+            match row.w0 {
+                1 => CResMsgInt { tag: 0, w0: 1, w1: row.w1 + 10, w2: 0 },
+                3 => {
+                    let data = unsafe { take_bytes(row.w1, row.w2, true) };
+                    let (p, len) = unsafe { wrap(&data) };
+                    CResMsgInt { tag: 0, w0: 3, w1: p, w2: len }
+                }
+                _ => CResMsgInt { tag: 0, w0: 0, w1: 0, w2: 0 },
+            }
+        } else {
+            CResMsgInt { tag: 1, w0: row.w0 + 1, w1: 0, w2: 0 }
+        };
+        unsafe { out.add(i).write(out_row) };
+    }
+    CList { ptr: out as *mut c_void, len: raw.len() as i64 }
+}
+"#,
+    )
+    .expect("write affine enum payload bridge");
+    let bridge = temp.path().join("libocto_affine_enum_payload_bridge.so");
+    compile_bridge_cdylib(&bridge_source, &bridge);
+    let source = temp.path().join("extern_affine_enum_payloads.octo");
+    fs::write(
+        &source,
+        r#"enum Msg:
+    Blank
+    Count(Int)
+    Flag(Bool)
+    Text(Str)
+
+extern "C":
+    def rs_opt_echo(x: Option[Msg]) -> Option[Msg]
+    def rs_opt_make(n: Int, s: Str) -> Option[Msg]
+    def rs_res_echo(x: Result[Msg, Int]) -> Result[Msg, Int]
+    def rs_res_make(ok: Bool, n: Int, s: Str) -> Result[Msg, Int]
+    def rs_opt_rows(xs: List[Option[Msg]]) -> List[Option[Msg]]
+    def rs_res_rows(xs: List[Result[Msg, Int]]) -> List[Result[Msg, Int]]
+
+def show_msg(m: Msg):
+    match m:
+        case Msg.Blank:
+            print(-1)
+        case Msg.Count(n):
+            print(n)
+        case Msg.Flag(b):
+            if b:
+                print(1)
+            else:
+                print(0)
+        case Msg.Text(s):
+            print(s)
+
+def show_opt(x: Option[Msg]):
+    match x:
+        case Some(m):
+            show_msg(m)
+        case None:
+            print(-2)
+
+def show_res(x: Result[Msg, Int]):
+    match x:
+        case Ok(m):
+            show_msg(m)
+        case Err(n):
+            print(n)
+
+def show_opt_rows(xs: List[Option[Msg]]):
+    for i in 0..len(xs):
+        row: Option[Msg] = xs[i].clone()
+        show_opt(row)
+
+def show_res_rows(xs: List[Result[Msg, Int]]):
+    for i in 0..len(xs):
+        row: Result[Msg, Int] = xs[i].clone()
+        show_res(row)
+
+def main():
+    show_opt(rs_opt_echo(Some(Msg.Text("hi"))))
+    show_opt(rs_opt_echo(Some(Msg.Count(3))))
+    show_opt(rs_opt_echo(Some(Msg.Text("lit"))))
+    show_opt(rs_opt_echo(None))
+    show_opt(rs_opt_make(1, "xy"))
+    show_opt(rs_opt_make(0, "no"))
+    show_res(rs_res_echo(Ok(Msg.Text("ab"))))
+    show_res(rs_res_echo(Err(7)))
+    show_res(rs_res_make(True, 0, "mn"))
+    show_res(rs_res_make(False, 5, "zz"))
+    none_row: Option[Msg] = None
+    l1: List[Option[Msg]] = [Some(Msg.Text("a" + "b")), none_row, Some(Msg.Count(3))]
+    show_opt_rows(rs_opt_rows(l1))
+    l2: List[Result[Msg, Int]] = [Ok(Msg.Text("m" + "n")), Err(9), Ok(Msg.Count(2))]
+    show_res_rows(rs_res_rows(l2))
+"#,
+    )
+    .expect("write affine enum payload fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let bridge_str = bridge.to_str().expect("utf-8 path");
+    let llvm_run = octo(None)
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("llvm run starts");
+    let owned_run = octo(Some("owned"))
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("owned run starts");
+    assert_eq!(
+        owned_run.status.code(),
+        llvm_run.status.code(),
+        "exit mismatch; owned stderr: {}",
+        stderr(&owned_run)
+    );
+    assert_eq!(stdout(&owned_run), stdout(&llvm_run), "stdout mismatch");
+    assert_eq!(stderr(&owned_run), stderr(&llvm_run), "stderr mismatch");
+    let expected = "<hi>\n13\n<lit>\n-1\nxy\n-2\n<ab>\n12\nmn\n5\n<ab>\n-1\n13\n<mn>\n10\n12\n";
+    assert_eq!(stdout(&llvm_run), expected);
+}

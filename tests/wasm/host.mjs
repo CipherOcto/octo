@@ -7842,6 +7842,495 @@ for (const row of tupResRowsMake) e.octo_free(row.ptr);
 if (tupResRowsMakeList.ptr) e.octo_free(tupResRowsMakeList.ptr);
 e.octo_free(tupResRowsMakeOut);
 
+// C ABI affine user enum Option/Result payloads and list rows (D429).
+function readCOptPayload(out) {
+  const view = new DataView(e.memory.buffer);
+  const slot = Number(view.getBigInt64(out, true));
+  if (slot !== 0) return { slot: 1, inner: 0, payload: 0, len: 0, text: "" };
+  const inner = Number(view.getBigInt64(out + 8, true));
+  const payload = Number(view.getBigInt64(out + 16, true));
+  const len = Number(view.getBigInt64(out + 24, true));
+  const text = (inner === 3 || inner === 4) && len !== 0
+    ? decoder.decode(new Uint8Array(e.memory.buffer, payload, len))
+    : "";
+  return { slot: 0, inner, payload, len, text };
+}
+function showPayloadVariant(inner, payload, len, text) {
+  if (inner === 3 || inner === 4) return `[${inner},${text}]`;
+  return `[${inner},${payload},${len}]`;
+}
+function showOptPayload(row) {
+  if (row.slot !== 0) return "none";
+  return `some:${showPayloadVariant(row.inner, row.payload, row.len, row.text)}`;
+}
+function freeOptPayload(row) {
+  if (row.slot === 0 && (row.inner === 3 || row.inner === 4) && row.payload) {
+    e.octo_free(row.payload);
+  }
+}
+function readCResPayloadInt(out) {
+  const view = new DataView(e.memory.buffer);
+  const tag = Number(view.getBigInt64(out, true));
+  const a = Number(view.getBigInt64(out + 8, true));
+  const b = Number(view.getBigInt64(out + 16, true));
+  const c = Number(view.getBigInt64(out + 24, true));
+  if (tag === 0) {
+    const text = (a === 3 || a === 4) && c !== 0
+      ? decoder.decode(new Uint8Array(e.memory.buffer, b, c))
+      : "";
+    return { tag: 0, inner: a, payload: b, len: c, value: 0, text };
+  }
+  return { tag: 1, inner: 0, payload: 0, len: 0, value: a, text: "" };
+}
+function showResPayloadInt(row) {
+  if (row.tag !== 0) return `err:${row.value}`;
+  return `ok:${showPayloadVariant(row.inner, row.payload, row.len, row.text)}`;
+}
+function freeResPayloadInt(row) {
+  if (row.tag === 0 && (row.inner === 3 || row.inner === 4) && row.payload) {
+    e.octo_free(row.payload);
+  }
+}
+function readCResIntPayload(out) {
+  const view = new DataView(e.memory.buffer);
+  const tag = Number(view.getBigInt64(out, true));
+  const a = Number(view.getBigInt64(out + 8, true));
+  const b = Number(view.getBigInt64(out + 16, true));
+  const c = Number(view.getBigInt64(out + 24, true));
+  if (tag === 0) {
+    return { tag: 0, inner: 0, payload: 0, len: 0, value: a, text: "" };
+  }
+  const text = (a === 3 || a === 4) && c !== 0
+    ? decoder.decode(new Uint8Array(e.memory.buffer, b, c))
+    : "";
+  return { tag: 1, inner: a, payload: b, len: c, value: 0, text };
+}
+function showResIntPayload(row) {
+  if (row.tag === 0) return `ok:${row.value}`;
+  return `err:${showPayloadVariant(row.inner, row.payload, row.len, row.text)}`;
+}
+function freeResIntPayload(row) {
+  if (row.tag !== 0 && (row.inner === 3 || row.inner === 4) && row.payload) {
+    e.octo_free(row.payload);
+  }
+}
+function readCResPayloadShape(out) {
+  const view = new DataView(e.memory.buffer);
+  const tag = Number(view.getBigInt64(out, true));
+  const a = Number(view.getBigInt64(out + 8, true));
+  const b = Number(view.getBigInt64(out + 16, true));
+  const c = Number(view.getBigInt64(out + 24, true));
+  if (tag === 0) {
+    const text = (a === 3 || a === 4) && c !== 0
+      ? decoder.decode(new Uint8Array(e.memory.buffer, b, c))
+      : "";
+    return { tag: 0, inner: a, payload: b, len: c, shapeTag: 0, shapePayload: 0, text };
+  }
+  return { tag: 1, inner: 0, payload: 0, len: 0, shapeTag: a, shapePayload: b, text: "" };
+}
+function showResPayloadShape(row) {
+  if (row.tag !== 0) return `err:[${row.shapeTag},${row.shapePayload}]`;
+  return `ok:${showPayloadVariant(row.inner, row.payload, row.len, row.text)}`;
+}
+function freeResPayloadShape(row) {
+  if (row.tag === 0 && (row.inner === 3 || row.inner === 4) && row.payload) {
+    e.octo_free(row.payload);
+  }
+}
+function readCResPayloadBool(out) {
+  const view = new DataView(e.memory.buffer);
+  const tag = Number(view.getBigInt64(out, true));
+  const a = Number(view.getBigInt64(out + 8, true));
+  const b = Number(view.getBigInt64(out + 16, true));
+  const c = Number(view.getBigInt64(out + 24, true));
+  if (tag === 0) {
+    const text = (a === 3 || a === 4) && c !== 0
+      ? decoder.decode(new Uint8Array(e.memory.buffer, b, c))
+      : "";
+    return { tag: 0, inner: a, payload: b, len: c, flag: 0, text };
+  }
+  return { tag: 1, inner: 0, payload: 0, len: 0, flag: a, text: "" };
+}
+function showResPayloadBool(row) {
+  if (row.tag !== 0) return `err:${row.flag}`;
+  return `ok:${showPayloadVariant(row.inner, row.payload, row.len, row.text)}`;
+}
+function freeResPayloadBool(row) {
+  if (row.tag === 0 && (row.inner === 3 || row.inner === 4) && row.payload) {
+    e.octo_free(row.payload);
+  }
+}
+function allocQwordRows(rows, words) {
+  const stride = words * 8;
+  const ptr = e.octo_alloc(BigInt(rows.length * stride));
+  rows.forEach((row, index) => {
+    const view = new DataView(e.memory.buffer);
+    row.forEach((word, slot) => {
+      view.setBigInt64(ptr + index * stride + slot * 8, BigInt(word), true);
+    });
+  });
+  return { ptr, len: rows.length };
+}
+function readOptPayloadRows(list) {
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    rows.push(readCOptPayload(list.ptr + index * 32));
+  }
+  return rows;
+}
+function readResPayloadIntRows(list) {
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    rows.push(readCResPayloadInt(list.ptr + index * 32));
+  }
+  return rows;
+}
+function readResIntPayloadRows(list) {
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    rows.push(readCResIntPayload(list.ptr + index * 32));
+  }
+  return rows;
+}
+function readResPayloadShapeRows(list) {
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    rows.push(readCResPayloadShape(list.ptr + index * 32));
+  }
+  return rows;
+}
+
+const payloadOptEchoOut = e.octo_alloc(32n);
+const payloadOptEchoName = allocString("hi");
+e.wasm_payload_opt_echo(
+  payloadOptEchoOut,
+  0n,
+  3n,
+  BigInt(payloadOptEchoName.ptr),
+  BigInt(payloadOptEchoName.len),
+);
+const payloadOptEcho = readCOptPayload(payloadOptEchoOut);
+check(showOptPayload(payloadOptEcho) === "some:[3,hi]", `payload opt echo ${showOptPayload(payloadOptEcho)}`);
+console.log(`wasm_payload_opt_echo=${showOptPayload(payloadOptEcho)}`);
+freeOptPayload(payloadOptEcho);
+e.octo_free(payloadOptEchoOut);
+
+const payloadOptEchoNoneOut = e.octo_alloc(32n);
+e.wasm_payload_opt_echo(payloadOptEchoNoneOut, 1n, 0n, 0n, 0n);
+const payloadOptEchoNone = readCOptPayload(payloadOptEchoNoneOut);
+check(payloadOptEchoNone.slot === 1, `payload opt echo none ${payloadOptEchoNone.slot}`);
+console.log(`wasm_payload_opt_echo_none=${showOptPayload(payloadOptEchoNone)}`);
+e.octo_free(payloadOptEchoNoneOut);
+
+function callPayloadOptMake(kind, text) {
+  const out = e.octo_alloc(32n);
+  const s = allocString(text);
+  e.wasm_payload_opt_make(out, BigInt(kind), s.ptr, BigInt(s.len));
+  e.octo_free(s.ptr);
+  const row = readCOptPayload(out);
+  return { out, row };
+}
+{
+  const none = callPayloadOptMake(-1, "nm");
+  check(showOptPayload(none.row) === "none", `payload opt make none ${showOptPayload(none.row)}`);
+  console.log(`wasm_payload_opt_make_none=${showOptPayload(none.row)}`);
+  e.octo_free(none.out);
+  const empty = callPayloadOptMake(0, "nm");
+  check(showOptPayload(empty.row) === "some:[0,0,0]", `payload opt make empty ${showOptPayload(empty.row)}`);
+  console.log(`wasm_payload_opt_make_empty=${showOptPayload(empty.row)}`);
+  e.octo_free(empty.out);
+  const num = callPayloadOptMake(1, "nm");
+  check(showOptPayload(num.row) === "some:[1,42,0]", `payload opt make num ${showOptPayload(num.row)}`);
+  console.log(`wasm_payload_opt_make_num=${showOptPayload(num.row)}`);
+  e.octo_free(num.out);
+  const flag = callPayloadOptMake(2, "nm");
+  check(showOptPayload(flag.row) === "some:[2,1,0]", `payload opt make flag ${showOptPayload(flag.row)}`);
+  console.log(`wasm_payload_opt_make_flag=${showOptPayload(flag.row)}`);
+  e.octo_free(flag.out);
+  const textRow = callPayloadOptMake(3, "tx");
+  check(showOptPayload(textRow.row) === "some:[3,tx]", `payload opt make text ${showOptPayload(textRow.row)}`);
+  console.log(`wasm_payload_opt_make_text=${showOptPayload(textRow.row)}`);
+  freeOptPayload(textRow.row);
+  e.octo_free(textRow.out);
+}
+
+const payloadOptLitOut = e.octo_alloc(32n);
+e.wasm_payload_opt_lit(payloadOptLitOut);
+const payloadOptLit = readCOptPayload(payloadOptLitOut);
+check(showOptPayload(payloadOptLit) === "some:[4,lit]", `payload opt lit ${showOptPayload(payloadOptLit)}`);
+console.log(`wasm_payload_opt_lit=${showOptPayload(payloadOptLit)}`);
+freeOptPayload(payloadOptLit);
+e.octo_free(payloadOptLitOut);
+
+const payloadResEchoOkOut = e.octo_alloc(32n);
+const payloadResEchoOkName = allocString("ab");
+e.wasm_payload_res_echo(
+  payloadResEchoOkOut,
+  0n,
+  3n,
+  BigInt(payloadResEchoOkName.ptr),
+  BigInt(payloadResEchoOkName.len),
+);
+const payloadResEchoOk = readCResPayloadInt(payloadResEchoOkOut);
+check(showResPayloadInt(payloadResEchoOk) === "ok:[3,ab]", `payload res echo ok ${showResPayloadInt(payloadResEchoOk)}`);
+console.log(`wasm_payload_res_echo_ok=${showResPayloadInt(payloadResEchoOk)}`);
+freeResPayloadInt(payloadResEchoOk);
+e.octo_free(payloadResEchoOkOut);
+
+const payloadResEchoErrOut = e.octo_alloc(32n);
+e.wasm_payload_res_echo(payloadResEchoErrOut, 1n, 9n, 0n, 0n);
+const payloadResEchoErr = readCResPayloadInt(payloadResEchoErrOut);
+check(showResPayloadInt(payloadResEchoErr) === "err:9", `payload res echo err ${showResPayloadInt(payloadResEchoErr)}`);
+console.log(`wasm_payload_res_echo_err=${showResPayloadInt(payloadResEchoErr)}`);
+e.octo_free(payloadResEchoErrOut);
+
+function callPayloadResMake(ok, text) {
+  const out = e.octo_alloc(32n);
+  const s = allocString(text);
+  e.wasm_payload_res_make(out, ok ? 1 : 0, s.ptr, BigInt(s.len));
+  e.octo_free(s.ptr);
+  const row = readCResPayloadInt(out);
+  return { out, row };
+}
+{
+  const okRow = callPayloadResMake(true, "mn");
+  check(showResPayloadInt(okRow.row) === "ok:[3,mn]", `payload res make ok ${showResPayloadInt(okRow.row)}`);
+  console.log(`wasm_payload_res_make_ok=${showResPayloadInt(okRow.row)}`);
+  freeResPayloadInt(okRow.row);
+  e.octo_free(okRow.out);
+  const errRow = callPayloadResMake(false, "zz");
+  check(showResPayloadInt(errRow.row) === "err:7", `payload res make err ${showResPayloadInt(errRow.row)}`);
+  console.log(`wasm_payload_res_make_err=${showResPayloadInt(errRow.row)}`);
+  e.octo_free(errRow.out);
+}
+
+const payloadResLitOut = e.octo_alloc(32n);
+e.wasm_payload_res_lit(payloadResLitOut);
+const payloadResLit = readCResPayloadInt(payloadResLitOut);
+check(showResPayloadInt(payloadResLit) === "ok:[4,ok!]", `payload res lit ${showResPayloadInt(payloadResLit)}`);
+console.log(`wasm_payload_res_lit=${showResPayloadInt(payloadResLit)}`);
+freeResPayloadInt(payloadResLit);
+e.octo_free(payloadResLitOut);
+
+const payloadResRevOkOut = e.octo_alloc(32n);
+e.wasm_payload_res_rev_echo(payloadResRevOkOut, 0n, 5n, 0n, 0n);
+const payloadResRevOk = readCResIntPayload(payloadResRevOkOut);
+check(showResIntPayload(payloadResRevOk) === "ok:5", `payload res rev ok ${showResIntPayload(payloadResRevOk)}`);
+console.log(`wasm_payload_res_rev_echo_ok=${showResIntPayload(payloadResRevOk)}`);
+e.octo_free(payloadResRevOkOut);
+
+const payloadResRevErrOut = e.octo_alloc(32n);
+const payloadResRevErrName = allocString("re");
+e.wasm_payload_res_rev_echo(
+  payloadResRevErrOut,
+  1n,
+  4n,
+  BigInt(payloadResRevErrName.ptr),
+  BigInt(payloadResRevErrName.len),
+);
+const payloadResRevErr = readCResIntPayload(payloadResRevErrOut);
+check(showResIntPayload(payloadResRevErr) === "err:[4,re]", `payload res rev err ${showResIntPayload(payloadResRevErr)}`);
+console.log(`wasm_payload_res_rev_echo_err=${showResIntPayload(payloadResRevErr)}`);
+freeResIntPayload(payloadResRevErr);
+e.octo_free(payloadResRevErrOut);
+
+const payloadResRevMakeOkOut = e.octo_alloc(32n);
+e.wasm_payload_res_rev_make(payloadResRevMakeOkOut, 1, 6n);
+const payloadResRevMakeOk = readCResIntPayload(payloadResRevMakeOkOut);
+check(showResIntPayload(payloadResRevMakeOk) === "ok:6", `payload res rev make ok ${showResIntPayload(payloadResRevMakeOk)}`);
+console.log(`wasm_payload_res_rev_make_ok=${showResIntPayload(payloadResRevMakeOk)}`);
+e.octo_free(payloadResRevMakeOkOut);
+
+const payloadResRevMakeErrOut = e.octo_alloc(32n);
+e.wasm_payload_res_rev_make(payloadResRevMakeErrOut, 0, 0n);
+const payloadResRevMakeErr = readCResIntPayload(payloadResRevMakeErrOut);
+check(showResIntPayload(payloadResRevMakeErr) === "err:[4,er]", `payload res rev make err ${showResIntPayload(payloadResRevMakeErr)}`);
+console.log(`wasm_payload_res_rev_make_err=${showResIntPayload(payloadResRevMakeErr)}`);
+freeResIntPayload(payloadResRevMakeErr);
+e.octo_free(payloadResRevMakeErrOut);
+
+const payloadResMixedOkOut = e.octo_alloc(32n);
+const payloadResMixedOkName = allocString("mix");
+e.wasm_payload_res_mixed_echo(
+  payloadResMixedOkOut,
+  0n,
+  3n,
+  BigInt(payloadResMixedOkName.ptr),
+  BigInt(payloadResMixedOkName.len),
+);
+const payloadResMixedOk = readCResPayloadShape(payloadResMixedOkOut);
+check(showResPayloadShape(payloadResMixedOk) === "ok:[3,mix]", `payload res mixed ok ${showResPayloadShape(payloadResMixedOk)}`);
+console.log(`wasm_payload_res_mixed_echo_ok=${showResPayloadShape(payloadResMixedOk)}`);
+freeResPayloadShape(payloadResMixedOk);
+e.octo_free(payloadResMixedOkOut);
+
+const payloadResMixedErrOut = e.octo_alloc(32n);
+e.wasm_payload_res_mixed_echo(payloadResMixedErrOut, 1n, 2n, 1n, 0n);
+const payloadResMixedErr = readCResPayloadShape(payloadResMixedErrOut);
+check(showResPayloadShape(payloadResMixedErr) === "err:[2,1]", `payload res mixed err ${showResPayloadShape(payloadResMixedErr)}`);
+console.log(`wasm_payload_res_mixed_echo_err=${showResPayloadShape(payloadResMixedErr)}`);
+e.octo_free(payloadResMixedErrOut);
+
+const payloadResBoolOkOut = e.octo_alloc(32n);
+const payloadResBoolOkName = allocString("bb");
+e.wasm_payload_res_bool_echo(
+  payloadResBoolOkOut,
+  0n,
+  3n,
+  BigInt(payloadResBoolOkName.ptr),
+  BigInt(payloadResBoolOkName.len),
+);
+const payloadResBoolOk = readCResPayloadBool(payloadResBoolOkOut);
+check(showResPayloadBool(payloadResBoolOk) === "ok:[3,bb]", `payload res bool ok ${showResPayloadBool(payloadResBoolOk)}`);
+console.log(`wasm_payload_res_bool_echo_ok=${showResPayloadBool(payloadResBoolOk)}`);
+freeResPayloadBool(payloadResBoolOk);
+e.octo_free(payloadResBoolOkOut);
+
+for (const [flag, expected] of [[1n, "err:1"], [0n, "err:0"]]) {
+  const out = e.octo_alloc(32n);
+  e.wasm_payload_res_bool_echo(out, 1n, flag, 0n, 0n);
+  const row = readCResPayloadBool(out);
+  check(showResPayloadBool(row) === expected, `payload res bool err ${showResPayloadBool(row)}`);
+  const name = flag === 1n ? "err" : "err_false";
+  console.log(`wasm_payload_res_bool_echo_${name}=${showResPayloadBool(row)}`);
+  e.octo_free(out);
+}
+
+const payloadOptRowsEchoText = allocString("ab");
+const payloadOptRowsEchoLit = allocString("lit");
+const payloadOptRowsEchoOut = e.octo_alloc(16n);
+const payloadOptRowsEchoInput = allocQwordRows(
+  [
+    [0, 3, BigInt(payloadOptRowsEchoText.ptr), BigInt(payloadOptRowsEchoText.len)],
+    [1, 0, 0, 0],
+    [0, 4, BigInt(payloadOptRowsEchoLit.ptr), BigInt(payloadOptRowsEchoLit.len)],
+  ],
+  4,
+);
+e.wasm_payload_opt_rows_echo(
+  payloadOptRowsEchoOut,
+  payloadOptRowsEchoInput.ptr,
+  BigInt(payloadOptRowsEchoInput.len),
+);
+const payloadOptRowsEchoList = readCList(payloadOptRowsEchoOut);
+const payloadOptRowsEcho = readOptPayloadRows(payloadOptRowsEchoList);
+const payloadOptRowsEchoTextRows = payloadOptRowsEcho.map(showOptPayload).join(";");
+check(
+  payloadOptRowsEchoTextRows === "some:[3,ab];none;some:[4,lit]",
+  `payload opt rows echo ${payloadOptRowsEchoTextRows}`,
+);
+console.log(`wasm_payload_opt_rows_echo=${payloadOptRowsEchoTextRows}`);
+for (const row of payloadOptRowsEcho) freeOptPayload(row);
+if (payloadOptRowsEchoList.ptr) e.octo_free(payloadOptRowsEchoList.ptr);
+e.octo_free(payloadOptRowsEchoOut);
+
+const payloadOptRowsMakeOut = e.octo_alloc(16n);
+e.wasm_payload_opt_rows_make(payloadOptRowsMakeOut);
+const payloadOptRowsMakeList = readCList(payloadOptRowsMakeOut);
+const payloadOptRowsMake = readOptPayloadRows(payloadOptRowsMakeList);
+const payloadOptRowsMakeText = payloadOptRowsMake.map(showOptPayload).join(";");
+check(
+  payloadOptRowsMakeText === "some:[3,ab];none;some:[4,z]",
+  `payload opt rows make ${payloadOptRowsMakeText}`,
+);
+console.log(`wasm_payload_opt_rows_make=${payloadOptRowsMakeText}`);
+for (const row of payloadOptRowsMake) freeOptPayload(row);
+if (payloadOptRowsMakeList.ptr) e.octo_free(payloadOptRowsMakeList.ptr);
+e.octo_free(payloadOptRowsMakeOut);
+
+const payloadResRowsEchoText = allocString("c");
+const payloadResRowsEchoOut = e.octo_alloc(16n);
+const payloadResRowsEchoInput = allocQwordRows(
+  [
+    [0, 3, BigInt(payloadResRowsEchoText.ptr), BigInt(payloadResRowsEchoText.len)],
+    [1, 4, 0, 0],
+    [0, 0, 0, 0],
+  ],
+  4,
+);
+e.wasm_payload_res_rows_echo(
+  payloadResRowsEchoOut,
+  payloadResRowsEchoInput.ptr,
+  BigInt(payloadResRowsEchoInput.len),
+);
+const payloadResRowsEchoList = readCList(payloadResRowsEchoOut);
+const payloadResRowsEcho = readResPayloadIntRows(payloadResRowsEchoList);
+const payloadResRowsEchoTextRows = payloadResRowsEcho.map(showResPayloadInt).join(";");
+check(
+  payloadResRowsEchoTextRows === "ok:[3,c];err:4;ok:[0,0,0]",
+  `payload res rows echo ${payloadResRowsEchoTextRows}`,
+);
+console.log(`wasm_payload_res_rows_echo=${payloadResRowsEchoTextRows}`);
+for (const row of payloadResRowsEcho) freeResPayloadInt(row);
+if (payloadResRowsEchoList.ptr) e.octo_free(payloadResRowsEchoList.ptr);
+e.octo_free(payloadResRowsEchoOut);
+
+const payloadResRowsMakeOut = e.octo_alloc(16n);
+e.wasm_payload_res_rows_make(payloadResRowsMakeOut);
+const payloadResRowsMakeList = readCList(payloadResRowsMakeOut);
+const payloadResRowsMake = readResPayloadIntRows(payloadResRowsMakeList);
+const payloadResRowsMakeText = payloadResRowsMake.map(showResPayloadInt).join(";");
+check(
+  payloadResRowsMakeText === "ok:[3,mn];err:8;ok:[0,0,0]",
+  `payload res rows make ${payloadResRowsMakeText}`,
+);
+console.log(`wasm_payload_res_rows_make=${payloadResRowsMakeText}`);
+for (const row of payloadResRowsMake) freeResPayloadInt(row);
+if (payloadResRowsMakeList.ptr) e.octo_free(payloadResRowsMakeList.ptr);
+e.octo_free(payloadResRowsMakeOut);
+
+const payloadResRevRowsEchoText = allocString("ry");
+const payloadResRevRowsEchoOut = e.octo_alloc(16n);
+const payloadResRevRowsEchoInput = allocQwordRows(
+  [
+    [0, 2, 0, 0],
+    [1, 4, BigInt(payloadResRevRowsEchoText.ptr), BigInt(payloadResRevRowsEchoText.len)],
+  ],
+  4,
+);
+e.wasm_payload_res_rev_rows_echo(
+  payloadResRevRowsEchoOut,
+  payloadResRevRowsEchoInput.ptr,
+  BigInt(payloadResRevRowsEchoInput.len),
+);
+const payloadResRevRowsEchoList = readCList(payloadResRevRowsEchoOut);
+const payloadResRevRowsEcho = readResIntPayloadRows(payloadResRevRowsEchoList);
+const payloadResRevRowsEchoTextRows = payloadResRevRowsEcho.map(showResIntPayload).join(";");
+check(
+  payloadResRevRowsEchoTextRows === "ok:2;err:[4,ry]",
+  `payload res rev rows echo ${payloadResRevRowsEchoTextRows}`,
+);
+console.log(`wasm_payload_res_rev_rows_echo=${payloadResRevRowsEchoTextRows}`);
+for (const row of payloadResRevRowsEcho) freeResIntPayload(row);
+if (payloadResRevRowsEchoList.ptr) e.octo_free(payloadResRevRowsEchoList.ptr);
+e.octo_free(payloadResRevRowsEchoOut);
+
+const payloadResMixedRowsEchoText = allocString("mm");
+const payloadResMixedRowsEchoOut = e.octo_alloc(16n);
+const payloadResMixedRowsEchoInput = allocQwordRows(
+  [
+    [0, 3, BigInt(payloadResMixedRowsEchoText.ptr), BigInt(payloadResMixedRowsEchoText.len)],
+    [1, 1, 5, 0],
+  ],
+  4,
+);
+e.wasm_payload_res_mixed_rows_echo(
+  payloadResMixedRowsEchoOut,
+  payloadResMixedRowsEchoInput.ptr,
+  BigInt(payloadResMixedRowsEchoInput.len),
+);
+const payloadResMixedRowsEchoList = readCList(payloadResMixedRowsEchoOut);
+const payloadResMixedRowsEcho = readResPayloadShapeRows(payloadResMixedRowsEchoList);
+const payloadResMixedRowsEchoTextRows = payloadResMixedRowsEcho.map(showResPayloadShape).join(";");
+check(
+  payloadResMixedRowsEchoTextRows === "ok:[3,mm];err:[1,5]",
+  `payload res mixed rows echo ${payloadResMixedRowsEchoTextRows}`,
+);
+console.log(`wasm_payload_res_mixed_rows_echo=${payloadResMixedRowsEchoTextRows}`);
+for (const row of payloadResMixedRowsEcho) freeResPayloadShape(row);
+if (payloadResMixedRowsEchoList.ptr) e.octo_free(payloadResMixedRowsEchoList.ptr);
+e.octo_free(payloadResMixedRowsEchoOut);
+
 e.octo_runtime_finish();
 console.log("wasm_finish=ok");
 

@@ -547,7 +547,7 @@ fn is_c_abi_pure_scalar_option_chain(ty: &Type) -> bool {
 fn is_c_abi_scalar_enum_payload(ty: &Type) -> bool {
     match ty {
         Type::Int | Type::Bool => true,
-        Type::Enum { .. } => is_c_abi_scalar_user_enum_payload(ty),
+        Type::Enum { .. } => is_c_abi_scalar_user_enum_payload(ty) || is_c_abi_affine_user_enum(ty),
         Type::Option(_) => is_c_abi_safe_enum_option_side(ty),
         Type::Result(ok, err) => {
             is_c_abi_safe_enum_composite_side(ok) && is_c_abi_safe_enum_composite_side(err)
@@ -563,7 +563,9 @@ fn is_c_abi_scalar_enum_payload(ty: &Type) -> bool {
 fn is_c_abi_scalar_enum_list_payload(ty: &Type) -> bool {
     match ty {
         Type::Int | Type::Bool => true,
-        Type::Enum { .. } => is_c_abi_scalar_user_enum_list_payload(ty),
+        Type::Enum { .. } => {
+            is_c_abi_scalar_user_enum_list_payload(ty) || is_c_abi_affine_user_enum(ty)
+        }
         Type::Option(_) => is_c_abi_safe_enum_option_side(ty),
         Type::Result(ok, err) => {
             is_c_abi_safe_enum_composite_side(ok) && is_c_abi_safe_enum_composite_side(err)
@@ -598,6 +600,19 @@ fn is_c_abi_scalar_user_enum_payload(ty: &Type) -> bool {
 /// D419).
 fn is_c_abi_scalar_user_enum_list_payload(ty: &Type) -> bool {
     is_c_abi_scalar_user_enum(ty)
+}
+
+/// True when `ty` is an `Option`/`Result` whose payload enum is a scalar or
+/// affine user enum (D357, D419, D429); affine enum payloads carry owned
+/// `Str` buffers across the C ABI like standalone affine enums.
+fn is_c_abi_affine_user_enum_payload(ty: &Type) -> bool {
+    match ty {
+        Type::Option(inner) => is_c_abi_affine_user_enum(inner.as_ref()),
+        Type::Result(ok, err) => {
+            is_c_abi_affine_user_enum(ok.as_ref()) || is_c_abi_affine_user_enum(err.as_ref())
+        }
+        _ => false,
+    }
 }
 
 /// True for a user enum with the D346 affine C-ABI list-row profile: at
@@ -796,7 +811,10 @@ fn rust_abi_param_class(ty: &Type) -> AbiClass {
 }
 
 fn c_abi_ownership(ty: &Type, is_return: bool) -> AbiOwnership {
-    if is_c_abi_affine_struct_payload(ty) || is_c_abi_affine_tuple_payload(ty) {
+    if is_c_abi_affine_struct_payload(ty)
+        || is_c_abi_affine_tuple_payload(ty)
+        || is_c_abi_affine_user_enum_payload(ty)
+    {
         return if is_return {
             AbiOwnership::CallerOwned
         } else {
@@ -3462,6 +3480,56 @@ mod tests {
             affine_enum_value_sig.ret_ownership,
             AbiOwnership::CallerOwned
         );
+        // D429: affine user enums are owned Option/Result payloads and list
+        // rows, including mixed scalar/affine enum Result sides.
+        let msg_ty = Type::Enum {
+            name: "Msg".to_string(),
+            variants: vec![vec![Type::Str], vec![Type::Int], vec![]],
+        };
+        for (ty, class) in [
+            (Type::Option(Box::new(msg_ty.clone())), AbiClass::EnumOption),
+            (
+                Type::Result(Box::new(msg_ty.clone()), Box::new(Type::Int)),
+                AbiClass::EnumResult,
+            ),
+            (
+                Type::Result(Box::new(Type::Int), Box::new(msg_ty.clone())),
+                AbiClass::EnumResult,
+            ),
+            (
+                Type::Result(Box::new(msg_ty.clone()), Box::new(msg_ty.clone())),
+                AbiClass::EnumResult,
+            ),
+            (
+                Type::List(Box::new(Type::Option(Box::new(msg_ty.clone())))),
+                AbiClass::List,
+            ),
+            (
+                Type::List(Box::new(Type::Result(
+                    Box::new(msg_ty.clone()),
+                    Box::new(Type::Int),
+                ))),
+                AbiClass::List,
+            ),
+        ] {
+            let sig = Function {
+                symbol: "octo_fn_affine_enum_payload".to_string(),
+                entry: 0,
+                params: vec![(VReg(0), ty.clone())],
+                ret_ty: ty,
+                blocks: vec![Block {
+                    id: 0,
+                    insts: Vec::new(),
+                    terminator: Terminator::Return(None),
+                }],
+            }
+            .export_signature(AbiFlavor::C, "affine_enum_payload")
+            .expect("affine user enum payload C signature");
+            assert_eq!(sig.params[0].abi_class, class);
+            assert_eq!(sig.params[0].ownership, AbiOwnership::Owned);
+            assert_eq!(sig.ret_class, class);
+            assert_eq!(sig.ret_ownership, AbiOwnership::CallerOwned);
+        }
         // D426: affine user struct values and list elements are owned values.
         let affine_struct = Type::Struct {
             name: "Rec".to_string(),
@@ -4301,7 +4369,7 @@ mod tests {
                 VReg(0),
                 Type::Option(Box::new(Type::Enum {
                     name: "Msg".to_string(),
-                    variants: vec![vec![Type::Str]],
+                    variants: vec![vec![Type::Str, Type::Int]],
                 })),
             )],
             ret_ty: Type::Unit,

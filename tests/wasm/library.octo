@@ -457,6 +457,70 @@ export "C" def wasm_payload_rows_make() -> List[Payload]:
     text: Str = "x" + "y"
     return [Payload.Empty, Payload.Number(4), Payload.Enabled(True), Payload.Text(text), Payload.Label("zz")]
 
+export "C" def wasm_payload_opt_echo(x: Option[Payload]) -> Option[Payload]:
+    return x
+
+export "C" def wasm_payload_opt_make(kind: Int, s: Str) -> Option[Payload]:
+    if kind < 0:
+        none: Option[Payload] = None
+        return none
+    if kind == 0:
+        return Some(Payload.Empty)
+    if kind == 1:
+        return Some(Payload.Number(42))
+    if kind == 2:
+        return Some(Payload.Enabled(True))
+    return Some(Payload.Text(s))
+
+export "C" def wasm_payload_opt_lit() -> Option[Payload]:
+    return Some(Payload.Label("lit"))
+
+export "C" def wasm_payload_res_echo(x: Result[Payload, Int]) -> Result[Payload, Int]:
+    return x
+
+export "C" def wasm_payload_res_make(ok: Bool, s: Str) -> Result[Payload, Int]:
+    if ok:
+        return Ok(Payload.Text(s))
+    return Err(7)
+
+export "C" def wasm_payload_res_lit() -> Result[Payload, Int]:
+    return Ok(Payload.Label("ok" + "!"))
+
+export "C" def wasm_payload_res_rev_echo(x: Result[Int, Payload]) -> Result[Int, Payload]:
+    return x
+
+export "C" def wasm_payload_res_rev_make(ok: Bool, n: Int) -> Result[Int, Payload]:
+    if ok:
+        return Ok(n)
+    return Err(Payload.Label("e" + "r"))
+
+export "C" def wasm_payload_res_mixed_echo(x: Result[Payload, Shape]) -> Result[Payload, Shape]:
+    return x
+
+export "C" def wasm_payload_res_bool_echo(x: Result[Payload, Bool]) -> Result[Payload, Bool]:
+    return x
+
+export "C" def wasm_payload_opt_rows_echo(xs: List[Option[Payload]]) -> List[Option[Payload]]:
+    return xs
+
+export "C" def wasm_payload_opt_rows_make() -> List[Option[Payload]]:
+    none_row: Option[Payload] = None
+    text: Str = "a" + "b"
+    return [Some(Payload.Text(text)), none_row, Some(Payload.Label("z"))]
+
+export "C" def wasm_payload_res_rows_echo(xs: List[Result[Payload, Int]]) -> List[Result[Payload, Int]]:
+    return xs
+
+export "C" def wasm_payload_res_rows_make() -> List[Result[Payload, Int]]:
+    text: Str = "m" + "n"
+    return [Ok(Payload.Text(text)), Err(8), Ok(Payload.Empty)]
+
+export "C" def wasm_payload_res_rev_rows_echo(xs: List[Result[Int, Payload]]) -> List[Result[Int, Payload]]:
+    return xs
+
+export "C" def wasm_payload_res_mixed_rows_echo(xs: List[Result[Payload, Shape]]) -> List[Result[Payload, Shape]]:
+    return xs
+
 struct WasmRec:
     id: Int
     name: Str

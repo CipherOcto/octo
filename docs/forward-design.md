@@ -2885,7 +2885,16 @@ changes them.
    payload values and `List[...]` rows with
    `%T.COptionStruct_<Name>`/`%T.CResultStruct_<Ok>_<Err>` rows, shared
    `abi.rs` SysV memory placement, LLVM/owned conversions, and
-   differential/wasm fixtures. D393
+   differential/wasm fixtures; D428 admits affine structural tuples with
+   `Int`/`Bool`/`Str` leaves and at least one `Str` leaf as standalone
+   values, list elements, and `Option`/`Result` payload values and list rows
+   with `%T.CTupleAffine<W>` and widened
+   `%T.COptionTuple_A<W>`/`%T.CResultTuple_<OkTag>_<ErrTag>` rows, shared
+   SysV memory placement, and LLVM/owned/wasm conversions; D429 admits
+   affine-payload user enums as `Option`/`Result` payload values and list
+   rows, including mixed scalar/affine-enum and plain `Int`/`Bool` `Result`
+   sides, with widened `%T.COptionEnum_<Name>`/`%T.CResultEnum_<Ok>_<Err>`
+   rows, shared SysV memory placement, and LLVM/owned/wasm conversions. D393
    removes the six-GP
    parameter limit for the existing classified C shapes through the shared
    SysV planner (scalar stack arguments, memory aggregates, whole-value
@@ -3787,7 +3796,11 @@ the worker execution breakdown.
    `Str` leaf as standalone values, list elements, and `Option`/`Result`
    payload values and list rows with `%T.CTupleAffine<W>` and widened
    `%T.COptionTuple_A<W>`/`%T.CResultTuple_<OkTag>_<ErrTag>` rows, shared
-   SysV memory placement, and LLVM/owned/wasm conversions.
+   SysV memory placement, and LLVM/owned/wasm conversions; D429 extends the
+   same classification, row sizing, ownership transfer/cloning, and list-row
+   conversion to `Option`/`Result` values and list rows over affine-payload
+   user enums, including mixed scalar/affine-enum and plain `Int`/`Bool`
+   `Result` sides.
 3. **C8.3 profiles, targets, modules, native tests (P5–P8).** Forward
    `TargetProfile::clang_flags()` through owned assembly exe/library/link/
    rust-crate paths in `driver.rs` and remove owned profile gates in
@@ -3895,7 +3908,11 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    rows over affine user structs; D428 extends the same classification,
    `%T.CTupleAffine<W>` row layout, widened tuple-payload rows, ownership
    transfer/cloning, and list-row conversion to affine structural tuples
-   with `Int`/`Bool`/`Str` leaves and at least one `Str` leaf.
+   with `Int`/`Bool`/`Str` leaves and at least one `Str` leaf; D429 extends
+   the same `Option`/`Result` payload/row classification, row sizing,
+   ownership transfer/cloning, and list-row conversion to affine-payload
+   user enums, including mixed scalar/affine-enum and plain `Int`/`Bool`
+   `Result` sides.
 2. **C9.2 widen parameter/return budgets across backends.** Add SysV stack
    argument/return handling through shared `FnAbi` descriptors in LLVM and
    owned wrappers/calls, keep wasm flattening consistent, and remove
@@ -4010,7 +4027,16 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    `wasm_tup_res_echo`, `wasm_tup_res_make`, `wasm_tup_res_rows_echo`, and
    `wasm_tup_res_rows_make` exports for affine structural tuple values,
    `Option`/`Result` payloads, and list rows with host checks and refreshed
-   snapshots.
+   snapshots; D429 adds `wasm_payload_opt_echo`, `wasm_payload_opt_make`,
+   `wasm_payload_opt_lit`, `wasm_payload_res_echo`, `wasm_payload_res_make`,
+   `wasm_payload_res_lit`, `wasm_payload_res_rev_echo`,
+   `wasm_payload_res_rev_make`, `wasm_payload_res_mixed_echo`,
+   `wasm_payload_res_bool_echo`, `wasm_payload_opt_rows_echo`,
+   `wasm_payload_opt_rows_make`, `wasm_payload_res_rows_echo`,
+   `wasm_payload_res_rows_make`, `wasm_payload_res_rev_rows_echo`, and
+   `wasm_payload_res_mixed_rows_echo` exports for affine user-enum
+   `Option`/`Result` payload values and list rows with host checks and
+   refreshed snapshots.
 
 ### C10 — Tooling, context interfaces, verification, benchmarks, and rollout
 

@@ -1415,7 +1415,8 @@ explicit `E0001` diagnostic and keeps user type names program-global
     user-enum list rows, standalone scalar- and affine-payload user-enum
     values (D343–D348, D418 for multi-field scalar user enums), enum-payload
     `Option`/`Result` values and rows over multi-field scalar user enums
-    (D419), struct- and tuple-payload `Option`/`Result` values and rows over
+    (D419) and affine-payload user enums (D429), struct- and tuple-payload
+    `Option`/`Result` values and rows over
     any scalar struct field count or scalar tuple arity and recursively
     nested scalar tuples (D420/D423), standalone
     fixed-width scalar vectors and their list
@@ -1464,7 +1465,13 @@ explicit `E0001` diagnostic and keeps user type names program-global
     `List[Option[E]]`/`List[Result[E1, E2]]`, nested lists, and
     `Option[List[...]]` compositions with fixed 24-byte C rows for narrow
     payloads, widened rows for multi-field scalar user enums (D419), and
-    matching stride-aware internal rows), and standalone mixed scalar/`Str` `Result`
+    matching stride-aware internal rows), and affine-payload user enum
+    `Option`/`Result` values and list rows (D429: `%T.CEnumAffine`
+    contributes three payload words to widened
+    `%T.COptionEnum_<Name>`/`%T.CResultEnum_<Ok>_<Err>` rows of
+    `1 + max(payload C words)` with mixed scalar/affine-enum and plain
+    `Int`/`Bool` `Result` sides, guarded active-side `Str` transfer/clone,
+    and zeroed inactive/short-side words), and standalone mixed scalar/`Str` `Result`
     values (D359: `Result[Int|Bool, Str]` and `Result[Str, Int|Bool]` as
     24-byte `%T.CResultMixed` aggregates with normalized tags and zeroed
     inactive payload words), and those mixed scalar/`Str` `Result` values as
@@ -2148,6 +2155,28 @@ explicit `E0001` diagnostic and keeps user type names program-global
   standalone affine user-enum values and list rows (D348), and the
   freestanding wasm runtime supplies `memset`/`memcpy`/`memmove`/`memcmp`
   for compiler-generated optimization libcalls (D348).
+  Affine-payload user enums are also admitted by D429 as `Option[E]`/
+  `Result[E1, E2]` payload values and `List[Option[E]]`/`List[Result[E1, E2]]`
+  rows (including mixed scalar/affine-enum `Result` sides and plain
+  `Int`/`Bool` mixed `Result` sides), while nested compositions over user
+  enums such as `Option[Option[E]]` and nested/other aggregate enum fields
+  remain rejected. An affine payload contributes its three-word
+  `%T.CEnumAffine` C row, so `%T.COptionEnum_<Name>`/
+  `%T.CResultEnum_<Ok>_<Err>` rows widen to `1 + max(payload C words)` words
+  with the leading normalized `0`/`1` tag; only the active side's `Str`
+  buffers transfer or clone with `octo_str_clone`, inactive `None`/short-side
+  words are zeroed, incoming active `Str` words become owning internal
+  values, and the affine payload is zero-padded to the wider C side in both
+  directions. Forward LLVM conversions branch (`cond_br`) so an inactive
+  affine payload is never cloned or consumed, while reverse conversions stay
+  branchless because inactive payloads are not dropped. Affine-enum
+  `Option`/`Result` values and their list rows are non-Copy owned/caller-owned
+  in machine IR and owned code, so extern arguments lower to
+  `CallArg::Owned(OwnedVal::Local)` and owned codegen clears the enum drop
+  flag after conversion; standalone rows cross by memory through shared
+  `abi.rs` SysV `byval`/hidden-`sret` descriptors and wasm32 uses an
+  out-pointer plus one flattened `i64` per row word with padded C list
+  strides against the internal enum layout stride.
   Structs other than standalone scalar user structs with `Int`/`Bool` fields
   and list elements of those structs (D353/D354/D416), standalone affine user
   structs with `Int`/`Bool`/`Str` fields containing at least one `Str` and
@@ -2157,10 +2186,11 @@ explicit `E0001` diagnostic and keeps user type names program-global
   values (D356/D420), `Option`/`Result` payloads of affine user structs
   (D427),
   standalone `Option`/`Result` payloads of
-  scalar-payload user enums or built-in scalar `Option`/`Result` payloads
-  (D357/D361), list rows of those enum-payload `Option`/`Result` values
-  (D358/D362/D419, including built-in scalar `Option`/`Result` payloads and
-  any-width scalar user enums),
+  scalar-payload or affine-payload user enums or built-in scalar
+  `Option`/`Result` payloads (D357/D361/D429), list rows of those
+  enum-payload `Option`/`Result` values (D358/D362/D419/D429, including
+  built-in scalar `Option`/`Result` payloads, any-width scalar user enums,
+  and affine user enums),
   non-`Int`/`Bool` or nested-payload user enums (as list elements,
   standalone signatures, or `Option`/`Result` payloads), structural tuples
   other than
@@ -2819,7 +2849,8 @@ path in trap strings) and snapshotted exactly.
   parity from D329, C-ABI lists of scalar-payload user-enum elements from
   D343, standalone scalar-payload user-enum values from D344, C-ABI lists of
   affine-payload user-enum elements from D346, standalone affine-payload
-  user-enum values from D347, standalone mixed scalar/`Str` `Result` values
+  user-enum values from D347, affine-payload user-enum `Option`/`Result`
+  values and list rows from D429, standalone mixed scalar/`Str` `Result` values
   from D359, their C-ABI list rows from D360, standalone enum-shaped
   `Option`/`Result` values over built-in scalar `Option`/`Result` payloads
   from D361, their C-ABI list rows from D362, depth-three and deeper scalar

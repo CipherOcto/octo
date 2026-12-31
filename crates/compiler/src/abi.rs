@@ -874,17 +874,37 @@ pub(crate) fn is_c_abi_scalar_user_enum_list_payload_type(ty: &Ty, defs: TypeDef
     is_c_abi_scalar_user_enum_type(ty, defs)
 }
 
+/// True when `ty` is a scalar or affine user enum admissible as a standalone
+/// `Option`/`Result` C-ABI payload (D357, D419, D429): a scalar enum with any
+/// number of `Int`/`Bool` fields per variant, or an affine enum with zero or
+/// one `Int`/`Bool`/`Str` field per variant and at least one `Str` variant.
+/// Both use widened `1 + max(payload C words)` rows; an affine enum payload
+/// contributes its three-word `%T.CEnumAffine` C row.
+pub(crate) fn is_c_abi_user_enum_payload_type(ty: &Ty, defs: TypeDefs<'_>) -> bool {
+    is_c_abi_scalar_user_enum_payload_type(ty, defs) || is_c_abi_affine_user_enum_type(ty, defs)
+}
+
+/// True when `ty` is a scalar or affine user enum admissible as an
+/// `Option`/`Result` C-ABI list-row payload (D357, D419, D429). List rows
+/// widen with the payload's C row words exactly like standalone values.
+pub(crate) fn is_c_abi_user_enum_list_payload_type(ty: &Ty, defs: TypeDefs<'_>) -> bool {
+    is_c_abi_scalar_user_enum_list_payload_type(ty, defs)
+        || is_c_abi_affine_user_enum_type(ty, defs)
+}
+
 /// C-row qword count of a scalar enum-shaped payload stored inside an
-/// `Option`/`Result` C-ABI row (D361, D419, D424, D425): a user enum uses
-/// its D418 C row width (`%T.CEnum` or `%T.CEnum_<Name>`), built-in scalar
-/// `Option`/`Result` payloads and plain `Int`/`Bool` mixed-`Result` sides
-/// use their conceptual two-word side row (`{value, 0}` for plain scalars),
-/// and nested safe enum-shaped compositions add one outer tag word to the
-/// payload side width (`1 + inner words` for `Option`, `1 + max(ok, err)`
-/// for non-scalar `Result`).
+/// `Option`/`Result` C-ABI row (D361, D419, D424, D425, D429): a scalar user
+/// enum uses its D418 C row width (`%T.CEnum` or `%T.CEnum_<Name>`), an
+/// affine user enum uses its D346 three-word `%T.CEnumAffine` row, built-in
+/// scalar `Option`/`Result` payloads and plain `Int`/`Bool` mixed-`Result`
+/// sides use their conceptual two-word side row (`{value, 0}` for plain
+/// scalars), and nested safe enum-shaped compositions add one outer tag word
+/// to the payload side width (`1 + inner words` for `Option`,
+/// `1 + max(ok, err)` for non-scalar `Result`).
 pub(crate) fn c_abi_enum_payload_c_words(ty: &Ty, defs: TypeDefs<'_>) -> Option<usize> {
     match ty {
         Ty::Int | Ty::Bool => Some(2),
+        Ty::Enum(_) if is_c_abi_affine_user_enum_type(ty, defs) => Some(3),
         Ty::Enum(_) => {
             c_abi_scalar_user_enum_max_fields(ty, defs).map(c_abi_scalar_user_enum_c_words)
         }
@@ -2297,6 +2317,37 @@ mod tests {
         assert!(is_c_abi_affine_user_enum_type(&msg, defs));
         assert!(is_c_abi_affine_user_enum_type(&all_text, defs));
         assert!(!is_c_abi_scalar_user_enum_type(&msg, defs));
+        // D429: affine user enums are Option/Result payloads with three-word
+        // enum C rows widened to `1 + 3` words.
+        for ty in [&msg, &all_text] {
+            assert!(is_c_abi_user_enum_payload_type(ty, defs));
+            assert!(is_c_abi_user_enum_list_payload_type(ty, defs));
+            assert!(!is_c_abi_scalar_user_enum_payload_type(ty, defs));
+            assert_eq!(c_abi_enum_payload_c_words(ty, defs), Some(3));
+        }
+        let msg_opt = option(msg.clone());
+        let int_msg_res = result(Ty::Int, msg.clone());
+        let msg_int_res = result(msg.clone(), Ty::Int);
+        let msg_msg_res = result(msg.clone(), all_text.clone());
+        assert_eq!(c_abi_class(&msg_opt), CAbiClass::EnumOption);
+        assert_eq!(c_abi_enum_option_c_words(&msg_opt, defs), Some(4));
+        assert_eq!(c_abi_class(&int_msg_res), CAbiClass::EnumResult);
+        assert_eq!(c_abi_enum_result_c_words(&int_msg_res, defs), Some(4));
+        assert_eq!(c_abi_enum_result_c_words(&msg_int_res, defs), Some(4));
+        assert_eq!(c_abi_enum_result_c_words(&msg_msg_res, defs), Some(4));
+        assert_eq!(c_abi_large_bytes_with_defs(&msg_opt, defs), 32);
+        assert_eq!(c_abi_large_bytes_with_defs(&msg_msg_res, defs), 32);
+        for list_ty in [
+            list(msg_opt.clone()),
+            list(int_msg_res.clone()),
+            list(msg_msg_res.clone()),
+        ] {
+            assert_eq!(c_abi_class(&list_ty), CAbiClass::List, "{list_ty:?}");
+            assert!(is_c_abi_type(&list_ty), "{list_ty:?}");
+        }
+        assert!(is_c_abi_type(&msg_opt));
+        assert!(!is_c_abi_type(&option(msg_opt)));
+        assert!(!is_c_abi_type(&result(msg.clone(), Ty::Str)));
         assert!(!is_c_abi_affine_user_enum_type(&Ty::Int, defs));
         assert!(!is_c_abi_affine_user_enum_type(
             &Ty::Enum("Missing".to_string()),

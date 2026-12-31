@@ -1131,7 +1131,12 @@ semantics, tests, and measurements.
      admits recursively nested safe enum-shaped scalar `Option`/`Result`
      compositions over nested scalar option chains and plain scalars as
      standalone values and `List[...]` rows with recursive per-side row widths
-     and recursively tagged named rows.
+     and recursively tagged named rows, and D426 admits affine user structs
+     whose fields are `Int`/`Bool`/`Str` with at least one `Str` field as
+     standalone C-ABI values and list elements with
+     `%T.CStructAffine_<Name>` memory rows of `max(3, words)` `i64` words,
+     shared `abi.rs` `byval`/hidden-`sret` placement, LLVM/owned/wasm
+     conversions, and differential/wasm fixtures.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

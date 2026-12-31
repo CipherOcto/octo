@@ -19,27 +19,27 @@ mod ir;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use crate::abi::{
-    CAbiArgLocation, CAbiArgPassing, MAX_NESTED_OPTION_CHAIN_DEPTH, c_abi_enum_option_c_words,
-    c_abi_enum_payload_c_words, c_abi_enum_result_c_words, c_abi_large_bytes_with_defs,
-    c_abi_nested_scalar_option_depth, c_abi_nested_str_option_depth, c_abi_scalar_struct_c_words,
-    c_abi_scalar_struct_is_memory, c_abi_scalar_struct_passing, c_abi_scalar_tuple_arity,
-    c_abi_scalar_tuple_is_memory, c_abi_scalar_tuple_passing, c_abi_scalar_user_enum_c_words,
-    c_abi_scalar_user_enum_is_memory, c_abi_scalar_user_enum_max_fields,
-    c_abi_scalar_user_enum_passing, c_abi_struct_option_c_words, c_abi_struct_result_c_words,
-    c_abi_tuple_option_c_words, c_abi_tuple_result_c_words, c_abi_vector_option_c_words,
-    c_abi_vector_payload_c_words, c_abi_vector_result_c_words, is_c_abi_affine_user_enum_type,
-    is_c_abi_enum_option_type, is_c_abi_enum_result_type, is_c_abi_large_option_type,
-    is_c_abi_large_result_type, is_c_abi_list_element_type, is_c_abi_list_option_type,
-    is_c_abi_mixed_result_option_type, is_c_abi_mixed_str_result_type,
-    is_c_abi_nested_scalar_option_type, is_c_abi_nested_str_option_type,
-    is_c_abi_option_str_result_option_type, is_c_abi_option_str_result_type, is_c_abi_option_type,
-    is_c_abi_result_type, is_c_abi_scalar_option_bool_leaf, is_c_abi_scalar_option_type,
-    is_c_abi_scalar_result_type, is_c_abi_scalar_struct_type, is_c_abi_scalar_tuple_payload_type,
-    is_c_abi_scalar_tuple_type, is_c_abi_scalar_user_enum_type, is_c_abi_scalar_vector_type,
-    is_c_abi_str_option_type, is_c_abi_str_result_option_type, is_c_abi_str_result_type,
-    is_c_abi_struct_option_type, is_c_abi_struct_result_type, is_c_abi_tuple_option_type,
-    is_c_abi_tuple_result_type, is_c_abi_vector_option_type, is_c_abi_vector_result_type,
-    sysv_call_layout,
+    CAbiArgLocation, CAbiArgPassing, MAX_NESTED_OPTION_CHAIN_DEPTH, c_abi_affine_struct_c_words,
+    c_abi_affine_struct_passing, c_abi_enum_option_c_words, c_abi_enum_payload_c_words,
+    c_abi_enum_result_c_words, c_abi_large_bytes_with_defs, c_abi_nested_scalar_option_depth,
+    c_abi_nested_str_option_depth, c_abi_scalar_struct_c_words, c_abi_scalar_struct_is_memory,
+    c_abi_scalar_struct_passing, c_abi_scalar_tuple_arity, c_abi_scalar_tuple_is_memory,
+    c_abi_scalar_tuple_passing, c_abi_scalar_user_enum_c_words, c_abi_scalar_user_enum_is_memory,
+    c_abi_scalar_user_enum_max_fields, c_abi_scalar_user_enum_passing, c_abi_struct_option_c_words,
+    c_abi_struct_result_c_words, c_abi_tuple_option_c_words, c_abi_tuple_result_c_words,
+    c_abi_vector_option_c_words, c_abi_vector_payload_c_words, c_abi_vector_result_c_words,
+    is_c_abi_affine_struct_type, is_c_abi_affine_user_enum_type, is_c_abi_enum_option_type,
+    is_c_abi_enum_result_type, is_c_abi_large_option_type, is_c_abi_large_result_type,
+    is_c_abi_list_element_type, is_c_abi_list_option_type, is_c_abi_mixed_result_option_type,
+    is_c_abi_mixed_str_result_type, is_c_abi_nested_scalar_option_type,
+    is_c_abi_nested_str_option_type, is_c_abi_option_str_result_option_type,
+    is_c_abi_option_str_result_type, is_c_abi_option_type, is_c_abi_result_type,
+    is_c_abi_scalar_option_bool_leaf, is_c_abi_scalar_option_type, is_c_abi_scalar_result_type,
+    is_c_abi_scalar_struct_type, is_c_abi_scalar_tuple_payload_type, is_c_abi_scalar_tuple_type,
+    is_c_abi_scalar_user_enum_type, is_c_abi_scalar_vector_type, is_c_abi_str_option_type,
+    is_c_abi_str_result_option_type, is_c_abi_str_result_type, is_c_abi_struct_option_type,
+    is_c_abi_struct_result_type, is_c_abi_tuple_option_type, is_c_abi_tuple_result_type,
+    is_c_abi_vector_option_type, is_c_abi_vector_result_type, sysv_call_layout,
 };
 use crate::diag::Span;
 use crate::hir::{self, BinOp, Callee, FunctionId, LocalId, LocalKind, Ty, TypeDefs, UnaryOp};
@@ -1014,6 +1014,37 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target, scope: Option<&
             Type::Struct(vec![Type::I64; words]),
         ));
     }
+    let mut c_affine_structs = HashSet::new();
+    for function in &program.externs {
+        if function.abi == "C" {
+            collect_c_abi_affine_structs(&function.ret_ty, defs, &mut c_affine_structs);
+            for ty in &function.params {
+                collect_c_abi_affine_structs(ty, defs, &mut c_affine_structs);
+            }
+        }
+    }
+    for function in &program.functions {
+        if function.export_abi.as_deref() == Some("C") {
+            collect_c_abi_affine_structs(&function.ret_ty, defs, &mut c_affine_structs);
+            for &id in &function.params {
+                collect_c_abi_affine_structs(
+                    &function.locals[id as usize].ty,
+                    defs,
+                    &mut c_affine_structs,
+                );
+            }
+        }
+    }
+    let mut c_affine_struct_names: Vec<String> = c_affine_structs.into_iter().collect();
+    c_affine_struct_names.sort();
+    for name in c_affine_struct_names {
+        let ty = Ty::Struct(name.clone());
+        let words = c_abi_affine_struct_c_words(&ty, defs).expect("validated affine struct");
+        module.types.push(NamedType::new(
+            format!("%T.CStructAffine_{name}"),
+            Type::Struct(vec![Type::I64; words]),
+        ));
+    }
     emit_type_defs(&registry, defs, &mut module.types);
     module.runtime_declarations = runtime_declarations();
     if codegen.vector_print_used {
@@ -1575,6 +1606,14 @@ fn cabi_scalar_struct_llvm(ty: &Ty) -> String {
     }
 }
 
+/// Named C-ABI row type for an affine user struct (D426).
+fn cabi_affine_struct_llvm(ty: &Ty) -> String {
+    match ty {
+        Ty::Struct(name) => format!("%T.CStructAffine_{name}"),
+        _ => unreachable!("C ABI affine struct conversion requires a struct type"),
+    }
+}
+
 /// Field count of a validated C-ABI scalar user struct (D416).
 fn cabi_scalar_struct_fields(ty: &Ty, defs: TypeDefs<'_>) -> Option<usize> {
     if !is_c_abi_scalar_struct_type(ty, defs) {
@@ -1602,6 +1641,8 @@ fn cabi_large_value_llvm(ty: &Ty, defs: TypeDefs<'_>) -> Option<String> {
         Some(cabi_result_llvm(ty, defs))
     } else if is_c_abi_affine_user_enum_type(ty, defs) {
         Some("%T.CEnumAffine".to_string())
+    } else if is_c_abi_affine_struct_type(ty, defs) {
+        Some(cabi_affine_struct_llvm(ty))
     } else if is_c_abi_scalar_vector_type(ty) && crate::abi::c_abi_scalar_vector_is_memory(ty) {
         Some(cabi_scalar_vector_llvm(ty))
     } else if is_c_abi_scalar_tuple_type(ty)
@@ -1637,6 +1678,9 @@ fn c_abi_llvm_arg_passing(ty: &Ty, defs: TypeDefs<'_>) -> CAbiArgPassing {
             let fields = c_abi_scalar_user_enum_max_fields(ty, defs).expect("validated enum");
             c_abi_scalar_user_enum_passing(fields)
         }
+        Ty::Struct(_) if is_c_abi_affine_struct_type(ty, defs) => {
+            c_abi_affine_struct_passing(ty, defs)
+        }
         _ if cabi_large_value_llvm(ty, defs).is_some() => {
             let bytes = cabi_scalar_struct_fields(ty, defs)
                 .map(|fields| c_abi_scalar_struct_c_words(fields) * 8)
@@ -1668,7 +1712,11 @@ fn c_abi_llvm_param_ty(ty: &Ty, defs: TypeDefs<'_>) -> Type {
             cabi_scalar_user_enum_llvm(ty, defs)
         }),
         Ty::Tuple(_) => Type::named(cabi_scalar_tuple_llvm(ty)),
-        Ty::Struct(_) => Type::named(cabi_scalar_struct_llvm(ty)),
+        Ty::Struct(_) => Type::named(if is_c_abi_affine_struct_type(ty, defs) {
+            cabi_affine_struct_llvm(ty)
+        } else {
+            cabi_scalar_struct_llvm(ty)
+        }),
         Ty::Vector(..) => Type::named(cabi_scalar_vector_llvm(ty)),
         _ => unreachable!("resolver restricts C ABI parameter types"),
     }
@@ -1714,7 +1762,11 @@ fn extern_ret_type(ty: &Ty, defs: TypeDefs<'_>) -> RetType {
             cabi_scalar_user_enum_llvm(ty, defs)
         })),
         Ty::Tuple(_) => RetType::plain(Type::named(cabi_scalar_tuple_llvm(ty))),
-        Ty::Struct(_) => RetType::plain(Type::named(cabi_scalar_struct_llvm(ty))),
+        Ty::Struct(_) => RetType::plain(Type::named(if is_c_abi_affine_struct_type(ty, defs) {
+            cabi_affine_struct_llvm(ty)
+        } else {
+            cabi_scalar_struct_llvm(ty)
+        })),
         Ty::Vector(..) => RetType::plain(Type::named(cabi_scalar_vector_llvm(ty))),
         Ty::None => RetType::plain(Type::Void),
         _ => unreachable!("resolver restricts extern return types"),
@@ -1742,7 +1794,13 @@ fn extern_params(abi: &str, ty: &Ty, defs: TypeDefs<'_>) -> Vec<Param> {
                 },
             ))],
             Ty::Tuple(_) => vec![Param::unnamed(Type::named(cabi_scalar_tuple_llvm(ty)))],
-            Ty::Struct(_) => vec![Param::unnamed(Type::named(cabi_scalar_struct_llvm(ty)))],
+            Ty::Struct(_) => vec![Param::unnamed(Type::named(
+                if is_c_abi_affine_struct_type(ty, defs) {
+                    cabi_affine_struct_llvm(ty)
+                } else {
+                    cabi_scalar_struct_llvm(ty)
+                },
+            ))],
             Ty::Vector(..) => vec![Param::unnamed(Type::named(cabi_scalar_vector_llvm(ty)))],
             _ => unreachable!("resolver restricts extern parameter types"),
         },
@@ -2266,6 +2324,21 @@ fn collect_c_abi_scalar_structs(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<S
         Ty::Result(ok, err) => {
             collect_c_abi_scalar_structs(ok, defs, set);
             collect_c_abi_scalar_structs(err, defs, set);
+        }
+        _ => {}
+    }
+}
+
+/// Collect every affine user struct name used by a C-ABI type (D426).
+fn collect_c_abi_affine_structs(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<String>) {
+    match ty {
+        Ty::Struct(name) if is_c_abi_affine_struct_type(ty, defs) => {
+            set.insert(name.clone());
+        }
+        Ty::List(inner) | Ty::Option(inner) => collect_c_abi_affine_structs(inner, defs, set),
+        Ty::Result(ok, err) => {
+            collect_c_abi_affine_structs(ok, defs, set);
+            collect_c_abi_affine_structs(err, defs, set);
         }
         _ => {}
     }
@@ -4009,6 +4082,265 @@ impl Codegen<'_> {
         current.unwrap_or_else(|| "undef".to_string())
     }
 
+    /// Convert an internal affine user struct (D426) to its variable-width
+    /// `%T.CStructAffine_<Name>` memory row: one word per `Int`/`Bool` field
+    /// and two words (`ptr`, `len`) per `Str` field, padded to at least three
+    /// words. `Bool` zero-extends; an owned `Str` transfers its buffer while
+    /// a borrowed literal clones through `octo_str_clone`.
+    fn emit_cabi_affine_struct_from_octo(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Struct(name) = ty else {
+            unreachable!("C ABI affine struct conversion requires a struct type");
+        };
+        let def = self
+            .defs
+            .struct_def(name)
+            .expect("validated affine struct definition");
+        let ll = llvm_ty(ty);
+        let cabi = cabi_affine_struct_llvm(ty);
+        let c_words = c_abi_affine_struct_c_words(ty, self.defs).expect("validated affine struct");
+        let mut words = Vec::new();
+        for (index, field) in def.fields.iter().enumerate() {
+            let extracted = self.new_temp();
+            self.ins(Instruction::extract_value(
+                extracted.clone(),
+                Type::from(ll.clone()),
+                Value::from(value),
+                index as u32,
+            ));
+            match field.ty {
+                Ty::Int => words.push(extracted),
+                Ty::Bool => {
+                    let extended = self.new_temp();
+                    self.ins(Instruction::zext(
+                        extended.clone(),
+                        Type::I1,
+                        Value::from(extracted),
+                        Type::I64,
+                    ));
+                    words.push(extended);
+                }
+                Ty::Str => {
+                    let ptr = self.new_temp();
+                    self.ins(Instruction::extract_value(
+                        ptr.clone(),
+                        Type::named("%T.Str"),
+                        Value::from(extracted.clone()),
+                        0,
+                    ));
+                    let len = self.new_temp();
+                    self.ins(Instruction::extract_value(
+                        len.clone(),
+                        Type::named("%T.Str"),
+                        Value::from(extracted.clone()),
+                        1,
+                    ));
+                    let owned = self.new_temp();
+                    self.ins(Instruction::extract_value(
+                        owned.clone(),
+                        Type::named("%T.Str"),
+                        Value::from(extracted),
+                        2,
+                    ));
+                    let owned_label = self.new_label("cabi_affstruct_owned");
+                    let clone_label = self.new_label("cabi_affstruct_clone");
+                    let merge_label = self.new_label("cabi_affstruct_merge");
+                    self.ins(Instruction::cond_br(
+                        Value::from(owned),
+                        owned_label.clone(),
+                        clone_label.clone(),
+                    ));
+                    self.begin_block(&owned_label);
+                    let ptr_int = self.new_temp();
+                    self.ins(Instruction::ptrtoint(
+                        ptr_int.clone(),
+                        Value::from(ptr.clone()),
+                        Type::I64,
+                    ));
+                    let owned_pred = self.current_block.clone();
+                    self.ins(Instruction::br(merge_label.clone()));
+                    self.begin_block(&clone_label);
+                    let cloned = self.new_temp();
+                    self.ins(Instruction::call(
+                        Some(cloned.clone()),
+                        RetType::plain(Type::Ptr),
+                        Value::global("@octo_str_clone"),
+                        vec![
+                            ir::CallArg::new(Type::Ptr, Value::from(ptr)),
+                            ir::CallArg::new(Type::I64, Value::from(len.clone())),
+                        ],
+                    ));
+                    let cloned_int = self.new_temp();
+                    self.ins(Instruction::ptrtoint(
+                        cloned_int.clone(),
+                        Value::from(cloned),
+                        Type::I64,
+                    ));
+                    let clone_pred = self.current_block.clone();
+                    self.ins(Instruction::br(merge_label.clone()));
+                    self.begin_block(&merge_label);
+                    let word = self.new_temp();
+                    self.ins(Instruction::phi(
+                        word.clone(),
+                        Type::I64,
+                        vec![
+                            (Value::from(ptr_int), owned_pred),
+                            (Value::from(cloned_int), clone_pred),
+                        ],
+                    ));
+                    words.push(word);
+                    words.push(len);
+                }
+                _ => unreachable!("resolver restricts C ABI affine struct fields"),
+            }
+        }
+        while words.len() < c_words {
+            words.push("0".to_string());
+        }
+        let mut current = "undef".to_string();
+        for (index, word) in words.iter().enumerate() {
+            let next = self.new_temp();
+            self.ins(Instruction::insert_value(
+                next.clone(),
+                Type::named(cabi.clone()),
+                Value::from(current.clone()),
+                Type::I64,
+                Value::from(word.clone()),
+                index as u32,
+            ));
+            current = next;
+        }
+        current
+    }
+
+    /// Convert a `%T.CStructAffine_<Name>` memory row to an internal affine
+    /// user struct (D426): `Bool` fields normalize non-zero to `true`, and
+    /// every `Str` field transfers its `ptr`/`len` pair into an owning
+    /// `%T.Str`. Trailing padding words are ignored.
+    fn emit_octo_affine_struct_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Struct(name) = ty else {
+            unreachable!("C ABI affine struct conversion requires a struct type");
+        };
+        let def = self
+            .defs
+            .struct_def(name)
+            .expect("validated affine struct definition");
+        let ll = llvm_ty(ty);
+        let cabi = cabi_affine_struct_llvm(ty);
+        let mut current: Option<String> = None;
+        let mut word = 0usize;
+        for (index, field) in def.fields.iter().enumerate() {
+            let base = current.clone().unwrap_or_else(|| "undef".to_string());
+            let next = self.new_temp();
+            match field.ty {
+                Ty::Int => {
+                    let raw = self.new_temp();
+                    self.ins(Instruction::extract_value(
+                        raw.clone(),
+                        Type::named(cabi.clone()),
+                        Value::from(value),
+                        word as u32,
+                    ));
+                    self.ins(Instruction::insert_value(
+                        next.clone(),
+                        Type::from(ll.clone()),
+                        Value::from(base),
+                        Type::I64,
+                        Value::from(raw),
+                        index as u32,
+                    ));
+                    word += 1;
+                }
+                Ty::Bool => {
+                    let raw = self.new_temp();
+                    self.ins(Instruction::extract_value(
+                        raw.clone(),
+                        Type::named(cabi.clone()),
+                        Value::from(value),
+                        word as u32,
+                    ));
+                    let flag = self.new_temp();
+                    self.ins(Instruction::icmp(
+                        flag.clone(),
+                        CmpPred::Ne,
+                        Type::I64,
+                        Value::from(raw),
+                        Value::from("0"),
+                    ));
+                    self.ins(Instruction::insert_value(
+                        next.clone(),
+                        Type::from(ll.clone()),
+                        Value::from(base),
+                        Type::I1,
+                        Value::from(flag),
+                        index as u32,
+                    ));
+                    word += 1;
+                }
+                Ty::Str => {
+                    let raw_ptr = self.new_temp();
+                    self.ins(Instruction::extract_value(
+                        raw_ptr.clone(),
+                        Type::named(cabi.clone()),
+                        Value::from(value),
+                        word as u32,
+                    ));
+                    let raw_len = self.new_temp();
+                    self.ins(Instruction::extract_value(
+                        raw_len.clone(),
+                        Type::named(cabi.clone()),
+                        Value::from(value),
+                        (word + 1) as u32,
+                    ));
+                    let ptr = self.new_temp();
+                    self.ins(Instruction::inttoptr(
+                        ptr.clone(),
+                        Value::from(raw_ptr),
+                        Type::Ptr,
+                    ));
+                    let s0 = self.new_temp();
+                    self.ins(Instruction::insert_value(
+                        s0.clone(),
+                        Type::named("%T.Str"),
+                        Value::from("undef"),
+                        Type::Ptr,
+                        Value::from(ptr),
+                        0,
+                    ));
+                    let s1 = self.new_temp();
+                    self.ins(Instruction::insert_value(
+                        s1.clone(),
+                        Type::named("%T.Str"),
+                        Value::from(s0),
+                        Type::I64,
+                        Value::from(raw_len),
+                        1,
+                    ));
+                    let s2 = self.new_temp();
+                    self.ins(Instruction::insert_value(
+                        s2.clone(),
+                        Type::named("%T.Str"),
+                        Value::from(s1),
+                        Type::I1,
+                        Value::from("true"),
+                        2,
+                    ));
+                    self.ins(Instruction::insert_value(
+                        next.clone(),
+                        Type::from(ll.clone()),
+                        Value::from(base),
+                        Type::named("%T.Str"),
+                        Value::from(s2),
+                        index as u32,
+                    ));
+                    word += 2;
+                }
+                _ => unreachable!("resolver restricts C ABI affine struct fields"),
+            }
+            current = Some(next);
+        }
+        current.unwrap_or_else(|| "undef".to_string())
+    }
+
     /// Convert an internal scalar-payload user enum (`Ty::Enum`, D343,
     /// D418) to its C-ABI row (`%T.CEnum` for zero/one-field enums,
     /// `%T.CEnum_<Name>` for multi-field enums). Word 0 is the variant index;
@@ -4734,9 +5066,15 @@ impl Codegen<'_> {
         let is_affine_user_enum = is_c_abi_affine_user_enum_type(inner_ty, self.defs);
         let is_scalar_tuple = is_c_abi_scalar_tuple_type(inner_ty);
         let is_scalar_struct = is_c_abi_scalar_struct_type(inner_ty, self.defs);
+        let is_affine_struct = is_c_abi_affine_struct_type(inner_ty, self.defs);
         let is_scalar_vector = is_c_abi_scalar_vector_type(inner_ty);
         let scalar_struct_ll = if is_scalar_struct {
             Some(cabi_scalar_struct_llvm(inner_ty))
+        } else {
+            None
+        };
+        let affine_struct_ll = if is_affine_struct {
+            Some(cabi_affine_struct_llvm(inner_ty))
         } else {
             None
         };
@@ -4792,6 +5130,11 @@ impl Codegen<'_> {
             cabi_scalar_tuple_llvm(inner_ty)
         } else if is_scalar_struct {
             scalar_struct_ll
+                .as_deref()
+                .unwrap_or("%T.CList")
+                .to_string()
+        } else if is_affine_struct {
+            affine_struct_ll
                 .as_deref()
                 .unwrap_or("%T.CList")
                 .to_string()
@@ -4969,6 +5312,11 @@ impl Codegen<'_> {
             self.ins(Instruction::br(merge_label.clone()));
             self.begin_block(&merge_label);
             converted
+        } else if is_affine_struct {
+            let converted = self.emit_cabi_affine_struct_from_octo(inner_ty, &elem);
+            self.ins(Instruction::br(merge_label.clone()));
+            self.begin_block(&merge_label);
+            converted
         } else if is_scalar_vector {
             let converted = self.emit_cabi_scalar_vector_from_octo(inner_ty, &elem);
             self.ins(Instruction::br(merge_label.clone()));
@@ -5082,9 +5430,15 @@ impl Codegen<'_> {
         let is_affine_user_enum = is_c_abi_affine_user_enum_type(inner_ty, self.defs);
         let is_scalar_tuple = is_c_abi_scalar_tuple_type(inner_ty);
         let is_scalar_struct = is_c_abi_scalar_struct_type(inner_ty, self.defs);
+        let is_affine_struct = is_c_abi_affine_struct_type(inner_ty, self.defs);
         let is_scalar_vector = is_c_abi_scalar_vector_type(inner_ty);
         let scalar_struct_ll = if is_scalar_struct {
             Some(cabi_scalar_struct_llvm(inner_ty))
+        } else {
+            None
+        };
+        let affine_struct_ll = if is_affine_struct {
+            Some(cabi_affine_struct_llvm(inner_ty))
         } else {
             None
         };
@@ -5140,6 +5494,11 @@ impl Codegen<'_> {
             cabi_scalar_tuple_llvm(inner_ty)
         } else if is_scalar_struct {
             scalar_struct_ll
+                .as_deref()
+                .unwrap_or("%T.CList")
+                .to_string()
+        } else if is_affine_struct {
+            affine_struct_ll
                 .as_deref()
                 .unwrap_or("%T.CList")
                 .to_string()
@@ -5270,6 +5629,8 @@ impl Codegen<'_> {
             self.emit_octo_scalar_tuple_from_cabi(inner_ty, &elem)
         } else if is_scalar_struct {
             self.emit_octo_scalar_struct_from_cabi(inner_ty, &elem)
+        } else if is_affine_struct {
+            self.emit_octo_affine_struct_from_cabi(inner_ty, &elem)
         } else if is_scalar_vector {
             self.emit_octo_scalar_vector_from_cabi(inner_ty, &elem)
         } else {
@@ -10974,9 +11335,13 @@ impl Codegen<'_> {
                 Ty::Tuple(_) => {
                     RetType::plain(Type::named(cabi_scalar_tuple_llvm(&function.ret_ty)))
                 }
-                Ty::Struct(_) => {
-                    RetType::plain(Type::named(cabi_scalar_struct_llvm(&function.ret_ty)))
-                }
+                Ty::Struct(_) => RetType::plain(Type::named(
+                    if is_c_abi_affine_struct_type(&function.ret_ty, self.defs) {
+                        cabi_affine_struct_llvm(&function.ret_ty)
+                    } else {
+                        cabi_scalar_struct_llvm(&function.ret_ty)
+                    },
+                )),
                 Ty::Vector(..) => {
                     RetType::plain(Type::named(cabi_scalar_vector_llvm(&function.ret_ty)))
                 }
@@ -11178,18 +11543,28 @@ impl Codegen<'_> {
                 }
                 Ty::Struct(_) => {
                     let struct_ll = llvm_ty(ty);
+                    let is_affine = is_c_abi_affine_struct_type(ty, self.defs);
+                    let cabi = if is_affine {
+                        cabi_affine_struct_llvm(ty)
+                    } else {
+                        cabi_scalar_struct_llvm(ty)
+                    };
                     let raw = if byval[index] {
                         let loaded = self.new_temp();
                         self.ins(Instruction::load(
                             loaded.clone(),
-                            Type::named(cabi_scalar_struct_llvm(ty)),
+                            Type::named(cabi),
                             Value::from(format!("%arg{}", index)),
                         ));
                         loaded
                     } else {
                         format!("%arg{index}")
                     };
-                    let value = self.emit_octo_scalar_struct_from_cabi(ty, &raw);
+                    let value = if is_affine {
+                        self.emit_octo_affine_struct_from_cabi(ty, &raw)
+                    } else {
+                        self.emit_octo_scalar_struct_from_cabi(ty, &raw)
+                    };
                     call_args.push(ir::CallArg::new(Type::from(struct_ll), value));
                 }
                 _ => unreachable!("resolver restricts export parameter types"),
@@ -11488,8 +11863,17 @@ impl Codegen<'_> {
                     Value::global(format!("@{}", function.symbol)),
                     call_args,
                 ));
-                let converted = self.emit_cabi_scalar_struct_from_octo(&function.ret_ty, &result);
-                let cabi = cabi_scalar_struct_llvm(&function.ret_ty);
+                let is_affine = is_c_abi_affine_struct_type(&function.ret_ty, self.defs);
+                let converted = if is_affine {
+                    self.emit_cabi_affine_struct_from_octo(&function.ret_ty, &result)
+                } else {
+                    self.emit_cabi_scalar_struct_from_octo(&function.ret_ty, &result)
+                };
+                let cabi = if is_affine {
+                    cabi_affine_struct_llvm(&function.ret_ty)
+                } else {
+                    cabi_scalar_struct_llvm(&function.ret_ty)
+                };
                 if native_large_ret {
                     self.ins(Instruction::store(
                         Type::named(cabi),
@@ -14619,9 +15003,17 @@ impl Codegen<'_> {
                             }
                         }
                         Ty::Struct(_) => {
-                            let converted =
-                                self.emit_cabi_scalar_struct_from_octo(param_ty, &value.value);
-                            let cabi = cabi_scalar_struct_llvm(param_ty);
+                            let is_affine = is_c_abi_affine_struct_type(param_ty, self.defs);
+                            let converted = if is_affine {
+                                self.emit_cabi_affine_struct_from_octo(param_ty, &value.value)
+                            } else {
+                                self.emit_cabi_scalar_struct_from_octo(param_ty, &value.value)
+                            };
+                            let cabi = if is_affine {
+                                cabi_affine_struct_llvm(param_ty)
+                            } else {
+                                cabi_scalar_struct_llvm(param_ty)
+                            };
                             if byval[index] {
                                 let slot = self.next_cabi_slot();
                                 self.ins(Instruction::store(
@@ -14900,7 +15292,12 @@ impl Codegen<'_> {
                         Some(Val { ty: ret_ty, value })
                     }
                     Ty::Struct(_) => {
-                        let cabi = cabi_scalar_struct_llvm(&ret_ty);
+                        let is_affine = is_c_abi_affine_struct_type(&ret_ty, self.defs);
+                        let cabi = if is_affine {
+                            cabi_affine_struct_llvm(&ret_ty)
+                        } else {
+                            cabi_scalar_struct_llvm(&ret_ty)
+                        };
                         let raw = if let Some(slot) = &sret_slot {
                             self.ins(Instruction::call(
                                 None,
@@ -14925,7 +15322,11 @@ impl Codegen<'_> {
                             ));
                             raw
                         };
-                        let value = self.emit_octo_scalar_struct_from_cabi(&ret_ty, &raw);
+                        let value = if is_affine {
+                            self.emit_octo_affine_struct_from_cabi(&ret_ty, &raw)
+                        } else {
+                            self.emit_octo_scalar_struct_from_cabi(&ret_ty, &raw)
+                        };
                         Some(Val { ty: ret_ty, value })
                     }
                     Ty::Vector(..) => {
@@ -16334,6 +16735,93 @@ mod tests {
         assert!(wasm_library.contains("%T.CResultEnum = type { i64, i64, i64 }"));
         assert!(wasm_library.contains("declare %T.CList @host_opt_rows(%T.CList)"));
         assert!(wasm_library.contains("define %T.CList @echo_opt_rows(%T.CList %arg0)"));
+    }
+
+    #[test]
+    fn emits_c_abi_affine_user_struct_values() {
+        let program = crate::compile_to_mir(
+            "struct Rec:\n    id: Int\n    name: Str\n\nstruct Packed:\n    id: Int\n    flag: Bool\n    tag: Str\n    note: Str\n\nextern \"C\":\n    def host_rec(x: Rec) -> Rec\n    def host_packed(x: Packed) -> Packed\n\nexport \"C\" def echo_rec(x: Rec) -> Rec:\n    return x\n\nexport \"C\" def make_rec(n: Int) -> Rec:\n    return Rec(n, \"ab\" + \"cd\")\n\nexport \"C\" def echo_packed(x: Packed) -> Packed:\n    return x\n\ndef main():\n    r: Rec = host_rec(Rec(3, \"x\" + \"y\"))\n    print(r.id + len(r.name))\n    p: Packed = host_packed(Packed(1, True, \"a\" + \"b\", \"c\" + \"d\"))\n    print(p.id + len(p.tag))\n",
+            "test.octo",
+        )
+        .expect("compile affine user struct value C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.CStructAffine_Rec = type { i64, i64, i64 }"));
+        assert!(
+            library.contains("%T.CStructAffine_Packed = type { i64, i64, i64, i64, i64, i64 }")
+        );
+        assert!(library.contains("%T.S_Rec = type { i64, %T.Str }"));
+        assert!(library.contains("%T.S_Packed = type { i64, i1, %T.Str, %T.Str }"));
+        assert!(library.contains("declare void @host_rec(ptr sret(%T.CStructAffine_Rec) align 8, ptr byval(%T.CStructAffine_Rec) align 8)"));
+        assert!(library.contains("declare void @host_packed(ptr sret(%T.CStructAffine_Packed) align 8, ptr byval(%T.CStructAffine_Packed) align 8)"));
+        assert!(library.contains("call void @host_rec(ptr sret(%T.CStructAffine_Rec)"));
+        assert!(library.contains("call void @host_packed(ptr sret(%T.CStructAffine_Packed)"));
+        assert!(library.contains("define void @echo_rec(ptr sret(%T.CStructAffine_Rec) align 8 %sret, ptr byval(%T.CStructAffine_Rec) align 8 %arg0)"));
+        assert!(library.contains(
+            "define void @make_rec(ptr sret(%T.CStructAffine_Rec) align 8 %sret, i64 %arg0)"
+        ));
+        assert!(library.contains("define void @echo_packed(ptr sret(%T.CStructAffine_Packed) align 8 %sret, ptr byval(%T.CStructAffine_Packed) align 8 %arg0)"));
+        assert!(library.contains("call ptr @octo_str_clone"));
+        let executable = emit(&program);
+        assert!(executable.contains("%T.CStructAffine_Rec = type { i64, i64, i64 }"));
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(wasm_library.contains("%T.CStructAffine_Rec = type { i64, i64, i64 }"));
+        assert!(
+            wasm_library
+                .contains("%T.CStructAffine_Packed = type { i64, i64, i64, i64, i64, i64 }")
+        );
+        assert!(
+            wasm_library.contains("declare %T.CStructAffine_Rec @host_rec(%T.CStructAffine_Rec)")
+        );
+        assert!(
+            wasm_library
+                .contains("define %T.CStructAffine_Rec @echo_rec(%T.CStructAffine_Rec %arg0)")
+        );
+        assert!(wasm_library.contains(
+            "define %T.CStructAffine_Packed @echo_packed(%T.CStructAffine_Packed %arg0)"
+        ));
+        assert!(
+            wasm_library
+                .contains("declare %T.CStructAffine_Packed @host_packed(%T.CStructAffine_Packed)")
+        );
+    }
+
+    #[test]
+    fn emits_c_abi_lists_with_affine_user_struct_elements() {
+        let program = crate::compile_to_mir(
+            "struct Rec:\n    id: Int\n    name: Str\n\nstruct Packed:\n    id: Int\n    flag: Bool\n    tag: Str\n    note: Str\n\nexport \"C\" def echo_recs(xs: List[Rec]) -> List[Rec]:\n    return xs\n\nexport \"C\" def make_recs() -> List[Rec]:\n    return [Rec(0, \"a\" + \"b\"), Rec(1, \"lit\")]\n\nexport \"C\" def echo_deep(xs: List[List[Packed]]) -> List[List[Packed]]:\n    return xs\n\nexport \"C\" def echo_opt(x: Option[List[Rec]]) -> Option[List[Rec]]:\n    return x\n\nextern \"C\":\n    def host_recs(xs: List[Rec]) -> List[Rec]\n\ndef main():\n    xs: List[Rec] = [Rec(0, \"a\" + \"b\")]\n    ys: List[Rec] = host_recs(xs)\n    print(len(ys))\n",
+            "test.octo",
+        )
+        .expect("compile affine user struct list C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.CStructAffine_Rec = type { i64, i64, i64 }"));
+        assert!(
+            library.contains("%T.CStructAffine_Packed = type { i64, i64, i64, i64, i64, i64 }")
+        );
+        assert!(library.contains("%T.S_Rec = type { i64, %T.Str }"));
+        assert!(library.contains("%T.S_Packed = type { i64, i1, %T.Str, %T.Str }"));
+        assert!(library.contains("%T.L_S_Rec = type { ptr, i64 }"));
+        assert!(library.contains("%T.L_S_Packed = type { ptr, i64 }"));
+        assert!(library.contains("%T.L_L_S_Packed = type { ptr, i64 }"));
+        assert!(library.contains("%T.O_L_S_Rec = type"));
+        for elem in [
+            "%T.CStructAffine_Rec",
+            "%T.CStructAffine_Packed",
+            "%T.S_Rec",
+            "%T.S_Packed",
+        ] {
+            assert!(
+                library
+                    .lines()
+                    .any(|line| line.contains(&format!("getelementptr {elem}, ptr null"))),
+                "missing list element array allocation for {elem}"
+            );
+        }
+        assert!(library.contains("declare %T.CList @host_recs(%T.CList)"));
+        assert!(library.contains("call %T.CList @host_recs(%T.CList"));
+        assert!(library.contains("call ptr @octo_str_clone"));
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(wasm_library.contains("%T.CStructAffine_Rec = type { i64, i64, i64 }"));
+        assert!(wasm_library.contains("declare %T.CList @host_recs(%T.CList)"));
     }
 
     #[test]

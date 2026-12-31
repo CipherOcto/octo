@@ -365,7 +365,11 @@ fn c_abi_str_list_ty(ty: &Ty) -> bool {
 fn c_abi_nested_list_elem_ty(program: &mir::Program, ty: &Ty) -> bool {
     match ty {
         Ty::Int | Ty::Bool | Ty::Str | Ty::Enum(_) => true,
-        Ty::Struct(_) if c_abi_scalar_struct_ty(program, ty) => true,
+        Ty::Struct(_)
+            if c_abi_scalar_struct_ty(program, ty) || c_abi_affine_struct_ty(program, ty) =>
+        {
+            true
+        }
         Ty::Tuple(_) if c_abi_scalar_tuple_ty(ty) => true,
         Ty::Vector(..) if c_abi_scalar_vector_ty(ty) => true,
         Ty::List(inner) => c_abi_nested_list_elem_ty(program, inner),
@@ -414,7 +418,11 @@ fn c_abi_nested_list_elem_ty(program: &mir::Program, ty: &Ty) -> bool {
 fn c_abi_list_elem_ty(program: &mir::Program, ty: &Ty) -> bool {
     match ty {
         Ty::Int | Ty::Bool | Ty::Str | Ty::Enum(_) => true,
-        Ty::Struct(_) if c_abi_scalar_struct_ty(program, ty) => true,
+        Ty::Struct(_)
+            if c_abi_scalar_struct_ty(program, ty) || c_abi_affine_struct_ty(program, ty) =>
+        {
+            true
+        }
         Ty::Tuple(_) if c_abi_scalar_tuple_ty(ty) => true,
         Ty::Vector(..) if c_abi_scalar_vector_ty(ty) => true,
         Ty::List(inner) => c_abi_nested_list_elem_ty(program, inner),
@@ -890,6 +898,48 @@ fn c_abi_scalar_struct_qwords(program: &mir::Program, ty: &Ty) -> usize {
         .expect("validated scalar struct")
 }
 
+/// True for an affine user struct (`Ty::Struct`, D426): the definition
+/// exists with at least one field, every field is `Int`/`Bool`/`Str`, and at
+/// least one field is `Str`. Such a struct maps to a memory-passed
+/// `%T.CStructAffine_<Name>` C row.
+fn c_abi_affine_struct_ty(program: &mir::Program, ty: &Ty) -> bool {
+    let Ty::Struct(name) = ty else {
+        return false;
+    };
+    let Some(def) = program.structs.iter().find(|def| &def.name == name) else {
+        return false;
+    };
+    !def.fields.is_empty()
+        && def
+            .fields
+            .iter()
+            .all(|field| matches!(field.ty, Ty::Int | Ty::Bool | Ty::Str))
+        && def.fields.iter().any(|field| field.ty == Ty::Str)
+}
+
+/// Field types of a validated affine user struct (D426).
+fn c_abi_affine_struct_fields(program: &mir::Program, ty: &Ty) -> Vec<Ty> {
+    let Ty::Struct(name) = ty else {
+        unreachable!("affine struct type expected")
+    };
+    let def = program
+        .structs
+        .iter()
+        .find(|def| &def.name == name)
+        .expect("validated affine struct");
+    def.fields.iter().map(|field| field.ty.clone()).collect()
+}
+
+/// C-ABI qword count of an affine user struct row (D426): one word per
+/// `Int`/`Bool` field, two words per `Str` field, and at least three words.
+fn c_abi_affine_struct_c_qwords(program: &mir::Program, ty: &Ty) -> usize {
+    c_abi_affine_struct_fields(program, ty)
+        .iter()
+        .map(|field_ty| if *field_ty == Ty::Str { 2 } else { 1 })
+        .sum::<usize>()
+        .max(3)
+}
+
 /// True when every user enum nested inside a C-ABI type satisfies its
 /// positional profile: standalone and list-element user enums accept the
 /// D343 scalar profile or the D346/D347 affine profile.
@@ -1141,6 +1191,13 @@ fn c_abi_scalar_struct_list_ty(program: &mir::Program, ty: &Ty) -> bool {
     matches!(ty, Ty::List(inner) if c_abi_scalar_struct_ty(program, inner))
 }
 
+/// C-ABI lists whose immediate element is an affine user struct (D426);
+/// converted through `%T.CStructAffine_<Name>` C rows and internal struct
+/// layout rows.
+fn c_abi_affine_struct_list_ty(program: &mir::Program, ty: &Ty) -> bool {
+    matches!(ty, Ty::List(inner) if c_abi_affine_struct_ty(program, inner))
+}
+
 /// C-ABI lists whose immediate element is a scalar-payload `Option` or
 /// `Result` (D321); converted through the shared 16-byte row path.
 fn c_abi_scalar_enum_list_ty(ty: &Ty) -> bool {
@@ -1207,6 +1264,7 @@ fn c_abi_large_ty(program: &mir::Program, ty: &Ty) -> bool {
         || c_abi_enum_option_ty(program, ty)
         || c_abi_enum_result_ty(program, ty)
         || c_abi_affine_user_enum_ty(program, ty)
+        || c_abi_affine_struct_ty(program, ty)
 }
 
 /// Classify one owned C-ABI argument for the shared SysV placement planner
@@ -1229,6 +1287,9 @@ fn c_abi_param_passing(program: &mir::Program, ty: &Ty) -> Option<CAbiArgPassing
         }
         ty if c_abi_scalar_struct_ty(program, ty) => Some(c_abi_scalar_struct_passing(
             c_abi_scalar_struct_fields(program, ty).len(),
+        )),
+        ty if c_abi_affine_struct_ty(program, ty) => Some(CAbiArgPassing::Memory(
+            c_abi_affine_struct_c_qwords(program, ty) * 8,
         )),
         ty if c_abi_scalar_vector_ty(ty) => Some(crate::abi::c_abi_scalar_vector_passing(ty)),
         ty if c_abi_enum_option_ty(program, ty) => Some(CAbiArgPassing::Memory(
@@ -1280,6 +1341,7 @@ fn c_abi_export_ret_ok(program: &mir::Program, ty: &Ty) -> bool {
         || c_abi_scalar_user_enum_ty(program, ty)
         || c_abi_scalar_tuple_ty(ty)
         || c_abi_scalar_struct_ty(program, ty)
+        || c_abi_affine_struct_ty(program, ty)
         || c_abi_scalar_vector_ty(ty)
         || c_abi_large_ty(program, ty)
 }
@@ -1387,6 +1449,7 @@ fn extern_signature_ok(program: &mir::Program, ext: &mir::ExternFunction) -> boo
         || c_abi_scalar_user_enum_ty(program, &ext.ret_ty)
         || c_abi_scalar_tuple_ty(&ext.ret_ty)
         || c_abi_scalar_struct_ty(program, &ext.ret_ty)
+        || c_abi_affine_struct_ty(program, &ext.ret_ty)
         || c_abi_scalar_vector_ty(&ext.ret_ty)
         || c_abi_large_ty(program, &ext.ret_ty)
 }
@@ -8352,6 +8415,7 @@ impl<'a> Emitter<'a> {
                 if c_abi_nested_list_ty(self.program, param_ty)
                     || c_abi_scalar_enum_list_ty(param_ty)
                     || c_abi_affine_enum_list_ty(param_ty)
+                    || c_abi_affine_struct_list_ty(self.program, param_ty)
                     || c_abi_option_list_elems_ty(self.program, param_ty)
                     || c_abi_nested_scalar_option_list_ty(param_ty)
                     || c_abi_user_enum_list_ty(param_ty)
@@ -8574,6 +8638,30 @@ impl<'a> Emitter<'a> {
                             let slot = self.scratch_slot(block, i);
                             let _ = writeln!(self.out, "  mov qword ptr {slot}, 0");
                         }
+                    }
+                    ty if c_abi_affine_struct_ty(self.program, ty) => {
+                        let CallArg::Owned(OwnedVal::Local(local)) = arg else {
+                            unreachable!("validated")
+                        };
+                        let base = self.conv_temp_base;
+                        let saved_src = Self::conv_slot(base, 0, 5);
+                        let saved_dst = Self::conv_slot(base, 0, 6);
+                        self.emit_struct_base(function, *local, "r8");
+                        let addr = self.scratch_lea(block);
+                        let _ = writeln!(self.out, "  lea rdx, {addr}");
+                        self.emit_internal_affine_struct_row(
+                            ty,
+                            "extern_affstruct_arg",
+                            "r8",
+                            "rdx",
+                            &saved_src,
+                            &saved_dst,
+                        );
+                        let _ = writeln!(
+                            self.out,
+                            "  mov qword ptr {}, 0",
+                            Self::local_slot(*local, 3)
+                        );
                     }
                     ty if c_abi_scalar_tuple_ty(ty) => {
                         let CallArg::Value(operand) = arg else {
@@ -9682,6 +9770,7 @@ impl<'a> Emitter<'a> {
                 if c_abi_nested_list_ty(self.program, ty)
                     || c_abi_scalar_enum_list_ty(ty)
                     || c_abi_affine_enum_list_ty(ty)
+                    || c_abi_affine_struct_list_ty(self.program, ty)
                     || c_abi_option_list_elems_ty(self.program, ty)
                     || c_abi_nested_scalar_option_list_ty(ty)
                     || c_abi_user_enum_list_ty(ty)
@@ -10229,6 +10318,30 @@ impl<'a> Emitter<'a> {
                 let addr = self.scratch_lea(0);
                 let _ = writeln!(self.out, "  lea rdx, {addr}");
                 self.emit_c_affine_user_enum_dispatch(ty, "extern_affenum_ret");
+            }
+            ty if c_abi_affine_struct_ty(self.program, ty) => {
+                // The C function returns its `CStructAffine` row through the
+                // hidden sret pointer into scratch block 0. Copy that row to
+                // block 1 first so expanding `Str` fields into the wider
+                // internal row at block 0 cannot overwrite unread words.
+                let c_words = c_abi_affine_struct_c_qwords(self.program, ty);
+                for word in 0..c_words {
+                    let _ = writeln!(
+                        self.out,
+                        "  mov r10, qword ptr {}",
+                        self.scratch_slot(0, word)
+                    );
+                    let _ = writeln!(
+                        self.out,
+                        "  mov qword ptr {}, r10",
+                        self.scratch_slot(1, word)
+                    );
+                }
+                let src = self.scratch_lea(1);
+                let dst = self.scratch_lea(0);
+                let _ = writeln!(self.out, "  lea r8, {src}");
+                let _ = writeln!(self.out, "  lea rdx, {dst}");
+                self.emit_c_affine_struct_row(ty, "r8", "rdx");
             }
             ty if c_abi_nested_scalar_option_ty(ty) => {
                 let qwords = c_abi_nested_scalar_option_qwords(ty);
@@ -16017,6 +16130,173 @@ impl<'a> Emitter<'a> {
         let _ = writeln!(self.out, "{done}:");
     }
 
+    /// Copy one C-ABI affine user-struct row at `[src]` into the internal
+    /// owned struct layout at `[dst]` (D426). `src` and `dst` are register
+    /// names holding row base pointers. `Int` fields copy, `Bool` fields
+    /// normalize non-zero to `0`/`1`, and every `Str` field becomes an owned
+    /// three-qword internal string (`ptr`, `len`, owned flag `1`). No calls;
+    /// `r10`/`r11` are scratch and `rax`/`rcx` are preserved.
+    fn emit_c_affine_struct_row(&mut self, elem_ty: &Ty, src: &str, dst: &str) {
+        let Ty::Struct(name) = elem_ty else {
+            unreachable!("validated affine struct row")
+        };
+        let layout = struct_layout(self.program, name).expect("validated affine struct");
+        let mut c_off = 0usize;
+        for (field_ty, int_off) in &layout.fields {
+            let int_byte = *int_off * 8;
+            match field_ty {
+                Ty::Int => {
+                    let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {}]", c_off * 8);
+                    let _ = writeln!(self.out, "  mov qword ptr [{dst} + {int_byte}], r10");
+                    c_off += 1;
+                }
+                Ty::Bool => {
+                    let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {}]", c_off * 8);
+                    let _ = writeln!(self.out, "  test r10, r10");
+                    let _ = writeln!(self.out, "  setne r10b");
+                    let _ = writeln!(self.out, "  movzx r10d, r10b");
+                    let _ = writeln!(self.out, "  mov qword ptr [{dst} + {int_byte}], r10");
+                    c_off += 1;
+                }
+                Ty::Str => {
+                    let c_byte = c_off * 8;
+                    let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {c_byte}]");
+                    let _ = writeln!(self.out, "  mov r11, qword ptr [{src} + {}]", c_byte + 8);
+                    let _ = writeln!(self.out, "  mov qword ptr [{dst} + {int_byte}], r10");
+                    let _ = writeln!(self.out, "  mov qword ptr [{dst} + {}], r11", int_byte + 8);
+                    let _ = writeln!(self.out, "  mov qword ptr [{dst} + {}], 1", int_byte + 16);
+                    c_off += 2;
+                }
+                _ => unreachable!("validated affine struct field"),
+            }
+        }
+    }
+
+    /// Convert one internal owned affine user-struct row at `[src]` into the
+    /// C-ABI `%T.CStructAffine_<Name>` row at `[dst]` (D426). `Int` fields
+    /// copy, `Bool` fields normalize to `0`/`1`, owned `Str` buffers transfer
+    /// to the C side, and borrowed `Str` literals clone through
+    /// `octo_str_clone`; trailing row padding words are zeroed. `r9`/`r10`/
+    /// `r11` are scratch and `saved_src`/`saved_dst` are preserved across the
+    /// clone call.
+    fn emit_internal_affine_struct_row(
+        &mut self,
+        elem_ty: &Ty,
+        prefix: &str,
+        src: &str,
+        dst: &str,
+        saved_src: &str,
+        saved_dst: &str,
+    ) {
+        let Ty::Struct(name) = elem_ty else {
+            unreachable!("validated affine struct row")
+        };
+        let layout = struct_layout(self.program, name).expect("validated affine struct");
+        let c_words = c_abi_affine_struct_c_qwords(self.program, elem_ty);
+        let mut c_off = 0usize;
+        for (field_ty, int_off) in &layout.fields {
+            let int_byte = *int_off * 8;
+            match field_ty {
+                Ty::Int => {
+                    let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {int_byte}]");
+                    let _ = writeln!(self.out, "  mov qword ptr [{dst} + {}], r10", c_off * 8);
+                    c_off += 1;
+                }
+                Ty::Bool => {
+                    let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {int_byte}]");
+                    let _ = writeln!(self.out, "  test r10, r10");
+                    let _ = writeln!(self.out, "  setne r10b");
+                    let _ = writeln!(self.out, "  movzx r10d, r10b");
+                    let _ = writeln!(self.out, "  mov qword ptr [{dst} + {}], r10", c_off * 8);
+                    c_off += 1;
+                }
+                Ty::Str => {
+                    let c_byte = c_off * 8;
+                    let clone = self.label(&format!("{prefix}_affstruct_clone"));
+                    let ready = self.label(&format!("{prefix}_affstruct_ready"));
+                    let _ = writeln!(self.out, "  mov r9, qword ptr [{src} + {int_byte}]");
+                    let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {}]", int_byte + 8);
+                    let _ = writeln!(self.out, "  mov r11, qword ptr [{src} + {}]", int_byte + 16);
+                    let _ = writeln!(self.out, "  test r11, r11");
+                    let _ = writeln!(self.out, "  je {clone}");
+                    let _ = writeln!(self.out, "  mov qword ptr [{dst} + {c_byte}], r9");
+                    let _ = writeln!(self.out, "  mov qword ptr [{dst} + {}], r10", c_byte + 8);
+                    let _ = writeln!(self.out, "  jmp {ready}");
+                    let _ = writeln!(self.out, "{clone}:");
+                    let _ = writeln!(self.out, "  mov qword ptr {saved_src}, {src}");
+                    let _ = writeln!(self.out, "  mov qword ptr {saved_dst}, {dst}");
+                    let _ = writeln!(self.out, "  mov rdi, r9");
+                    let _ = writeln!(self.out, "  mov rsi, r10");
+                    let _ = writeln!(self.out, "  call octo_str_clone@PLT");
+                    let _ = writeln!(self.out, "  mov {src}, qword ptr {saved_src}");
+                    let _ = writeln!(self.out, "  mov {dst}, qword ptr {saved_dst}");
+                    let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {}]", int_byte + 8);
+                    let _ = writeln!(self.out, "  mov qword ptr [{dst} + {c_byte}], rax");
+                    let _ = writeln!(self.out, "  mov qword ptr [{dst} + {}], r10", c_byte + 8);
+                    let _ = writeln!(self.out, "{ready}:");
+                    c_off += 2;
+                }
+                _ => unreachable!("validated affine struct field"),
+            }
+        }
+        for pad in c_off..c_words {
+            let _ = writeln!(self.out, "  mov qword ptr [{dst} + {}], 0", pad * 8);
+        }
+    }
+
+    /// Emit one C-to-internal conversion for an affine user-struct list row
+    /// (D426). `rax` holds the element index; the C row stride is the padded
+    /// `CStructAffine` row width and the internal row stride is the struct
+    /// layout width.
+    fn emit_c_affine_struct_list_row(&mut self, elem_ty: &Ty, src_ptr: &str, dst_ptr: &str) {
+        let Ty::Struct(name) = elem_ty else {
+            unreachable!("validated affine struct list row")
+        };
+        let layout = struct_layout(self.program, name).expect("validated affine struct");
+        let c_stride = c_abi_affine_struct_c_qwords(self.program, elem_ty) * 8;
+        let internal_stride = layout.qwords * 8;
+        let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
+        let _ = writeln!(self.out, "  mov rcx, rax");
+        let _ = writeln!(self.out, "  imul rcx, rcx, {c_stride}");
+        let _ = writeln!(self.out, "  add r8, rcx");
+        let _ = writeln!(self.out, "  mov rdx, qword ptr {dst_ptr}");
+        let _ = writeln!(self.out, "  mov rcx, rax");
+        let _ = writeln!(self.out, "  imul rcx, rcx, {internal_stride}");
+        let _ = writeln!(self.out, "  add rdx, rcx");
+        self.emit_c_affine_struct_row(elem_ty, "r8", "rdx");
+    }
+
+    /// Emit one internal-to-C conversion for an affine user-struct list row
+    /// (D426). `rax` holds the element index; owned `Str` buffers transfer and
+    /// borrowed literals clone through `octo_str_clone`.
+    fn emit_internal_affine_struct_list_row(
+        &mut self,
+        elem_ty: &Ty,
+        prefix: &str,
+        src_ptr: &str,
+        dst_ptr: &str,
+        base: usize,
+        depth: usize,
+    ) {
+        let Ty::Struct(name) = elem_ty else {
+            unreachable!("validated affine struct list row")
+        };
+        let layout = struct_layout(self.program, name).expect("validated affine struct");
+        let internal_stride = layout.qwords * 8;
+        let c_stride = c_abi_affine_struct_c_qwords(self.program, elem_ty) * 8;
+        let saved_src = Self::conv_slot(base, depth, 5);
+        let saved_dst = Self::conv_slot(base, depth, 6);
+        let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
+        let _ = writeln!(self.out, "  mov rcx, rax");
+        let _ = writeln!(self.out, "  imul rcx, rcx, {internal_stride}");
+        let _ = writeln!(self.out, "  add r8, rcx");
+        let _ = writeln!(self.out, "  mov rdx, qword ptr {dst_ptr}");
+        let _ = writeln!(self.out, "  mov rcx, rax");
+        let _ = writeln!(self.out, "  imul rcx, rcx, {c_stride}");
+        let _ = writeln!(self.out, "  add rdx, rcx");
+        self.emit_internal_affine_struct_row(elem_ty, prefix, "r8", "rdx", &saved_src, &saved_dst);
+    }
+
     fn emit_c_affine_user_enum_list_row(
         &mut self,
         elem_ty: &Ty,
@@ -16799,6 +17079,7 @@ impl<'a> Emitter<'a> {
                 .expect("validated");
             let _ = writeln!(self.out, "  imul rdi, rdi, {stride}");
         } else if c_abi_scalar_struct_list_ty(self.program, list_ty)
+            || c_abi_affine_struct_list_ty(self.program, list_ty)
             || c_abi_scalar_tuple_list_ty(list_ty)
         {
             let stride = list_elem_stride_bytes(self.program, list_ty).expect("validated");
@@ -16866,6 +17147,8 @@ impl<'a> Emitter<'a> {
             self.emit_c_scalar_vector_list_row(&elem_ty, &src_ptr, &dst_ptr);
         } else if c_abi_scalar_struct_list_ty(self.program, list_ty) {
             self.emit_c_scalar_struct_list_row(&elem_ty, &src_ptr, &dst_ptr);
+        } else if c_abi_affine_struct_list_ty(self.program, list_ty) {
+            self.emit_c_affine_struct_list_row(&elem_ty, &src_ptr, &dst_ptr);
         } else if c_abi_affine_enum_list_ty(list_ty) {
             self.emit_c_affine_enum_list_row(&elem_ty, prefix, &src_ptr, &dst_ptr);
         } else if c_abi_nested_scalar_option_list_ty(list_ty) {
@@ -17026,6 +17309,10 @@ impl<'a> Emitter<'a> {
             let stride = c_abi_scalar_struct_c_qwords(self.program, &elem_ty) * 8;
             let _ = writeln!(self.out, "  imul rdi, rdi, {stride}");
             let _ = writeln!(self.out, "  call octo_alloc@PLT");
+        } else if c_abi_affine_struct_list_ty(self.program, list_ty) {
+            let stride = c_abi_affine_struct_c_qwords(self.program, &elem_ty) * 8;
+            let _ = writeln!(self.out, "  imul rdi, rdi, {stride}");
+            let _ = writeln!(self.out, "  call octo_alloc@PLT");
         } else if c_abi_scalar_tuple_list_ty(list_ty) {
             let stride = c_abi_scalar_tuple_c_words(c_abi_scalar_tuple_arity(&elem_ty)) * 8;
             let _ = writeln!(self.out, "  imul rdi, rdi, {stride}");
@@ -17092,6 +17379,10 @@ impl<'a> Emitter<'a> {
             self.emit_internal_scalar_vector_list_row(&elem_ty, &src_ptr, &dst_ptr);
         } else if c_abi_scalar_struct_list_ty(self.program, list_ty) {
             self.emit_internal_scalar_struct_list_row(&elem_ty, &src_ptr, &dst_ptr);
+        } else if c_abi_affine_struct_list_ty(self.program, list_ty) {
+            self.emit_internal_affine_struct_list_row(
+                &elem_ty, prefix, &src_ptr, &dst_ptr, base, depth,
+            );
         } else if c_abi_affine_enum_list_ty(list_ty) {
             self.emit_internal_affine_enum_list_row(
                 &elem_ty, prefix, &src_ptr, &dst_ptr, base, depth,
@@ -17351,6 +17642,13 @@ impl<'a> Emitter<'a> {
             struct_layout(program, name)
                 .map(|layout| layout.qwords)
                 .unwrap_or(0)
+        } else if c_abi_affine_struct_ty(program, &function.ret_ty) {
+            let Ty::Struct(name) = &function.ret_ty else {
+                unreachable!("validated")
+            };
+            struct_layout(program, name)
+                .map(|layout| layout.qwords)
+                .unwrap_or(0)
         } else if c_abi_scalar_tuple_ty(&function.ret_ty)
             && c_abi_scalar_tuple_is_memory(c_abi_scalar_tuple_arity(&function.ret_ty))
         {
@@ -17373,6 +17671,14 @@ impl<'a> Emitter<'a> {
             }
             if c_abi_scalar_struct_ty(program, &local.ty) {
                 block_qwords = block_qwords.max(c_abi_scalar_struct_c_qwords(program, &local.ty));
+            }
+            if c_abi_affine_struct_ty(program, &local.ty) {
+                let Ty::Struct(name) = &local.ty else {
+                    unreachable!("validated")
+                };
+                if let Some(layout) = struct_layout(program, name) {
+                    block_qwords = block_qwords.max(layout.qwords);
+                }
             }
             if c_abi_scalar_tuple_ty(&local.ty) {
                 block_qwords = block_qwords.max(c_abi_scalar_tuple_arity(&local.ty));
@@ -17478,6 +17784,7 @@ impl<'a> Emitter<'a> {
                     if c_abi_nested_list_ty(program, ty)
                         || c_abi_scalar_enum_list_ty(ty)
                         || c_abi_affine_enum_list_ty(ty)
+                        || c_abi_affine_struct_list_ty(self.program, ty)
                         || c_abi_option_list_elems_ty(self.program, ty)
                         || c_abi_nested_scalar_option_list_ty(ty)
                         || c_abi_user_enum_list_ty(ty)
@@ -18464,6 +18771,15 @@ impl<'a> Emitter<'a> {
                         self.emit_x86_copy_qword_norm(&src, &field_slots[lane], bool_lanes);
                     }
                 }
+                ty if c_abi_affine_struct_ty(self.program, ty) => {
+                    // SysV passes the affine struct C row on the caller stack;
+                    // convert it into the internal owned struct layout staged
+                    // in this argument's block (Str fields become owned).
+                    let _ = writeln!(self.out, "  lea r8, [rbp + {stack_off}]");
+                    let addr = Self::wrapper_slot(block_off);
+                    let _ = writeln!(self.out, "  lea rdx, {addr}");
+                    self.emit_c_affine_struct_row(ty, "r8", "rdx");
+                }
                 ty if c_abi_large_ty(self.program, ty) => {
                     // SysV passes 24-byte affine aggregates on the caller stack
                     // as `{tag, CStr}`; build the internal enum layout (tag plus
@@ -18656,6 +18972,7 @@ impl<'a> Emitter<'a> {
                 if c_abi_nested_list_ty(self.program, ty)
                     || c_abi_scalar_enum_list_ty(ty)
                     || c_abi_affine_enum_list_ty(ty)
+                    || c_abi_affine_struct_list_ty(self.program, ty)
                     || c_abi_option_list_elems_ty(self.program, ty)
                     || c_abi_nested_scalar_option_list_ty(ty)
                     || c_abi_user_enum_list_ty(ty)
@@ -20041,6 +20358,40 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(self.out, "  mov rax, qword ptr {word2_slot}");
                 let _ = writeln!(self.out, "  mov qword ptr [rcx + 16], rax");
                 let _ = writeln!(self.out, "  mov rax, rcx");
+            }
+            ty if c_abi_affine_struct_ty(self.program, ty) => {
+                // Internal affine structs return in `rax`/`rdx`/`rcx` for up to
+                // three qwords or through the reserved wide buffer, always in
+                // internal struct layout; normalize to the C row and store it
+                // through the caller's hidden `sret` pointer.
+                let Ty::Struct(name) = ty else {
+                    unreachable!("validated")
+                };
+                let layout = struct_layout(self.program, name).expect("validated");
+                let base_offset = top_base + wide_sret_bytes;
+                if layout.qwords <= 3 {
+                    let regs = ["rax", "rdx", "rcx"];
+                    for (qword, reg) in regs.iter().enumerate().take(layout.qwords) {
+                        let _ = writeln!(
+                            self.out,
+                            "  mov qword ptr [rbp - {}], {reg}",
+                            base_offset - qword * 8
+                        );
+                    }
+                }
+                let saved_src = Self::conv_slot(conv_base, 0, 5);
+                let saved_dst = Self::conv_slot(conv_base, 0, 6);
+                let _ = writeln!(self.out, "  lea r8, [rbp - {base_offset}]");
+                let _ = writeln!(self.out, "  mov rdx, qword ptr {}", Self::wrapper_slot(56));
+                self.emit_internal_affine_struct_row(
+                    ty,
+                    "export_affstruct_ret",
+                    "r8",
+                    "rdx",
+                    &saved_src,
+                    &saved_dst,
+                );
+                let _ = writeln!(self.out, "  mov rax, qword ptr {}", Self::wrapper_slot(56));
             }
             ty if c_abi_large_ty(self.program, ty) => {
                 if c_abi_nested_scalar_option_ty(ty) {
@@ -21714,6 +22065,59 @@ mod tests {
         assert!(executable.contains(".Lextern_nestedlist_ret_enumopt_none_"));
         assert!(executable.contains(".Lextern_nestedlist_arg_enumopt_err_"));
         assert!(executable.contains(".Lextern_nestedlist_ret_enumopt_err_"));
+    }
+
+    #[test]
+    fn lowers_c_abi_affine_user_struct_values_deterministically() {
+        let source = "struct Rec:\n    id: Int\n    name: Str\n\nstruct Packed:\n    id: Int\n    flag: Bool\n    tag: Str\n    note: Str\n\nexport \"C\" def echo_rec(x: Rec) -> Rec:\n    return x\n\nexport \"C\" def make_rec(n: Int) -> Rec:\n    return Rec(n, \"ab\" + \"cd\")\n\nexport \"C\" def lit_rec() -> Rec:\n    return Rec(7, \"lit\")\n\nexport \"C\" def echo_packed(x: Packed) -> Packed:\n    return x\n\nextern \"C\":\n    def host_rec(x: Rec) -> Rec\n    def host_packed(x: Packed) -> Packed\n\ndef main():\n    r: Rec = host_rec(Rec(1, \"x\" + \"y\"))\n    print(r.id + len(r.name))\n    l: Rec = host_rec(Rec(2, \"lit\"))\n    print(l.id + len(l.name))\n    p: Packed = host_packed(Packed(3, True, \"a\" + \"b\", \"lit\"))\n    print(p.id + len(p.tag) + len(p.note))\n";
+        let program = compile(source);
+        let library = lower_library(&program).expect("affine user struct value exports lower");
+        let second = lower_library(&program).expect("affine user struct value exports lower twice");
+        assert_eq!(library, second);
+        for name in ["echo_rec", "make_rec", "lit_rec", "echo_packed"] {
+            assert!(
+                library.contains(&format!(".globl {name}\n.type {name}, @function\n{name}:")),
+                "missing wrapper {name}"
+            );
+        }
+        assert!(library.contains(".Lexport_affstruct_ret_affstruct_clone_"));
+        assert!(library.contains("call octo_str_clone@PLT"));
+        let executable = lower(&program).expect("affine user struct value externs lower");
+        let executable_second =
+            lower(&program).expect("affine user struct value externs lower twice");
+        assert_eq!(executable, executable_second);
+        assert!(executable.contains("call host_rec@PLT"));
+        assert!(executable.contains("call host_packed@PLT"));
+        assert!(executable.contains(".Lextern_affstruct_arg_affstruct_clone_"));
+        assert!(executable.contains("call octo_str_clone@PLT"));
+    }
+
+    #[test]
+    fn lowers_c_abi_affine_user_struct_lists_deterministically() {
+        let source = "struct Rec:\n    id: Int\n    name: Str\n\nstruct Packed:\n    id: Int\n    flag: Bool\n    tag: Str\n    note: Str\n\nexport \"C\" def echo_recs(xs: List[Rec]) -> List[Rec]:\n    return xs\n\nexport \"C\" def make_recs() -> List[Rec]:\n    return [Rec(0, \"a\" + \"b\"), Rec(1, \"lit\")]\n\nexport \"C\" def echo_deep(xs: List[List[Packed]]) -> List[List[Packed]]:\n    return xs\n\nexport \"C\" def echo_opt(x: Option[List[Rec]]) -> Option[List[Rec]]:\n    return x\n\nextern \"C\":\n    def host_recs(xs: List[Rec]) -> List[Rec]\n\ndef main():\n    xs: List[Rec] = [Rec(0, \"a\" + \"b\"), Rec(1, \"lit\")]\n    ys: List[Rec] = host_recs(xs)\n    print(len(ys))\n";
+        let program = compile(source);
+        let library = lower_library(&program).expect("affine user struct list exports lower");
+        let second = lower_library(&program).expect("affine user struct list exports lower twice");
+        assert_eq!(library, second);
+        for name in ["echo_recs", "make_recs", "echo_deep", "echo_opt"] {
+            assert!(
+                library.contains(&format!(".globl {name}\n.type {name}, @function\n{name}:")),
+                "missing wrapper {name}"
+            );
+        }
+        assert!(library.contains(".Lexport_nestedlist_ret_affstruct_clone_"));
+        assert!(library.contains("call octo_alloc@PLT"));
+        assert!(library.contains("call octo_free@PLT"));
+        assert!(library.contains("call octo_str_clone@PLT"));
+        assert!(library.contains("imul rcx, rcx, 24"));
+        assert!(library.contains("imul rcx, rcx, 32"));
+        let executable = lower(&program).expect("affine user struct list externs lower");
+        let executable_second =
+            lower(&program).expect("affine user struct list externs lower twice");
+        assert_eq!(executable, executable_second);
+        assert!(executable.contains("call host_recs@PLT"));
+        assert!(executable.contains(".Lextern_nestedlist_arg_affstruct_clone_"));
+        assert!(executable.contains("call octo_str_clone@PLT"));
     }
 
     #[test]

@@ -249,6 +249,54 @@ function freeAffineRow(row) {
   }
 }
 
+function readCStructAffineRec(out) {
+  const view = new DataView(e.memory.buffer);
+  const id = Number(view.getBigInt64(out, true));
+  const ptr = Number(view.getBigInt64(out + 8, true));
+  const len = Number(view.getBigInt64(out + 16, true));
+  const text = len === 0 ? "" : decoder.decode(new Uint8Array(e.memory.buffer, ptr, len));
+  return { id, ptr, len, text };
+}
+
+function showRec(row) {
+  return `${row.id}:${row.text}`;
+}
+
+function freeRec(row) {
+  if (row.ptr) e.octo_free(row.ptr);
+}
+
+function allocRecRows(rows) {
+  const ptr = e.octo_alloc(BigInt(rows.length * 24));
+  rows.forEach((row, index) => {
+    const s = allocString(row[1]);
+    const base = ptr + index * 24;
+    const view = new DataView(e.memory.buffer);
+    view.setBigInt64(base, BigInt(row[0]), true);
+    view.setBigInt64(base + 8, BigInt(s.ptr), true);
+    view.setBigInt64(base + 16, BigInt(s.len), true);
+  });
+  return { ptr, len: rows.length };
+}
+
+function readRecRows(list) {
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    const base = list.ptr + index * 24;
+    const view = new DataView(e.memory.buffer);
+    const id = Number(view.getBigInt64(base, true));
+    const ptr = Number(view.getBigInt64(base + 8, true));
+    const len = Number(view.getBigInt64(base + 16, true));
+    const text = len === 0 ? "" : decoder.decode(new Uint8Array(e.memory.buffer, ptr, len));
+    rows.push({ id, ptr, len, text });
+  }
+  return rows;
+}
+
+function freeRecRows(rows) {
+  for (const row of rows) freeRec(row);
+}
+
 function freeStrList(list) {
   for (const entry of list.entries) {
     e.octo_free(entry.ptr);
@@ -7103,6 +7151,83 @@ check(
 console.log(`wasm_nested_opt2_result_rows_make=${nestedOpt2ResultRowsMakeRendered}`);
 if (nestedOpt2ResultRowsMake.ptr) e.octo_free(nestedOpt2ResultRowsMake.ptr);
 e.octo_free(nestedRowsOut);
+
+// C ABI affine user struct values and list rows (D426).
+const recEchoOut = e.octo_alloc(24n);
+const recEchoName = allocString("hi");
+e.wasm_rec_echo(
+  recEchoOut,
+  3n,
+  BigInt(recEchoName.ptr),
+  BigInt(recEchoName.len),
+);
+const recEcho = readCStructAffineRec(recEchoOut);
+check(showRec(recEcho) === "3:hi", `rec echo ${showRec(recEcho)}`);
+console.log(`wasm_rec_echo=${showRec(recEcho)}`);
+freeRec(recEcho);
+e.octo_free(recEchoOut);
+
+const recMakeOut = e.octo_alloc(24n);
+e.wasm_rec_make(recMakeOut);
+const recMake = readCStructAffineRec(recMakeOut);
+check(showRec(recMake) === "5:abc", `rec make ${showRec(recMake)}`);
+console.log(`wasm_rec_make=${showRec(recMake)}`);
+freeRec(recMake);
+e.octo_free(recMakeOut);
+
+const recLitOut = e.octo_alloc(24n);
+e.wasm_rec_lit(recLitOut);
+const recLit = readCStructAffineRec(recLitOut);
+check(showRec(recLit) === "7:lit", `rec lit ${showRec(recLit)}`);
+console.log(`wasm_rec_lit=${showRec(recLit)}`);
+freeRec(recLit);
+e.octo_free(recLitOut);
+
+const recLenName = allocString("abcd");
+const recLen = e.wasm_rec_len(4n, BigInt(recLenName.ptr), BigInt(recLenName.len));
+check(recLen === 8n, `rec len ${recLen}`);
+console.log(`wasm_rec_len=${recLen}`);
+
+const recRowsEchoOut = e.octo_alloc(16n);
+const recRowsEchoInput = allocRecRows([
+  [1, "ab"],
+  [2, "lit"],
+]);
+e.wasm_rec_rows_echo(
+  recRowsEchoOut,
+  recRowsEchoInput.ptr,
+  BigInt(recRowsEchoInput.len),
+);
+const recRowsEchoList = readCList(recRowsEchoOut);
+const recRowsEcho = readRecRows(recRowsEchoList);
+const recRowsEchoText = recRowsEcho.map(showRec).join(";");
+check(recRowsEchoText === "1:ab;2:lit", `rec rows echo ${recRowsEchoText}`);
+console.log(`wasm_rec_rows_echo=${recRowsEchoText}`);
+freeRecRows(recRowsEcho);
+if (recRowsEchoList.ptr) e.octo_free(recRowsEchoList.ptr);
+e.octo_free(recRowsEchoOut);
+
+const recRowsMakeOut = e.octo_alloc(16n);
+e.wasm_rec_rows_make(recRowsMakeOut);
+const recRowsMakeList = readCList(recRowsMakeOut);
+const recRowsMake = readRecRows(recRowsMakeList);
+const recRowsMakeText = recRowsMake.map(showRec).join(";");
+check(recRowsMakeText === "1:ab;2:lit", `rec rows make ${recRowsMakeText}`);
+console.log(`wasm_rec_rows_make=${recRowsMakeText}`);
+freeRecRows(recRowsMake);
+if (recRowsMakeList.ptr) e.octo_free(recRowsMakeList.ptr);
+e.octo_free(recRowsMakeOut);
+
+const recRowsSumInput = allocRecRows([
+  [1, "ab"],
+  [2, "abc"],
+]);
+const recRowsSum = e.wasm_rec_rows_sum(
+  recRowsSumInput.ptr,
+  BigInt(recRowsSumInput.len),
+);
+check(recRowsSum === 8n, `rec rows sum ${recRowsSum}`);
+console.log(`wasm_rec_rows_sum=${recRowsSum}`);
 
 e.octo_runtime_finish();
 console.log("wasm_finish=ok");

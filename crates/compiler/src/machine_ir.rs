@@ -163,6 +163,7 @@ pub enum AbiClass {
     OptionStrResultOption,
     ScalarUserEnum,
     AffineUserEnum,
+    AffineUserStruct,
     TupleOption,
     TupleResult,
     StructOption,
@@ -199,6 +200,7 @@ impl AbiClass {
             AbiClass::OptionStrResultOption => "option-str-result-option",
             AbiClass::ScalarUserEnum => "scalar-user-enum",
             AbiClass::AffineUserEnum => "affine-user-enum",
+            AbiClass::AffineUserStruct => "affine-user-struct",
             AbiClass::TupleOption => "tuple-option",
             AbiClass::TupleResult => "tuple-result",
             AbiClass::StructOption => "struct-option",
@@ -320,6 +322,19 @@ fn is_c_abi_scalar_struct(ty: &Type) -> bool {
 /// (D355, D420): at least one scalar field.
 fn is_c_abi_scalar_struct_payload(ty: &Type) -> bool {
     is_c_abi_scalar_struct(ty)
+}
+
+/// True for an affine user struct (D426): at least one field, every field
+/// `Int`, `Bool`, or `Str`, and at least one `Str` field.
+fn is_c_abi_affine_struct(ty: &Type) -> bool {
+    let Type::Struct { fields, .. } = ty else {
+        return false;
+    };
+    !fields.is_empty()
+        && fields
+            .iter()
+            .all(|field| matches!(field, Type::Int | Type::Bool | Type::Str))
+        && fields.iter().any(|field| matches!(field, Type::Str))
 }
 
 /// True for a fixed-width scalar vector `Vector[Int|Bool, N]` with `N` in
@@ -533,7 +548,7 @@ fn is_c_abi_nested_list_elem(ty: &Type) -> bool {
     match ty {
         Type::Int | Type::Bool | Type::Str => true,
         ty if is_c_abi_scalar_tuple(ty) => true,
-        ty if is_c_abi_scalar_struct(ty) => true,
+        ty if is_c_abi_scalar_struct(ty) || is_c_abi_affine_struct(ty) => true,
         ty if is_c_abi_scalar_vector(ty) => true,
         ty if is_c_abi_scalar_user_enum(ty) || is_c_abi_affine_user_enum(ty) => true,
         Type::List(inner) => is_c_abi_nested_list_elem(inner),
@@ -582,7 +597,7 @@ fn is_c_abi_list_elem(ty: &Type) -> bool {
     match ty {
         Type::Int | Type::Bool | Type::Str => true,
         ty if is_c_abi_scalar_tuple(ty) => true,
-        ty if is_c_abi_scalar_struct(ty) => true,
+        ty if is_c_abi_scalar_struct(ty) || is_c_abi_affine_struct(ty) => true,
         ty if is_c_abi_scalar_vector(ty) => true,
         ty if is_c_abi_scalar_user_enum(ty) || is_c_abi_affine_user_enum(ty) => true,
         Type::List(inner) => is_c_abi_nested_list_elem(inner),
@@ -694,6 +709,7 @@ fn c_abi_class(ty: &Type) -> AbiClass {
         }
         ty if is_c_abi_scalar_tuple(ty) => AbiClass::ScalarTuple,
         ty if is_c_abi_scalar_struct(ty) => AbiClass::ScalarStruct,
+        ty if is_c_abi_affine_struct(ty) => AbiClass::AffineUserStruct,
         ty if is_c_abi_scalar_vector(ty) => AbiClass::ScalarVector,
         ty if is_c_abi_scalar_user_enum(ty) => AbiClass::ScalarUserEnum,
         ty if is_c_abi_affine_user_enum(ty) => AbiClass::AffineUserEnum,
@@ -746,7 +762,8 @@ fn c_abi_ownership(ty: &Type, is_return: bool) -> AbiOwnership {
         | AbiClass::StrResultOption
         | AbiClass::OptionStrResult
         | AbiClass::OptionStrResultOption
-        | AbiClass::AffineUserEnum => {
+        | AbiClass::AffineUserEnum
+        | AbiClass::AffineUserStruct => {
             if is_return {
                 AbiOwnership::CallerOwned
             } else {
@@ -3368,6 +3385,83 @@ mod tests {
             affine_enum_value_sig.ret_ownership,
             AbiOwnership::CallerOwned
         );
+        // D426: affine user struct values and list elements are owned values.
+        let affine_struct = Type::Struct {
+            name: "Rec".to_string(),
+            fields: vec![Type::Int, Type::Str],
+        };
+        let affine_struct_value = Function {
+            symbol: "octo_fn_affine_struct_value".to_string(),
+            entry: 0,
+            params: vec![(VReg(0), affine_struct.clone())],
+            ret_ty: affine_struct.clone(),
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let affine_struct_value_sig = affine_struct_value
+            .export_signature(AbiFlavor::C, "affine_struct_value")
+            .expect("standalone affine user struct C signature");
+        assert_eq!(
+            affine_struct_value_sig.params[0].abi_class,
+            AbiClass::AffineUserStruct
+        );
+        assert_eq!(
+            affine_struct_value_sig.params[0].ownership,
+            AbiOwnership::Owned
+        );
+        assert_eq!(
+            affine_struct_value_sig.ret_class,
+            AbiClass::AffineUserStruct
+        );
+        assert_eq!(
+            affine_struct_value_sig.ret_ownership,
+            AbiOwnership::CallerOwned
+        );
+        for list_ty in [
+            Type::List(Box::new(affine_struct.clone())),
+            Type::List(Box::new(Type::List(Box::new(affine_struct.clone())))),
+        ] {
+            let list_sig = Function {
+                symbol: "octo_fn_affine_struct_list".to_string(),
+                entry: 0,
+                params: vec![(VReg(0), list_ty.clone())],
+                ret_ty: list_ty,
+                blocks: vec![Block {
+                    id: 0,
+                    insts: Vec::new(),
+                    terminator: Terminator::Return(None),
+                }],
+            }
+            .export_signature(AbiFlavor::C, "affine_struct_list")
+            .expect("affine user struct list C signature");
+            assert_eq!(list_sig.params[0].abi_class, AbiClass::List);
+            assert_eq!(list_sig.params[0].ownership, AbiOwnership::Owned);
+            assert_eq!(list_sig.ret_class, AbiClass::List);
+            assert_eq!(list_sig.ret_ownership, AbiOwnership::CallerOwned);
+        }
+        for rejected_ty in [
+            Type::Option(Box::new(affine_struct.clone())),
+            Type::List(Box::new(Type::Option(Box::new(affine_struct.clone())))),
+        ] {
+            assert!(
+                Function {
+                    symbol: "octo_fn_bad_affine_struct".to_string(),
+                    entry: 0,
+                    params: vec![(VReg(0), rejected_ty)],
+                    ret_ty: Type::Unit,
+                    blocks: vec![Block {
+                        id: 0,
+                        insts: Vec::new(),
+                        terminator: Terminator::Return(None),
+                    }],
+                }
+                .export_signature(AbiFlavor::C, "bad_affine_struct")
+                .is_err()
+            );
+        }
         let bad_enum_value = Function {
             symbol: "octo_fn_bad_enum_value".to_string(),
             entry: 0,

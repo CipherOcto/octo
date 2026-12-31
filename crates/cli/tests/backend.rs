@@ -7187,6 +7187,558 @@ fn display_item(row: CEnumAffine) -> String {
 }
 
 #[test]
+fn owned_library_exports_affine_user_structs() {
+    let temp = TempDir::new("library-affine-user-structs");
+    let source = temp.path().join("owned_affine_user_structs.octo");
+    fs::write(
+        &source,
+        r#"struct Rec:
+    id: Int
+    name: Str
+
+struct Packed:
+    id: Int
+    flag: Bool
+    tag: Str
+    note: Str
+
+export "C" def echo_rec(x: Rec) -> Rec:
+    return x
+
+export "C" def next_rec(x: Rec) -> Rec:
+    return Rec(x.id + 1, "[" + x.name + "]")
+
+export "C" def rec_len(x: Rec) -> Int:
+    return x.id + len(x.name)
+
+export "C" def make_rec(n: Int) -> Rec:
+    return Rec(n, "ab" + "cd")
+
+export "C" def lit_rec() -> Rec:
+    return Rec(7, "lit")
+
+export "C" def echo_packed(x: Packed) -> Packed:
+    return x
+
+export "C" def make_packed() -> Packed:
+    return Packed(4, True, "p" + "q", "lit")
+
+export "C" def echo_recs(xs: List[Rec]) -> List[Rec]:
+    return xs
+
+export "C" def make_recs() -> List[Rec]:
+    return [Rec(0, "a" + "b"), Rec(1, "lit")]
+
+export "C" def count_recs(xs: List[Rec]) -> Int:
+    total: Int = 0
+    for i in 0..len(xs):
+        total += xs[i].id + len(xs[i].name)
+    return total
+
+export "C" def echo_deep(xs: List[List[Packed]]) -> List[List[Packed]]:
+    return xs
+
+export "C" def make_deep() -> List[List[Packed]]:
+    return [[Packed(1, False, "z", "w")], [Packed(2, True, "m" + "n", "op")]]
+
+export "C" def opt_recs(x: Option[List[Rec]]) -> Option[List[Rec]]:
+    return x
+"#,
+    )
+    .expect("write affine user struct library fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let owned_archive = temp.path().join("libaffstructown.a");
+    let llvm_archive = temp.path().join("libaffstructllvm.a");
+    for (backend, archive) in [(Some("owned"), &owned_archive), (None, &llvm_archive)] {
+        let build = octo(backend)
+            .args([
+                "build",
+                source_str,
+                "--library",
+                "-o",
+                archive.to_str().unwrap(),
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "library build failed: {}",
+            stderr(&build)
+        );
+    }
+    let runtime = temp.path().join("libocto_runtime_host.a");
+    let runtime_build = octo(None)
+        .args(["runtime", "--host", "-o"])
+        .arg(&runtime)
+        .output()
+        .expect("octo runtime starts");
+    assert!(
+        runtime_build.status.success(),
+        "host runtime write failed: {}",
+        stderr(&runtime_build)
+    );
+    let host_source = temp.path().join("host.rs");
+    fs::write(
+        &host_source,
+        r#"#[repr(C)]
+#[derive(Clone, Copy)]
+struct CRec { id: i64, name_ptr: i64, name_len: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CPacked { id: i64, flag: i64, tag_ptr: i64, tag_len: i64, note_ptr: i64, note_len: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CListRec { ptr: *mut CRec, len: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CListPacked { ptr: *mut CPacked, len: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CNestedPacked { ptr: *mut CListPacked, len: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct COptionRecs { tag: i64, value: CListRec }
+unsafe extern "C" {
+    fn echo_rec(x: CRec) -> CRec;
+    fn next_rec(x: CRec) -> CRec;
+    fn rec_len(x: CRec) -> i64;
+    fn make_rec(n: i64) -> CRec;
+    fn lit_rec() -> CRec;
+    fn echo_packed(x: CPacked) -> CPacked;
+    fn make_packed() -> CPacked;
+    fn echo_recs(xs: CListRec) -> CListRec;
+    fn make_recs() -> CListRec;
+    fn count_recs(xs: CListRec) -> i64;
+    fn echo_deep(xs: CNestedPacked) -> CNestedPacked;
+    fn make_deep() -> CNestedPacked;
+    fn opt_recs(x: COptionRecs) -> COptionRecs;
+    fn octo_alloc(size: i64) -> *mut u8;
+    fn octo_free(ptr: *mut u8);
+    fn octo_runtime_finish();
+}
+fn alloc_str(s: &str) -> (i64, i64) {
+    let p = unsafe { octo_alloc(s.len() as i64) };
+    if !s.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), p, s.len()) };
+    }
+    (p as i64, s.len() as i64)
+}
+fn rec(id: i64, name: &str) -> CRec {
+    let (name_ptr, name_len) = alloc_str(name);
+    CRec { id, name_ptr, name_len }
+}
+fn raw_packed(id: i64, flag: i64, tag: &str, note: &str) -> CPacked {
+    let (tag_ptr, tag_len) = alloc_str(tag);
+    let (note_ptr, note_len) = alloc_str(note);
+    CPacked { id, flag, tag_ptr, tag_len, note_ptr, note_len }
+}
+fn packed(id: i64, flag: bool, tag: &str, note: &str) -> CPacked {
+    raw_packed(id, if flag { 1 } else { 0 }, tag, note)
+}
+fn take_string(ptr: i64, len: i64, should_free: bool) -> String {
+    let bytes = if ptr == 0 || len == 0 {
+        vec![]
+    } else {
+        unsafe { std::slice::from_raw_parts(ptr as *const u8, len as usize) }.to_vec()
+    };
+    if should_free && ptr != 0 {
+        unsafe { octo_free(ptr as *mut u8) };
+    }
+    String::from_utf8(bytes).unwrap()
+}
+fn show_rec(row: CRec) -> String {
+    format!("{}:{}", row.id, take_string(row.name_ptr, row.name_len, true))
+}
+fn show_packed(row: CPacked) -> String {
+    let flag = if row.flag != 0 { "T" } else { "F" };
+    let tag = take_string(row.tag_ptr, row.tag_len, true);
+    let note = take_string(row.note_ptr, row.note_len, true);
+    format!("{}:{}:{}:{}", row.id, flag, tag, note)
+}
+fn alloc_recs(rows: &[(i64, &str)]) -> CListRec {
+    let p = unsafe { octo_alloc((rows.len() * 24) as i64) } as *mut CRec;
+    for (index, (id, name)) in rows.iter().enumerate() {
+        unsafe { p.add(index).write(rec(*id, name)) };
+    }
+    CListRec { ptr: p, len: rows.len() as i64 }
+}
+fn take_recs(list: CListRec) -> Vec<CRec> {
+    let rows = if list.len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(list.ptr, list.len as usize) }.to_vec()
+    };
+    if !list.ptr.is_null() {
+        unsafe { octo_free(list.ptr as *mut u8) };
+    }
+    rows
+}
+fn show_recs(list: CListRec) -> String {
+    take_recs(list)
+        .iter()
+        .map(|row| show_rec(*row))
+        .collect::<Vec<_>>()
+        .join(";")
+}
+fn alloc_packed_rows(rows: &[(i64, bool, &str, &str)]) -> CListPacked {
+    let p = unsafe { octo_alloc((rows.len() * 48) as i64) } as *mut CPacked;
+    for (index, (id, flag, tag, note)) in rows.iter().enumerate() {
+        unsafe { p.add(index).write(packed(*id, *flag, tag, note)) };
+    }
+    CListPacked { ptr: p, len: rows.len() as i64 }
+}
+fn take_packed(list: CListPacked) -> Vec<CPacked> {
+    let rows = if list.len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(list.ptr, list.len as usize) }.to_vec()
+    };
+    if !list.ptr.is_null() {
+        unsafe { octo_free(list.ptr as *mut u8) };
+    }
+    rows
+}
+fn show_packed_list(list: CListPacked) -> String {
+    take_packed(list)
+        .iter()
+        .map(|row| show_packed(*row))
+        .collect::<Vec<_>>()
+        .join(";")
+}
+fn alloc_nested_packed(groups: &[Vec<(i64, bool, &str, &str)>]) -> CNestedPacked {
+    let p = unsafe { octo_alloc((groups.len() * 16) as i64) } as *mut CListPacked;
+    for (index, group) in groups.iter().enumerate() {
+        unsafe { p.add(index).write(alloc_packed_rows(group)) };
+    }
+    CNestedPacked { ptr: p, len: groups.len() as i64 }
+}
+fn show_nested(list: CNestedPacked) -> String {
+    let outer = if list.len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(list.ptr, list.len as usize) }.to_vec()
+    };
+    if !list.ptr.is_null() {
+        unsafe { octo_free(list.ptr as *mut u8) };
+    }
+    outer
+        .iter()
+        .map(|inner| show_packed_list(*inner))
+        .collect::<Vec<_>>()
+        .join("|")
+}
+fn main() {
+    unsafe {
+        println!("echo={}", show_rec(echo_rec(rec(3, "hi"))));
+        println!("len={}", rec_len(rec(5, "abcd")));
+        println!("next={}", show_rec(next_rec(rec(3, "hi"))));
+        println!("made={}", show_rec(make_rec(8)));
+        println!("lit={}", show_rec(lit_rec()));
+        println!("packed={}", show_packed(echo_packed(packed(2, true, "ab", "xyz"))));
+        println!(
+            "packed_norm={}",
+            show_packed(echo_packed(raw_packed(6, 2, "u", "v")))
+        );
+        println!("packed_made={}", show_packed(make_packed()));
+        println!("count={}", count_recs(alloc_recs(&[(0, "a"), (2, "bbb")])));
+        println!(
+            "echo_recs={}",
+            show_recs(echo_recs(alloc_recs(&[(1, "xy"), (4, "")])))
+        );
+        println!("made_recs={}", show_recs(make_recs()));
+        println!(
+            "echo_deep={}",
+            show_nested(echo_deep(alloc_nested_packed(&[
+                vec![(1, false, "z", "w")],
+                vec![(2, true, "mn", "op")],
+            ])))
+        );
+        println!("made_deep={}", show_nested(make_deep()));
+        let some = opt_recs(COptionRecs { tag: 0, value: alloc_recs(&[(5, "op")]) });
+        println!("opt={}:{}", some.tag, show_recs(some.value));
+        let none = opt_recs(COptionRecs {
+            tag: 1,
+            value: CListRec { ptr: std::ptr::null_mut(), len: 0 },
+        });
+        println!("opt_none={}:{}", none.tag, none.value.len);
+        octo_runtime_finish();
+    }
+}
+"#,
+    )
+    .expect("write affine user struct host fixture");
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+    let compile_host = |library: &str, name: &str| {
+        let exe = temp.path().join(name);
+        let compile = Command::new(&rustc)
+            .args(["--edition=2024", "-C", "opt-level=2"])
+            .arg(&host_source)
+            .arg("-L")
+            .arg(format!("native={}", temp.path().display()))
+            .args(["-l", library, "-l", "static=octo_runtime_host", "-o"])
+            .arg(&exe)
+            .output()
+            .expect("rustc starts");
+        assert!(
+            compile.status.success(),
+            "host compile failed for {library}: {}",
+            stderr(&compile)
+        );
+        exe
+    };
+    let owned_host = compile_host("static=affstructown", "host-owned");
+    let llvm_host = compile_host("static=affstructllvm", "host-llvm");
+    let owned_ran = Command::new(&owned_host).output().expect("owned host runs");
+    let llvm_ran = Command::new(&llvm_host).output().expect("llvm host runs");
+    assert_eq!(
+        owned_ran.status.code(),
+        Some(0),
+        "owned stderr: {}",
+        stderr(&owned_ran)
+    );
+    assert_eq!(stderr(&owned_ran), "");
+    assert_eq!(
+        llvm_ran.status.code(),
+        Some(0),
+        "llvm stderr: {}",
+        stderr(&llvm_ran)
+    );
+    assert_eq!(stderr(&llvm_ran), "");
+    assert_eq!(
+        stdout(&owned_ran),
+        stdout(&llvm_ran),
+        "owned and LLVM library host outputs differ"
+    );
+    let expected = "echo=3:hi\nlen=9\nnext=4:[hi]\nmade=8:abcd\nlit=7:lit\npacked=2:T:ab:xyz\npacked_norm=6:T:u:v\npacked_made=4:T:pq:lit\ncount=6\necho_recs=1:xy;4:\nmade_recs=0:ab;1:lit\necho_deep=1:F:z:w|2:T:mn:op\nmade_deep=1:F:z:w|2:T:mn:op\nopt=0:5:op\nopt_none=1:0\n";
+    assert_eq!(stdout(&owned_ran), expected);
+    assert_eq!(stdout(&llvm_ran), expected);
+}
+
+#[test]
+fn owned_extern_c_affine_user_structs_match_llvm() {
+    let temp = TempDir::new("extern-affine-user-structs");
+    let bridge_source = temp.path().join("bridge.rs");
+    fs::write(
+        &bridge_source,
+        r#"#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CRec { pub id: i64, pub name_ptr: i64, pub name_len: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CPacked { pub id: i64, pub flag: i64, pub tag_ptr: i64, pub tag_len: i64, pub note_ptr: i64, pub note_len: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CList { pub ptr: *mut CRec, pub len: i64 }
+unsafe extern "C" {
+    fn octo_alloc(size: i64) -> *mut u8;
+    fn octo_free(ptr: *mut u8);
+}
+fn alloc_bytes(bytes: &[u8]) -> (i64, i64) {
+    let p = unsafe { octo_alloc(bytes.len() as i64) };
+    if !bytes.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len()) };
+    }
+    (p as i64, bytes.len() as i64)
+}
+fn take_freed(ptr: i64, len: i64) -> Vec<u8> {
+    let bytes = if ptr == 0 || len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(ptr as *const u8, len as usize) }.to_vec()
+    };
+    if ptr != 0 {
+        unsafe { octo_free(ptr as *mut u8) };
+    }
+    bytes
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rec_bump(x: CRec) -> CRec {
+    let data = take_freed(x.name_ptr, x.name_len);
+    let mut out = Vec::with_capacity(data.len() + 2);
+    out.push(b'<');
+    out.extend_from_slice(&data);
+    out.push(b'>');
+    let (name_ptr, name_len) = alloc_bytes(&out);
+    CRec { id: x.id + 1, name_ptr, name_len }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rec_len(x: CRec) -> i64 {
+    let len = x.name_len;
+    let _ = take_freed(x.name_ptr, x.name_len);
+    x.id + len
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_make_packed() -> CPacked {
+    let (tag_ptr, tag_len) = alloc_bytes(b"pq");
+    let (note_ptr, note_len) = alloc_bytes(b"lit");
+    CPacked { id: 4, flag: 1, tag_ptr, tag_len, note_ptr, note_len }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_packed_flag(x: CPacked) -> i64 {
+    let tag_len = x.tag_len;
+    let flag = if x.flag != 0 { 1 } else { 0 };
+    let _ = take_freed(x.tag_ptr, x.tag_len);
+    let _ = take_freed(x.note_ptr, x.note_len);
+    100 * tag_len + 10 * flag + x.id
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_bump_recs(xs: CList) -> CList {
+    let raw: Vec<CRec> = if xs.len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(xs.ptr, xs.len as usize) }.to_vec()
+    };
+    if !xs.ptr.is_null() {
+        unsafe { octo_free(xs.ptr as *mut u8) };
+    }
+    let out_ptr = unsafe { octo_alloc((raw.len() * 24) as i64) } as *mut CRec;
+    for (index, row) in raw.iter().enumerate() {
+        let data = take_freed(row.name_ptr, row.name_len);
+        let mut out = Vec::with_capacity(data.len() + 2);
+        out.push(b'[');
+        out.extend_from_slice(&data);
+        out.push(b']');
+        let (name_ptr, name_len) = alloc_bytes(&out);
+        unsafe {
+            out_ptr.add(index).write(CRec {
+                id: row.id + 1,
+                name_ptr,
+                name_len,
+            })
+        };
+    }
+    CList { ptr: out_ptr, len: raw.len() as i64 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_make_recs() -> CList {
+    let out_ptr = unsafe { octo_alloc(48) } as *mut CRec;
+    let (p1, l1) = alloc_bytes(b"new");
+    let (p2, l2) = alloc_bytes(b"two");
+    unsafe {
+        out_ptr.add(0).write(CRec { id: 7, name_ptr: p1, name_len: l1 });
+        out_ptr.add(1).write(CRec { id: 8, name_ptr: p2, name_len: l2 });
+    }
+    CList { ptr: out_ptr, len: 2 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_recs_len(xs: CList) -> i64 {
+    let raw: Vec<CRec> = if xs.len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(xs.ptr, xs.len as usize) }.to_vec()
+    };
+    if !xs.ptr.is_null() {
+        unsafe { octo_free(xs.ptr as *mut u8) };
+    }
+    let mut total = 0;
+    for row in raw {
+        total += row.id + row.name_len;
+        let _ = take_freed(row.name_ptr, row.name_len);
+    }
+    total
+}
+"#,
+    )
+    .expect("write affine user struct bridge");
+    let bridge = temp.path().join("libocto_affine_user_struct_bridge.so");
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+    let cdylib = Command::new(&rustc)
+        .args([
+            "--edition=2024",
+            "-C",
+            "panic=abort",
+            "-C",
+            "opt-level=2",
+            "--crate-type=cdylib",
+            "-o",
+        ])
+        .arg(&bridge)
+        .arg(&bridge_source)
+        .output()
+        .expect("rustc starts");
+    assert!(
+        cdylib.status.success(),
+        "failed to build bridge cdylib: {}",
+        stderr(&cdylib)
+    );
+    let source = temp.path().join("extern_affine_user_structs.octo");
+    fs::write(
+        &source,
+        r#"struct Rec:
+    id: Int
+    name: Str
+
+struct Packed:
+    id: Int
+    flag: Bool
+    tag: Str
+    note: Str
+
+extern "C":
+    def rs_rec_bump(x: Rec) -> Rec
+    def rs_rec_len(x: Rec) -> Int
+    def rs_make_packed() -> Packed
+    def rs_packed_flag(x: Packed) -> Int
+    def rs_bump_recs(xs: List[Rec]) -> List[Rec]
+    def rs_make_recs() -> List[Rec]
+    def rs_recs_len(xs: List[Rec]) -> Int
+
+def show_rec(r: Rec):
+    print(r.id)
+    print(r.name)
+
+def show_packed(p: Packed):
+    print(p.id)
+    if p.flag:
+        print(1)
+    else:
+        print(0)
+    print(p.tag)
+    print(p.note)
+
+def main():
+    r: Rec = rs_rec_bump(Rec(1, "hi" + "!"))
+    show_rec(r)
+    print(rs_rec_len(Rec(5, "abc" + "!")))
+    show_packed(rs_make_packed())
+    print(rs_packed_flag(Packed(2, True, "xy" + "z", "note" + "!")))
+    rs: List[Rec] = rs_bump_recs([Rec(1, "a" + "b"), Rec(3, "lit")])
+    print(len(rs))
+    for i in 0..len(rs):
+        row: Rec = rs[i].clone()
+        show_rec(row)
+    ms: List[Rec] = rs_make_recs()
+    print(len(ms))
+    for i in 0..len(ms):
+        row: Rec = ms[i].clone()
+        show_rec(row)
+    print(rs_recs_len([Rec(2, "q" + "w")]))
+"#,
+    )
+    .expect("write extern affine user struct fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let bridge_str = bridge.to_str().expect("utf-8 path");
+    let llvm_run = octo(None)
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("llvm run starts");
+    let owned_run = octo(Some("owned"))
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("owned run starts");
+    assert_eq!(
+        owned_run.status.code(),
+        llvm_run.status.code(),
+        "exit mismatch; owned stderr: {}",
+        stderr(&owned_run)
+    );
+    assert_eq!(stdout(&owned_run), stdout(&llvm_run), "stdout mismatch");
+    assert_eq!(stderr(&owned_run), stderr(&llvm_run), "stderr mismatch");
+    let expected = "2\n<hi!>\n9\n4\n1\npq\nlit\n312\n2\n2\n[ab]\n4\n[lit]\n2\n7\nnew\n8\ntwo\n4\n";
+    assert_eq!(stdout(&llvm_run), expected);
+}
+
+#[test]
 fn owned_extern_c_affine_user_enums_match_llvm() {
     let temp = TempDir::new("extern-affine-user-enums");
     let bridge_source = temp.path().join("bridge.rs");

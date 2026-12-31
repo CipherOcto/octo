@@ -2875,7 +2875,13 @@ changes them.
    `%T.CResultEnum` row family; D425 admits recursively nested safe
    enum-shaped scalar `Option`/`Result` compositions over nested scalar option
    chains and plain scalars as standalone values and `List[...]` rows with
-   recursive per-side row widths and recursively tagged named rows. D393
+   recursive per-side row widths and recursively tagged named rows; D426
+   admits affine user structs with `Int`/`Bool`/`Str` fields and at least one
+   `Str` field as standalone values and list elements with
+   `%T.CStructAffine_<Name>` memory rows of `max(3, words)` words, shared
+   `abi.rs` SysV `byval`/hidden-`sret` placement, LLVM/owned/wasm conversions,
+   and differential/wasm fixtures while keeping `Option`/`Result` payloads
+   over affine structs rejected. D393
    removes the six-GP
    parameter limit for the existing classified C shapes through the shared
    SysV planner (scalar stack arguments, memory aggregates, whole-value
@@ -3767,7 +3773,10 @@ the worker execution breakdown.
    `%T.CResultEnum_<OkTag>_<ErrTag>` widened rows; D425 admits recursively
    nested safe enum-shaped scalar `Option`/`Result` compositions over nested
    scalar option chains and plain scalars as standalone values and list rows
-   with recursive per-side widths and recursively tagged named rows.
+   with recursive per-side widths and recursively tagged named rows; D426
+   admits affine user structs with `Int`/`Bool`/`Str` fields and at least one
+   `Str` field as standalone values and list rows with `%T.CStructAffine_<Name>`
+   memory rows, shared SysV placement, and LLVM/owned/wasm conversions.
 3. **C8.3 profiles, targets, modules, native tests (P5–P8).** Forward
    `TargetProfile::clang_flags()` through owned assembly exe/library/link/
    rust-crate paths in `driver.rs` and remove owned profile gates in
@@ -3866,7 +3875,10 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    plain side rows, `%T.CResultEnum_<OkTag>_<ErrTag>` widened named rows, and
    shared `abi.rs` SysV placement; D425 extends `abi.rs`/LLVM/owned/wasm
    classification, recursion, and row normalization to nested safe
-   enum-shaped scalar `Option`/`Result` compositions.
+   enum-shaped scalar `Option`/`Result` compositions; D426 adds shared
+   affine user-struct classification/width/passing descriptors and admits
+   `Int`/`Bool`/`Str` structs with at least one `Str` field as standalone and
+   list-element C-ABI values across `abi.rs`/LLVM/owned/wasm.
 2. **C9.2 widen parameter/return budgets across backends.** Add SysV stack
    argument/return handling through shared `FnAbi` descriptors in LLVM and
    owned wrappers/calls, keep wasm flattening consistent, and remove
@@ -3965,7 +3977,10 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    `wasm_nested_opt2_result_rows_echo`, and
    `wasm_nested_opt2_result_rows_make` exports for nested enum-shaped scalar
    `Option`/`Result` values and list rows with host checks and refreshed
-   snapshots.
+   snapshots; D426 adds `wasm_rec_echo`, `wasm_rec_make`, `wasm_rec_lit`,
+   `wasm_rec_len`, `wasm_rec_rows_echo`, `wasm_rec_rows_make`, and
+   `wasm_rec_rows_sum` exports for affine user-struct values and list rows
+   with host checks and refreshed snapshots.
 
 ### C10 — Tooling, context interfaces, verification, benchmarks, and rollout
 

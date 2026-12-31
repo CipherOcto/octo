@@ -673,6 +673,54 @@ pub(crate) fn is_c_abi_scalar_struct_payload_type(ty: &Ty, defs: TypeDefs<'_>) -
     is_c_abi_scalar_struct_type(ty, defs)
 }
 
+/// True for an affine user struct with at least one field, every field
+/// `Int`, `Bool`, or `Str`, and at least one `Str` field (D426). Such a
+/// struct maps to a `%T.CStructAffine_<Name>` memory row whose words follow
+/// declaration order: one word per `Int`/`Bool` field and two words
+/// (`ptr`, `len`) per `Str` field, padded to at least three words. `Bool`
+/// fields normalize to `0`/`1`; every `Str` field transfers or clones its
+/// buffer like an affine user-enum payload.
+pub(crate) fn is_c_abi_affine_struct_type(ty: &Ty, defs: TypeDefs<'_>) -> bool {
+    let Ty::Struct(name) = ty else {
+        return false;
+    };
+    let Some(def) = defs.struct_def(name) else {
+        return false;
+    };
+    !def.fields.is_empty()
+        && def
+            .fields
+            .iter()
+            .all(|field| matches!(field.ty, Ty::Int | Ty::Bool | Ty::Str))
+        && def.fields.iter().any(|field| field.ty == Ty::Str)
+}
+
+/// C-ABI qword count of an affine user struct (D426): one word per
+/// `Int`/`Bool` field, two words per `Str` field, and at least three words so
+/// every affine struct has a uniform memory-passed/returned row.
+pub(crate) fn c_abi_affine_struct_c_words(ty: &Ty, defs: TypeDefs<'_>) -> Option<usize> {
+    if !is_c_abi_affine_struct_type(ty, defs) {
+        return None;
+    }
+    let Ty::Struct(name) = ty else {
+        return None;
+    };
+    defs.struct_def(name).map(|def| {
+        let words = def
+            .fields
+            .iter()
+            .map(|field| if field.ty == Ty::Str { 2 } else { 1 })
+            .sum::<usize>();
+        words.max(3)
+    })
+}
+
+/// Shared SysV placement of an affine user struct (D426): every affine row
+/// is at least three words (24 bytes) and crosses by memory (`byval`/`sret`).
+pub(crate) fn c_abi_affine_struct_passing(ty: &Ty, defs: TypeDefs<'_>) -> CAbiArgPassing {
+    CAbiArgPassing::Memory(c_abi_affine_struct_c_words(ty, defs).unwrap_or(3) * 8)
+}
+
 /// C-ABI qword count of a scalar user struct with `field_count` fields
 /// (D416): one-field rows stay 16 bytes for compatibility, wider rows carry
 /// one qword per field.
@@ -2439,6 +2487,106 @@ mod tests {
         assert_eq!(
             c_abi_class(&option(list(point_res.clone()))),
             CAbiClass::ListOption
+        );
+    }
+
+    #[test]
+    fn classifies_affine_user_structs() {
+        use crate::hir::{FieldDef, StructDef};
+        let field = |name: &str, ty: Ty| FieldDef {
+            name: name.to_string(),
+            ty,
+            span: Span::new(0, 0),
+            visible: true,
+        };
+        let structs = vec![
+            StructDef {
+                name: "Rec".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![field("id", Ty::Int), field("name", Ty::Str)],
+            },
+            StructDef {
+                name: "Packed".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![
+                    field("a", Ty::Int),
+                    field("b", Ty::Bool),
+                    field("text", Ty::Str),
+                    field("more", Ty::Str),
+                ],
+            },
+            StructDef {
+                name: "Label".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![field("text", Ty::Str)],
+            },
+            StructDef {
+                name: "Scalar".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![field("x", Ty::Int), field("y", Ty::Bool)],
+            },
+            StructDef {
+                name: "Empty".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: Vec::new(),
+            },
+            StructDef {
+                name: "Mixed".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![field("items", Ty::List(Box::new(Ty::Str)))],
+            },
+        ];
+        let defs = TypeDefs {
+            structs: &structs,
+            enums: &[],
+        };
+        for name in ["Rec", "Packed", "Label"] {
+            let ty = Ty::Struct(name.to_string());
+            assert!(is_c_abi_affine_struct_type(&ty, defs), "{name}");
+        }
+        for name in ["Scalar", "Empty", "Mixed", "Missing"] {
+            let ty = Ty::Struct(name.to_string());
+            assert!(!is_c_abi_affine_struct_type(&ty, defs), "{name}");
+            assert_eq!(c_abi_affine_struct_c_words(&ty, defs), None, "{name}");
+        }
+        assert!(!is_c_abi_affine_struct_type(&Ty::Int, defs));
+        assert_eq!(
+            c_abi_affine_struct_c_words(&Ty::Struct("Rec".to_string()), defs),
+            Some(3)
+        );
+        assert_eq!(
+            c_abi_affine_struct_c_words(&Ty::Struct("Packed".to_string()), defs),
+            Some(6)
+        );
+        assert_eq!(
+            c_abi_affine_struct_c_words(&Ty::Struct("Label".to_string()), defs),
+            Some(3)
+        );
+        assert_eq!(
+            c_abi_affine_struct_passing(&Ty::Struct("Rec".to_string()), defs),
+            CAbiArgPassing::Memory(24)
+        );
+        assert_eq!(
+            c_abi_affine_struct_passing(&Ty::Struct("Packed".to_string()), defs),
+            CAbiArgPassing::Memory(48)
         );
     }
 

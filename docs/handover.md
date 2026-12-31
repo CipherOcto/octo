@@ -299,7 +299,11 @@ nested safe enum-shaped scalar `Option`/`Result` compositions over nested
 scalar option chains and plain scalars as standalone values and `List[...]`
 rows with recursive per-side C widths, recursively tagged named LLVM rows,
 owned recursive row normalization, differential fixtures, and 27
-`wasm_nested_*` exports with host checks.
+`wasm_nested_*` exports with host checks, and D426 admits affine user structs
+with `Int`/`Bool`/`Str` fields and at least one `Str` field as standalone
+values and list elements with `%T.CStructAffine_<Name>` rows (minimum three
+words), shared `abi.rs` SysV memory placement, LLVM/owned/wasm conversions,
+differential tests, and 7 `wasm_rec_*` exports.
 
 The canonical pipeline is:
 
@@ -313,7 +317,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-30, current D425 suite):
+Measured on the current host (2026-12-30, current D426 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -333,13 +337,13 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 537 |
+| compiler unit tests | 543 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
 | trace cases | 48 |
 | prove cases | 240 |
-| wasm C exports | 318 |
+| wasm C exports | 325 |
 <!-- octo-dev counts end -->
 
 Self-contained verification commands:
@@ -1291,7 +1295,8 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   plain `Int`/`Bool` and enum-shaped scalar `Result` values and list rows
   (D424), nested safe enum-shaped scalar `Option`/`Result` compositions over
   nested scalar option chains and plain scalars as values and list rows
-  (D425),
+  (D425), affine user structs with `Int`/`Bool`/`Str` fields and at least one
+  `Str` field as values and list rows (D426),
   struct- and tuple-payload `Option`/`Result` values and list rows over any
   scalar struct field count or scalar tuple arity, including recursively
   nested scalar structured tuples flattened to their scalar leaves (D420/D423),
@@ -1999,6 +2004,26 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   borrowed literal with `octo_str_clone` while saving destination row/length
   in depth slots 5/6. Out-of-range tags normalize to the last variant (so a
   scalar/unit last variant ignores incoming payload pointers).
+- **Owned affine user-struct C-ABI pitfalls (D426):**
+  `c_abi_affine_struct_ty`/`c_abi_affine_struct_fields`/
+  `c_abi_affine_struct_c_qwords` mirror `abi.rs`; `c_abi_affine_struct_list_ty`
+  must be selected in every `c_abi_list_elem_ty`/nested-list branch and the
+  conversion dispatchers before the scalar struct/list fallthroughs. C rows are
+  `max(3, words)` qwords (`Int`/`Bool` one word each, `Str` two words) while
+  internal owned rows use the internal struct layout stride (`Str` is three
+  qwords with the owned flag), so list allocation and row loops must use
+  `c_abi_affine_struct_c_qwords * 8` for C rows and `struct_layout.qwords * 8`
+  for internal rows (for example 24 vs 32 bytes for
+  `Rec { id: Int; name: Str }`). Standalone affine structs are always
+  memory-passed even at three words, so the export wrapper must route them
+  before the generic `c_abi_large_ty` arm (which assumes 24-byte enum-shaped
+  rows); export returns up to three qwords store from `rax`/`rdx`/`rcx`
+  through `emit_internal_affine_struct_row`, extern arguments stage via
+  `emit_internal_affine_struct_row` (clearing the local drop flag), and
+  extern returns copy the C row into another scratch block before expanding in
+  place to avoid overlap. `emit_internal_affine_struct_row` saves
+  destination/source pointer registers in depth slots 5/6 across
+  `octo_str_clone`, and `Bool` words normalize both directions.
 - **Owned nested vector-list pitfalls (D342):** `nested_list_shape` and
   `nested_list_ty_value_ok` accept fixed-width vector leaves when
   `vector_parts` succeeds, with strides `lanes * 8`; vector leaves are copy
@@ -2326,7 +2351,10 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   `Result` exports (D424: three-word or widened out buffers with two-word
   plain side rows), nested safe enum-shaped scalar `Option`/`Result`
   exports and list rows (D425: 4/5-word out buffers and matching C list-row
-  strides with recursive normalization), use the same 24-byte or widened out buffer convention and
+  strides with recursive normalization), standalone affine user-struct values
+  and list rows (D426: `%T.CStructAffine_<Name>` out rows of at least 24
+  bytes plus flattened row-word arguments and matching C list strides), use
+  the same 24-byte or widened out buffer convention and
   flattened `(tag, inner tag, payload)` JS arguments, normalizing outer/inner
   tags and `Bool` payloads and zeroing inactive `None` inner words in both
   directions; built-in-payload `Option`/`Result` list rows (D362) use fixed
@@ -2808,16 +2836,23 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D425 is the latest recorded slice (recursively nested safe enum-shaped scalar
-`Option`/`Result` compositions over nested scalar option chains and plain
-scalars as standalone values and `List[...]` rows: recursive classification,
-C widths, and pure-scalar-option-chain guards in `abi.rs`/`machine_ir.rs`
-mirrored in owned `x86_64.rs`, recursively tagged `%T.COption...`/
-`%T.CResult...` named LLVM rows and nested-scalar-option flat-word bridging
-in `llvm_ir.rs`, offset-based recursive owned row normalization, resolver
-hint updates, compiler/LLVM/owned unit tests, LLVM/owned CLI differential
-fixtures, and 27 `wasm_nested_*` exports with host checks and refreshed
-snapshots), following D424 (mixed plain `Int`/`Bool` and enum-shaped
+D426 is the latest recorded slice (affine user structs with `Int`/`Bool`/
+`Str` fields and at least one `Str` field as standalone values and list
+elements: shared classification/width/passing descriptors in `abi.rs` and
+mirrored machine-IR classes, `%T.CStructAffine_<Name>` memory rows of
+`max(3, words)` words, resolver acceptance and updated hints, LLVM/owned
+conversions and wrappers, 7 `wasm_rec_*` exports with host checks and
+refreshed snapshots), following D425 (recursively nested safe enum-shaped
+scalar `Option`/`Result` compositions over nested scalar option chains and
+plain scalars as standalone values and `List[...]` rows: recursive
+classification, C widths, and pure-scalar-option-chain guards in
+`abi.rs`/`machine_ir.rs` mirrored in owned `x86_64.rs`, recursively tagged
+`%T.COption...`/`%T.CResult...` named LLVM rows and nested-scalar-option
+flat-word bridging in `llvm_ir.rs`, offset-based recursive owned row
+normalization, resolver hint updates, compiler/LLVM/owned unit tests,
+LLVM/owned CLI differential fixtures, and 27 `wasm_nested_*` exports with
+host checks and refreshed snapshots), following D424 (mixed plain
+`Int`/`Bool` and enum-shaped
 scalar `Result` C-ABI values and list rows: plain two-word `{value, 0}` side
 rows with `Bool` normalization, `%T.CResultEnum_<OkTag>_<ErrTag>` widened rows
 and existing `%T.CResultEnum` reuse in `abi.rs`/`llvm_ir.rs`/`x86_64.rs`,

@@ -1426,7 +1426,9 @@ explicit `E0001` diagnostic and keeps user type names program-global
     payloads (D351) and D352 rows while wider tuples use widened D420 rows),
     standalone and list-element scalar
     user structs with any non-empty count of `Int`/`Bool` fields (D353,
-    D354, D416), one- or two-field scalar user structs keeping the legacy
+    D354, D416), standalone and list-element affine user structs with
+    `Int`/`Bool`/`Str` fields and at least one `Str` field (D426), one- or
+    two-field scalar user structs keeping the legacy
     standalone `Option[S]`/`Result[S1, S2]` C-ABI payloads
     (D355: 24-byte `%T.COptionStruct`/`%T.CResultStruct` aggregates with tag
     and struct-word normalization and zeroed inactive payloads), wide scalar
@@ -2024,6 +2026,27 @@ explicit `E0001` diagnostic and keeps user type names program-global
     `Option`/`Result` rows over structs with three or more fields to
     `1 + max(struct C words)` words with matching list strides. Zero-field
     structs and non-scalar fields remain rejected.
+  Standalone and list-element affine user structs (D426, C ABI only) admit
+  a struct definition with at least one field, every field `Int`, `Bool`, or
+  `Str`, and at least one `Str` field, as extern/export parameters and returns
+  and as C-ABI list elements (`List[S]`, recursively nested lists, and
+  `Option[List[...]]` compositions). Each struct name maps to a
+  `%T.CStructAffine_<Name> = type { i64, ... }` row of `max(3, words)` words
+  emitted only when a C-ABI signature uses it: `Int` fields occupy one word,
+  `Bool` fields occupy one `0`/`1`-normalized word, and `Str` fields occupy
+  `{ptr, len}` two words in declaration order, with rows shorter than three
+  words zero-padded in both directions. `%T.CStructAffine_<Name>` rows always
+  cross by memory on native SysV (`byval` parameter and hidden `sret` return,
+  through the shared `abi.rs` `is_c_abi_affine_struct_type`/
+  `c_abi_affine_struct_c_words`/`c_abi_affine_struct_passing` descriptors),
+  while wasm32 uses an out-pointer plus one flattened `i64` argument per row
+  word. Ownership transfers owned `Str` buffers and clones borrowed literals
+  with `octo_str_clone`; incoming C `Str` words become owning internal `Str`
+  values, affine-struct export arguments take ownership of their `Str`
+  buffers, and exported returns are caller-owned. List rows use the padded C
+  stride against the internal struct layout stride. `Option`/`Result`
+  payloads over affine user structs and `List[Option[S]]` rows remain
+  rejected.
   Standalone and list-element fixed-width scalar vectors (D415, C ABI only)
     admit `Vector[Int, N]` and `Vector[Bool, N]` with lane count `N` in
     `1..=16` as extern/export parameters and returns and as C-ABI list
@@ -2082,10 +2105,13 @@ explicit `E0001` diagnostic and keeps user type names program-global
   freestanding wasm runtime supplies `memset`/`memcpy`/`memmove`/`memcmp`
   for compiler-generated optimization libcalls (D348).
   Structs other than standalone scalar user structs with `Int`/`Bool` fields
-  and list elements of those structs (D353/D354/D416), standalone
+  and list elements of those structs (D353/D354/D416), standalone affine user
+  structs with `Int`/`Bool`/`Str` fields containing at least one `Str` and
+  their list elements (D426), standalone
   `Option`/`Result` payloads of scalar user structs of any field count
   (D355/D420), and list rows of those struct-payload `Option`/`Result`
-  values (D356/D420),
+  values (D356/D420), `Option`/`Result` payloads of affine user structs
+  (D426),
   standalone `Option`/`Result` payloads of
   scalar-payload user enums or built-in scalar `Option`/`Result` payloads
   (D357/D361), list rows of those enum-payload `Option`/`Result` values

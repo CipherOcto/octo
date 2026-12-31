@@ -22,10 +22,10 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::abi::{
-    is_c_abi_affine_user_enum_type, is_c_abi_scalar_struct_payload_type,
-    is_c_abi_scalar_struct_type, is_c_abi_scalar_user_enum_list_payload_type,
-    is_c_abi_scalar_user_enum_payload_type, is_c_abi_scalar_user_enum_type, is_c_abi_type,
-    is_rust_abi_ret_type, is_rust_abi_type,
+    is_c_abi_affine_struct_type, is_c_abi_affine_user_enum_type,
+    is_c_abi_scalar_struct_payload_type, is_c_abi_scalar_struct_type,
+    is_c_abi_scalar_user_enum_list_payload_type, is_c_abi_scalar_user_enum_payload_type,
+    is_c_abi_scalar_user_enum_type, is_c_abi_type, is_rust_abi_ret_type, is_rust_abi_type,
 };
 use crate::ast::{
     self, BinOp as AstBinOp, Expr, Program, Stmt, TypeAnn, TypeAnnKind, UnaryOp as AstUnaryOp,
@@ -75,7 +75,9 @@ fn c_abi_user_enums_ok(ty: &Ty, defs: TypeDefs<'_>) -> bool {
         Ty::Enum(_) => {
             is_c_abi_scalar_user_enum_type(ty, defs) || is_c_abi_affine_user_enum_type(ty, defs)
         }
-        Ty::Struct(_) => is_c_abi_scalar_struct_type(ty, defs),
+        Ty::Struct(_) => {
+            is_c_abi_scalar_struct_type(ty, defs) || is_c_abi_affine_struct_type(ty, defs)
+        }
         Ty::List(inner) => c_abi_list_elem_enums_ok(inner, defs),
         Ty::Option(inner) => match inner.as_ref() {
             Ty::Enum(_) => is_c_abi_scalar_user_enum_payload_type(inner, defs),
@@ -107,7 +109,9 @@ fn c_abi_list_elem_enums_ok(ty: &Ty, defs: TypeDefs<'_>) -> bool {
         Ty::Enum(_) => {
             is_c_abi_scalar_user_enum_type(ty, defs) || is_c_abi_affine_user_enum_type(ty, defs)
         }
-        Ty::Struct(_) => is_c_abi_scalar_struct_type(ty, defs),
+        Ty::Struct(_) => {
+            is_c_abi_scalar_struct_type(ty, defs) || is_c_abi_affine_struct_type(ty, defs)
+        }
         Ty::List(inner) => c_abi_list_elem_enums_ok(inner, defs),
         Ty::Option(inner) => match inner.as_ref() {
             Ty::Enum(_) => is_c_abi_scalar_user_enum_list_payload_type(inner, defs),
@@ -142,7 +146,8 @@ fn c_abi_signature_type_ok(ty: &Ty, defs: TypeDefs<'_>) -> bool {
     (is_c_abi_type(ty)
         || is_c_abi_scalar_user_enum_type(ty, defs)
         || is_c_abi_affine_user_enum_type(ty, defs)
-        || is_c_abi_scalar_struct_type(ty, defs))
+        || is_c_abi_scalar_struct_type(ty, defs)
+        || is_c_abi_affine_struct_type(ty, defs))
         && c_abi_user_enums_ok(ty, defs)
 }
 
@@ -2389,7 +2394,7 @@ pub fn resolve_modules(
                     ),
                 )
                 .with_hint(
-                    "supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Option[Int]]`, `Option[Option[Bool]]`, `Option[Option[Option[Int]]]`, `Option[Option[Option[Bool]]]`, `Option[Option[Option[Option[Int]]]]`, `Option[Option[Option[Option[Bool]]]]`, `Option[Str]`, `Option[List[T]]`, `Result[T, E]` with `Int`/`Bool` payloads, `Result[Str, Str]`, or mixed scalar/`Str` payloads (standalone, `List[Result[...]]` rows, and `Option[...]`/`List[Option[...]]` compositions), `Option[Result[Str, Str]]`, `Result[Option[Str], Option[Str]]`, `Result[Option[Str], Str]`, and `Result[Str, Option[Str]]` (values, `List[Result[...]]` rows, nested lists, and `Option[List[...]]` compositions), `Option[Result[Option[Str], Option[Str]]]`, `Option[Result[Option[Str], Str]]`, and `Option[Result[Str, Option[Str]]]` (standalone and `List[...]` rows, nested lists, and `Option[List[...]]` compositions), and depth-two-through-sixty-three `Option[Option[Str]]` values and `List[Option[...]]` rows, nested `List[T]` of the scalar/string types, `List[T]` of scalar-payload user enums with any number of `Int`/`Bool` fields per variant or affine-payload user enums, standalone scalar- or affine-payload user enums, `Option`/`Result` over scalar-payload user enums (standalone and `List[Option[...]]`/`List[Result[...]]` rows over any number of `Int`/`Bool` fields per variant), `Option`/`Result` over built-in scalar `Option`/`Result` payloads (standalone and `List[Option[...]]`/`List[Result[...]]` rows), mixed plain `Int`/`Bool` and enum-shaped scalar `Result` payloads (standalone and `List[Result[...]]` rows, nested lists, and `Option[List[...]]` compositions), nested enum-shaped scalar `Option`/`Result` compositions over nested scalar option chains and plain scalars (standalone and `List[...]` rows, nested lists, and `Option[List[...]]` compositions), scalar user structs with `Int`/`Bool` fields (standalone values and list elements, scalar-field structs also as `Option`/`Result` payloads and `List[Option[...]]`/`List[Result[...]]` rows, and `Option[List[...]]` compositions), fixed-width scalar vectors `Vector[Int|Bool, N]` with `1 <= N <= 16` (standalone values, list elements, nested lists, and scalar vectors also as `Option`/`Result` payloads and `List[Option[...]]`/`List[Result[...]]` rows over those payloads), and scalar structural tuples with `Int`/`Bool` elements and nested scalar tuples (at least two elements per tuple, flattened to one C word per scalar leaf; standalone values and list elements, scalar structural tuples also as `Option`/`Result` payloads and `List[Option[...]]`/`List[Result[...]]` rows over those payloads)",
+                    "supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Option[Int]]`, `Option[Option[Bool]]`, `Option[Option[Option[Int]]]`, `Option[Option[Option[Bool]]]`, `Option[Option[Option[Option[Int]]]]`, `Option[Option[Option[Option[Bool]]]]`, `Option[Str]`, `Option[List[T]]`, `Result[T, E]` with `Int`/`Bool` payloads, `Result[Str, Str]`, or mixed scalar/`Str` payloads (standalone, `List[Result[...]]` rows, and `Option[...]`/`List[Option[...]]` compositions), `Option[Result[Str, Str]]`, `Result[Option[Str], Option[Str]]`, `Result[Option[Str], Str]`, and `Result[Str, Option[Str]]` (values, `List[Result[...]]` rows, nested lists, and `Option[List[...]]` compositions), `Option[Result[Option[Str], Option[Str]]]`, `Option[Result[Option[Str], Str]]`, and `Option[Result[Str, Option[Str]]]` (standalone and `List[...]` rows, nested lists, and `Option[List[...]]` compositions), and depth-two-through-sixty-three `Option[Option[Str]]` values and `List[Option[...]]` rows, nested `List[T]` of the scalar/string types, `List[T]` of scalar-payload user enums with any number of `Int`/`Bool` fields per variant or affine-payload user enums, standalone scalar- or affine-payload user enums, `Option`/`Result` over scalar-payload user enums (standalone and `List[Option[...]]`/`List[Result[...]]` rows over any number of `Int`/`Bool` fields per variant), `Option`/`Result` over built-in scalar `Option`/`Result` payloads (standalone and `List[Option[...]]`/`List[Result[...]]` rows), mixed plain `Int`/`Bool` and enum-shaped scalar `Result` payloads (standalone and `List[Result[...]]` rows, nested lists, and `Option[List[...]]` compositions), nested enum-shaped scalar `Option`/`Result` compositions over nested scalar option chains and plain scalars (standalone and `List[...]` rows, nested lists, and `Option[List[...]]` compositions), scalar user structs with `Int`/`Bool` fields (standalone values and list elements, scalar-field structs also as `Option`/`Result` payloads and `List[Option[...]]`/`List[Result[...]]` rows, and `Option[List[...]]` compositions), affine user structs with `Int`/`Bool`/`Str` fields and at least one `Str` field (standalone values and list elements, including nested lists), fixed-width scalar vectors `Vector[Int|Bool, N]` with `1 <= N <= 16` (standalone values, list elements, nested lists, and scalar vectors also as `Option`/`Result` payloads and `List[Option[...]]`/`List[Result[...]]` rows over those payloads), and scalar structural tuples with `Int`/`Bool` elements and nested scalar tuples (at least two elements per tuple, flattened to one C word per scalar leaf; standalone values and list elements, scalar structural tuples also as `Option`/`Result` payloads and `List[Option[...]]`/`List[Result[...]]` rows over those payloads)",
                 ),
             );
         }
@@ -2451,7 +2456,7 @@ pub fn resolve_modules(
                                 param.name,
                                 ty.display()
                             ),
-                            "supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Option[Int]]`, `Option[Option[Bool]]`, `Option[Option[Option[Int]]]`, `Option[Option[Option[Bool]]]`, `Option[Option[Option[Option[Int]]]]`, `Option[Option[Option[Option[Bool]]]]`, `Option[Str]`, `Option[List[T]]`, `Result[T, E]` with `Int`/`Bool` payloads, `Result[Str, Str]`, or mixed scalar/`Str` payloads (standalone, `List[Result[...]]` rows, and `Option[...]`/`List[Option[...]]` compositions), `Option[Result[Str, Str]]`, `Result[Option[Str], Option[Str]]`, `Result[Option[Str], Str]`, and `Result[Str, Option[Str]]` (values, `List[Result[...]]` rows, nested lists, and `Option[List[...]]` compositions), `Option[Result[Option[Str], Option[Str]]]`, `Option[Result[Option[Str], Str]]`, and `Option[Result[Str, Option[Str]]]` (standalone and `List[...]` rows, nested lists, and `Option[List[...]]` compositions), and depth-two-through-sixty-three `Option[Option[Str]]` values and `List[Option[...]]` rows, nested `List[T]` of the scalar/string types, `List[T]` of scalar-payload user enums with any number of `Int`/`Bool` fields per variant or affine-payload user enums, standalone scalar- or affine-payload user enums, `Option`/`Result` over scalar-payload user enums (standalone and `List[Option[...]]`/`List[Result[...]]` rows over any number of `Int`/`Bool` fields per variant), `Option`/`Result` over built-in scalar `Option`/`Result` payloads (standalone and `List[Option[...]]`/`List[Result[...]]` rows), mixed plain `Int`/`Bool` and enum-shaped scalar `Result` payloads (standalone and `List[Result[...]]` rows, nested lists, and `Option[List[...]]` compositions), nested enum-shaped scalar `Option`/`Result` compositions over nested scalar option chains and plain scalars (standalone and `List[...]` rows, nested lists, and `Option[List[...]]` compositions), scalar user structs with `Int`/`Bool` fields (standalone values and list elements, scalar-field structs also as `Option`/`Result` payloads and `List[Option[...]]`/`List[Result[...]]` rows, and `Option[List[...]]` compositions), fixed-width scalar vectors `Vector[Int|Bool, N]` with `1 <= N <= 16` (standalone values, list elements, nested lists, and scalar vectors also as `Option`/`Result` payloads and `List[Option[...]]`/`List[Result[...]]` rows over those payloads), and scalar structural tuples with `Int`/`Bool` elements and nested scalar tuples (at least two elements per tuple, flattened to one C word per scalar leaf; standalone values and list elements, scalar structural tuples also as `Option`/`Result` payloads and `List[Option[...]]`/`List[Result[...]]` rows over those payloads)",
+                            "supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Option[Int]]`, `Option[Option[Bool]]`, `Option[Option[Option[Int]]]`, `Option[Option[Option[Bool]]]`, `Option[Option[Option[Option[Int]]]]`, `Option[Option[Option[Option[Bool]]]]`, `Option[Str]`, `Option[List[T]]`, `Result[T, E]` with `Int`/`Bool` payloads, `Result[Str, Str]`, or mixed scalar/`Str` payloads (standalone, `List[Result[...]]` rows, and `Option[...]`/`List[Option[...]]` compositions), `Option[Result[Str, Str]]`, `Result[Option[Str], Option[Str]]`, `Result[Option[Str], Str]`, and `Result[Str, Option[Str]]` (values, `List[Result[...]]` rows, nested lists, and `Option[List[...]]` compositions), `Option[Result[Option[Str], Option[Str]]]`, `Option[Result[Option[Str], Str]]`, and `Option[Result[Str, Option[Str]]]` (standalone and `List[...]` rows, nested lists, and `Option[List[...]]` compositions), and depth-two-through-sixty-three `Option[Option[Str]]` values and `List[Option[...]]` rows, nested `List[T]` of the scalar/string types, `List[T]` of scalar-payload user enums with any number of `Int`/`Bool` fields per variant or affine-payload user enums, standalone scalar- or affine-payload user enums, `Option`/`Result` over scalar-payload user enums (standalone and `List[Option[...]]`/`List[Result[...]]` rows over any number of `Int`/`Bool` fields per variant), `Option`/`Result` over built-in scalar `Option`/`Result` payloads (standalone and `List[Option[...]]`/`List[Result[...]]` rows), mixed plain `Int`/`Bool` and enum-shaped scalar `Result` payloads (standalone and `List[Result[...]]` rows, nested lists, and `Option[List[...]]` compositions), nested enum-shaped scalar `Option`/`Result` compositions over nested scalar option chains and plain scalars (standalone and `List[...]` rows, nested lists, and `Option[List[...]]` compositions), scalar user structs with `Int`/`Bool` fields (standalone values and list elements, scalar-field structs also as `Option`/`Result` payloads and `List[Option[...]]`/`List[Result[...]]` rows, and `Option[List[...]]` compositions), affine user structs with `Int`/`Bool`/`Str` fields and at least one `Str` field (standalone values and list elements, including nested lists), fixed-width scalar vectors `Vector[Int|Bool, N]` with `1 <= N <= 16` (standalone values, list elements, nested lists, and scalar vectors also as `Option`/`Result` payloads and `List[Option[...]]`/`List[Result[...]]` rows over those payloads), and scalar structural tuples with `Int`/`Bool` elements and nested scalar tuples (at least two elements per tuple, flattened to one C word per scalar leaf; standalone values and list elements, scalar structural tuples also as `Option`/`Result` payloads and `List[Option[...]]`/`List[Result[...]]` rows over those payloads)",
                         )
                     };
                     diags.push(
@@ -2866,7 +2871,7 @@ pub fn resolve_modules(
                     ),
                 )
                 .with_hint(
-                    "supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Option[Int]]`, `Option[Option[Bool]]`, `Option[Option[Option[Int]]]`, `Option[Option[Option[Bool]]]`, `Option[Option[Option[Option[Int]]]]`, `Option[Option[Option[Option[Bool]]]]`, `Option[Str]`, `Option[List[T]]`, `Result[T, E]` with `Int`/`Bool` payloads, `Result[Str, Str]`, or mixed scalar/`Str` payloads (standalone, `List[Result[...]]` rows, and `Option[...]`/`List[Option[...]]` compositions), `Option[Result[Str, Str]]`, `Result[Option[Str], Option[Str]]`, `Result[Option[Str], Str]`, and `Result[Str, Option[Str]]` (values, `List[Result[...]]` rows, nested lists, and `Option[List[...]]` compositions), `Option[Result[Option[Str], Option[Str]]]`, `Option[Result[Option[Str], Str]]`, and `Option[Result[Str, Option[Str]]]` (standalone and `List[...]` rows, nested lists, and `Option[List[...]]` compositions), and depth-two-through-sixty-three `Option[Option[Str]]` values and `List[Option[...]]` rows, nested `List[T]` of the scalar/string types, `List[T]` of scalar-payload user enums with any number of `Int`/`Bool` fields per variant or affine-payload user enums, standalone scalar- or affine-payload user enums, `Option`/`Result` over scalar-payload user enums (standalone and `List[Option[...]]`/`List[Result[...]]` rows over any number of `Int`/`Bool` fields per variant), `Option`/`Result` over built-in scalar `Option`/`Result` payloads (standalone and `List[Option[...]]`/`List[Result[...]]` rows), mixed plain `Int`/`Bool` and enum-shaped scalar `Result` payloads (standalone and `List[Result[...]]` rows, nested lists, and `Option[List[...]]` compositions), nested enum-shaped scalar `Option`/`Result` compositions over nested scalar option chains and plain scalars (standalone and `List[...]` rows, nested lists, and `Option[List[...]]` compositions), scalar user structs with `Int`/`Bool` fields (standalone values and list elements, scalar-field structs also as `Option`/`Result` payloads and `List[Option[...]]`/`List[Result[...]]` rows, and `Option[List[...]]` compositions), fixed-width scalar vectors `Vector[Int|Bool, N]` with `1 <= N <= 16` (standalone values, list elements, nested lists, and scalar vectors also as `Option`/`Result` payloads and `List[Option[...]]`/`List[Result[...]]` rows over those payloads), and scalar structural tuples with `Int`/`Bool` elements and nested scalar tuples (at least two elements per tuple, flattened to one C word per scalar leaf; standalone values and list elements, scalar structural tuples also as `Option`/`Result` payloads and `List[Option[...]]`/`List[Result[...]]` rows over those payloads)",
+                    "supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Option[Int]]`, `Option[Option[Bool]]`, `Option[Option[Option[Int]]]`, `Option[Option[Option[Bool]]]`, `Option[Option[Option[Option[Int]]]]`, `Option[Option[Option[Option[Bool]]]]`, `Option[Str]`, `Option[List[T]]`, `Result[T, E]` with `Int`/`Bool` payloads, `Result[Str, Str]`, or mixed scalar/`Str` payloads (standalone, `List[Result[...]]` rows, and `Option[...]`/`List[Option[...]]` compositions), `Option[Result[Str, Str]]`, `Result[Option[Str], Option[Str]]`, `Result[Option[Str], Str]`, and `Result[Str, Option[Str]]` (values, `List[Result[...]]` rows, nested lists, and `Option[List[...]]` compositions), `Option[Result[Option[Str], Option[Str]]]`, `Option[Result[Option[Str], Str]]`, and `Option[Result[Str, Option[Str]]]` (standalone and `List[...]` rows, nested lists, and `Option[List[...]]` compositions), and depth-two-through-sixty-three `Option[Option[Str]]` values and `List[Option[...]]` rows, nested `List[T]` of the scalar/string types, `List[T]` of scalar-payload user enums with any number of `Int`/`Bool` fields per variant or affine-payload user enums, standalone scalar- or affine-payload user enums, `Option`/`Result` over scalar-payload user enums (standalone and `List[Option[...]]`/`List[Result[...]]` rows over any number of `Int`/`Bool` fields per variant), `Option`/`Result` over built-in scalar `Option`/`Result` payloads (standalone and `List[Option[...]]`/`List[Result[...]]` rows), mixed plain `Int`/`Bool` and enum-shaped scalar `Result` payloads (standalone and `List[Result[...]]` rows, nested lists, and `Option[List[...]]` compositions), nested enum-shaped scalar `Option`/`Result` compositions over nested scalar option chains and plain scalars (standalone and `List[...]` rows, nested lists, and `Option[List[...]]` compositions), scalar user structs with `Int`/`Bool` fields (standalone values and list elements, scalar-field structs also as `Option`/`Result` payloads and `List[Option[...]]`/`List[Result[...]]` rows, and `Option[List[...]]` compositions), affine user structs with `Int`/`Bool`/`Str` fields and at least one `Str` field (standalone values and list elements, including nested lists), fixed-width scalar vectors `Vector[Int|Bool, N]` with `1 <= N <= 16` (standalone values, list elements, nested lists, and scalar vectors also as `Option`/`Result` payloads and `List[Option[...]]`/`List[Result[...]]` rows over those payloads), and scalar structural tuples with `Int`/`Bool` elements and nested scalar tuples (at least two elements per tuple, flattened to one C word per scalar leaf; standalone values and list elements, scalar structural tuples also as `Option`/`Result` payloads and `List[Option[...]]`/`List[Result[...]]` rows over those payloads)",
                 ),
             );
         }
@@ -2925,7 +2930,7 @@ pub fn resolve_modules(
                             param.name,
                             ty.display()
                         ),
-                        "supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Option[Int]]`, `Option[Option[Bool]]`, `Option[Option[Option[Int]]]`, `Option[Option[Option[Bool]]]`, `Option[Option[Option[Option[Int]]]]`, `Option[Option[Option[Option[Bool]]]]`, `Option[Str]`, `Option[List[T]]`, `Result[T, E]` with `Int`/`Bool` payloads, `Result[Str, Str]`, or mixed scalar/`Str` payloads (standalone, `List[Result[...]]` rows, and `Option[...]`/`List[Option[...]]` compositions), `Option[Result[Str, Str]]`, `Result[Option[Str], Option[Str]]`, `Result[Option[Str], Str]`, and `Result[Str, Option[Str]]` (values, `List[Result[...]]` rows, nested lists, and `Option[List[...]]` compositions), `Option[Result[Option[Str], Option[Str]]]`, `Option[Result[Option[Str], Str]]`, and `Option[Result[Str, Option[Str]]]` (standalone and `List[...]` rows, nested lists, and `Option[List[...]]` compositions), and depth-two-through-sixty-three `Option[Option[Str]]` values and `List[Option[...]]` rows, nested `List[T]` of the scalar/string types, `List[T]` of scalar-payload user enums with any number of `Int`/`Bool` fields per variant or affine-payload user enums, standalone scalar- or affine-payload user enums, `Option`/`Result` over scalar-payload user enums (standalone and `List[Option[...]]`/`List[Result[...]]` rows over any number of `Int`/`Bool` fields per variant), `Option`/`Result` over built-in scalar `Option`/`Result` payloads (standalone and `List[Option[...]]`/`List[Result[...]]` rows), mixed plain `Int`/`Bool` and enum-shaped scalar `Result` payloads (standalone and `List[Result[...]]` rows, nested lists, and `Option[List[...]]` compositions), nested enum-shaped scalar `Option`/`Result` compositions over nested scalar option chains and plain scalars (standalone and `List[...]` rows, nested lists, and `Option[List[...]]` compositions), scalar user structs with `Int`/`Bool` fields (standalone values and list elements, scalar-field structs also as `Option`/`Result` payloads and `List[Option[...]]`/`List[Result[...]]` rows, and `Option[List[...]]` compositions), fixed-width scalar vectors `Vector[Int|Bool, N]` with `1 <= N <= 16` (standalone values, list elements, nested lists, and scalar vectors also as `Option`/`Result` payloads and `List[Option[...]]`/`List[Result[...]]` rows over those payloads), and scalar structural tuples with `Int`/`Bool` elements and nested scalar tuples (at least two elements per tuple, flattened to one C word per scalar leaf; standalone values and list elements, scalar structural tuples also as `Option`/`Result` payloads and `List[Option[...]]`/`List[Result[...]]` rows over those payloads)",
+                        "supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Option[Int]]`, `Option[Option[Bool]]`, `Option[Option[Option[Int]]]`, `Option[Option[Option[Bool]]]`, `Option[Option[Option[Option[Int]]]]`, `Option[Option[Option[Option[Bool]]]]`, `Option[Str]`, `Option[List[T]]`, `Result[T, E]` with `Int`/`Bool` payloads, `Result[Str, Str]`, or mixed scalar/`Str` payloads (standalone, `List[Result[...]]` rows, and `Option[...]`/`List[Option[...]]` compositions), `Option[Result[Str, Str]]`, `Result[Option[Str], Option[Str]]`, `Result[Option[Str], Str]`, and `Result[Str, Option[Str]]` (values, `List[Result[...]]` rows, nested lists, and `Option[List[...]]` compositions), `Option[Result[Option[Str], Option[Str]]]`, `Option[Result[Option[Str], Str]]`, and `Option[Result[Str, Option[Str]]]` (standalone and `List[...]` rows, nested lists, and `Option[List[...]]` compositions), and depth-two-through-sixty-three `Option[Option[Str]]` values and `List[Option[...]]` rows, nested `List[T]` of the scalar/string types, `List[T]` of scalar-payload user enums with any number of `Int`/`Bool` fields per variant or affine-payload user enums, standalone scalar- or affine-payload user enums, `Option`/`Result` over scalar-payload user enums (standalone and `List[Option[...]]`/`List[Result[...]]` rows over any number of `Int`/`Bool` fields per variant), `Option`/`Result` over built-in scalar `Option`/`Result` payloads (standalone and `List[Option[...]]`/`List[Result[...]]` rows), mixed plain `Int`/`Bool` and enum-shaped scalar `Result` payloads (standalone and `List[Result[...]]` rows, nested lists, and `Option[List[...]]` compositions), nested enum-shaped scalar `Option`/`Result` compositions over nested scalar option chains and plain scalars (standalone and `List[...]` rows, nested lists, and `Option[List[...]]` compositions), scalar user structs with `Int`/`Bool` fields (standalone values and list elements, scalar-field structs also as `Option`/`Result` payloads and `List[Option[...]]`/`List[Result[...]]` rows, and `Option[List[...]]` compositions), affine user structs with `Int`/`Bool`/`Str` fields and at least one `Str` field (standalone values and list elements, including nested lists), fixed-width scalar vectors `Vector[Int|Bool, N]` with `1 <= N <= 16` (standalone values, list elements, nested lists, and scalar vectors also as `Option`/`Result` payloads and `List[Option[...]]`/`List[Result[...]]` rows over those payloads), and scalar structural tuples with `Int`/`Bool` elements and nested scalar tuples (at least two elements per tuple, flattened to one C word per scalar leaf; standalone values and list elements, scalar structural tuples also as `Option`/`Result` payloads and `List[Option[...]]`/`List[Result[...]]` rows over those payloads)",
                     )
                 };
                 diags.push(Diagnostic::new(Code::Extern, param.ty.span, message).with_hint(hint));
@@ -14807,7 +14812,7 @@ def secret() -> Int:
                 .any(|d| d.code == Code::Extern && d.message.contains("reserved `octo_` prefix"))
         );
         let diags = resolve_str(
-            "struct Label:\n    text: Str\n\nexport \"C\" def bad(x: ref Int) -> List[Label]:\n    return []\n",
+            "struct Label:\n    xs: List[Str]\n\nexport \"C\" def bad(x: ref Int) -> List[Label]:\n    return []\n",
         )
         .unwrap_err();
         assert!(
@@ -14821,7 +14826,7 @@ def secret() -> Int:
                 .any(|d| d.code == Code::Extern && d.message.contains("not supported by the C ABI"))
         );
         let diags = resolve_str(
-            "struct Label:\n    text: Str\n\nexport \"C\" def bad(xs: List[Label]) -> Int:\n    return 0\n",
+            "struct Label:\n    xs: List[Str]\n\nexport \"C\" def bad(xs: List[Label]) -> Int:\n    return 0\n",
         )
         .unwrap_err();
         assert!(
@@ -14887,7 +14892,7 @@ def secret() -> Int:
                 .any(|d| d.code == Code::Extern && d.message.contains("unsupported Rust ABI type"))
         );
         let diags = resolve_str(
-            "struct Label:\n    text: Str\n\nstruct Bad:\n    xs: List[Label]\n\nextern \"C\":\n    def bad(xs: List[Label]) -> Int\n\ndef main():\n    print(0)\n",
+            "struct Label:\n    xs: List[Str]\n\nstruct Bad:\n    xs: List[Label]\n\nextern \"C\":\n    def bad(xs: List[Label]) -> Int\n\ndef main():\n    print(0)\n",
         )
         .unwrap_err();
         assert!(
@@ -15538,7 +15543,7 @@ def secret() -> Int:
                 .any(|d| d.code == Code::Extern && d.message.contains("cannot be a reference"))
         );
         let diags = resolve_str(
-            "struct Label:\n    text: Str\n\nextern \"C\":\n    def bad(xs: List[Label]) -> Int\n\ndef main():\n    print(0)\n",
+            "struct Label:\n    xs: List[Str]\n\nextern \"C\":\n    def bad(xs: List[Label]) -> Int\n\ndef main():\n    print(0)\n",
         )
         .unwrap_err();
         assert!(
@@ -16033,6 +16038,48 @@ def secret() -> Int:
             msg.clone()
         );
         assert_eq!(standalone.functions[0].ret_ty, msg);
+    }
+
+    #[test]
+    fn resolves_c_abi_affine_user_struct_values() {
+        let hir = resolve_str(
+            "struct Rec:\n    id: Int\n    name: Str\n\nstruct Packed:\n    flag: Bool\n    text: Str\n    extra: Str\n\nextern \"C\":\n    def take(x: Rec) -> Rec\n    def take_list(xs: List[Rec]) -> List[Rec]\n    def take_nested(xs: List[List[Packed]]) -> List[List[Packed]]\n    def take_opt_list(x: Option[List[Rec]]) -> Option[List[Rec]]\n\nexport \"C\" def give(x: Rec) -> Rec:\n    return x\n\nexport \"C\" def give_list(xs: List[Rec]) -> List[Rec]:\n    return xs\n",
+        )
+        .unwrap();
+        let rec = Ty::Struct("Rec".to_string());
+        let packed = Ty::Struct("Packed".to_string());
+        assert_eq!(hir.externs[0].params, vec![rec.clone()]);
+        assert_eq!(hir.externs[0].ret_ty, rec.clone());
+        assert_eq!(hir.externs[1].params, vec![Ty::List(Box::new(rec.clone()))]);
+        assert_eq!(
+            hir.externs[2].params,
+            vec![Ty::List(Box::new(Ty::List(Box::new(packed.clone()))))]
+        );
+        assert_eq!(
+            hir.externs[3].params,
+            vec![Ty::Option(Box::new(Ty::List(Box::new(rec.clone()))))]
+        );
+        let param_id = hir.functions[0].params[0];
+        assert_eq!(hir.functions[0].locals[param_id as usize].ty, rec.clone());
+        assert_eq!(hir.functions[0].ret_ty, rec);
+        assert_eq!(
+            hir.functions[1].ret_ty,
+            Ty::List(Box::new(Ty::Struct("Rec".to_string())))
+        );
+        for bad in [
+            "struct Rec:\n    id: Int\n    name: Str\n\nextern \"C\":\n    def bad(x: Option[Rec]) -> Int\n\ndef main():\n    print(0)\n",
+            "struct Rec:\n    id: Int\n    name: Str\n\nextern \"C\":\n    def bad(x: Result[Rec, Rec]) -> Int\n\ndef main():\n    print(0)\n",
+            "struct Rec:\n    id: Int\n    name: Str\n\nextern \"C\":\n    def bad(xs: List[Option[Rec]]) -> Int\n\ndef main():\n    print(0)\n",
+            "struct Rec:\n    id: Int\n    names: List[Str]\n\nextern \"C\":\n    def bad(x: Rec) -> Rec\n\ndef main():\n    print(0)\n",
+        ] {
+            let diags = resolve_str(bad).unwrap_err();
+            assert!(
+                diags.iter().any(|d| d.code == Code::Extern
+                    && (d.message.contains("unsupported C ABI type")
+                        || d.message.contains("not supported by the C ABI"))),
+                "{diags:?}"
+            );
+        }
     }
 
     #[test]
@@ -16563,9 +16610,9 @@ def secret() -> Int:
             Ty::Result(Box::new(triple_ty), Box::new(point_ty))
         );
         for bad in [
-            "struct Label:\n    text: Str\n\nextern \"C\":\n    def bad(p: Label) -> Int\n\ndef main():\n    print(0)\n",
-            "struct Label:\n    text: Str\n\nexport \"C\" def bad() -> List[Label]:\n    return []\n",
-            "struct Label:\n    text: Str\n\nextern \"C\":\n    def bad(xs: List[Label]) -> Int\n\ndef main():\n    print(0)\n",
+            "struct Label:\n    xs: List[Str]\n\nextern \"C\":\n    def bad(p: Label) -> Int\n\ndef main():\n    print(0)\n",
+            "struct Label:\n    xs: List[Str]\n\nexport \"C\" def bad() -> List[Label]:\n    return []\n",
+            "struct Label:\n    xs: List[Str]\n\nextern \"C\":\n    def bad(xs: List[Label]) -> Int\n\ndef main():\n    print(0)\n",
             "struct Point:\n    x: Int\n    y: Bool\n\nstruct Label:\n    text: Str\n\nextern \"C\":\n    def bad(xs: List[Option[Label]]) -> Int\n\ndef main():\n    print(0)\n",
             "struct Point:\n    x: Int\n    y: Bool\n\nstruct Label:\n    text: Str\n\nextern \"C\":\n    def bad(xs: List[Result[Point, Label]]) -> Int\n\ndef main():\n    print(0)\n",
             "struct Label:\n    text: Str\n\nextern \"C\":\n    def bad(p: Option[Label]) -> Int\n\ndef main():\n    print(0)\n",

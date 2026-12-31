@@ -457,6 +457,36 @@ export "C" def wasm_payload_rows_make() -> List[Payload]:
     text: Str = "x" + "y"
     return [Payload.Empty, Payload.Number(4), Payload.Enabled(True), Payload.Text(text), Payload.Label("zz")]
 
+struct WasmRec:
+    id: Int
+    name: Str
+
+export "C" def wasm_rec_echo(x: WasmRec) -> WasmRec:
+    return x
+
+export "C" def wasm_rec_make() -> WasmRec:
+    text: Str = "ab" + "c"
+    return WasmRec(5, text)
+
+export "C" def wasm_rec_lit() -> WasmRec:
+    return WasmRec(7, "lit")
+
+export "C" def wasm_rec_len(x: WasmRec) -> Int:
+    return x.id + len(x.name)
+
+export "C" def wasm_rec_rows_echo(xs: List[WasmRec]) -> List[WasmRec]:
+    return xs
+
+export "C" def wasm_rec_rows_make() -> List[WasmRec]:
+    text: Str = "a" + "b"
+    return [WasmRec(1, text), WasmRec(2, "lit")]
+
+export "C" def wasm_rec_rows_sum(xs: List[WasmRec]) -> Int:
+    total = 0
+    for i in 0..len(xs):
+        total += xs[i].id + len(xs[i].name)
+    return total
+
 export "C" def wasm_tuple2_next(x: (Int, Bool)) -> (Bool, Int):
     return (x.1, x.0 + 1)
 

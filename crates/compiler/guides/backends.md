@@ -196,6 +196,23 @@
     `emit_build_cabi_nested_scalar_option`; owned `emit_enum_payload_row_norm`
     recurses with row offsets and `emit_wide_scalar_user_enum_row_at` keeps
     base registers and `rax` intact.
+  - D426 admits affine user structs with at least one field, every field
+    `Int`/`Bool`/`Str`, and at least one `Str` field as standalone
+    extern/export values and C-ABI list elements (including nested lists and
+    `Option[List[...]]` compositions) while keeping `Option`/`Result` payloads
+    over affine structs rejected. Shared `abi.rs` descriptors
+    `is_c_abi_affine_struct_type`/`c_abi_affine_struct_c_words`/
+    `c_abi_affine_struct_passing` size `%T.CStructAffine_<Name>` rows at
+    `max(3, words)` qwords (`Int`/`Bool` one word, `Str` `{ptr, len}` two
+    words) with always-memory SysV `byval`/hidden-`sret` placement; LLVM
+    conversion helpers `emit_cabi_affine_struct_from_octo`/
+    `emit_octo_affine_struct_from_cabi` transfer owned `Str` buffers, clone
+    borrowed literals with `octo_str_clone`, and normalize `Bool` words, and
+    owned `x86_64.rs` uses `emit_c_affine_struct_row`/
+    `emit_internal_affine_struct_row` plus stride-aware list-row helpers
+    (`24`-byte C rows vs `32`-byte internal rows for `Rec { id: Int; name:
+    Str }`); wasm32 exposes the same rows through out buffers and flattened
+    row words.
   - pinned native Rust ABI: `extern "Rust":` / `export "Rust"` and
     `build --rust-crate` generated Rust crates (D026–D028), pinned to the
     measured `rust-1.96.0-x86_64-unknown-linux-gnu` profile (no aggregates or

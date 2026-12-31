@@ -387,7 +387,7 @@ fn c_abi_nested_list_elem_ty(program: &mir::Program, ty: &Ty) -> bool {
                 Ty::Tuple(_) if c_abi_scalar_tuple_payload_ty(elem.as_ref()) => true,
                 Ty::Vector(..) if c_abi_scalar_vector_ty(elem.as_ref()) => true,
                 Ty::List(_) => c_abi_list_elem_ty(program, elem),
-                Ty::Struct(_) if c_abi_scalar_struct_payload_ty(program, elem) => true,
+                Ty::Struct(_) if c_abi_struct_payload_ty(program, elem) => true,
                 ty if c_abi_scalar_enum_payload_ty(program, ty)
                     && !is_c_abi_pure_scalar_option_chain(ty) =>
                 {
@@ -404,8 +404,7 @@ fn c_abi_nested_list_elem_ty(program: &mir::Program, ty: &Ty) -> bool {
                 || (ok.as_ref() == &Ty::Str && matches!(err.as_ref(), Ty::Int | Ty::Bool))
                 || (c_abi_scalar_tuple_payload_ty(ok.as_ref())
                     && c_abi_scalar_tuple_payload_ty(err.as_ref()))
-                || (c_abi_scalar_struct_payload_ty(program, ok)
-                    && c_abi_scalar_struct_payload_ty(program, err))
+                || (c_abi_struct_payload_ty(program, ok) && c_abi_struct_payload_ty(program, err))
                 || (c_abi_scalar_vector_ty(ok.as_ref()) && c_abi_scalar_vector_ty(err.as_ref()))
                 || (c_abi_scalar_enum_payload_ty(program, ok)
                     && c_abi_scalar_enum_payload_ty(program, err))
@@ -440,7 +439,7 @@ fn c_abi_list_elem_ty(program: &mir::Program, ty: &Ty) -> bool {
                 Ty::Tuple(_) if c_abi_scalar_tuple_payload_ty(elem.as_ref()) => true,
                 Ty::Vector(..) if c_abi_scalar_vector_ty(elem.as_ref()) => true,
                 Ty::List(_) => c_abi_list_elem_ty(program, elem),
-                Ty::Struct(_) if c_abi_scalar_struct_payload_ty(program, elem) => true,
+                Ty::Struct(_) if c_abi_struct_payload_ty(program, elem) => true,
                 ty if c_abi_scalar_enum_payload_ty(program, ty)
                     && !is_c_abi_pure_scalar_option_chain(ty) =>
                 {
@@ -457,8 +456,7 @@ fn c_abi_list_elem_ty(program: &mir::Program, ty: &Ty) -> bool {
                 || (ok.as_ref() == &Ty::Str && matches!(err.as_ref(), Ty::Int | Ty::Bool))
                 || (c_abi_scalar_tuple_payload_ty(ok.as_ref())
                     && c_abi_scalar_tuple_payload_ty(err.as_ref()))
-                || (c_abi_scalar_struct_payload_ty(program, ok)
-                    && c_abi_scalar_struct_payload_ty(program, err))
+                || (c_abi_struct_payload_ty(program, ok) && c_abi_struct_payload_ty(program, err))
                 || (c_abi_scalar_vector_ty(ok.as_ref()) && c_abi_scalar_vector_ty(err.as_ref()))
                 || (c_abi_scalar_enum_payload_ty(program, ok)
                     && c_abi_scalar_enum_payload_ty(program, err))
@@ -635,10 +633,15 @@ fn c_abi_affine_user_enum_ty(program: &mir::Program, ty: &Ty) -> bool {
             .any(|variant| matches!(variant.fields.as_slice(), [Ty::Str]))
 }
 
-/// C-ABI qword count of a scalar user struct payload inside an
-/// `Option`/`Result` row (D420): its D416 C row width.
+/// C-ABI qword count of a scalar or affine user struct payload inside an
+/// `Option`/`Result` row (D420, D427): its `%T.CStruct_<Name>` or
+/// `%T.CStructAffine_<Name>` row width.
 fn c_abi_struct_payload_c_qwords(program: &mir::Program, ty: &Ty) -> usize {
-    c_abi_scalar_struct_c_words(c_abi_scalar_struct_fields(program, ty).len())
+    if c_abi_affine_struct_ty(program, ty) {
+        c_abi_affine_struct_c_qwords(program, ty)
+    } else {
+        c_abi_scalar_struct_c_words(c_abi_scalar_struct_fields(program, ty).len())
+    }
 }
 
 /// C-ABI qword count of a scalar structural tuple payload inside an
@@ -766,18 +769,36 @@ fn c_abi_scalar_tuple_elem_bools(ty: &Ty) -> Vec<bool> {
     c_abi_scalar_tuple_bool_leaves(ty)
 }
 
+/// True for a scalar or affine user struct admissible as an `Option`/`Result`
+/// C-ABI payload (D420, D427).
+fn c_abi_struct_payload_ty(program: &mir::Program, ty: &Ty) -> bool {
+    c_abi_scalar_struct_payload_ty(program, ty) || c_abi_affine_struct_ty(program, ty)
+}
+
 /// True for a standalone `Option[S]` C-ABI value where `S` is a validated
-/// scalar user struct (D355, D420).
+/// scalar or affine user struct (D355, D420, D427).
 fn c_abi_struct_option_ty(program: &mir::Program, ty: &Ty) -> bool {
-    matches!(ty, Ty::Option(inner) if c_abi_scalar_struct_payload_ty(program, inner))
+    matches!(ty, Ty::Option(inner) if c_abi_struct_payload_ty(program, inner))
 }
 
 /// True for a standalone `Result[S1, S2]` C-ABI value where both sides are
-/// validated scalar user structs (D355, D420).
+/// validated scalar or affine user structs (D355, D420, D427).
 fn c_abi_struct_result_ty(program: &mir::Program, ty: &Ty) -> bool {
     matches!(ty, Ty::Result(ok, err)
-        if c_abi_scalar_struct_payload_ty(program, ok)
-            && c_abi_scalar_struct_payload_ty(program, err))
+        if c_abi_struct_payload_ty(program, ok)
+            && c_abi_struct_payload_ty(program, err))
+}
+
+/// True when an `Option`/`Result` struct payload row involves at least one
+/// affine user struct (D427).
+fn c_abi_struct_payload_has_affine(program: &mir::Program, ty: &Ty) -> bool {
+    match ty {
+        Ty::Option(inner) => c_abi_affine_struct_ty(program, inner),
+        Ty::Result(ok, err) => {
+            c_abi_affine_struct_ty(program, ok) || c_abi_affine_struct_ty(program, err)
+        }
+        _ => false,
+    }
 }
 
 /// True for a scalar enum-shaped 2-qword C-ABI payload (D361): a validated
@@ -1996,6 +2017,22 @@ fn validate_rvalue(
                                         let operand_ty =
                                             validate_operand(errors, function, operand, span);
                                         if operand_ty.as_ref() != Some(param_ty) {
+                                            unsupported(
+                                                errors,
+                                                &function.symbol,
+                                                span,
+                                                "call-arg-type",
+                                            );
+                                        }
+                                    }
+                                    CallArg::Owned(owned @ OwnedVal::Local(local))
+                                        if c_abi_struct_payload_has_affine(program, param_ty) =>
+                                    {
+                                        let owned_ty =
+                                            validate_owned_val(errors, function, owned, span);
+                                        if owned_ty.as_ref() != Some(param_ty)
+                                            || is_ref_local(function, *local)
+                                        {
                                             unsupported(
                                                 errors,
                                                 &function.symbol,
@@ -8772,15 +8809,41 @@ impl<'a> Emitter<'a> {
                         }
                     }
                     ty if c_abi_struct_option_ty(self.program, ty) => {
-                        let CallArg::Value(operand) = arg else {
-                            unreachable!("validated")
-                        };
-                        if c_abi_struct_option_wide(self.program, ty) {
+                        if c_abi_struct_payload_has_affine(self.program, ty) {
+                            let CallArg::Owned(OwnedVal::Local(local)) = arg else {
+                                unreachable!("validated")
+                            };
+                            self.emit_enum_local_base(function, *local, "rdi");
+                        } else {
+                            let CallArg::Value(operand) = arg else {
+                                unreachable!("validated")
+                            };
                             self.emit_enum_operand_base(function, operand, "rdi");
+                        }
+                        if c_abi_struct_option_wide(self.program, ty) {
                             let addr = self.scratch_lea(block);
                             let _ = writeln!(self.out, "  lea rsi, {addr}");
-                            self.emit_struct_option_row(ty, "rdi", "rsi", "extern_optstruct_arg");
+                            let base = self.conv_temp_base;
+                            let saved_src = Self::conv_slot(base, 0, 5);
+                            let saved_dst = Self::conv_slot(base, 0, 6);
+                            self.emit_struct_option_row_to_c(
+                                ty,
+                                "extern_optstruct_arg",
+                                "rdi",
+                                "rsi",
+                                &saved_src,
+                                &saved_dst,
+                            );
+                            if c_abi_struct_payload_has_affine(self.program, ty)
+                                && let CallArg::Owned(OwnedVal::Local(local)) = arg
+                            {
+                                let flag = self.enum_flag_slot(*local);
+                                let _ = writeln!(self.out, "  mov qword ptr {flag}, 0");
+                            }
                         } else {
+                            let CallArg::Value(operand) = arg else {
+                                unreachable!("validated")
+                            };
                             let Ty::Option(inner) = ty else {
                                 unreachable!("validated")
                             };
@@ -8816,15 +8879,41 @@ impl<'a> Emitter<'a> {
                         }
                     }
                     ty if c_abi_struct_result_ty(self.program, ty) => {
-                        let CallArg::Value(operand) = arg else {
-                            unreachable!("validated")
-                        };
-                        if c_abi_struct_result_wide(self.program, ty) {
+                        if c_abi_struct_payload_has_affine(self.program, ty) {
+                            let CallArg::Owned(OwnedVal::Local(local)) = arg else {
+                                unreachable!("validated")
+                            };
+                            self.emit_enum_local_base(function, *local, "rdi");
+                        } else {
+                            let CallArg::Value(operand) = arg else {
+                                unreachable!("validated")
+                            };
                             self.emit_enum_operand_base(function, operand, "rdi");
+                        }
+                        if c_abi_struct_result_wide(self.program, ty) {
                             let addr = self.scratch_lea(block);
                             let _ = writeln!(self.out, "  lea rsi, {addr}");
-                            self.emit_struct_result_row(ty, "rdi", "rsi", "extern_resstruct_arg");
+                            let base = self.conv_temp_base;
+                            let saved_src = Self::conv_slot(base, 0, 5);
+                            let saved_dst = Self::conv_slot(base, 0, 6);
+                            self.emit_struct_result_row_to_c(
+                                ty,
+                                "extern_resstruct_arg",
+                                "rdi",
+                                "rsi",
+                                &saved_src,
+                                &saved_dst,
+                            );
+                            if c_abi_struct_payload_has_affine(self.program, ty)
+                                && let CallArg::Owned(OwnedVal::Local(local)) = arg
+                            {
+                                let flag = self.enum_flag_slot(*local);
+                                let _ = writeln!(self.out, "  mov qword ptr {flag}, 0");
+                            }
                         } else {
+                            let CallArg::Value(operand) = arg else {
+                                unreachable!("validated")
+                            };
                             let Ty::Result(ok, err) = ty else {
                                 unreachable!("validated")
                             };
@@ -10042,10 +10131,36 @@ impl<'a> Emitter<'a> {
             }
             ty if c_abi_struct_option_ty(self.program, ty) => {
                 if c_abi_struct_option_wide(self.program, ty) {
-                    let addr = self.scratch_lea(0);
-                    let _ = writeln!(self.out, "  lea rdi, {addr}");
-                    let _ = writeln!(self.out, "  lea rsi, {addr}");
-                    self.emit_struct_option_row(ty, "rdi", "rsi", "extern_optstruct_ret");
+                    if c_abi_struct_payload_has_affine(self.program, ty) {
+                        let c_words = c_abi_struct_option_qwords(self.program, ty);
+                        for word in 0..c_words {
+                            let _ = writeln!(
+                                self.out,
+                                "  mov r10, qword ptr {}",
+                                self.scratch_slot(0, word)
+                            );
+                            let _ = writeln!(
+                                self.out,
+                                "  mov qword ptr {}, r10",
+                                self.scratch_slot(1, word)
+                            );
+                        }
+                        let src = self.scratch_lea(1);
+                        let dst = self.scratch_lea(0);
+                        let _ = writeln!(self.out, "  lea rdi, {src}");
+                        let _ = writeln!(self.out, "  lea rsi, {dst}");
+                        self.emit_struct_option_row_from_c(
+                            ty,
+                            "rdi",
+                            "rsi",
+                            "extern_optstruct_ret",
+                        );
+                    } else {
+                        let addr = self.scratch_lea(0);
+                        let _ = writeln!(self.out, "  lea rdi, {addr}");
+                        let _ = writeln!(self.out, "  lea rsi, {addr}");
+                        self.emit_struct_option_row(ty, "rdi", "rsi", "extern_optstruct_ret");
+                    }
                 } else {
                     let Ty::Option(inner) = ty else {
                         unreachable!("validated")
@@ -10084,10 +10199,36 @@ impl<'a> Emitter<'a> {
             }
             ty if c_abi_struct_result_ty(self.program, ty) => {
                 if c_abi_struct_result_wide(self.program, ty) {
-                    let addr = self.scratch_lea(0);
-                    let _ = writeln!(self.out, "  lea rdi, {addr}");
-                    let _ = writeln!(self.out, "  lea rsi, {addr}");
-                    self.emit_struct_result_row(ty, "rdi", "rsi", "extern_resstruct_ret");
+                    if c_abi_struct_payload_has_affine(self.program, ty) {
+                        let c_words = c_abi_struct_result_qwords(self.program, ty);
+                        for word in 0..c_words {
+                            let _ = writeln!(
+                                self.out,
+                                "  mov r10, qword ptr {}",
+                                self.scratch_slot(0, word)
+                            );
+                            let _ = writeln!(
+                                self.out,
+                                "  mov qword ptr {}, r10",
+                                self.scratch_slot(1, word)
+                            );
+                        }
+                        let src = self.scratch_lea(1);
+                        let dst = self.scratch_lea(0);
+                        let _ = writeln!(self.out, "  lea rdi, {src}");
+                        let _ = writeln!(self.out, "  lea rsi, {dst}");
+                        self.emit_struct_result_row_from_c(
+                            ty,
+                            "rdi",
+                            "rsi",
+                            "extern_resstruct_ret",
+                        );
+                    } else {
+                        let addr = self.scratch_lea(0);
+                        let _ = writeln!(self.out, "  lea rdi, {addr}");
+                        let _ = writeln!(self.out, "  lea rsi, {addr}");
+                        self.emit_struct_result_row(ty, "rdi", "rsi", "extern_resstruct_ret");
+                    }
                 } else {
                     let Ty::Result(ok, err) = ty else {
                         unreachable!("validated")
@@ -14235,9 +14376,9 @@ impl<'a> Emitter<'a> {
             let _ = writeln!(self.out, "  mov rdi, r8");
             let _ = writeln!(self.out, "  mov rsi, r9");
             if c_abi_struct_option_ty(self.program, elem_ty) {
-                self.emit_struct_option_row(elem_ty, "rdi", "rsi", prefix);
+                self.emit_struct_option_row_from_c(elem_ty, "rdi", "rsi", prefix);
             } else {
-                self.emit_struct_result_row(elem_ty, "rdi", "rsi", prefix);
+                self.emit_struct_result_row_from_c(elem_ty, "rdi", "rsi", prefix);
             }
             return;
         }
@@ -14334,6 +14475,8 @@ impl<'a> Emitter<'a> {
         prefix: &str,
         src_ptr: &str,
         dst_ptr: &str,
+        base: usize,
+        depth: usize,
     ) {
         let list_ty = Ty::List(Box::new(elem_ty.clone()));
         let src_stride = list_elem_stride_bytes(self.program, &list_ty).expect("validated");
@@ -14355,10 +14498,16 @@ impl<'a> Emitter<'a> {
             let _ = writeln!(self.out, "  add r9, rcx");
             let _ = writeln!(self.out, "  mov rdi, r8");
             let _ = writeln!(self.out, "  mov rsi, r9");
+            let saved_src = Self::conv_slot(base, depth, 5);
+            let saved_dst = Self::conv_slot(base, depth, 6);
             if c_abi_struct_option_ty(self.program, elem_ty) {
-                self.emit_struct_option_row(elem_ty, "rdi", "rsi", prefix);
+                self.emit_struct_option_row_to_c(
+                    elem_ty, prefix, "rdi", "rsi", &saved_src, &saved_dst,
+                );
             } else {
-                self.emit_struct_result_row(elem_ty, "rdi", "rsi", prefix);
+                self.emit_struct_result_row_to_c(
+                    elem_ty, prefix, "rdi", "rsi", &saved_src, &saved_dst,
+                );
             }
             return;
         }
@@ -16188,11 +16337,31 @@ impl<'a> Emitter<'a> {
         saved_src: &str,
         saved_dst: &str,
     ) {
+        let c_words = c_abi_affine_struct_c_qwords(self.program, elem_ty);
+        self.emit_internal_affine_struct_row_padded(
+            elem_ty, prefix, src, dst, saved_src, saved_dst, c_words,
+        );
+    }
+
+    /// Copy one internal owned affine user-struct row at `[src]` into the
+    /// C-ABI row at `[dst]`, zero-padding trailing words through
+    /// `pad_words` (D426, D427). Used directly by `Option`/`Result` payload
+    /// conversions whose outer row width can exceed the struct's own row.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_internal_affine_struct_row_padded(
+        &mut self,
+        elem_ty: &Ty,
+        prefix: &str,
+        src: &str,
+        dst: &str,
+        saved_src: &str,
+        saved_dst: &str,
+        pad_words: usize,
+    ) {
         let Ty::Struct(name) = elem_ty else {
             unreachable!("validated affine struct row")
         };
         let layout = struct_layout(self.program, name).expect("validated affine struct");
-        let c_words = c_abi_affine_struct_c_qwords(self.program, elem_ty);
         let mut c_off = 0usize;
         for (field_ty, int_off) in &layout.fields {
             let int_byte = *int_off * 8;
@@ -16239,9 +16408,291 @@ impl<'a> Emitter<'a> {
                 _ => unreachable!("validated affine struct field"),
             }
         }
-        for pad in c_off..c_words {
+        for pad in c_off..pad_words {
             let _ = writeln!(self.out, "  mov qword ptr [{dst} + {}], 0", pad * 8);
         }
+    }
+
+    /// Internal qword width of a validated scalar or affine user-struct
+    /// payload side (D427).
+    fn struct_payload_internal_qwords(&self, side_ty: &Ty) -> usize {
+        let Ty::Struct(name) = side_ty else {
+            unreachable!("validated struct payload side")
+        };
+        struct_layout(self.program, name)
+            .expect("validated struct payload")
+            .qwords
+    }
+
+    /// Convert one scalar or affine user-struct C row at `[src + src_off]`
+    /// into the internal owned struct layout at `[dst + dst_off]` (D427).
+    /// Scalar fields copy with `Bool` normalization; affine `Str` fields
+    /// transfer ownership with the internal owned flag set. `r8`/`rdx`/`r10`
+    /// are scratch; `src` and `dst` are preserved.
+    fn emit_struct_side_from_c(
+        &mut self,
+        side_ty: &Ty,
+        src: &str,
+        src_off: usize,
+        dst: &str,
+        dst_off: usize,
+    ) {
+        if c_abi_affine_struct_ty(self.program, side_ty) {
+            let _ = writeln!(self.out, "  mov r8, {src}");
+            let _ = writeln!(self.out, "  add r8, {src_off}");
+            let _ = writeln!(self.out, "  mov rdx, {dst}");
+            let _ = writeln!(self.out, "  add rdx, {dst_off}");
+            self.emit_c_affine_struct_row(side_ty, "r8", "rdx");
+            return;
+        }
+        let Ty::Struct(name) = side_ty else {
+            unreachable!("validated struct payload side")
+        };
+        let layout = struct_layout(self.program, name).expect("validated struct payload");
+        for (index, (field_ty, int_off)) in layout.fields.iter().enumerate() {
+            let src_byte = src_off + index * 8;
+            let dst_byte = dst_off + int_off * 8;
+            let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {src_byte}]");
+            if *field_ty == Ty::Bool {
+                let _ = writeln!(self.out, "  test r10, r10");
+                let _ = writeln!(self.out, "  setne r10b");
+                let _ = writeln!(self.out, "  movzx r10d, r10b");
+            }
+            let _ = writeln!(self.out, "  mov qword ptr [{dst} + {dst_byte}], r10");
+        }
+    }
+
+    /// Convert one scalar or affine user-struct internal owned row at
+    /// `[src + src_off]` into the C row at `[dst + dst_off]`, zero-padding
+    /// through `pad_words` payload words (D427). Owned `Str` buffers transfer
+    /// and borrowed literals clone through `octo_str_clone`; `saved_src` and
+    /// `saved_dst` preserve the affine conversion pointers across the call.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_struct_side_to_c(
+        &mut self,
+        side_ty: &Ty,
+        prefix: &str,
+        src: &str,
+        src_off: usize,
+        dst: &str,
+        dst_off: usize,
+        pad_words: usize,
+        saved_src: &str,
+        saved_dst: &str,
+    ) {
+        if c_abi_affine_struct_ty(self.program, side_ty) {
+            let _ = writeln!(self.out, "  mov r8, {src}");
+            let _ = writeln!(self.out, "  add r8, {src_off}");
+            let _ = writeln!(self.out, "  mov rdx, {dst}");
+            let _ = writeln!(self.out, "  add rdx, {dst_off}");
+            self.emit_internal_affine_struct_row_padded(
+                side_ty, prefix, "r8", "rdx", saved_src, saved_dst, pad_words,
+            );
+            return;
+        }
+        let Ty::Struct(name) = side_ty else {
+            unreachable!("validated struct payload side")
+        };
+        let layout = struct_layout(self.program, name).expect("validated struct payload");
+        for (index, (field_ty, int_off)) in layout.fields.iter().enumerate() {
+            let src_byte = src_off + int_off * 8;
+            let dst_byte = dst_off + index * 8;
+            let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {src_byte}]");
+            if *field_ty == Ty::Bool {
+                let _ = writeln!(self.out, "  test r10, r10");
+                let _ = writeln!(self.out, "  setne r10b");
+                let _ = writeln!(self.out, "  movzx r10d, r10b");
+            }
+            let _ = writeln!(self.out, "  mov qword ptr [{dst} + {dst_byte}], r10");
+        }
+        for word in layout.fields.len()..pad_words {
+            let _ = writeln!(
+                self.out,
+                "  mov qword ptr [{dst} + {}], 0",
+                dst_off + word * 8
+            );
+        }
+    }
+
+    /// Normalize a struct-payload `Option[S]` row from the C-ABI row at
+    /// `[src]` into the internal enum row at `[dst]` (D427). Scalar struct
+    /// payloads use the symmetric width-matched path; affine payloads expand
+    /// the C `{ptr, len}` string words into owned internal strings and zero
+    /// the `None` payload.
+    fn emit_struct_option_row_from_c(&mut self, elem_ty: &Ty, src: &str, dst: &str, prefix: &str) {
+        let Ty::Option(inner) = elem_ty else {
+            unreachable!("validated struct option")
+        };
+        let inner_ty = inner.as_ref();
+        if !c_abi_affine_struct_ty(self.program, inner_ty) {
+            self.emit_struct_option_row(elem_ty, src, dst, prefix);
+            return;
+        }
+        let words = self.struct_payload_internal_qwords(inner_ty);
+        let none = self.label(&format!("{prefix}_optstruct_none"));
+        let done = self.label(&format!("{prefix}_optstruct_done"));
+        let _ = writeln!(self.out, "  mov r10, qword ptr [{src}]");
+        let _ = writeln!(self.out, "  test r10, r10");
+        let _ = writeln!(self.out, "  setne r10b");
+        let _ = writeln!(self.out, "  movzx r10d, r10b");
+        let _ = writeln!(self.out, "  mov qword ptr [{dst}], r10");
+        let _ = writeln!(self.out, "  test r10, r10");
+        let _ = writeln!(self.out, "  jne {none}");
+        self.emit_struct_side_from_c(inner_ty, src, 8, dst, 8);
+        let _ = writeln!(self.out, "  jmp {done}");
+        let _ = writeln!(self.out, "{none}:");
+        for word in 0..words {
+            let _ = writeln!(self.out, "  mov qword ptr [{dst} + {}], 0", 8 + word * 8);
+        }
+        let _ = writeln!(self.out, "{done}:");
+    }
+
+    /// Normalize a struct-payload `Result[S1, S2]` row from the C-ABI row at
+    /// `[src]` into the internal enum row at `[dst]` (D427). Each side
+    /// converts in its own branch; trailing internal payload words up to the
+    /// wider side are zeroed so inactive words stay deterministic.
+    fn emit_struct_result_row_from_c(&mut self, elem_ty: &Ty, src: &str, dst: &str, prefix: &str) {
+        let Ty::Result(ok, err) = elem_ty else {
+            unreachable!("validated struct result")
+        };
+        let ok_ty = ok.as_ref();
+        let err_ty = err.as_ref();
+        if !c_abi_affine_struct_ty(self.program, ok_ty)
+            && !c_abi_affine_struct_ty(self.program, err_ty)
+        {
+            self.emit_struct_result_row(elem_ty, src, dst, prefix);
+            return;
+        }
+        let ok_words = self.struct_payload_internal_qwords(ok_ty);
+        let err_words = self.struct_payload_internal_qwords(err_ty);
+        let max_words = ok_words.max(err_words);
+        let err_label = self.label(&format!("{prefix}_resstruct_err"));
+        let done = self.label(&format!("{prefix}_resstruct_done"));
+        let _ = writeln!(self.out, "  mov r10, qword ptr [{src}]");
+        let _ = writeln!(self.out, "  test r10, r10");
+        let _ = writeln!(self.out, "  setne r10b");
+        let _ = writeln!(self.out, "  movzx r10d, r10b");
+        let _ = writeln!(self.out, "  mov qword ptr [{dst}], r10");
+        let _ = writeln!(self.out, "  test r10, r10");
+        let _ = writeln!(self.out, "  jne {err_label}");
+        self.emit_struct_side_from_c(ok_ty, src, 8, dst, 8);
+        for word in ok_words..max_words {
+            let _ = writeln!(self.out, "  mov qword ptr [{dst} + {}], 0", 8 + word * 8);
+        }
+        let _ = writeln!(self.out, "  jmp {done}");
+        let _ = writeln!(self.out, "{err_label}:");
+        self.emit_struct_side_from_c(err_ty, src, 8, dst, 8);
+        for word in err_words..max_words {
+            let _ = writeln!(self.out, "  mov qword ptr [{dst} + {}], 0", 8 + word * 8);
+        }
+        let _ = writeln!(self.out, "{done}:");
+    }
+
+    /// Convert a struct-payload `Option[S]` internal enum row at `[src]` into
+    /// the C-ABI row at `[dst]` (D427). Affine payloads transfer owned `Str`
+    /// buffers or clone borrowed literals and zero the `None` payload; scalar
+    /// payloads use the symmetric width-matched path.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_struct_option_row_to_c(
+        &mut self,
+        elem_ty: &Ty,
+        prefix: &str,
+        src: &str,
+        dst: &str,
+        saved_src: &str,
+        saved_dst: &str,
+    ) {
+        let Ty::Option(inner) = elem_ty else {
+            unreachable!("validated struct option")
+        };
+        let inner_ty = inner.as_ref();
+        if !c_abi_affine_struct_ty(self.program, inner_ty) {
+            self.emit_struct_option_row(elem_ty, src, dst, prefix);
+            return;
+        }
+        let c_words = c_abi_struct_payload_c_qwords(self.program, inner_ty);
+        let none = self.label(&format!("{prefix}_optstruct_none"));
+        let done = self.label(&format!("{prefix}_optstruct_done"));
+        let _ = writeln!(self.out, "  mov r10, qword ptr [{src}]");
+        let _ = writeln!(self.out, "  test r10, r10");
+        let _ = writeln!(self.out, "  setne r10b");
+        let _ = writeln!(self.out, "  movzx r10d, r10b");
+        let _ = writeln!(self.out, "  mov qword ptr [{dst}], r10");
+        let _ = writeln!(self.out, "  test r10, r10");
+        let _ = writeln!(self.out, "  jne {none}");
+        self.emit_struct_side_to_c(
+            inner_ty, prefix, src, 8, dst, 8, c_words, saved_src, saved_dst,
+        );
+        let _ = writeln!(self.out, "  jmp {done}");
+        let _ = writeln!(self.out, "{none}:");
+        for word in 0..c_words {
+            let _ = writeln!(self.out, "  mov qword ptr [{dst} + {}], 0", 8 + word * 8);
+        }
+        let _ = writeln!(self.out, "{done}:");
+    }
+
+    /// Convert a struct-payload `Result[S1, S2]` internal enum row at `[src]`
+    /// into the C-ABI row at `[dst]` (D427). Each branch converts only the
+    /// active side, pads its payload through the wider C side width, and
+    /// leaves the caller-owned C row canonical.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_struct_result_row_to_c(
+        &mut self,
+        elem_ty: &Ty,
+        prefix: &str,
+        src: &str,
+        dst: &str,
+        saved_src: &str,
+        saved_dst: &str,
+    ) {
+        let Ty::Result(ok, err) = elem_ty else {
+            unreachable!("validated struct result")
+        };
+        let ok_ty = ok.as_ref();
+        let err_ty = err.as_ref();
+        if !c_abi_affine_struct_ty(self.program, ok_ty)
+            && !c_abi_affine_struct_ty(self.program, err_ty)
+        {
+            self.emit_struct_result_row(elem_ty, src, dst, prefix);
+            return;
+        }
+        let ok_c = c_abi_struct_payload_c_qwords(self.program, ok_ty);
+        let err_c = c_abi_struct_payload_c_qwords(self.program, err_ty);
+        let max_c = ok_c.max(err_c);
+        let err_label = self.label(&format!("{prefix}_resstruct_err"));
+        let done = self.label(&format!("{prefix}_resstruct_done"));
+        let _ = writeln!(self.out, "  mov r10, qword ptr [{src}]");
+        let _ = writeln!(self.out, "  test r10, r10");
+        let _ = writeln!(self.out, "  setne r10b");
+        let _ = writeln!(self.out, "  movzx r10d, r10b");
+        let _ = writeln!(self.out, "  mov qword ptr [{dst}], r10");
+        let _ = writeln!(self.out, "  test r10, r10");
+        let _ = writeln!(self.out, "  jne {err_label}");
+        self.emit_struct_side_to_c(
+            ok_ty,
+            &format!("{prefix}_ok"),
+            src,
+            8,
+            dst,
+            8,
+            max_c,
+            saved_src,
+            saved_dst,
+        );
+        let _ = writeln!(self.out, "  jmp {done}");
+        let _ = writeln!(self.out, "{err_label}:");
+        self.emit_struct_side_to_c(
+            err_ty,
+            &format!("{prefix}_err"),
+            src,
+            8,
+            dst,
+            8,
+            max_c,
+            saved_src,
+            saved_dst,
+        );
+        let _ = writeln!(self.out, "{done}:");
     }
 
     /// Emit one C-to-internal conversion for an affine user-struct list row
@@ -17394,7 +17845,9 @@ impl<'a> Emitter<'a> {
         } else if c_abi_struct_option_list_ty(self.program, list_ty)
             || c_abi_struct_result_list_ty(self.program, list_ty)
         {
-            self.emit_internal_struct_enum_list_row(&elem_ty, prefix, &src_ptr, &dst_ptr);
+            self.emit_internal_struct_enum_list_row(
+                &elem_ty, prefix, &src_ptr, &dst_ptr, base, depth,
+            );
         } else if c_abi_vector_option_list_ty(list_ty) || c_abi_vector_result_list_ty(list_ty) {
             self.emit_internal_vector_enum_list_row(&elem_ty, prefix, &src_ptr, &dst_ptr);
         } else if c_abi_enum_option_list_ty(self.program, list_ty)
@@ -18135,7 +18588,12 @@ impl<'a> Emitter<'a> {
                         let _ = writeln!(self.out, "  lea rdi, [rbp + {stack_off}]");
                         let addr = Self::wrapper_slot(block_off);
                         let _ = writeln!(self.out, "  lea rsi, {addr}");
-                        self.emit_struct_option_row(ty, "rdi", "rsi", "export_optstruct_arg");
+                        self.emit_struct_option_row_from_c(
+                            ty,
+                            "rdi",
+                            "rsi",
+                            "export_optstruct_arg",
+                        );
                     } else {
                         let Ty::Option(inner) = ty else {
                             unreachable!("validated")
@@ -18179,7 +18637,12 @@ impl<'a> Emitter<'a> {
                         let _ = writeln!(self.out, "  lea rdi, [rbp + {stack_off}]");
                         let addr = Self::wrapper_slot(block_off);
                         let _ = writeln!(self.out, "  lea rsi, {addr}");
-                        self.emit_struct_result_row(ty, "rdi", "rsi", "export_resstruct_arg");
+                        self.emit_struct_result_row_from_c(
+                            ty,
+                            "rdi",
+                            "rsi",
+                            "export_resstruct_arg",
+                        );
                     } else {
                         let Ty::Result(ok, err) = ty else {
                             unreachable!("validated")
@@ -19468,7 +19931,16 @@ impl<'a> Emitter<'a> {
                     let sret_slot = Self::wrapper_slot(56);
                     let _ = writeln!(self.out, "  lea rdi, [rbp - {base_offset}]");
                     let _ = writeln!(self.out, "  mov rsi, qword ptr {sret_slot}");
-                    self.emit_struct_option_row(ty, "rdi", "rsi", "export_optstruct_ret");
+                    let saved_src = Self::conv_slot(conv_base, 0, 5);
+                    let saved_dst = Self::conv_slot(conv_base, 0, 6);
+                    self.emit_struct_option_row_to_c(
+                        ty,
+                        "export_optstruct_ret",
+                        "rdi",
+                        "rsi",
+                        &saved_src,
+                        &saved_dst,
+                    );
                     let _ = writeln!(self.out, "  mov rax, qword ptr {sret_slot}");
                 } else {
                     let Ty::Option(inner) = ty else {
@@ -19545,7 +20017,16 @@ impl<'a> Emitter<'a> {
                     let sret_slot = Self::wrapper_slot(56);
                     let _ = writeln!(self.out, "  lea rdi, [rbp - {base_offset}]");
                     let _ = writeln!(self.out, "  mov rsi, qword ptr {sret_slot}");
-                    self.emit_struct_result_row(ty, "rdi", "rsi", "export_resstruct_ret");
+                    let saved_src = Self::conv_slot(conv_base, 0, 5);
+                    let saved_dst = Self::conv_slot(conv_base, 0, 6);
+                    self.emit_struct_result_row_to_c(
+                        ty,
+                        "export_resstruct_ret",
+                        "rdi",
+                        "rsi",
+                        &saved_src,
+                        &saved_dst,
+                    );
                     let _ = writeln!(self.out, "  mov rax, qword ptr {sret_slot}");
                 } else {
                     let Ty::Result(ok, err) = ty else {
@@ -22117,6 +22598,91 @@ mod tests {
         assert_eq!(executable, executable_second);
         assert!(executable.contains("call host_recs@PLT"));
         assert!(executable.contains(".Lextern_nestedlist_arg_affstruct_clone_"));
+        assert!(executable.contains("call octo_str_clone@PLT"));
+    }
+
+    #[test]
+    fn lowers_c_abi_affine_user_struct_option_result_values_deterministically() {
+        let source = "struct Rec:\n    id: Int\n    name: Str\n\nstruct Packed:\n    id: Int\n    flag: Bool\n    tag: Str\n\nextern \"C\":\n    def host_opt(x: Option[Rec]) -> Option[Rec]\n    def host_res(x: Result[Rec, Packed]) -> Result[Rec, Packed]\n\nexport \"C\" def opt_echo(x: Option[Rec]) -> Option[Rec]:\n    return x\n\nexport \"C\" def opt_make(n: Int) -> Option[Rec]:\n    if n < 0:\n        none: Option[Rec] = None\n        return none\n    return Some(Rec(n, \"a\" + \"b\"))\n\nexport \"C\" def res_echo(x: Result[Rec, Packed]) -> Result[Rec, Packed]:\n    return x\n\nexport \"C\" def res_make(ok: Bool) -> Result[Rec, Packed]:\n    if ok:\n        return Ok(Rec(1, \"k\"))\n    return Err(Packed(2, False, \"e\" + \"r\"))\n\ndef main():\n    o: Option[Rec] = host_opt(Some(Rec(1, \"x\" + \"y\")))\n    match o:\n        case Some(r):\n            print(r.id + len(r.name))\n        case None:\n            print(0)\n    r: Result[Rec, Packed] = host_res(Ok(Rec(2, \"p\" + \"q\")))\n    match r:\n        case Ok(v):\n            print(v.id)\n        case Err(p):\n            print(p.id + len(p.tag))\n";
+        let program = compile(source);
+        let library =
+            lower_library(&program).expect("affine struct option/result value exports lower");
+        let second =
+            lower_library(&program).expect("affine struct option/result value exports lower twice");
+        assert_eq!(library, second);
+        for name in ["opt_echo", "opt_make", "res_echo", "res_make"] {
+            assert!(
+                library.contains(&format!(".globl {name}\n.type {name}, @function\n{name}:")),
+                "missing wrapper {name}"
+            );
+        }
+        assert!(library.contains(".Lexport_optstruct_arg_optstruct_none_"));
+        assert!(library.contains(".Lexport_optstruct_ret_optstruct_none_"));
+        assert!(library.contains(".Lexport_resstruct_arg_resstruct_err_"));
+        assert!(library.contains(".Lexport_resstruct_ret_resstruct_err_"));
+        assert!(library.contains(".Lexport_resstruct_ret_ok_affstruct_clone_"));
+        assert!(library.contains(".Lexport_resstruct_ret_err_affstruct_clone_"));
+        assert!(library.contains("call octo_str_clone@PLT"));
+        let executable = lower(&program).expect("affine struct option/result value externs lower");
+        let executable_second =
+            lower(&program).expect("affine struct option/result value externs lower twice");
+        assert_eq!(executable, executable_second);
+        for symbol in ["host_opt", "host_res"] {
+            assert!(
+                executable.contains(&format!("call {symbol}@PLT")),
+                "missing extern call {symbol}"
+            );
+        }
+        assert!(executable.contains(".Lextern_optstruct_arg_optstruct_none_"));
+        assert!(executable.contains(".Lextern_optstruct_ret_optstruct_none_"));
+        assert!(executable.contains(".Lextern_resstruct_arg_resstruct_err_"));
+        assert!(executable.contains(".Lextern_resstruct_arg_ok_affstruct_clone_"));
+        assert!(executable.contains(".Lextern_resstruct_arg_err_affstruct_clone_"));
+        assert!(executable.contains(".Lextern_resstruct_ret_resstruct_err_"));
+        assert!(executable.contains("call octo_str_clone@PLT"));
+    }
+
+    #[test]
+    fn lowers_c_abi_affine_user_struct_option_result_rows_deterministically() {
+        let source = "struct Rec:\n    id: Int\n    name: Str\n\nstruct Packed:\n    id: Int\n    flag: Bool\n    tag: Str\n\nstruct Small:\n    v: Int\n\nstruct RecB:\n    id: Int\n    flag: Bool\n    name: Str\n\nextern \"C\":\n    def host_opt_rows(xs: List[Option[Rec]]) -> List[Option[Rec]]\n\nexport \"C\" def opt_rows_echo(xs: List[Option[Rec]]) -> List[Option[Rec]]:\n    return xs\n\nexport \"C\" def opt_rows_make() -> List[Option[Rec]]:\n    none: Option[Rec] = None\n    return [Some(Rec(1, \"a\" + \"b\")), none]\n\nexport \"C\" def res_rows_echo(xs: List[Result[Rec, Packed]]) -> List[Result[Rec, Packed]]:\n    return xs\n\nexport \"C\" def res_rows_make() -> List[Result[Rec, Packed]]:\n    return [Ok(Rec(2, \"c\")), Err(Packed(3, True, \"d\" + \"e\"))]\n\nexport \"C\" def mixed_echo(x: Result[Rec, Small]) -> Result[Rec, Small]:\n    return x\n\nexport \"C\" def rev_echo(x: Result[Packed, Rec]) -> Result[Packed, Rec]:\n    return x\n\nexport \"C\" def recb_opt_make(flag: Bool) -> Option[RecB]:\n    return Some(RecB(4, flag, \"f\" + \"g\"))\n\nexport \"C\" def nested_rows_make() -> List[List[Option[Rec]]]:\n    none_row: Option[Rec] = None\n    return [[Some(Rec(5, \"h\" + \"i\")), none_row]]\n\nexport \"C\" def opt_rows_opt_make(flag: Bool) -> Option[List[Option[Rec]]]:\n    if not flag:\n        none: Option[List[Option[Rec]]] = None\n        return none\n    none_row: Option[Rec] = None\n    return Some([Some(Rec(6, \"j\" + \"k\")), none_row])\n\ndef main():\n    xs: List[Option[Rec]] = [Some(Rec(1, \"a\" + \"b\"))]\n    ys: List[Option[Rec]] = host_opt_rows(xs)\n    print(len(ys))\n";
+        let program = compile(source);
+        let library =
+            lower_library(&program).expect("affine struct option/result row exports lower");
+        let second =
+            lower_library(&program).expect("affine struct option/result row exports lower twice");
+        assert_eq!(library, second);
+        for name in [
+            "opt_rows_echo",
+            "opt_rows_make",
+            "res_rows_echo",
+            "res_rows_make",
+            "mixed_echo",
+            "rev_echo",
+            "recb_opt_make",
+            "nested_rows_make",
+            "opt_rows_opt_make",
+        ] {
+            assert!(
+                library.contains(&format!(".globl {name}\n.type {name}, @function\n{name}:")),
+                "missing wrapper {name}"
+            );
+        }
+        assert!(library.contains(".Lexport_nestedlist_arg_optstruct_none_"));
+        assert!(library.contains(".Lexport_nestedlist_ret_optstruct_none_"));
+        assert!(library.contains(".Lexport_nestedlist_arg_resstruct_err_"));
+        assert!(library.contains(".Lexport_nestedlist_ret_resstruct_err_"));
+        assert!(library.contains(".Lexport_resstruct_arg_resstruct_err_"));
+        assert!(library.contains(".Lexport_optstruct_ret_optstruct_none_"));
+        assert!(library.contains("call octo_str_clone@PLT"));
+        assert!(library.contains("call octo_alloc@PLT"));
+        assert!(library.contains("call octo_free@PLT"));
+        let executable = lower(&program).expect("affine struct option/result row externs lower");
+        let executable_second =
+            lower(&program).expect("affine struct option/result row externs lower twice");
+        assert_eq!(executable, executable_second);
+        assert!(executable.contains("call host_opt_rows@PLT"));
+        assert!(executable.contains(".Lextern_nestedlist_arg_optstruct_none_"));
+        assert!(executable.contains(".Lextern_nestedlist_ret_optstruct_none_"));
         assert!(executable.contains("call octo_str_clone@PLT"));
     }
 

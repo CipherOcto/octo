@@ -1136,7 +1136,11 @@ semantics, tests, and measurements.
      standalone C-ABI values and list elements with
      `%T.CStructAffine_<Name>` memory rows of `max(3, words)` `i64` words,
      shared `abi.rs` `byval`/hidden-`sret` placement, LLVM/owned/wasm
-     conversions, and differential/wasm fixtures.
+     conversions, and differential/wasm fixtures, and D427 admits affine
+     user-struct `Option`/`Result` payload values and list rows with
+     `%T.COptionStruct_<Name>`/`%T.CResultStruct_<Ok>_<Err>` rows, shared
+     `abi.rs` SysV memory placement, LLVM/owned/wasm conversions, and
+     differential/wasm fixtures.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

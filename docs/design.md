@@ -1427,7 +1427,11 @@ explicit `E0001` diagnostic and keeps user type names program-global
     standalone and list-element scalar
     user structs with any non-empty count of `Int`/`Bool` fields (D353,
     D354, D416), standalone and list-element affine user structs with
-    `Int`/`Bool`/`Str` fields and at least one `Str` field (D426), one- or
+    `Int`/`Bool`/`Str` fields and at least one `Str` field (D426), their
+    `Option`/`Result` values, list rows, and `Option[List[...]]`
+    compositions (D427: `%T.COptionStruct_<Name>`/`%T.CResultStruct_<Ok>_<Err>`
+    rows of `1 + max(affine C words)` after the leading normalized tag with
+    active-side `Str` transfer/clone and inactive/absent words zeroed), one- or
     two-field scalar user structs keeping the legacy
     standalone `Option[S]`/`Result[S1, S2]` C-ABI payloads
     (D355: 24-byte `%T.COptionStruct`/`%T.CResultStruct` aggregates with tag
@@ -2044,9 +2048,22 @@ explicit `E0001` diagnostic and keeps user type names program-global
   with `octo_str_clone`; incoming C `Str` words become owning internal `Str`
   values, affine-struct export arguments take ownership of their `Str`
   buffers, and exported returns are caller-owned. List rows use the padded C
-  stride against the internal struct layout stride. `Option`/`Result`
-  payloads over affine user structs and `List[Option[S]]` rows remain
-  rejected.
+  stride against the internal struct layout stride.
+  `Option[Rec]`/`Result[S1, S2]` values and their `List[Option[Rec]]`/
+  `List[Result[S1, S2]]`, nested-list, and `Option[List[...]]` rows over
+  affine user structs are admitted by D427: `%T.COptionStruct_<Name>` rows
+  hold `1 + max(affine C words)` normalized `i64` words (at least four) and
+  `%T.CResultStruct_<Ok>_<Err>` rows hold `1 + max(ok C words, err C words)`
+  words, where the leading word is the normalized `0`/`1` tag and the active
+  side uses its `%T.CStructAffine_<Name>` word layout (mixed scalar/affine
+  struct `Result` sides are allowed). Only the active side's `Str` buffers
+  are transferred or cloned with `octo_str_clone`; inactive `None`/short-side
+  words are zeroed and incoming active `Str` words become owning internal
+  values, with the struct payload padded to the wider C side in both
+  directions. Standalone rows cross by memory through shared `abi.rs` SysV
+  `byval`/hidden-`sret` descriptors and wasm32 uses an out-pointer plus one
+  flattened `i64` per row word, while list rows use the padded C stride
+  against the internal enum layout stride.
   Standalone and list-element fixed-width scalar vectors (D415, C ABI only)
     admit `Vector[Int, N]` and `Vector[Bool, N]` with lane count `N` in
     `1..=16` as extern/export parameters and returns and as C-ABI list
@@ -2111,7 +2128,7 @@ explicit `E0001` diagnostic and keeps user type names program-global
   `Option`/`Result` payloads of scalar user structs of any field count
   (D355/D420), and list rows of those struct-payload `Option`/`Result`
   values (D356/D420), `Option`/`Result` payloads of affine user structs
-  (D426),
+  (D427),
   standalone `Option`/`Result` payloads of
   scalar-payload user enums or built-in scalar `Option`/`Result` payloads
   (D357/D361), list rows of those enum-payload `Option`/`Result` values

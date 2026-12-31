@@ -297,6 +297,99 @@ function freeRecRows(rows) {
   for (const row of rows) freeRec(row);
 }
 
+function readCOptRec(out) {
+  const view = new DataView(e.memory.buffer);
+  const tag = Number(view.getBigInt64(out, true));
+  if (tag !== 0) {
+    return { tag: 1, id: 0, ptr: 0, len: 0, text: "" };
+  }
+  const id = Number(view.getBigInt64(out + 8, true));
+  const ptr = Number(view.getBigInt64(out + 16, true));
+  const len = Number(view.getBigInt64(out + 24, true));
+  const text = len === 0 ? "" : decoder.decode(new Uint8Array(e.memory.buffer, ptr, len));
+  return { tag: 0, id, ptr, len, text };
+}
+
+function showOptRec(row) {
+  return row.tag === 0 ? `some:${row.id}:${row.text}` : "none";
+}
+
+function freeOptRec(row) {
+  if (row.tag === 0 && row.ptr) e.octo_free(row.ptr);
+}
+
+function readCResultRec(out) {
+  const view = new DataView(e.memory.buffer);
+  const tag = Number(view.getBigInt64(out, true));
+  const id = Number(view.getBigInt64(out + 8, true));
+  const ptr = Number(view.getBigInt64(out + 16, true));
+  const len = Number(view.getBigInt64(out + 24, true));
+  const text = len === 0 ? "" : decoder.decode(new Uint8Array(e.memory.buffer, ptr, len));
+  return { tag: tag === 0 ? 0 : 1, id, ptr, len, text };
+}
+
+function showResRec(row) {
+  return `${row.tag === 0 ? "ok" : "err"}:${row.id}:${row.text}`;
+}
+
+function freeResRec(row) {
+  if (row.ptr) e.octo_free(row.ptr);
+}
+
+function allocOptRecRows(rows) {
+  const ptr = e.octo_alloc(BigInt(rows.length * 32));
+  rows.forEach((row, index) => {
+    const base = ptr + index * 32;
+    const view = new DataView(e.memory.buffer);
+    view.setBigInt64(base, BigInt(row[0]), true);
+    if (row[0] === 0) {
+      const s = allocString(row[2]);
+      view.setBigInt64(base + 8, BigInt(row[1]), true);
+      view.setBigInt64(base + 16, BigInt(s.ptr), true);
+      view.setBigInt64(base + 24, BigInt(s.len), true);
+    }
+  });
+  return { ptr, len: rows.length };
+}
+
+function allocResRecRows(rows) {
+  const ptr = e.octo_alloc(BigInt(rows.length * 32));
+  rows.forEach((row, index) => {
+    const base = ptr + index * 32;
+    const view = new DataView(e.memory.buffer);
+    const s = allocString(row[2]);
+    view.setBigInt64(base, BigInt(row[0]), true);
+    view.setBigInt64(base + 8, BigInt(row[1]), true);
+    view.setBigInt64(base + 16, BigInt(s.ptr), true);
+    view.setBigInt64(base + 24, BigInt(s.len), true);
+  });
+  return { ptr, len: rows.length };
+}
+
+function readOptRecRows(list) {
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    rows.push(readCOptRec(list.ptr + index * 32));
+  }
+  return rows;
+}
+
+function freeOptRecRows(rows) {
+  for (const row of rows) freeOptRec(row);
+}
+
+function readResRecRows(list) {
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    rows.push(readCResultRec(list.ptr + index * 32));
+  }
+  return rows;
+}
+
+function freeResRecRows(rows) {
+  for (const row of rows) freeResRec(row);
+}
+
 function freeStrList(list) {
   for (const entry of list.entries) {
     e.octo_free(entry.ptr);
@@ -7228,6 +7321,174 @@ const recRowsSum = e.wasm_rec_rows_sum(
 );
 check(recRowsSum === 8n, `rec rows sum ${recRowsSum}`);
 console.log(`wasm_rec_rows_sum=${recRowsSum}`);
+
+// C ABI affine user struct Option/Result values and list rows (D427).
+const recOptEchoOut = e.octo_alloc(32n);
+const recOptEchoName = allocString("hi");
+e.wasm_rec_opt_echo(
+  recOptEchoOut,
+  0n,
+  3n,
+  BigInt(recOptEchoName.ptr),
+  BigInt(recOptEchoName.len),
+);
+const recOptEcho = readCOptRec(recOptEchoOut);
+check(showOptRec(recOptEcho) === "some:3:hi", `rec opt echo ${showOptRec(recOptEcho)}`);
+console.log(`wasm_rec_opt_echo=${showOptRec(recOptEcho)}`);
+freeOptRec(recOptEcho);
+e.octo_free(recOptEchoOut);
+
+const recOptEchoNoneOut = e.octo_alloc(32n);
+e.wasm_rec_opt_echo(recOptEchoNoneOut, 1n, 0n, 0n, 0n);
+const recOptEchoNone = readCOptRec(recOptEchoNoneOut);
+check(recOptEchoNone.tag === 1, `rec opt echo none ${recOptEchoNone.tag}`);
+console.log(`wasm_rec_opt_echo_none=${showOptRec(recOptEchoNone)}`);
+e.octo_free(recOptEchoNoneOut);
+
+const recOptMakeOut = e.octo_alloc(32n);
+const recOptMakeName = allocString("ok");
+e.wasm_rec_opt_make(
+  recOptMakeOut,
+  5n,
+  recOptMakeName.ptr,
+  BigInt(recOptMakeName.len),
+);
+e.octo_free(recOptMakeName.ptr);
+const recOptMake = readCOptRec(recOptMakeOut);
+check(showOptRec(recOptMake) === "some:5:ok", `rec opt make ${showOptRec(recOptMake)}`);
+console.log(`wasm_rec_opt_make=${showOptRec(recOptMake)}`);
+freeOptRec(recOptMake);
+e.octo_free(recOptMakeOut);
+
+const recOptNoneOut = e.octo_alloc(32n);
+e.wasm_rec_opt_none(recOptNoneOut);
+const recOptNone = readCOptRec(recOptNoneOut);
+check(recOptNone.tag === 1, `rec opt none ${recOptNone.tag}`);
+console.log(`wasm_rec_opt_none=${showOptRec(recOptNone)}`);
+e.octo_free(recOptNoneOut);
+
+const recResEchoOkOut = e.octo_alloc(32n);
+const recResEchoOkName = allocString("ab");
+e.wasm_rec_res_echo(
+  recResEchoOkOut,
+  0n,
+  2n,
+  BigInt(recResEchoOkName.ptr),
+  BigInt(recResEchoOkName.len),
+);
+const recResEchoOk = readCResultRec(recResEchoOkOut);
+check(showResRec(recResEchoOk) === "ok:2:ab", `rec res echo ok ${showResRec(recResEchoOk)}`);
+console.log(`wasm_rec_res_echo_ok=${showResRec(recResEchoOk)}`);
+freeResRec(recResEchoOk);
+e.octo_free(recResEchoOkOut);
+
+const recResEchoErrOut = e.octo_alloc(32n);
+const recResEchoErrName = allocString("cd");
+e.wasm_rec_res_echo(
+  recResEchoErrOut,
+  1n,
+  4n,
+  BigInt(recResEchoErrName.ptr),
+  BigInt(recResEchoErrName.len),
+);
+const recResEchoErr = readCResultRec(recResEchoErrOut);
+check(showResRec(recResEchoErr) === "err:4:cd", `rec res echo err ${showResRec(recResEchoErr)}`);
+console.log(`wasm_rec_res_echo_err=${showResRec(recResEchoErr)}`);
+freeResRec(recResEchoErr);
+e.octo_free(recResEchoErrOut);
+
+const recResMakeOkOut = e.octo_alloc(32n);
+const recResMakeOkName = allocString("rm");
+e.wasm_rec_res_make(
+  recResMakeOkOut,
+  1,
+  6n,
+  recResMakeOkName.ptr,
+  BigInt(recResMakeOkName.len),
+);
+e.octo_free(recResMakeOkName.ptr);
+const recResMakeOk = readCResultRec(recResMakeOkOut);
+check(showResRec(recResMakeOk) === "ok:6:rm", `rec res make ok ${showResRec(recResMakeOk)}`);
+console.log(`wasm_rec_res_make_ok=${showResRec(recResMakeOk)}`);
+freeResRec(recResMakeOk);
+e.octo_free(recResMakeOkOut);
+
+const recResMakeErrOut = e.octo_alloc(32n);
+const recResMakeErrName = allocString("re");
+e.wasm_rec_res_make(
+  recResMakeErrOut,
+  0,
+  7n,
+  recResMakeErrName.ptr,
+  BigInt(recResMakeErrName.len),
+);
+e.octo_free(recResMakeErrName.ptr);
+const recResMakeErr = readCResultRec(recResMakeErrOut);
+check(showResRec(recResMakeErr) === "err:8:re", `rec res make err ${showResRec(recResMakeErr)}`);
+console.log(`wasm_rec_res_make_err=${showResRec(recResMakeErr)}`);
+freeResRec(recResMakeErr);
+e.octo_free(recResMakeErrOut);
+
+const recOptRowsEchoOut = e.octo_alloc(16n);
+const recOptRowsEchoInput = allocOptRecRows([
+  [0, 1, "ab"],
+  [1, 0, ""],
+  [0, 2, "lit"],
+]);
+e.wasm_rec_opt_rows_echo(
+  recOptRowsEchoOut,
+  recOptRowsEchoInput.ptr,
+  BigInt(recOptRowsEchoInput.len),
+);
+const recOptRowsEchoList = readCList(recOptRowsEchoOut);
+const recOptRowsEcho = readOptRecRows(recOptRowsEchoList);
+const recOptRowsEchoText = recOptRowsEcho.map(showOptRec).join(";");
+check(recOptRowsEchoText === "some:1:ab;none;some:2:lit", `rec opt rows echo ${recOptRowsEchoText}`);
+console.log(`wasm_rec_opt_rows_echo=${recOptRowsEchoText}`);
+freeOptRecRows(recOptRowsEcho);
+if (recOptRowsEchoList.ptr) e.octo_free(recOptRowsEchoList.ptr);
+e.octo_free(recOptRowsEchoOut);
+
+const recOptRowsMakeOut = e.octo_alloc(16n);
+e.wasm_rec_opt_rows_make(recOptRowsMakeOut);
+const recOptRowsMakeList = readCList(recOptRowsMakeOut);
+const recOptRowsMake = readOptRecRows(recOptRowsMakeList);
+const recOptRowsMakeText = recOptRowsMake.map(showOptRec).join(";");
+check(recOptRowsMakeText === "some:1:ab;none;some:2:lit", `rec opt rows make ${recOptRowsMakeText}`);
+console.log(`wasm_rec_opt_rows_make=${recOptRowsMakeText}`);
+freeOptRecRows(recOptRowsMake);
+if (recOptRowsMakeList.ptr) e.octo_free(recOptRowsMakeList.ptr);
+e.octo_free(recOptRowsMakeOut);
+
+const recResRowsEchoOut = e.octo_alloc(16n);
+const recResRowsEchoInput = allocResRecRows([
+  [0, 3, "c"],
+  [1, 4, "d"],
+]);
+e.wasm_rec_res_rows_echo(
+  recResRowsEchoOut,
+  recResRowsEchoInput.ptr,
+  BigInt(recResRowsEchoInput.len),
+);
+const recResRowsEchoList = readCList(recResRowsEchoOut);
+const recResRowsEcho = readResRecRows(recResRowsEchoList);
+const recResRowsEchoText = recResRowsEcho.map(showResRec).join(";");
+check(recResRowsEchoText === "ok:3:c;err:4:d", `rec res rows echo ${recResRowsEchoText}`);
+console.log(`wasm_rec_res_rows_echo=${recResRowsEchoText}`);
+freeResRecRows(recResRowsEcho);
+if (recResRowsEchoList.ptr) e.octo_free(recResRowsEchoList.ptr);
+e.octo_free(recResRowsEchoOut);
+
+const recResRowsMakeOut = e.octo_alloc(16n);
+e.wasm_rec_res_rows_make(recResRowsMakeOut);
+const recResRowsMakeList = readCList(recResRowsMakeOut);
+const recResRowsMake = readResRecRows(recResRowsMakeList);
+const recResRowsMakeText = recResRowsMake.map(showResRec).join(";");
+check(recResRowsMakeText === "ok:4:xy;err:5:lit", `rec res rows make ${recResRowsMakeText}`);
+console.log(`wasm_rec_res_rows_make=${recResRowsMakeText}`);
+freeResRecRows(recResRowsMake);
+if (recResRowsMakeList.ptr) e.octo_free(recResRowsMakeList.ptr);
+e.octo_free(recResRowsMakeOut);
 
 e.octo_runtime_finish();
 console.log("wasm_finish=ok");

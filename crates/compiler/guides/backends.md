@@ -213,6 +213,21 @@
     (`24`-byte C rows vs `32`-byte internal rows for `Rec { id: Int; name:
     Str }`); wasm32 exposes the same rows through out buffers and flattened
     row words.
+  - D427 admits `Option[S]`/`Result[S1, S2]` values and list rows over
+    affine user structs (including mixed scalar/affine struct `Result` sides
+    and nested list/`Option[List[...]]` compositions) with
+    `%T.COptionStruct_<Name>`/`%T.CResultStruct_<Ok>_<Err>` rows of
+    `1 + max(payload C words)` words. Machine-IR and owned code classify
+    affine-payload struct options/results as non-Copy owned/caller-owned, so
+    extern arguments lower as `CallArg::Owned(OwnedVal::Local)` and owned
+    codegen clears the affine enum drop flag after conversion. Direction-aware
+    helpers (`emit_struct_option_row_from_c`/`to_c`,
+    `emit_struct_result_row_from_c`/`to_c`, `emit_struct_side_from_c`/`to_c`)
+    convert only the active side, transfer/clone `Str` buffers through
+    `octo_str_clone`, zero inactive and short-side words, and pad to the wider
+    C side; extern returns stage C words into a separate block before
+    expanding in place. Wasm32 uses 4+-word out buffers and matching C list
+    strides.
   - pinned native Rust ABI: `extern "Rust":` / `export "Rust"` and
     `build --rust-crate` generated Rust crates (D026–D028), pinned to the
     measured `rust-1.96.0-x86_64-unknown-linux-gnu` profile (no aggregates or

@@ -487,6 +487,42 @@ export "C" def wasm_rec_rows_sum(xs: List[WasmRec]) -> Int:
         total += xs[i].id + len(xs[i].name)
     return total
 
+export "C" def wasm_rec_opt_echo(x: Option[WasmRec]) -> Option[WasmRec]:
+    return x
+
+export "C" def wasm_rec_opt_make(n: Int, name: Str) -> Option[WasmRec]:
+    if n < 0:
+        none: Option[WasmRec] = None
+        return none
+    return Some(WasmRec(n, name))
+
+export "C" def wasm_rec_opt_none() -> Option[WasmRec]:
+    none: Option[WasmRec] = None
+    return none
+
+export "C" def wasm_rec_res_echo(x: Result[WasmRec, WasmRec]) -> Result[WasmRec, WasmRec]:
+    return x
+
+export "C" def wasm_rec_res_make(ok: Bool, n: Int, name: Str) -> Result[WasmRec, WasmRec]:
+    if ok:
+        return Ok(WasmRec(n, name))
+    return Err(WasmRec(n + 1, name))
+
+export "C" def wasm_rec_opt_rows_echo(xs: List[Option[WasmRec]]) -> List[Option[WasmRec]]:
+    return xs
+
+export "C" def wasm_rec_opt_rows_make() -> List[Option[WasmRec]]:
+    none_row: Option[WasmRec] = None
+    text: Str = "a" + "b"
+    return [Some(WasmRec(1, text)), none_row, Some(WasmRec(2, "lit"))]
+
+export "C" def wasm_rec_res_rows_echo(xs: List[Result[WasmRec, WasmRec]]) -> List[Result[WasmRec, WasmRec]]:
+    return xs
+
+export "C" def wasm_rec_res_rows_make() -> List[Result[WasmRec, WasmRec]]:
+    text: Str = "x" + "y"
+    return [Ok(WasmRec(4, text)), Err(WasmRec(5, "lit"))]
+
 export "C" def wasm_tuple2_next(x: (Int, Bool)) -> (Bool, Int):
     return (x.1, x.0 + 1)
 

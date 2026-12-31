@@ -6556,6 +6556,29 @@ impl Codegen<'_> {
         current
     }
 
+    /// Build a struct-payload `Result` C-ABI row from one active side's
+    /// words (D420, D427): word 0 is the normalized tag and the active words
+    /// are zero-padded to `max_words`.
+    fn emit_build_cabi_struct_result_row(
+        &mut self,
+        row_ll: &str,
+        tag: &str,
+        fields: &[String],
+        max_words: usize,
+    ) -> String {
+        let mut words = Vec::with_capacity(max_words + 1);
+        words.push(tag.to_string());
+        for index in 0..max_words {
+            words.push(
+                fields
+                    .get(index)
+                    .cloned()
+                    .unwrap_or_else(|| "0".to_string()),
+            );
+        }
+        self.emit_build_cabi_flat_row(row_ll, &words)
+    }
+
     /// Extract one word from a flat `i64`-word C-ABI row (D420).
     fn emit_extract_cabi_flat_word(&mut self, row_ll: &str, value: &str, index: usize) -> String {
         let word = self.new_temp();
@@ -7444,12 +7467,29 @@ impl Codegen<'_> {
         r2
     }
 
-    /// Extract the two C words of a scalar-field user struct value (D355),
-    /// converting the internal struct to the 16-byte `%T.CStruct_<Name>` row
-    /// and reading word 0/word 1.
-    /// Extract the C-ABI `i64` words of a scalar-field user struct value
-    /// (D355, D420) from its `%T.CStruct_<Name>` row.
+    /// Extract the C-ABI `i64` words of a scalar or affine user struct value
+    /// (D355, D420, D427): converts the internal struct to its
+    /// `%T.CStruct_<Name>` or `%T.CStructAffine_<Name>` row and reads every
+    /// word in declaration order.
     fn emit_struct_c_words(&mut self, ty: &Ty, value: &str) -> Vec<String> {
+        if is_c_abi_affine_struct_type(ty, self.defs) {
+            let cstruct = self.emit_cabi_affine_struct_from_octo(ty, value);
+            let cabi = cabi_affine_struct_llvm(ty);
+            let c_words =
+                c_abi_affine_struct_c_words(ty, self.defs).expect("validated affine struct");
+            let mut words = Vec::with_capacity(c_words);
+            for index in 0..c_words {
+                let word = self.new_temp();
+                self.ins(Instruction::extract_value(
+                    word.clone(),
+                    Type::named(cabi.clone()),
+                    Value::from(cstruct.clone()),
+                    index as u32,
+                ));
+                words.push(word);
+            }
+            return words;
+        }
         let cstruct = self.emit_cabi_scalar_struct_from_octo(ty, value);
         let cabi = cabi_scalar_struct_llvm(ty);
         let c_words = cabi_scalar_struct_fields(ty, self.defs)
@@ -7469,12 +7509,30 @@ impl Codegen<'_> {
         words
     }
 
-    /// Convert two C words to an internal scalar-field user struct value
-    /// (D355), building a `%T.CStruct_<Name>` row and delegating to the
-    /// scalar-struct conversion.
-    /// Convert C-ABI `i64` words to an internal scalar-field user struct value
-    /// (D355, D420), building its `%T.CStruct_<Name>` row first.
+    /// Convert C-ABI `i64` words to an internal scalar or affine user struct
+    /// value (D355, D420, D427): builds the matching `%T.CStruct_<Name>` or
+    /// `%T.CStructAffine_<Name>` row and delegates to the struct conversion.
     fn emit_struct_from_c_words(&mut self, ty: &Ty, words: &[String]) -> String {
+        if is_c_abi_affine_struct_type(ty, self.defs) {
+            let cabi = cabi_affine_struct_llvm(ty);
+            let c_words =
+                c_abi_affine_struct_c_words(ty, self.defs).expect("validated affine struct");
+            let mut row = String::from("undef");
+            for index in 0..c_words {
+                let word = words.get(index).cloned().unwrap_or_else(|| "0".to_string());
+                let next = self.new_temp();
+                self.ins(Instruction::insert_value(
+                    next.clone(),
+                    Type::named(cabi.clone()),
+                    Value::from(row),
+                    Type::I64,
+                    Value::from(word),
+                    index as u32,
+                ));
+                row = next;
+            }
+            return self.emit_octo_affine_struct_from_cabi(ty, &row);
+        }
         let cabi = self.emit_build_cabi_struct_row(ty, words);
         self.emit_octo_scalar_struct_from_cabi(ty, &cabi)
     }
@@ -7518,7 +7576,6 @@ impl Codegen<'_> {
             Value::from(payload),
             0,
         ));
-        let fields = self.emit_struct_c_words(inner_ty, &inner_struct);
         let is_some = self.new_temp();
         self.ins(Instruction::icmp(
             is_some.clone(),
@@ -7527,6 +7584,50 @@ impl Codegen<'_> {
             Value::from(tag),
             Value::from("0"),
         ));
+        if is_c_abi_affine_struct_type(inner_ty, self.defs) {
+            let c_words =
+                c_abi_affine_struct_c_words(inner_ty, self.defs).expect("validated affine struct");
+            let some_label = self.new_label("cabi_optstruct_affine_some");
+            let none_label = self.new_label("cabi_optstruct_affine_none");
+            let merge_label = self.new_label("cabi_optstruct_affine_merge");
+            self.ins(Instruction::cond_br(
+                Value::from(is_some),
+                some_label.clone(),
+                none_label.clone(),
+            ));
+            self.begin_block(&some_label);
+            let fields = self.emit_struct_c_words(inner_ty, &inner_struct);
+            let mut some_words = Vec::with_capacity(c_words + 1);
+            some_words.push(String::from("0"));
+            some_words.extend(fields);
+            while some_words.len() < c_words + 1 {
+                some_words.push(String::from("0"));
+            }
+            let some_row = self.emit_build_cabi_flat_row(&row_ll, &some_words);
+            let some_exit = self.current_block.clone();
+            self.ins(Instruction::br(merge_label.clone()));
+            self.begin_block(&none_label);
+            let mut none_words = Vec::with_capacity(c_words + 1);
+            none_words.push(String::from("1"));
+            for _ in 0..c_words {
+                none_words.push(String::from("0"));
+            }
+            let none_row = self.emit_build_cabi_flat_row(&row_ll, &none_words);
+            let none_exit = self.current_block.clone();
+            self.ins(Instruction::br(merge_label.clone()));
+            self.begin_block(&merge_label);
+            let row = self.new_temp();
+            self.ins(Instruction::phi(
+                row.clone(),
+                Type::named(row_ll.clone()),
+                vec![
+                    (Value::from(some_row), some_exit),
+                    (Value::from(none_row), none_exit),
+                ],
+            ));
+            return row;
+        }
+        let fields = self.emit_struct_c_words(inner_ty, &inner_struct);
         let norm_tag = self.new_temp();
         self.ins(Instruction::select(
             norm_tag.clone(),
@@ -9721,8 +9822,6 @@ impl Codegen<'_> {
             Value::from(err_payload),
             0,
         ));
-        let ok_fields = self.emit_struct_c_words(ok_ty, &ok_struct);
-        let err_fields = self.emit_struct_c_words(err_ty, &err_struct);
         let is_ok = self.new_temp();
         self.ins(Instruction::icmp(
             is_ok.clone(),
@@ -9731,6 +9830,43 @@ impl Codegen<'_> {
             Value::from(tag),
             Value::from("0"),
         ));
+        if is_c_abi_affine_struct_type(ok_ty, self.defs)
+            || is_c_abi_affine_struct_type(err_ty, self.defs)
+        {
+            let ok_label = self.new_label("cabi_resstruct_affine_ok");
+            let err_label = self.new_label("cabi_resstruct_affine_err");
+            let merge_label = self.new_label("cabi_resstruct_affine_merge");
+            self.ins(Instruction::cond_br(
+                Value::from(is_ok),
+                ok_label.clone(),
+                err_label.clone(),
+            ));
+            self.begin_block(&ok_label);
+            let ok_fields = self.emit_struct_c_words(ok_ty, &ok_struct);
+            let ok_row =
+                self.emit_build_cabi_struct_result_row(&row_ll, "0", &ok_fields, max_words);
+            let ok_exit = self.current_block.clone();
+            self.ins(Instruction::br(merge_label.clone()));
+            self.begin_block(&err_label);
+            let err_fields = self.emit_struct_c_words(err_ty, &err_struct);
+            let err_row =
+                self.emit_build_cabi_struct_result_row(&row_ll, "1", &err_fields, max_words);
+            let err_exit = self.current_block.clone();
+            self.ins(Instruction::br(merge_label.clone()));
+            self.begin_block(&merge_label);
+            let row = self.new_temp();
+            self.ins(Instruction::phi(
+                row.clone(),
+                Type::named(row_ll.clone()),
+                vec![
+                    (Value::from(ok_row), ok_exit),
+                    (Value::from(err_row), err_exit),
+                ],
+            ));
+            return row;
+        }
+        let ok_fields = self.emit_struct_c_words(ok_ty, &ok_struct);
+        let err_fields = self.emit_struct_c_words(err_ty, &err_struct);
         let norm_tag = self.new_temp();
         self.ins(Instruction::select(
             norm_tag.clone(),
@@ -16822,6 +16958,126 @@ mod tests {
         let wasm_library = crate::emit_wasm_library_ll(&program);
         assert!(wasm_library.contains("%T.CStructAffine_Rec = type { i64, i64, i64 }"));
         assert!(wasm_library.contains("declare %T.CList @host_recs(%T.CList)"));
+    }
+
+    #[test]
+    fn emits_c_abi_affine_user_struct_option_result_values() {
+        let program = crate::compile_to_mir(
+            "struct Rec:\n    id: Int\n    name: Str\n\nstruct Packed:\n    id: Int\n    flag: Bool\n    tag: Str\n\nextern \"C\":\n    def host_opt(x: Option[Rec]) -> Option[Rec]\n    def host_res(x: Result[Rec, Packed]) -> Result[Rec, Packed]\n\nexport \"C\" def opt_echo(x: Option[Rec]) -> Option[Rec]:\n    return x\n\nexport \"C\" def opt_make(n: Int) -> Option[Rec]:\n    if n < 0:\n        none: Option[Rec] = None\n        return none\n    return Some(Rec(n, \"a\" + \"b\"))\n\nexport \"C\" def res_echo(x: Result[Rec, Packed]) -> Result[Rec, Packed]:\n    return x\n\nexport \"C\" def res_make(ok: Bool) -> Result[Rec, Packed]:\n    if ok:\n        return Ok(Rec(1, \"k\"))\n    return Err(Packed(2, False, \"e\" + \"r\"))\n\ndef main():\n    o: Option[Rec] = host_opt(Some(Rec(1, \"x\" + \"y\")))\n    match o:\n        case Some(r):\n            print(r.id + len(r.name))\n        case None:\n            print(0)\n    r: Result[Rec, Packed] = host_res(Ok(Rec(2, \"p\" + \"q\")))\n    match r:\n        case Ok(v):\n            print(v.id)\n        case Err(p):\n            print(p.id + len(p.tag))\n",
+            "test.octo",
+        )
+        .expect("compile affine user struct option/result value C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.COptionStruct_Rec = type { i64, i64, i64, i64 }"));
+        assert!(library.contains("%T.CResultStruct_Rec_Packed = type { i64, i64, i64, i64, i64 }"));
+        assert!(library.contains("%T.CStructAffine_Rec = type { i64, i64, i64 }"));
+        assert!(library.contains("%T.CStructAffine_Packed = type { i64, i64, i64, i64 }"));
+        assert!(library.contains("%T.O_S_Rec = type"));
+        assert!(library.contains("%T.R_S_Rec_S_Packed = type"));
+        assert!(!library.contains("%T.COptionStruct = type"));
+        assert!(!library.contains("%T.CResultStruct = type"));
+        assert!(library.contains("declare void @host_opt(ptr sret(%T.COptionStruct_Rec) align 8, ptr byval(%T.COptionStruct_Rec) align 8)"));
+        assert!(library.contains("declare void @host_res(ptr sret(%T.CResultStruct_Rec_Packed) align 8, ptr byval(%T.CResultStruct_Rec_Packed) align 8)"));
+        assert!(library.contains("call void @host_opt(ptr sret(%T.COptionStruct_Rec)"));
+        assert!(library.contains("call void @host_res(ptr sret(%T.CResultStruct_Rec_Packed)"));
+        assert!(library.contains("define void @opt_echo(ptr sret(%T.COptionStruct_Rec) align 8 %sret, ptr byval(%T.COptionStruct_Rec) align 8 %arg0)"));
+        assert!(library.contains(
+            "define void @opt_make(ptr sret(%T.COptionStruct_Rec) align 8 %sret, i64 %arg0)"
+        ));
+        assert!(library.contains("define void @res_echo(ptr sret(%T.CResultStruct_Rec_Packed) align 8 %sret, ptr byval(%T.CResultStruct_Rec_Packed) align 8 %arg0)"));
+        assert!(library.contains(
+            "define void @res_make(ptr sret(%T.CResultStruct_Rec_Packed) align 8 %sret, i1 zeroext %arg0)"
+        ));
+        assert!(library.contains("call ptr @octo_str_clone"));
+        let executable = emit(&program);
+        assert!(executable.contains("%T.COptionStruct_Rec = type { i64, i64, i64, i64 }"));
+        assert!(
+            executable.contains("%T.CResultStruct_Rec_Packed = type { i64, i64, i64, i64, i64 }")
+        );
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(wasm_library.contains("%T.COptionStruct_Rec = type { i64, i64, i64, i64 }"));
+        assert!(
+            wasm_library.contains("%T.CResultStruct_Rec_Packed = type { i64, i64, i64, i64, i64 }")
+        );
+        assert!(
+            wasm_library
+                .contains("define %T.COptionStruct_Rec @opt_echo(%T.COptionStruct_Rec %arg0)")
+        );
+        assert!(wasm_library.contains("define %T.COptionStruct_Rec @opt_make(i64 %arg0)"));
+        assert!(wasm_library.contains(
+            "define %T.CResultStruct_Rec_Packed @res_echo(%T.CResultStruct_Rec_Packed %arg0)"
+        ));
+        assert!(
+            wasm_library.contains("define %T.CResultStruct_Rec_Packed @res_make(i1 zeroext %arg0)")
+        );
+        assert!(
+            wasm_library.contains("declare %T.COptionStruct_Rec @host_opt(%T.COptionStruct_Rec)")
+        );
+        assert!(wasm_library.contains(
+            "declare %T.CResultStruct_Rec_Packed @host_res(%T.CResultStruct_Rec_Packed)"
+        ));
+    }
+
+    #[test]
+    fn emits_c_abi_affine_user_struct_option_result_rows() {
+        let program = crate::compile_to_mir(
+            "struct Rec:\n    id: Int\n    name: Str\n\nstruct Packed:\n    id: Int\n    flag: Bool\n    tag: Str\n\nstruct Small:\n    v: Int\n\nstruct RecB:\n    id: Int\n    flag: Bool\n    name: Str\n\nextern \"C\":\n    def host_opt_rows(xs: List[Option[Rec]]) -> List[Option[Rec]]\n\nexport \"C\" def opt_rows_echo(xs: List[Option[Rec]]) -> List[Option[Rec]]:\n    return xs\n\nexport \"C\" def opt_rows_make() -> List[Option[Rec]]:\n    none: Option[Rec] = None\n    return [Some(Rec(1, \"a\" + \"b\")), none]\n\nexport \"C\" def res_rows_echo(xs: List[Result[Rec, Packed]]) -> List[Result[Rec, Packed]]:\n    return xs\n\nexport \"C\" def res_rows_make() -> List[Result[Rec, Packed]]:\n    return [Ok(Rec(2, \"c\")), Err(Packed(3, True, \"d\" + \"e\"))]\n\nexport \"C\" def mixed_echo(x: Result[Rec, Small]) -> Result[Rec, Small]:\n    return x\n\nexport \"C\" def rev_echo(x: Result[Packed, Rec]) -> Result[Packed, Rec]:\n    return x\n\nexport \"C\" def recb_opt_make(flag: Bool) -> Option[RecB]:\n    return Some(RecB(4, flag, \"f\" + \"g\"))\n\nexport \"C\" def nested_rows_make() -> List[List[Option[Rec]]]:\n    none_row: Option[Rec] = None\n    return [[Some(Rec(5, \"h\" + \"i\")), none_row]]\n\nexport \"C\" def opt_rows_opt_make(flag: Bool) -> Option[List[Option[Rec]]]:\n    if not flag:\n        none: Option[List[Option[Rec]]] = None\n        return none\n    none_row: Option[Rec] = None\n    return Some([Some(Rec(6, \"j\" + \"k\")), none_row])\n\ndef main():\n    xs: List[Option[Rec]] = [Some(Rec(1, \"a\" + \"b\"))]\n    ys: List[Option[Rec]] = host_opt_rows(xs)\n    print(len(ys))\n",
+            "test.octo",
+        )
+        .expect("compile affine user struct option/result rows C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.COptionStruct_Rec = type { i64, i64, i64, i64 }"));
+        assert!(library.contains("%T.CResultStruct_Rec_Packed = type { i64, i64, i64, i64, i64 }"));
+        assert!(library.contains("%T.CResultStruct_Rec_Small = type { i64, i64, i64, i64 }"));
+        assert!(library.contains("%T.CResultStruct_Packed_Rec = type { i64, i64, i64, i64, i64 }"));
+        assert!(library.contains("%T.COptionStruct_RecB = type { i64, i64, i64, i64, i64 }"));
+        assert!(library.contains("%T.COptionList = type { i64, %T.CList }"));
+        assert!(library.contains("%T.L_O_S_Rec = type"));
+        assert!(library.contains("%T.L_R_S_Rec_S_Packed = type"));
+        assert!(library.contains("%T.L_L_O_S_Rec = type"));
+        assert!(library.contains("%T.O_S_Rec = type"));
+        assert!(library.contains("%T.O_S_RecB = type"));
+        assert!(!library.contains("%T.COptionStruct = type"));
+        assert!(!library.contains("%T.CResultStruct = type"));
+        for elem in [
+            "%T.COptionStruct_Rec",
+            "%T.CResultStruct_Rec_Packed",
+            "%T.O_S_Rec",
+            "%T.R_S_Rec_S_Packed",
+        ] {
+            assert!(
+                library
+                    .lines()
+                    .any(|line| line.contains(&format!("getelementptr {elem}, ptr null"))),
+                "missing list element array GEP for {elem}"
+            );
+        }
+        assert!(library.contains("declare %T.CList @host_opt_rows(%T.CList)"));
+        assert!(library.contains("call %T.CList @host_opt_rows(%T.CList"));
+        assert!(library.contains("define %T.CList @opt_rows_echo(%T.CList %arg0)"));
+        assert!(library.contains("define %T.CList @opt_rows_make()"));
+        assert!(library.contains("define %T.CList @res_rows_echo(%T.CList %arg0)"));
+        assert!(library.contains("define %T.CList @res_rows_make()"));
+        assert!(library.contains("define %T.CList @nested_rows_make()"));
+        assert!(library.contains("define void @mixed_echo(ptr sret(%T.CResultStruct_Rec_Small) align 8 %sret, ptr byval(%T.CResultStruct_Rec_Small) align 8 %arg0)"));
+        assert!(library.contains("define void @rev_echo(ptr sret(%T.CResultStruct_Packed_Rec) align 8 %sret, ptr byval(%T.CResultStruct_Packed_Rec) align 8 %arg0)"));
+        assert!(library.contains(
+            "define void @recb_opt_make(ptr sret(%T.COptionStruct_RecB) align 8 %sret, i1 zeroext %arg0)"
+        ));
+        assert!(library.contains(
+            "define void @opt_rows_opt_make(ptr sret(%T.COptionList) align 8 %sret, i1 zeroext %arg0)"
+        ));
+        assert!(library.contains("call ptr @octo_str_clone"));
+        let executable = emit(&program);
+        assert!(executable.contains("%T.COptionStruct_Rec = type { i64, i64, i64, i64 }"));
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(wasm_library.contains("define %T.CList @opt_rows_echo(%T.CList %arg0)"));
+        assert!(wasm_library.contains("define %T.CList @opt_rows_make()"));
+        assert!(wasm_library.contains("define %T.CList @nested_rows_make()"));
+        assert!(wasm_library.contains(
+            "define %T.CResultStruct_Rec_Small @mixed_echo(%T.CResultStruct_Rec_Small %arg0)"
+        ));
+        assert!(wasm_library.contains("declare %T.CList @host_opt_rows(%T.CList)"));
     }
 
     #[test]

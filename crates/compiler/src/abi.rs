@@ -673,6 +673,15 @@ pub(crate) fn is_c_abi_scalar_struct_payload_type(ty: &Ty, defs: TypeDefs<'_>) -
     is_c_abi_scalar_struct_type(ty, defs)
 }
 
+/// True when `ty` is a scalar or affine user struct admissible as an
+/// `Option`/`Result` C-ABI payload (D355, D420, D427): a scalar struct with
+/// at least one `Int`/`Bool` field, or an affine struct with `Int`/`Bool`/
+/// `Str` fields and at least one `Str` field. Both kinds use widened
+/// `1 + max(payload C words)` `Option`/`Result` rows.
+pub(crate) fn is_c_abi_struct_payload_type(ty: &Ty, defs: TypeDefs<'_>) -> bool {
+    is_c_abi_scalar_struct_payload_type(ty, defs) || is_c_abi_affine_struct_type(ty, defs)
+}
+
 /// True for an affine user struct with at least one field, every field
 /// `Int`, `Bool`, or `Str`, and at least one `Str` field (D426). Such a
 /// struct maps to a `%T.CStructAffine_<Name>` memory row whose words follow
@@ -845,9 +854,13 @@ pub(crate) fn c_abi_enum_result_c_words(ty: &Ty, defs: TypeDefs<'_>) -> Option<u
 }
 
 /// C-row qword count of a struct-shaped payload stored inside an
-/// `Option`/`Result` C-ABI row (D420): a scalar user struct uses its D416 C
-/// row width (`%T.CStruct_<Name>`).
+/// `Option`/`Result` C-ABI row (D420, D427): a scalar user struct uses its
+/// D416 C row width (`%T.CStruct_<Name>`), while an affine user struct uses
+/// its D426 `%T.CStructAffine_<Name>` width.
 pub(crate) fn c_abi_struct_payload_c_words(ty: &Ty, defs: TypeDefs<'_>) -> Option<usize> {
+    if is_c_abi_affine_struct_type(ty, defs) {
+        return c_abi_affine_struct_c_words(ty, defs);
+    }
     if !is_c_abi_scalar_struct_type(ty, defs) {
         return None;
     }
@@ -2587,6 +2600,45 @@ mod tests {
         assert_eq!(
             c_abi_affine_struct_passing(&Ty::Struct("Packed".to_string()), defs),
             CAbiArgPassing::Memory(48)
+        );
+        // D427: affine structs are Option/Result payloads with widened rows.
+        for name in ["Rec", "Packed", "Label", "Scalar"] {
+            let ty = Ty::Struct(name.to_string());
+            assert!(is_c_abi_struct_payload_type(&ty, defs), "{name}");
+        }
+        for name in ["Empty", "Mixed", "Missing"] {
+            let ty = Ty::Struct(name.to_string());
+            assert!(!is_c_abi_struct_payload_type(&ty, defs), "{name}");
+        }
+        let rec = Ty::Struct("Rec".to_string());
+        let packed = Ty::Struct("Packed".to_string());
+        let label = Ty::Struct("Label".to_string());
+        let scalar = Ty::Struct("Scalar".to_string());
+        let rec_opt = option(rec.clone());
+        let packed_opt = option(packed.clone());
+        let scalar_opt = option(scalar.clone());
+        let rec_label_res = result(rec.clone(), label.clone());
+        let packed_res = result(packed.clone(), rec.clone());
+        assert_eq!(c_abi_struct_option_c_words(&rec_opt, defs), Some(4));
+        assert_eq!(c_abi_struct_option_c_words(&packed_opt, defs), Some(7));
+        assert_eq!(c_abi_struct_option_c_words(&scalar_opt, defs), Some(3));
+        assert_eq!(c_abi_struct_option_c_words(&option(label), defs), Some(4));
+        assert_eq!(c_abi_struct_result_c_words(&rec_label_res, defs), Some(4));
+        assert_eq!(c_abi_struct_result_c_words(&packed_res, defs), Some(7));
+        assert_eq!(c_abi_large_bytes_with_defs(&rec_opt, defs), 32);
+        assert_eq!(c_abi_large_bytes_with_defs(&packed_opt, defs), 56);
+        assert_eq!(c_abi_large_bytes_with_defs(&packed_res, defs), 56);
+        for list_ty in [list(rec_opt), list(rec_label_res)] {
+            assert_eq!(c_abi_class(&list_ty), CAbiClass::List, "{list_ty:?}");
+            assert!(is_c_abi_type(&list_ty), "{list_ty:?}");
+        }
+        assert_eq!(
+            c_abi_class(&option(Ty::Struct("Empty".to_string()))),
+            CAbiClass::StructOption
+        );
+        assert_eq!(
+            c_abi_struct_option_c_words(&option(Ty::Struct("Empty".to_string())), defs),
+            None
         );
     }
 

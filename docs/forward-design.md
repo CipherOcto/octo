@@ -2881,7 +2881,11 @@ changes them.
    `%T.CStructAffine_<Name>` memory rows of `max(3, words)` words, shared
    `abi.rs` SysV `byval`/hidden-`sret` placement, LLVM/owned/wasm conversions,
    and differential/wasm fixtures while keeping `Option`/`Result` payloads
-   over affine structs rejected. D393
+   over affine structs rejected; D427 admits affine-struct `Option`/`Result`
+   payload values and `List[...]` rows with
+   `%T.COptionStruct_<Name>`/`%T.CResultStruct_<Ok>_<Err>` rows, shared
+   `abi.rs` SysV memory placement, LLVM/owned conversions, and
+   differential/wasm fixtures. D393
    removes the six-GP
    parameter limit for the existing classified C shapes through the shared
    SysV planner (scalar stack arguments, memory aggregates, whole-value
@@ -3776,7 +3780,9 @@ the worker execution breakdown.
    with recursive per-side widths and recursively tagged named rows; D426
    admits affine user structs with `Int`/`Bool`/`Str` fields and at least one
    `Str` field as standalone values and list rows with `%T.CStructAffine_<Name>`
-   memory rows, shared SysV placement, and LLVM/owned/wasm conversions.
+   memory rows, shared SysV placement, and LLVM/owned/wasm conversions;
+   D427 extends that classification, row layout, and conversion to
+   affine-struct `Option`/`Result` values and list rows.
 3. **C8.3 profiles, targets, modules, native tests (P5–P8).** Forward
    `TargetProfile::clang_flags()` through owned assembly exe/library/link/
    rust-crate paths in `driver.rs` and remove owned profile gates in
@@ -3878,7 +3884,10 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    enum-shaped scalar `Option`/`Result` compositions; D426 adds shared
    affine user-struct classification/width/passing descriptors and admits
    `Int`/`Bool`/`Str` structs with at least one `Str` field as standalone and
-   list-element C-ABI values across `abi.rs`/LLVM/owned/wasm.
+   list-element C-ABI values across `abi.rs`/LLVM/owned/wasm; D427 extends
+   shared `abi.rs`/LLVM/owned/wasm classification, row sizing, ownership
+   transfer/cloning, and list-row conversion to `Option`/`Result` values and
+   rows over affine user structs.
 2. **C9.2 widen parameter/return budgets across backends.** Add SysV stack
    argument/return handling through shared `FnAbi` descriptors in LLVM and
    owned wrappers/calls, keep wasm flattening consistent, and remove
@@ -3980,7 +3989,12 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    snapshots; D426 adds `wasm_rec_echo`, `wasm_rec_make`, `wasm_rec_lit`,
    `wasm_rec_len`, `wasm_rec_rows_echo`, `wasm_rec_rows_make`, and
    `wasm_rec_rows_sum` exports for affine user-struct values and list rows
-   with host checks and refreshed snapshots.
+   with host checks and refreshed snapshots; D427 adds
+   `wasm_rec_opt_echo`, `wasm_rec_opt_make`, `wasm_rec_opt_none`,
+   `wasm_rec_res_echo`, `wasm_rec_res_make`, `wasm_rec_opt_rows_echo`,
+   `wasm_rec_opt_rows_make`, `wasm_rec_res_rows_echo`, and
+   `wasm_rec_res_rows_make` exports for affine-struct `Option`/`Result`
+   values and list rows with host checks and refreshed snapshots.
 
 ### C10 — Tooling, context interfaces, verification, benchmarks, and rollout
 

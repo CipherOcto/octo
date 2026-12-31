@@ -324,6 +324,25 @@ fn is_c_abi_scalar_struct_payload(ty: &Type) -> bool {
     is_c_abi_scalar_struct(ty)
 }
 
+/// Scalar or affine user struct admissible as an `Option`/`Result` C-ABI
+/// payload (D355, D420, D427).
+fn is_c_abi_struct_payload(ty: &Type) -> bool {
+    is_c_abi_scalar_struct_payload(ty) || is_c_abi_affine_struct(ty)
+}
+
+/// True when `ty` is an `Option`/`Result` whose payload struct(s) are affine
+/// user structs (D427); such values carry owned `Str` buffers across the C
+/// ABI like standalone affine structs.
+fn is_c_abi_affine_struct_payload(ty: &Type) -> bool {
+    match ty {
+        Type::Option(inner) => is_c_abi_affine_struct(inner.as_ref()),
+        Type::Result(ok, err) => {
+            is_c_abi_affine_struct(ok.as_ref()) || is_c_abi_affine_struct(err.as_ref())
+        }
+        _ => false,
+    }
+}
+
 /// True for an affine user struct (D426): at least one field, every field
 /// `Int`, `Bool`, or `Str`, and at least one `Str` field.
 fn is_c_abi_affine_struct(ty: &Type) -> bool {
@@ -561,7 +580,7 @@ fn is_c_abi_nested_list_elem(ty: &Type) -> bool {
                 Type::Tuple(_) if is_c_abi_scalar_tuple_payload(inner.as_ref()) => true,
                 Type::Vector { .. } if is_c_abi_scalar_vector_payload(inner.as_ref()) => true,
                 Type::List(elem) => is_c_abi_list_elem(elem),
-                ty if is_c_abi_scalar_struct_payload(ty) => true,
+                ty if is_c_abi_struct_payload(ty) => true,
                 ty if is_c_abi_mixed_str_result(ty) => true,
                 ty if is_c_abi_str_result(ty) => true,
                 ty if is_c_abi_option_str_result(ty) => true,
@@ -581,8 +600,7 @@ fn is_c_abi_nested_list_elem(ty: &Type) -> bool {
                 || (ok.as_ref() == &Type::Str && matches!(err.as_ref(), Type::Int | Type::Bool))
                 || (is_c_abi_scalar_tuple_payload(ok.as_ref())
                     && is_c_abi_scalar_tuple_payload(err.as_ref()))
-                || (is_c_abi_scalar_struct_payload(ok.as_ref())
-                    && is_c_abi_scalar_struct_payload(err.as_ref()))
+                || (is_c_abi_struct_payload(ok.as_ref()) && is_c_abi_struct_payload(err.as_ref()))
                 || (is_c_abi_scalar_vector_payload(ok.as_ref())
                     && is_c_abi_scalar_vector_payload(err.as_ref()))
                 || (is_c_abi_scalar_enum_list_payload(ok.as_ref())
@@ -610,7 +628,7 @@ fn is_c_abi_list_elem(ty: &Type) -> bool {
                 Type::Tuple(_) if is_c_abi_scalar_tuple_payload(inner.as_ref()) => true,
                 Type::Vector { .. } if is_c_abi_scalar_vector_payload(inner.as_ref()) => true,
                 Type::List(elem) => is_c_abi_list_elem(elem),
-                ty if is_c_abi_scalar_struct_payload(ty) => true,
+                ty if is_c_abi_struct_payload(ty) => true,
                 ty if is_c_abi_mixed_str_result(ty) => true,
                 ty if is_c_abi_str_result(ty) => true,
                 ty if is_c_abi_option_str_result(ty) => true,
@@ -630,8 +648,7 @@ fn is_c_abi_list_elem(ty: &Type) -> bool {
                 || (ok.as_ref() == &Type::Str && matches!(err.as_ref(), Type::Int | Type::Bool))
                 || (is_c_abi_scalar_tuple_payload(ok.as_ref())
                     && is_c_abi_scalar_tuple_payload(err.as_ref()))
-                || (is_c_abi_scalar_struct_payload(ok.as_ref())
-                    && is_c_abi_scalar_struct_payload(err.as_ref()))
+                || (is_c_abi_struct_payload(ok.as_ref()) && is_c_abi_struct_payload(err.as_ref()))
                 || (is_c_abi_scalar_vector_payload(ok.as_ref())
                     && is_c_abi_scalar_vector_payload(err.as_ref()))
                 || (is_c_abi_scalar_enum_list_payload(ok.as_ref())
@@ -664,9 +681,7 @@ fn c_abi_class(ty: &Type) -> AbiClass {
                     Type::Str => AbiClass::StrOption,
                     Type::List(elem) if is_c_abi_list_elem(elem) => AbiClass::ListOption,
                     Type::Tuple(_) if is_c_abi_scalar_tuple_payload(inner) => AbiClass::TupleOption,
-                    Type::Struct { .. } if is_c_abi_scalar_struct_payload(inner) => {
-                        AbiClass::StructOption
-                    }
+                    Type::Struct { .. } if is_c_abi_struct_payload(inner) => AbiClass::StructOption,
                     Type::Vector { .. } if is_c_abi_scalar_vector_payload(inner) => {
                         AbiClass::VectorOption
                     }
@@ -695,7 +710,7 @@ fn c_abi_class(ty: &Type) -> AbiClass {
                 AbiClass::MixedStrResult
             } else if is_c_abi_scalar_tuple_payload(ok) && is_c_abi_scalar_tuple_payload(err) {
                 AbiClass::TupleResult
-            } else if is_c_abi_scalar_struct_payload(ok) && is_c_abi_scalar_struct_payload(err) {
+            } else if is_c_abi_struct_payload(ok) && is_c_abi_struct_payload(err) {
                 AbiClass::StructResult
             } else if is_c_abi_scalar_vector_payload(ok) && is_c_abi_scalar_vector_payload(err) {
                 AbiClass::VectorResult
@@ -727,6 +742,13 @@ fn rust_abi_param_class(ty: &Type) -> AbiClass {
 }
 
 fn c_abi_ownership(ty: &Type, is_return: bool) -> AbiOwnership {
+    if is_c_abi_affine_struct_payload(ty) {
+        return if is_return {
+            AbiOwnership::CallerOwned
+        } else {
+            AbiOwnership::Owned
+        };
+    }
     match c_abi_class(ty) {
         AbiClass::Int
         | AbiClass::Bool
@@ -3442,25 +3464,35 @@ mod tests {
             assert_eq!(list_sig.ret_class, AbiClass::List);
             assert_eq!(list_sig.ret_ownership, AbiOwnership::CallerOwned);
         }
-        for rejected_ty in [
-            Type::Option(Box::new(affine_struct.clone())),
-            Type::List(Box::new(Type::Option(Box::new(affine_struct.clone())))),
+        // D427: affine user structs are owned Option/Result payloads.
+        let affine_opt = Type::Option(Box::new(affine_struct.clone()));
+        let affine_res = Type::Result(
+            Box::new(affine_struct.clone()),
+            Box::new(affine_struct.clone()),
+        );
+        for (ty, class) in [
+            (affine_opt.clone(), AbiClass::StructOption),
+            (affine_res.clone(), AbiClass::StructResult),
+            (Type::List(Box::new(affine_opt.clone())), AbiClass::List),
+            (Type::List(Box::new(affine_res.clone())), AbiClass::List),
         ] {
-            assert!(
-                Function {
-                    symbol: "octo_fn_bad_affine_struct".to_string(),
-                    entry: 0,
-                    params: vec![(VReg(0), rejected_ty)],
-                    ret_ty: Type::Unit,
-                    blocks: vec![Block {
-                        id: 0,
-                        insts: Vec::new(),
-                        terminator: Terminator::Return(None),
-                    }],
-                }
-                .export_signature(AbiFlavor::C, "bad_affine_struct")
-                .is_err()
-            );
+            let sig = Function {
+                symbol: "octo_fn_affine_struct_payload".to_string(),
+                entry: 0,
+                params: vec![(VReg(0), ty.clone())],
+                ret_ty: ty,
+                blocks: vec![Block {
+                    id: 0,
+                    insts: Vec::new(),
+                    terminator: Terminator::Return(None),
+                }],
+            }
+            .export_signature(AbiFlavor::C, "affine_struct_payload")
+            .expect("affine user struct payload C signature");
+            assert_eq!(sig.params[0].abi_class, class);
+            assert_eq!(sig.params[0].ownership, AbiOwnership::Owned);
+            assert_eq!(sig.ret_class, class);
+            assert_eq!(sig.ret_ownership, AbiOwnership::CallerOwned);
         }
         let bad_enum_value = Function {
             symbol: "octo_fn_bad_enum_value".to_string(),
@@ -3861,7 +3893,7 @@ mod tests {
                 .abi_class,
             AbiClass::List
         );
-        // Non-scalar struct payloads (Str fields) remain rejected.
+        // Struct payloads with non-scalar, non-affine fields remain rejected.
         let bad_struct_option = Function {
             symbol: "octo_fn_bad_struct_option".to_string(),
             entry: 0,
@@ -3869,7 +3901,7 @@ mod tests {
                 VReg(0),
                 Type::Option(Box::new(Type::Struct {
                     name: "Label".to_string(),
-                    fields: vec![Type::Str],
+                    fields: vec![Type::List(Box::new(Type::Str))],
                 })),
             )],
             ret_ty: Type::Unit,
@@ -3893,7 +3925,7 @@ mod tests {
                     Box::new(point_ty()),
                     Box::new(Type::Struct {
                         name: "Label".to_string(),
-                        fields: vec![Type::Str],
+                        fields: vec![Type::List(Box::new(Type::Str))],
                     }),
                 ),
             )],
@@ -4301,13 +4333,13 @@ mod tests {
         for bad_ty in [
             Type::List(Box::new(Type::Option(Box::new(Type::Struct {
                 name: "Label".to_string(),
-                fields: vec![Type::Str],
+                fields: vec![Type::List(Box::new(Type::Str))],
             })))),
             Type::List(Box::new(Type::Result(
                 Box::new(point_ty()),
                 Box::new(Type::Struct {
                     name: "Label".to_string(),
-                    fields: vec![Type::Str],
+                    fields: vec![Type::List(Box::new(Type::Str))],
                 }),
             ))),
         ] {

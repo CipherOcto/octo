@@ -1214,7 +1214,11 @@ semantics, tests, and measurements.
      struct and affine-payload user enum elements with recursive
      `%T.CStructAffine_<Name>`/`%T.CEnumAffine_<Name>`/`%T.CTupleAffine<W>` row
      words, recursive struct/enum/tuple conversion, LLVM/owned differential
-     fixtures, and wasm fixtures.
+     fixtures, and wasm fixtures, and D444 admits scalar-payload user enums as
+     affine user struct fields, affine-payload user enum fields, and affine
+     structural tuple elements with `%T.CEnum`/`%T.CEnum_<Name>` row words,
+     tag/`Bool` normalization, LLVM/owned differential fixtures, and wasm
+     fixtures.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

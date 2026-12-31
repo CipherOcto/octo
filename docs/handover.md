@@ -404,7 +404,13 @@ scalar aggregate, affine tuple, and `Str` elements (recursive
 `%T.CTupleAffine<W>` and widened `Option`/`Result` rows, recursive LLVM and
 owned struct/enum/tuple conversion, `Str` transfer/cloning, `Bool`
 normalization, list strides, resolver acceptance and updated hints, LLVM/owned
-differential fixtures) with 16 `wasm_aff_tuple_*` exports.
+differential fixtures) with 16 `wasm_aff_tuple_*` exports, and D444 admits
+scalar-payload user enums as affine user struct fields, affine-payload user
+enum variant fields, and affine structural tuple elements alongside `Str` and
+scalar aggregate fields (scalar enum `%T.CEnum`/`%T.CEnum_<Name>` row words in
+widened affine rows, tag and `Bool` normalization, zeroed inactive words,
+recursive LLVM and owned conversion, resolver acceptance and updated hints,
+LLVM/owned differential fixtures) with 12 `wasm_aff_scalar_enum_*` exports.
 
 The canonical pipeline is:
 
@@ -418,7 +424,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-31, current D443 suite):
+Measured on the current host (2026-12-31, current D444 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -438,13 +444,13 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 610 |
+| compiler unit tests | 615 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
 | trace cases | 48 |
 | prove cases | 240 |
-| wasm C exports | 591 |
+| wasm C exports | 603 |
 <!-- octo-dev counts end -->
 
 Self-contained verification commands:
@@ -2298,6 +2304,24 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   dedicated top-level struct/tuple option/result paths keep handling those
   outer shapes. C list strides are 40/32/48 bytes for 5/4/6-word rows
   against matching internal layout strides.
+- **Affine scalar-payload user enum field/element pitfalls (D444):**
+  scalar-payload user enums are admitted only as affine user struct fields,
+  affine-payload user enum variant fields, and affine structural tuple
+  elements; scalar user structs, scalar structural tuples, fixed-width scalar
+  vectors, and `Option`/`Result`/`List` fields/elements still reject them.
+  They are non-`Str` carriers, so an affine aggregate still needs a real `Str`
+  leaf (`(SE, Str)` is accepted, `(SE, Int)` is rejected). Each contributes
+  `c_abi_scalar_user_enum_c_words(max_fields) = max(2, 1 + max_fields)` C row
+  words (one tag plus the widest variant's scalar leaves). LLVM converts them
+  through `emit_cabi_scalar_user_enum_field_words`/
+  `emit_octo_scalar_user_enum_from_words`, normalizing tags to the last variant
+  on out-of-range input and normalizing `Bool` leaves. Owned `x86_64.rs`
+  `emit_nested_scalar_user_enum_row_at` must use only `r9`/`r11` scratch so
+  `r8`/`rdx` base registers survive nested affine conversions, and it zeroes
+  inactive/pad words while emitting `setne r9b`/`movzx r9d, r9b` `Bool`
+  normalization; stale rejection fixtures were rewritten to still-invalid
+  shapes (`Option[Int]`-bearing enums, scalar-only aggregates without `Str`,
+  `(SE, Int)` tuples) rather than removed.
 - **Affine structural tuple affine struct/enum element pitfalls (D443):**
   affine structural tuple elements may be `Str`, `Int`/`Bool`, a scalar or
   affine user struct (D440 profile), an affine-payload user enum (D441
@@ -2855,6 +2879,11 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   affine structural tuples with affine user struct and affine-payload user
   enum elements (D443: 6/7/8/9-word values and 8-word `Option`/`Result` rows
   with 56-byte C list strides and flattened out-pointer-plus-row-word
+  arguments), and scalar-payload user enum fields/elements in affine user
+  structs, affine-payload user enums, and affine structural tuples (D444:
+  3-word `%T.CEnum` rows, 5-word affine struct slots, 6-word affine enum and
+  tuple rows, 7-word `Option` rows, and 40-byte C list strides for
+  `(scalar enum, Str)` rows with flattened out-pointer-plus-row-word
   arguments), use
   the same 24-byte or widened out buffer convention and
   flattened `(tag, inner tag, payload)` JS arguments, normalizing outer/inner
@@ -3338,7 +3367,14 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D443 is the latest recorded slice (affine structural tuples with affine user
+D444 is the latest recorded slice (scalar-payload user enums as affine user
+struct fields, affine-payload user enum variant fields, and affine structural
+tuple elements alongside `Str` and scalar aggregate fields: `%T.CEnum`/
+`%T.CEnum_<Name>` row words in widened affine rows, tag and `Bool`
+normalization, zeroed inactive words, recursive LLVM and owned conversion,
+resolver acceptance and updated hints, LLVM/owned backend differential
+fixtures, and 12 new `wasm_aff_scalar_enum_*` exports with host checks and
+refreshed snapshots), following D443 (affine structural tuples with affine user
 struct and affine-payload user enum elements alongside scalar aggregate,
 affine tuple, and `Str` elements: recursive
 `%T.CStructAffine_<Name>`/`%T.CEnumAffine_<Name>` row words contributing to

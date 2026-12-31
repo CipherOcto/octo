@@ -2876,3 +2876,63 @@ export "C" def wasm_aff_tuple_wrap_echo(x: WVtWrap) -> WVtWrap:
 
 export "C" def wasm_aff_tuple_wrap_make() -> WVtWrap:
     return WVtWrap.Hold((WVtLabel("wp"), WVtTone.Sound("ws")))
+
+enum WAsFlag:
+    Off
+    One(Int)
+    Two(Int, Int)
+
+struct WAsSlot:
+    flag: WAsFlag
+    tag: Str
+
+enum WAsChoice:
+    Blank
+    Pick(WAsFlag, Str)
+
+def was_flag_sum(f: WAsFlag) -> Int:
+    match f:
+        case WAsFlag.Off:
+            return 0
+        case WAsFlag.One(a):
+            return a
+        case WAsFlag.Two(a, b):
+            return a + b
+
+export "C" def wasm_aff_scalar_enum_slot_make() -> WAsSlot:
+    return WAsSlot(WAsFlag.Two(3, 4), "sk")
+
+export "C" def wasm_aff_scalar_enum_slot_echo(x: WAsSlot) -> WAsSlot:
+    return x
+
+export "C" def wasm_aff_scalar_enum_slot_desc(x: WAsSlot) -> Int:
+    f: WAsFlag = x.flag.clone()
+    return was_flag_sum(f) + len(x.tag)
+
+export "C" def wasm_aff_scalar_enum_choice_make() -> WAsChoice:
+    return WAsChoice.Pick(WAsFlag.One(5), "ck")
+
+export "C" def wasm_aff_scalar_enum_choice_echo(x: WAsChoice) -> WAsChoice:
+    return x
+
+export "C" def wasm_aff_scalar_enum_tuple_make() -> (WAsFlag, Int, Str):
+    return (WAsFlag.Two(2, 6), 9, "tk")
+
+export "C" def wasm_aff_scalar_enum_tuple_echo(x: (WAsFlag, Int, Str)) -> (WAsFlag, Int, Str):
+    return x
+
+export "C" def wasm_aff_scalar_enum_opt_some() -> Option[(WAsFlag, Int, Str)]:
+    return Some((WAsFlag.One(7), 4, "ok"))
+
+export "C" def wasm_aff_scalar_enum_opt_none() -> Option[(WAsFlag, Int, Str)]:
+    o: Option[(WAsFlag, Int, Str)] = None
+    return o
+
+export "C" def wasm_aff_scalar_enum_opt_echo(x: Option[(WAsFlag, Int, Str)]) -> Option[(WAsFlag, Int, Str)]:
+    return x
+
+export "C" def wasm_aff_scalar_enum_rows_make() -> List[(WAsFlag, Str)]:
+    return [(WAsFlag.Off, "r0"), (WAsFlag.Two(1, 2), "r1")]
+
+export "C" def wasm_aff_scalar_enum_rows_echo(xs: List[(WAsFlag, Str)]) -> List[(WAsFlag, Str)]:
+    return xs

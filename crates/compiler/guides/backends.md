@@ -446,6 +446,19 @@
     `Str` clone path loads pointer/length into `r9`/`r10` and saves base
     registers before `rdi`/`rsi` calls (D443 fix). Scalar-payload user enums
     and `Option`/`Result`/`List` elements remain rejected.
+  - D444 admits scalar-payload user enums as affine user struct fields,
+    affine-payload user enum variant fields, and affine structural tuple
+    elements. `abi.rs` accepts scalar enums in the affine field/element
+    predicates and adds `max(2, 1 + max_fields)` scalar enum row words to
+    affine struct/enum/tuple C row widths; scalar enums remain non-`Str`
+    carriers. `machine_ir.rs` and `resolve.rs` mirror the profile and hints.
+    LLVM recurses `collect_scalar_user_enum_uses` through those fields and
+    converts with `emit_cabi_scalar_user_enum_field_words`/
+    `emit_octo_scalar_user_enum_from_words` (tag and `Bool` normalization,
+    zeroed inactive words). Owned `x86_64.rs` mirrors acceptance in its local
+    predicates and widths and converts nested scalar enums with
+    `emit_nested_scalar_user_enum_row_at`, using only `r9`/`r11` scratch so
+    nested base registers survive.
   - D435 extends scalar user structs to nested scalar user struct, scalar
     structural tuple, and fixed-width scalar vector fields (`1 <= N <= 16`).
     `abi.rs` adds leaf-count descriptors

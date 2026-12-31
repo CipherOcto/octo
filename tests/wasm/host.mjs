@@ -11605,6 +11605,213 @@ e.wasm_aff_tuple_wrap_make(wtrOut);
   check(got === "empty", `aff tuple wrap empty ${got}`);
   console.log(`wasm_aff_tuple_wrap_empty=${got}`);
 }
+// D444: scalar-payload user enums admissible inside affine user structs,
+// affine-payload user enums, and affine structural tuples.
+function showWAsfFlagAt(base) {
+  const w = readCWordsRow(base, 3);
+  if (w[0] === 0) return "flag:off";
+  if (w[0] === 1) return `flag:one(${w[1]})`;
+  if (w[0] === 2) return `flag:two(${w[1]},${w[2]})`;
+  return `flag:bad(${w.join(",")})`;
+}
+function showWAsfSlotAt(base) {
+  const w = readCWordsRow(base, 5);
+  const flag = showWAsfFlagAt(base);
+  const tag = wvnRead(w[3], w[4]);
+  return `slot(${flag};${tag})`;
+}
+function showWAsfChoiceAt(base) {
+  const w = readCWordsRow(base, 6);
+  if (w[0] === 0) return "blank";
+  if (w[0] === 1) {
+    const flag = showWAsfFlagAt(base + 8);
+    const text = wvnRead(w[4], w[5]);
+    return `pick(${flag};${text})`;
+  }
+  return `choice:bad(${w.join(",")})`;
+}
+function showWAsfTupleAt(base) {
+  const w = readCWordsRow(base, 6);
+  const flag = showWAsfFlagAt(base);
+  return `tuple(${flag},${w[3]},${wvnRead(w[4], w[5])})`;
+}
+function showWAsfOptAt(base) {
+  const w = readCWordsRow(base, 7);
+  if (w[0] === 0) return `some[${showWAsfTupleAt(base + 8)}]`;
+  return "none";
+}
+function showWAsfRows(list) {
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    const base = list.ptr + index * 40;
+    const w = readCWordsRow(base, 5);
+    rows.push(`row(${showWAsfFlagAt(base)};${wvnRead(w[3], w[4])})`);
+  }
+  return `${list.len}:${rows.join(";")}`;
+}
+e.wasm_aff_scalar_enum_slot_make(wtrOut);
+{
+  const got = showWAsfSlotAt(wtrOut);
+  check(got === "slot(flag:two(3,4);sk)", `aff scalar enum slot make ${got}`);
+  console.log(`wasm_aff_scalar_enum_slot_make=${got}`);
+}
+{
+  const s1 = allocString("ek");
+  e.wasm_aff_scalar_enum_slot_echo(
+    wtrOut,
+    2n,
+    8n,
+    9n,
+    BigInt(s1.ptr),
+    BigInt(s1.len),
+  );
+  const got = showWAsfSlotAt(wtrOut);
+  check(got === "slot(flag:two(8,9);ek)", `aff scalar enum slot echo ${got}`);
+  console.log(`wasm_aff_scalar_enum_slot_echo=${got}`);
+}
+{
+  const s1 = allocString("eh");
+  const got = Number(
+    e.wasm_aff_scalar_enum_slot_desc(
+      1n,
+      4n,
+      0n,
+      BigInt(s1.ptr),
+      BigInt(s1.len),
+    ),
+  );
+  check(got === 6, `aff scalar enum slot desc ${got}`);
+  console.log(`wasm_aff_scalar_enum_slot_desc=${got}`);
+}
+{
+  const s1 = allocString("nz");
+  e.wasm_aff_scalar_enum_slot_echo(
+    wtrOut,
+    9n,
+    6n,
+    7n,
+    BigInt(s1.ptr),
+    BigInt(s1.len),
+  );
+  const got = showWAsfSlotAt(wtrOut);
+  check(got === "slot(flag:two(6,7);nz)", `aff scalar enum slot norm ${got}`);
+  console.log(`wasm_aff_scalar_enum_slot_norm=${got}`);
+}
+e.wasm_aff_scalar_enum_choice_make(wtrOut);
+{
+  const got = showWAsfChoiceAt(wtrOut);
+  check(got === "pick(flag:one(5);ck)", `aff scalar enum choice make ${got}`);
+  console.log(`wasm_aff_scalar_enum_choice_make=${got}`);
+}
+{
+  const s1 = allocString("cp");
+  e.wasm_aff_scalar_enum_choice_echo(
+    wtrOut,
+    1n,
+    0n,
+    0n,
+    0n,
+    BigInt(s1.ptr),
+    BigInt(s1.len),
+  );
+  const got = showWAsfChoiceAt(wtrOut);
+  check(got === "pick(flag:off;cp)", `aff scalar enum choice echo ${got}`);
+  console.log(`wasm_aff_scalar_enum_choice_echo=${got}`);
+}
+{
+  e.wasm_aff_scalar_enum_choice_echo(
+    wtrOut,
+    0n,
+    0n,
+    0n,
+    0n,
+    0n,
+    0n,
+  );
+  const got = showWAsfChoiceAt(wtrOut);
+  check(got === "blank", `aff scalar enum choice blank ${got}`);
+  console.log(`wasm_aff_scalar_enum_choice_blank=${got}`);
+}
+e.wasm_aff_scalar_enum_tuple_make(wtrOut);
+{
+  const got = showWAsfTupleAt(wtrOut);
+  check(got === "tuple(flag:two(2,6),9,tk)", `aff scalar enum tuple make ${got}`);
+  console.log(`wasm_aff_scalar_enum_tuple_make=${got}`);
+}
+{
+  const s1 = allocString("tx");
+  e.wasm_aff_scalar_enum_tuple_echo(
+    wtrOut,
+    2n,
+    4n,
+    5n,
+    7n,
+    BigInt(s1.ptr),
+    BigInt(s1.len),
+  );
+  const got = showWAsfTupleAt(wtrOut);
+  check(got === "tuple(flag:two(4,5),7,tx)", `aff scalar enum tuple echo ${got}`);
+  console.log(`wasm_aff_scalar_enum_tuple_echo=${got}`);
+}
+e.wasm_aff_scalar_enum_opt_some(wtrOut);
+{
+  const got = showWAsfOptAt(wtrOut);
+  check(got === "some[tuple(flag:one(7),4,ok)]", `aff scalar enum opt some ${got}`);
+  console.log(`wasm_aff_scalar_enum_opt_some=${got}`);
+}
+e.wasm_aff_scalar_enum_opt_none(wtrOut);
+{
+  const got = showWAsfOptAt(wtrOut);
+  check(got === "none", `aff scalar enum opt none ${got}`);
+  console.log(`wasm_aff_scalar_enum_opt_none=${got}`);
+}
+{
+  const s1 = allocString("oe");
+  e.wasm_aff_scalar_enum_opt_echo(
+    wtrOut,
+    0n,
+    1n,
+    7n,
+    0n,
+    4n,
+    BigInt(s1.ptr),
+    BigInt(s1.len),
+  );
+  const got = showWAsfOptAt(wtrOut);
+  check(got === "some[tuple(flag:one(7),4,oe)]", `aff scalar enum opt echo ${got}`);
+  console.log(`wasm_aff_scalar_enum_opt_echo=${got}`);
+}
+e.wasm_aff_scalar_enum_rows_make(wtrOut);
+{
+  const list = readCList(wtrOut);
+  const got = showWAsfRows(list);
+  check(
+    got === "2:row(flag:off;r0);row(flag:two(1,2);r1)",
+    `aff scalar enum rows make ${got}`,
+  );
+  console.log(`wasm_aff_scalar_enum_rows_make=${got}`);
+  if (list.ptr) e.octo_free(list.ptr);
+}
+{
+  const s1 = allocString("h0");
+  const s2 = allocString("h1");
+  const rows = allocQwordRows(
+    [
+      [0, 0, 0, s1.ptr, s1.len],
+      [2, 5, 6, s2.ptr, s2.len],
+    ],
+    5,
+  );
+  e.wasm_aff_scalar_enum_rows_echo(wtrOut, rows.ptr, BigInt(rows.len));
+  const list = readCList(wtrOut);
+  const got = showWAsfRows(list);
+  check(
+    got === "2:row(flag:off;h0);row(flag:two(5,6);h1)",
+    `aff scalar enum rows echo ${got}`,
+  );
+  console.log(`wasm_aff_scalar_enum_rows_echo=${got}`);
+  if (list.ptr) e.octo_free(list.ptr);
+}
 e.octo_free(wtrOut);
 
 e.octo_free(wnOut);

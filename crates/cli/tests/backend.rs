@@ -36601,3 +36601,613 @@ def main():
     let expected = "pair\nel\nduo\n5\ned\npair\nlt\nduo\n4\ntd\nnested\nnl\n7\nns\nsome\npair\nom\nduo\n3\nod\nnone\nsome\npair\nop\nsound\nos\nok\npair\nro\nsilent\nerr\nsound\nrx\nry\nshelf\npair\nsl\nduo\n2\nsd\nst\nshelf\npair\nsm\nduo\n9\nsd\nsg\nempty\nhold\npair\nwh\nsound\nws\nhold\npair\nwm\nduo\n6\nws\nrows\n2\npair\nr1\nduo\n2\nra\npair\nr2\nduo\n5\nrb\nrows\n2\npair\nh1\nsound\nh2\npair\nh3\nduo\n5\nh4\n";
     assert_eq!(stdout(&llvm_run), expected);
 }
+
+#[test]
+fn owned_library_exports_affine_scalar_user_enum_fields_and_elements() {
+    let temp = TempDir::new("library-affine-scalar-enum");
+    let source = temp.path().join("owned_affine_scalar_enum.octo");
+    fs::write(
+        &source,
+        r##"enum SE:
+    A
+
+enum SE2:
+    Empty
+    Pair(Int, Bool)
+    Wide(Int, Int, Int)
+
+enum Tone:
+    Silent
+    Sound(Str)
+
+struct Slot:
+    text: Str
+    e: SE2
+
+enum Choice:
+    A(Str)
+    B(SE2, Int)
+
+def se2_code(e: SE2) -> Int:
+    match e:
+        case SE2.Empty:
+            return 0
+        case SE2.Pair(a, b):
+            if b:
+                return a + 100
+            return a
+        case SE2.Wide(a, b, c):
+            return a + b + c
+
+def make_slot() -> Slot:
+    return Slot("sl", SE2.Wide(1, 2, 3))
+
+def make_sec() -> (SE2, Str):
+    return (SE2.Pair(4, True), "ts")
+
+export "C" def slot_echo(x: Slot) -> Slot:
+    return x
+
+export "C" def slot_make() -> Slot:
+    return make_slot()
+
+export "C" def slot_sum(x: Slot) -> Int:
+    return len(x.text) + se2_code(x.e)
+
+export "C" def choice_echo(x: Choice) -> Choice:
+    return x
+
+export "C" def choice_make() -> Choice:
+    return Choice.B(SE2.Wide(5, 6, 7), 8)
+
+export "C" def choice_len(x: Choice) -> Int:
+    match x:
+        case Choice.A(s):
+            return len(s)
+        case Choice.B(e, n):
+            return se2_code(e) + n
+
+export "C" def sec_echo(x: (SE2, Str)) -> (SE2, Str):
+    return x
+
+export "C" def sec_make() -> (SE2, Str):
+    return make_sec()
+
+export "C" def mix_echo(x: (SE, Int, Str)) -> (SE, Int, Str):
+    return x
+
+export "C" def mix_make() -> (SE, Int, Str):
+    return (SE.A, 9, "mx")
+
+export "C" def opt_sec_echo(x: Option[(SE2, Str)]) -> Option[(SE2, Str)]:
+    return x
+
+export "C" def opt_sec_some() -> Option[(SE2, Str)]:
+    return Some(make_sec())
+
+export "C" def opt_sec_none() -> Option[(SE2, Str)]:
+    o: Option[(SE2, Str)] = None
+    return o
+
+export "C" def res_echo(x: Result[(SE2, Str), (SE, Int, Str)]) -> Result[(SE2, Str), (SE, Int, Str)]:
+    return x
+
+export "C" def res_ok() -> Result[(SE2, Str), (SE, Int, Str)]:
+    return Ok(make_sec())
+
+export "C" def res_err() -> Result[(SE2, Str), (SE, Int, Str)]:
+    return Err((SE.A, 11, "er"))
+
+export "C" def rows_echo(xs: List[(SE2, Str)]) -> List[(SE2, Str)]:
+    return xs
+
+export "C" def rows_make() -> List[(SE2, Str)]:
+    return [(SE2.Empty, "ra"), (SE2.Wide(1, 2, 3), "rb")]
+
+def main():
+    print(0)
+"##,
+    )
+    .expect("write affine scalar enum library fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let owned_archive = temp.path().join("libaffscalarown.a");
+    let llvm_archive = temp.path().join("libaffscalarllvm.a");
+    for (backend, archive) in [(Some("owned"), &owned_archive), (None, &llvm_archive)] {
+        let build = octo(backend)
+            .args([
+                "build",
+                source_str,
+                "--library",
+                "-o",
+                archive.to_str().unwrap(),
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "library build failed: {}",
+            stderr(&build)
+        );
+    }
+    let runtime = temp.path().join("libocto_runtime_host.a");
+    let runtime_build = octo(None)
+        .args(["runtime", "--host", "-o"])
+        .arg(&runtime)
+        .output()
+        .expect("octo runtime starts");
+    assert!(
+        runtime_build.status.success(),
+        "host runtime write failed: {}",
+        stderr(&runtime_build)
+    );
+    let host_source = temp.path().join("host.rs");
+    fs::write(
+        &host_source,
+        r##"#[repr(C)]
+#[derive(Clone, Copy)]
+struct SlotRow { w: [i64; 6] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ChoiceRow { w: [i64; 6] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct SecRow { w: [i64; 6] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct MixRow { w: [i64; 5] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct OptSecRow { w: [i64; 7] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ResRow { w: [i64; 7] }
+#[repr(C)]
+struct CList { ptr: *mut u8, len: i64 }
+unsafe extern "C" {
+    fn slot_echo(x: SlotRow) -> SlotRow;
+    fn slot_make() -> SlotRow;
+    fn slot_sum(x: SlotRow) -> i64;
+    fn choice_echo(x: ChoiceRow) -> ChoiceRow;
+    fn choice_make() -> ChoiceRow;
+    fn choice_len(x: ChoiceRow) -> i64;
+    fn sec_echo(x: SecRow) -> SecRow;
+    fn sec_make() -> SecRow;
+    fn mix_echo(x: MixRow) -> MixRow;
+    fn mix_make() -> MixRow;
+    fn opt_sec_echo(x: OptSecRow) -> OptSecRow;
+    fn opt_sec_some() -> OptSecRow;
+    fn opt_sec_none() -> OptSecRow;
+    fn res_echo(x: ResRow) -> ResRow;
+    fn res_ok() -> ResRow;
+    fn res_err() -> ResRow;
+    fn rows_echo(xs: CList) -> CList;
+    fn rows_make() -> CList;
+    fn octo_alloc(size: i64) -> *mut u8;
+    fn octo_free(ptr: *mut u8);
+    fn octo_runtime_finish();
+}
+fn alloc_str(s: &str) -> (i64, i64) {
+    let p = unsafe { octo_alloc(s.len() as i64) };
+    if !s.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), p, s.len()) };
+    }
+    (p as i64, s.len() as i64)
+}
+fn read_str(ptr: i64, len: i64) -> String {
+    let bytes = if ptr == 0 || len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(ptr as *const u8, len as usize) }.to_vec()
+    };
+    if ptr != 0 {
+        unsafe { octo_free(ptr as *mut u8) };
+    }
+    String::from_utf8(bytes).unwrap()
+}
+fn show_words(w: &[i64]) -> String {
+    w.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(",")
+}
+fn show_slot(w: &[i64]) -> String {
+    let text = read_str(w[0], w[1]);
+    format!("slot({text};{})", show_words(&w[2..6]))
+}
+fn show_choice(w: &[i64]) -> String {
+    if w[0] == 0 {
+        format!("choice:a({});{}", read_str(w[1], w[2]), show_words(&w[3..6]))
+    } else {
+        format!("choice:b({})", show_words(&w[1..6]))
+    }
+}
+fn show_sec(w: &[i64]) -> String {
+    format!("sec({};{})", show_words(&w[0..4]), read_str(w[4], w[5]))
+}
+fn show_mix(w: &[i64]) -> String {
+    format!("mix({};{})", show_words(&w[0..3]), read_str(w[3], w[4]))
+}
+fn show_opt_sec(w: &[i64]) -> String {
+    if w[0] == 0 {
+        format!("some[{}]", show_sec(&w[1..7]))
+    } else {
+        format!("none({})", show_words(&w[1..7]))
+    }
+}
+fn show_res(w: &[i64]) -> String {
+    if w[0] == 0 {
+        format!("ok[{}]", show_sec(&w[1..7]))
+    } else {
+        format!(
+            "err({};{};{};{})",
+            show_words(&w[1..4]),
+            read_str(w[4], w[5]),
+            w[6],
+            w[0]
+        )
+    }
+}
+fn show_rows(ptr: *mut u8, len: i64) -> String {
+    let mut out = Vec::new();
+    for i in 0..len as usize {
+        let row = unsafe { std::slice::from_raw_parts(ptr.add(i * 48) as *const i64, 6) };
+        out.push(show_sec(row));
+    }
+    format!("{len}:{}", out.join(";"))
+}
+fn main() {
+    let sm = unsafe { slot_make() };
+    println!("slot_make={}", show_slot(&sm.w));
+    let (p, l) = alloc_str("ab");
+    let se = unsafe { slot_echo(SlotRow { w: [p, l, 1, 7, 1, 0] }) };
+    println!("slot_echo={}", show_slot(&se.w));
+    let (p, l) = alloc_str("bo");
+    let seb = unsafe { slot_echo(SlotRow { w: [p, l, 1, 7, 5, 0] }) };
+    println!("slot_echo_bool={}", show_slot(&seb.w));
+    let (p, l) = alloc_str("oo");
+    let set = unsafe { slot_echo(SlotRow { w: [p, l, 9, 1, 2, 3] }) };
+    println!("slot_echo_tag={}", show_slot(&set.w));
+    let (p, l) = alloc_str("sl");
+    println!(
+        "slot_sum={}",
+        unsafe { slot_sum(SlotRow { w: [p, l, 2, 1, 2, 3] }) }
+    );
+    let (p, l) = alloc_str("zz");
+    println!(
+        "slot_sum_echo={}",
+        unsafe { slot_sum(SlotRow { w: [p, l, 2, 1, 2, 3] }) }
+    );
+    let cm = unsafe { choice_make() };
+    println!("choice_make={}", show_choice(&cm.w));
+    let (p, l) = alloc_str("hello");
+    let ce = unsafe { choice_echo(ChoiceRow { w: [0, p, l, 0, 0, 0] }) };
+    println!("choice_echo_a={}", show_choice(&ce.w));
+    println!(
+        "choice_len_b={}",
+        unsafe { choice_len(ChoiceRow { w: [1, 2, 1, 2, 3, 8] }) }
+    );
+    let secm = unsafe { sec_make() };
+    println!("sec_make={}", show_sec(&secm.w));
+    let (p, l) = alloc_str("es");
+    let sece = unsafe { sec_echo(SecRow { w: [1, 4, 1, 0, p, l] }) };
+    println!("sec_echo={}", show_sec(&sece.w));
+    let mixm = unsafe { mix_make() };
+    println!("mix_make={}", show_mix(&mixm.w));
+    let (p, l) = alloc_str("mx2");
+    let mixe = unsafe { mix_echo(MixRow { w: [0, 0, 9, p, l] }) };
+    println!("mix_echo={}", show_mix(&mixe.w));
+    let (p, l) = alloc_str("nz");
+    let mixn = unsafe { mix_echo(MixRow { w: [7, 0, 9, p, l] }) };
+    println!("mix_norm={}", show_mix(&mixn.w));
+    let os = unsafe { opt_sec_some() };
+    println!("opt_some={}", show_opt_sec(&os.w));
+    let on = unsafe { opt_sec_none() };
+    println!("opt_none={}", show_opt_sec(&on.w));
+    let (p, l) = alloc_str("op");
+    let oe = unsafe { opt_sec_echo(OptSecRow { w: [0, 1, 4, 1, 0, p, l] }) };
+    println!("opt_echo={}", show_opt_sec(&oe.w));
+    let ro = unsafe { res_ok() };
+    println!("res_ok={}", show_res(&ro.w));
+    let re = unsafe { res_err() };
+    println!("res_err={}", show_res(&re.w));
+    let (p, l) = alloc_str("ek");
+    let ree = unsafe { res_echo(ResRow { w: [1, 0, 0, 9, p, l, 0] }) };
+    println!("res_echo_err={}", show_res(&ree.w));
+    let rm = unsafe { rows_make() };
+    println!("rows_make={}", show_rows(rm.ptr, rm.len));
+    unsafe { octo_free(rm.ptr) };
+    let (p1, l1) = alloc_str("h1");
+    let (p2, l2) = alloc_str("h2");
+    let (p3, l3) = alloc_str("h3");
+    let p = unsafe { octo_alloc(48 * 2) };
+    let w0: [i64; 6] = [0, 0, 0, 0, p1, l1];
+    let w1: [i64; 6] = [1, 5, 1, 0, p2, l2];
+    let w2: [i64; 6] = [2, 1, 2, 3, p3, l3];
+    unsafe {
+        std::ptr::copy_nonoverlapping(w0.as_ptr() as *const u8, p, 48);
+        std::ptr::copy_nonoverlapping(w1.as_ptr() as *const u8, p.add(48), 48);
+    }
+    let rr = unsafe { rows_echo(CList { ptr: p, len: 2 }) };
+    println!("rows_echo={}", show_rows(rr.ptr, rr.len));
+    unsafe { octo_free(rr.ptr) };
+    let p2b = unsafe { octo_alloc(48) };
+    unsafe { std::ptr::copy_nonoverlapping(w2.as_ptr() as *const u8, p2b, 48) };
+    let rr2 = unsafe { rows_echo(CList { ptr: p2b, len: 1 }) };
+    println!("rows_echo2={}", show_rows(rr2.ptr, rr2.len));
+    unsafe { octo_free(rr2.ptr) };
+    unsafe { octo_runtime_finish() };
+}
+"##,
+    )
+    .expect("write affine scalar enum host fixture");
+    let owned_host = compile_host_exe(&host_source, &temp, "static=affscalarown", "host-owned");
+    let llvm_host = compile_host_exe(&host_source, &temp, "static=affscalarllvm", "host-llvm");
+    let owned_ran = Command::new(&owned_host).output().expect("owned host runs");
+    let llvm_ran = Command::new(&llvm_host).output().expect("llvm host runs");
+    assert_eq!(
+        owned_ran.status.code(),
+        Some(0),
+        "owned stderr: {}",
+        stderr(&owned_ran)
+    );
+    assert_eq!(stderr(&owned_ran), "");
+    assert_eq!(
+        llvm_ran.status.code(),
+        Some(0),
+        "llvm stderr: {}",
+        stderr(&llvm_ran)
+    );
+    assert_eq!(stderr(&llvm_ran), "");
+    assert_eq!(
+        stdout(&owned_ran),
+        stdout(&llvm_ran),
+        "owned and LLVM library host outputs differ"
+    );
+    let expected = "slot_make=slot(sl;2,1,2,3)\nslot_echo=slot(ab;1,7,1,0)\nslot_echo_bool=slot(bo;1,7,1,0)\nslot_echo_tag=slot(oo;2,1,2,3)\nslot_sum=8\nslot_sum_echo=8\nchoice_make=choice:b(2,5,6,7,8)\nchoice_echo_a=choice:a(hello);0,0,0\nchoice_len_b=14\nsec_make=sec(1,4,1,0;ts)\nsec_echo=sec(1,4,1,0;es)\nmix_make=mix(0,0,9;mx)\nmix_echo=mix(0,0,9;mx2)\nmix_norm=mix(0,0,9;nz)\nopt_some=some[sec(1,4,1,0;ts)]\nopt_none=none(0,0,0,0,0,0)\nopt_echo=some[sec(1,4,1,0;op)]\nres_ok=ok[sec(1,4,1,0;ts)]\nres_err=err(0,0,11;er;0;1)\nres_echo_err=err(0,0,9;ek;0;1)\nrows_make=2:sec(0,0,0,0;ra);sec(2,1,2,3;rb)\nrows_echo=2:sec(0,0,0,0;h1);sec(1,5,1,0;h2)\nrows_echo2=1:sec(2,1,2,3;h3)\n";
+    assert_eq!(stdout(&owned_ran), expected);
+    assert_eq!(stdout(&llvm_ran), expected);
+}
+
+#[test]
+fn owned_extern_c_affine_scalar_user_enum_fields_and_elements_match_llvm() {
+    let temp = TempDir::new("extern-affine-scalar-enum");
+    let bridge_source = temp.path().join("bridge.rs");
+    fs::write(
+        &bridge_source,
+        r##"#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SlotRow { pub w: [i64; 6] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ChoiceRow { pub w: [i64; 6] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SecRow { pub w: [i64; 6] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct MixRow { pub w: [i64; 5] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct OptSecRow { pub w: [i64; 7] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ResRow { pub w: [i64; 7] }
+#[repr(C)]
+pub struct CList { pub ptr: *mut u8, pub len: i64 }
+unsafe extern "C" {
+    fn octo_alloc(size: i64) -> *mut u8;
+}
+fn alloc_str(s: &str) -> (i64, i64) {
+    let p = unsafe { octo_alloc(s.len() as i64) };
+    if !s.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), p, s.len()) };
+    }
+    (p as i64, s.len() as i64)
+}
+fn make_slot(text: &str) -> SlotRow {
+    let (p, l) = alloc_str(text);
+    SlotRow { w: [p, l, 2, 1, 2, 3] }
+}
+fn make_sec() -> SecRow {
+    let (p, l) = alloc_str("ts");
+    SecRow { w: [1, 4, 1, 0, p, l] }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_slot_echo(x: SlotRow) -> SlotRow { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_slot_make() -> SlotRow { make_slot("sm") }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_choice_echo(x: ChoiceRow) -> ChoiceRow { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_choice_make() -> ChoiceRow {
+    ChoiceRow { w: [1, 2, 5, 6, 7, 8] }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_sec_echo(x: SecRow) -> SecRow { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_sec_make() -> SecRow { make_sec() }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_mix_echo(x: MixRow) -> MixRow { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_mix_make() -> MixRow {
+    let (p, l) = alloc_str("mx");
+    MixRow { w: [0, 0, 9, p, l] }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_sec_echo(x: OptSecRow) -> OptSecRow { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_sec_make() -> OptSecRow {
+    let s = make_sec();
+    let mut w = [0i64; 7];
+    w[1..7].copy_from_slice(&s.w);
+    OptSecRow { w }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_echo(x: ResRow) -> ResRow { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_make_err() -> ResRow {
+    let (p, l) = alloc_str("er");
+    ResRow { w: [1, 0, 0, 11, p, l, 0] }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rows_echo(xs: CList) -> CList { xs }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rows_make() -> CList {
+    let (p1, l1) = alloc_str("ra");
+    let (p2, l2) = alloc_str("rb");
+    let ptr = unsafe { octo_alloc(96) };
+    let a: [i64; 6] = [0, 0, 0, 0, p1, l1];
+    let b: [i64; 6] = [2, 1, 2, 3, p2, l2];
+    unsafe {
+        std::ptr::copy_nonoverlapping(a.as_ptr() as *const u8, ptr, 48);
+        std::ptr::copy_nonoverlapping(b.as_ptr() as *const u8, ptr.add(48), 48);
+    }
+    CList { ptr, len: 2 }
+}
+"##,
+    )
+    .expect("write affine scalar enum bridge");
+    let bridge = temp.path().join("libocto_affine_scalar_enum_bridge.so");
+    compile_bridge_cdylib(&bridge_source, &bridge);
+    let source = temp.path().join("extern_affine_scalar_enum.octo");
+    fs::write(
+        &source,
+        r##"enum SE:
+    A
+
+enum SE2:
+    Empty
+    Pair(Int, Bool)
+    Wide(Int, Int, Int)
+
+struct Slot:
+    text: Str
+    e: SE2
+
+enum Choice:
+    A(Str)
+    B(SE2, Int)
+
+extern "C":
+    def rs_slot_echo(x: Slot) -> Slot
+    def rs_slot_make() -> Slot
+    def rs_choice_echo(x: Choice) -> Choice
+    def rs_choice_make() -> Choice
+    def rs_sec_echo(x: (SE2, Str)) -> (SE2, Str)
+    def rs_sec_make() -> (SE2, Str)
+    def rs_mix_echo(x: (SE, Int, Str)) -> (SE, Int, Str)
+    def rs_mix_make() -> (SE, Int, Str)
+    def rs_opt_sec_echo(x: Option[(SE2, Str)]) -> Option[(SE2, Str)]
+    def rs_opt_sec_make() -> Option[(SE2, Str)]
+    def rs_res_echo(x: Result[(SE2, Str), (SE, Int, Str)]) -> Result[(SE2, Str), (SE, Int, Str)]
+    def rs_res_make_err() -> Result[(SE2, Str), (SE, Int, Str)]
+    def rs_rows_echo(xs: List[(SE2, Str)]) -> List[(SE2, Str)]
+    def rs_rows_make() -> List[(SE2, Str)]
+
+def se2_code(e: SE2) -> Int:
+    match e:
+        case SE2.Empty:
+            return 0
+        case SE2.Pair(a, b):
+            if b:
+                return a + 100
+            return a
+        case SE2.Wide(a, b, c):
+            return a + b + c
+
+def se_zero(e: SE) -> Int:
+    match e:
+        case SE.A:
+            return 0
+
+def show_slot(s: Slot):
+    print("slot")
+    print(s.text)
+    print(se2_code(s.e))
+
+def show_choice(c: Choice):
+    match c:
+        case Choice.A(s):
+            print("choice")
+            print("a")
+            print(s)
+        case Choice.B(e, n):
+            print("choice")
+            print("b")
+            print(se2_code(e))
+            print(n)
+
+def show_sec(t: (SE2, Str)):
+    print("sec")
+    print(se2_code(t.0))
+    print(t.1)
+
+def show_mix(t: (SE, Int, Str)):
+    print("mix")
+    print(se_zero(t.0))
+    print(t.1)
+    print(t.2)
+
+def show_opt(o: Option[(SE2, Str)]):
+    match o:
+        case Some(t):
+            print("some")
+            show_sec(t)
+        case None:
+            print("none")
+
+def show_res(r: Result[(SE2, Str), (SE, Int, Str)]):
+    match r:
+        case Ok(t):
+            print("ok")
+            show_sec(t)
+        case Err(e):
+            print("err")
+            show_mix(e)
+
+def show_rows(xs: List[(SE2, Str)]):
+    print("rows")
+    print(len(xs))
+    for i in 0..len(xs):
+        row: (SE2, Str) = xs[i].clone()
+        show_sec(row)
+
+def main():
+    show_slot(rs_slot_echo(Slot("el", SE2.Pair(5, True))))
+    show_slot(rs_slot_make())
+    show_choice(rs_choice_echo(Choice.A("cs")))
+    show_choice(rs_choice_echo(Choice.B(SE2.Wide(1, 2, 3), 4)))
+    show_choice(rs_choice_make())
+    show_sec(rs_sec_echo((SE2.Pair(6, False), "es")))
+    show_sec(rs_sec_make())
+    show_mix(rs_mix_echo((SE.A, 7, "ms")))
+    show_mix(rs_mix_make())
+    show_opt(rs_opt_sec_make())
+    none_v: Option[(SE2, Str)] = None
+    show_opt(rs_opt_sec_echo(none_v))
+    show_opt(rs_opt_sec_echo(Some((SE2.Wide(8, 9, 1), "os"))))
+    show_res(rs_res_echo(Ok((SE2.Empty, "ro"))))
+    show_res(rs_res_make_err())
+    show_rows(rs_rows_echo([(SE2.Pair(2, True), "h1")]))
+    show_rows(rs_rows_make())
+"##,
+    )
+    .expect("write extern affine scalar enum fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let bridge_str = bridge.to_str().expect("utf-8 path");
+    let llvm_run = octo(None)
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("llvm run starts");
+    let owned_run = octo(Some("owned"))
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("owned run starts");
+    assert_eq!(
+        owned_run.status.code(),
+        llvm_run.status.code(),
+        "exit mismatch; owned stderr: {}",
+        stderr(&owned_run)
+    );
+    assert_eq!(stdout(&owned_run), stdout(&llvm_run), "stdout mismatch");
+    assert_eq!(stderr(&owned_run), stderr(&llvm_run), "stderr mismatch");
+    let expected = "slot\nel\n105\nslot\nsm\n6\nchoice\na\ncs\nchoice\nb\n6\n4\nchoice\nb\n18\n8\nsec\n6\nes\nsec\n104\nts\nmix\n0\n7\nms\nmix\n0\n9\nmx\nsome\nsec\n104\nts\nnone\nsome\nsec\n18\nos\nok\nsec\n0\nro\nerr\nmix\n0\n11\ner\nrows\n1\nsec\n102\nh1\nrows\n2\nsec\n0\nra\nsec\n6\nrb\n";
+    assert_eq!(stdout(&llvm_run), expected);
+}

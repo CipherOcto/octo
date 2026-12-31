@@ -308,8 +308,9 @@ fn is_c_abi_scalar_tuple_payload(ty: &Type) -> bool {
 
 /// True when `ty` is a structural tuple shape with at least two elements
 /// whose leaves are `Int`, `Bool`, `Str`, scalar/affine user structs,
-/// affine-payload user enums, fixed-width scalar vectors, or nested
-/// scalar/affine structural tuples recursively (D428, D439, D443).
+/// scalar- or affine-payload user enums, fixed-width scalar vectors, or
+/// nested scalar/affine structural tuples recursively (D428, D439, D443,
+/// D444).
 fn is_c_abi_tuple_shape(ty: &Type) -> bool {
     let Type::Tuple(elems) = ty else {
         return false;
@@ -318,7 +319,7 @@ fn is_c_abi_tuple_shape(ty: &Type) -> bool {
         && elems.iter().all(|elem| match elem {
             Type::Int | Type::Bool | Type::Str => true,
             Type::Struct { .. } => is_c_abi_scalar_struct(elem) || is_c_abi_affine_struct(elem),
-            Type::Enum { .. } => is_c_abi_affine_user_enum(elem),
+            Type::Enum { .. } => is_c_abi_affine_user_enum(elem) || is_c_abi_scalar_user_enum(elem),
             Type::Vector { .. } => is_c_abi_scalar_vector(elem),
             Type::Tuple(_) => is_c_abi_scalar_tuple(elem) || is_c_abi_affine_tuple(elem),
             _ => false,
@@ -432,11 +433,11 @@ fn is_c_abi_affine_struct_payload(ty: &Type) -> bool {
     }
 }
 
-/// True for an affine user struct (D426, D438, D440, D442): at least one
-/// field, every field `Str`, an admissible scalar user-struct field (nested
-/// scalar user struct, scalar structural tuple, or fixed-width scalar
-/// vector), a nested affine user struct or affine-payload user enum, or an
-/// affine structural tuple, and at least one `Str` leaf recursively.
+/// True for an affine user struct (D426, D438, D440, D442, D444): at least
+/// one field, every field `Str`, an admissible scalar user-struct field
+/// (nested scalar user struct, scalar structural tuple, or fixed-width scalar
+/// vector), a nested affine user struct, scalar- or affine-payload user enum,
+/// or an affine structural tuple, and at least one `Str` leaf recursively.
 fn is_c_abi_affine_struct(ty: &Type) -> bool {
     let Type::Struct { fields, .. } = ty else {
         return false;
@@ -448,6 +449,7 @@ fn is_c_abi_affine_struct(ty: &Type) -> bool {
                 || is_c_abi_affine_tuple(field)
                 || is_c_abi_affine_struct(field)
                 || is_c_abi_affine_user_enum(field)
+                || is_c_abi_scalar_user_enum(field)
         })
         && fields.iter().any(|field| {
             *field == Type::Str
@@ -687,12 +689,12 @@ fn is_c_abi_affine_user_enum_payload(ty: &Type) -> bool {
     }
 }
 
-/// True for a user enum with the D346/D431/D437/D441/D442 affine C-ABI
+/// True for a user enum with the D346/D431/D437/D441/D442/D444 affine C-ABI
 /// profile: at least one variant, every variant field is `Str`, a nested
 /// scalar user struct, scalar structural tuple, fixed-width scalar vector,
-/// `Int`, `Bool`, a nested affine user struct or affine-payload user enum, or
-/// an affine structural tuple, and at least one `Str` leaf exists somewhere
-/// directly or through those nested affine fields.
+/// `Int`, `Bool`, a nested affine user struct, scalar- or affine-payload user
+/// enum, or an affine structural tuple, and at least one `Str` leaf exists
+/// somewhere directly or through those nested affine fields.
 fn is_c_abi_affine_user_enum(ty: &Type) -> bool {
     let Type::Enum { variants, .. } = ty else {
         return false;
@@ -705,6 +707,7 @@ fn is_c_abi_affine_user_enum(ty: &Type) -> bool {
                     || is_c_abi_affine_tuple(field)
                     || is_c_abi_affine_struct(field)
                     || is_c_abi_affine_user_enum(field)
+                    || is_c_abi_scalar_user_enum(field)
             })
         })
         && variants.iter().any(|fields| {
@@ -6235,7 +6238,7 @@ mod tests {
                     name: "E".to_string(),
                     variants: vec![vec![Type::Int]],
                 },
-                Type::Str,
+                Type::Int,
             ]),
             Type::Tuple(vec![Type::List(Box::new(Type::Int)), Type::Str]),
             Type::Tuple(vec![Type::Option(Box::new(Type::Int)), Type::Str]),
@@ -6431,7 +6434,7 @@ mod tests {
                     Type::Str,
                     Type::Enum {
                         name: "Inner".to_string(),
-                        variants: vec![vec![]],
+                        variants: vec![vec![Type::Option(Box::new(Type::Int))]],
                     },
                 ]],
             },
@@ -6528,9 +6531,9 @@ mod tests {
             assert_eq!(sig.ret_class, class);
             assert_eq!(sig.ret_ownership, AbiOwnership::CallerOwned);
         }
-        let scalar_enum = Type::Enum {
-            name: "SE".to_string(),
-            variants: vec![vec![]],
+        let bad_enum = Type::Enum {
+            name: "BadE".to_string(),
+            variants: vec![vec![Type::Option(Box::new(Type::Int))]],
         };
         for bad in [
             Type::Struct {
@@ -6543,7 +6546,7 @@ mod tests {
             },
             Type::Struct {
                 name: "BadScalarEnum".to_string(),
-                fields: vec![Type::Str, scalar_enum],
+                fields: vec![Type::Str, bad_enum],
             },
             Type::Enum {
                 name: "BadTupleEnum".to_string(),
@@ -6631,10 +6634,85 @@ mod tests {
             name: "SE".to_string(),
             variants: vec![vec![]],
         };
+        let se_str = Type::Tuple(vec![scalar_enum.clone(), Type::Str]);
+        assert_eq!(c_abi_class(&se_str), AbiClass::AffineTuple);
         for bad in [
-            Type::Tuple(vec![scalar_enum, Type::Str]),
+            Type::Tuple(vec![scalar_enum, Type::Int]),
             Type::Tuple(vec![bad_aff, Type::Str]),
             Type::Tuple(vec![small, Type::Int]),
+        ] {
+            assert_eq!(c_abi_class(&bad), AbiClass::Unsupported, "{bad}");
+        }
+    }
+
+    #[test]
+    fn classifies_affine_scalar_user_enum_fields_and_elements() {
+        let se = Type::Enum {
+            name: "SE".to_string(),
+            variants: vec![vec![]],
+        };
+        let se2 = Type::Enum {
+            name: "SE2".to_string(),
+            variants: vec![
+                vec![],
+                vec![Type::Int, Type::Bool],
+                vec![Type::Int, Type::Int, Type::Int],
+            ],
+        };
+        let tone = Type::Enum {
+            name: "Tone".to_string(),
+            variants: vec![vec![], vec![Type::Str]],
+        };
+        let slot = Type::Struct {
+            name: "Slot".to_string(),
+            fields: vec![Type::Str, se2.clone()],
+        };
+        let choice = Type::Enum {
+            name: "Choice".to_string(),
+            variants: vec![vec![Type::Str], vec![se2.clone(), Type::Int]],
+        };
+        let se_str = Type::Tuple(vec![se.clone(), Type::Str]);
+        let se2_str = Type::Tuple(vec![se2.clone(), Type::Str]);
+        let se2_tone = Type::Tuple(vec![se2, tone]);
+        for (ty, class) in [
+            (slot, AbiClass::AffineUserStruct),
+            (choice, AbiClass::AffineUserEnum),
+            (se_str, AbiClass::AffineTuple),
+            (se2_str, AbiClass::AffineTuple),
+            (se2_tone, AbiClass::AffineTuple),
+        ] {
+            let function = Function {
+                symbol: "octo_fn_affine_scalar_enum".to_string(),
+                entry: 0,
+                params: vec![(VReg(0), ty.clone())],
+                ret_ty: ty.clone(),
+                blocks: vec![Block {
+                    id: 0,
+                    insts: Vec::new(),
+                    terminator: Terminator::Return(None),
+                }],
+            };
+            let sig = function
+                .export_signature(AbiFlavor::C, "affine_scalar_enum")
+                .expect("affine scalar enum field C signature");
+            assert_eq!(sig.params[0].abi_class, class);
+            assert_eq!(sig.params[0].ownership, AbiOwnership::Owned);
+            assert_eq!(sig.ret_class, class);
+            assert_eq!(sig.ret_ownership, AbiOwnership::CallerOwned);
+        }
+        let plain_slot = Type::Struct {
+            name: "PlainSlot".to_string(),
+            fields: vec![se.clone(), Type::Int],
+        };
+        let plain_enum = Type::Enum {
+            name: "PlainE".to_string(),
+            variants: vec![vec![se.clone()]],
+        };
+        for bad in [
+            plain_slot,
+            plain_enum,
+            Type::Tuple(vec![se.clone(), Type::Int]),
+            Type::Tuple(vec![se.clone(), se]),
         ] {
             assert_eq!(c_abi_class(&bad), AbiClass::Unsupported, "{bad}");
         }

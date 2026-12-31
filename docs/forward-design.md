@@ -4051,7 +4051,10 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    LLVM/owned/wasm; D443 extends affine structural tuples to nested affine user
    struct and affine-payload user enum elements alongside scalar aggregate,
    affine tuple, and `Str` elements with recursive struct/enum row words and
-   conversion across LLVM/owned/wasm.
+   conversion across LLVM/owned/wasm; D444 extends affine user structs,
+   affine-payload user enums, and affine structural tuples to scalar-payload
+   user enum fields/elements with scalar-enum row words, tag/`Bool`
+   normalization, and zeroed inactive words across LLVM/owned/wasm.
 2. **C9.2 widen parameter/return budgets across backends.** Add SysV stack
    argument/return handling through shared `FnAbi` descriptors in LLVM and
    owned wrappers/calls, keep wasm flattening consistent, and remove
@@ -4304,7 +4307,10 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    and affine-payload user enum fields with host checks and refreshed
    snapshots; D443 adds 16 `wasm_aff_tuple_*` exports for affine structural
    tuples with affine user struct and affine-payload user enum elements with
-   host checks and refreshed snapshots.
+   host checks and refreshed snapshots; D444 adds 12
+   `wasm_aff_scalar_enum_*` exports for scalar-payload user enums as affine
+   user struct fields, affine-payload user enum fields, and affine structural
+   tuple elements with host checks and refreshed snapshots.
 
 ### C10 — Tooling, context interfaces, verification, benchmarks, and rollout
 

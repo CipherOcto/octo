@@ -2199,6 +2199,27 @@ fn collect_scalar_user_enum_uses(
                 *legacy = true;
             }
         }
+        Ty::Struct(name) if is_c_abi_affine_struct_type(ty, defs) => {
+            if let Some(def) = defs.struct_def(name) {
+                for field in &def.fields {
+                    collect_scalar_user_enum_uses(&field.ty, defs, legacy, wide);
+                }
+            }
+        }
+        Ty::Enum(name) if is_c_abi_affine_user_enum_type(ty, defs) => {
+            if let Some(def) = defs.enum_def(name) {
+                for variant in &def.variants {
+                    for field in &variant.fields {
+                        collect_scalar_user_enum_uses(field, defs, legacy, wide);
+                    }
+                }
+            }
+        }
+        Ty::Tuple(elems) if is_c_abi_affine_tuple_type(ty) => {
+            for elem in elems {
+                collect_scalar_user_enum_uses(elem, defs, legacy, wide);
+            }
+        }
         Ty::List(inner) | Ty::Option(inner) => {
             collect_scalar_user_enum_uses(inner, defs, legacy, wide);
         }
@@ -4408,6 +4429,9 @@ impl Codegen<'_> {
                             .push(self.emit_extract_cabi_flat_word(&cabi_enum, &converted, index));
                     }
                 }
+                field_ty if is_c_abi_scalar_user_enum_type(field_ty, self.defs) => {
+                    fields.extend(self.emit_cabi_scalar_user_enum_field_words(field_ty, &raw));
+                }
                 field_ty @ (Ty::Struct(_) | Ty::Tuple(_) | Ty::Vector(..)) => {
                     fields.extend(self.emit_cabi_scalar_struct_field_words(field_ty, &raw))
                 }
@@ -4539,6 +4563,16 @@ impl Codegen<'_> {
                     let enum_cabi = cabi_affine_user_enum_llvm(field_ty, self.defs);
                     let built = self.emit_build_cabi_flat_row(&enum_cabi, &slice);
                     let value = self.emit_octo_affine_user_enum_from_cabi(field_ty, &built);
+                    (Type::from(llvm_ty(elem)), value)
+                }
+                field_ty if is_c_abi_scalar_user_enum_type(field_ty, self.defs) => {
+                    let enum_words = c_abi_scalar_user_enum_c_words(
+                        c_abi_scalar_user_enum_max_fields(field_ty, self.defs)
+                            .expect("validated scalar enum element"),
+                    );
+                    let slice: Vec<String> = words[*offset..*offset + enum_words].to_vec();
+                    *offset += enum_words;
+                    let value = self.emit_octo_scalar_user_enum_from_words(field_ty, &slice);
                     (Type::from(llvm_ty(elem)), value)
                 }
                 field_ty @ (Ty::Struct(_) | Ty::Tuple(_) | Ty::Vector(..)) => {
@@ -4963,6 +4997,9 @@ impl Codegen<'_> {
                         words.push(self.emit_extract_cabi_flat_word(&cabi_enum, &converted, index));
                     }
                 }
+                field_ty if is_c_abi_scalar_user_enum_type(field_ty, self.defs) => {
+                    words.extend(self.emit_cabi_scalar_user_enum_field_words(field_ty, &extracted));
+                }
                 field_ty @ (Ty::Struct(_) | Ty::Tuple(_) | Ty::Vector(..)) => {
                     words.extend(self.emit_cabi_scalar_struct_field_words(field_ty, &extracted));
                 }
@@ -5158,6 +5195,25 @@ impl Codegen<'_> {
                     let enum_cabi = cabi_affine_user_enum_llvm(field_ty, self.defs);
                     let built = self.emit_build_cabi_flat_row(&enum_cabi, &words);
                     let field_value = self.emit_octo_affine_user_enum_from_cabi(field_ty, &built);
+                    self.ins(Instruction::insert_value(
+                        next.clone(),
+                        Type::from(ll.clone()),
+                        Value::from(base),
+                        Type::from(llvm_ty(field_ty)),
+                        Value::from(field_value),
+                        index as u32,
+                    ));
+                }
+                field_ty if is_c_abi_scalar_user_enum_type(field_ty, self.defs) => {
+                    let enum_words = c_abi_scalar_user_enum_c_words(
+                        c_abi_scalar_user_enum_max_fields(field_ty, self.defs)
+                            .expect("validated scalar enum field"),
+                    );
+                    let words: Vec<String> = (0..enum_words)
+                        .map(|leaf| self.emit_extract_cabi_flat_word(&cabi, value, word + leaf))
+                        .collect();
+                    word += enum_words;
+                    let field_value = self.emit_octo_scalar_user_enum_from_words(field_ty, &words);
                     self.ins(Instruction::insert_value(
                         next.clone(),
                         Type::from(ll.clone()),
@@ -5414,6 +5470,31 @@ impl Codegen<'_> {
         current
     }
 
+    /// Flatten one scalar-payload user enum (`Ty::Enum`, D343, D418, D444)
+    /// into its fixed-width C-ABI row words (`%T.CEnum` for zero/one-field
+    /// enums, `%T.CEnum_<Name>` otherwise): word 0 is the variant tag and
+    /// each later word is one flattened scalar leaf of the active variant,
+    /// zeroing inactive words.
+    fn emit_cabi_scalar_user_enum_field_words(&mut self, ty: &Ty, value: &str) -> Vec<String> {
+        let converted = self.emit_cabi_scalar_user_enum_from_octo(ty, value);
+        let cabi = cabi_scalar_user_enum_llvm(ty, self.defs);
+        let max_fields =
+            c_abi_scalar_user_enum_max_fields(ty, self.defs).expect("validated scalar enum");
+        let words = c_abi_scalar_user_enum_c_words(max_fields);
+        (0..words)
+            .map(|index| self.emit_extract_cabi_flat_word(&cabi, &converted, index))
+            .collect()
+    }
+
+    /// Rebuild one scalar-payload user enum (`Ty::Enum`, D343, D418, D444)
+    /// from its fixed-width C-ABI row words, normalizing out-of-range tags to
+    /// the last variant and `Bool` leaves to `0`/`1`.
+    fn emit_octo_scalar_user_enum_from_words(&mut self, ty: &Ty, words: &[String]) -> String {
+        let cabi = cabi_scalar_user_enum_llvm(ty, self.defs);
+        let built = self.emit_build_cabi_flat_row(&cabi, words);
+        self.emit_octo_scalar_user_enum_from_cabi(ty, &built)
+    }
+
     /// Emit the flattened C payload words for one affine user-enum variant
     /// from the internal enum value (D346, D431, D437, D441), zero-padding
     /// through `payload_words`. Unit variants produce all zeros, each active
@@ -5549,6 +5630,8 @@ impl Codegen<'_> {
                 for index in 0..enum_words {
                     words.push(self.emit_extract_cabi_flat_word(&cabi_enum, &converted, index));
                 }
+            } else if is_c_abi_scalar_user_enum_type(field_ty, self.defs) {
+                words.extend(self.emit_cabi_scalar_user_enum_field_words(field_ty, &field));
             } else {
                 words.extend(self.emit_cabi_scalar_struct_field_words(field_ty, &field));
             }
@@ -5835,6 +5918,26 @@ impl Codegen<'_> {
                     let enum_cabi = cabi_affine_user_enum_llvm(field_ty, self.defs);
                     let built = self.emit_build_cabi_flat_row(&enum_cabi, &raw_words);
                     let rebuilt = self.emit_octo_affine_user_enum_from_cabi(field_ty, &built);
+                    (Type::from(llvm_ty(field_ty)), rebuilt)
+                } else if is_c_abi_scalar_user_enum_type(field_ty, self.defs) {
+                    let enum_words = c_abi_scalar_user_enum_c_words(
+                        c_abi_scalar_user_enum_max_fields(field_ty, self.defs)
+                            .expect("validated scalar enum field"),
+                    );
+                    let raw_words: Vec<String> = (0..enum_words)
+                        .map(|leaf| {
+                            let raw = self.new_temp();
+                            self.ins(Instruction::extract_value(
+                                raw.clone(),
+                                Type::named(cabi.clone()),
+                                Value::from(value),
+                                (1 + word + leaf) as u32,
+                            ));
+                            raw
+                        })
+                        .collect();
+                    word += enum_words;
+                    let rebuilt = self.emit_octo_scalar_user_enum_from_words(field_ty, &raw_words);
                     (Type::from(llvm_ty(field_ty)), rebuilt)
                 } else {
                     let leaves = c_abi_scalar_struct_field_leaf_count(field_ty, self.defs)
@@ -20382,5 +20485,101 @@ def main():
             wasm_library.contains("%T.CTupleAffine7 = type { i64, i64, i64, i64, i64, i64, i64 }")
         );
         assert!(wasm_library.contains("\"wasm-export-name\"=\"lt_echo\""));
+    }
+
+    #[test]
+    fn emits_c_abi_affine_scalar_user_enum_fields_and_elements() {
+        let program = crate::compile_to_mir(
+            r#"enum SE:
+    A
+
+enum SE2:
+    Empty
+    Pair(Int, Bool)
+    Wide(Int, Int, Int)
+
+struct Slot:
+    text: Str
+    e: SE2
+
+enum Choice:
+    A(Str)
+    B(SE2, Int)
+
+extern "C":
+    def host_slot(x: Slot) -> Slot
+    def host_choice(x: Choice) -> Choice
+    def host_sec(x: (SE2, Str)) -> (SE2, Str)
+    def host_mix(x: (SE, Int, Str)) -> (SE, Int, Str)
+    def host_opt(x: Option[(SE2, Str)]) -> Option[(SE2, Str)]
+    def host_rows(xs: List[(SE2, Str)]) -> List[(SE2, Str)]
+
+export "C" def slot_echo(x: Slot) -> Slot:
+    return x
+
+export "C" def choice_echo(x: Choice) -> Choice:
+    return x
+
+export "C" def sec_echo(x: (SE2, Str)) -> (SE2, Str):
+    return x
+
+export "C" def mix_echo(x: (SE, Int, Str)) -> (SE, Int, Str):
+    return x
+
+export "C" def opt_echo(x: Option[(SE2, Str)]) -> Option[(SE2, Str)]:
+    return x
+
+export "C" def rows_echo(xs: List[(SE2, Str)]) -> List[(SE2, Str)]:
+    return xs
+
+def main():
+    s: Slot = host_slot(Slot("a" + "b", SE2.Wide(1, 2, 3)))
+    print(s.text)
+    c: Choice = host_choice(Choice.B(SE2.Pair(4, True), 5))
+    print(0)
+    t: (SE2, Str) = host_sec((SE2.Wide(6, 7, 8), "c" + "d"))
+    print(t.1)
+    m: (SE, Int, Str) = host_mix((SE.A, 9, "e" + "f"))
+    print(m.2)
+    o: Option[(SE2, Str)] = host_opt(Some((SE2.Empty, "g" + "h")))
+    print(0)
+    rows: List[(SE2, Str)] = [(SE2.Empty, "i" + "j")]
+    out_rows: List[(SE2, Str)] = host_rows(rows)
+    print(len(out_rows))
+"#,
+            "test.octo",
+        )
+        .expect("compile affine scalar enum field fixture");
+        let library = emit_library(&program);
+        for ty in [
+            "%T.CEnum = type { i64, i64 }",
+            "%T.CEnum_SE2 = type { i64, i64, i64, i64 }",
+            "%T.CStructAffine_Slot = type { i64, i64, i64, i64, i64, i64 }",
+            "%T.CEnumAffine_Choice = type { i64, i64, i64, i64, i64, i64 }",
+            "%T.CTupleAffine6 = type { i64, i64, i64, i64, i64, i64 }",
+            "%T.CTupleAffine5 = type { i64, i64, i64, i64, i64 }",
+            "%T.COptionTuple_A6 = type { i64, i64, i64, i64, i64, i64, i64 }",
+        ] {
+            assert!(library.contains(ty), "missing {ty}");
+        }
+        for decl in [
+            "declare void @host_slot(ptr sret(%T.CStructAffine_Slot) align 8, ptr byval(%T.CStructAffine_Slot) align 8)",
+            "declare void @host_choice(ptr sret(%T.CEnumAffine_Choice) align 8, ptr byval(%T.CEnumAffine_Choice) align 8)",
+            "declare void @host_sec(ptr sret(%T.CTupleAffine6) align 8, ptr byval(%T.CTupleAffine6) align 8)",
+            "declare void @host_mix(ptr sret(%T.CTupleAffine5) align 8, ptr byval(%T.CTupleAffine5) align 8)",
+            "declare void @host_opt(ptr sret(%T.COptionTuple_A6) align 8, ptr byval(%T.COptionTuple_A6) align 8)",
+        ] {
+            assert!(library.contains(decl), "missing {decl}");
+        }
+        assert!(library.contains("define %T.CList @rows_echo(%T.CList %arg0)"));
+        assert!(library.contains("call ptr @octo_str_clone"));
+        assert!(library.contains("icmp eq i64"));
+        let executable = emit(&program);
+        assert!(
+            executable.contains("%T.CStructAffine_Slot = type { i64, i64, i64, i64, i64, i64 }")
+        );
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(wasm_library.contains("%T.CEnum_SE2 = type { i64, i64, i64, i64 }"));
+        assert!(wasm_library.contains("\"wasm-export-name\"=\"slot_echo\""));
     }
 }

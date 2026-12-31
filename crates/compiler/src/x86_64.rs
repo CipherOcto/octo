@@ -646,12 +646,13 @@ fn c_abi_scalar_user_enum_variant_count(program: &mir::Program, ty: &Ty) -> usiz
 }
 
 /// True for an affine-payload user enum (`Ty::Enum`, D346, D431, D437,
-/// D441, D442): the definition exists with at least one variant, every
+/// D441, D442, D444): the definition exists with at least one variant, every
 /// variant field is `Str`, an admissible scalar user-struct field (`Int`,
 /// `Bool`, nested scalar user struct, scalar structural tuple, or
-/// fixed-width scalar vector), a nested affine user struct or affine-payload
-/// user enum, or an affine structural tuple, and at least one `Str` leaf
-/// exists somewhere directly or through those nested affine fields.
+/// fixed-width scalar vector), a nested affine user struct, scalar- or
+/// affine-payload user enum, or an affine structural tuple, and at least one
+/// `Str` leaf exists somewhere directly or through those nested affine
+/// fields.
 fn c_abi_affine_user_enum_ty(program: &mir::Program, ty: &Ty) -> bool {
     let Ty::Enum(name) = ty else {
         return false;
@@ -666,6 +667,7 @@ fn c_abi_affine_user_enum_ty(program: &mir::Program, ty: &Ty) -> bool {
                     || c_abi_scalar_struct_field_ty(program, field)
                     || c_abi_affine_struct_ty(program, field)
                     || c_abi_affine_user_enum_ty(program, field)
+                    || c_abi_scalar_user_enum_ty(program, field)
                     || (c_abi_affine_tuple_ty(field)
                         && c_abi_tuple_c_qwords(program, field).is_some())
             })
@@ -680,11 +682,11 @@ fn c_abi_affine_user_enum_ty(program: &mir::Program, ty: &Ty) -> bool {
         })
 }
 
-/// C-ABI qword count of an affine user enum (D431, D437, D441, D442): one
-/// tag word plus the widest variant's flattened C payload words (one word per
-/// scalar leaf, two per `Str`, the recursive row words per nested affine
-/// struct, affine enum, or affine structural tuple field), padded to at least
-/// three words.
+/// C-ABI qword count of an affine user enum (D431, D437, D441, D442, D444):
+/// one tag word plus the widest variant's flattened C payload words (one word
+/// per scalar leaf, two per `Str`, the recursive row words per nested affine
+/// struct, affine enum, scalar enum, or affine structural tuple field),
+/// padded to at least three words.
 fn c_abi_affine_user_enum_c_qwords(program: &mir::Program, ty: &Ty) -> usize {
     let Ty::Enum(name) = ty else {
         unreachable!("affine user enum type expected")
@@ -710,6 +712,8 @@ fn c_abi_affine_user_enum_c_qwords(program: &mir::Program, ty: &Ty) -> usize {
                         c_abi_affine_struct_c_qwords(program, field)
                     } else if c_abi_affine_user_enum_ty(program, field) {
                         c_abi_affine_user_enum_c_qwords(program, field)
+                    } else if c_abi_scalar_user_enum_ty(program, field) {
+                        c_abi_scalar_user_enum_c_qwords(program, field)
                     } else {
                         c_abi_scalar_struct_field_leaf_count(program, field)
                     }
@@ -1158,13 +1162,13 @@ fn c_abi_scalar_struct_qwords(program: &mir::Program, ty: &Ty) -> usize {
         .expect("validated scalar struct")
 }
 
-/// True for an affine user struct (`Ty::Struct`, D426, D438, D440, D442):
-/// the definition exists with at least one field, every field is `Str`, an
-/// admissible scalar user-struct field (nested scalar user struct, scalar
-/// structural tuple, or fixed-width scalar vector), a nested affine user
-/// struct or affine-payload user enum, or an affine structural tuple, and at
-/// least one `Str` leaf is present recursively. Such a struct maps to a
-/// memory-passed `%T.CStructAffine_<Name>` C row.
+/// True for an affine user struct (`Ty::Struct`, D426, D438, D440, D442,
+/// D444): the definition exists with at least one field, every field is
+/// `Str`, an admissible scalar user-struct field (nested scalar user struct,
+/// scalar structural tuple, or fixed-width scalar vector), a nested affine
+/// user struct, scalar- or affine-payload user enum, or an affine structural
+/// tuple, and at least one `Str` leaf is present recursively. Such a struct
+/// maps to a memory-passed `%T.CStructAffine_<Name>` C row.
 fn c_abi_affine_struct_ty(program: &mir::Program, ty: &Ty) -> bool {
     let Ty::Struct(name) = ty else {
         return false;
@@ -1178,6 +1182,7 @@ fn c_abi_affine_struct_ty(program: &mir::Program, ty: &Ty) -> bool {
                 || c_abi_scalar_struct_field_ty(program, &field.ty)
                 || c_abi_affine_struct_ty(program, &field.ty)
                 || c_abi_affine_user_enum_ty(program, &field.ty)
+                || c_abi_scalar_user_enum_ty(program, &field.ty)
                 || (c_abi_affine_tuple_ty(&field.ty)
                     && c_abi_tuple_c_qwords(program, &field.ty).is_some())
         })
@@ -1202,10 +1207,11 @@ fn c_abi_affine_struct_fields(program: &mir::Program, ty: &Ty) -> Vec<Ty> {
     def.fields.iter().map(|field| field.ty.clone()).collect()
 }
 
-/// C-ABI qword count of an affine user struct row (D426, D438, D440, D442):
-/// one word per flattened scalar leaf, two words per `Str` field, the
-/// recursive row words per nested affine user struct, affine-payload user
-/// enum, or affine structural tuple field, and at least three words.
+/// C-ABI qword count of an affine user struct row (D426, D438, D440, D442,
+/// D444): one word per flattened scalar leaf, two words per `Str` field, the
+/// recursive row words per nested affine user struct, affine-payload or
+/// scalar-payload user enum, or affine structural tuple field, and at least
+/// three words.
 fn c_abi_affine_struct_c_qwords(program: &mir::Program, ty: &Ty) -> usize {
     c_abi_affine_struct_fields(program, ty)
         .iter()
@@ -1218,6 +1224,8 @@ fn c_abi_affine_struct_c_qwords(program: &mir::Program, ty: &Ty) -> usize {
                 c_abi_affine_struct_c_qwords(program, field_ty)
             } else if c_abi_affine_user_enum_ty(program, field_ty) {
                 c_abi_affine_user_enum_c_qwords(program, field_ty)
+            } else if c_abi_scalar_user_enum_ty(program, field_ty) {
+                c_abi_scalar_user_enum_c_qwords(program, field_ty)
             } else {
                 c_abi_scalar_struct_field_leaf_count(program, field_ty)
             }
@@ -14316,6 +14324,97 @@ impl<'a> Emitter<'a> {
         self.emit_wide_scalar_user_enum_row_at(elem_ty, src, 0, dst, 0, prefix);
     }
 
+    /// Normalize a scalar-payload user-enum row at byte offsets from `src`
+    /// into `dst` (D418, D444), using only `r9`/`r11` as scratch so `r8`,
+    /// `rdx`, and other base registers stay intact for nested conversions.
+    /// The normalized tag maps out-of-range tags to the last variant, active
+    /// `Int` fields copy, active `Bool` fields normalize to `0`/`1`,
+    /// inactive payload words zero, and any padding words through
+    /// `dst_words` zero.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_nested_scalar_user_enum_row_at(
+        &mut self,
+        elem_ty: &Ty,
+        src: &str,
+        src_off: usize,
+        dst: &str,
+        dst_off: usize,
+        prefix: &str,
+        dst_words: usize,
+    ) {
+        let mem = |base: &str, off: usize| -> String {
+            if off == 0 {
+                format!("[{base}]")
+            } else {
+                format!("[{base} + {off}]")
+            }
+        };
+        let count = c_abi_scalar_user_enum_variant_count(self.program, elem_ty);
+        let max_fields = c_abi_scalar_user_enum_max_fields(self.program, elem_ty);
+        let last = count - 1;
+        let have_tag = self.label(&format!("{prefix}_nwtag"));
+        let done = self.label(&format!("{prefix}_nwdone"));
+        let _ = writeln!(self.out, "  mov r9, qword ptr {}", mem(src, src_off));
+        let _ = writeln!(self.out, "  mov r11, {last}");
+        for index in 0..last {
+            let skip = self.label(&format!("{prefix}_nwtag_skip"));
+            let _ = writeln!(self.out, "  cmp r9, {index}");
+            let _ = writeln!(self.out, "  jne {skip}");
+            let _ = writeln!(self.out, "  mov r11, {index}");
+            let _ = writeln!(self.out, "  jmp {have_tag}");
+            let _ = writeln!(self.out, "{skip}:");
+        }
+        let _ = writeln!(self.out, "{have_tag}:");
+        let _ = writeln!(self.out, "  mov qword ptr {}, r11", mem(dst, dst_off));
+        let labels: Vec<String> = (0..count)
+            .map(|index| self.label(&format!("{prefix}_nwvar_{index}")))
+            .collect();
+        for index in 0..last {
+            let _ = writeln!(self.out, "  cmp r11, {index}");
+            let _ = writeln!(self.out, "  je {}", labels[index]);
+        }
+        let _ = writeln!(self.out, "  jmp {}", labels[last]);
+        for (index, label) in labels.iter().enumerate() {
+            let _ = writeln!(self.out, "{label}:");
+            let leaves = c_abi_scalar_user_enum_variant_leaf_bools(self.program, elem_ty, index);
+            for field in 0..max_fields {
+                let offset = (1 + field) * 8;
+                if let Some(is_bool) = leaves.get(field) {
+                    let _ = writeln!(
+                        self.out,
+                        "  mov r9, qword ptr {}",
+                        mem(src, src_off + offset)
+                    );
+                    if *is_bool {
+                        let _ = writeln!(self.out, "  test r9, r9");
+                        let _ = writeln!(self.out, "  setne r9b");
+                        let _ = writeln!(self.out, "  movzx r9d, r9b");
+                    }
+                    let _ = writeln!(
+                        self.out,
+                        "  mov qword ptr {}, r9",
+                        mem(dst, dst_off + offset)
+                    );
+                } else {
+                    let _ = writeln!(
+                        self.out,
+                        "  mov qword ptr {}, 0",
+                        mem(dst, dst_off + offset)
+                    );
+                }
+            }
+            let _ = writeln!(self.out, "  jmp {done}");
+        }
+        let _ = writeln!(self.out, "{done}:");
+        for field in (1 + max_fields)..dst_words {
+            let _ = writeln!(
+                self.out,
+                "  mov qword ptr {}, 0",
+                mem(dst, dst_off + field * 8)
+            );
+        }
+    }
+
     /// Emit one 16-byte C-ABI scalar user enum row to the internal enum row
     /// (D343). The C row is `{ tag, payload }`; tags outside
     /// `0..variant_count-1` normalize to the last variant, and `Bool` payloads
@@ -16630,6 +16729,23 @@ impl<'a> Emitter<'a> {
                     );
                     c_off += enum_words;
                 }
+                field_ty if c_abi_scalar_user_enum_ty(self.program, field_ty) => {
+                    let c_words = c_abi_scalar_user_enum_c_qwords(self.program, field_ty);
+                    let internal_words = enum_info_ty(self.program, field_ty)
+                        .expect("validated scalar enum")
+                        .qwords;
+                    let nested_prefix = self.fresh_prefix("affstruct_scenum");
+                    self.emit_nested_scalar_user_enum_row_at(
+                        field_ty,
+                        src,
+                        c_byte,
+                        dst,
+                        int_byte,
+                        &nested_prefix,
+                        internal_words,
+                    );
+                    c_off += c_words;
+                }
                 field_ty @ (Ty::Struct(_) | Ty::Tuple(_) | Ty::Vector(..)) => {
                     let mut bools = Vec::new();
                     c_abi_scalar_struct_field_leaf_bools(self.program, field_ty, &mut bools);
@@ -16801,6 +16917,20 @@ impl<'a> Emitter<'a> {
                         saved_dst,
                     );
                     c_off += enum_words;
+                }
+                field_ty if c_abi_scalar_user_enum_ty(self.program, field_ty) => {
+                    let c_words = c_abi_scalar_user_enum_c_qwords(self.program, field_ty);
+                    let nested_prefix = self.fresh_prefix("affstruct_scenum");
+                    self.emit_nested_scalar_user_enum_row_at(
+                        field_ty,
+                        src,
+                        int_byte,
+                        dst,
+                        c_byte,
+                        &nested_prefix,
+                        c_words,
+                    );
+                    c_off += c_words;
                 }
                 field_ty @ (Ty::Struct(_) | Ty::Tuple(_) | Ty::Vector(..)) => {
                     let mut bools = Vec::new();
@@ -17260,6 +17390,23 @@ impl<'a> Emitter<'a> {
                     );
                     c_off += enum_words;
                 }
+                Ty::Enum(_) if c_abi_scalar_user_enum_ty(self.program, &field_ty) => {
+                    let c_words = c_abi_scalar_user_enum_c_qwords(self.program, &field_ty);
+                    let internal_words = enum_info_ty(self.program, &field_ty)
+                        .expect("validated scalar enum")
+                        .qwords;
+                    let nested_prefix = self.fresh_prefix("afftuple_scenum");
+                    self.emit_nested_scalar_user_enum_row_at(
+                        &field_ty,
+                        src,
+                        c_byte,
+                        dst,
+                        int_byte,
+                        &nested_prefix,
+                        internal_words,
+                    );
+                    c_off += c_words;
+                }
                 elem_ty @ (Ty::Struct(_) | Ty::Tuple(_) | Ty::Vector(..)) => {
                     let mut bools = Vec::new();
                     c_abi_scalar_struct_field_leaf_bools(self.program, elem_ty, &mut bools);
@@ -17405,6 +17552,20 @@ impl<'a> Emitter<'a> {
                         saved_dst,
                     );
                     c_off += enum_words;
+                }
+                Ty::Enum(_) if c_abi_scalar_user_enum_ty(self.program, &field_ty) => {
+                    let c_words = c_abi_scalar_user_enum_c_qwords(self.program, &field_ty);
+                    let nested_prefix = self.fresh_prefix("afftuple_scenum");
+                    self.emit_nested_scalar_user_enum_row_at(
+                        &field_ty,
+                        src,
+                        int_byte,
+                        dst,
+                        c_byte,
+                        &nested_prefix,
+                        c_words,
+                    );
+                    c_off += c_words;
                 }
                 elem_ty @ (Ty::Struct(_) | Ty::Tuple(_) | Ty::Vector(..)) => {
                     let mut bools = Vec::new();
@@ -18466,6 +18627,23 @@ impl<'a> Emitter<'a> {
                     );
                     word += enum_words;
                 }
+                field_ty if c_abi_scalar_user_enum_ty(self.program, field_ty) => {
+                    let c_words = c_abi_scalar_user_enum_c_qwords(self.program, field_ty);
+                    let internal_words = enum_info_ty(self.program, field_ty)
+                        .expect("validated scalar enum")
+                        .qwords;
+                    let nested_prefix = self.fresh_prefix("affenum_scenum");
+                    self.emit_nested_scalar_user_enum_row_at(
+                        field_ty,
+                        src,
+                        c_byte,
+                        dst,
+                        int_byte,
+                        &nested_prefix,
+                        internal_words,
+                    );
+                    word += c_words;
+                }
                 field_ty @ (Ty::Struct(_) | Ty::Tuple(_) | Ty::Vector(..)) => {
                     let mut bools = Vec::new();
                     c_abi_scalar_struct_field_leaf_bools(self.program, field_ty, &mut bools);
@@ -18693,6 +18871,20 @@ impl<'a> Emitter<'a> {
                         saved_dst,
                     );
                     word += enum_words;
+                }
+                field_ty if c_abi_scalar_user_enum_ty(self.program, field_ty) => {
+                    let c_words = c_abi_scalar_user_enum_c_qwords(self.program, field_ty);
+                    let nested_prefix = self.fresh_prefix("affenum_scenum");
+                    self.emit_nested_scalar_user_enum_row_at(
+                        field_ty,
+                        src,
+                        int_byte,
+                        dst,
+                        c_byte,
+                        &nested_prefix,
+                        c_words,
+                    );
+                    word += c_words;
                 }
                 field_ty @ (Ty::Struct(_) | Ty::Tuple(_) | Ty::Vector(..)) => {
                     let mut bools = Vec::new();
@@ -27101,6 +27293,110 @@ def main():
             lower(&program).expect("affine tuple struct/enum externs lower twice");
         assert_eq!(executable, executable_second);
         for symbol in ["host_lt", "host_opt", "host_rows", "host_shelf"] {
+            assert!(
+                executable.contains(&format!("call {symbol}@PLT")),
+                "missing extern call {symbol}"
+            );
+        }
+        assert!(executable.contains("call octo_str_clone@PLT"));
+    }
+
+    #[test]
+    fn lowers_c_abi_affine_scalar_user_enum_fields_and_elements_deterministically() {
+        let source = r#"enum SE:
+    A
+
+enum SE2:
+    Empty
+    Pair(Int, Bool)
+    Wide(Int, Int, Int)
+
+struct Slot:
+    text: Str
+    e: SE2
+
+enum Choice:
+    A(Str)
+    B(SE2, Int)
+
+extern "C":
+    def host_slot(x: Slot) -> Slot
+    def host_choice(x: Choice) -> Choice
+    def host_sec(x: (SE2, Str)) -> (SE2, Str)
+    def host_mix(x: (SE, Int, Str)) -> (SE, Int, Str)
+    def host_opt(x: Option[(SE2, Str)]) -> Option[(SE2, Str)]
+    def host_rows(xs: List[(SE2, Str)]) -> List[(SE2, Str)]
+
+export "C" def slot_echo(x: Slot) -> Slot:
+    return x
+
+export "C" def choice_echo(x: Choice) -> Choice:
+    return x
+
+export "C" def sec_echo(x: (SE2, Str)) -> (SE2, Str):
+    return x
+
+export "C" def mix_echo(x: (SE, Int, Str)) -> (SE, Int, Str):
+    return x
+
+export "C" def opt_echo(x: Option[(SE2, Str)]) -> Option[(SE2, Str)]:
+    return x
+
+export "C" def rows_echo(xs: List[(SE2, Str)]) -> List[(SE2, Str)]:
+    return xs
+
+def main():
+    s: Slot = host_slot(Slot("a" + "b", SE2.Wide(1, 2, 3)))
+    print(s.text)
+    c: Choice = host_choice(Choice.B(SE2.Pair(4, True), 5))
+    print(0)
+    t: (SE2, Str) = host_sec((SE2.Wide(6, 7, 8), "c" + "d"))
+    print(t.1)
+    m: (SE, Int, Str) = host_mix((SE.A, 9, "e" + "f"))
+    print(m.2)
+    o: Option[(SE2, Str)] = host_opt(Some((SE2.Empty, "g" + "h")))
+    print(0)
+    rows: List[(SE2, Str)] = [(SE2.Empty, "i" + "j")]
+    out_rows: List[(SE2, Str)] = host_rows(rows)
+    print(len(out_rows))
+"#;
+        let program = compile(source);
+        let library = lower_library(&program).expect("affine scalar enum exports lower");
+        let second = lower_library(&program).expect("affine scalar enum exports lower twice");
+        assert_eq!(library, second);
+        for name in [
+            "slot_echo",
+            "choice_echo",
+            "sec_echo",
+            "mix_echo",
+            "opt_echo",
+            "rows_echo",
+        ] {
+            assert!(
+                library.contains(&format!(".globl {name}\n.type {name}, @function\n{name}:")),
+                "missing wrapper {name}"
+            );
+        }
+        assert!(library.contains("setne r9b"));
+        assert!(library.contains("movzx r9d, r9b"));
+        assert!(library.contains("call octo_str_clone@PLT"));
+        assert!(library.contains("call octo_alloc@PLT"));
+        assert!(library.contains("call octo_free@PLT"));
+        assert!(
+            !library.contains("mov rdi, qword ptr [rdi +"),
+            "affine scalar enum conversion must keep base registers intact"
+        );
+        let executable = lower(&program).expect("affine scalar enum externs lower");
+        let executable_second = lower(&program).expect("affine scalar enum externs lower twice");
+        assert_eq!(executable, executable_second);
+        for symbol in [
+            "host_slot",
+            "host_choice",
+            "host_sec",
+            "host_mix",
+            "host_opt",
+            "host_rows",
+        ] {
             assert!(
                 executable.contains(&format!("call {symbol}@PLT")),
                 "missing extern call {symbol}"

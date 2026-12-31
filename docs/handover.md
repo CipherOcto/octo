@@ -321,7 +321,13 @@ tests, and 16 `wasm_payload_*` exports, and D430 extends mixed plain
 values and list rows with two-word plain side rows, `Bool` normalization,
 widened `%T.CResultStruct_<Ok>_<Err>` rows, shared `abi.rs` SysV placement,
 LLVM/owned/wasm conversions, differential tests, and 19
-`wasm_mixed_struct_*` exports.
+`wasm_mixed_struct_*` exports, and D431 generalizes affine-payload user enum
+variants to any number of `Int`/`Bool`/`Str` fields (at least one `Str` field
+somewhere) with flattened per-field C rows (`%T.CEnumAffine_<Name>` when
+wider than three words), widened `%T.COptionEnum_<Name>`/
+`%T.CResultEnum_<Ok>_<Err>` payload rows, shared `abi.rs` SysV placement,
+LLVM/owned/wasm conversions, differential tests, and 12 `wasm_mf_*`
+exports.
 
 The canonical pipeline is:
 
@@ -335,7 +341,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-31, current D430 suite):
+Measured on the current host (2026-12-31, current D431 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -355,13 +361,13 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 559 |
+| compiler unit tests | 561 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
 | trace cases | 48 |
 | prove cases | 240 |
-| wasm C exports | 385 |
+| wasm C exports | 397 |
 <!-- octo-dev counts end -->
 
 Self-contained verification commands:
@@ -1321,6 +1327,7 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   as `Option`/`Result` payload values and list rows including mixed
   scalar/affine-enum and plain `Int`/`Bool` `Result` sides (D429), mixed
   plain `Int`/`Bool` and scalar/affine user-struct `Result` sides (D430),
+  multi-field affine-payload user enum variants (D431),
   struct- and tuple-payload `Option`/`Result` values and list rows over any
   scalar struct field count or scalar tuple arity, including recursively
   nested scalar structured tuples flattened to their scalar leaves (D420/D423),
@@ -2118,13 +2125,15 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   cloned or consumed; reverse conversions stay branchless because inactive
   payloads are not dropped. Owned conversions use
   `emit_enum_side_from_c`/`to_c`, `emit_enum_option_row_from_c`/`to_c`, and
-  `emit_enum_result_row_from_c`/`to_c`: `from_c` keeps src `rdi` and dst
-  `rcx`, `to_c` keeps src `rdi` and dst `rdx`, affine dispatch saves
-  src/len/dst in conv slots 5/6/7 across `octo_str_clone`, and each row
-  helper restores its destination register. `emit_affine_user_enum_c_case`
-  must write `Bool` payloads via `r11` (not `rsi`) so internal dispatch
-  preserves `rsi`; `emit_internal_enum_enum_list_row` threads `base`/`depth`
-  into those conv slots. Wasm32 exposes affine-enum `Option`/`Result` values
+  `emit_enum_result_row_from_c`/`to_c`: `from_c` carries the C side base in
+  `r8` and internal side base in `rdx`, `to_c` carries internal base in `r8`
+  and C base in `rdx`, affine dispatch saves `r8`/`rdx` in its two scratch
+  slots across `octo_str_clone`, and each row helper restores its
+  destination register. D431 replaced the fixed one-field cases with
+  `emit_affine_user_enum_c_case_body`/`emit_affine_user_enum_c_row_case_body`
+  walking flattened C words against `enum_info_ty` field offsets and zeroing
+  inactive/trailing words; `emit_internal_enum_enum_list_row` threads
+  `base`/`depth` into conv slots 5/6 for list-row dispatch saves. Wasm32 exposes affine-enum `Option`/`Result` values
   as out-buffer pointers plus flattened row-word `i64` BigInt arguments and
   list rows through `%T.CList`, while explicit `Str` export params remain
   borrowed CStr `(ptr i32 Number, len i64 BigInt)`; hosts free returned
@@ -2148,6 +2157,25 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   `CallArg::Owned(OwnedVal::Local)` and owned codegen clears the enum drop
   flag after conversion while transferring/cloning only the active `Str`
   side.
+- **Owned multi-field affine user-enum pitfalls (D431):**
+  `abi.rs::is_c_abi_affine_user_enum_type` accepts any variant field list of
+  `Int`/`Bool`/`Str` with at least one `Str` field somewhere;
+  `c_abi_affine_user_enum_c_words` is `max(3, 1 + widest variant C payload
+  words)` (one word per `Int`/`Bool`, two per `Str`) and
+  `c_abi_affine_user_enum_passing` always uses memory placement. Rows that
+  fit three words keep `%T.CEnumAffine`; wider rows use
+  `%T.CEnumAffine_<Name>` and `llvm_ir.rs::cabi_affine_user_enum_llvm` is the
+  single type selector. Owned `x86_64.rs::c_abi_affine_user_enum_c_qwords`
+  must agree with the shared width; `type_scratch_qwords` reserves
+  `c_words + 2` qwords per scratch block so dispatch save slots fit;
+  `emit_c_affine_user_enum_dispatch` takes the C row base in `r8` and the
+  internal base in `rdx`, while
+  `emit_affine_user_enum_internal_dispatch` takes the internal base in `r8`
+  and the C base in `rdx` and saves both across `octo_str_clone`. C-stride
+  list rows use `c_words * 8` against internal stride
+  `enum_info_ty(...).qwords * 8`; option/result side helpers thread two
+  dispatch save slots and pad trailing C words to the wider sibling side.
+  All existing D346/D347 three-word fixtures stay on `%T.CEnumAffine`.
 - **Owned nested vector-list pitfalls (D342):** `nested_list_shape` and
   `nested_list_ty_value_ok` accept fixed-width vector leaves when
   `vector_parts` succeeds, with strides `lanes * 8`; vector leaves are copy
@@ -2499,7 +2527,11 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   `%T.CResultStruct_<Ok>_<Err>` rows of 3/4/5 words for narrow/wide/affine
   structs with two-word plain sides, flattened row-word arguments and
   matching C list strides while explicit `Str` params use `(ptr i32, len
-  i64)`), use
+  i64)`), multi-field affine user-enum values, `Option`/`Result` payloads,
+  and list rows (D431: 56-byte `%T.CEnumAffine_<Name>` / 64-byte
+  `%T.COptionEnum_<Name>`/`%T.CResultEnum_<Ok>_<Err>` out buffers plus
+  flattened row-word arguments and matching C list strides while explicit
+  `Str` params use `(ptr i32, len i64)`), use
   the same 24-byte or widened out buffer convention and
   flattened `(tag, inner tag, payload)` JS arguments, normalizing outer/inner
   tags and `Bool` payloads and zeroing inactive `None` inner words in both
@@ -2982,8 +3014,16 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D430 is the latest recorded slice (mixed plain `Int`/`Bool` and scalar or
-affine user-struct `Result` C-ABI sides as standalone values and list rows:
+D431 is the latest recorded slice (multi-field affine-payload user enum
+variants with any number of `Int`/`Bool`/`Str` fields per variant and at
+least one `Str` field somewhere: flattened per-field C rows of
+`max(3, 1 + widest variant words)` with `%T.CEnumAffine_<Name>` for wider
+rows, widened `%T.COptionEnum_<Name>`/`%T.CResultEnum_<Ok>_<Err>` payload
+rows, per-field LLVM/owned conversions with `Str` transfer/clone and `Bool`
+normalization, resolver acceptance and updated hints, backend differential
+fixtures, and 12 new `wasm_mf_*` exports with host checks and refreshed
+snapshots), following D430 (mixed plain `Int`/`Bool` and scalar or affine
+user-struct `Result` C-ABI sides as standalone values and list rows:
 two-word `{value, 0}` plain side rows with `Bool` normalization, widened
 `%T.CResultStruct_<Ok>_<Err>` rows with plain-side tags, active-side padding
 and inactive/short-side zeroing, legacy `%T.CResultStruct` reuse for narrow

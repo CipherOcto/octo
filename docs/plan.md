@@ -1154,7 +1154,14 @@ semantics, tests, and measurements.
      and scalar/affine user-struct `Result` C-ABI sides as standalone values
      and list rows with two-word plain side rows, widened
      `%T.CResultStruct_<Ok>_<Err>` rows, shared `abi.rs` SysV memory
-     placement, LLVM/owned/wasm conversions, and differential/wasm fixtures.
+     placement, LLVM/owned/wasm conversions, and differential/wasm fixtures,
+     and D431 generalizes affine-payload user enum variants to any number of
+     `Int`/`Bool`/`Str` fields (at least one `Str` field somewhere) as
+     standalone values, list rows, and `Option`/`Result` payloads with
+     per-enum `%T.CEnumAffine_<Name>` flattened rows, widened
+     `%T.COptionEnum_<Name>`/`%T.CResultEnum_<Ok>_<Err>` rows, shared
+     `abi.rs` SysV memory placement, LLVM/owned/wasm conversions, and
+     differential/wasm fixtures.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

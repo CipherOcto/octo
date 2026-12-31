@@ -888,11 +888,11 @@ pub(crate) fn is_c_abi_scalar_user_enum_list_payload_type(ty: &Ty, defs: TypeDef
 }
 
 /// True when `ty` is a scalar or affine user enum admissible as a standalone
-/// `Option`/`Result` C-ABI payload (D357, D419, D429): a scalar enum with any
-/// number of `Int`/`Bool` fields per variant, or an affine enum with zero or
-/// one `Int`/`Bool`/`Str` field per variant and at least one `Str` variant.
-/// Both use widened `1 + max(payload C words)` rows; an affine enum payload
-/// contributes its three-word `%T.CEnumAffine` C row.
+/// `Option`/`Result` C-ABI payload (D357, D419, D429, D431): a scalar enum
+/// with any number of `Int`/`Bool` fields per variant, or an affine enum
+/// with any number of `Int`/`Bool`/`Str` fields per variant and at least one
+/// `Str` field. Both use widened `1 + max(payload C words)` rows; an affine
+/// enum payload contributes its D431 `%T.CEnumAffine[ _<Name>]` C row.
 pub(crate) fn is_c_abi_user_enum_payload_type(ty: &Ty, defs: TypeDefs<'_>) -> bool {
     is_c_abi_scalar_user_enum_payload_type(ty, defs) || is_c_abi_affine_user_enum_type(ty, defs)
 }
@@ -906,18 +906,21 @@ pub(crate) fn is_c_abi_user_enum_list_payload_type(ty: &Ty, defs: TypeDefs<'_>) 
 }
 
 /// C-row qword count of a scalar enum-shaped payload stored inside an
-/// `Option`/`Result` C-ABI row (D361, D419, D424, D425, D429): a scalar user
-/// enum uses its D418 C row width (`%T.CEnum` or `%T.CEnum_<Name>`), an
-/// affine user enum uses its D346 three-word `%T.CEnumAffine` row, built-in
-/// scalar `Option`/`Result` payloads and plain `Int`/`Bool` mixed-`Result`
-/// sides use their conceptual two-word side row (`{value, 0}` for plain
-/// scalars), and nested safe enum-shaped compositions add one outer tag word
-/// to the payload side width (`1 + inner words` for `Option`,
-/// `1 + max(ok, err)` for non-scalar `Result`).
+/// `Option`/`Result` C-ABI row (D361, D419, D424, D425, D429, D431): a
+/// scalar user enum uses its D418 C row width (`%T.CEnum` or
+/// `%T.CEnum_<Name>`), an affine user enum uses its D431 row width
+/// (`1 + max flattened payload words`, at least three), built-in scalar
+/// `Option`/`Result` payloads and plain `Int`/`Bool` mixed-`Result` sides
+/// use their conceptual two-word side row (`{value, 0}` for plain scalars),
+/// and nested safe enum-shaped compositions add one outer tag word to the
+/// payload side width (`1 + inner words` for `Option`, `1 + max(ok, err)`
+/// for non-scalar `Result`).
 pub(crate) fn c_abi_enum_payload_c_words(ty: &Ty, defs: TypeDefs<'_>) -> Option<usize> {
     match ty {
         Ty::Int | Ty::Bool => Some(2),
-        Ty::Enum(_) if is_c_abi_affine_user_enum_type(ty, defs) => Some(3),
+        Ty::Enum(_) if is_c_abi_affine_user_enum_type(ty, defs) => {
+            c_abi_affine_user_enum_c_words(ty, defs)
+        }
         Ty::Enum(_) => {
             c_abi_scalar_user_enum_max_fields(ty, defs).map(c_abi_scalar_user_enum_c_words)
         }
@@ -1097,6 +1100,9 @@ pub(crate) fn c_abi_vector_result_c_words(ty: &Ty) -> Option<usize> {
 /// enum-, struct-, tuple-, and vector-payload `Option`/`Result` rows
 /// (D419–D421).
 pub(crate) fn c_abi_large_bytes_with_defs(ty: &Ty, defs: TypeDefs<'_>) -> usize {
+    if let Some(words) = c_abi_affine_user_enum_c_words(ty, defs) {
+        return words * 8;
+    }
     if let Some(words) = c_abi_enum_option_c_words(ty, defs)
         .or_else(|| c_abi_enum_result_c_words(ty, defs))
         .or_else(|| c_abi_struct_option_c_words(ty, defs))
@@ -1155,12 +1161,15 @@ pub(crate) fn c_abi_scalar_user_enum_is_memory(max_fields: usize) -> bool {
     max_fields > 1
 }
 
-/// True when `ty` is a user enum whose variants each carry zero or one
-/// `Int`/`Bool`/`Str` field and at least one variant carries a `Str` field
-/// (D346/D347). Such enums are affine and map to a 24-byte
-/// `%T.CEnumAffine = { i64 tag, i64 payload/ptr, i64 len }` C-ABI value or
-/// list row; an active `Str` variant transfers or clones its buffer. Other
-/// payload shapes (multiple fields, nested aggregates) remain unsupported.
+/// True when `ty` is a user enum whose variant fields are all
+/// `Int`/`Bool`/`Str` (any number of fields per variant) and at least one
+/// field somewhere is `Str` (D346/D347, D431). Such enums are affine and map
+/// to a `{ i64 tag, ... }` C-ABI row of `1 + max flattened C words` words
+/// (one word per `Int`/`Bool`, two per `Str`, at least three words; the
+/// legacy three-word `%T.CEnumAffine` row covers rows that fit it, wider
+/// rows use `%T.CEnumAffine_<Name>`). An active `Str` field transfers or
+/// clones its buffer. Other payload shapes (nested aggregates) remain
+/// unsupported.
 pub(crate) fn is_c_abi_affine_user_enum_type(ty: &Ty, defs: TypeDefs<'_>) -> bool {
     let Ty::Enum(name) = ty else {
         return false;
@@ -1169,17 +1178,50 @@ pub(crate) fn is_c_abi_affine_user_enum_type(ty: &Ty, defs: TypeDefs<'_>) -> boo
         return false;
     };
     !def.variants.is_empty()
+        && def.variants.iter().all(|variant| {
+            variant
+                .fields
+                .iter()
+                .all(|field| matches!(field, Ty::Int | Ty::Bool | Ty::Str))
+        })
         && def
             .variants
             .iter()
-            .all(|variant| match variant.fields.as_slice() {
-                [] | [Ty::Int | Ty::Bool | Ty::Str] => true,
-                _ => false,
+            .any(|variant| variant.fields.iter().any(|field| *field == Ty::Str))
+}
+
+/// C-ABI qword count of an affine user enum (D431): one tag word plus the
+/// widest variant's flattened C payload words (one word per `Int`/`Bool`,
+/// two per `Str`), padded to at least three words so every affine enum row
+/// stays a memory-passed/returned aggregate.
+pub(crate) fn c_abi_affine_user_enum_c_words(ty: &Ty, defs: TypeDefs<'_>) -> Option<usize> {
+    if !is_c_abi_affine_user_enum_type(ty, defs) {
+        return None;
+    }
+    let Ty::Enum(name) = ty else {
+        return None;
+    };
+    defs.enum_def(name).map(|def| {
+        let max_payload_words = def
+            .variants
+            .iter()
+            .map(|variant| {
+                variant
+                    .fields
+                    .iter()
+                    .map(|field| if *field == Ty::Str { 2 } else { 1 })
+                    .sum::<usize>()
             })
-        && def
-            .variants
-            .iter()
-            .any(|variant| matches!(variant.fields.as_slice(), [Ty::Str]))
+            .max()
+            .unwrap_or(0);
+        (1 + max_payload_words).max(3)
+    })
+}
+
+/// Shared SysV placement of an affine user enum (D346, D431): every affine
+/// enum row is at least three words and crosses by memory (`byval`/`sret`).
+pub(crate) fn c_abi_affine_user_enum_passing(ty: &Ty, defs: TypeDefs<'_>) -> CAbiArgPassing {
+    CAbiArgPassing::Memory(c_abi_affine_user_enum_c_words(ty, defs).unwrap_or(3) * 8)
 }
 
 /// Types with a defined octo-to-C ABI mapping (D017, D021, D036, D095, D097,
@@ -1313,10 +1355,11 @@ pub(crate) fn is_c_abi_large_result_type(ty: &Ty) -> bool {
     )
 }
 
-/// Qword count of a C-ABI memory aggregate (D393). Large option/result
-/// shapes are 3 qwords except nested chains and the 4/5-qword result-option
-/// families; every other memory aggregate (including affine user enums) is
-/// 24 bytes.
+/// Qword count of a C-ABI memory aggregate (D393, D431). Large option/result
+/// shapes are 3 qwords except nested chains, the 4/5-qword result-option
+/// families, and widened payload rows; standalone affine user enums use
+/// `c_abi_affine_user_enum_c_words` (at least 3 qwords), and every other
+/// memory aggregate is 24 bytes.
 pub(crate) fn c_abi_large_fields(ty: &Ty) -> usize {
     match c_abi_class(ty) {
         CAbiClass::NestedScalarOption => c_abi_nested_scalar_option_depth(ty)
@@ -2378,8 +2421,8 @@ mod tests {
                 span: Span::new(0, 0),
             }],
             vec![VariantDef {
-                name: "Pair".to_string(),
-                fields: vec![Ty::Str, Ty::Int],
+                name: "Scalars".to_string(),
+                fields: vec![Ty::Int, Ty::Bool],
                 span: Span::new(0, 0),
             }],
             vec![VariantDef {
@@ -2406,6 +2449,84 @@ mod tests {
                 defs
             ));
         }
+
+        // D431: multi-field affine variants flatten their C payload words in
+        // field order (`Int`/`Bool` one word, `Str` two) and widen the C row
+        // to `max(3, 1 + widest variant words)`.
+        let multi_enums = [EnumDef {
+            name: "Mix".to_string(),
+            module: "main".to_string(),
+            visible: true,
+            type_params: Vec::new(),
+            type_param_bounds: Vec::new(),
+            variants: vec![
+                VariantDef {
+                    name: "Empty".to_string(),
+                    fields: vec![],
+                    span: Span::new(0, 0),
+                },
+                VariantDef {
+                    name: "Pair".to_string(),
+                    fields: vec![Ty::Str, Ty::Int],
+                    span: Span::new(0, 0),
+                },
+                VariantDef {
+                    name: "Row".to_string(),
+                    fields: vec![Ty::Bool, Ty::Str, Ty::Int, Ty::Str],
+                    span: Span::new(0, 0),
+                },
+            ],
+        }];
+        let multi_defs = TypeDefs {
+            structs: &[],
+            enums: &multi_enums,
+        };
+        let mix = Ty::Enum("Mix".to_string());
+        assert!(is_c_abi_affine_user_enum_type(&mix, multi_defs));
+        // Row: Bool(1) + Str(2) + Int(1) + Str(2) = 6 payload words.
+        assert_eq!(c_abi_affine_user_enum_c_words(&mix, multi_defs), Some(7));
+        assert_eq!(
+            c_abi_affine_user_enum_passing(&mix, multi_defs),
+            CAbiArgPassing::Memory(56)
+        );
+        assert_eq!(c_abi_large_bytes_with_defs(&mix, multi_defs), 56);
+        let mix_opt = option(mix.clone());
+        assert_eq!(c_abi_class(&mix_opt), CAbiClass::EnumOption);
+        assert_eq!(c_abi_enum_option_c_words(&mix_opt, multi_defs), Some(8));
+        assert_eq!(c_abi_large_bytes_with_defs(&mix_opt, multi_defs), 64);
+        let mix_int_res = result(mix.clone(), Ty::Int);
+        assert_eq!(c_abi_enum_result_c_words(&mix_int_res, multi_defs), Some(8));
+        assert_eq!(c_abi_large_bytes_with_defs(&mix_int_res, multi_defs), 64);
+        let mix_list = list(mix);
+        assert_eq!(c_abi_class(&mix_list), CAbiClass::List);
+        assert!(is_c_abi_type(&mix_list));
+
+        let pair_enums = [EnumDef {
+            name: "PairMsg".to_string(),
+            module: "main".to_string(),
+            visible: true,
+            type_params: Vec::new(),
+            type_param_bounds: Vec::new(),
+            variants: vec![VariantDef {
+                name: "Pair".to_string(),
+                fields: vec![Ty::Str, Ty::Int],
+                span: Span::new(0, 0),
+            }],
+        }];
+        let pair_defs = TypeDefs {
+            structs: &[],
+            enums: &pair_enums,
+        };
+        let pair_msg = Ty::Enum("PairMsg".to_string());
+        // Pair: Str(2) + Int(1) = 3 payload words → 4-word row.
+        assert_eq!(
+            c_abi_affine_user_enum_c_words(&pair_msg, pair_defs),
+            Some(4)
+        );
+        assert_eq!(c_abi_large_bytes_with_defs(&pair_msg, pair_defs), 32);
+        let pair_opt = option(pair_msg.clone());
+        assert_eq!(c_abi_enum_option_c_words(&pair_opt, pair_defs), Some(5));
+        assert_eq!(c_abi_large_bytes_with_defs(&pair_opt, pair_defs), 40);
     }
 
     #[test]

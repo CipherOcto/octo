@@ -508,7 +508,9 @@ fn c_abi_user_enum_payload_ty(program: &mir::Program, ty: &Ty) -> bool {
 fn c_abi_enum_payload_c_qwords(program: &mir::Program, ty: &Ty) -> usize {
     match ty {
         Ty::Int | Ty::Bool => 2,
-        Ty::Enum(_) if c_abi_affine_user_enum_ty(program, ty) => 3,
+        Ty::Enum(_) if c_abi_affine_user_enum_ty(program, ty) => {
+            c_abi_affine_user_enum_c_qwords(program, ty)
+        }
         Ty::Enum(_) => c_abi_scalar_user_enum_c_qwords(program, ty),
         Ty::Option(inner) if matches!(inner.as_ref(), Ty::Int | Ty::Bool) => 2,
         Ty::Option(inner) => 1 + c_abi_enum_payload_c_qwords(program, inner),
@@ -617,9 +619,9 @@ fn c_abi_scalar_user_enum_variant_count(program: &mir::Program, ty: &Ty) -> usiz
         .len()
 }
 
-/// True for an affine-payload user enum (`Ty::Enum`, D346): the definition
-/// exists with at least one variant, every variant has zero or one field of
-/// `Int`/`Bool`/`Str`, and at least one variant has a `Str` field.
+/// True for an affine-payload user enum (`Ty::Enum`, D346, D431): the
+/// definition exists with at least one variant, every variant field is
+/// `Int`/`Bool`/`Str`, and at least one field somewhere is `Str`.
 fn c_abi_affine_user_enum_ty(program: &mir::Program, ty: &Ty) -> bool {
     let Ty::Enum(name) = ty else {
         return false;
@@ -629,15 +631,42 @@ fn c_abi_affine_user_enum_ty(program: &mir::Program, ty: &Ty) -> bool {
     };
     !def.variants.is_empty()
         && def.variants.iter().all(|variant| {
-            matches!(
-                variant.fields.as_slice(),
-                [] | [Ty::Int] | [Ty::Bool] | [Ty::Str]
-            )
+            variant
+                .fields
+                .iter()
+                .all(|field| matches!(field, Ty::Int | Ty::Bool | Ty::Str))
         })
         && def
             .variants
             .iter()
-            .any(|variant| matches!(variant.fields.as_slice(), [Ty::Str]))
+            .any(|variant| variant.fields.iter().any(|field| *field == Ty::Str))
+}
+
+/// C-ABI qword count of an affine user enum (D431): one tag word plus the
+/// widest variant's flattened C payload words (one word per `Int`/`Bool`,
+/// two per `Str`), padded to at least three words.
+fn c_abi_affine_user_enum_c_qwords(program: &mir::Program, ty: &Ty) -> usize {
+    let Ty::Enum(name) = ty else {
+        unreachable!("affine user enum type expected")
+    };
+    let def = program
+        .enums
+        .iter()
+        .find(|def| &def.name == name)
+        .expect("validated affine user enum");
+    let max_payload_words = def
+        .variants
+        .iter()
+        .map(|variant| {
+            variant
+                .fields
+                .iter()
+                .map(|field| if *field == Ty::Str { 2 } else { 1 })
+                .sum::<usize>()
+        })
+        .max()
+        .unwrap_or(0);
+    (1 + max_payload_words).max(3)
 }
 
 /// C-ABI qword count of a scalar or affine user struct payload inside an
@@ -1385,6 +1414,9 @@ fn c_abi_param_passing(program: &mir::Program, ty: &Ty) -> Option<CAbiArgPassing
         }
         ty if c_abi_scalar_user_enum_ty(program, ty) => Some(c_abi_scalar_user_enum_passing(
             c_abi_scalar_user_enum_max_fields(program, ty),
+        )),
+        ty if c_abi_affine_user_enum_ty(program, ty) => Some(CAbiArgPassing::Memory(
+            c_abi_affine_user_enum_c_qwords(program, ty) * 8,
         )),
         ty if c_abi_affine_tuple_ty(ty) => Some(CAbiArgPassing::Memory(
             c_abi_tuple_c_words(ty).unwrap_or(3) * 8,
@@ -3494,6 +3526,9 @@ fn type_scratch_qwords(
 ) {
     if let Some(qwords) = layout::payload_qwords(program, ty) {
         *max = (*max).max(qwords);
+    }
+    if c_abi_affine_user_enum_ty(program, ty) {
+        *max = (*max).max(c_abi_affine_user_enum_c_qwords(program, ty) + 2);
     }
     if c_abi_struct_option_ty(program, ty) {
         *max = (*max).max(c_abi_struct_option_qwords(program, ty));
@@ -9600,20 +9635,16 @@ impl<'a> Emitter<'a> {
                         let CallArg::Owned(OwnedVal::Local(local)) = arg else {
                             unreachable!("validated")
                         };
-                        let saved_dst = self.scratch_slot(block, 5);
-                        let saved_len = self.scratch_slot(block, 6);
+                        let c_words = c_abi_affine_user_enum_c_qwords(self.program, ty);
+                        let saved_src = self.scratch_slot(block, c_words);
+                        let saved_dst = self.scratch_slot(block, c_words + 1);
                         self.emit_enum_local_base(function, *local, "r8");
-                        let _ = writeln!(self.out, "  mov r9, qword ptr [r8]");
-                        let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + 8]");
-                        let _ = writeln!(self.out, "  mov r11, qword ptr [r8 + 16]");
-                        let _ = writeln!(self.out, "  mov rsi, qword ptr [r8 + 24]");
                         let addr = self.scratch_lea(block);
                         let _ = writeln!(self.out, "  lea rdx, {addr}");
-                        let _ = writeln!(self.out, "  mov qword ptr {saved_dst}, rdx");
                         self.emit_affine_user_enum_internal_dispatch(
                             ty,
                             "extern_affenum_arg",
-                            &saved_len,
+                            &saved_src,
                             &saved_dst,
                         );
                         let flag = self.enum_flag_slot(*local);
@@ -10789,11 +10820,28 @@ impl<'a> Emitter<'a> {
                 }
             }
             ty if c_abi_affine_user_enum_ty(self.program, ty) => {
-                let _ = writeln!(self.out, "  mov r9, qword ptr {}", self.scratch_slot(0, 0));
-                let _ = writeln!(self.out, "  mov r10, qword ptr {}", self.scratch_slot(0, 1));
-                let _ = writeln!(self.out, "  mov r11, qword ptr {}", self.scratch_slot(0, 2));
-                let addr = self.scratch_lea(0);
-                let _ = writeln!(self.out, "  lea rdx, {addr}");
+                // The C function returns its row through the hidden sret
+                // pointer into scratch block 0. Copy it to block 1 first so
+                // expanding `Str` fields into the wider internal row at
+                // block 0 cannot overwrite unread C words.
+                let c_words = c_abi_affine_user_enum_c_qwords(self.program, ty);
+                for word in 0..c_words {
+                    let _ = writeln!(
+                        self.out,
+                        "  mov r10, qword ptr {}",
+                        self.scratch_slot(0, word)
+                    );
+                    let _ = writeln!(
+                        self.out,
+                        "  mov qword ptr {}, r10",
+                        self.scratch_slot(1, word)
+                    );
+                }
+                let src = self.scratch_lea(1);
+                let dst = self.scratch_lea(0);
+                let _ = writeln!(self.out, "  lea r8, {src}");
+                let _ = writeln!(self.out, "  mov r9, qword ptr [r8]");
+                let _ = writeln!(self.out, "  lea rdx, {dst}");
                 self.emit_c_affine_user_enum_dispatch(ty, "extern_affenum_ret");
             }
             ty if c_abi_affine_struct_ty(self.program, ty) => {
@@ -17687,12 +17735,12 @@ impl<'a> Emitter<'a> {
     }
 
     /// Convert one enum-shaped payload side C row at `[src + src_off]` into
-    /// the internal enum layout at `[dst + dst_off]` (D429). Affine user enum
-    /// sides expand their C `{tag, payload/ptr, len}` row into the owned
-    /// four-qword internal row through the shared dispatch; scalar/safe sides
-    /// use the symmetric row normalizer. Internal payload words beyond the
-    /// side's width are zeroed through `pad_words`. `src` and `dst` base
-    /// registers are preserved; `rcx`/`rdi` are available for base pointers.
+    /// the internal enum layout at `[dst + dst_off]` (D429, D431). Affine user
+    /// enum sides expand their flattened C row through the shared dispatch;
+    /// scalar/safe sides use the symmetric row normalizer. Internal payload
+    /// words beyond the side's width are zeroed through `pad_words`.
+    /// `r8`/`rdx` carry the side row bases into the dispatch and `rdx`
+    /// remains the internal side base afterward.
     #[allow(clippy::too_many_arguments)]
     fn emit_enum_side_from_c(
         &mut self,
@@ -17705,19 +17753,17 @@ impl<'a> Emitter<'a> {
         pad_words: usize,
     ) {
         if c_abi_affine_user_enum_ty(self.program, side_ty) {
+            let info = enum_info_ty(self.program, side_ty).expect("validated");
             let _ = writeln!(self.out, "  mov r8, {src}");
             if src_off != 0 {
                 let _ = writeln!(self.out, "  add r8, {src_off}");
             }
-            let _ = writeln!(self.out, "  mov r9, qword ptr [r8]");
-            let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + 8]");
-            let _ = writeln!(self.out, "  mov r11, qword ptr [r8 + 16]");
             let _ = writeln!(self.out, "  mov rdx, {dst}");
             if dst_off != 0 {
                 let _ = writeln!(self.out, "  add rdx, {dst_off}");
             }
             self.emit_c_affine_user_enum_dispatch(side_ty, prefix);
-            for word in 4..pad_words {
+            for word in info.qwords..pad_words {
                 let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], 0", word * 8);
             }
             return;
@@ -17735,10 +17781,10 @@ impl<'a> Emitter<'a> {
 
     /// Convert one enum-shaped payload side internal row at
     /// `[src + src_off]` into the C row at `[dst + dst_off]`, zero-padding
-    /// through `pad_words` C payload words (D429). Affine user enum sides
-    /// transfer owned `Str` buffers or clone borrowed literals through
-    /// `octo_str_clone`; `saved_src`/`saved_len`/`saved_dst` are scratch slots
-    /// preserved across the call.
+    /// through `pad_words` C payload words (D429, D431). Affine user enum
+    /// sides transfer owned `Str` buffers or clone borrowed literals through
+    /// `octo_str_clone`; `saved_src`, `saved_r8`, and `saved_dst` are scratch
+    /// slots preserved across the call.
     #[allow(clippy::too_many_arguments)]
     fn emit_enum_side_to_c(
         &mut self,
@@ -17750,31 +17796,28 @@ impl<'a> Emitter<'a> {
         dst_off: usize,
         pad_words: usize,
         saved_src: &str,
-        saved_len: &str,
+        saved_r8: &str,
         saved_dst: &str,
     ) {
         if c_abi_affine_user_enum_ty(self.program, side_ty) {
+            let written = c_abi_enum_payload_c_qwords(self.program, side_ty);
             let _ = writeln!(self.out, "  mov qword ptr {saved_src}, {src}");
             let _ = writeln!(self.out, "  mov r8, {src}");
             if src_off != 0 {
                 let _ = writeln!(self.out, "  add r8, {src_off}");
             }
-            let _ = writeln!(self.out, "  mov r9, qword ptr [r8]");
-            let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + 8]");
-            let _ = writeln!(self.out, "  mov r11, qword ptr [r8 + 16]");
-            let _ = writeln!(self.out, "  mov rsi, qword ptr [r8 + 24]");
             let _ = writeln!(self.out, "  mov rdx, {dst}");
             if dst_off != 0 {
                 let _ = writeln!(self.out, "  add rdx, {dst_off}");
             }
             let _ = writeln!(self.out, "  mov qword ptr {saved_dst}, rdx");
-            self.emit_affine_user_enum_internal_dispatch(side_ty, prefix, saved_len, saved_dst);
+            self.emit_affine_user_enum_internal_dispatch(side_ty, prefix, saved_r8, saved_dst);
             let _ = writeln!(self.out, "  mov {src}, qword ptr {saved_src}");
             let _ = writeln!(self.out, "  mov {dst}, qword ptr {saved_dst}");
             if dst_off != 0 {
                 let _ = writeln!(self.out, "  sub {dst}, {dst_off}");
             }
-            for word in 3..pad_words {
+            for word in written..pad_words {
                 let _ = writeln!(
                     self.out,
                     "  mov qword ptr [{dst} + {}], 0",
@@ -17901,7 +17944,7 @@ impl<'a> Emitter<'a> {
         src: &str,
         dst: &str,
         saved_src: &str,
-        saved_len: &str,
+        saved_r8: &str,
         saved_dst: &str,
     ) {
         let Ty::Option(inner) = elem_ty else {
@@ -17925,7 +17968,7 @@ impl<'a> Emitter<'a> {
         let _ = writeln!(self.out, "  test r9, r9");
         let _ = writeln!(self.out, "  jne {none}");
         self.emit_enum_side_to_c(
-            inner_ty, prefix, "rdi", 8, "rdx", 8, c_words, saved_src, saved_len, saved_dst,
+            inner_ty, prefix, "rdi", 8, "rdx", 8, c_words, saved_src, saved_r8, saved_dst,
         );
         let _ = writeln!(self.out, "  jmp {done}");
         let _ = writeln!(self.out, "{none}:");
@@ -17948,7 +17991,7 @@ impl<'a> Emitter<'a> {
         src: &str,
         dst: &str,
         saved_src: &str,
-        saved_len: &str,
+        saved_r8: &str,
         saved_dst: &str,
     ) {
         let Ty::Result(ok, err) = elem_ty else {
@@ -17985,7 +18028,7 @@ impl<'a> Emitter<'a> {
             8,
             max_c,
             saved_src,
-            saved_len,
+            saved_r8,
             saved_dst,
         );
         let _ = writeln!(self.out, "  jmp {done}");
@@ -17999,13 +18042,16 @@ impl<'a> Emitter<'a> {
             8,
             max_c,
             saved_src,
-            saved_len,
+            saved_r8,
             saved_dst,
         );
         let _ = writeln!(self.out, "{done}:");
         let _ = writeln!(self.out, "  mov {dst}, rdx");
     }
 
+    /// Convert one C-ABI affine user-enum list row at index `rax` into the
+    /// internal enum row (D346, D431): the C stride is the widened row width
+    /// and the internal stride is the enum layout width. `rax` is preserved.
     fn emit_c_affine_user_enum_list_row(
         &mut self,
         elem_ty: &Ty,
@@ -18014,78 +18060,24 @@ impl<'a> Emitter<'a> {
         dst_ptr: &str,
     ) {
         let info = enum_info_ty(self.program, elem_ty).expect("validated");
-        let variants: Vec<Vec<Ty>> = info
-            .variants
-            .iter()
-            .map(|fields| fields.iter().map(|(ty, _)| ty.clone()).collect())
-            .collect();
-        let last = variants.len() - 1;
-        let done = self.label(&format!("{prefix}_affuenum_done"));
-        let case_labels: Vec<String> = (0..last)
-            .map(|index| self.label(&format!("{prefix}_affuenum_case_{index}")))
-            .collect();
+        let c_stride = c_abi_affine_user_enum_c_qwords(self.program, elem_ty) * 8;
+        let internal_stride = info.qwords * 8;
         let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
         let _ = writeln!(self.out, "  mov rcx, rax");
-        let _ = writeln!(self.out, "  imul rcx, rcx, 24");
+        let _ = writeln!(self.out, "  imul rcx, rcx, {c_stride}");
         let _ = writeln!(self.out, "  add r8, rcx");
-        let _ = writeln!(self.out, "  mov r9, qword ptr [r8]");
-        let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + 8]");
-        let _ = writeln!(self.out, "  mov r11, qword ptr [r8 + 16]");
         let _ = writeln!(self.out, "  mov rdx, qword ptr {dst_ptr}");
         let _ = writeln!(self.out, "  mov rcx, rax");
-        let _ = writeln!(self.out, "  shl rcx, 5");
+        let _ = writeln!(self.out, "  imul rcx, rcx, {internal_stride}");
         let _ = writeln!(self.out, "  add rdx, rcx");
-        for (index, label) in case_labels.iter().enumerate() {
-            let _ = writeln!(self.out, "  cmp r9, {index}");
-            let _ = writeln!(self.out, "  je {label}");
-        }
-        self.emit_affine_user_enum_c_case(&variants[last], last, &done);
-        for (index, label) in case_labels.iter().enumerate() {
-            let _ = writeln!(self.out, "{label}:");
-            self.emit_affine_user_enum_c_case(&variants[index], index, &done);
-        }
-        let _ = writeln!(self.out, "{done}:");
+        self.emit_c_affine_user_enum_dispatch(elem_ty, prefix);
     }
 
-    /// Emit the C-row-to-internal case body for one affine user-enum variant
-    /// (D346). Inputs: `rdx` points at the destination internal row, `r10`
-    /// holds the C payload/pointer word, and `r11` holds the length word.
-    fn emit_affine_user_enum_c_case(&mut self, fields: &[Ty], variant_index: usize, done: &str) {
-        let _ = writeln!(self.out, "  mov qword ptr [rdx], {variant_index}");
-        match fields {
-            [] => {
-                let _ = writeln!(self.out, "  mov qword ptr [rdx + 8], 0");
-                let _ = writeln!(self.out, "  mov qword ptr [rdx + 16], 0");
-                let _ = writeln!(self.out, "  mov qword ptr [rdx + 24], 0");
-            }
-            [Ty::Int] => {
-                let _ = writeln!(self.out, "  mov qword ptr [rdx + 8], r10");
-                let _ = writeln!(self.out, "  mov qword ptr [rdx + 16], 0");
-                let _ = writeln!(self.out, "  mov qword ptr [rdx + 24], 0");
-            }
-            [Ty::Bool] => {
-                let _ = writeln!(self.out, "  test r10, r10");
-                let _ = writeln!(self.out, "  setne r11b");
-                let _ = writeln!(self.out, "  movzx r11d, r11b");
-                let _ = writeln!(self.out, "  mov qword ptr [rdx + 8], r11");
-                let _ = writeln!(self.out, "  mov qword ptr [rdx + 16], 0");
-                let _ = writeln!(self.out, "  mov qword ptr [rdx + 24], 0");
-            }
-            [Ty::Str] => {
-                let _ = writeln!(self.out, "  mov qword ptr [rdx + 8], r10");
-                let _ = writeln!(self.out, "  mov qword ptr [rdx + 16], r11");
-                let _ = writeln!(self.out, "  mov qword ptr [rdx + 24], 1");
-            }
-            _ => unreachable!("validated affine user enum variant"),
-        }
-        let _ = writeln!(self.out, "  jmp {done}");
-    }
-
-    /// Emit one internal-to-C conversion for an affine-payload user-enum list
-    /// row (D346). `rax` holds the element index; the internal row is 32 bytes
-    /// and the C row is 24 bytes. Unit variants zero the payload words, `Int`
-    /// copies, `Bool` masks to `0`/`1`, and an active `Str` variant transfers
-    /// an owned buffer or clones a borrowed literal through `octo_str_clone`.
+    /// Convert one internal affine user-enum list row at index `rax` into the
+    /// C-ABI row (D346, D431). The internal stride is the enum layout width
+    /// and the C stride is the widened row width. Owned `Str` buffers transfer
+    /// while borrowed literals clone through `octo_str_clone`. `rax` is
+    /// preserved.
     fn emit_internal_affine_user_enum_list_row(
         &mut self,
         elem_ty: &Ty,
@@ -18096,193 +18088,214 @@ impl<'a> Emitter<'a> {
         depth: usize,
     ) {
         let info = enum_info_ty(self.program, elem_ty).expect("validated");
-        let variants: Vec<Vec<Ty>> = info
-            .variants
-            .iter()
-            .map(|fields| fields.iter().map(|(ty, _)| ty.clone()).collect())
-            .collect();
-        let last = variants.len() - 1;
-        let saved_len = Self::conv_slot(base, depth, 5);
+        let internal_stride = info.qwords * 8;
+        let c_stride = c_abi_affine_user_enum_c_qwords(self.program, elem_ty) * 8;
+        let saved_r8 = Self::conv_slot(base, depth, 5);
         let saved_dst = Self::conv_slot(base, depth, 6);
+        let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
+        let _ = writeln!(self.out, "  mov rcx, rax");
+        let _ = writeln!(self.out, "  imul rcx, rcx, {internal_stride}");
+        let _ = writeln!(self.out, "  add r8, rcx");
+        let _ = writeln!(self.out, "  mov rdx, qword ptr {dst_ptr}");
+        let _ = writeln!(self.out, "  mov rcx, rax");
+        let _ = writeln!(self.out, "  imul rcx, rcx, {c_stride}");
+        let _ = writeln!(self.out, "  add rdx, rcx");
+        self.emit_affine_user_enum_internal_dispatch(elem_ty, prefix, &saved_r8, &saved_dst);
+    }
+
+    /// Dispatch one standalone C-ABI affine user-enum row to its internal
+    /// owned layout (D347, D431). `r8` points at the flattened C row (`tag`
+    /// at offset 0, then per-field words) and `rdx` at the internal row.
+    /// Internal payload qwords are zeroed first, tags outside
+    /// `0..variant_count-1` normalize to the last variant, `Bool` fields
+    /// normalize to `0`/`1`, and `Str` fields take ownership of the C
+    /// buffer (`owned = 1`).
+    fn emit_c_affine_user_enum_dispatch(&mut self, elem_ty: &Ty, prefix: &str) {
+        let info = enum_info_ty(self.program, elem_ty).expect("validated");
+        let last = info.variants.len() - 1;
         let done = self.label(&format!("{prefix}_affuenum_done"));
         let case_labels: Vec<String> = (0..last)
             .map(|index| self.label(&format!("{prefix}_affuenum_case_{index}")))
             .collect();
-        let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
-        let _ = writeln!(self.out, "  mov rcx, rax");
-        let _ = writeln!(self.out, "  shl rcx, 5");
-        let _ = writeln!(self.out, "  add r8, rcx");
         let _ = writeln!(self.out, "  mov r9, qword ptr [r8]");
-        let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + 8]");
-        let _ = writeln!(self.out, "  mov r11, qword ptr [r8 + 16]");
-        let _ = writeln!(self.out, "  mov rsi, qword ptr [r8 + 24]");
-        let _ = writeln!(self.out, "  mov rdx, qword ptr {dst_ptr}");
-        let _ = writeln!(self.out, "  mov rcx, rax");
-        let _ = writeln!(self.out, "  imul rcx, rcx, 24");
-        let _ = writeln!(self.out, "  add rdx, rcx");
-        let _ = writeln!(self.out, "  mov qword ptr {saved_dst}, rdx");
+        for word in 1..info.qwords {
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], 0", word * 8);
+        }
         for (index, label) in case_labels.iter().enumerate() {
             let _ = writeln!(self.out, "  cmp r9, {index}");
             let _ = writeln!(self.out, "  je {label}");
         }
-        self.emit_affine_user_enum_c_row_case(
-            &variants[last],
+        self.emit_affine_user_enum_c_case_body(&info.variants[last], last, &done);
+        for (index, label) in case_labels.iter().enumerate() {
+            let _ = writeln!(self.out, "{label}:");
+            self.emit_affine_user_enum_c_case_body(&info.variants[index], index, &done);
+        }
+        let _ = writeln!(self.out, "{done}:");
+    }
+
+    /// Emit the C-row-to-internal case body for one affine user-enum variant
+    /// (D346, D431). `r8` points at the C row, `rdx` at the internal row, and
+    /// `r9` holds the tag. Each field reads its flattened C words in order
+    /// (`Int`/`Bool` one word, `Str` pointer+length) and writes the internal
+    /// layout qwords at the variant field offsets.
+    fn emit_affine_user_enum_c_case_body(
+        &mut self,
+        fields: &[(Ty, usize)],
+        variant_index: usize,
+        done: &str,
+    ) {
+        let _ = writeln!(self.out, "  mov qword ptr [rdx], {variant_index}");
+        let mut word = 1usize;
+        for (field_ty, offset) in fields {
+            match field_ty {
+                Ty::Int => {
+                    let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + {}]", word * 8);
+                    let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], r10", offset * 8);
+                    word += 1;
+                }
+                Ty::Bool => {
+                    let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + {}]", word * 8);
+                    let _ = writeln!(self.out, "  test r10, r10");
+                    let _ = writeln!(self.out, "  setne r10b");
+                    let _ = writeln!(self.out, "  movzx r10d, r10b");
+                    let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], r10", offset * 8);
+                    word += 1;
+                }
+                Ty::Str => {
+                    let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + {}]", word * 8);
+                    let _ = writeln!(self.out, "  mov r11, qword ptr [r8 + {}]", (word + 1) * 8);
+                    let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], r10", offset * 8);
+                    let _ = writeln!(
+                        self.out,
+                        "  mov qword ptr [rdx + {}], r11",
+                        (offset + 1) * 8
+                    );
+                    let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], 1", (offset + 2) * 8);
+                    word += 2;
+                }
+                _ => unreachable!("validated affine user enum variant"),
+            }
+        }
+        let _ = writeln!(self.out, "  jmp {done}");
+    }
+
+    /// Dispatch one internal affine user-enum row to its flattened C-ABI row
+    /// (D347, D431). `r8` points at the internal row and `rdx` at the C row;
+    /// `saved_r8` and `saved_dst` are scratch slots preserving both bases
+    /// across `octo_str_clone` calls. C payload words are zeroed first, tags
+    /// outside `0..variant_count-1` normalize to the last variant, `Bool`
+    /// fields mask to `0`/`1`, owned `Str` buffers transfer, and borrowed
+    /// literals clone.
+    fn emit_affine_user_enum_internal_dispatch(
+        &mut self,
+        elem_ty: &Ty,
+        prefix: &str,
+        saved_r8: &str,
+        saved_dst: &str,
+    ) {
+        let info = enum_info_ty(self.program, elem_ty).expect("validated");
+        let c_words = c_abi_affine_user_enum_c_qwords(self.program, elem_ty);
+        let last = info.variants.len() - 1;
+        let done = self.label(&format!("{prefix}_affuenum_done"));
+        let case_labels: Vec<String> = (0..last)
+            .map(|index| self.label(&format!("{prefix}_affuenum_case_{index}")))
+            .collect();
+        let _ = writeln!(self.out, "  mov qword ptr {saved_r8}, r8");
+        let _ = writeln!(self.out, "  mov qword ptr {saved_dst}, rdx");
+        let _ = writeln!(self.out, "  mov r9, qword ptr [r8]");
+        for word in 1..c_words {
+            let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], 0", word * 8);
+        }
+        for (index, label) in case_labels.iter().enumerate() {
+            let _ = writeln!(self.out, "  cmp r9, {index}");
+            let _ = writeln!(self.out, "  je {label}");
+        }
+        self.emit_affine_user_enum_c_row_case_body(
+            &info.variants[last],
             last,
             prefix,
             &done,
-            &saved_len,
-            &saved_dst,
+            saved_r8,
+            saved_dst,
         );
         for (index, label) in case_labels.iter().enumerate() {
             let _ = writeln!(self.out, "{label}:");
-            self.emit_affine_user_enum_c_row_case(
-                &variants[index],
+            self.emit_affine_user_enum_c_row_case_body(
+                &info.variants[index],
                 index,
                 prefix,
                 &done,
-                &saved_len,
-                &saved_dst,
+                saved_r8,
+                saved_dst,
             );
         }
         let _ = writeln!(self.out, "{done}:");
     }
 
     /// Emit the internal-row-to-C case body for one affine user-enum variant
-    /// (D346). Inputs: `rdx` points at the destination C row, `r10` holds the
-    /// internal payload/pointer word, `r11` holds the length word, and `rsi`
-    /// holds the owned flag. A borrowed `Str` clones its buffer, saving the
-    /// destination row and length in depth scratch slots across the call.
-    fn emit_affine_user_enum_c_row_case(
+    /// (D346, D431). `r8` points at the internal row, `rdx` at the C row, and
+    /// `r9` holds the tag. Each field writes its flattened C words in order;
+    /// borrowed `Str` fields clone their buffer through `octo_str_clone` and
+    /// restore the saved row bases before storing the result.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_affine_user_enum_c_row_case_body(
         &mut self,
-        fields: &[Ty],
+        fields: &[(Ty, usize)],
         variant_index: usize,
         prefix: &str,
         done: &str,
-        saved_len: &str,
+        saved_r8: &str,
         saved_dst: &str,
     ) {
         let _ = writeln!(self.out, "  mov qword ptr [rdx], {variant_index}");
-        match fields {
-            [] => {
-                let _ = writeln!(self.out, "  mov qword ptr [rdx + 8], 0");
-                let _ = writeln!(self.out, "  mov qword ptr [rdx + 16], 0");
+        let mut word = 1usize;
+        let mut field_index = 0usize;
+        for (field_ty, offset) in fields {
+            match field_ty {
+                Ty::Int => {
+                    let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + {}]", offset * 8);
+                    let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], r10", word * 8);
+                    word += 1;
+                }
+                Ty::Bool => {
+                    let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + {}]", offset * 8);
+                    let _ = writeln!(self.out, "  test r10, r10");
+                    let _ = writeln!(self.out, "  setne r10b");
+                    let _ = writeln!(self.out, "  movzx r10d, r10b");
+                    let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], r10", word * 8);
+                    word += 1;
+                }
+                Ty::Str => {
+                    let owned_label = self.label(&format!(
+                        "{prefix}_affuenum_owned_{variant_index}_{field_index}"
+                    ));
+                    let ready_label = self.label(&format!(
+                        "{prefix}_affuenum_ready_{variant_index}_{field_index}"
+                    ));
+                    let _ = writeln!(self.out, "  cmp qword ptr [r8 + {}], 0", (offset + 2) * 8);
+                    let _ = writeln!(self.out, "  jne {owned_label}");
+                    let _ = writeln!(self.out, "  mov rdi, qword ptr [r8 + {}]", offset * 8);
+                    let _ = writeln!(self.out, "  mov rsi, qword ptr [r8 + {}]", (offset + 1) * 8);
+                    let _ = writeln!(self.out, "  call octo_str_clone@PLT");
+                    let _ = writeln!(self.out, "  mov r8, qword ptr {saved_r8}");
+                    let _ = writeln!(self.out, "  mov rdx, qword ptr {saved_dst}");
+                    let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], rax", word * 8);
+                    let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + {}]", (offset + 1) * 8);
+                    let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], r10", (word + 1) * 8);
+                    let _ = writeln!(self.out, "  jmp {ready_label}");
+                    let _ = writeln!(self.out, "{owned_label}:");
+                    let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + {}]", offset * 8);
+                    let _ = writeln!(self.out, "  mov r11, qword ptr [r8 + {}]", (offset + 1) * 8);
+                    let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], r10", word * 8);
+                    let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], r11", (word + 1) * 8);
+                    let _ = writeln!(self.out, "{ready_label}:");
+                    word += 2;
+                }
+                _ => unreachable!("validated affine user enum variant"),
             }
-            [Ty::Int] => {
-                let _ = writeln!(self.out, "  mov qword ptr [rdx + 8], r10");
-                let _ = writeln!(self.out, "  mov qword ptr [rdx + 16], 0");
-            }
-            [Ty::Bool] => {
-                let _ = writeln!(self.out, "  test r10, r10");
-                let _ = writeln!(self.out, "  setne sil");
-                let _ = writeln!(self.out, "  movzx esi, sil");
-                let _ = writeln!(self.out, "  mov qword ptr [rdx + 8], rsi");
-                let _ = writeln!(self.out, "  mov qword ptr [rdx + 16], 0");
-            }
-            [Ty::Str] => {
-                let clone_label = self.label(&format!("{prefix}_affuenum_clone"));
-                let ready_label = self.label(&format!("{prefix}_affuenum_ready"));
-                let _ = writeln!(self.out, "  test rsi, rsi");
-                let _ = writeln!(self.out, "  je {clone_label}");
-                let _ = writeln!(self.out, "  mov qword ptr [rdx + 8], r10");
-                let _ = writeln!(self.out, "  mov qword ptr [rdx + 16], r11");
-                let _ = writeln!(self.out, "  jmp {ready_label}");
-                let _ = writeln!(self.out, "{clone_label}:");
-                let _ = writeln!(self.out, "  mov qword ptr {saved_len}, r11");
-                let _ = writeln!(self.out, "  mov rdi, r10");
-                let _ = writeln!(self.out, "  mov rsi, r11");
-                let _ = writeln!(self.out, "  call octo_str_clone@PLT");
-                let _ = writeln!(self.out, "  mov r11, qword ptr {saved_len}");
-                let _ = writeln!(self.out, "  mov rdx, qword ptr {saved_dst}");
-                let _ = writeln!(self.out, "  mov qword ptr [rdx + 8], rax");
-                let _ = writeln!(self.out, "  mov qword ptr [rdx + 16], r11");
-                let _ = writeln!(self.out, "{ready_label}:");
-            }
-            _ => unreachable!("validated affine user enum variant"),
+            field_index += 1;
         }
         let _ = writeln!(self.out, "  jmp {done}");
-    }
-
-    /// Dispatch one standalone C-ABI affine user-enum value to its internal
-    /// 4-qword representation (D347). Inputs are the raw C tag in `r9`, the
-    /// payload/pointer word in `r10`, the length word in `r11`, and the
-    /// destination pointer in `rdx`. Tags outside `0..variant_count-1`
-    /// normalize to the last variant; `Bool` payloads normalize to `0`/`1`,
-    /// unit/`Int`/`Bool` variants zero the length/owned words, and an active
-    /// `Str` variant transfers its buffer with the owned flag set.
-    fn emit_c_affine_user_enum_dispatch(&mut self, elem_ty: &Ty, prefix: &str) {
-        let info = enum_info_ty(self.program, elem_ty).expect("validated");
-        let variants: Vec<Vec<Ty>> = info
-            .variants
-            .iter()
-            .map(|fields| fields.iter().map(|(ty, _)| ty.clone()).collect())
-            .collect();
-        let last = variants.len() - 1;
-        let done = self.label(&format!("{prefix}_affuenum_done"));
-        let case_labels: Vec<String> = (0..last)
-            .map(|index| self.label(&format!("{prefix}_affuenum_case_{index}")))
-            .collect();
-        for (index, label) in case_labels.iter().enumerate() {
-            let _ = writeln!(self.out, "  cmp r9, {index}");
-            let _ = writeln!(self.out, "  je {label}");
-        }
-        self.emit_affine_user_enum_c_case(&variants[last], last, &done);
-        for (index, label) in case_labels.iter().enumerate() {
-            let _ = writeln!(self.out, "{label}:");
-            self.emit_affine_user_enum_c_case(&variants[index], index, &done);
-        }
-        let _ = writeln!(self.out, "{done}:");
-    }
-
-    /// Dispatch one internal affine user-enum value to its 24-byte C-ABI
-    /// `{tag, payload/ptr, len}` representation (D347). Inputs are the
-    /// internal tag in `r9`, payload/pointer in `r10`, length in `r11`, owned
-    /// flag in `rsi`, and the destination pointer in `rdx`; `saved_len` and
-    /// `saved_dst` are scratch slots preserved across `octo_str_clone` calls
-    /// for borrowed `Str` variants. Tags outside `0..variant_count-1`
-    /// normalize to the last variant, `Bool` payloads mask to `0`/`1`, and
-    /// owned `Str` buffers transfer while borrowed literals are cloned.
-    fn emit_affine_user_enum_internal_dispatch(
-        &mut self,
-        elem_ty: &Ty,
-        prefix: &str,
-        saved_len: &str,
-        saved_dst: &str,
-    ) {
-        let info = enum_info_ty(self.program, elem_ty).expect("validated");
-        let variants: Vec<Vec<Ty>> = info
-            .variants
-            .iter()
-            .map(|fields| fields.iter().map(|(ty, _)| ty.clone()).collect())
-            .collect();
-        let last = variants.len() - 1;
-        let done = self.label(&format!("{prefix}_affuenum_done"));
-        let case_labels: Vec<String> = (0..last)
-            .map(|index| self.label(&format!("{prefix}_affuenum_case_{index}")))
-            .collect();
-        for (index, label) in case_labels.iter().enumerate() {
-            let _ = writeln!(self.out, "  cmp r9, {index}");
-            let _ = writeln!(self.out, "  je {label}");
-        }
-        self.emit_affine_user_enum_c_row_case(
-            &variants[last],
-            last,
-            prefix,
-            &done,
-            saved_len,
-            saved_dst,
-        );
-        for (index, label) in case_labels.iter().enumerate() {
-            let _ = writeln!(self.out, "{label}:");
-            self.emit_affine_user_enum_c_row_case(
-                &variants[index],
-                index,
-                prefix,
-                &done,
-                saved_len,
-                saved_dst,
-            );
-        }
-        let _ = writeln!(self.out, "{done}:");
     }
 
     /// Emit one 16-byte scalar `Option`/`Result` list-row conversion from the
@@ -18958,10 +18971,12 @@ impl<'a> Emitter<'a> {
         let _ = writeln!(self.out, "  mov rdi, qword ptr {src_len}");
         if elem_ty == Ty::Bool {
             let _ = writeln!(self.out, "  call octo_alloc@PLT");
-        } else if c_abi_affine_enum_list_ty(list_ty)
-            || c_abi_affine_user_enum_list_ty(self.program, list_ty)
-        {
+        } else if c_abi_affine_enum_list_ty(list_ty) {
             let _ = writeln!(self.out, "  imul rdi, rdi, 24");
+            let _ = writeln!(self.out, "  call octo_alloc@PLT");
+        } else if c_abi_affine_user_enum_list_ty(self.program, list_ty) {
+            let stride = c_abi_affine_user_enum_c_qwords(self.program, &elem_ty) * 8;
+            let _ = writeln!(self.out, "  imul rdi, rdi, {stride}");
             let _ = writeln!(self.out, "  call octo_alloc@PLT");
         } else if c_abi_nested_scalar_option_list_ty(list_ty) {
             let stride = c_abi_nested_scalar_option_row_stride(&elem_ty);
@@ -19366,7 +19381,9 @@ impl<'a> Emitter<'a> {
             nested_qwords = nested_qwords.max(c_abi_nested_str_option_depth(&function.ret_ty) + 3);
         }
         let top_base = 160usize.max(64 + 8 * nested_qwords);
-        let wide_sret_qwords = if enum_uses_sret(program, &function.ret_ty) {
+        let wide_sret_qwords = if enum_uses_sret(program, &function.ret_ty)
+            || c_abi_affine_user_enum_ty(program, &function.ret_ty)
+        {
             enum_info_ty(program, &function.ret_ty)
                 .map(|info| info.qwords)
                 .unwrap_or(0)
@@ -19873,13 +19890,9 @@ impl<'a> Emitter<'a> {
                     }
                 }
                 ty if c_abi_affine_user_enum_ty(self.program, ty) => {
-                    let tag_off = stack_off;
-                    let ptr_off = stack_off + 8;
-                    let len_off = stack_off + 16;
-                    let _ = writeln!(self.out, "  mov r9, qword ptr [rbp + {tag_off}]");
-                    let _ = writeln!(self.out, "  mov r10, qword ptr [rbp + {ptr_off}]");
-                    let _ = writeln!(self.out, "  mov r11, qword ptr [rbp + {len_off}]");
                     let addr = Self::wrapper_slot(block_off);
+                    let _ = writeln!(self.out, "  lea r8, [rbp + {stack_off}]");
+                    let _ = writeln!(self.out, "  mov r9, qword ptr [r8]");
                     let _ = writeln!(self.out, "  lea rdx, {addr}");
                     self.emit_c_affine_user_enum_dispatch(ty, "export_affenum_arg");
                 }
@@ -21088,33 +21101,36 @@ impl<'a> Emitter<'a> {
                 }
             }
             ty if c_abi_affine_user_enum_ty(self.program, ty) => {
-                // Internal affine user enums return in `rax` (tag), `rdx`
-                // (payload/ptr), `rcx` (len), and `r8` (owned). Normalize to
-                // the C `{tag, payload/ptr, len}` aggregate and store it
-                // through the caller's hidden `sret` pointer.
-                let dst = Self::wrapper_slot(104);
+                // Internal affine user enums return directly in `rax`
+                // (qword 0), `rdx` (qword 1), `rcx` (qword 2), and `r8`
+                // (qword 3) when their internal layout fits four qwords, or
+                // through the reserved wide sret buffer otherwise. Convert
+                // the internal row into the caller's hidden C `sret` row.
+                let qwords = enum_info_ty(self.program, ty)
+                    .map(|info| info.qwords)
+                    .unwrap_or(0);
+                let base_offset = top_base + wide_sret_bytes;
+                if !enum_uses_sret(self.program, ty) {
+                    let regs = ["rax", "rdx", "rcx", "r8"];
+                    for (i, reg) in regs.iter().enumerate().take(qwords) {
+                        let _ = writeln!(
+                            self.out,
+                            "  mov qword ptr [rbp - {}], {reg}",
+                            base_offset - i * 8
+                        );
+                    }
+                }
+                let saved_src = Self::wrapper_slot(104);
                 let saved_dst = Self::wrapper_slot(112);
-                let saved_len = Self::wrapper_slot(120);
-                let _ = writeln!(self.out, "  mov r9, rax");
-                let _ = writeln!(self.out, "  mov r10, rdx");
-                let _ = writeln!(self.out, "  mov r11, rcx");
-                let _ = writeln!(self.out, "  mov rsi, r8");
-                let _ = writeln!(self.out, "  lea rdx, {dst}");
-                let _ = writeln!(self.out, "  mov qword ptr {saved_dst}, rdx");
+                let _ = writeln!(self.out, "  lea r8, [rbp - {base_offset}]");
+                let _ = writeln!(self.out, "  mov rdx, qword ptr [rbp - 56]");
                 self.emit_affine_user_enum_internal_dispatch(
                     ty,
                     "export_affenum_ret",
-                    &saved_len,
+                    &saved_src,
                     &saved_dst,
                 );
-                let _ = writeln!(self.out, "  mov rcx, qword ptr [rbp - 56]");
-                let _ = writeln!(self.out, "  mov rax, qword ptr [rbp - 104]");
-                let _ = writeln!(self.out, "  mov qword ptr [rcx], rax");
-                let _ = writeln!(self.out, "  mov rax, qword ptr [rbp - 96]");
-                let _ = writeln!(self.out, "  mov qword ptr [rcx + 8], rax");
-                let _ = writeln!(self.out, "  mov rax, qword ptr [rbp - 88]");
-                let _ = writeln!(self.out, "  mov qword ptr [rcx + 16], rax");
-                let _ = writeln!(self.out, "  mov rax, rcx");
+                let _ = writeln!(self.out, "  mov rax, qword ptr [rbp - 56]");
             }
             ty if c_abi_tuple_option_ty(ty) => {
                 if c_abi_tuple_payload_has_affine(ty) {
@@ -23155,7 +23171,7 @@ mod tests {
         }
         assert!(library.contains("_affuenum_done_"));
         assert!(library.contains("imul rcx, rcx, 24"));
-        assert!(library.contains("shl rcx, 5"));
+        assert!(library.contains("imul rcx, rcx, 32"));
         assert!(library.contains("mov qword ptr [rdx + 24], 1"));
         assert!(library.contains("call octo_str_clone@PLT"));
         assert!(library.contains("call octo_alloc@PLT"));
@@ -24299,6 +24315,51 @@ mod tests {
             lower(&program).expect("affine user enum value externs lower twice");
         assert_eq!(executable, executable_second);
         assert!(executable.contains("call host_msg@PLT"));
+        assert!(executable.contains("extern_affenum_arg_affuenum_done_"));
+        assert!(executable.contains("extern_affenum_ret_affuenum_done_"));
+    }
+
+    #[test]
+    fn lowers_c_abi_multifield_affine_user_enum_values_deterministically() {
+        let source = "enum Payload:\n    Empty\n    Pair(Str, Int)\n    Wide(Bool, Str, Int, Str)\n\nexport \"C\" def echo_val(x: Payload) -> Payload:\n    return x\n\nexport \"C\" def make_pair() -> Payload:\n    return Payload.Pair(\"a\" + \"b\", 7)\n\nexport \"C\" def make_wide(flag: Bool) -> Payload:\n    return Payload.Wide(flag, \"c\" + \"d\", 9, \"e\")\n\nexport \"C\" def opt_echo(x: Option[Payload]) -> Option[Payload]:\n    return x\n\nexport \"C\" def res_echo(x: Result[Payload, Int]) -> Result[Payload, Int]:\n    return x\n\nexport \"C\" def rows_echo(xs: List[Payload]) -> List[Payload]:\n    return xs\n\nextern \"C\":\n    def host_val(x: Payload) -> Payload\n    def host_opt(x: Option[Payload]) -> Option[Payload]\n    def host_res(x: Result[Payload, Int]) -> Result[Payload, Int]\n    def host_rows(xs: List[Payload]) -> List[Payload]\n\ndef main():\n    y: Payload = host_val(Payload.Pair(\"x\" + \"y\", 1))\n    match y:\n        case Payload.Empty:\n            print(0)\n        case Payload.Pair(s, n):\n            print(len(s) + n)\n        case Payload.Wide(b, s, n, t):\n            if b:\n                print(len(s) + n + len(t))\n            else:\n                print(n)\n    o: Option[Payload] = host_opt(Some(Payload.Pair(\"o\" + \"p\", 3)))\n    match o:\n        case Some(m):\n            print(1)\n        case None:\n            print(0)\n    r: Result[Payload, Int] = host_res(Ok(Payload.Wide(True, \"r\" + \"s\", 4, \"t\")))\n    match r:\n        case Ok(m):\n            print(2)\n        case Err(n):\n            print(n)\n    rows: List[Payload] = [Payload.Pair(\"z\" + \"w\", 2)]\n    out_rows: List[Payload] = host_rows(rows)\n    print(len(out_rows))\n";
+        let program = compile(source);
+        let library = lower_library(&program).expect("multi-field affine user enum exports lower");
+        let second =
+            lower_library(&program).expect("multi-field affine user enum exports lower twice");
+        assert_eq!(library, second);
+        for name in [
+            "echo_val",
+            "make_pair",
+            "make_wide",
+            "opt_echo",
+            "res_echo",
+            "rows_echo",
+        ] {
+            assert!(
+                library.contains(&format!(".globl {name}\n.type {name}, @function\n{name}:")),
+                "missing wrapper {name}"
+            );
+        }
+        assert!(library.contains("export_affenum_arg_affuenum_done_"));
+        assert!(library.contains("export_affenum_ret_affuenum_done_"));
+        assert!(library.contains("call octo_str_clone@PLT"));
+        // Wide C row is 7 qwords (56 bytes); its internal layout is 9 qwords
+        // (72 bytes): tag + Bool + Str(ptr,len,owned) + Int + Str(ptr,len,owned).
+        assert!(library.contains("imul rcx, rcx, 56"));
+        assert!(library.contains("imul rcx, rcx, 72"));
+        assert!(library.contains("mov qword ptr [rdx + 24], 1"));
+        assert!(library.contains("mov qword ptr [rdx + 32], 1"));
+        assert!(library.contains("mov qword ptr [rdx + 64], 1"));
+        let executable = lower(&program).expect("multi-field affine user enum externs lower");
+        let executable_second =
+            lower(&program).expect("multi-field affine user enum externs lower twice");
+        assert_eq!(executable, executable_second);
+        for symbol in ["host_val", "host_opt", "host_res", "host_rows"] {
+            assert!(
+                executable.contains(&format!("call {symbol}@PLT")),
+                "missing extern call {symbol}"
+            );
+        }
         assert!(executable.contains("extern_affenum_arg_affuenum_done_"));
         assert!(executable.contains("extern_affenum_ret_affuenum_done_"));
     }

@@ -631,22 +631,22 @@ fn is_c_abi_affine_user_enum_payload(ty: &Type) -> bool {
     }
 }
 
-/// True for a user enum with the D346 affine C-ABI list-row profile: at
-/// least one variant, every variant has zero or one field of `Int`/`Bool`/
-/// `Str`, and at least one variant has a `Str` field.
+/// True for a user enum with the D346/D431 affine C-ABI profile: at least
+/// one variant, every variant field is `Int`/`Bool`/`Str`, and at least one
+/// field somewhere is `Str`.
 fn is_c_abi_affine_user_enum(ty: &Type) -> bool {
     let Type::Enum { variants, .. } = ty else {
         return false;
     };
     !variants.is_empty()
-        && variants.iter().all(|fields| match fields.as_slice() {
-            [] => true,
-            [Type::Int | Type::Bool | Type::Str] => true,
-            _ => false,
+        && variants.iter().all(|fields| {
+            fields
+                .iter()
+                .all(|field| matches!(field, Type::Int | Type::Bool | Type::Str))
         })
         && variants
             .iter()
-            .any(|fields| matches!(fields.as_slice(), [Type::Str]))
+            .any(|fields| fields.iter().any(|field| *field == Type::Str))
 }
 
 fn is_c_abi_nested_list_elem(ty: &Type) -> bool {
@@ -3337,8 +3337,8 @@ mod tests {
             params: vec![(
                 VReg(0),
                 Type::List(Box::new(Type::Enum {
-                    name: "Pair".to_string(),
-                    variants: vec![vec![Type::Str, Type::Int], vec![]],
+                    name: "Nested".to_string(),
+                    variants: vec![vec![Type::List(Box::new(Type::Str))], vec![]],
                 })),
             )],
             ret_ty: Type::Unit,
@@ -3730,8 +3730,8 @@ mod tests {
             params: vec![(
                 VReg(0),
                 Type::Enum {
-                    name: "Pair".to_string(),
-                    variants: vec![vec![Type::Str, Type::Int], vec![]],
+                    name: "Nested".to_string(),
+                    variants: vec![vec![Type::List(Box::new(Type::Str))], vec![]],
                 },
             )],
             ret_ty: Type::Unit,
@@ -4476,7 +4476,7 @@ mod tests {
                 VReg(0),
                 Type::Option(Box::new(Type::Enum {
                     name: "Msg".to_string(),
-                    variants: vec![vec![Type::Str, Type::Int]],
+                    variants: vec![vec![Type::List(Box::new(Type::Str))]],
                 })),
             )],
             ret_ty: Type::Unit,

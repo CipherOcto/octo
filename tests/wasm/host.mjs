@@ -8549,6 +8549,185 @@ for (const row of marMakeRows) freeResAffInt(row);
 if (marMakeList.ptr) e.octo_free(marMakeList.ptr);
 e.octo_free(marMakeOut);
 
+function readPayloadAt(base) {
+  const view = dv();
+  const tag = Number(view.getBigInt64(base, true));
+  if (tag === 0) return { tag: 0 };
+  if (tag === 1) {
+    const ptr = Number(view.getBigInt64(base + 8, true));
+    const len = Number(view.getBigInt64(base + 16, true));
+    const n = Number(view.getBigInt64(base + 24, true));
+    const text = len ? decoder.decode(new Uint8Array(e.memory.buffer, ptr, len)) : "";
+    return { tag: 1, ptr, len, n, text };
+  }
+  const flag = Number(view.getBigInt64(base + 8, true));
+  const p1 = Number(view.getBigInt64(base + 16, true));
+  const l1 = Number(view.getBigInt64(base + 24, true));
+  const n = Number(view.getBigInt64(base + 32, true));
+  const p2 = Number(view.getBigInt64(base + 40, true));
+  const l2 = Number(view.getBigInt64(base + 48, true));
+  const s1 = l1 ? decoder.decode(new Uint8Array(e.memory.buffer, p1, l1)) : "";
+  const s2 = l2 ? decoder.decode(new Uint8Array(e.memory.buffer, p2, l2)) : "";
+  return { tag: 2, flag, p1, l1, s1, n, p2, l2, s2 };
+}
+function showPayloadAt(base) {
+  const row = readPayloadAt(base);
+  if (row.tag === 0) return "empty";
+  if (row.tag === 1) return `pair:${row.text},${row.n}`;
+  return `wide:${row.flag},${row.s1},${row.n},${row.s2}`;
+}
+function freePayloadAt(base) {
+  const row = readPayloadAt(base);
+  if (row.tag === 1 && row.ptr) e.octo_free(row.ptr);
+  if (row.tag === 2) {
+    if (row.p1) e.octo_free(row.p1);
+    if (row.p2) e.octo_free(row.p2);
+  }
+}
+const mfOut = e.octo_alloc(64n);
+e.wasm_mf_val_pair(mfOut);
+const mfPair = showPayloadAt(mfOut);
+check(mfPair === "pair:ab,7", `mf val pair ${mfPair}`);
+console.log(`wasm_mf_val_pair=${mfPair}`);
+freePayloadAt(mfOut);
+const mfName = allocString("name");
+e.wasm_mf_val_wide(mfOut, 1, 9n, mfName.ptr, BigInt(mfName.len));
+e.octo_free(mfName.ptr);
+const mfWide = showPayloadAt(mfOut);
+check(mfWide === "wide:1,name,9,lit", `mf val wide ${mfWide}`);
+console.log(`wasm_mf_val_wide=${mfWide}`);
+freePayloadAt(mfOut);
+e.wasm_mf_val_empty(mfOut);
+const mfEmpty = showPayloadAt(mfOut);
+check(mfEmpty === "empty", `mf val empty ${mfEmpty}`);
+console.log(`wasm_mf_val_empty=${mfEmpty}`);
+const mfPairInText = allocString("xy");
+e.wasm_mf_val_echo(mfOut, 1n, BigInt(mfPairInText.ptr), BigInt(mfPairInText.len), 3n, 99n, 99n, 99n);
+const mfEchoPair = showPayloadAt(mfOut);
+check(mfEchoPair === "pair:xy,3", `mf val echo pair ${mfEchoPair}`);
+console.log(`wasm_mf_val_echo_pair=${mfEchoPair}`);
+freePayloadAt(mfOut);
+const mfW1 = allocString("xz");
+const mfW2 = allocString("qr");
+e.wasm_mf_val_echo(
+  mfOut,
+  2n,
+  5n,
+  BigInt(mfW1.ptr),
+  BigInt(mfW1.len),
+  7n,
+  BigInt(mfW2.ptr),
+  BigInt(mfW2.len),
+);
+const mfEchoWide = showPayloadAt(mfOut);
+check(mfEchoWide === "wide:1,xz,7,qr", `mf val echo wide ${mfEchoWide}`);
+console.log(`wasm_mf_val_echo_wide=${mfEchoWide}`);
+freePayloadAt(mfOut);
+
+const mfOptText = allocString("op");
+e.wasm_mf_opt_echo(
+  mfOut,
+  0n,
+  1n,
+  BigInt(mfOptText.ptr),
+  BigInt(mfOptText.len),
+  4n,
+  0n,
+  0n,
+  0n,
+);
+const mfOptSome = readCWordsRow(mfOut, 8);
+const mfOptSomeRendered = `${mfOptSome.slice(0, 5).join(",")}:${showPayloadAt(mfOut + 8)}`;
+check(mfOptSome[0] === 0 && showPayloadAt(mfOut + 8) === "pair:op,4", `mf opt echo some ${mfOptSome}`);
+console.log(`wasm_mf_opt_echo_some=some:${showPayloadAt(mfOut + 8)}`);
+freePayloadAt(mfOut + 8);
+e.wasm_mf_opt_echo(mfOut, 7n, 99n, 99n, 99n, 99n, 99n, 99n, 99n);
+const mfOptNone = readCWordsRow(mfOut, 8);
+check(mfOptNone.join(",") === "1,0,0,0,0,0,0,0", `mf opt echo none ${mfOptNone}`);
+console.log(`wasm_mf_opt_echo_none=${mfOptNone.join(",")}`);
+const mfOptName = allocString("gh");
+e.wasm_mf_opt_some(mfOut, 1, 3n, mfOptName.ptr, BigInt(mfOptName.len));
+e.octo_free(mfOptName.ptr);
+const mfOptMake = showPayloadAt(mfOut + 8);
+check(mfOptMake === "wide:1,gh,3,end", `mf opt some ${mfOptMake}`);
+console.log(`wasm_mf_opt_some=some:${mfOptMake}`);
+freePayloadAt(mfOut + 8);
+e.wasm_mf_opt_none(mfOut);
+const mfOptNoneMake = readCWordsRow(mfOut, 8);
+check(mfOptNoneMake.join(",") === "1,0,0,0,0,0,0,0", `mf opt none make ${mfOptNoneMake}`);
+console.log(`wasm_mf_opt_none=none:${mfOptNoneMake.join(",")}`);
+
+const mfResText = allocString("rs");
+e.wasm_mf_res_echo(
+  mfOut,
+  0n,
+  1n,
+  BigInt(mfResText.ptr),
+  BigInt(mfResText.len),
+  6n,
+  0n,
+  0n,
+  0n,
+);
+const mfResOk = `${readCWordsRow(mfOut, 8)[0]}:${showPayloadAt(mfOut + 8)}`;
+check(mfResOk === "0:pair:rs,6", `mf res echo ok ${mfResOk}`);
+console.log(`wasm_mf_res_echo_ok=ok:${showPayloadAt(mfOut + 8)}`);
+freePayloadAt(mfOut + 8);
+e.wasm_mf_res_echo(mfOut, 7n, 12n, 99n, 99n, 99n, 99n, 99n, 99n);
+const mfResErr = readCWordsRow(mfOut, 8);
+check(mfResErr.join(",") === "1,12,0,0,0,0,0,0", `mf res echo err ${mfResErr}`);
+console.log(`wasm_mf_res_echo_err=${mfResErr.join(",")}`);
+e.wasm_mf_res_ok(mfOut);
+const mfResMakeOk = showPayloadAt(mfOut + 8);
+check(readCWordsRow(mfOut, 8)[0] === 0 && mfResMakeOk === "pair:rs,5", `mf res ok ${mfResMakeOk}`);
+console.log(`wasm_mf_res_ok=ok:${mfResMakeOk}`);
+freePayloadAt(mfOut + 8);
+e.wasm_mf_res_err(mfOut);
+const mfResMakeErr = readCWordsRow(mfOut, 8);
+check(mfResMakeErr.join(",") === "1,-8,0,0,0,0,0,0", `mf res err ${mfResMakeErr}`);
+console.log(`wasm_mf_res_err=${mfResMakeErr.join(",")}`);
+
+const mfEchoRowText = allocString("xy");
+const mfWideP1 = allocString("xz");
+const mfWideP2 = allocString("qr");
+const mfRowsIn = allocQwordRows(
+  [
+    [0, 0, 0, 0, 0, 0, 0],
+    [1, mfEchoRowText.ptr, mfEchoRowText.len, 3, 0, 0, 0],
+    [2, 1, mfWideP1.ptr, mfWideP1.len, 7, mfWideP2.ptr, mfWideP2.len],
+  ],
+  7,
+);
+const mfRowsEchoOut = e.octo_alloc(16n);
+e.wasm_mf_rows_echo(mfRowsEchoOut, mfRowsIn.ptr, BigInt(mfRowsIn.len));
+const mfRowsEchoList = readCList(mfRowsEchoOut);
+const mfRowsEchoRendered = [];
+for (let index = 0; index < mfRowsEchoList.len; index += 1) {
+  const base = mfRowsEchoList.ptr + index * 56;
+  mfRowsEchoRendered.push(showPayloadAt(base));
+  freePayloadAt(base);
+}
+const mfRowsEchoText = `${mfRowsEchoList.len}:${mfRowsEchoRendered.join(";")}`;
+check(mfRowsEchoText === "3:empty;pair:xy,3;wide:1,xz,7,qr", `mf rows echo ${mfRowsEchoText}`);
+console.log(`wasm_mf_rows_echo=${mfRowsEchoText}`);
+if (mfRowsEchoList.ptr) e.octo_free(mfRowsEchoList.ptr);
+e.octo_free(mfRowsEchoOut);
+const mfRowsMakeOut = e.octo_alloc(16n);
+e.wasm_mf_rows_make(mfRowsMakeOut);
+const mfRowsMakeList = readCList(mfRowsMakeOut);
+const mfRowsMakeRendered = [];
+for (let index = 0; index < mfRowsMakeList.len; index += 1) {
+  const base = mfRowsMakeList.ptr + index * 56;
+  mfRowsMakeRendered.push(showPayloadAt(base));
+  freePayloadAt(base);
+}
+const mfRowsMakeText = `${mfRowsMakeList.len}:${mfRowsMakeRendered.join(";")}`;
+check(mfRowsMakeText === "3:empty;pair:mn,1;wide:1,op,2,q", `mf rows make ${mfRowsMakeText}`);
+console.log(`wasm_mf_rows_make=${mfRowsMakeText}`);
+if (mfRowsMakeList.ptr) e.octo_free(mfRowsMakeList.ptr);
+e.octo_free(mfRowsMakeOut);
+e.octo_free(mfOut);
+
 e.octo_runtime_finish();
 console.log("wasm_finish=ok");
 

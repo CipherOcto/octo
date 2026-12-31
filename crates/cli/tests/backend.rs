@@ -28333,3 +28333,479 @@ def main():
     let expected = "0\n5\n1\n-6\n0\n9\n1\n-4\n0\n1\n1\n3\n0\n2\n0\n5\n1\n1\n1\n3\n1\n6\n0\n-9\n1\n3\n1\n6\n0\n7\nhi\n1\n12\n0\n8\nkk\n1\n7\nzz\n0\n15\n1\n9\nzz\n0\n1\n1\n2\n0\n3\n0\n4\n1\n5\n0\n1\n1\n3\n1\n0\n0\n4\nab\n1\n5\n0\n6\ncd\n0\n2\nxy\n1\n3\n";
     assert_eq!(stdout(&llvm_run), expected);
 }
+
+#[test]
+fn owned_library_exports_multifield_affine_user_enums() {
+    let temp = TempDir::new("library-multifield-affine-enums");
+    let source = temp.path().join("owned_multifield_affine_enums.octo");
+    fs::write(
+        &source,
+        r#"enum Payload:
+    Empty
+    Pair(Str, Int)
+    Wide(Bool, Str, Int, Str)
+
+export "C" def echo_val(x: Payload) -> Payload:
+    return x
+
+export "C" def make_pair() -> Payload:
+    return Payload.Pair("a" + "b", 7)
+
+export "C" def make_lit() -> Payload:
+    return Payload.Pair("lit", -2)
+
+export "C" def make_wide_true(n: Int) -> Payload:
+    return Payload.Wide(True, "c" + "d", n, "lit")
+
+export "C" def make_wide_false(n: Int) -> Payload:
+    return Payload.Wide(False, "c" + "d", n, "lit")
+
+export "C" def make_empty() -> Payload:
+    return Payload.Empty
+
+export "C" def opt_echo(x: Option[Payload]) -> Option[Payload]:
+    return x
+
+export "C" def opt_make_some() -> Option[Payload]:
+    return Some(Payload.Wide(True, "g" + "h", 3, "i"))
+
+export "C" def opt_make_none() -> Option[Payload]:
+    none_v: Option[Payload] = None
+    return none_v
+
+export "C" def res_echo(x: Result[Payload, Int]) -> Result[Payload, Int]:
+    return x
+
+export "C" def res_make_ok() -> Result[Payload, Int]:
+    return Ok(Payload.Pair("j" + "k", 5))
+
+export "C" def res_make_err() -> Result[Payload, Int]:
+    return Err(-8)
+
+export "C" def rows_echo(xs: List[Payload]) -> List[Payload]:
+    return xs
+
+export "C" def rows_make() -> List[Payload]:
+    return [Payload.Empty, Payload.Pair("m" + "n", 1), Payload.Wide(True, "o" + "p", 2, "q")]
+"#,
+    )
+    .expect("write multi-field affine enum library fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let owned_archive = temp.path().join("libmultifieldaffown.a");
+    let llvm_archive = temp.path().join("libmultifieldaffllvm.a");
+    for (backend, archive) in [(Some("owned"), &owned_archive), (None, &llvm_archive)] {
+        let build = octo(backend)
+            .args([
+                "build",
+                source_str,
+                "--library",
+                "-o",
+                archive.to_str().unwrap(),
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "library build failed: {}",
+            stderr(&build)
+        );
+    }
+    let runtime = temp.path().join("libocto_runtime_host.a");
+    let runtime_build = octo(None)
+        .args(["runtime", "--host", "-o"])
+        .arg(&runtime)
+        .output()
+        .expect("octo runtime starts");
+    assert!(
+        runtime_build.status.success(),
+        "host runtime write failed: {}",
+        stderr(&runtime_build)
+    );
+    let host_source = temp.path().join("host.rs");
+    fs::write(
+        &host_source,
+        r##"#[repr(C)]
+#[derive(Clone, Copy)]
+struct CPayload { w: [i64; 7] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CRow8 { w: [i64; 8] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CList { ptr: *mut u8, len: i64 }
+unsafe extern "C" {
+    fn echo_val(x: CPayload) -> CPayload;
+    fn make_pair() -> CPayload;
+    fn make_lit() -> CPayload;
+    fn make_wide_true(n: i64) -> CPayload;
+    fn make_wide_false(n: i64) -> CPayload;
+    fn make_empty() -> CPayload;
+    fn opt_echo(x: CRow8) -> CRow8;
+    fn opt_make_some() -> CRow8;
+    fn opt_make_none() -> CRow8;
+    fn res_echo(x: CRow8) -> CRow8;
+    fn res_make_ok() -> CRow8;
+    fn res_make_err() -> CRow8;
+    fn rows_echo(xs: CList) -> CList;
+    fn rows_make() -> CList;
+    fn octo_alloc(size: i64) -> *mut u8;
+    fn octo_free(ptr: *mut u8);
+    fn octo_runtime_finish();
+}
+fn alloc_str(s: &str) -> (i64, i64) {
+    let p = unsafe { octo_alloc(s.len() as i64) };
+    if !s.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), p, s.len()) };
+    }
+    (p as i64, s.len() as i64)
+}
+fn read_str(ptr: i64, len: i64) -> String {
+    let bytes = if ptr == 0 || len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(ptr as *const u8, len as usize) }.to_vec()
+    };
+    if ptr != 0 {
+        unsafe { octo_free(ptr as *mut u8) };
+    }
+    String::from_utf8(bytes).unwrap()
+}
+fn payload_pair(s: &str, n: i64) -> CPayload {
+    let (ptr, len) = alloc_str(s);
+    CPayload { w: [1, ptr, len, n, 0, 0, 0] }
+}
+fn payload_wide(flag: i64, s: &str, n: i64, t: &str) -> CPayload {
+    let (p1, l1) = alloc_str(s);
+    let (p2, l2) = alloc_str(t);
+    CPayload { w: [2, flag, p1, l1, n, p2, l2] }
+}
+fn opt_some(p: CPayload) -> CRow8 {
+    let mut w = [0i64; 8];
+    w[1..8].copy_from_slice(&p.w);
+    CRow8 { w }
+}
+fn res_ok(p: CPayload) -> CRow8 {
+    let mut w = [0i64; 8];
+    w[1..8].copy_from_slice(&p.w);
+    CRow8 { w }
+}
+fn res_err(v: i64) -> CRow8 {
+    let mut w = [0i64; 8];
+    w[0] = 1;
+    w[1] = v;
+    CRow8 { w }
+}
+fn tail(words: &[i64]) -> String {
+    words.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(",")
+}
+fn show_payload(p: CPayload) -> String {
+    match p.w[0] {
+        0 => "empty".to_string(),
+        1 => format!("pair:{},{}", read_str(p.w[1], p.w[2]), p.w[3]),
+        _ => format!(
+            "wide:{},{},{},{}",
+            if p.w[1] != 0 { 1 } else { 0 },
+            read_str(p.w[2], p.w[3]),
+            p.w[4],
+            read_str(p.w[5], p.w[6])
+        ),
+    }
+}
+fn show_opt(o: CRow8) -> String {
+    if o.w[0] == 0 {
+        let mut w = [0i64; 7];
+        w.copy_from_slice(&o.w[1..8]);
+        format!("some:{}", show_payload(CPayload { w }))
+    } else {
+        format!("none:{}", tail(&o.w[1..8]))
+    }
+}
+fn show_res(r: CRow8) -> String {
+    if r.w[0] == 0 {
+        let mut w = [0i64; 7];
+        w.copy_from_slice(&r.w[1..8]);
+        format!("ok:{}", show_payload(CPayload { w }))
+    } else {
+        format!("err:{}:{}", r.w[1], tail(&r.w[2..8]))
+    }
+}
+fn take_rows(list: CList) -> Vec<CPayload> {
+    let rows = if list.len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(list.ptr as *const CPayload, list.len as usize) }.to_vec()
+    };
+    if !list.ptr.is_null() {
+        unsafe { octo_free(list.ptr) };
+    }
+    rows
+}
+fn rows_text(rows: &[CPayload]) -> String {
+    format!(
+        "{}:{}",
+        rows.len(),
+        rows.iter().map(|r| show_payload(*r)).collect::<Vec<_>>().join(";")
+    )
+}
+fn main() {
+    unsafe {
+        println!("echo_empty={}", show_payload(echo_val(CPayload { w: [0, 99, 99, 99, 99, 99, 99] })));
+        println!("echo_pair={}", show_payload(echo_val(payload_pair("hi", 41))));
+        let mut padded = payload_pair("hi", 42);
+        padded.w[4] = 99;
+        padded.w[5] = 99;
+        padded.w[6] = 99;
+        println!("echo_pair_pad={}", show_payload(echo_val(padded)));
+        println!("echo_wide={}", show_payload(echo_val(payload_wide(1, "xz", 7, "qr"))));
+        println!("echo_wide_bool5={}", show_payload(echo_val(payload_wide(5, "xz", 7, "qr"))));
+        println!("make_pair={}", show_payload(make_pair()));
+        println!("make_lit={}", show_payload(make_lit()));
+        println!("make_wide_true={}", show_payload(make_wide_true(9)));
+        println!("make_wide_false={}", show_payload(make_wide_false(4)));
+        println!("make_empty={}", show_payload(make_empty()));
+        println!("opt_echo_some={}", show_opt(opt_echo(opt_some(payload_pair("xy", 3)))));
+        println!("opt_echo_empty={}", show_opt(opt_echo(opt_some(CPayload { w: [0, 0, 0, 0, 0, 0, 0] }))));
+        println!("opt_echo_none={}", show_opt(opt_echo(CRow8 { w: [7, 99, 99, 99, 99, 99, 99, 99] })));
+        println!("opt_make_some={}", show_opt(opt_make_some()));
+        println!("opt_make_none={}", show_opt(opt_make_none()));
+        println!("res_echo_ok={}", show_res(res_echo(res_ok(payload_pair("rs", 6)))));
+        println!("res_echo_err={}", show_res(res_echo(res_err(12))));
+        println!("res_echo_err_pad={}", show_res(res_echo(CRow8 { w: [7, 13, 99, 99, 99, 99, 99, 99] })));
+        println!("res_make_ok={}", show_res(res_make_ok()));
+        println!("res_make_err={}", show_res(res_make_err()));
+        let ptr = octo_alloc(3 * std::mem::size_of::<CPayload>() as i64);
+        let rows = [
+            CPayload { w: [0, 0, 0, 0, 0, 0, 0] },
+            payload_pair("mn", 1),
+            payload_wide(1, "op", 2, "q"),
+        ];
+        for (index, row) in rows.iter().enumerate() {
+            (ptr.add(index * std::mem::size_of::<CPayload>()) as *mut CPayload).write(*row);
+        }
+        println!("rows_echo={}", rows_text(&take_rows(rows_echo(CList { ptr, len: 3 }))));
+        println!("rows_make={}", rows_text(&take_rows(rows_make())));
+        octo_runtime_finish();
+    }
+}
+"##,
+    )
+    .expect("write multi-field affine enum host fixture");
+    let owned_host = compile_host_exe(&host_source, &temp, "static=multifieldaffown", "host-owned");
+    let llvm_host = compile_host_exe(&host_source, &temp, "static=multifieldaffllvm", "host-llvm");
+    let owned_ran = Command::new(&owned_host).output().expect("owned host runs");
+    let llvm_ran = Command::new(&llvm_host).output().expect("llvm host runs");
+    assert_eq!(
+        owned_ran.status.code(),
+        Some(0),
+        "owned stderr: {}",
+        stderr(&owned_ran)
+    );
+    assert_eq!(stderr(&owned_ran), "");
+    assert_eq!(
+        llvm_ran.status.code(),
+        Some(0),
+        "llvm stderr: {}",
+        stderr(&llvm_ran)
+    );
+    assert_eq!(stderr(&llvm_ran), "");
+    assert_eq!(
+        stdout(&owned_ran),
+        stdout(&llvm_ran),
+        "owned and LLVM library host outputs differ"
+    );
+    let expected = "echo_empty=empty\necho_pair=pair:hi,41\necho_pair_pad=pair:hi,42\necho_wide=wide:1,xz,7,qr\necho_wide_bool5=wide:1,xz,7,qr\nmake_pair=pair:ab,7\nmake_lit=pair:lit,-2\nmake_wide_true=wide:1,cd,9,lit\nmake_wide_false=wide:0,cd,4,lit\nmake_empty=empty\nopt_echo_some=some:pair:xy,3\nopt_echo_empty=some:empty\nopt_echo_none=none:0,0,0,0,0,0,0\nopt_make_some=some:wide:1,gh,3,i\nopt_make_none=none:0,0,0,0,0,0,0\nres_echo_ok=ok:pair:rs,6\nres_echo_err=err:12:0,0,0,0,0,0\nres_echo_err_pad=err:13:0,0,0,0,0,0\nres_make_ok=ok:pair:jk,5\nres_make_err=err:-8:0,0,0,0,0,0\nrows_echo=3:empty;pair:mn,1;wide:1,op,2,q\nrows_make=3:empty;pair:mn,1;wide:1,op,2,q\n";
+    assert_eq!(stdout(&owned_ran), expected);
+    assert_eq!(stdout(&llvm_ran), expected);
+}
+
+#[test]
+fn owned_extern_c_multifield_affine_user_enums_match_llvm() {
+    let temp = TempDir::new("extern-multifield-affine-enums");
+    let bridge_source = temp.path().join("bridge.rs");
+    fs::write(
+        &bridge_source,
+        r##"#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CPayload { pub w: [i64; 7] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CRow8 { pub w: [i64; 8] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CList { pub ptr: *mut u8, pub len: i64 }
+unsafe extern "C" {
+    fn octo_alloc(size: i64) -> *mut u8;
+}
+fn alloc_str(s: &str) -> (i64, i64) {
+    let p = unsafe { octo_alloc(s.len() as i64) };
+    if !s.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), p, s.len()) };
+    }
+    (p as i64, s.len() as i64)
+}
+fn pair(s: &str, n: i64) -> CPayload {
+    let (ptr, len) = alloc_str(s);
+    CPayload { w: [1, ptr, len, n, 0, 0, 0] }
+}
+fn wide(flag: i64, s: &str, n: i64, t: &str) -> CPayload {
+    let (p1, l1) = alloc_str(s);
+    let (p2, l2) = alloc_str(t);
+    CPayload { w: [2, flag, p1, l1, n, p2, l2] }
+}
+fn some(p: CPayload) -> CRow8 {
+    let mut w = [0i64; 8];
+    w[1..8].copy_from_slice(&p.w);
+    CRow8 { w }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_val_pair() -> CPayload { pair("hi", 7) }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_val_wide() -> CPayload { wide(1, "wide", 9, "tail") }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_val_empty() -> CPayload { CPayload { w: [0; 7] } }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_val_echo(x: CPayload) -> CPayload { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_some() -> CRow8 { some(wide(1, "gh", 3, "i")) }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_none() -> CRow8 { CRow8 { w: [1, 0, 0, 0, 0, 0, 0, 0] } }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_echo(x: CRow8) -> CRow8 { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_ok() -> CRow8 { some(pair("jk", 5)) }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_err() -> CRow8 {
+    let mut w = [0i64; 8];
+    w[0] = 1;
+    w[1] = -8;
+    CRow8 { w }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_echo(x: CRow8) -> CRow8 { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rows_make() -> CList {
+    let rows = [
+        CPayload { w: [0, 0, 0, 0, 0, 0, 0] },
+        pair("mn", 1),
+        wide(1, "op", 2, "q"),
+    ];
+    let ptr = unsafe { octo_alloc((rows.len() * std::mem::size_of::<CPayload>()) as i64) };
+    for (index, row) in rows.iter().enumerate() {
+        unsafe { (ptr.add(index * std::mem::size_of::<CPayload>()) as *mut CPayload).write(*row) };
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rows_echo(xs: CList) -> CList { xs }
+"##,
+    )
+    .expect("write multi-field affine enum bridge");
+    let bridge = temp.path().join("libocto_multifield_affine_bridge.so");
+    compile_bridge_cdylib(&bridge_source, &bridge);
+    let source = temp.path().join("extern_multifield_affine_enums.octo");
+    fs::write(
+        &source,
+        r#"enum Payload:
+    Empty
+    Pair(Str, Int)
+    Wide(Bool, Str, Int, Str)
+
+extern "C":
+    def rs_val_pair() -> Payload
+    def rs_val_wide() -> Payload
+    def rs_val_empty() -> Payload
+    def rs_val_echo(x: Payload) -> Payload
+    def rs_opt_some() -> Option[Payload]
+    def rs_opt_none() -> Option[Payload]
+    def rs_opt_echo(x: Option[Payload]) -> Option[Payload]
+    def rs_res_ok() -> Result[Payload, Int]
+    def rs_res_err() -> Result[Payload, Int]
+    def rs_res_echo(x: Result[Payload, Int]) -> Result[Payload, Int]
+    def rs_rows_make() -> List[Payload]
+    def rs_rows_echo(xs: List[Payload]) -> List[Payload]
+
+def bit(value: Bool) -> Int:
+    if value:
+        return 1
+    return 0
+
+def show_payload(p: Payload):
+    match p:
+        case Payload.Empty:
+            print("empty")
+        case Payload.Pair(s, n):
+            print("pair")
+            print(s)
+            print(n)
+        case Payload.Wide(b, s, n, t):
+            print("wide")
+            print(bit(b))
+            print(s)
+            print(n)
+            print(t)
+
+def show_opt(o: Option[Payload]):
+    match o:
+        case Some(p):
+            print("some")
+            show_payload(p)
+        case None:
+            print("none")
+
+def show_res(r: Result[Payload, Int]):
+    match r:
+        case Ok(p):
+            print("ok")
+            show_payload(p)
+        case Err(n):
+            print("err")
+            print(n)
+
+def show_rows(xs: List[Payload]):
+    print(len(xs))
+    for i in 0..len(xs):
+        row: Payload = xs[i].clone()
+        show_payload(row)
+
+def main():
+    show_payload(rs_val_pair())
+    show_payload(rs_val_wide())
+    show_payload(rs_val_empty())
+    show_payload(rs_val_echo(Payload.Pair("a" + "b", 3)))
+    show_payload(rs_val_echo(Payload.Wide(True, "c" + "d", 4, "e")))
+    show_opt(rs_opt_some())
+    show_opt(rs_opt_none())
+    show_opt(rs_opt_echo(Some(Payload.Wide(False, "f" + "g", 5, "h"))))
+    none_v: Option[Payload] = None
+    show_opt(rs_opt_echo(none_v))
+    show_res(rs_res_ok())
+    show_res(rs_res_err())
+    show_res(rs_res_echo(Ok(Payload.Pair("i" + "j", 6))))
+    show_res(rs_res_echo(Err(14)))
+    show_rows(rs_rows_make())
+    rows_in: List[Payload] = [Payload.Empty, Payload.Pair("k" + "l", 7), Payload.Wide(True, "m" + "n", 8, "o")]
+    show_rows(rs_rows_echo(rows_in))
+"#,
+    )
+    .expect("write extern multi-field affine enum fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let bridge_str = bridge.to_str().expect("utf-8 path");
+    let llvm_run = octo(None)
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("llvm run starts");
+    let owned_run = octo(Some("owned"))
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("owned run starts");
+    assert_eq!(
+        owned_run.status.code(),
+        llvm_run.status.code(),
+        "exit mismatch; owned stderr: {}",
+        stderr(&owned_run)
+    );
+    assert_eq!(stdout(&owned_run), stdout(&llvm_run), "stdout mismatch");
+    assert_eq!(stderr(&owned_run), stderr(&llvm_run), "stderr mismatch");
+    let expected = "pair\nhi\n7\nwide\n1\nwide\n9\ntail\nempty\npair\nab\n3\nwide\n1\ncd\n4\ne\nsome\nwide\n1\ngh\n3\ni\nnone\nsome\nwide\n0\nfg\n5\nh\nnone\nok\npair\njk\n5\nerr\n-8\nok\npair\nij\n6\nerr\n14\n3\nempty\npair\nmn\n1\nwide\n1\nop\n2\nq\n3\nempty\npair\nkl\n7\nwide\n1\nmn\n8\no\n";
+    assert_eq!(stdout(&llvm_run), expected);
+}

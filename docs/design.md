@@ -1468,8 +1468,9 @@ explicit `E0001` diagnostic and keeps user type names program-global
     `Option[List[...]]` compositions with fixed 24-byte C rows for narrow
     payloads, widened rows for multi-field scalar user enums (D419), and
     matching stride-aware internal rows), and affine-payload user enum
-    `Option`/`Result` values and list rows (D429: `%T.CEnumAffine`
-    contributes three payload words to widened
+    `Option`/`Result` values and list rows (D429/D431: the enum's flattened
+    `%T.CEnumAffine`/`%T.CEnumAffine_<Name>` C row contributes its tag plus
+    per-field words (`Int`/`Bool` one word, `Str` two) to widened
     `%T.COptionEnum_<Name>`/`%T.CResultEnum_<Ok>_<Err>` rows of
     `1 + max(payload C words)` with mixed scalar/affine-enum and plain
     `Int`/`Bool` `Result` sides, guarded active-side `Str` transfer/clone,
@@ -2140,49 +2141,54 @@ explicit `E0001` diagnostic and keeps user type names program-global
     `Option`/`Result` payloads, and Rust-ABI vector signatures remain
     rejected. Vectors stay copy values with unchanged internal layout and
     semantics.
-  Affine-payload user enums (D346/D347, C ABI list elements and standalone
-  parameters and returns) are mapped as
+  Affine-payload user enums (D346/D347/D431, C ABI list elements and
+  standalone parameters and returns) are mapped as
   list elements (`List[E]`, recursively nested `List[List[E]]`, and composed
   with scalar `Option[List[...]]` and other existing list element types) and
   as standalone parameters and returns (D347). An
   eligible affine user enum has at least one variant, every variant has zero
-  or one field of type `Int`, `Bool`, or `Str`, and at least one variant has a
-  `Str` field. Each value maps to a 24-byte
-  `%T.CEnumAffine = type { i64, i64, i64 }` row with tag equal to the variant
-  index; unit variants store zero payload words, `Int` copies into the first
-  payload word, `Bool` normalizes non-zero to the first payload word (`0`/`1`)
-  and zeroes the second, and an active `Str` variant stores `{ptr, len}` in
-  the two payload words (transferring an owned buffer or cloning a borrowed
-  literal with `octo_str_clone`). Incoming out-of-range tags normalize to the
-  last variant and non-zero `Bool` payloads normalize to true in both
-  directions; an active incoming `Str` variant takes ownership of its buffer
-  (the owned internal row is 32 bytes `{tag, ptr, len, owned}`, matching
-  affine `Option[Str]`). Standalone affine user-enum parameters and returns
-  use the same 24-byte value with SysV `byval`/hidden-`sret` memory passing
-  natively and aggregate value lowering on wasm32, transferring/cloning
-  `Str` payloads and normalizing tags and `Bool` payloads identically.
-  `%T.CEnumAffine` is emitted only when a C-ABI signature or
-  declaration uses it; the freestanding wasm32 fixture exercises both
-  standalone affine user-enum values and list rows (D348), and the
-  freestanding wasm runtime supplies `memset`/`memcpy`/`memmove`/`memcmp`
-  for compiler-generated optimization libcalls (D348).
-  Affine-payload user enums are also admitted by D429 as `Option[E]`/
+  or more fields of type `Int`, `Bool`, or `Str`, and at least one variant
+  has a `Str` field. Each value maps to a flattened C row of
+  `max(3, 1 + widest variant C payload words)` `i64` words (tag word plus
+  one word per `Int`/`Bool` and two per `Str` in field order): rows that fit
+  exactly three words use `%T.CEnumAffine = type { i64, i64, i64 }`, wider
+  multi-field rows use `%T.CEnumAffine_<Name> = { i64, ... }` (D431). Tag is
+  the variant index; unit variants store zero payload words; active fields
+  write their flattened words in order (`Bool` normalizes non-zero to `0`/`1`;
+  a `Str` field stores `{ptr, len}`, transferring an owned buffer or cloning
+  a borrowed literal with `octo_str_clone`); inactive and trailing words are
+  zeroed. Incoming out-of-range tags normalize to the last variant and
+  non-zero `Bool` fields normalize to true in both directions; an active
+  incoming `Str` field takes ownership of its buffer. The owned internal row
+  is `{tag, fields...}` with `Int`/`Bool` one qword and `Str` three qwords
+  `{ptr, len, owned}` at the variant's computed layout offsets. Standalone
+  affine user-enum parameters and returns use the same C row with SysV
+  `byval`/hidden-`sret` memory passing natively and aggregate value lowering
+  on wasm32, transferring/cloning `Str` fields and normalizing tags and
+  `Bool` fields identically. `%T.CEnumAffine` (or a wider
+  `%T.CEnumAffine_<Name>`) is emitted only when a C-ABI signature or
+  declaration uses it; the freestanding wasm32 fixture exercises standalone
+  affine user-enum values and list rows (D348, D431), and the freestanding
+  wasm runtime supplies `memset`/`memcpy`/`memmove`/`memcmp` for
+  compiler-generated optimization libcalls (D348).
+  Affine-payload user enums are also admitted by D429/D431 as `Option[E]`/
   `Result[E1, E2]` payload values and `List[Option[E]]`/`List[Result[E1, E2]]`
   rows (including mixed scalar/affine-enum `Result` sides and plain
   `Int`/`Bool` mixed `Result` sides), while nested compositions over user
   enums such as `Option[Option[E]]` and nested/other aggregate enum fields
-  remain rejected. An affine payload contributes its three-word
-  `%T.CEnumAffine` C row, so `%T.COptionEnum_<Name>`/
-  `%T.CResultEnum_<Ok>_<Err>` rows widen to `1 + max(payload C words)` words
-  with the leading normalized `0`/`1` tag; only the active side's `Str`
-  buffers transfer or clone with `octo_str_clone`, inactive `None`/short-side
-  words are zeroed, incoming active `Str` words become owning internal
-  values, and the affine payload is zero-padded to the wider C side in both
-  directions. Forward LLVM conversions branch (`cond_br`) so an inactive
-  affine payload is never cloned or consumed, while reverse conversions stay
-  branchless because inactive payloads are not dropped. Affine-enum
-  `Option`/`Result` values and their list rows are non-Copy owned/caller-owned
-  in machine IR and owned code, so extern arguments lower to
+  remain rejected. An affine payload contributes its full flattened
+  `%T.CEnumAffine`/`%T.CEnumAffine_<Name>` C row words, so
+  `%T.COptionEnum_<Name>`/`%T.CResultEnum_<Ok>_<Err>` rows widen to
+  `1 + max(payload C words)` words with the leading normalized `0`/`1` tag;
+  only the active side's `Str` buffers transfer or clone with
+  `octo_str_clone`, inactive `None`/short-side words are zeroed, incoming
+  active `Str` words become owning internal values, and the affine payload is
+  zero-padded to the wider C side in both directions. Forward LLVM
+  conversions branch (`cond_br`) so an inactive affine payload is never
+  cloned or consumed, while reverse conversions stay branchless because
+  inactive payloads are not dropped. Affine-enum `Option`/`Result` values and
+  their list rows are non-Copy owned/caller-owned in machine IR and owned
+  code, so extern arguments lower to
   `CallArg::Owned(OwnedVal::Local)` and owned codegen clears the enum drop
   flag after conversion; standalone rows cross by memory through shared
   `abi.rs` SysV `byval`/hidden-`sret` descriptors and wasm32 uses an
@@ -2203,7 +2209,7 @@ explicit `E0001` diagnostic and keeps user type names program-global
   enum-payload `Option`/`Result` values (D358/D362/D419/D429, including
   built-in scalar `Option`/`Result` payloads, any-width scalar user enums,
   and affine user enums),
-  non-`Int`/`Bool` or nested-payload user enums (as list elements,
+  non-`Int`/`Bool`/`Str` or nested-payload user enums (as list elements,
   standalone signatures, or `Option`/`Result` payloads), structural tuples
   other than
   standalone/list-element scalar tuples with at least two `Int`/`Bool`

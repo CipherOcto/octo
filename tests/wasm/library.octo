@@ -1865,3 +1865,45 @@ export "C" def wasm_mixed_struct_aff_rows_echo(xs: List[Result[WAff, Int]]) -> L
 export "C" def wasm_mixed_struct_aff_rows_make() -> List[Result[WAff, Int]]:
     text: Str = "c" + "d"
     return [Ok(WAff(4, text)), Err(5), Ok(WAff(6, "z"))]
+
+enum WPayload:
+    Empty
+    Pair(Str, Int)
+    Wide(Bool, Str, Int, Str)
+
+export "C" def wasm_mf_val_echo(x: WPayload) -> WPayload:
+    return x
+
+export "C" def wasm_mf_val_pair() -> WPayload:
+    return WPayload.Pair("a" + "b", 7)
+
+export "C" def wasm_mf_val_wide(flag: Bool, n: Int, name: Str) -> WPayload:
+    return WPayload.Wide(flag, name, n, "lit")
+
+export "C" def wasm_mf_val_empty() -> WPayload:
+    return WPayload.Empty
+
+export "C" def wasm_mf_opt_echo(x: Option[WPayload]) -> Option[WPayload]:
+    return x
+
+export "C" def wasm_mf_opt_some(flag: Bool, n: Int, name: Str) -> Option[WPayload]:
+    return Some(WPayload.Wide(flag, name, n, "end"))
+
+export "C" def wasm_mf_opt_none() -> Option[WPayload]:
+    none_v: Option[WPayload] = None
+    return none_v
+
+export "C" def wasm_mf_res_echo(x: Result[WPayload, Int]) -> Result[WPayload, Int]:
+    return x
+
+export "C" def wasm_mf_res_ok() -> Result[WPayload, Int]:
+    return Ok(WPayload.Pair("r" + "s", 5))
+
+export "C" def wasm_mf_res_err() -> Result[WPayload, Int]:
+    return Err(-8)
+
+export "C" def wasm_mf_rows_echo(xs: List[WPayload]) -> List[WPayload]:
+    return xs
+
+export "C" def wasm_mf_rows_make() -> List[WPayload]:
+    return [WPayload.Empty, WPayload.Pair("m" + "n", 1), WPayload.Wide(True, "o" + "p", 2, "q")]

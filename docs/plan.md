@@ -1170,7 +1170,11 @@ semantics, tests, and measurements.
      structural tuples as standalone values, list rows, and extern/export
      signatures with recursive per-side widths, struct/tuple-tagged named
      rows, recursive affine ownership/branching, and LLVM/owned/wasm
-     conversions.
+     conversions, and D434 extends those nested compositions to fixed-width
+     scalar vector leaves as standalone values, list rows, and extern/export
+     signatures with recursive per-side widths, vector-tagged named rows,
+     vector lane conversion with `Bool` normalization and padding zeroing,
+     and LLVM/owned/wasm conversions.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

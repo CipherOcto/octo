@@ -1384,6 +1384,7 @@ fn cabi_enum_payload_type_tag(ty: &Ty) -> String {
     match ty {
         Ty::Int => "Int".to_string(),
         Ty::Bool => "Bool".to_string(),
+        Ty::Vector(_, lanes) if is_c_abi_scalar_vector_type(ty) => format!("Vector_{lanes}"),
         Ty::Enum(name) => name.clone(),
         Ty::Struct(name) => format!("Struct_{name}"),
         Ty::Tuple(_) if is_c_abi_affine_tuple_type(ty) => {
@@ -1644,6 +1645,9 @@ fn cabi_scalar_user_enum_llvm(ty: &Ty, defs: TypeDefs<'_>) -> String {
 /// `Result[Int|Bool, Int|Bool]` uses `%T.CResult`.
 fn cabi_enum_payload_llvm(ty: &Ty, defs: TypeDefs<'_>) -> String {
     match ty {
+        Ty::Vector(..) if is_c_abi_scalar_vector_type(ty) => cabi_scalar_vector_llvm(ty),
+        Ty::Option(_) if is_c_abi_vector_option_type(ty) => cabi_vector_option_llvm_name(ty),
+        Ty::Result(_, _) if is_c_abi_vector_result_type(ty) => cabi_vector_result_llvm_name(ty),
         Ty::Enum(_) if is_c_abi_affine_user_enum_type(ty, defs) => {
             cabi_affine_user_enum_llvm(ty, defs)
         }
@@ -8310,6 +8314,15 @@ impl Codegen<'_> {
     /// composition.
     fn emit_cabi_enum_shape_from_octo(&mut self, ty: &Ty, value: &str) -> String {
         match ty {
+            Ty::Vector(..) if is_c_abi_scalar_vector_type(ty) => {
+                self.emit_cabi_scalar_vector_from_octo(ty, value)
+            }
+            Ty::Option(_) if is_c_abi_vector_option_type(ty) => {
+                self.emit_cabi_vector_option_from_octo(ty, value)
+            }
+            Ty::Result(_, _) if is_c_abi_vector_result_type(ty) => {
+                self.emit_cabi_vector_result_from_octo(ty, value)
+            }
             Ty::Enum(_) if is_c_abi_affine_user_enum_type(ty, self.defs) => {
                 self.emit_cabi_affine_user_enum_from_octo(ty, value)
             }
@@ -8374,6 +8387,15 @@ impl Codegen<'_> {
                 let converted = self.emit_cabi_enum_shape_from_octo(ty, value);
                 self.emit_cabi_nested_scalar_option_fields(ty, &converted)
             }
+            Ty::Vector(..) if is_c_abi_scalar_vector_type(ty) => {
+                let mut words = self.emit_cabi_scalar_vector_words(ty, value);
+                let count = c_abi_enum_payload_c_words(ty, self.defs)
+                    .expect("validated enum-shaped payload");
+                while words.len() < count {
+                    words.push(String::from("0"));
+                }
+                words
+            }
             Ty::Enum(_) | Ty::Struct(_) | Ty::Tuple(_) | Ty::Option(_) | Ty::Result(_, _) => {
                 let converted = self.emit_cabi_enum_shape_from_octo(ty, value);
                 let c_ll = cabi_enum_payload_llvm(ty, self.defs);
@@ -8418,6 +8440,10 @@ impl Codegen<'_> {
                 let built = self.emit_build_cabi_nested_scalar_option(ty, words);
                 self.emit_octo_enum_shape_from_cabi(ty, &built)
             }
+            Ty::Vector(..) if is_c_abi_scalar_vector_type(ty) => {
+                let lanes = crate::abi::c_abi_scalar_vector_lanes(ty);
+                self.emit_octo_scalar_vector_from_words(ty, &words[..lanes])
+            }
             Ty::Enum(_) | Ty::Struct(_) | Ty::Tuple(_) | Ty::Option(_) | Ty::Result(_, _) => {
                 let c_ll = cabi_enum_payload_llvm(ty, self.defs);
                 let count = c_abi_enum_payload_c_words(ty, self.defs)
@@ -8446,6 +8472,15 @@ impl Codegen<'_> {
     /// scalar option chain, or nested enum-shaped `Option`/`Result`.
     fn emit_octo_enum_shape_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
         match ty {
+            Ty::Vector(..) if is_c_abi_scalar_vector_type(ty) => {
+                self.emit_octo_scalar_vector_from_cabi(ty, value)
+            }
+            Ty::Option(_) if is_c_abi_vector_option_type(ty) => {
+                self.emit_octo_vector_option_from_cabi(ty, value)
+            }
+            Ty::Result(_, _) if is_c_abi_vector_result_type(ty) => {
+                self.emit_octo_vector_result_from_cabi(ty, value)
+            }
             Ty::Enum(_) if is_c_abi_affine_user_enum_type(ty, self.defs) => {
                 self.emit_octo_affine_user_enum_from_cabi(ty, value)
             }
@@ -18245,6 +18280,107 @@ mod tests {
         ));
         assert!(wasm_library.contains(
             "define %T.CResultEnum_Option_Unit_Option_Unit @ru_echo(%T.CResultEnum_Option_Unit_Option_Unit %arg0)"
+        ));
+    }
+
+    #[test]
+    fn emits_c_abi_nested_vector_payload_compositions() {
+        let program = crate::compile_to_mir(
+            "extern \"C\":\n    def host_oo(x: Option[Option[Vector[Int, 4]]]) -> Option[Option[Vector[Int, 4]]]\n    def host_rop(x: Result[Option[Vector[Bool, 1]], (Int, Bool)]) -> Result[Option[Vector[Bool, 1]], (Int, Bool)]\n    def host_deep(x: Option[Result[Vector[Int, 4], Vector[Bool, 2]]]) -> Option[Result[Vector[Int, 4], Vector[Bool, 2]]]\n    def host_aff(x: Result[Option[Vector[Int, 4]], (Int, Str)]) -> Result[Option[Vector[Int, 4]], (Int, Str)]\n    def host_rows(xs: List[Option[Option[Vector[Int, 4]]]]) -> List[Option[Option[Vector[Int, 4]]]]\n\nexport \"C\" def oo_vec_echo(x: Option[Option[Vector[Int, 4]]]) -> Option[Option[Vector[Int, 4]]]:\n    return x\n\nexport \"C\" def rop_vec_echo(x: Result[Option[Vector[Bool, 1]], (Int, Bool)]) -> Result[Option[Vector[Bool, 1]], (Int, Bool)]:\n    return x\n\nexport \"C\" def deep_vec_echo(x: Option[Result[Vector[Int, 4], Vector[Bool, 2]]]) -> Option[Result[Vector[Int, 4], Vector[Bool, 2]]]:\n    return x\n\nexport \"C\" def aff_vec_echo(x: Result[Option[Vector[Int, 4]], (Int, Str)]) -> Result[Option[Vector[Int, 4]], (Int, Str)]:\n    return x\n\nexport \"C\" def oo_vec_rows_echo(xs: List[Option[Option[Vector[Int, 4]]]]) -> List[Option[Option[Vector[Int, 4]]]]:\n    return xs\n\ndef main():\n    inner: Option[Vector[Int, 4]] = None\n    oo: Option[Option[Vector[Int, 4]]] = Some(inner)\n    out: Option[Option[Vector[Int, 4]]] = host_oo(oo)\n    r: Result[Option[Vector[Bool, 1]], (Int, Bool)] = host_rop(Ok(Some([True])))\n    match r:\n        case Ok(v):\n            print(1)\n        case Err(p):\n            print(2)\n    d: Option[Result[Vector[Int, 4], Vector[Bool, 2]]] = host_deep(Some(Ok([9, 8, 7, 6])))\n    match d:\n        case Some(v):\n            print(3)\n        case None:\n            print(4)\n    t: (Int, Str) = (3, \"lit\")\n    a: Result[Option[Vector[Int, 4]], (Int, Str)] = host_aff(Err(t))\n    match a:\n        case Ok(v):\n            print(5)\n        case Err(p):\n            print(len(p.1))\n    rs: List[Option[Option[Vector[Int, 4]]]] = host_rows([Some(inner)])\n    print(len(rs))\n",
+            "test.octo",
+        )
+        .expect("compile nested vector payload composition fixture");
+        let library = emit_library(&program);
+        for ty in [
+            "%T.CVector_1 = type { i64 }",
+            "%T.CVector_2 = type { i64, i64 }",
+            "%T.CVector_4 = type { i64, i64, i64, i64 }",
+            "%T.COptionVector_1 = type { i64, i64, i64 }",
+            "%T.COptionVector_4 = type { i64, i64, i64, i64, i64 }",
+            "%T.CResultVector_4_2 = type { i64, i64, i64, i64, i64 }",
+            "%T.COptionEnum_Option_Vector_4 = type { i64, i64, i64, i64, i64, i64 }",
+            "%T.COptionEnum_Result_Vector_4_Vector_2 = type { i64, i64, i64, i64, i64, i64 }",
+            "%T.CResultEnum_Option_Vector_1_Tuple_2 = type { i64, i64, i64, i64 }",
+            "%T.CResultEnum_Option_Vector_4_ATuple_3 = type { i64, i64, i64, i64, i64, i64 }",
+        ] {
+            assert!(library.contains(ty), "missing named C row {ty}");
+        }
+        for ty in [
+            "%T.O_O_V4_Int = type",
+            "%T.R_V4_Int_V2_Bool = type",
+            "%T.O_R_V4_Int_V2_Bool = type",
+            "%T.O_V1_Bool = type",
+            "%T.R_O_V1_Bool_T_2_Int__Bool = type",
+            "%T.R_O_V4_Int_T_2_Int__Str = type",
+        ] {
+            assert!(library.contains(ty), "missing internal row {ty}");
+        }
+        for elem in ["%T.COptionEnum_Option_Vector_4", "%T.O_O_V4_Int"] {
+            assert!(
+                library
+                    .lines()
+                    .any(|line| line.contains(&format!("getelementptr {elem}, ptr null"))),
+                "missing list element array GEP for {elem}"
+            );
+        }
+        for row in [
+            "%T.COptionEnum_Option_Vector_4",
+            "%T.CResultEnum_Option_Vector_1_Tuple_2",
+            "%T.COptionEnum_Result_Vector_4_Vector_2",
+            "%T.CResultEnum_Option_Vector_4_ATuple_3",
+        ] {
+            assert!(
+                library.contains(&format!("sret({row})")),
+                "missing sret for {row}"
+            );
+            assert!(
+                library.contains(&format!("byval({row})")),
+                "missing byval for {row}"
+            );
+        }
+        assert!(
+            library.contains("define void @oo_vec_echo(ptr sret(%T.COptionEnum_Option_Vector_4)")
+        );
+        assert!(library.contains(
+            "define void @rop_vec_echo(ptr sret(%T.CResultEnum_Option_Vector_1_Tuple_2)"
+        ));
+        assert!(library.contains(
+            "define void @deep_vec_echo(ptr sret(%T.COptionEnum_Result_Vector_4_Vector_2)"
+        ));
+        assert!(library.contains(
+            "define void @aff_vec_echo(ptr sret(%T.CResultEnum_Option_Vector_4_ATuple_3)"
+        ));
+        assert!(library.contains("define %T.CList @oo_vec_rows_echo(%T.CList %arg0)"));
+        assert!(library.contains("call void @host_oo(ptr sret(%T.COptionEnum_Option_Vector_4)"));
+        assert!(
+            library
+                .contains("call void @host_aff(ptr sret(%T.CResultEnum_Option_Vector_4_ATuple_3)")
+        );
+        assert!(library.contains("call %T.CList @host_rows(%T.CList"));
+        assert!(library.contains("cabi_resenum_affine_ok"));
+        assert!(library.contains("call ptr @octo_str_clone"));
+        let executable = emit(&program);
+        assert!(
+            executable
+                .contains("%T.COptionEnum_Option_Vector_4 = type { i64, i64, i64, i64, i64, i64 }")
+        );
+        assert!(executable.contains("call void @host_oo(ptr sret(%T.COptionEnum_Option_Vector_4)"));
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(
+            wasm_library
+                .contains("%T.COptionEnum_Option_Vector_4 = type { i64, i64, i64, i64, i64, i64 }")
+        );
+        assert!(wasm_library.contains(
+            "define %T.COptionEnum_Option_Vector_4 @oo_vec_echo(%T.COptionEnum_Option_Vector_4 %arg0)"
+        ));
+        assert!(wasm_library.contains(
+            "define %T.CResultEnum_Option_Vector_1_Tuple_2 @rop_vec_echo(%T.CResultEnum_Option_Vector_1_Tuple_2 %arg0)"
+        ));
+        assert!(wasm_library.contains(
+            "define %T.COptionEnum_Result_Vector_4_Vector_2 @deep_vec_echo(%T.COptionEnum_Result_Vector_4_Vector_2 %arg0)"
+        ));
+        assert!(wasm_library.contains(
+            "define %T.CResultEnum_Option_Vector_4_ATuple_3 @aff_vec_echo(%T.CResultEnum_Option_Vector_4_ATuple_3 %arg0)"
         ));
     }
 

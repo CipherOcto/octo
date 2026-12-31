@@ -341,7 +341,15 @@ scalar/affine user structs and structural tuples (for example
 `Option[Result[Option[Small], Option[Aff]]]`) as standalone values, list
 rows, and extern/export signatures with recursive per-side widths,
 struct/tuple-tagged named rows, generic owned struct/tuple-side conversion,
-and 21 `wasm_nested_struct_*` exports.
+and 21 `wasm_nested_struct_*` exports, and D434 extends nested enum-shaped
+`Option`/`Result` compositions to fixed-width scalar vector leaves (for
+example `Option[Option[Vector[Int, 4]]]`,
+`Result[Option[Vector[Bool, 1]], (Int, Bool)]`,
+`Option[Result[Vector[Int, 4], Vector[Bool, 2]]]`, and
+`Result[Option[Vector[Int, 4]], (Int, Str)]`) as standalone values, list
+rows, and extern/export signatures with recursive per-side widths,
+vector-tagged named rows, vector lane conversion with `Bool` normalization
+and padding zeroing, and 19 `wasm_nested_vec_*` exports.
 
 The canonical pipeline is:
 
@@ -355,7 +363,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-31, current D433 suite):
+Measured on the current host (2026-12-31, current D434 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -375,13 +383,13 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 567 |
+| compiler unit tests | 570 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
 | trace cases | 48 |
 | prove cases | 240 |
-| wasm C exports | 437 |
+| wasm C exports | 456 |
 <!-- octo-dev counts end -->
 
 Self-contained verification commands:
@@ -2235,6 +2243,21 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   dedicated top-level struct/tuple option/result paths keep handling those
   outer shapes. C list strides are 40/32/48 bytes for 5/4/6-word rows
   against matching internal layout strides.
+- **Nested vector composition pitfalls (D434):**
+  nested `Option`/`Result` leaves over fixed-width scalar vectors reuse the
+  nested predicates in `abi.rs`/`machine_ir.rs` with
+  `is_c_abi_scalar_vector_type`; vector leaves contribute
+  `max(lanes, 2)` payload C words and tags `Vector_<N>` in named rows while
+  internal rows keep `<N x i64>`/`<N x i1>` payload fields. Scalar vectors are
+  Copy, so nested compositions are owned/caller-owned only when another leaf
+  is affine. LLVM forward conversions pad vector words to the side C capacity
+  and reverse conversions slice the first `lanes` words; owned
+  `emit_enum_side_from_c`/`to_c` vector arms normalize `Bool` lanes to `0`/`1`
+  and zero-fill `lanes..pad_words`. `c_abi_enum_option_ty`/
+  `c_abi_enum_result_ty` exclude vector payload/result classes so the
+  dedicated D421 top-level `Option[Vector]`/`Result[Vector, Vector]` paths are
+  unchanged. C list strides are 48 and 32 bytes for 6-word and 4-word nested
+  vector rows.
 - **Owned nested vector-list pitfalls (D342):** `nested_list_shape` and
   `nested_list_ty_value_ok` accept fixed-width vector leaves when
   `vector_parts` succeeds, with strides `lanes * 8`; vector leaves are copy
@@ -2596,6 +2619,8 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   row-word arguments, and explicit `Str` params as `(ptr i32, len i64)`),
   nested struct/tuple `Option`/`Result` compositions (D433: 5-word/4-word/
   6-word nested rows and 40/32/48-byte C list strides with flattened
+  row-word arguments), nested vector `Option`/`Result` compositions (D434:
+  6-word/4-word nested rows and 48/32-byte C list strides with flattened
   row-word arguments), use
   the same 24-byte or widened out buffer convention and
   flattened `(tag, inner tag, payload)` JS arguments, normalizing outer/inner
@@ -3079,14 +3104,21 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D433 is the latest recorded slice (nested enum-shaped `Option`/`Result`
+D434 is the latest recorded slice (nested enum-shaped `Option`/`Result`
 compositions whose leaves are plain `Int`/`Bool`, scalar/affine-payload user
-enums, scalar/affine user structs, or scalar/affine structural tuples:
-recursive per-side widths, struct/tuple-tagged named rows, affine
-struct/tuple ownership and LLVM branching, generic owned struct/tuple-side
-conversion helpers, resolver acceptance and updated hints, LLVM/owned
-backend differential fixtures, and 21 new `wasm_nested_struct_*` exports with
-host checks and refreshed snapshots), following D432 (nested enum-shaped
+enums, scalar/affine user structs, scalar/affine structural tuples, or
+fixed-width scalar vectors: recursive per-side widths, vector-tagged named
+rows, vector lane conversion with `Bool` normalization and padding zeroing,
+generic owned vector-side conversion, resolver acceptance and updated hints,
+LLVM/owned backend differential fixtures, and 19 new `wasm_nested_vec_*`
+exports with host checks and refreshed snapshots), following D433 (nested
+enum-shaped `Option`/`Result` compositions whose leaves are plain `Int`/`Bool`,
+scalar/affine-payload user enums, scalar/affine user structs, or
+scalar/affine structural tuples: recursive per-side widths, struct/tuple-tagged
+named rows, affine struct/tuple ownership and LLVM branching, generic owned
+struct/tuple-side conversion helpers, resolver acceptance and updated hints,
+LLVM/owned backend differential fixtures, and 21 new `wasm_nested_struct_*`
+exports with host checks and refreshed snapshots), following D432 (nested enum-shaped
 `Option`/`Result` compositions over plain scalars and scalar/affine user
 enums: recursive per-side widths, recursively tagged named rows, recursive
 affine ownership/branching, generic directional owned conversion helpers,

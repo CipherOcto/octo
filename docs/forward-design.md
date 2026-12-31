@@ -2915,7 +2915,14 @@ changes them.
    `Option[Result[Option[Small], Option[Aff]]]`) as standalone values, list
    rows, and extern/export signatures with recursive per-side widths,
    struct/tuple-tagged named rows, recursive owned conversion, and
-   LLVM/owned/wasm conversions.
+   LLVM/owned/wasm conversions; D434 extends those nested compositions to
+   fixed-width scalar vector leaves (such as `Option[Option[Vector[Int, 4]]]`,
+   `Result[Option[Vector[Bool, 1]], (Int, Bool)]`,
+   `Option[Result[Vector[Int, 4], Vector[Bool, 2]]]`, and
+   `Result[Option[Vector[Int, 4]], (Int, Str)]`) as standalone values, list
+   rows, and extern/export signatures with recursive per-side widths,
+   vector-tagged named rows, vector lane conversion with `Bool` normalization
+   and padding zeroing, and LLVM/owned/wasm conversions.
    D393
    removes the six-GP
    parameter limit for the existing classified C shapes through the shared
@@ -3836,7 +3843,11 @@ the worker execution breakdown.
    extends those nested compositions to scalar/affine user structs and
    structural tuples as standalone values and list rows with recursive
    per-side widths, struct/tuple-tagged named rows, affine struct/tuple
-   ownership and branching, and LLVM/owned/wasm conversions.
+   ownership and branching, and LLVM/owned/wasm conversions; D434 extends
+   those nested compositions to fixed-width scalar vector leaves as
+   standalone values and list rows with vector-tagged named rows, vector lane
+   conversion with `Bool` normalization and padding zeroing, and
+   LLVM/owned/wasm conversions.
 3. **C8.3 profiles, targets, modules, native tests (P5–P8).** Forward
    `TargetProfile::clang_flags()` through owned assembly exe/library/link/
    rust-crate paths in `driver.rs` and remove owned profile gates in
@@ -3960,7 +3971,10 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    handling across LLVM/owned/wasm; D433 extends those nested compositions
    to scalar/affine user structs and structural tuples with struct/tuple C
    rows, recursive width/tag/ownership handling, and generic owned
-   struct/tuple-side conversions across LLVM/owned/wasm.
+   struct/tuple-side conversions across LLVM/owned/wasm; D434 extends those
+   nested compositions to fixed-width scalar vector leaves with vector-tagged
+   named rows, vector lane conversion with `Bool` normalization and padding
+   zeroing, and generic owned vector-side conversion across LLVM/owned/wasm.
 2. **C9.2 widen parameter/return budgets across backends.** Add SysV stack
    argument/return handling through shared `FnAbi` descriptors in LLVM and
    owned wrappers/calls, keep wasm flattening consistent, and remove
@@ -4128,9 +4142,18 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    `wasm_nested_struct_atup_rows_echo`, and
    `wasm_nested_struct_atup_rows_make` exports for nested enum-shaped
    `Option`/`Result` compositions over scalar/affine user structs and
-   structural tuples
-   compositions over scalar and affine user enums with host checks and
-   refreshed snapshots.
+   structural tuples; D434 adds `wasm_nested_vec_oo_echo`,
+   `wasm_nested_vec_oo_make_some`, `wasm_nested_vec_oo_make_nested_none`,
+   `wasm_nested_vec_oo_make_none`, `wasm_nested_vec_rop_echo`,
+   `wasm_nested_vec_rop_make_ok`, `wasm_nested_vec_rop_make_ok_none`,
+   `wasm_nested_vec_rop_make_err`, `wasm_nested_vec_deep_echo`,
+   `wasm_nested_vec_deep_make_ok`, `wasm_nested_vec_deep_make_err`,
+   `wasm_nested_vec_deep_make_none`, `wasm_nested_vec_aff_echo`,
+   `wasm_nested_vec_aff_make_ok`, `wasm_nested_vec_aff_make_err`,
+   `wasm_nested_vec_oo_rows_echo`, `wasm_nested_vec_oo_rows_make`,
+   `wasm_nested_vec_rop_rows_echo`, and `wasm_nested_vec_rop_rows_make`
+   exports for nested enum-shaped `Option`/`Result` compositions over
+   fixed-width scalar vectors with host checks and refreshed snapshots.
 
 ### C10 — Tooling, context interfaces, verification, benchmarks, and rollout
 

@@ -689,18 +689,21 @@ pub(crate) fn is_c_abi_safe_enum_option_side(ty: &Ty) -> bool {
         }
         Ty::Enum(_) | Ty::Struct(_) => true,
         Ty::Tuple(_) if is_c_abi_tuple_type(current) => true,
+        Ty::Vector(..) if is_c_abi_scalar_vector_type(current) => true,
         _ => false,
     }
 }
 
-/// True for a nested enum-shaped composite side (D425, D432, D433): plain
-/// `Int`/`Bool`, a user enum or user struct (profile-validated by the
-/// resolver), a scalar or affine structural tuple, safe option compositions,
-/// or recursively nested scalar `Result`s over those.
+/// True for a nested enum-shaped composite side (D425, D432, D433, D434):
+/// plain `Int`/`Bool`, a user enum or user struct (profile-validated by the
+/// resolver), a scalar or affine structural tuple, a fixed-width scalar
+/// vector, safe option compositions, or recursively nested scalar `Result`s
+/// over those.
 pub(crate) fn is_c_abi_safe_enum_composite_side(ty: &Ty) -> bool {
     match ty {
         Ty::Int | Ty::Bool | Ty::Enum(_) | Ty::Struct(_) => true,
         Ty::Tuple(_) if is_c_abi_tuple_type(ty) => true,
+        Ty::Vector(..) if is_c_abi_scalar_vector_type(ty) => true,
         Ty::Option(_) => is_c_abi_safe_enum_option_side(ty),
         Ty::Result(ok, err) => {
             is_c_abi_safe_enum_composite_side(ok) && is_c_abi_safe_enum_composite_side(err)
@@ -738,6 +741,7 @@ fn is_c_abi_scalar_enum_payload_type(ty: &Ty) -> bool {
     match ty {
         Ty::Int | Ty::Bool | Ty::Enum(_) | Ty::Struct(_) => true,
         Ty::Tuple(_) if is_c_abi_tuple_type(ty) => true,
+        Ty::Vector(..) if is_c_abi_scalar_vector_type(ty) => true,
         Ty::Option(_) => is_c_abi_safe_enum_option_side(ty),
         Ty::Result(ok, err) => {
             is_c_abi_safe_enum_composite_side(ok) && is_c_abi_safe_enum_composite_side(err)
@@ -932,6 +936,9 @@ pub(crate) fn c_abi_enum_payload_c_words(ty: &Ty, defs: TypeDefs<'_>) -> Option<
         }
         Ty::Struct(_) => c_abi_struct_payload_c_words(ty, defs),
         Ty::Tuple(_) => c_abi_tuple_payload_c_words(ty),
+        Ty::Vector(..) if is_c_abi_scalar_vector_type(ty) => Some(
+            c_abi_scalar_vector_payload_c_words(c_abi_scalar_vector_lanes(ty)),
+        ),
         Ty::Option(inner) if matches!(inner.as_ref(), Ty::Int | Ty::Bool) => Some(2),
         Ty::Option(inner) => c_abi_enum_payload_c_words(inner, defs).map(|words| words + 1),
         Ty::Result(ok, err)
@@ -3084,6 +3091,51 @@ mod tests {
             option(option(list(Ty::Int))),
             result(option(option(list(Ty::Str))), Ty::Int),
             option(option(Ty::Tuple(vec![Ty::Int]))),
+        ] {
+            assert_eq!(c_abi_class(&bad), CAbiClass::Unsupported, "{bad:?}");
+            assert!(!is_c_abi_type(&bad), "{bad:?}");
+        }
+        // D434: nested enum-shaped compositions over fixed-width scalar vectors.
+        let int4 = Ty::Vector(Box::new(Ty::Int), 4);
+        let bool2 = Ty::Vector(Box::new(Ty::Bool), 2);
+        let bool1 = Ty::Vector(Box::new(Ty::Bool), 1);
+        assert_eq!(c_abi_enum_payload_c_words(&int4, defs), Some(4));
+        assert_eq!(c_abi_enum_payload_c_words(&bool1, defs), Some(2));
+        assert_eq!(c_abi_enum_payload_c_words(&bool2, defs), Some(2));
+        let nested_vec_opt = option(option(int4.clone()));
+        assert_eq!(
+            c_abi_class(&nested_vec_opt),
+            CAbiClass::EnumOption,
+            "{nested_vec_opt:?}"
+        );
+        assert_eq!(c_abi_enum_option_c_words(&nested_vec_opt, defs), Some(6));
+        let res_opt_vec_tuple = result(option(bool1.clone()), scalar_tuple.clone());
+        assert_eq!(
+            c_abi_class(&res_opt_vec_tuple),
+            CAbiClass::EnumResult,
+            "{res_opt_vec_tuple:?}"
+        );
+        assert_eq!(c_abi_enum_result_c_words(&res_opt_vec_tuple, defs), Some(4));
+        let deep_vec = option(result(int4.clone(), bool2.clone()));
+        assert_eq!(
+            c_abi_class(&deep_vec),
+            CAbiClass::EnumOption,
+            "{deep_vec:?}"
+        );
+        assert_eq!(c_abi_enum_option_c_words(&deep_vec, defs), Some(6));
+        for list_ty in [
+            list(nested_vec_opt.clone()),
+            list(res_opt_vec_tuple.clone()),
+            list(deep_vec.clone()),
+        ] {
+            assert_eq!(c_abi_class(&list_ty), CAbiClass::List, "{list_ty:?}");
+            assert!(is_c_abi_type(&list_ty), "{list_ty:?}");
+        }
+        for bad in [
+            option(option(Ty::Vector(Box::new(Ty::Str), 2))),
+            option(option(Ty::Vector(Box::new(Ty::Int), 17))),
+            option(option(Ty::Vector(Box::new(Ty::Int), 0))),
+            result(option(Ty::Vector(Box::new(Ty::Bool), 17)), Ty::Int),
         ] {
             assert_eq!(c_abi_class(&bad), CAbiClass::Unsupported, "{bad:?}");
             assert!(!is_c_abi_type(&bad), "{bad:?}");

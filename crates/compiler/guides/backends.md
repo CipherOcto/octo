@@ -331,6 +331,21 @@
     `emit_struct_side_from_c`/`to_c` and `emit_tuple_side_from_c`/`to_c` with
     per-depth temp slots while `c_abi_enum_option_ty`/`c_abi_enum_result_ty`
     keep excluding top-level struct/tuple option/result classes.
+  - D434 extends nested enum-shaped `Option`/`Result` compositions to
+    fixed-width scalar vector leaves `Vector[Int|Bool, N]` (`1 <= N <= 16`) as
+    standalone values, list rows, and extern/export signatures.
+    `abi.rs`/`machine_ir.rs` admit `Ty::Vector(..)` with
+    `is_c_abi_scalar_vector_type` and size vector leaves through
+    `c_abi_scalar_vector_payload_c_words(lanes) = max(lanes, 2)`; named C rows
+    tag vector leaves `Vector_<N>` while scalar vectors stay Copy so nested
+    ownership depends only on affine leaves. LLVM forward conversions reuse
+    the scalar-vector/vector-option/vector-result helpers and pad vector words
+    to the side C capacity, reverse conversions rebuild vectors from the
+    first `lanes` words, and owned `emit_enum_side_from_c`/`to_c` copy lanes,
+    normalize `Bool` lanes, and zero-fill `lanes..pad_words`.
+    `c_abi_enum_option_ty`/`c_abi_enum_result_ty` keep excluding top-level
+    vector payload/result classes so the dedicated D421 vector paths remain
+    unchanged.
   - D432 admits nested enum-shaped `Option`/`Result` compositions whose
     leaves are plain `Int`/`Bool`, scalar-payload user enums, or affine-payload
     user enums, standalone and as list rows. `abi.rs`/

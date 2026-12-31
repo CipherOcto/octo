@@ -1483,7 +1483,12 @@ explicit `E0001` diagnostic and keeps user type names program-global
     affine structural tuples, such as `Option[Option[Aff]]`,
     `Result[Option[Small], (Int, Bool)]`,
     `Result[Option[(Int, Str)], (Bool, Int)]`, and
-    `Option[Result[Option[Small], Option[Aff]]]`, including list rows), and standalone mixed scalar/`Str` `Result`
+    `Option[Result[Option[Small], Option[Aff]]]`, D434 extends those
+    nested compositions to fixed-width scalar vector leaves such as
+    `Option[Option[Vector[Int, 4]]]`,
+    `Result[Option[Vector[Bool, 1]], (Int, Bool)]`,
+    `Option[Result[Vector[Int, 4], Vector[Bool, 2]]]`, and
+    `Result[Option[Vector[Int, 4]], (Int, Str)]`, including list rows), and standalone mixed scalar/`Str` `Result`
     values (D359: `Result[Int|Bool, Str]` and `Result[Str, Int|Bool]` as
     24-byte `%T.CResultMixed` aggregates with normalized tags and zeroed
     inactive payload words), and those mixed scalar/`Str` `Result` values as
@@ -1510,7 +1515,12 @@ explicit `E0001` diagnostic and keeps user type names program-global
     to scalar/affine user structs and structural tuples such as
     `Option[Option[Aff]]`, `Result[Option[Small], (Int, Bool)]`,
     `Result[Option[(Int, Str)], (Bool, Int)]`, and
-    `Option[Result[Option[Small], Option[Aff]]]`), and
+    `Option[Result[Option[Small], Option[Aff]]]`; D434 extends those nested
+    compositions to fixed-width scalar vector leaves such as
+    `Option[Option[Vector[Int, 4]]]`,
+    `Result[Option[Vector[Bool, 1]], (Int, Bool)]`,
+    `Option[Result[Vector[Int, 4], Vector[Bool, 2]]]`, and
+    `Result[Option[Vector[Int, 4]], (Int, Str)]`), and
     C-ABI list rows of those built-in enum-shaped `Option`/`Result` payloads
     (D362: `List[Option[Result[...]]]`, `List[Result[Option[...], ...]]`,
     `List[Result[Result[...], ...]]`, and combinations with user-enum
@@ -2891,7 +2901,7 @@ path in trap strings) and snapshotted exactly.
   values and list rows from D429, nested enum-shaped `Option`/`Result`
   compositions over plain scalars and scalar/affine user enums from D432,
   nested enum-shaped `Option`/`Result` compositions over scalar/affine user
-  structs and structural tuples from D433,
+  structs, structural tuples, and fixed-width scalar vectors from D433/D434,
   standalone mixed scalar/`Str` `Result` values
   from D359, their C-ABI list rows from D360, standalone enum-shaped
   `Option`/`Result` values over built-in scalar `Option`/`Result` payloads

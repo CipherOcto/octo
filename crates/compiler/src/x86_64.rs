@@ -514,6 +514,7 @@ fn c_abi_enum_payload_c_qwords(program: &mir::Program, ty: &Ty) -> usize {
         Ty::Enum(_) => c_abi_scalar_user_enum_c_qwords(program, ty),
         Ty::Struct(_) => c_abi_struct_payload_c_qwords(program, ty),
         Ty::Tuple(_) => c_abi_tuple_payload_c_qwords(ty),
+        Ty::Vector(..) if c_abi_scalar_vector_ty(ty) => c_abi_vector_payload_c_qwords(ty),
         Ty::Option(inner) if matches!(inner.as_ref(), Ty::Int | Ty::Bool) => 2,
         Ty::Option(inner) => 1 + c_abi_enum_payload_c_qwords(program, inner),
         Ty::Result(ok, err)
@@ -927,6 +928,7 @@ fn c_abi_scalar_enum_payload_ty(program: &mir::Program, ty: &Ty) -> bool {
         || c_abi_user_enum_payload_ty(program, ty)
         || c_abi_struct_payload_ty(program, ty)
         || c_abi_tuple_ty(ty)
+        || c_abi_scalar_vector_ty(ty)
         || match ty {
             Ty::Option(_) => is_c_abi_safe_enum_option_side(ty),
             Ty::Result(ok, err) => {
@@ -945,6 +947,7 @@ fn c_abi_enum_option_ty(program: &mir::Program, ty: &Ty) -> bool {
         && matches!(ty, Ty::Option(inner)
             if !c_abi_struct_payload_ty(program, inner)
                 && !c_abi_tuple_payload_ty(inner)
+                && !c_abi_scalar_vector_ty(inner)
                 && c_abi_scalar_enum_payload_ty(program, inner))
 }
 
@@ -955,6 +958,7 @@ fn c_abi_enum_result_ty(program: &mir::Program, ty: &Ty) -> bool {
     !c_abi_scalar_result_ty(ty)
         && !c_abi_struct_result_ty(program, ty)
         && !c_abi_tuple_result_ty(ty)
+        && !c_abi_vector_result_ty(ty)
         && matches!(ty, Ty::Result(ok, err)
             if c_abi_scalar_enum_payload_ty(program, ok)
                 && c_abi_scalar_enum_payload_ty(program, err))
@@ -17603,6 +17607,27 @@ impl<'a> Emitter<'a> {
                 );
                 let _ = writeln!(self.out, "{done}:");
             }
+            Ty::Vector(..) => {
+                let lanes = crate::abi::c_abi_scalar_vector_lanes(side_ty) as usize;
+                let bool_lanes = crate::abi::c_abi_scalar_vector_bool(side_ty);
+                for lane in 0..lanes {
+                    let off = lane * 8;
+                    let _ = writeln!(self.out, "  mov r10, qword ptr {}", mem(src, src_off + off));
+                    if bool_lanes {
+                        let _ = writeln!(self.out, "  test r10, r10");
+                        let _ = writeln!(self.out, "  setne r10b");
+                        let _ = writeln!(self.out, "  movzx r10d, r10b");
+                    }
+                    let _ = writeln!(self.out, "  mov qword ptr {}, r10", mem(dst, dst_off + off));
+                }
+                for word in lanes..pad_words {
+                    let _ = writeln!(
+                        self.out,
+                        "  mov qword ptr {}, 0",
+                        mem(dst, dst_off + word * 8)
+                    );
+                }
+            }
             Ty::Struct(_) => {
                 self.emit_struct_side_from_c(side_ty, src, src_off, dst, dst_off);
                 let written = self.struct_payload_internal_qwords(side_ty);
@@ -17819,6 +17844,27 @@ impl<'a> Emitter<'a> {
                 );
                 let _ = writeln!(self.out, "  mov {src}, qword ptr {saved_src}");
                 let _ = writeln!(self.out, "  mov {dst}, qword ptr {saved_dst}");
+            }
+            Ty::Vector(..) => {
+                let lanes = crate::abi::c_abi_scalar_vector_lanes(side_ty) as usize;
+                let bool_lanes = crate::abi::c_abi_scalar_vector_bool(side_ty);
+                for lane in 0..lanes {
+                    let off = lane * 8;
+                    let _ = writeln!(self.out, "  mov r10, qword ptr {}", mem(src, src_off + off));
+                    if bool_lanes {
+                        let _ = writeln!(self.out, "  test r10, r10");
+                        let _ = writeln!(self.out, "  setne r10b");
+                        let _ = writeln!(self.out, "  movzx r10d, r10b");
+                    }
+                    let _ = writeln!(self.out, "  mov qword ptr {}, r10", mem(dst, dst_off + off));
+                }
+                for word in lanes..pad_words {
+                    let _ = writeln!(
+                        self.out,
+                        "  mov qword ptr {}, 0",
+                        mem(dst, dst_off + word * 8)
+                    );
+                }
             }
             _ => unreachable!("C ABI enum-shaped payload expected"),
         }
@@ -24292,6 +24338,55 @@ mod tests {
         assert!(executable.contains("extern_resenum_ret_res_ok_opt_inner_affuenum_done_"));
         assert!(executable.contains("extern_nestedlist_arg_opt_inner_opt_inner_affuenum_done_"));
         assert!(executable.contains("extern_nestedlist_ret_opt_inner_opt_inner_affuenum_done_"));
+    }
+
+    #[test]
+    fn lowers_c_abi_nested_vector_payload_compositions_deterministically() {
+        let source = "extern \"C\":\n    def host_oo(x: Option[Option[Vector[Int, 4]]]) -> Option[Option[Vector[Int, 4]]]\n    def host_rop(x: Result[Option[Vector[Bool, 1]], (Int, Bool)]) -> Result[Option[Vector[Bool, 1]], (Int, Bool)]\n    def host_deep(x: Option[Result[Vector[Int, 4], Vector[Bool, 2]]]) -> Option[Result[Vector[Int, 4], Vector[Bool, 2]]]\n    def host_aff(x: Result[Option[Vector[Int, 4]], (Int, Str)]) -> Result[Option[Vector[Int, 4]], (Int, Str)]\n    def host_rows(xs: List[Option[Option[Vector[Int, 4]]]]) -> List[Option[Option[Vector[Int, 4]]]]\n\nexport \"C\" def oo_vec_echo(x: Option[Option[Vector[Int, 4]]]) -> Option[Option[Vector[Int, 4]]]:\n    return x\n\nexport \"C\" def rop_vec_echo(x: Result[Option[Vector[Bool, 1]], (Int, Bool)]) -> Result[Option[Vector[Bool, 1]], (Int, Bool)]:\n    return x\n\nexport \"C\" def deep_vec_echo(x: Option[Result[Vector[Int, 4], Vector[Bool, 2]]]) -> Option[Result[Vector[Int, 4], Vector[Bool, 2]]]:\n    return x\n\nexport \"C\" def aff_vec_echo(x: Result[Option[Vector[Int, 4]], (Int, Str)]) -> Result[Option[Vector[Int, 4]], (Int, Str)]:\n    return x\n\nexport \"C\" def oo_vec_rows_echo(xs: List[Option[Option[Vector[Int, 4]]]]) -> List[Option[Option[Vector[Int, 4]]]]:\n    return xs\n\ndef main():\n    inner: Option[Vector[Int, 4]] = None\n    oo: Option[Option[Vector[Int, 4]]] = Some(inner)\n    out: Option[Option[Vector[Int, 4]]] = host_oo(oo)\n    r: Result[Option[Vector[Bool, 1]], (Int, Bool)] = host_rop(Ok(Some([True])))\n    match r:\n        case Ok(v):\n            print(1)\n        case Err(p):\n            print(2)\n    d: Option[Result[Vector[Int, 4], Vector[Bool, 2]]] = host_deep(Some(Ok([9, 8, 7, 6])))\n    match d:\n        case Some(v):\n            print(3)\n        case None:\n            print(4)\n    t: (Int, Str) = (3, \"lit\")\n    a: Result[Option[Vector[Int, 4]], (Int, Str)] = host_aff(Err(t))\n    match a:\n        case Ok(v):\n            print(5)\n        case Err(p):\n            print(len(p.1))\n    rs: List[Option[Option[Vector[Int, 4]]]] = host_rows([Some(inner)])\n    print(len(rs))\n";
+        let program = compile(source);
+        let library = lower_library(&program).expect("nested vector payload exports lower");
+        let second = lower_library(&program).expect("nested vector payload exports lower twice");
+        assert_eq!(library, second);
+        for name in [
+            "oo_vec_echo",
+            "rop_vec_echo",
+            "deep_vec_echo",
+            "aff_vec_echo",
+            "oo_vec_rows_echo",
+        ] {
+            assert!(
+                library.contains(&format!(".globl {name}\n.type {name}, @function\n{name}:")),
+                "missing wrapper {name}"
+            );
+        }
+        assert!(library.contains(".Lexport_optenum_arg_opt_inner_opt_side_none_"));
+        assert!(library.contains(".Lexport_optenum_ret_opt_inner_opt_side_none_"));
+        assert!(library.contains(".Lexport_resenum_arg_res_side_err_"));
+        assert!(library.contains(".Lexport_resenum_arg_res_ok_opt_side_none_"));
+        assert!(library.contains(".Lexport_resenum_ret_res_side_err_"));
+        assert!(library.contains(".Lexport_resenum_ret_res_ok_opt_side_none_"));
+        assert!(library.contains(".Lexport_optenum_arg_opt_inner_res_side_err_"));
+        assert!(library.contains(".Lexport_resenum_ret_res_err_tuple_afftuple_clone_"));
+        assert!(library.contains(".Lexport_nestedlist_arg_opt_inner_opt_side_none_"));
+        assert!(library.contains(".Lexport_nestedlist_ret_opt_inner_opt_side_none_"));
+        assert!(library.contains("call octo_str_clone@PLT"));
+        assert!(library.contains("call octo_alloc@PLT"));
+        assert!(library.contains("call octo_free@PLT"));
+        let executable = lower(&program).expect("nested vector payload externs lower");
+        let executable_second = lower(&program).expect("nested vector payload externs lower twice");
+        assert_eq!(executable, executable_second);
+        for symbol in ["host_oo", "host_rop", "host_deep", "host_aff", "host_rows"] {
+            assert!(
+                executable.contains(&format!("call {symbol}@PLT")),
+                "missing extern call {symbol}"
+            );
+        }
+        assert!(executable.contains(".Lextern_optenum_arg_opt_inner_opt_side_none_"));
+        assert!(executable.contains(".Lextern_optenum_ret_opt_inner_opt_side_none_"));
+        assert!(executable.contains(".Lextern_resenum_arg_res_ok_opt_side_none_"));
+        assert!(executable.contains(".Lextern_resenum_ret_res_ok_opt_side_none_"));
+        assert!(executable.contains(".Lextern_nestedlist_arg_opt_inner_opt_side_none_"));
+        assert!(executable.contains(".Lextern_nestedlist_ret_opt_inner_opt_side_none_"));
     }
 
     #[test]

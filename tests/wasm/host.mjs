@@ -9186,6 +9186,196 @@ check(nsAtupRowsMakeText === "2:ok-some:5:ij;err:0:6", `nested struct atup rows 
 console.log(`wasm_nested_struct_atup_rows_make=${nsAtupRowsMakeText}`);
 if (nsAtupRowsMakeList.ptr) e.octo_free(nsAtupRowsMakeList.ptr);
 e.octo_free(nsAtupRowsMakeOut);
+// D434: nested enum-shaped Option/Result compositions over scalar vectors.
+function nvShowOo(words) {
+  if (words[0] !== 0) return "none";
+  if (words[1] !== 0) return "some-none";
+  return `some-some:${words[2]}:${words[3]}:${words[4]}:${words[5]}`;
+}
+function nvShowRop(words) {
+  if (words[0] === 0) return words[1] !== 0 ? "ok-none" : `ok-some:${words[2]}`;
+  return `err:${words[1]}:${words[2]}`;
+}
+function nvShowDeep(words) {
+  if (words[0] !== 0) return "none";
+  if (words[1] === 0) return `some-ok:${words[2]}:${words[3]}:${words[4]}:${words[5]}`;
+  return `some-err:${words[2]}:${words[3]}`;
+}
+function nvShowAff(words) {
+  if (words[0] === 0) {
+    if (words[1] !== 0) return "ok-none";
+    return `ok-some:${words[2]}:${words[3]}:${words[4]}:${words[5]}`;
+  }
+  const ptr = words[2];
+  const len = words[3];
+  const text = len ? decoder.decode(new Uint8Array(e.memory.buffer, ptr, len)) : "";
+  if (ptr) e.octo_free(ptr);
+  return `err:${words[1]}:${text}`;
+}
+e.wasm_nested_vec_oo_make_some(nsOut);
+const nvOoMakeSome = nvShowOo(readCWordsRow(nsOut, 6));
+check(nvOoMakeSome === "some-some:1:2:3:4", `nested vec oo make some ${nvOoMakeSome}`);
+console.log(`wasm_nested_vec_oo_make_some=${nvOoMakeSome}`);
+e.wasm_nested_vec_oo_make_nested_none(nsOut);
+const nvOoMakeNestedNone = nvShowOo(readCWordsRow(nsOut, 6));
+check(nvOoMakeNestedNone === "some-none", `nested vec oo make nested none ${nvOoMakeNestedNone}`);
+console.log(`wasm_nested_vec_oo_make_nested_none=${nvOoMakeNestedNone}`);
+e.wasm_nested_vec_oo_make_none(nsOut);
+const nvOoMakeNone = nvShowOo(readCWordsRow(nsOut, 6));
+check(nvOoMakeNone === "none", `nested vec oo make none ${nvOoMakeNone}`);
+console.log(`wasm_nested_vec_oo_make_none=${nvOoMakeNone}`);
+e.wasm_nested_vec_oo_echo(nsOut, 0n, 0n, 9n, 8n, 7n, 6n);
+const nvOoEchoSome = nvShowOo(readCWordsRow(nsOut, 6));
+check(nvOoEchoSome === "some-some:9:8:7:6", `nested vec oo echo some ${nvOoEchoSome}`);
+console.log(`wasm_nested_vec_oo_echo_some=${nvOoEchoSome}`);
+e.wasm_nested_vec_oo_echo(nsOut, 0n, 1n, 0n, 0n, 0n, 0n);
+const nvOoEchoNestedNone = nvShowOo(readCWordsRow(nsOut, 6));
+check(nvOoEchoNestedNone === "some-none", `nested vec oo echo nested none ${nvOoEchoNestedNone}`);
+console.log(`wasm_nested_vec_oo_echo_nested_none=${nvOoEchoNestedNone}`);
+e.wasm_nested_vec_oo_echo(nsOut, 1n, 0n, 0n, 0n, 0n, 0n);
+const nvOoEchoNone = nvShowOo(readCWordsRow(nsOut, 6));
+check(nvOoEchoNone === "none", `nested vec oo echo none ${nvOoEchoNone}`);
+console.log(`wasm_nested_vec_oo_echo_none=${nvOoEchoNone}`);
+
+e.wasm_nested_vec_rop_make_ok(nsOut);
+const nvRopOk = nvShowRop(readCWordsRow(nsOut, 4));
+check(nvRopOk === "ok-some:1", `nested vec rop make ok ${nvRopOk}`);
+console.log(`wasm_nested_vec_rop_make_ok=${nvRopOk}`);
+e.wasm_nested_vec_rop_make_ok_none(nsOut);
+const nvRopOkNone = nvShowRop(readCWordsRow(nsOut, 4));
+check(nvRopOkNone === "ok-none", `nested vec rop make ok none ${nvRopOkNone}`);
+console.log(`wasm_nested_vec_rop_make_ok_none=${nvRopOkNone}`);
+e.wasm_nested_vec_rop_make_err(nsOut);
+const nvRopErr = nvShowRop(readCWordsRow(nsOut, 4));
+check(nvRopErr === "err:9:0", `nested vec rop make err ${nvRopErr}`);
+console.log(`wasm_nested_vec_rop_make_err=${nvRopErr}`);
+e.wasm_nested_vec_rop_echo(nsOut, 0n, 0n, 3n, 0n);
+const nvRopEchoOk = nvShowRop(readCWordsRow(nsOut, 4));
+check(nvRopEchoOk === "ok-some:1", `nested vec rop echo ok ${nvRopEchoOk}`);
+console.log(`wasm_nested_vec_rop_echo_ok=${nvRopEchoOk}`);
+e.wasm_nested_vec_rop_echo(nsOut, 0n, 1n, 0n, 0n);
+const nvRopEchoOkNone = nvShowRop(readCWordsRow(nsOut, 4));
+check(nvRopEchoOkNone === "ok-none", `nested vec rop echo ok none ${nvRopEchoOkNone}`);
+console.log(`wasm_nested_vec_rop_echo_ok_none=${nvRopEchoOkNone}`);
+e.wasm_nested_vec_rop_echo(nsOut, 1n, 5n, 0n, 0n);
+const nvRopEchoErr = nvShowRop(readCWordsRow(nsOut, 4));
+check(nvRopEchoErr === "err:5:0", `nested vec rop echo err ${nvRopEchoErr}`);
+console.log(`wasm_nested_vec_rop_echo_err=${nvRopEchoErr}`);
+e.wasm_nested_vec_rop_echo(nsOut, 1n, 5n, 4n, 0n);
+const nvRopEchoErrNorm = nvShowRop(readCWordsRow(nsOut, 4));
+check(nvRopEchoErrNorm === "err:5:1", `nested vec rop echo err norm ${nvRopEchoErrNorm}`);
+console.log(`wasm_nested_vec_rop_echo_err_norm=${nvRopEchoErrNorm}`);
+
+e.wasm_nested_vec_deep_make_ok(nsOut);
+const nvDeepOk = nvShowDeep(readCWordsRow(nsOut, 6));
+check(nvDeepOk === "some-ok:5:6:7:8", `nested vec deep make ok ${nvDeepOk}`);
+console.log(`wasm_nested_vec_deep_make_ok=${nvDeepOk}`);
+e.wasm_nested_vec_deep_make_err(nsOut);
+const nvDeepErr = nvShowDeep(readCWordsRow(nsOut, 6));
+check(nvDeepErr === "some-err:1:0", `nested vec deep make err ${nvDeepErr}`);
+console.log(`wasm_nested_vec_deep_make_err=${nvDeepErr}`);
+e.wasm_nested_vec_deep_make_none(nsOut);
+const nvDeepNone = nvShowDeep(readCWordsRow(nsOut, 6));
+check(nvDeepNone === "none", `nested vec deep make none ${nvDeepNone}`);
+console.log(`wasm_nested_vec_deep_make_none=${nvDeepNone}`);
+e.wasm_nested_vec_deep_echo(nsOut, 0n, 0n, 9n, 8n, 7n, 6n);
+const nvDeepEchoOk = nvShowDeep(readCWordsRow(nsOut, 6));
+check(nvDeepEchoOk === "some-ok:9:8:7:6", `nested vec deep echo ok ${nvDeepEchoOk}`);
+console.log(`wasm_nested_vec_deep_echo_ok=${nvDeepEchoOk}`);
+e.wasm_nested_vec_deep_echo(nsOut, 0n, 1n, 1n, 0n, 0n, 0n);
+const nvDeepEchoErr = nvShowDeep(readCWordsRow(nsOut, 6));
+check(nvDeepEchoErr === "some-err:1:0", `nested vec deep echo err ${nvDeepEchoErr}`);
+console.log(`wasm_nested_vec_deep_echo_err=${nvDeepEchoErr}`);
+e.wasm_nested_vec_deep_echo(nsOut, 0n, 1n, 6n, 4n, 0n, 0n);
+const nvDeepEchoErrNorm = nvShowDeep(readCWordsRow(nsOut, 6));
+check(nvDeepEchoErrNorm === "some-err:1:1", `nested vec deep echo err norm ${nvDeepEchoErrNorm}`);
+console.log(`wasm_nested_vec_deep_echo_err_norm=${nvDeepEchoErrNorm}`);
+e.wasm_nested_vec_deep_echo(nsOut, 1n, 0n, 0n, 0n, 0n, 0n);
+const nvDeepEchoNone = nvShowDeep(readCWordsRow(nsOut, 6));
+check(nvDeepEchoNone === "none", `nested vec deep echo none ${nvDeepEchoNone}`);
+console.log(`wasm_nested_vec_deep_echo_none=${nvDeepEchoNone}`);
+
+e.wasm_nested_vec_aff_make_ok(nsOut);
+const nvAffOk = nvShowAff(readCWordsRow(nsOut, 6));
+check(nvAffOk === "ok-some:1:2:3:4", `nested vec aff make ok ${nvAffOk}`);
+console.log(`wasm_nested_vec_aff_make_ok=${nvAffOk}`);
+e.wasm_nested_vec_aff_make_err(nsOut);
+const nvAffErr = nvShowAff(readCWordsRow(nsOut, 6));
+check(nvAffErr === "err:3:ef", `nested vec aff make err ${nvAffErr}`);
+console.log(`wasm_nested_vec_aff_make_err=${nvAffErr}`);
+e.wasm_nested_vec_aff_echo(nsOut, 0n, 0n, 9n, 8n, 7n, 6n);
+const nvAffEchoOk = nvShowAff(readCWordsRow(nsOut, 6));
+check(nvAffEchoOk === "ok-some:9:8:7:6", `nested vec aff echo ok ${nvAffEchoOk}`);
+console.log(`wasm_nested_vec_aff_echo_ok=${nvAffEchoOk}`);
+e.wasm_nested_vec_aff_echo(nsOut, 0n, 1n, 0n, 0n, 0n, 0n);
+const nvAffEchoOkNone = nvShowAff(readCWordsRow(nsOut, 6));
+check(nvAffEchoOkNone === "ok-none", `nested vec aff echo ok none ${nvAffEchoOkNone}`);
+console.log(`wasm_nested_vec_aff_echo_ok_none=${nvAffEchoOkNone}`);
+const nvAffText = allocString("zz");
+e.wasm_nested_vec_aff_echo(nsOut, 1n, 3n, BigInt(nvAffText.ptr), BigInt(nvAffText.len), 0n, 0n);
+const nvAffEchoErr = nvShowAff(readCWordsRow(nsOut, 6));
+check(nvAffEchoErr === "err:3:zz", `nested vec aff echo err ${nvAffEchoErr}`);
+console.log(`wasm_nested_vec_aff_echo_err=${nvAffEchoErr}`);
+
+const nvOoRowsIn = allocQwordRows(
+  [
+    [0, 0, 1, 2, 3, 4],
+    [0, 1, 0, 0, 0, 0],
+    [1, 0, 0, 0, 0, 0],
+  ],
+  6,
+);
+const nvOoRowsOut = e.octo_alloc(16n);
+e.wasm_nested_vec_oo_rows_echo(nvOoRowsOut, nvOoRowsIn.ptr, BigInt(nvOoRowsIn.len));
+const nvOoRowsList = readCList(nvOoRowsOut);
+const nvOoRowsRendered = [];
+for (let index = 0; index < nvOoRowsList.len; index += 1) {
+  nvOoRowsRendered.push(nvShowOo(readCWordsRow(nvOoRowsList.ptr + index * 48, 6)));
+}
+const nvOoRowsEchoText = `${nvOoRowsList.len}:${nvOoRowsRendered.join(";")}`;
+check(nvOoRowsEchoText === "3:some-some:1:2:3:4;some-none;none", `nested vec oo rows echo ${nvOoRowsEchoText}`);
+console.log(`wasm_nested_vec_oo_rows_echo=${nvOoRowsEchoText}`);
+if (nvOoRowsList.ptr) e.octo_free(nvOoRowsList.ptr);
+e.octo_free(nvOoRowsOut);
+const nvOoRowsMakeOut = e.octo_alloc(16n);
+e.wasm_nested_vec_oo_rows_make(nvOoRowsMakeOut);
+const nvOoRowsMakeList = readCList(nvOoRowsMakeOut);
+const nvOoRowsMakeRendered = [];
+for (let index = 0; index < nvOoRowsMakeList.len; index += 1) {
+  nvOoRowsMakeRendered.push(nvShowOo(readCWordsRow(nvOoRowsMakeList.ptr + index * 48, 6)));
+}
+const nvOoRowsMakeText = `${nvOoRowsMakeList.len}:${nvOoRowsMakeRendered.join(";")}`;
+check(nvOoRowsMakeText === "3:some-some:1:2:3:4;some-none;none", `nested vec oo rows make ${nvOoRowsMakeText}`);
+console.log(`wasm_nested_vec_oo_rows_make=${nvOoRowsMakeText}`);
+if (nvOoRowsMakeList.ptr) e.octo_free(nvOoRowsMakeList.ptr);
+e.octo_free(nvOoRowsMakeOut);
+
+const nvRopRowsIn = allocQwordRows([[0, 0, 2, 0], [0, 1, 0, 0], [1, 3, 0, 0]], 4);
+const nvRopRowsOut = e.octo_alloc(16n);
+e.wasm_nested_vec_rop_rows_echo(nvRopRowsOut, nvRopRowsIn.ptr, BigInt(nvRopRowsIn.len));
+const nvRopRowsList = readCList(nvRopRowsOut);
+const nvRopRowsRendered = [];
+for (let index = 0; index < nvRopRowsList.len; index += 1) {
+  nvRopRowsRendered.push(nvShowRop(readCWordsRow(nvRopRowsList.ptr + index * 32, 4)));
+}
+const nvRopRowsEchoText = `${nvRopRowsList.len}:${nvRopRowsRendered.join(";")}`;
+check(nvRopRowsEchoText === "3:ok-some:1;ok-none;err:3:0", `nested vec rop rows echo ${nvRopRowsEchoText}`);
+console.log(`wasm_nested_vec_rop_rows_echo=${nvRopRowsEchoText}`);
+if (nvRopRowsList.ptr) e.octo_free(nvRopRowsList.ptr);
+e.octo_free(nvRopRowsOut);
+const nvRopRowsMakeOut = e.octo_alloc(16n);
+e.wasm_nested_vec_rop_rows_make(nvRopRowsMakeOut);
+const nvRopRowsMakeList = readCList(nvRopRowsMakeOut);
+const nvRopRowsMakeRendered = [];
+for (let index = 0; index < nvRopRowsMakeList.len; index += 1) {
+  nvRopRowsMakeRendered.push(nvShowRop(readCWordsRow(nvRopRowsMakeList.ptr + index * 32, 4)));
+}
+const nvRopRowsMakeText = `${nvRopRowsMakeList.len}:${nvRopRowsMakeRendered.join(";")}`;
+check(nvRopRowsMakeText === "3:ok-some:0;ok-none;err:2:0", `nested vec rop rows make ${nvRopRowsMakeText}`);
+console.log(`wasm_nested_vec_rop_rows_make=${nvRopRowsMakeText}`);
+if (nvRopRowsMakeList.ptr) e.octo_free(nvRopRowsMakeList.ptr);
+e.octo_free(nvRopRowsMakeOut);
+
 e.octo_free(nsOut);
 
 e.octo_free(nnOut);

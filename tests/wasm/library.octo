@@ -2060,3 +2060,69 @@ export "C" def wasm_nested_struct_atup_rows_echo(xs: List[Result[Option[(Int, St
 
 export "C" def wasm_nested_struct_atup_rows_make() -> List[Result[Option[(Int, Str)], (Bool, Int)]]:
     return [Ok(Some((5, "i" + "j"))), Err((False, 6))]
+
+export "C" def wasm_nested_vec_oo_echo(x: Option[Option[Vector[Int, 4]]]) -> Option[Option[Vector[Int, 4]]]:
+    return x
+
+export "C" def wasm_nested_vec_oo_make_some() -> Option[Option[Vector[Int, 4]]]:
+    return Some(Some([1, 2, 3, 4]))
+
+export "C" def wasm_nested_vec_oo_make_nested_none() -> Option[Option[Vector[Int, 4]]]:
+    inner: Option[Vector[Int, 4]] = None
+    return Some(inner)
+
+export "C" def wasm_nested_vec_oo_make_none() -> Option[Option[Vector[Int, 4]]]:
+    outer: Option[Option[Vector[Int, 4]]] = None
+    return outer
+
+export "C" def wasm_nested_vec_rop_echo(x: Result[Option[Vector[Bool, 1]], (Int, Bool)]) -> Result[Option[Vector[Bool, 1]], (Int, Bool)]:
+    return x
+
+export "C" def wasm_nested_vec_rop_make_ok() -> Result[Option[Vector[Bool, 1]], (Int, Bool)]:
+    return Ok(Some([True]))
+
+export "C" def wasm_nested_vec_rop_make_ok_none() -> Result[Option[Vector[Bool, 1]], (Int, Bool)]:
+    inner: Option[Vector[Bool, 1]] = None
+    return Ok(inner)
+
+export "C" def wasm_nested_vec_rop_make_err() -> Result[Option[Vector[Bool, 1]], (Int, Bool)]:
+    return Err((9, False))
+
+export "C" def wasm_nested_vec_deep_echo(x: Option[Result[Vector[Int, 4], Vector[Bool, 2]]]) -> Option[Result[Vector[Int, 4], Vector[Bool, 2]]]:
+    return x
+
+export "C" def wasm_nested_vec_deep_make_ok() -> Option[Result[Vector[Int, 4], Vector[Bool, 2]]]:
+    return Some(Ok([5, 6, 7, 8]))
+
+export "C" def wasm_nested_vec_deep_make_err() -> Option[Result[Vector[Int, 4], Vector[Bool, 2]]]:
+    return Some(Err([True, False]))
+
+export "C" def wasm_nested_vec_deep_make_none() -> Option[Result[Vector[Int, 4], Vector[Bool, 2]]]:
+    o: Option[Result[Vector[Int, 4], Vector[Bool, 2]]] = None
+    return o
+
+export "C" def wasm_nested_vec_aff_echo(x: Result[Option[Vector[Int, 4]], (Int, Str)]) -> Result[Option[Vector[Int, 4]], (Int, Str)]:
+    return x
+
+export "C" def wasm_nested_vec_aff_make_ok() -> Result[Option[Vector[Int, 4]], (Int, Str)]:
+    return Ok(Some([1, 2, 3, 4]))
+
+export "C" def wasm_nested_vec_aff_make_err() -> Result[Option[Vector[Int, 4]], (Int, Str)]:
+    return Err((3, "e" + "f"))
+
+export "C" def wasm_nested_vec_oo_rows_echo(xs: List[Option[Option[Vector[Int, 4]]]]) -> List[Option[Option[Vector[Int, 4]]]]:
+    return xs
+
+export "C" def wasm_nested_vec_oo_rows_make() -> List[Option[Option[Vector[Int, 4]]]]:
+    row0: Option[Option[Vector[Int, 4]]] = Some(Some([1, 2, 3, 4]))
+    inner: Option[Vector[Int, 4]] = None
+    row1: Option[Option[Vector[Int, 4]]] = Some(inner)
+    row2: Option[Option[Vector[Int, 4]]] = None
+    return [row0, row1, row2]
+
+export "C" def wasm_nested_vec_rop_rows_echo(xs: List[Result[Option[Vector[Bool, 1]], (Int, Bool)]]) -> List[Result[Option[Vector[Bool, 1]], (Int, Bool)]]:
+    return xs
+
+export "C" def wasm_nested_vec_rop_rows_make() -> List[Result[Option[Vector[Bool, 1]], (Int, Bool)]]:
+    inner: Option[Vector[Bool, 1]] = None
+    return [Ok(Some([False])), Ok(inner), Err((2, False))]

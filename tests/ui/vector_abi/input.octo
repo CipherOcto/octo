@@ -1,10 +1,10 @@
 extern "C":
-    def ext_v(v: Option[Option[Vector[Int, 4]]]) -> Int
+    def ext_v(v: Option[Option[Vector[Str, 2]]]) -> Int
 
-export "C" def exp_v(v: Result[Vector[Int, 4], Int]) -> Int:
+export "C" def exp_v(v: Result[Vector[Int, 17], Int]) -> Int:
     return 0
 
-export "C" def exp_ret() -> Result[Vector[Int, 4], Int]:
+export "C" def exp_ret() -> Result[Vector[Int, 4], Str]:
     return Ok([1, 2, 3, 4])
 
 def main():

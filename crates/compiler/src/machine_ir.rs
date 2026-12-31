@@ -535,6 +535,7 @@ fn is_c_abi_safe_enum_option_side(ty: &Type) -> bool {
         Type::Enum { .. } => true,
         Type::Struct { .. } if is_c_abi_struct_payload(current) => true,
         Type::Tuple(_) if is_c_abi_tuple_payload(current) => true,
+        Type::Vector { .. } if is_c_abi_scalar_vector(current) => true,
         _ => false,
     }
 }
@@ -548,6 +549,7 @@ fn is_c_abi_safe_enum_composite_side(ty: &Type) -> bool {
         Type::Int | Type::Bool | Type::Enum { .. } => true,
         Type::Struct { .. } if is_c_abi_struct_payload(ty) => true,
         Type::Tuple(_) if is_c_abi_tuple_payload(ty) => true,
+        Type::Vector { .. } if is_c_abi_scalar_vector(ty) => true,
         Type::Option(_) => is_c_abi_safe_enum_option_side(ty),
         Type::Result(ok, err) => {
             is_c_abi_safe_enum_composite_side(ok) && is_c_abi_safe_enum_composite_side(err)
@@ -572,6 +574,7 @@ fn is_c_abi_scalar_enum_payload(ty: &Type) -> bool {
         Type::Struct { .. } => is_c_abi_struct_payload(ty),
         Type::Enum { .. } => is_c_abi_scalar_user_enum_payload(ty) || is_c_abi_affine_user_enum(ty),
         Type::Tuple(_) if is_c_abi_tuple_payload(ty) => true,
+        Type::Vector { .. } if is_c_abi_scalar_vector(ty) => true,
         Type::Option(_) => is_c_abi_safe_enum_option_side(ty),
         Type::Result(ok, err) => {
             is_c_abi_safe_enum_composite_side(ok) && is_c_abi_safe_enum_composite_side(err)
@@ -592,6 +595,7 @@ fn is_c_abi_scalar_enum_list_payload(ty: &Type) -> bool {
             is_c_abi_scalar_user_enum_list_payload(ty) || is_c_abi_affine_user_enum(ty)
         }
         Type::Tuple(_) if is_c_abi_tuple_payload(ty) => true,
+        Type::Vector { .. } if is_c_abi_scalar_vector(ty) => true,
         Type::Option(_) => is_c_abi_safe_enum_option_side(ty),
         Type::Result(ok, err) => {
             is_c_abi_safe_enum_composite_side(ok) && is_c_abi_safe_enum_composite_side(err)
@@ -4453,6 +4457,104 @@ mod tests {
                 }],
             }
             .export_signature(AbiFlavor::C, "bad_nested_payload");
+            assert!(sig.is_err(), "{bad:?}");
+        }
+        // D434: nested enum-shaped compositions over fixed-width scalar vectors.
+        let int4 = Type::Vector {
+            elem: VectorElem::Int,
+            lanes: 4,
+        };
+        let bool2 = Type::Vector {
+            elem: VectorElem::Bool,
+            lanes: 2,
+        };
+        let bool1 = Type::Vector {
+            elem: VectorElem::Bool,
+            lanes: 1,
+        };
+        for (ty, class, owned) in [
+            (
+                Type::Option(Box::new(Type::Option(Box::new(int4.clone())))),
+                AbiClass::EnumOption,
+                false,
+            ),
+            (
+                Type::Result(
+                    Box::new(Type::Option(Box::new(bool1.clone()))),
+                    Box::new(Type::Tuple(vec![Type::Int, Type::Bool])),
+                ),
+                AbiClass::EnumResult,
+                false,
+            ),
+            (
+                Type::Option(Box::new(Type::Result(
+                    Box::new(int4.clone()),
+                    Box::new(bool2.clone()),
+                ))),
+                AbiClass::EnumOption,
+                false,
+            ),
+            (
+                Type::List(Box::new(Type::Option(Box::new(Type::Option(Box::new(
+                    int4.clone(),
+                )))))),
+                AbiClass::List,
+                true,
+            ),
+            (
+                Type::Result(
+                    Box::new(Type::Option(Box::new(affine_tuple.clone()))),
+                    Box::new(bool2.clone()),
+                ),
+                AbiClass::EnumResult,
+                true,
+            ),
+        ] {
+            let sig = Function {
+                symbol: "octo_fn_nested_vector_payload".to_string(),
+                entry: 0,
+                params: vec![(VReg(0), ty.clone())],
+                ret_ty: ty,
+                blocks: vec![Block {
+                    id: 0,
+                    insts: Vec::new(),
+                    terminator: Terminator::Return(None),
+                }],
+            }
+            .export_signature(AbiFlavor::C, "nested_vector_payload")
+            .expect("nested vector payload C signature");
+            assert_eq!(sig.params[0].abi_class, class);
+            assert_eq!(sig.ret_class, class);
+            if owned {
+                assert_eq!(sig.params[0].ownership, AbiOwnership::Owned);
+                assert_eq!(sig.ret_ownership, AbiOwnership::CallerOwned);
+            } else {
+                assert_eq!(sig.params[0].ownership, AbiOwnership::Copy);
+                assert_eq!(sig.ret_ownership, AbiOwnership::Copy);
+            }
+        }
+        for bad in [
+            Type::Option(Box::new(Type::Option(Box::new(Type::Vector {
+                elem: VectorElem::Int,
+                lanes: 17,
+            })))),
+            Type::Option(Box::new(Type::Option(Box::new(Type::Vector {
+                elem: VectorElem::Int,
+                lanes: 0,
+            })))),
+        ] {
+            let sig = Function {
+                symbol: "octo_fn_bad_nested_vector_payload".to_string(),
+                entry: 0,
+                params: vec![(VReg(0), bad.clone())],
+                ret_ty: Type::Unit,
+                blocks: vec![Block {
+                    id: 0,
+                    insts: Vec::new(),
+                    terminator: Terminator::Return(None),
+                }],
+            }
+            .export_signature(AbiFlavor::C, "bad_nested_vector_payload");
             assert!(sig.is_err(), "{bad:?}");
         }
         // D361: built-in scalar Option/Result payloads are accepted in

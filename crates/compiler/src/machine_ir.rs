@@ -425,8 +425,10 @@ fn is_c_abi_affine_struct_payload(ty: &Type) -> bool {
     }
 }
 
-/// True for an affine user struct (D426): at least one field, every field
-/// `Int`, `Bool`, or `Str`, and at least one `Str` field.
+/// True for an affine user struct (D426, D438): at least one field, every
+/// field `Str` or an admissible scalar user-struct field (nested scalar user
+/// struct, scalar structural tuple, or fixed-width scalar vector), and at
+/// least one `Str` field.
 fn is_c_abi_affine_struct(ty: &Type) -> bool {
     let Type::Struct { fields, .. } = ty else {
         return false;
@@ -434,7 +436,7 @@ fn is_c_abi_affine_struct(ty: &Type) -> bool {
     !fields.is_empty()
         && fields
             .iter()
-            .all(|field| matches!(field, Type::Int | Type::Bool | Type::Str))
+            .all(|field| *field == Type::Str || is_c_abi_scalar_struct_field_type(field))
         && fields.iter().any(|field| matches!(field, Type::Str))
 }
 
@@ -3785,6 +3787,78 @@ mod tests {
             }
             .export_signature(AbiFlavor::C, "nested_affine_enum")
             .expect("nested affine enum C signature");
+            assert_eq!(sig.params[0].abi_class, class);
+            assert_eq!(sig.params[0].ownership, AbiOwnership::Owned);
+            assert_eq!(sig.ret_class, class);
+            assert_eq!(sig.ret_ownership, AbiOwnership::CallerOwned);
+        }
+        // D438: affine user structs with nested scalar struct/tuple/vector
+        // fields stay affine and owned/caller-owned across values,
+        // Option/Result payloads, and list rows.
+        let nested_affine_struct = Type::Struct {
+            name: "AffBig".to_string(),
+            fields: vec![
+                Type::Int,
+                Type::Struct {
+                    name: "Inner".to_string(),
+                    fields: vec![Type::Int, Type::Bool],
+                },
+                Type::Tuple(vec![Type::Int, Type::Bool, Type::Int]),
+                Type::Vector {
+                    elem: VectorElem::Bool,
+                    lanes: 2,
+                },
+                Type::Str,
+                Type::Bool,
+            ],
+        };
+        let nested_affine_nest = Type::Struct {
+            name: "AffNest".to_string(),
+            fields: vec![
+                Type::Struct {
+                    name: "Inner".to_string(),
+                    fields: vec![Type::Int, Type::Bool],
+                },
+                Type::Str,
+            ],
+        };
+        for (ty, class) in [
+            (nested_affine_struct.clone(), AbiClass::AffineUserStruct),
+            (
+                Type::Option(Box::new(nested_affine_struct.clone())),
+                AbiClass::StructOption,
+            ),
+            (
+                Type::Result(
+                    Box::new(nested_affine_struct.clone()),
+                    Box::new(nested_affine_nest.clone()),
+                ),
+                AbiClass::StructResult,
+            ),
+            (
+                Type::List(Box::new(nested_affine_struct.clone())),
+                AbiClass::List,
+            ),
+            (
+                Type::List(Box::new(Type::Option(Box::new(
+                    nested_affine_struct.clone(),
+                )))),
+                AbiClass::List,
+            ),
+        ] {
+            let sig = Function {
+                symbol: "octo_fn_nested_affine_struct".to_string(),
+                entry: 0,
+                params: vec![(VReg(0), ty.clone())],
+                ret_ty: ty,
+                blocks: vec![Block {
+                    id: 0,
+                    insts: Vec::new(),
+                    terminator: Terminator::Return(None),
+                }],
+            }
+            .export_signature(AbiFlavor::C, "nested_affine_struct")
+            .expect("nested affine struct C signature");
             assert_eq!(sig.params[0].abi_class, class);
             assert_eq!(sig.params[0].ownership, AbiOwnership::Owned);
             assert_eq!(sig.ret_class, class);

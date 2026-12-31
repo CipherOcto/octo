@@ -9839,6 +9839,287 @@ if (aaOptRowsList.ptr) e.octo_free(aaOptRowsList.ptr);
 e.octo_free(aaRowsOut);
 e.octo_free(aaOut);
 
+// D438: affine user structs with nested scalar struct/tuple/vector fields.
+function readWsBigAt(base) {
+  const w = readCWordsRow(base, 11);
+  const text =
+    w[9] ? decoder.decode(new Uint8Array(e.memory.buffer, w[8], w[9])) : "";
+  return { w, text };
+}
+function showWsBigAt(base) {
+  const { w, text } = readWsBigAt(base);
+  return `big:${w[0]},${w[1]},${w[2]},${w[3]},${w[4]},${w[5]},${w[6]},${w[7]},${text},${w[10]}`;
+}
+function freeWsBigAt(base) {
+  const w = readCWordsRow(base, 11);
+  if (w[8]) e.octo_free(w[8]);
+}
+function showWsNestAt(base) {
+  const w = readCWordsRow(base, 4);
+  const text =
+    w[3] ? decoder.decode(new Uint8Array(e.memory.buffer, w[2], w[3])) : "";
+  if (w[2]) e.octo_free(w[2]);
+  return `nest:${w[0]},${w[1]},${text}`;
+}
+function showWsOptAt(base) {
+  const w = readCWordsRow(base, 12);
+  if (w[0] === 0) {
+    const text = `some:${showWsBigAt(base + 8)}`;
+    freeWsBigAt(base + 8);
+    return text;
+  }
+  return `none:${w.slice(1).join(",")}`;
+}
+function showWsResAt(base) {
+  const w = readCWordsRow(base, 12);
+  if (w[0] === 0) {
+    const text = `ok:${showWsBigAt(base + 8)}`;
+    freeWsBigAt(base + 8);
+    return text;
+  }
+  return `err:${showWsNestAt(base + 8)}`;
+}
+function showWsRows(list) {
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    rows.push(showWsBigAt(list.ptr + index * 88));
+    freeWsBigAt(list.ptr + index * 88);
+  }
+  return `${list.len}:${rows.join(";")}`;
+}
+function showWsOptRows(list) {
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    rows.push(showWsOptAt(list.ptr + index * 96));
+  }
+  return `${list.len}:${rows.join(";")}`;
+}
+const wsOut = e.octo_alloc(160n);
+e.wasm_aff_struct_nested_make_big(wsOut);
+const wsBig = showWsBigAt(wsOut);
+check(wsBig === "big:1,2,1,3,0,4,1,0,bg,1", `aff struct nested make big ${wsBig}`);
+console.log(`wasm_aff_struct_nested_make_big=${wsBig}`);
+freeWsBigAt(wsOut);
+e.wasm_aff_struct_nested_make_nest(wsOut);
+const wsNest = showWsNestAt(wsOut);
+check(wsNest === "nest:4,1,ne", `aff struct nested make nest ${wsNest}`);
+console.log(`wasm_aff_struct_nested_make_nest=${wsNest}`);
+const wsEchoText = allocString("ec");
+e.wasm_aff_struct_nested_echo(
+  wsOut,
+  1n,
+  2n,
+  5n,
+  3n,
+  2n,
+  4n,
+  -1n,
+  0n,
+  BigInt(wsEchoText.ptr),
+  BigInt(wsEchoText.len),
+  7n,
+);
+const wsEcho = showWsBigAt(wsOut);
+check(
+  wsEcho === "big:1,2,1,3,1,4,1,0,ec,1",
+  `aff struct nested echo ${wsEcho}`,
+);
+console.log(`wasm_aff_struct_nested_echo=${wsEcho}`);
+freeWsBigAt(wsOut);
+{
+  const s = allocString("bg");
+  const got = Number(
+    e.wasm_aff_struct_nested_desc(
+      1n,
+      2n,
+      1n,
+      3n,
+      0n,
+      4n,
+      1n,
+      0n,
+      BigInt(s.ptr),
+      BigInt(s.len),
+      1n,
+    ),
+  );
+  check(got === 11022, `aff struct nested desc base ${got}`);
+  console.log(`wasm_aff_struct_nested_desc_base=${got}`);
+}
+{
+  const s = allocString("zz");
+  const got = Number(
+    e.wasm_aff_struct_nested_desc(
+      7n,
+      8n,
+      0n,
+      9n,
+      0n,
+      11n,
+      0n,
+      0n,
+      BigInt(s.ptr),
+      BigInt(s.len),
+      0n,
+    ),
+  );
+  check(got === 37, `aff struct nested desc zero ${got}`);
+  console.log(`wasm_aff_struct_nested_desc_zero=${got}`);
+}
+{
+  const s = allocString("bg");
+  const got = Number(
+    e.wasm_aff_struct_nested_desc(
+      1n,
+      2n,
+      5n,
+      3n,
+      2n,
+      4n,
+      -1n,
+      0n,
+      BigInt(s.ptr),
+      BigInt(s.len),
+      7n,
+    ),
+  );
+  check(got === 11122, `aff struct nested desc flags ${got}`);
+  console.log(`wasm_aff_struct_nested_desc_flags=${got}`);
+}
+e.wasm_aff_struct_nested_opt_make_some(wsOut);
+const wsOptSome = showWsOptAt(wsOut);
+check(
+  wsOptSome === "some:big:5,6,0,7,1,8,0,1,op,0",
+  `aff struct nested opt make some ${wsOptSome}`,
+);
+console.log(`wasm_aff_struct_nested_opt_make_some=${wsOptSome}`);
+e.wasm_aff_struct_nested_opt_make_none(wsOut);
+const wsOptNone = showWsOptAt(wsOut);
+check(
+  wsOptNone === "none:0,0,0,0,0,0,0,0,0,0,0",
+  `aff struct nested opt make none ${wsOptNone}`,
+);
+console.log(`wasm_aff_struct_nested_opt_make_none=${wsOptNone}`);
+const wsOptText = allocString("oe");
+e.wasm_aff_struct_nested_opt_echo(
+  wsOut,
+  0n,
+  1n,
+  2n,
+  1n,
+  3n,
+  0n,
+  4n,
+  1n,
+  0n,
+  BigInt(wsOptText.ptr),
+  BigInt(wsOptText.len),
+  1n,
+);
+const wsOptEcho = showWsOptAt(wsOut);
+check(
+  wsOptEcho === "some:big:1,2,1,3,0,4,1,0,oe,1",
+  `aff struct nested opt echo ${wsOptEcho}`,
+);
+console.log(`wasm_aff_struct_nested_opt_echo=${wsOptEcho}`);
+e.wasm_aff_struct_nested_opt_echo(
+  wsOut,
+  1n,
+  0n,
+  0n,
+  0n,
+  0n,
+  0n,
+  0n,
+  0n,
+  0n,
+  0n,
+  0n,
+  0n,
+);
+const wsOptEchoNone = showWsOptAt(wsOut);
+check(
+  wsOptEchoNone === "none:0,0,0,0,0,0,0,0,0,0,0",
+  `aff struct nested opt echo none ${wsOptEchoNone}`,
+);
+console.log(`wasm_aff_struct_nested_opt_echo_none=${wsOptEchoNone}`);
+e.wasm_aff_struct_nested_res_make_ok(wsOut);
+const wsResOk = showWsResAt(wsOut);
+check(
+  wsResOk === "ok:big:9,1,1,2,0,3,1,1,ok,0",
+  `aff struct nested res make ok ${wsResOk}`,
+);
+console.log(`wasm_aff_struct_nested_res_make_ok=${wsResOk}`);
+const wsResText = allocString("re");
+e.wasm_aff_struct_nested_res_echo(
+  wsOut,
+  1n,
+  4n,
+  0n,
+  BigInt(wsResText.ptr),
+  BigInt(wsResText.len),
+  0n,
+  0n,
+  0n,
+  0n,
+  0n,
+  0n,
+  0n,
+);
+const wsResEcho = showWsResAt(wsOut);
+check(wsResEcho === "err:nest:4,0,re", `aff struct nested res echo ${wsResEcho}`);
+console.log(`wasm_aff_struct_nested_res_echo=${wsResEcho}`);
+const wsRowsOut = e.octo_alloc(16n);
+e.wasm_aff_struct_nested_rows_make(wsRowsOut);
+const wsRowsMakeList = readCList(wsRowsOut);
+const wsRowsMake = showWsRows(wsRowsMakeList);
+check(
+  wsRowsMake ===
+    "2:big:1,2,1,3,0,4,1,0,aa,1;big:5,6,0,7,1,8,0,1,bb,0",
+  `aff struct nested rows make ${wsRowsMake}`,
+);
+console.log(`wasm_aff_struct_nested_rows_make=${wsRowsMake}`);
+if (wsRowsMakeList.ptr) e.octo_free(wsRowsMakeList.ptr);
+const wsRowsInText1 = allocString("cc");
+const wsRowsInText2 = allocString("dd");
+const wsRowsIn = allocQwordRows(
+  [
+    [1, 2, 1, 3, 0, 4, 1, 0, wsRowsInText1.ptr, wsRowsInText1.len, 1],
+    [5, 6, 0, 7, 1, 8, 0, 1, wsRowsInText2.ptr, wsRowsInText2.len, 0],
+  ],
+  11,
+);
+e.wasm_aff_struct_nested_rows_echo(wsRowsOut, wsRowsIn.ptr, BigInt(wsRowsIn.len));
+const wsRowsEchoList = readCList(wsRowsOut);
+const wsRowsEcho = showWsRows(wsRowsEchoList);
+check(
+  wsRowsEcho ===
+    "2:big:1,2,1,3,0,4,1,0,cc,1;big:5,6,0,7,1,8,0,1,dd,0",
+  `aff struct nested rows echo ${wsRowsEcho}`,
+);
+console.log(`wasm_aff_struct_nested_rows_echo=${wsRowsEcho}`);
+if (wsRowsEchoList.ptr) e.octo_free(wsRowsEchoList.ptr);
+const wsOptRowsText = allocString("ee");
+const wsOptRowsIn = allocQwordRows(
+  [
+    [0, 1, 2, 1, 3, 0, 4, 1, 0, wsOptRowsText.ptr, wsOptRowsText.len, 1],
+    [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  ],
+  12,
+);
+e.wasm_aff_struct_nested_opt_rows_echo(wsRowsOut, wsOptRowsIn.ptr, BigInt(wsOptRowsIn.len));
+const wsOptRowsList = readCList(wsRowsOut);
+const wsOptRowsEcho = showWsOptRows(wsOptRowsList);
+check(
+  wsOptRowsEcho ===
+    "2:some:big:1,2,1,3,0,4,1,0,ee,1;none:0,0,0,0,0,0,0,0,0,0,0",
+  `aff struct nested opt rows echo ${wsOptRowsEcho}`,
+);
+console.log(`wasm_aff_struct_nested_opt_rows_echo=${wsOptRowsEcho}`);
+if (wsOptRowsList.ptr) e.octo_free(wsOptRowsList.ptr);
+e.octo_free(wsRowsOut);
+e.octo_free(wsOut);
+
 e.octo_free(nsOut);
 
 e.octo_free(nnOut);

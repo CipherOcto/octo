@@ -32763,3 +32763,582 @@ def main():
     let expected = "flat\n5\n1\nfl\nbig\n7\n1\n1\n2\n3\nbg\n1\nbig\n1\n1\n2\n3\n4\nec\n1\nnested\n8\n0\nen\nsome\nbig\n7\n1\n1\n2\n3\nop\n1\nnone\nsome\nflat\n6\n1\noe\nnone\nok\nflat\n9\n0\nok\nerr\nflat\n3\n1\ner\nok\nbig\n9\n0\n7\n6\n5\nrk\n0\nerr\nvec\n1\n0\nre\n2\nflat\n1\n1\naa\nbig\n2\n0\n3\n4\n5\nbb\n1\n3\nempty\ntext\nrt\nbig\n2\n1\n3\n4\n5\nrb\n1\n";
     assert_eq!(stdout(&llvm_run), expected);
 }
+
+#[test]
+fn owned_library_exports_nested_scalar_affine_struct_fields() {
+    let temp = TempDir::new("library-nested-scalar-affine-structs");
+    let source = temp.path().join("owned_nested_scalar_affine_structs.octo");
+    fs::write(
+        &source,
+        r##"struct Inner:
+    a: Int
+    b: Bool
+
+struct AffNest:
+    inr: Inner
+    tag: Str
+
+struct AffTup:
+    pr: (Int, Bool, Int)
+    tag: Str
+
+struct AffVec:
+    v: Vector[Bool, 2]
+    tag: Str
+
+struct AffBig:
+    x: Int
+    inr: Inner
+    pr: (Int, Bool, Int)
+    v: Vector[Bool, 2]
+    tag: Str
+    flag: Bool
+
+export "C" def echo_nest(x: AffNest) -> AffNest:
+    return x
+
+export "C" def make_nest() -> AffNest:
+    return AffNest(Inner(4, True), "ne")
+
+export "C" def echo_tup(x: AffTup) -> AffTup:
+    return x
+
+export "C" def make_tup() -> AffTup:
+    return AffTup((7, True, 2), "tu")
+
+export "C" def echo_vec(x: AffVec) -> AffVec:
+    return x
+
+export "C" def make_vec() -> AffVec:
+    return AffVec([True, False], "ve")
+
+export "C" def echo_big(x: AffBig) -> AffBig:
+    return x
+
+export "C" def make_big() -> AffBig:
+    return AffBig(1, Inner(2, True), (3, False, 4), [True, False], "bg", True)
+
+export "C" def desc_big(x: AffBig) -> Int:
+    t: Int = x.x + x.inr.a + x.pr.0 + x.pr.2 + len(x.tag)
+    if x.inr.b:
+        t += 10
+    if x.pr.1:
+        t += 100
+    if x.v[0]:
+        t += 1000
+    if x.v[1]:
+        t += 2000
+    if x.flag:
+        t += 10000
+    return t
+
+export "C" def opt_echo(x: Option[AffBig]) -> Option[AffBig]:
+    return x
+
+export "C" def opt_make_some() -> Option[AffBig]:
+    return Some(AffBig(5, Inner(6, False), (7, True, 8), [False, True], "op", False))
+
+export "C" def opt_make_none() -> Option[AffBig]:
+    o: Option[AffBig] = None
+    return o
+
+export "C" def res_echo(x: Result[AffBig, AffNest]) -> Result[AffBig, AffNest]:
+    return x
+
+export "C" def res_make_ok() -> Result[AffBig, AffNest]:
+    return Ok(AffBig(9, Inner(1, True), (2, False, 3), [True, True], "ok", False))
+
+export "C" def res_make_err() -> Result[AffBig, AffNest]:
+    return Err(AffNest(Inner(4, False), "ee"))
+
+export "C" def rows_echo(xs: List[AffBig]) -> List[AffBig]:
+    return xs
+
+export "C" def rows_make() -> List[AffBig]:
+    return [AffBig(1, Inner(2, True), (3, False, 4), [True, False], "aa", True), AffBig(5, Inner(6, False), (7, True, 8), [False, True], "bb", False)]
+
+export "C" def opt_rows_echo(xs: List[Option[AffBig]]) -> List[Option[AffBig]]:
+    return xs
+"##,
+    )
+    .expect("write nested scalar affine struct library fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let owned_archive = temp.path().join("libnestedscalaraffstructown.a");
+    let llvm_archive = temp.path().join("libnestedscalaraffstructllvm.a");
+    for (backend, archive) in [(Some("owned"), &owned_archive), (None, &llvm_archive)] {
+        let build = octo(backend)
+            .args([
+                "build",
+                source_str,
+                "--library",
+                "-o",
+                archive.to_str().unwrap(),
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "library build failed: {}",
+            stderr(&build)
+        );
+    }
+    let runtime = temp.path().join("libocto_runtime_host.a");
+    let runtime_build = octo(None)
+        .args(["runtime", "--host", "-o"])
+        .arg(&runtime)
+        .output()
+        .expect("octo runtime starts");
+    assert!(
+        runtime_build.status.success(),
+        "host runtime write failed: {}",
+        stderr(&runtime_build)
+    );
+    let host_source = temp.path().join("host.rs");
+    fs::write(
+        &host_source,
+        r##"#[repr(C)]
+#[derive(Clone, Copy)]
+struct AffNest { w: [i64; 4] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct AffTup { w: [i64; 5] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct AffVec { w: [i64; 4] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct AffBig { w: [i64; 11] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct COpt { w: [i64; 12] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CList { ptr: *mut u8, len: i64 }
+unsafe extern "C" {
+    fn echo_nest(x: AffNest) -> AffNest;
+    fn make_nest() -> AffNest;
+    fn echo_tup(x: AffTup) -> AffTup;
+    fn make_tup() -> AffTup;
+    fn echo_vec(x: AffVec) -> AffVec;
+    fn make_vec() -> AffVec;
+    fn echo_big(x: AffBig) -> AffBig;
+    fn make_big() -> AffBig;
+    fn desc_big(x: AffBig) -> i64;
+    fn opt_echo(x: COpt) -> COpt;
+    fn opt_make_some() -> COpt;
+    fn opt_make_none() -> COpt;
+    fn res_echo(x: COpt) -> COpt;
+    fn res_make_ok() -> COpt;
+    fn res_make_err() -> COpt;
+    fn rows_echo(xs: CList) -> CList;
+    fn rows_make() -> CList;
+    fn opt_rows_echo(xs: CList) -> CList;
+    fn octo_alloc(size: i64) -> *mut u8;
+    fn octo_free(ptr: *mut u8);
+    fn octo_runtime_finish();
+}
+fn alloc_str(s: &str) -> (i64, i64) {
+    let p = unsafe { octo_alloc(s.len() as i64) };
+    if !s.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), p, s.len()) };
+    }
+    (p as i64, s.len() as i64)
+}
+fn read_str(ptr: i64, len: i64) -> String {
+    let bytes = if ptr == 0 || len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(ptr as *const u8, len as usize) }.to_vec()
+    };
+    if ptr != 0 {
+        unsafe { octo_free(ptr as *mut u8) };
+    }
+    String::from_utf8(bytes).unwrap()
+}
+fn tail(words: &[i64]) -> String {
+    words.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(",")
+}
+fn show_nest(p: AffNest) -> String {
+    let w = p.w;
+    format!("nest:{},{},{}:{}", w[0], w[1], read_str(w[2], w[3]), tail(&w[4..]))
+}
+fn show_tup(p: AffTup) -> String {
+    let w = p.w;
+    format!("tup:{},{},{},{}:{}", w[0], w[1], w[2], read_str(w[3], w[4]), tail(&w[5..]))
+}
+fn show_vec(p: AffVec) -> String {
+    let w = p.w;
+    format!("vec:{},{},{}:{}", w[0], w[1], read_str(w[2], w[3]), tail(&w[4..]))
+}
+fn show_big(p: AffBig) -> String {
+    let w = p.w;
+    format!("big:{},{},{},{},{},{},{},{},{}:{}", w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], read_str(w[8], w[9]), w[10])
+}
+fn big_from_sides(words: &[i64], base: usize) -> AffBig {
+    AffBig { w: [words[base], words[base + 1], words[base + 2], words[base + 3], words[base + 4], words[base + 5], words[base + 6], words[base + 7], words[base + 8], words[base + 9], words[base + 10]] }
+}
+fn show_opt(o: COpt) -> String {
+    if o.w[0] == 0 {
+        format!("some:{}", show_big(big_from_sides(&o.w, 1)))
+    } else {
+        format!("none:{}", tail(&o.w[1..]))
+    }
+}
+fn show_res(r: COpt) -> String {
+    if r.w[0] == 0 {
+        format!("ok:{}", show_big(big_from_sides(&r.w, 1)))
+    } else {
+        format!("err:nest:{},{},{}:{}", r.w[1], r.w[2], read_str(r.w[3], r.w[4]), tail(&r.w[5..]))
+    }
+}
+fn alloc_bytes(len: usize) -> *mut u8 {
+    unsafe { octo_alloc(len as i64) }
+}
+fn main() {
+    let n = unsafe { make_nest() };
+    println!("make_nest={}", show_nest(n));
+    let (p, l) = alloc_str("ec");
+    let input = AffNest { w: [7, 3, p, l] };
+    println!("echo_nest={}", show_nest(unsafe { echo_nest(input) }));
+    let t = unsafe { make_tup() };
+    println!("make_tup={}", show_tup(t));
+    let (p, l) = alloc_str("tu");
+    println!("echo_tup={}", show_tup(unsafe { echo_tup(AffTup { w: [2, 1, 9, p, l] }) }));
+    let v = unsafe { make_vec() };
+    println!("make_vec={}", show_vec(v));
+    let (p, l) = alloc_str("ve");
+    println!("echo_vec={}", show_vec(unsafe { echo_vec(AffVec { w: [1, 0, p, l] }) }));
+    let b = unsafe { make_big() };
+    println!("make_big={}", show_big(b));
+    let (pd, ld) = alloc_str("dg");
+    let bd = AffBig { w: [1, 2, 1, 3, 0, 4, 1, 0, pd, ld, 1] };
+    println!("desc_big={}", unsafe { desc_big(bd) });
+    let (p, l) = alloc_str("ec");
+    let big = AffBig { w: [1, 2, 1, 3, 0, 4, 1, 0, p, l, 1] };
+    println!("echo_big={}", show_big(unsafe { echo_big(big) }));
+    println!("opt_make_some={}", show_opt(unsafe { opt_make_some() }));
+    println!("opt_make_none={}", show_opt(unsafe { opt_make_none() }));
+    let (p, l) = alloc_str("oe");
+    let opt_in = COpt { w: [0, 1, 2, 1, 3, 0, 4, 1, 0, p, l, 1] };
+    println!("opt_echo={}", show_opt(unsafe { opt_echo(opt_in) }));
+    println!("res_make_ok={}", show_res(unsafe { res_make_ok() }));
+    println!("res_make_err={}", show_res(unsafe { res_make_err() }));
+    let (p, l) = alloc_str("re");
+    let res_in = COpt { w: [0, 1, 2, 1, 3, 0, 4, 1, 0, p, l, 1] };
+    println!("res_echo={}", show_res(unsafe { res_echo(res_in) }));
+    let r = unsafe { rows_make() };
+    let list = unsafe { std::slice::from_raw_parts(r.ptr as *const AffBig, r.len as usize) }.to_vec();
+    println!("rows_make={}", list.iter().map(|x| show_big(*x)).collect::<Vec<_>>().join(";"));
+    unsafe { octo_free(r.ptr) };
+    let (p1, l1) = alloc_str("cc");
+    let (p2, l2) = alloc_str("dd");
+    let p = alloc_bytes(88 * 2);
+    unsafe {
+        (p as *mut AffBig).write(AffBig { w: [1, 2, 1, 3, 0, 4, 1, 0, p1, l1, 1] });
+        (p.add(88) as *mut AffBig).write(AffBig { w: [5, 6, 0, 7, 1, 8, 0, 1, p2, l2, 0] });
+    }
+    let rr = unsafe { rows_echo(CList { ptr: p, len: 2 }) };
+    let list2 = unsafe { std::slice::from_raw_parts(rr.ptr as *const AffBig, rr.len as usize) }.to_vec();
+    println!("rows_echo={}", list2.iter().map(|x| show_big(*x)).collect::<Vec<_>>().join(";"));
+    unsafe { octo_free(rr.ptr) };
+    let (p1, l1) = alloc_str("ee");
+    let p = alloc_bytes(96 * 2);
+    unsafe {
+        (p as *mut COpt).write(COpt { w: [0, 1, 2, 1, 3, 0, 4, 1, 0, p1, l1, 1] });
+        (p.add(96) as *mut COpt).write(COpt { w: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] });
+    }
+    let ro = unsafe { opt_rows_echo(CList { ptr: p, len: 2 }) };
+    let list3 = unsafe { std::slice::from_raw_parts(ro.ptr as *const COpt, ro.len as usize) }.to_vec();
+    println!("opt_rows_echo={}", list3.iter().map(|x| show_opt(*x)).collect::<Vec<_>>().join(";"));
+    unsafe { octo_free(ro.ptr) };
+    unsafe { octo_runtime_finish() };
+}
+"##,
+    )
+    .expect("write nested scalar affine struct host fixture");
+    let owned_host = compile_host_exe(
+        &host_source,
+        &temp,
+        "static=nestedscalaraffstructown",
+        "host-owned",
+    );
+    let llvm_host = compile_host_exe(
+        &host_source,
+        &temp,
+        "static=nestedscalaraffstructllvm",
+        "host-llvm",
+    );
+    let owned_ran = Command::new(&owned_host).output().expect("owned host runs");
+    let llvm_ran = Command::new(&llvm_host).output().expect("llvm host runs");
+    assert_eq!(
+        owned_ran.status.code(),
+        Some(0),
+        "owned stderr: {}",
+        stderr(&owned_ran)
+    );
+    assert_eq!(stderr(&owned_ran), "");
+    assert_eq!(
+        llvm_ran.status.code(),
+        Some(0),
+        "llvm stderr: {}",
+        stderr(&llvm_ran)
+    );
+    assert_eq!(stderr(&llvm_ran), "");
+    assert_eq!(
+        stdout(&owned_ran),
+        stdout(&llvm_ran),
+        "owned and LLVM library host outputs differ"
+    );
+    let expected = "make_nest=nest:4,1,ne:\necho_nest=nest:7,1,ec:\nmake_tup=tup:7,1,2,tu:\necho_tup=tup:2,1,9,tu:\nmake_vec=vec:1,0,ve:\necho_vec=vec:1,0,ve:\nmake_big=big:1,2,1,3,0,4,1,0,bg:1\ndesc_big=11022\necho_big=big:1,2,1,3,0,4,1,0,ec:1\nopt_make_some=some:big:5,6,0,7,1,8,0,1,op:0\nopt_make_none=none:0,0,0,0,0,0,0,0,0,0,0\nopt_echo=some:big:1,2,1,3,0,4,1,0,oe:1\nres_make_ok=ok:big:9,1,1,2,0,3,1,1,ok:0\nres_make_err=err:nest:4,0,ee:0,0,0,0,0,0,0\nres_echo=ok:big:1,2,1,3,0,4,1,0,re:1\nrows_make=big:1,2,1,3,0,4,1,0,aa:1;big:5,6,0,7,1,8,0,1,bb:0\nrows_echo=big:1,2,1,3,0,4,1,0,cc:1;big:5,6,0,7,1,8,0,1,dd:0\nopt_rows_echo=some:big:1,2,1,3,0,4,1,0,ee:1;none:0,0,0,0,0,0,0,0,0,0,0\n";
+    assert_eq!(stdout(&owned_ran), expected);
+    assert_eq!(stdout(&llvm_ran), expected);
+}
+
+#[test]
+fn owned_extern_c_nested_scalar_affine_struct_fields_match_llvm() {
+    let temp = TempDir::new("extern-nested-scalar-affine-structs");
+    let bridge_source = temp.path().join("bridge.rs");
+    fs::write(
+        &bridge_source,
+        r##"#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct AffNest { pub w: [i64; 4] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct AffTup { pub w: [i64; 5] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct AffVec { pub w: [i64; 4] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct AffBig { pub w: [i64; 11] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct COpt { pub w: [i64; 12] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CList { pub ptr: *mut u8, pub len: i64 }
+unsafe extern "C" {
+    fn octo_alloc(size: i64) -> *mut u8;
+}
+fn alloc_str(s: &str) -> (i64, i64) {
+    let p = unsafe { octo_alloc(s.len() as i64) };
+    if !s.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), p, s.len()) };
+    }
+    (p as i64, s.len() as i64)
+}
+fn nest(a: i64, b: i64, s: &str) -> AffNest {
+    let (p, l) = alloc_str(s);
+    AffNest { w: [a, b, p, l] }
+}
+fn tup(a: i64, b: i64, c: i64, s: &str) -> AffTup {
+    let (p, l) = alloc_str(s);
+    AffTup { w: [a, b, c, p, l] }
+}
+fn vecrow(a: i64, b: i64, s: &str) -> AffVec {
+    let (p, l) = alloc_str(s);
+    AffVec { w: [a, b, p, l] }
+}
+fn big(x: i64, inr: i64, flag: i64, tup0: i64, tup1: i64, tup2: i64, v0: i64, v1: i64, s: &str, f: i64) -> AffBig {
+    let (p, l) = alloc_str(s);
+    AffBig { w: [x, inr, flag, tup0, tup1, tup2, v0, v1, p, l, f] }
+}
+fn some(p: AffBig) -> COpt {
+    let mut w = [0i64; 12];
+    w[1..12].copy_from_slice(&p.w);
+    COpt { w }
+}
+fn err(p: AffNest) -> COpt {
+    let mut w = [0i64; 12];
+    w[0] = 1;
+    w[1..5].copy_from_slice(&p.w);
+    COpt { w }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_nest_make() -> AffNest { nest(4, 1, "ne") }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_tup_make() -> AffTup { tup(7, 1, 2, "tu") }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_vec_make() -> AffVec { vecrow(1, 0, "ve") }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_big_make() -> AffBig { big(1, 2, 1, 3, 0, 4, 1, 0, "bg", 1) }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_big_echo(x: AffBig) -> AffBig { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_some() -> COpt { some(big(5, 6, 0, 7, 1, 8, 0, 1, "op", 0)) }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_none() -> COpt { COpt { w: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] } }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_echo(x: COpt) -> COpt { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_ok() -> COpt { some(big(9, 1, 1, 2, 0, 3, 1, 1, "ok", 0)) }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_err() -> COpt { err(nest(4, 0, "ee")) }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_echo(x: COpt) -> COpt { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rows_make() -> CList {
+    let rows = [
+        big(1, 2, 1, 3, 0, 4, 1, 0, "aa", 1),
+        big(5, 6, 0, 7, 1, 8, 0, 1, "bb", 0),
+    ];
+    let ptr = unsafe { octo_alloc((rows.len() * 88) as i64) };
+    for (i, row) in rows.iter().enumerate() {
+        unsafe { (ptr.add(i * 88) as *mut AffBig).write(*row) };
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rows_echo(xs: CList) -> CList { xs }
+"##,
+    )
+    .expect("write nested scalar affine struct bridge");
+    let bridge = temp
+        .path()
+        .join("libocto_nested_scalar_affine_struct_bridge.so");
+    compile_bridge_cdylib(&bridge_source, &bridge);
+    let source = temp.path().join("extern_nested_scalar_affine_structs.octo");
+    fs::write(
+        &source,
+        r##"struct Inner:
+    a: Int
+    b: Bool
+
+struct AffNest:
+    inr: Inner
+    tag: Str
+
+struct AffTup:
+    pr: (Int, Bool, Int)
+    tag: Str
+
+struct AffVec:
+    v: Vector[Bool, 2]
+    tag: Str
+
+struct AffBig:
+    x: Int
+    inr: Inner
+    pr: (Int, Bool, Int)
+    v: Vector[Bool, 2]
+    tag: Str
+    flag: Bool
+
+extern "C":
+    def rs_nest_make() -> AffNest
+    def rs_tup_make() -> AffTup
+    def rs_vec_make() -> AffVec
+    def rs_big_make() -> AffBig
+    def rs_big_echo(x: AffBig) -> AffBig
+    def rs_opt_some() -> Option[AffBig]
+    def rs_opt_none() -> Option[AffBig]
+    def rs_opt_echo(x: Option[AffBig]) -> Option[AffBig]
+    def rs_res_ok() -> Result[AffBig, AffNest]
+    def rs_res_err() -> Result[AffBig, AffNest]
+    def rs_res_echo(x: Result[AffBig, AffNest]) -> Result[AffBig, AffNest]
+    def rs_rows_make() -> List[AffBig]
+    def rs_rows_echo(xs: List[AffBig]) -> List[AffBig]
+
+def bit(value: Bool) -> Int:
+    if value:
+        return 1
+    return 0
+
+def show_nest(x: AffNest):
+    print("nest")
+    print(x.inr.a)
+    print(bit(x.inr.b))
+    print(x.tag)
+
+def show_tup(x: AffTup):
+    print("tup")
+    print(x.pr.0)
+    print(bit(x.pr.1))
+    print(x.pr.2)
+    print(x.tag)
+
+def show_vec(x: AffVec):
+    print("vec")
+    print(bit(x.v[0]))
+    print(bit(x.v[1]))
+    print(x.tag)
+
+def show_big(x: AffBig):
+    print("big")
+    print(x.x)
+    print(x.inr.a)
+    print(bit(x.inr.b))
+    print(x.pr.0)
+    print(bit(x.pr.1))
+    print(x.pr.2)
+    print(bit(x.v[0]))
+    print(bit(x.v[1]))
+    print(x.tag)
+    print(bit(x.flag))
+
+def show_opt(o: Option[AffBig]):
+    match o:
+        case Some(x):
+            print("some")
+            show_big(x)
+        case None:
+            print("none")
+
+def show_res(r: Result[AffBig, AffNest]):
+    match r:
+        case Ok(x):
+            print("ok")
+            show_big(x)
+        case Err(x):
+            print("err")
+            show_nest(x)
+
+def show_rows(xs: List[AffBig]):
+    print(len(xs))
+    for i in 0..len(xs):
+        row: AffBig = xs[i].clone()
+        show_big(row)
+
+def main():
+    show_nest(rs_nest_make())
+    show_tup(rs_tup_make())
+    show_vec(rs_vec_make())
+    show_big(rs_big_make())
+    show_big(rs_big_echo(AffBig(1, Inner(2, True), (3, False, 4), [True, False], "ec", True)))
+    show_opt(rs_opt_some())
+    show_opt(rs_opt_none())
+    show_opt(rs_opt_echo(Some(AffBig(1, Inner(2, True), (3, False, 4), [True, False], "oe", True))))
+    none_v: Option[AffBig] = None
+    show_opt(rs_opt_echo(none_v))
+    show_res(rs_res_ok())
+    show_res(rs_res_err())
+    show_res(rs_res_echo(Ok(AffBig(1, Inner(2, True), (3, False, 4), [True, False], "rk", True))))
+    show_res(rs_res_echo(Err(AffNest(Inner(4, False), "re"))))
+    show_rows(rs_rows_make())
+    rows_in: List[AffBig] = [AffBig(1, Inner(2, True), (3, False, 4), [True, False], "cc", True), AffBig(5, Inner(6, False), (7, True, 8), [False, True], "dd", False)]
+    show_rows(rs_rows_echo(rows_in))
+"##,
+    )
+    .expect("write extern nested scalar affine struct fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let bridge_str = bridge.to_str().expect("utf-8 path");
+    let llvm_run = octo(None)
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("llvm run starts");
+    let owned_run = octo(Some("owned"))
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("owned run starts");
+    assert_eq!(
+        owned_run.status.code(),
+        llvm_run.status.code(),
+        "exit mismatch; owned stderr: {}",
+        stderr(&owned_run)
+    );
+    assert_eq!(stdout(&owned_run), stdout(&llvm_run), "stdout mismatch");
+    assert_eq!(stderr(&owned_run), stderr(&llvm_run), "stderr mismatch");
+    let expected = "nest\n4\n1\nne\ntup\n7\n1\n2\ntu\nvec\n1\n0\nve\nbig\n1\n2\n1\n3\n0\n4\n1\n0\nbg\n1\nbig\n1\n2\n1\n3\n0\n4\n1\n0\nec\n1\nsome\nbig\n5\n6\n0\n7\n1\n8\n0\n1\nop\n0\nnone\nsome\nbig\n1\n2\n1\n3\n0\n4\n1\n0\noe\n1\nnone\nok\nbig\n9\n1\n1\n2\n0\n3\n1\n1\nok\n0\nerr\nnest\n4\n0\nee\nok\nbig\n1\n2\n1\n3\n0\n4\n1\n0\nrk\n1\nerr\nnest\n4\n0\nre\n2\nbig\n1\n2\n1\n3\n0\n4\n1\n0\naa\n1\nbig\n5\n6\n0\n7\n1\n8\n0\n1\nbb\n0\n2\nbig\n1\n2\n1\n3\n0\n4\n1\n0\ncc\n1\nbig\n5\n6\n0\n7\n1\n8\n0\n1\ndd\n0\n";
+    assert_eq!(stdout(&llvm_run), expected);
+}

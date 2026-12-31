@@ -2934,7 +2934,11 @@ changes them.
    scalar user struct, scalar structural tuple, and fixed-width scalar vector
    variant fields alongside `Str` fields flattened to one C word per scalar
    leaf (leaf-count `max_fields`, SysV placement, recursive field conversion)
-   across LLVM/owned/wasm.
+   across LLVM/owned/wasm; D438 extends affine user structs to nested scalar
+   user struct, scalar structural tuple, and fixed-width scalar vector fields
+   alongside `Str` fields flattened to one C word per scalar leaf (leaf-count
+   row words, SysV placement, recursive field conversion) across
+   LLVM/owned/wasm.
    D393
    removes the six-GP
    parameter limit for the existing classified C shapes through the shared
@@ -4009,6 +4013,10 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    user struct, scalar structural tuple, and fixed-width scalar vector variant
    fields alongside `Str` fields flattened to one C word per scalar leaf with
    leaf-count rows, SysV placement, and recursive field conversion across
+   LLVM/owned/wasm; D438 extends affine user structs to nested scalar user
+   struct, scalar structural tuple, and fixed-width scalar vector fields
+   alongside `Str` fields flattened to one C word per scalar leaf with
+   leaf-count rows, SysV placement, and recursive field conversion across
    LLVM/owned/wasm.
 2. **C9.2 widen parameter/return budgets across backends.** Add SysV stack
    argument/return handling through shared `FnAbi` descriptors in LLVM and
@@ -4216,7 +4224,16 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    `wasm_aff_enum_nested_rows_make`, and `wasm_aff_enum_nested_opt_rows_echo`
    exports for affine-payload user enums with nested scalar struct, tuple, and
    vector fields alongside `Str` fields with host checks and refreshed
-   snapshots.
+   snapshots; D438 adds `wasm_aff_struct_nested_echo`,
+   `wasm_aff_struct_nested_make_big`, `wasm_aff_struct_nested_make_nest`,
+   `wasm_aff_struct_nested_desc`, `wasm_aff_struct_nested_opt_echo`,
+   `wasm_aff_struct_nested_opt_make_some`,
+   `wasm_aff_struct_nested_opt_make_none`,
+   `wasm_aff_struct_nested_res_echo`, `wasm_aff_struct_nested_res_make_ok`,
+   `wasm_aff_struct_nested_rows_echo`, `wasm_aff_struct_nested_rows_make`,
+   and `wasm_aff_struct_nested_opt_rows_echo` exports for affine user structs
+   with nested scalar struct, tuple, and vector fields alongside `Str` fields
+   with host checks and refreshed snapshots.
 
 ### C10 — Tooling, context interfaces, verification, benchmarks, and rollout
 

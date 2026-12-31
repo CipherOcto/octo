@@ -2495,6 +2495,13 @@ fn collect_c_abi_scalar_structs(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<S
                 }
             }
         }
+        Ty::Struct(name) if is_c_abi_affine_struct_type(ty, defs) => {
+            if let Some(def) = defs.struct_def(name) {
+                for field in &def.fields {
+                    collect_c_abi_scalar_structs(&field.ty, defs, set);
+                }
+            }
+        }
         Ty::Enum(name)
             if is_c_abi_scalar_user_enum_type(ty, defs)
                 || is_c_abi_affine_user_enum_type(ty, defs) =>
@@ -2545,6 +2552,13 @@ fn collect_c_abi_scalar_tuples(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<us
                 }
             }
         }
+        Ty::Struct(name) if is_c_abi_affine_struct_type(ty, defs) => {
+            if let Some(def) = defs.struct_def(name) {
+                for field in &def.fields {
+                    collect_c_abi_scalar_tuples(&field.ty, defs, set);
+                }
+            }
+        }
         Ty::Enum(name)
             if is_c_abi_scalar_user_enum_type(ty, defs)
                 || is_c_abi_affine_user_enum_type(ty, defs) =>
@@ -2589,6 +2603,13 @@ fn collect_c_abi_scalar_vectors(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<u
             set.insert(*lanes);
         }
         Ty::Struct(name) if is_c_abi_scalar_struct_type(ty, defs) => {
+            if let Some(def) = defs.struct_def(name) {
+                for field in &def.fields {
+                    collect_c_abi_scalar_vectors(&field.ty, defs, set);
+                }
+            }
+        }
+        Ty::Struct(name) if is_c_abi_affine_struct_type(ty, defs) => {
             if let Some(def) = defs.struct_def(name) {
                 for field in &def.fields {
                     collect_c_abi_scalar_vectors(&field.ty, defs, set);
@@ -4638,7 +4659,7 @@ impl Codegen<'_> {
                 Value::from(value),
                 index as u32,
             ));
-            match field.ty {
+            match &field.ty {
                 Ty::Int => words.push(extracted),
                 Ty::Bool => {
                     let extended = self.new_temp();
@@ -4721,6 +4742,9 @@ impl Codegen<'_> {
                     words.push(word);
                     words.push(len);
                 }
+                field_ty @ (Ty::Struct(_) | Ty::Tuple(_) | Ty::Vector(..)) => {
+                    words.extend(self.emit_cabi_scalar_struct_field_words(field_ty, &extracted));
+                }
                 _ => unreachable!("resolver restricts C ABI affine struct fields"),
             }
         }
@@ -4762,7 +4786,7 @@ impl Codegen<'_> {
         for (index, field) in def.fields.iter().enumerate() {
             let base = current.clone().unwrap_or_else(|| "undef".to_string());
             let next = self.new_temp();
-            match field.ty {
+            match &field.ty {
                 Ty::Int => {
                     let raw = self.new_temp();
                     self.ins(Instruction::extract_value(
@@ -4864,6 +4888,25 @@ impl Codegen<'_> {
                         index as u32,
                     ));
                     word += 2;
+                }
+                field_ty @ (Ty::Struct(_) | Ty::Tuple(_) | Ty::Vector(..)) => {
+                    let leaves =
+                        crate::abi::c_abi_scalar_struct_field_leaf_count(field_ty, self.defs)
+                            .expect("validated affine struct field");
+                    let words: Vec<String> = (0..leaves)
+                        .map(|leaf| self.emit_extract_cabi_flat_word(&cabi, value, word + leaf))
+                        .collect();
+                    word += leaves;
+                    let field_value =
+                        self.emit_octo_scalar_struct_field_from_words(field_ty, &words);
+                    self.ins(Instruction::insert_value(
+                        next.clone(),
+                        Type::from(ll.clone()),
+                        Value::from(base),
+                        Type::from(llvm_ty(field_ty)),
+                        Value::from(field_value),
+                        index as u32,
+                    ));
                 }
                 _ => unreachable!("resolver restricts C ABI affine struct fields"),
             }
@@ -18418,6 +18461,57 @@ mod tests {
             )
         );
         assert!(wasm_library.contains("\"wasm-export-name\"=\"ae_echo\""));
+    }
+
+    #[test]
+    fn emits_c_abi_nested_scalar_affine_struct_field_values() {
+        let program = crate::compile_to_mir(
+            "struct Inner:\n    a: Int\n    b: Bool\n\nstruct AffNest:\n    inr: Inner\n    tag: Str\n\nstruct AffTup:\n    pr: (Int, Bool, Int)\n    tag: Str\n\nstruct AffVec:\n    v: Vector[Bool, 2]\n    tag: Str\n\nstruct AffBig:\n    x: Int\n    inr: Inner\n    pr: (Int, Bool, Int)\n    v: Vector[Bool, 2]\n    tag: Str\n    flag: Bool\n\nextern \"C\":\n    def host_nest(x: AffNest) -> AffNest\n    def host_big(x: AffBig) -> AffBig\n    def host_opt(x: Option[AffBig]) -> Option[AffBig]\n    def host_res(x: Result[AffBig, AffNest]) -> Result[AffBig, AffNest]\n    def host_rows(xs: List[AffBig]) -> List[AffBig]\n\nexport \"C\" def big_echo(x: AffBig) -> AffBig:\n    return x\n\nexport \"C\" def big_make() -> AffBig:\n    return AffBig(1, Inner(2, True), (3, False, 4), [True, False], \"a\" + \"b\", True)\n\nexport \"C\" def big_desc(x: AffBig) -> Int:\n    t: Int = x.x + x.inr.a + x.pr.0 + len(x.tag)\n    if x.inr.b:\n        t += 1\n    if x.v[0]:\n        t += 2\n    if x.flag:\n        t += 3\n    return t\n\nexport \"C\" def opt_echo(x: Option[AffBig]) -> Option[AffBig]:\n    return x\n\nexport \"C\" def res_echo(x: Result[AffBig, AffNest]) -> Result[AffBig, AffNest]:\n    return x\n\nexport \"C\" def tup_echo(x: AffTup) -> AffTup:\n    return x\n\nexport \"C\" def vec_echo(x: AffVec) -> AffVec:\n    return x\n\nexport \"C\" def rows_echo(xs: List[AffBig]) -> List[AffBig]:\n    return xs\n\ndef main():\n    y: AffBig = host_big(AffBig(1, Inner(2, True), (3, False, 4), [True, False], \"e\" + \"f\", True))\n    print(big_desc(y))\n    o: Option[AffBig] = host_opt(Some(AffBig(1, Inner(2, True), (3, False, 4), [True, False], \"g\" + \"h\", True)))\n    match o:\n        case Some(v):\n            print(v.x)\n        case None:\n            print(-1)\n    rows: List[AffBig] = host_rows([AffBig(1, Inner(2, True), (3, False, 4), [True, False], \"i\" + \"j\", True)])\n    print(len(rows))\n",
+            "test.octo",
+        )
+        .expect("compile nested scalar affine struct fixture");
+        let library = emit_library(&program);
+        for ty in [
+            "%T.CStructAffine_AffNest = type { i64, i64, i64, i64 }",
+            "%T.CStructAffine_AffTup = type { i64, i64, i64, i64, i64 }",
+            "%T.CStructAffine_AffVec = type { i64, i64, i64, i64 }",
+            "%T.CStructAffine_AffBig = type { i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64 }",
+            "%T.COptionStruct_AffBig = type { i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64 }",
+            "%T.CResultStruct_AffBig_AffNest = type { i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64 }",
+            "%T.CStruct_Inner = type { i64, i64 }",
+            "%T.CTuple3 = type { i64, i64, i64 }",
+            "%T.CVector_2 = type { i64, i64 }",
+        ] {
+            assert!(library.contains(ty), "missing {ty}");
+        }
+        assert!(library.contains(
+            "declare void @host_big(ptr sret(%T.CStructAffine_AffBig) align 8, ptr byval(%T.CStructAffine_AffBig) align 8)"
+        ));
+        assert!(library.contains(
+            "define void @big_echo(ptr sret(%T.CStructAffine_AffBig) align 8 %sret, ptr byval(%T.CStructAffine_AffBig) align 8 %arg0)"
+        ));
+        assert!(
+            library
+                .contains("define void @big_make(ptr sret(%T.CStructAffine_AffBig) align 8 %sret)")
+        );
+        assert!(library.contains("define void @opt_echo(ptr sret(%T.COptionStruct_AffBig)"));
+        assert!(
+            library.contains("define void @res_echo(ptr sret(%T.CResultStruct_AffBig_AffNest)")
+        );
+        assert!(library.contains("declare %T.CList @host_rows(%T.CList)"));
+        assert!(library.contains("call ptr @octo_str_clone"));
+        assert!(library.contains("zext i1"));
+        assert!(library.contains("icmp ne i64"));
+        let executable = emit(&program);
+        assert!(executable.contains(
+            "%T.CStructAffine_AffBig = type { i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64 }"
+        ));
+        assert!(executable.contains("call void @host_big(ptr sret(%T.CStructAffine_AffBig)"));
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(wasm_library.contains(
+            "%T.CStructAffine_AffBig = type { i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64 }"
+        ));
+        assert!(wasm_library.contains("\"wasm-export-name\"=\"big_echo\""));
     }
 
     #[test]

@@ -358,6 +358,20 @@
     export wrappers rebase `enum_temp_base` to `conv_base + 8 * conv_depth`
     with `32 * (enum_depth + 1)` extra frame bytes to avoid spill overwrites.
     Internal payload qword order equals flattened C leaf order.
+  - D438 extends affine user structs to nested scalar user struct, scalar
+    structural tuple, and fixed-width scalar vector fields alongside `Str`
+    fields (`1 <= N <= 16`). `abi.rs`/`machine_ir.rs` accept each field as
+    `Str` or `is_c_abi_scalar_struct_field_type` with at least one `Str` field,
+    and row widths sum per-field words (`Str` two, scalar fields their leaf
+    count) for `max(3, words)`; LLVM flattens/rebuilds nested fields through
+    `emit_cabi_scalar_struct_field_words`/
+    `emit_octo_scalar_struct_field_from_words` and recurses the
+    struct/tuple/vector collectors through affine struct fields. Owned
+    `x86_64.rs` mirrors the field predicate/width and copies/normalizes
+    flattened leaf words at struct layout offsets via the shared scalar leaf
+    `Bool` helpers; `c_abi_large_bytes_with_defs` reports the affine struct row
+    width. Internal layout keeps nested scalar leaves contiguous in qword
+    order.
   - D435 extends scalar user structs to nested scalar user struct, scalar
     structural tuple, and fixed-width scalar vector fields (`1 <= N <= 16`).
     `abi.rs` adds leaf-count descriptors

@@ -2394,3 +2394,67 @@ export "C" def wasm_aff_enum_nested_rows_make() -> List[WAffEnum]:
 
 export "C" def wasm_aff_enum_nested_opt_rows_echo(xs: List[Option[WAffEnum]]) -> List[Option[WAffEnum]]:
     return xs
+
+struct WAsInner:
+    a: Int
+    b: Bool
+
+struct WAsNest:
+    inr: WAsInner
+    tag: Str
+
+struct WAsBig:
+    x: Int
+    inr: WAsInner
+    pr: (Int, Bool, Int)
+    v: Vector[Bool, 2]
+    tag: Str
+    flag: Bool
+
+export "C" def wasm_aff_struct_nested_echo(x: WAsBig) -> WAsBig:
+    return x
+
+export "C" def wasm_aff_struct_nested_make_big() -> WAsBig:
+    return WAsBig(1, WAsInner(2, True), (3, False, 4), [True, False], "bg", True)
+
+export "C" def wasm_aff_struct_nested_make_nest() -> WAsNest:
+    return WAsNest(WAsInner(4, True), "ne")
+
+export "C" def wasm_aff_struct_nested_desc(x: WAsBig) -> Int:
+    t: Int = x.x + x.inr.a + x.pr.0 + x.pr.2 + len(x.tag)
+    if x.inr.b:
+        t += 10
+    if x.pr.1:
+        t += 100
+    if x.v[0]:
+        t += 1000
+    if x.v[1]:
+        t += 2000
+    if x.flag:
+        t += 10000
+    return t
+
+export "C" def wasm_aff_struct_nested_opt_echo(x: Option[WAsBig]) -> Option[WAsBig]:
+    return x
+
+export "C" def wasm_aff_struct_nested_opt_make_some() -> Option[WAsBig]:
+    return Some(WAsBig(5, WAsInner(6, False), (7, True, 8), [False, True], "op", False))
+
+export "C" def wasm_aff_struct_nested_opt_make_none() -> Option[WAsBig]:
+    o: Option[WAsBig] = None
+    return o
+
+export "C" def wasm_aff_struct_nested_res_echo(x: Result[WAsBig, WAsNest]) -> Result[WAsBig, WAsNest]:
+    return x
+
+export "C" def wasm_aff_struct_nested_res_make_ok() -> Result[WAsBig, WAsNest]:
+    return Ok(WAsBig(9, WAsInner(1, True), (2, False, 3), [True, True], "ok", False))
+
+export "C" def wasm_aff_struct_nested_rows_echo(xs: List[WAsBig]) -> List[WAsBig]:
+    return xs
+
+export "C" def wasm_aff_struct_nested_rows_make() -> List[WAsBig]:
+    return [WAsBig(1, WAsInner(2, True), (3, False, 4), [True, False], "aa", True), WAsBig(5, WAsInner(6, False), (7, True, 8), [False, True], "bb", False)]
+
+export "C" def wasm_aff_struct_nested_opt_rows_echo(xs: List[Option[WAsBig]]) -> List[Option[WAsBig]]:
+    return xs

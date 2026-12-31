@@ -2089,16 +2089,19 @@ explicit `E0001` diagnostic and keeps user type names program-global
     `Option`/`Result` rows over structs with three or more fields to
     `1 + max(struct C words)` words with matching list strides. Zero-field
     structs and non-scalar fields remain rejected.
-  Standalone and list-element affine user structs (D426, C ABI only) admit
-  a struct definition with at least one field, every field `Int`, `Bool`, or
-  `Str`, and at least one `Str` field, as extern/export parameters and returns
+  Standalone and list-element affine user structs (D426/D438, C ABI only)
+  admit a struct definition with at least one field, every field `Str` or an
+  admissible scalar user-struct field (nested scalar user struct, scalar
+  structural tuple, or fixed-width scalar vector `Vector[Int|Bool, N]` with
+  `1 <= N <= 16`, D435 profile), and at least one `Str` field (D438), as
+  extern/export parameters and returns
   and as C-ABI list elements (`List[S]`, recursively nested lists, and
   `Option[List[...]]` compositions). Each struct name maps to a
   `%T.CStructAffine_<Name> = type { i64, ... }` row of `max(3, words)` words
-  emitted only when a C-ABI signature uses it: `Int` fields occupy one word,
-  `Bool` fields occupy one `0`/`1`-normalized word, and `Str` fields occupy
-  `{ptr, len}` two words in declaration order, with rows shorter than three
-  words zero-padded in both directions. `%T.CStructAffine_<Name>` rows always
+  emitted only when a C-ABI signature uses it: scalar fields flatten
+  depth-first to one word per scalar leaf (`Bool` leaves normalize to `0`/`1`)
+  and `Str` fields occupy `{ptr, len}` two words in declaration order (D438),
+  with rows shorter than three words zero-padded in both directions. `%T.CStructAffine_<Name>` rows always
   cross by memory on native SysV (`byval` parameter and hidden `sret` return,
   through the shared `abi.rs` `is_c_abi_affine_struct_type`/
   `c_abi_affine_struct_c_words`/`c_abi_affine_struct_passing` descriptors),
@@ -2110,7 +2113,8 @@ explicit `E0001` diagnostic and keeps user type names program-global
   stride against the internal struct layout stride.
   `Option[Rec]`/`Result[S1, S2]` values and their `List[Option[Rec]]`/
   `List[Result[S1, S2]]`, nested-list, and `Option[List[...]]` rows over
-  affine user structs are admitted by D427: `%T.COptionStruct_<Name>` rows
+  affine user structs are admitted by D427 (over the D426/D438 struct profile):
+  `%T.COptionStruct_<Name>` rows
   hold `1 + max(affine C words)` normalized `i64` words (at least four) and
   `%T.CResultStruct_<Ok>_<Err>` rows hold `1 + max(ok C words, err C words)`
   words, where the leading word is the normalized `0`/`1` tag and the active
@@ -2253,8 +2257,9 @@ explicit `E0001` diagnostic and keeps user type names program-global
   Structs other than standalone scalar user structs with `Int`/`Bool`, nested
   scalar user struct, scalar structural tuple, or fixed-width scalar vector
   fields and list elements of those structs (D353/D354/D416/D435), standalone affine user
-  structs with `Int`/`Bool`/`Str` fields containing at least one `Str` and
-  their list elements (D426), standalone
+  structs with `Str`, `Int`/`Bool`, nested scalar user struct, scalar
+  structural tuple, or fixed-width scalar vector fields containing at least one
+  `Str` and their list elements (D426/D438), standalone
   `Option`/`Result` payloads of scalar user structs of any field count
   (D355/D420), and list rows of those struct-payload `Option`/`Result`
   values (D356/D420), `Option`/`Result` payloads of affine user structs
@@ -2936,6 +2941,8 @@ path in trap strings) and snapshotted exactly.
   fixed-width scalar vector variant fields from D436,
   affine user enums with nested scalar user struct, scalar structural tuple,
   or fixed-width scalar vector and `Str` variant fields from D437,
+  affine user structs with nested scalar user struct, scalar structural tuple,
+  or fixed-width scalar vector and `Str` fields from D438,
   standalone mixed scalar/`Str` `Result` values
   from D359, their C-ABI list rows from D360, standalone enum-shaped
   `Option`/`Result` values over built-in scalar `Option`/`Result` payloads

@@ -1133,10 +1133,11 @@ fn c_abi_scalar_struct_qwords(program: &mir::Program, ty: &Ty) -> usize {
         .expect("validated scalar struct")
 }
 
-/// True for an affine user struct (`Ty::Struct`, D426): the definition
-/// exists with at least one field, every field is `Int`/`Bool`/`Str`, and at
-/// least one field is `Str`. Such a struct maps to a memory-passed
-/// `%T.CStructAffine_<Name>` C row.
+/// True for an affine user struct (`Ty::Struct`, D426, D438): the definition
+/// exists with at least one field, every field is `Str` or an admissible
+/// scalar user-struct field (nested scalar user struct, scalar structural
+/// tuple, or fixed-width scalar vector), and at least one field is `Str`.
+/// Such a struct maps to a memory-passed `%T.CStructAffine_<Name>` C row.
 fn c_abi_affine_struct_ty(program: &mir::Program, ty: &Ty) -> bool {
     let Ty::Struct(name) = ty else {
         return false;
@@ -1148,7 +1149,7 @@ fn c_abi_affine_struct_ty(program: &mir::Program, ty: &Ty) -> bool {
         && def
             .fields
             .iter()
-            .all(|field| matches!(field.ty, Ty::Int | Ty::Bool | Ty::Str))
+            .all(|field| field.ty == Ty::Str || c_abi_scalar_struct_field_ty(program, &field.ty))
         && def.fields.iter().any(|field| field.ty == Ty::Str)
 }
 
@@ -1165,12 +1166,18 @@ fn c_abi_affine_struct_fields(program: &mir::Program, ty: &Ty) -> Vec<Ty> {
     def.fields.iter().map(|field| field.ty.clone()).collect()
 }
 
-/// C-ABI qword count of an affine user struct row (D426): one word per
-/// `Int`/`Bool` field, two words per `Str` field, and at least three words.
+/// C-ABI qword count of an affine user struct row (D426, D438): one word per
+/// flattened scalar leaf, two words per `Str` field, and at least three words.
 fn c_abi_affine_struct_c_qwords(program: &mir::Program, ty: &Ty) -> usize {
     c_abi_affine_struct_fields(program, ty)
         .iter()
-        .map(|field_ty| if *field_ty == Ty::Str { 2 } else { 1 })
+        .map(|field_ty| {
+            if *field_ty == Ty::Str {
+                2
+            } else {
+                c_abi_scalar_struct_field_leaf_count(program, field_ty)
+            }
+        })
         .sum::<usize>()
         .max(3)
 }
@@ -16533,6 +16540,23 @@ impl<'a> Emitter<'a> {
                     let _ = writeln!(self.out, "  mov qword ptr [{dst} + {}], 1", int_byte + 16);
                     c_off += 2;
                 }
+                field_ty @ (Ty::Struct(_) | Ty::Tuple(_) | Ty::Vector(..)) => {
+                    let mut bools = Vec::new();
+                    c_abi_scalar_struct_field_leaf_bools(self.program, field_ty, &mut bools);
+                    for (leaf, is_bool) in bools.iter().enumerate() {
+                        let c_byte = (c_off + leaf) * 8;
+                        let int_leaf_byte = int_byte + leaf * 8;
+                        let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {c_byte}]");
+                        if *is_bool {
+                            let _ = writeln!(self.out, "  test r10, r10");
+                            let _ = writeln!(self.out, "  setne r10b");
+                            let _ = writeln!(self.out, "  movzx r10d, r10b");
+                        }
+                        let _ =
+                            writeln!(self.out, "  mov qword ptr [{dst} + {int_leaf_byte}], r10");
+                    }
+                    c_off += bools.len();
+                }
                 _ => unreachable!("validated affine struct field"),
             }
         }
@@ -16621,6 +16645,23 @@ impl<'a> Emitter<'a> {
                     let _ = writeln!(self.out, "  mov qword ptr [{dst} + {}], r10", c_byte + 8);
                     let _ = writeln!(self.out, "{ready}:");
                     c_off += 2;
+                }
+                field_ty @ (Ty::Struct(_) | Ty::Tuple(_) | Ty::Vector(..)) => {
+                    let mut bools = Vec::new();
+                    c_abi_scalar_struct_field_leaf_bools(self.program, field_ty, &mut bools);
+                    for (leaf, is_bool) in bools.iter().enumerate() {
+                        let int_leaf_byte = int_byte + leaf * 8;
+                        let c_byte = (c_off + leaf) * 8;
+                        let _ =
+                            writeln!(self.out, "  mov r10, qword ptr [{src} + {int_leaf_byte}]");
+                        if *is_bool {
+                            let _ = writeln!(self.out, "  test r10, r10");
+                            let _ = writeln!(self.out, "  setne r10b");
+                            let _ = writeln!(self.out, "  movzx r10d, r10b");
+                        }
+                        let _ = writeln!(self.out, "  mov qword ptr [{dst} + {c_byte}], r10");
+                    }
+                    c_off += bools.len();
                 }
                 _ => unreachable!("validated affine struct field"),
             }
@@ -23423,6 +23464,45 @@ mod tests {
             lower(&program).expect("nested scalar affine enum externs lower twice");
         assert_eq!(executable, executable_second);
         for symbol in ["host_ae", "host_opt", "host_rows"] {
+            assert!(
+                executable.contains(&format!("call {symbol}@PLT")),
+                "missing extern call {symbol}"
+            );
+        }
+        assert!(executable.contains("call octo_str_clone@PLT"));
+    }
+
+    #[test]
+    fn lowers_c_abi_nested_scalar_affine_struct_field_values_deterministically() {
+        let source = "struct Inner:\n    a: Int\n    b: Bool\n\nstruct AffNest:\n    inr: Inner\n    tag: Str\n\nstruct AffTup:\n    pr: (Int, Bool, Int)\n    tag: Str\n\nstruct AffVec:\n    v: Vector[Bool, 2]\n    tag: Str\n\nstruct AffBig:\n    x: Int\n    inr: Inner\n    pr: (Int, Bool, Int)\n    v: Vector[Bool, 2]\n    tag: Str\n    flag: Bool\n\nextern \"C\":\n    def host_nest(x: AffNest) -> AffNest\n    def host_big(x: AffBig) -> AffBig\n    def host_opt(x: Option[AffBig]) -> Option[AffBig]\n    def host_res(x: Result[AffBig, AffNest]) -> Result[AffBig, AffNest]\n    def host_rows(xs: List[AffBig]) -> List[AffBig]\n\nexport \"C\" def big_echo(x: AffBig) -> AffBig:\n    return x\n\nexport \"C\" def big_make() -> AffBig:\n    return AffBig(1, Inner(2, True), (3, False, 4), [True, False], \"a\" + \"b\", True)\n\nexport \"C\" def big_desc(x: AffBig) -> Int:\n    t: Int = x.x + x.inr.a + x.pr.0 + len(x.tag)\n    if x.inr.b:\n        t += 1\n    if x.v[0]:\n        t += 2\n    if x.flag:\n        t += 3\n    return t\n\nexport \"C\" def opt_echo(x: Option[AffBig]) -> Option[AffBig]:\n    return x\n\nexport \"C\" def res_echo(x: Result[AffBig, AffNest]) -> Result[AffBig, AffNest]:\n    return x\n\nexport \"C\" def rows_echo(xs: List[AffBig]) -> List[AffBig]:\n    return xs\n\ndef main():\n    nn: AffNest = host_nest(AffNest(Inner(2, True), \"n\" + \"l\"))\n    print(nn.inr.a)\n    y: AffBig = host_big(AffBig(1, Inner(2, True), (3, False, 4), [True, False], \"e\" + \"f\", True))\n    print(big_desc(y))\n    o: Option[AffBig] = host_opt(Some(AffBig(1, Inner(2, True), (3, False, 4), [True, False], \"g\" + \"h\", True)))\n    match o:\n        case Some(v):\n            print(v.x)\n        case None:\n            print(-1)\n    rows: List[AffBig] = host_rows([AffBig(1, Inner(2, True), (3, False, 4), [True, False], \"i\" + \"j\", True)])\n    print(len(rows))\n";
+        let program = compile(source);
+        let library = lower_library(&program).expect("nested scalar affine struct exports lower");
+        let second =
+            lower_library(&program).expect("nested scalar affine struct exports lower twice");
+        assert_eq!(library, second);
+        for name in [
+            "big_echo",
+            "big_make",
+            "big_desc",
+            "opt_echo",
+            "res_echo",
+            "rows_echo",
+        ] {
+            assert!(
+                library.contains(&format!(".globl {name}\n.type {name}, @function\n{name}:")),
+                "missing wrapper {name}"
+            );
+        }
+        assert!(library.contains("setne r10b"));
+        assert!(library.contains("movzx r10d, r10b"));
+        assert!(library.contains("call octo_str_clone@PLT"));
+        assert!(library.contains("call octo_alloc@PLT"));
+        assert!(library.contains("call octo_free@PLT"));
+        let executable = lower(&program).expect("nested scalar affine struct externs lower");
+        let executable_second =
+            lower(&program).expect("nested scalar affine struct externs lower twice");
+        assert_eq!(executable, executable_second);
+        for symbol in ["host_nest", "host_big", "host_opt", "host_rows"] {
             assert!(
                 executable.contains(&format!("call {symbol}@PLT")),
                 "missing extern call {symbol}"

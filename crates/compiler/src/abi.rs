@@ -930,12 +930,14 @@ pub(crate) fn c_abi_scalar_struct_is_memory(leaf_count: usize) -> bool {
 }
 
 /// True when `ty` is a user enum whose variants are all C-ABI scalar rows
-/// (D343, D418): the enum exists with at least one variant and every variant
-/// has zero or more fields, each `Int` or `Bool`. The C row is
-/// `{ i64 tag, i64, ... }` with the variant index, one word per variant
-/// field (up to the widest variant), `Bool` zero-extended/masked, and zeroed
-/// inactive words; `Str`/aggregate/non-scalar fields remain unsupported. D344
-/// also maps standalone user-enum values as C-ABI parameters and returns.
+/// (D343, D418, D436): the enum exists with at least one variant and every
+/// variant has zero or more fields, each `Int`, `Bool`, a nested scalar user
+/// struct, a scalar structural tuple, or a fixed-width scalar vector. The C
+/// row is `{ i64 tag, i64, ... }` with the variant index, one word per
+/// flattened scalar leaf (up to the widest variant), `Bool` leaves
+/// zero-extended/masked, and zeroed inactive words; `Str`/affine/compound
+/// fields remain unsupported. D344 also maps standalone user-enum values as
+/// C-ABI parameters and returns.
 pub(crate) fn is_c_abi_scalar_user_enum_type(ty: &Ty, defs: TypeDefs<'_>) -> bool {
     let Ty::Enum(name) = ty else {
         return false;
@@ -948,7 +950,7 @@ pub(crate) fn is_c_abi_scalar_user_enum_type(ty: &Ty, defs: TypeDefs<'_>) -> boo
             variant
                 .fields
                 .iter()
-                .all(|field| matches!(field, Ty::Int | Ty::Bool))
+                .all(|field| is_c_abi_scalar_struct_field_type(field, defs))
         })
 }
 
@@ -1200,8 +1202,8 @@ pub(crate) fn c_abi_large_bytes_with_defs(ty: &Ty, defs: TypeDefs<'_>) -> usize 
     }
 }
 
-/// Maximum number of fields in any variant of a validated scalar user enum
-/// (D418), or `None` when `ty` is not a scalar user enum.
+/// Maximum flattened scalar leaf count in any variant of a validated scalar
+/// user enum (D418, D436), or `None` when `ty` is not a scalar user enum.
 pub(crate) fn c_abi_scalar_user_enum_max_fields(ty: &Ty, defs: TypeDefs<'_>) -> Option<usize> {
     if !is_c_abi_scalar_user_enum_type(ty, defs) {
         return None;
@@ -1212,7 +1214,13 @@ pub(crate) fn c_abi_scalar_user_enum_max_fields(ty: &Ty, defs: TypeDefs<'_>) -> 
     defs.enum_def(name).map(|def| {
         def.variants
             .iter()
-            .map(|variant| variant.fields.len())
+            .map(|variant| {
+                variant
+                    .fields
+                    .iter()
+                    .map(|field| c_abi_scalar_struct_field_leaf_count(field, defs).unwrap_or(0))
+                    .sum()
+            })
             .max()
             .unwrap_or(0)
     })
@@ -2963,6 +2971,162 @@ mod tests {
         assert_eq!(c_abi_class(&nested_res), CAbiClass::StructResult);
         assert_eq!(c_abi_struct_option_c_words(&nested_opt, defs), Some(4));
         assert_eq!(c_abi_struct_result_c_words(&nested_res, defs), Some(4));
+        for list_ty in [list(nested.clone()), list(nested_opt), list(nested_res)] {
+            assert_eq!(c_abi_class(&list_ty), CAbiClass::List, "{list_ty:?}");
+            assert!(is_c_abi_type(&list_ty), "{list_ty:?}");
+        }
+    }
+
+    #[test]
+    fn classifies_nested_scalar_user_enum_fields() {
+        use crate::hir::{FieldDef, StructDef};
+        let field = |name: &str, ty: Ty| FieldDef {
+            name: name.to_string(),
+            ty,
+            span: Span::new(0, 0),
+            visible: true,
+        };
+        let variant = |name: &str, fields: Vec<Ty>| VariantDef {
+            name: name.to_string(),
+            fields,
+            span: Span::new(0, 0),
+        };
+        let structs = vec![
+            StructDef {
+                name: "Inner".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![field("a", Ty::Int), field("b", Ty::Bool)],
+            },
+            StructDef {
+                name: "One".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![field("v", Ty::Int)],
+            },
+            StructDef {
+                name: "Pair".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![
+                    field("x", Ty::Tuple(vec![Ty::Int, Ty::Bool])),
+                    field("y", Ty::Vector(Box::new(Ty::Int), 3)),
+                ],
+            },
+            StructDef {
+                name: "S".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![
+                    field("p", Ty::Struct("Pair".to_string())),
+                    field("f", Ty::Bool),
+                ],
+            },
+            StructDef {
+                name: "Label".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![field("text", Ty::Str)],
+            },
+        ];
+        let enums = vec![
+            EnumDef {
+                name: "Nested".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                variants: vec![
+                    variant("Empty", vec![]),
+                    variant("Flat", vec![Ty::Int, Ty::Bool]),
+                    variant("Inner", vec![Ty::Struct("Inner".to_string()), Ty::Int]),
+                    variant("Tup", vec![Ty::Tuple(vec![Ty::Int, Ty::Bool, Ty::Int])]),
+                    variant("Vec", vec![Ty::Vector(Box::new(Ty::Bool), 2)]),
+                    variant("Big", vec![Ty::Struct("S".to_string()), Ty::Bool]),
+                ],
+            },
+            EnumDef {
+                name: "Single".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                variants: vec![variant("Only", vec![Ty::Struct("One".to_string())])],
+            },
+            EnumDef {
+                name: "BadLabel".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                variants: vec![variant("S", vec![Ty::Struct("Label".to_string())])],
+            },
+            EnumDef {
+                name: "BadOpt".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                variants: vec![variant("O", vec![option(Ty::Int)])],
+            },
+            EnumDef {
+                name: "BadList".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                variants: vec![variant("L", vec![list(Ty::Int)])],
+            },
+            EnumDef {
+                name: "BadAffTuple".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                variants: vec![variant("T", vec![Ty::Tuple(vec![Ty::Int, Ty::Str])])],
+            },
+        ];
+        let defs = TypeDefs {
+            structs: &structs,
+            enums: &enums,
+        };
+        let nested = Ty::Enum("Nested".to_string());
+        assert!(is_c_abi_scalar_user_enum_type(&nested, defs));
+        assert!(is_c_abi_scalar_user_enum_payload_type(&nested, defs));
+        // S = Pair(2 + 3) + Bool = 6 leaves; Big(S, Bool) = 7 leaves.
+        assert_eq!(c_abi_scalar_user_enum_max_fields(&nested, defs), Some(7));
+        assert_eq!(c_abi_scalar_user_enum_c_words(7), 8);
+        assert_eq!(
+            c_abi_scalar_user_enum_passing(7),
+            CAbiArgPassing::Memory(64)
+        );
+        assert!(c_abi_scalar_user_enum_is_memory(7));
+        let single = Ty::Enum("Single".to_string());
+        assert!(is_c_abi_scalar_user_enum_type(&single, defs));
+        assert_eq!(c_abi_scalar_user_enum_max_fields(&single, defs), Some(1));
+        assert_eq!(c_abi_scalar_user_enum_passing(1), CAbiArgPassing::Gp(2));
+        assert!(!c_abi_scalar_user_enum_is_memory(1));
+        for name in ["BadLabel", "BadOpt", "BadList", "BadAffTuple", "Missing"] {
+            let ty = Ty::Enum(name.to_string());
+            assert!(!is_c_abi_scalar_user_enum_type(&ty, defs), "{name}");
+        }
+        let nested_opt = option(nested.clone());
+        let nested_res = result(nested.clone(), single.clone());
+        assert_eq!(c_abi_class(&nested_opt), CAbiClass::EnumOption);
+        assert_eq!(c_abi_class(&nested_res), CAbiClass::EnumResult);
+        assert_eq!(c_abi_enum_option_c_words(&nested_opt, defs), Some(9));
+        assert_eq!(c_abi_enum_result_c_words(&nested_res, defs), Some(9));
+        assert_eq!(c_abi_large_bytes_with_defs(&nested_opt, defs), 72);
         for list_ty in [list(nested.clone()), list(nested_opt), list(nested_res)] {
             assert_eq!(c_abi_class(&list_ty), CAbiClass::List, "{list_ty:?}");
             assert!(is_c_abi_type(&list_ty), "{list_ty:?}");

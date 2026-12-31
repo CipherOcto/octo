@@ -31663,3 +31663,472 @@ def main():
 ";
     assert_eq!(stdout(&llvm_run), expected);
 }
+
+#[test]
+fn owned_library_exports_nested_scalar_enum_fields() {
+    let temp = TempDir::new("library-nested-scalar-enum-fields");
+    let source = temp.path().join("owned_nested_scalar_enum_fields.octo");
+    fs::write(
+        &source,
+        r#"struct Inner:
+    a: Int
+    b: Bool
+
+struct S:
+    p: (Int, Bool)
+    y: Vector[Int, 3]
+
+enum E:
+    Empty
+    Flat(Int, Bool)
+    Nested(Inner, Int)
+    Tup((Int, Bool, Int))
+    Vec(Vector[Bool, 2])
+    Big(S, Bool)
+
+export "C" def e_echo(x: E) -> E:
+    return x
+
+export "C" def e_make_big() -> E:
+    return E.Big(S((7, True), [1, 2, 3]), False)
+
+export "C" def e_make_nested() -> E:
+    return E.Nested(Inner(4, False), 9)
+
+def describe(x: E) -> Int:
+    match x:
+        case E.Empty:
+            return 0
+        case E.Flat(a, b):
+            t: Int = a
+            if b:
+                t += 1
+            return t
+        case E.Nested(i, n):
+            t2: Int = i.a
+            if i.b:
+                t2 += 100
+            return t2 + n
+        case E.Tup(tr):
+            t3: Int = tr.0 + tr.2
+            if tr.1:
+                t3 += 10
+            return t3
+        case E.Vec(v):
+            t4: Int = 0
+            if v[0]:
+                t4 += 1
+            if v[1]:
+                t4 += 2
+            return t4
+        case E.Big(s, f):
+            t5: Int = s.p.0 + s.y[0] + s.y[1] + s.y[2]
+            if s.p.1:
+                t5 += 1000
+            if f:
+                t5 += 10000
+            return t5
+
+export "C" def e_describe(x: E) -> Int:
+    return describe(x)
+
+export "C" def oe_echo(x: Option[E]) -> Option[E]:
+    return x
+
+export "C" def oe_make_some() -> Option[E]:
+    return Some(E.Big(S((7, True), [1, 2, 3]), False))
+
+export "C" def oe_make_none() -> Option[E]:
+    o: Option[E] = None
+    return o
+
+export "C" def re_echo(x: Result[E, E]) -> Result[E, E]:
+    return x
+
+export "C" def re_make_ok() -> Result[E, E]:
+    return Ok(E.Big(S((7, True), [1, 2, 3]), False))
+
+export "C" def re_make_err() -> Result[E, E]:
+    return Err(E.Nested(Inner(4, True), 9))
+
+export "C" def rows_echo(xs: List[E]) -> List[E]:
+    return xs
+
+export "C" def rows_make() -> List[E]:
+    return [E.Flat(1, True), E.Big(S((2, False), [3, 4, 5]), True)]
+
+export "C" def oe_rows_echo(xs: List[Option[E]]) -> List[Option[E]]:
+    return xs
+"#,
+    )
+    .expect("write nested scalar enum fields library fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let owned_archive = temp.path().join("libnestedenumown.a");
+    let llvm_archive = temp.path().join("libnestedenumllvm.a");
+    for (backend, archive) in [(Some("owned"), &owned_archive), (None, &llvm_archive)] {
+        let build = octo(backend)
+            .args([
+                "build",
+                source_str,
+                "--library",
+                "-o",
+                archive.to_str().unwrap(),
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "library build failed: {}",
+            stderr(&build)
+        );
+    }
+    let runtime = temp.path().join("libocto_runtime_host.a");
+    let runtime_build = octo(None)
+        .args(["runtime", "--host", "-o"])
+        .arg(&runtime)
+        .output()
+        .expect("octo runtime starts");
+    assert!(
+        runtime_build.status.success(),
+        "host runtime write failed: {}",
+        stderr(&runtime_build)
+    );
+    let host_source = temp.path().join("host.rs");
+    fs::write(
+        &host_source,
+        r#"#[repr(C)]
+#[derive(Clone, Copy)]
+struct C7 { w: [i64; 7] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct C8 { w: [i64; 8] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CList { ptr: *mut u8, len: i64 }
+unsafe extern "C" {
+    fn e_echo(x: C7) -> C7;
+    fn e_make_big() -> C7;
+    fn e_make_nested() -> C7;
+    fn e_describe(x: C7) -> i64;
+    fn oe_echo(x: C8) -> C8;
+    fn oe_make_some() -> C8;
+    fn oe_make_none() -> C8;
+    fn re_echo(x: C8) -> C8;
+    fn re_make_ok() -> C8;
+    fn re_make_err() -> C8;
+    fn rows_echo(xs: CList) -> CList;
+    fn rows_make() -> CList;
+    fn oe_rows_echo(xs: CList) -> CList;
+    fn octo_alloc(size: i64) -> *mut u8;
+    fn octo_free(ptr: *mut u8);
+    fn octo_runtime_finish();
+}
+fn show(w: &[i64]) -> String {
+    w.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(",")
+}
+fn take_rows(list: CList, stride: usize, width: usize) -> Vec<Vec<i64>> {
+    let count = list.len as usize;
+    let mut rows = Vec::with_capacity(count);
+    for i in 0..count {
+        let mut w = vec![0i64; width];
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                list.ptr.add(i * stride) as *const i64,
+                w.as_mut_ptr(),
+                width,
+            );
+        }
+        rows.push(w);
+    }
+    if !list.ptr.is_null() {
+        unsafe { octo_free(list.ptr) };
+    }
+    rows
+}
+fn put_rows(rows: &[Vec<i64>], stride: usize, width: usize) -> CList {
+    let ptr = unsafe { octo_alloc((rows.len() * stride) as i64) };
+    for (i, row) in rows.iter().enumerate() {
+        unsafe {
+            (ptr.add(i * stride) as *mut u8).write_bytes(0, stride);
+            std::ptr::copy_nonoverlapping(
+                row.as_ptr() as *const u8,
+                ptr.add(i * stride),
+                width * 8,
+            );
+        }
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+fn show_rows(rows: &[Vec<i64>]) -> String {
+    rows.iter().map(|r| show(r)).collect::<Vec<_>>().join(";")
+}
+fn main() {
+    unsafe {
+        let big_row = [5i64, 7, 1, 1, 2, 3, 0];
+        let echo = e_echo(C7 { w: big_row });
+        println!("e_echo={}", show(&echo.w));
+        println!("e_make_big={}", show(&e_make_big().w));
+        println!("e_make_nested={}", show(&e_make_nested().w));
+        println!("e_describe_big={}", e_describe(C7 { w: big_row }));
+        println!("e_describe_flat={}", e_describe(C7 { w: [1, 5, 1, 0, 0, 0, 0] }));
+        let oe_in = C8 { w: [0, 5, 7, 1, 1, 2, 3, 0] };
+        println!("oe_echo={}", show(&oe_echo(oe_in).w));
+        println!("oe_make_some={}", show(&oe_make_some().w));
+        println!("oe_make_none={}", show(&oe_make_none().w));
+        let re_in = C8 { w: [1, 2, 4, 1, 9, 0, 0, 0] };
+        println!("re_echo={}", show(&re_echo(re_in).w));
+        println!("re_make_ok={}", show(&re_make_ok().w));
+        println!("re_make_err={}", show(&re_make_err().w));
+        let rows = take_rows(rows_make(), 56, 7);
+        println!("rows_make={}", show_rows(&rows));
+        let rows_in = vec![
+            vec![1i64, 1, 1, 0, 0, 0, 0],
+            vec![5, 2, 0, 3, 4, 5, 1],
+        ];
+        let echoed = take_rows(rows_echo(put_rows(&rows_in, 56, 7)), 56, 7);
+        println!("rows_echo={}", show_rows(&echoed));
+        let oe_in_rows = vec![
+            vec![0i64, 1, 1, 1, 0, 0, 0, 0],
+            vec![1, 0, 0, 0, 0, 0, 0, 0],
+            vec![0, 2, 4, 0, 9, 0, 0, 0],
+        ];
+        let oe_echoed = take_rows(oe_rows_echo(put_rows(&oe_in_rows, 64, 8)), 64, 8);
+        println!("oe_rows_echo={}", show_rows(&oe_echoed));
+        octo_runtime_finish();
+    }
+}
+"#,
+    )
+    .expect("write nested scalar enum fields host fixture");
+    let owned_host = compile_host_exe(&host_source, &temp, "static=nestedenumown", "host-owned");
+    let llvm_host = compile_host_exe(&host_source, &temp, "static=nestedenumllvm", "host-llvm");
+    let owned_ran = Command::new(&owned_host).output().expect("owned host runs");
+    let llvm_ran = Command::new(&llvm_host).output().expect("llvm host runs");
+    assert_eq!(
+        owned_ran.status.code(),
+        Some(0),
+        "owned stderr: {}",
+        stderr(&owned_ran)
+    );
+    assert_eq!(stderr(&owned_ran), "");
+    assert_eq!(
+        llvm_ran.status.code(),
+        Some(0),
+        "llvm stderr: {}",
+        stderr(&llvm_ran)
+    );
+    assert_eq!(stderr(&llvm_ran), "");
+    assert_eq!(
+        stdout(&owned_ran),
+        stdout(&llvm_ran),
+        "owned and LLVM library host outputs differ"
+    );
+    let expected = "e_echo=5,7,1,1,2,3,0\ne_make_big=5,7,1,1,2,3,0\ne_make_nested=2,4,0,9,0,0,0\ne_describe_big=1013\ne_describe_flat=6\noe_echo=0,5,7,1,1,2,3,0\noe_make_some=0,5,7,1,1,2,3,0\noe_make_none=1,0,0,0,0,0,0,0\nre_echo=1,2,4,1,9,0,0,0\nre_make_ok=0,5,7,1,1,2,3,0\nre_make_err=1,2,4,1,9,0,0,0\nrows_make=1,1,1,0,0,0,0;5,2,0,3,4,5,1\nrows_echo=1,1,1,0,0,0,0;5,2,0,3,4,5,1\noe_rows_echo=0,1,1,1,0,0,0,0;1,0,0,0,0,0,0,0;0,2,4,0,9,0,0,0\n";
+    assert_eq!(stdout(&owned_ran), expected);
+    assert_eq!(stdout(&llvm_ran), expected);
+}
+
+#[test]
+fn owned_extern_c_nested_scalar_enum_fields_match_llvm() {
+    let temp = TempDir::new("extern-nested-scalar-enum-fields");
+    let bridge_source = temp.path().join("bridge.rs");
+    fs::write(
+        &bridge_source,
+        r#"#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct C7 { pub w: [i64; 7] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct C8 { pub w: [i64; 8] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CList { pub ptr: *mut u8, pub len: i64 }
+unsafe extern "C" {
+    fn octo_alloc(size: i64) -> *mut u8;
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_e_desc(x: C7) -> i64 {
+    x.w[0] * 1000 + x.w[1] + if x.w[2] != 0 { 100 } else { 0 } + x.w[3] * 7 + x.w[4] + x.w[5]
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_e_swap(x: C7) -> C7 {
+    C7 {
+        w: [
+            5,
+            x.w[1] + 1,
+            0,
+            if x.w[2] != 0 { 1 } else { 0 },
+            x.w[3] + 2,
+            x.w[4] + 3,
+            1,
+        ],
+    }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_oe_echo(x: C8) -> C8 {
+    C8 {
+        w: [
+            if x.w[0] != 0 { 1 } else { 0 },
+            x.w[1],
+            x.w[2],
+            if x.w[3] != 0 { 9 } else { 0 },
+            x.w[4],
+            x.w[5],
+            x.w[6],
+            if x.w[7] != 0 { 0 } else { 1 },
+        ],
+    }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rows_echo(xs: CList) -> CList {
+    xs
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rows_make() -> CList {
+    let rows = [
+        [1i64, 3, 1, 0, 0, 0, 0],
+        [5, 4, 1, 5, 6, 7, 0],
+    ];
+    let ptr = unsafe { octo_alloc((rows.len() * 56) as i64) };
+    for (i, row) in rows.iter().enumerate() {
+        unsafe {
+            (ptr.add(i * 56) as *mut u8).write_bytes(0, 56);
+            std::ptr::copy_nonoverlapping(row.as_ptr() as *const u8, ptr.add(i * 56), 56);
+        }
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_oe_rows_make() -> CList {
+    let rows = [
+        [0i64, 1, 3, 1, 0, 0, 0, 0],
+        [1, 0, 0, 0, 0, 0, 0, 0],
+    ];
+    let ptr = unsafe { octo_alloc((rows.len() * 64) as i64) };
+    for (i, row) in rows.iter().enumerate() {
+        unsafe {
+            (ptr.add(i * 64) as *mut u8).write_bytes(0, 64);
+            std::ptr::copy_nonoverlapping(row.as_ptr() as *const u8, ptr.add(i * 64), 64);
+        }
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+"#,
+    )
+    .expect("write nested scalar enum fields bridge");
+    let bridge = temp.path().join("libocto_nested_enum_bridge.so");
+    compile_bridge_cdylib(&bridge_source, &bridge);
+    let source = temp.path().join("extern_nested_scalar_enum_fields.octo");
+    fs::write(
+        &source,
+        r#"struct Inner:
+    a: Int
+    b: Bool
+
+struct S:
+    p: (Int, Bool)
+    y: Vector[Int, 3]
+
+enum E:
+    Empty
+    Flat(Int, Bool)
+    Nested(Inner, Int)
+    Tup((Int, Bool, Int))
+    Vec(Vector[Bool, 2])
+    Big(S, Bool)
+
+extern "C":
+    def rs_e_desc(x: E) -> Int
+    def rs_e_swap(x: E) -> E
+    def rs_oe_echo(x: Option[E]) -> Option[E]
+    def rs_rows_echo(xs: List[E]) -> List[E]
+    def rs_rows_make() -> List[E]
+    def rs_oe_rows_make() -> List[Option[E]]
+
+def describe(x: E) -> Int:
+    match x:
+        case E.Empty:
+            return 0
+        case E.Flat(a, b):
+            t: Int = a
+            if b:
+                t += 1
+            return t
+        case E.Nested(i, n):
+            t2: Int = i.a
+            if i.b:
+                t2 += 100
+            return t2 + n
+        case E.Tup(tr):
+            t3: Int = tr.0 + tr.2
+            if tr.1:
+                t3 += 10
+            return t3
+        case E.Vec(v):
+            t4: Int = 0
+            if v[0]:
+                t4 += 1
+            if v[1]:
+                t4 += 2
+            return t4
+        case E.Big(s, f):
+            t5: Int = s.p.0 + s.y[0] + s.y[1] + s.y[2]
+            if s.p.1:
+                t5 += 1000
+            if f:
+                t5 += 10000
+            return t5
+
+def main():
+    print(rs_e_desc(E.Flat(5, True)))
+    print(rs_e_desc(E.Big(S((8, True), [1, 2, 3]), True)))
+    sw: E = rs_e_swap(E.Nested(Inner(4, True), 9))
+    print(describe(sw))
+    o: Option[E] = rs_oe_echo(Some(E.Flat(5, True)))
+    match o:
+        case Some(v):
+            print(describe(v))
+        case None:
+            print(-1)
+    rows: List[E] = rs_rows_make()
+    print(len(rows))
+    print(describe(rows[0].clone()))
+    print(describe(rows[1].clone()))
+    echoed: List[E] = rs_rows_echo(rows)
+    print(describe(echoed[1].clone()))
+    oerows: List[Option[E]] = rs_oe_rows_make()
+    print(len(oerows))
+    match oerows[0].clone():
+        case Some(v):
+            print(describe(v))
+        case None:
+            print(-1)
+    match oerows[1].clone():
+        case Some(v):
+            print(describe(v))
+        case None:
+            print(-2)
+"#,
+    )
+    .expect("write extern nested scalar enum fields fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let bridge_str = bridge.to_str().expect("utf-8 path");
+    let llvm_run = octo(None)
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("llvm run starts");
+    let owned_run = octo(Some("owned"))
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("owned run starts");
+    assert_eq!(
+        owned_run.status.code(),
+        llvm_run.status.code(),
+        "exit mismatch; owned stderr: {}",
+        stderr(&owned_run)
+    );
+    assert_eq!(stdout(&owned_run), stdout(&llvm_run), "stdout mismatch");
+    assert_eq!(stderr(&owned_run), stderr(&llvm_run), "stderr mismatch");
+    let expected = "1105\n5120\n10020\n6\n2\n4\n1022\n1022\n2\n4\n-2\n";
+    assert_eq!(stdout(&llvm_run), expected);
+}

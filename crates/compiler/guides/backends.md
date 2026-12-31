@@ -331,6 +331,18 @@
     `emit_struct_side_from_c`/`to_c` and `emit_tuple_side_from_c`/`to_c` with
     per-depth temp slots while `c_abi_enum_option_ty`/`c_abi_enum_result_ty`
     keep excluding top-level struct/tuple option/result classes.
+  - D436 extends scalar-payload user enums to nested scalar user struct,
+    scalar structural tuple, and fixed-width scalar vector variant fields
+    (`1 <= N <= 16`). `abi.rs`/`machine_ir.rs` validate variant fields with
+    `is_c_abi_scalar_struct_field_type` and size `max_fields` by summing
+    per-field leaf counts; LLVM flattens/rebuilds variant fields recursively
+    through `emit_cabi_scalar_struct_field_words`/
+    `emit_octo_scalar_struct_field_from_words` and recurses the
+    struct/tuple/vector collectors through enum variant fields; owned
+    `x86_64.rs` normalizes wide rows by per-variant leaf `Bool` flags
+    (`c_abi_scalar_user_enum_variant_leaf_bools`) and narrow paths by the
+    single leaf flag. Internal payload qword order equals flattened C leaf
+    order.
   - D435 extends scalar user structs to nested scalar user struct, scalar
     structural tuple, and fixed-width scalar vector fields (`1 <= N <= 16`).
     `abi.rs` adds leaf-count descriptors

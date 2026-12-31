@@ -1367,9 +1367,11 @@ explicit `E0001` diagnostic and keeps user type names program-global
   - `List[T]` over `Int`, `Bool`, `Str`, fixed-width scalar vectors
     `Vector[Int|Bool, N]` (`1..=16`, D415), scalar structural tuples with
     at least two `Int`/`Bool` elements (D349/D350/D417), scalar-payload `Option`/`Result`
-    (D321), scalar-payload user enums with any number of `Int`/`Bool` fields
-    per variant (D343/D418), scalar-user-enum-payload `Option`/`Result` values
-    over any number of `Int`/`Bool` fields per variant (standalone D357/D419
+    (D321), scalar-payload user enums with `Int`/`Bool`, nested scalar user
+    struct, scalar structural tuple, or fixed-width scalar vector fields per
+    variant flattened to one C word per scalar leaf (D343/D418/D436),
+    scalar-user-enum-payload `Option`/`Result` values
+    over those scalar user enums (standalone D357/D419
     and `List[Option[E]]`/`List[Result[E1, E2]]` rows D358/D419; widened rows
     described below), scalar-vector-payload `Option`/`Result` values and
     `List[Option[Vector[...]]]`/`List[Result[Vector[...], Vector[...]]]` rows
@@ -1725,20 +1727,25 @@ explicit `E0001` diagnostic and keeps user type names program-global
     `%T.CResultStr` list row (active string always owns/transfers; non-zero
     tags normalize to Err); D325 nests those affine enum leaves through
     recursive scalar/affine list levels.
-  - Scalar-payload user enums (D343/D344/D418, C ABI only) are mapped as list
+  - Scalar-payload user enums (D343/D344/D418/D436, C ABI only) are mapped as list
     elements (`List[E]`, recursively nested `List[List[E]]`, and composed with
     scalar `Option[List[...]]` and other existing list element types) and as
     standalone parameters and returns (D344). An eligible user enum has at
-    least one variant and every variant has zero or more fields of type `Int`
-    or `Bool`, with no field-count limit (D418). Each value maps to a row with
+    least one variant and every variant has zero or more fields, each `Int`,
+    `Bool`, a nested scalar user struct, a scalar structural tuple, or a
+    fixed-width scalar vector (D418/D436; the field types compose recursively
+    like scalar struct fields), with no flattened-leaf limit. Each value maps to a row with
     tag equal to the variant index; zero- and one-field scalar enums use the
     16-byte `%T.CEnum = type { i64, i64 }` row (unit variants store zero),
     while multi-field scalar enums use a named
     `%T.CEnum_<Name> = type { i64, ... }` row of `(1 + max_fields).max(2)`
-    `i64` words, where `max_fields` is the widest variant's field count and
-    field `k` sits at word `1 + k`. Active `Int` fields copy, active `Bool`
-    fields normalize non-zero to true (`icmp ne 0` on LLVM, `test`/`setne` on
-    owned) in both directions, inactive field words are zeroed, and
+    `i64` words, where `max_fields` is the widest variant's flattened scalar
+    leaf count and leaf `k` (fields flattened depth-first) sits at word
+    `1 + k` (D436); nested scalar struct/tuple/vector field rows are emitted
+    by the recursing collectors. Active `Int` leaves copy, active `Bool`
+    leaves (including nested scalar field leaves) normalize non-zero to true
+    (`icmp ne 0` on LLVM, `test`/`setne` on owned) in both directions,
+    inactive leaf words are zeroed, and
     out-of-range incoming tags normalize to the last variant. Scalar
     user-enum values are copy values, so conversion allocates no string or
     payload storage and ownership transfers only with an enclosing list
@@ -1766,8 +1773,10 @@ explicit `E0001` diagnostic and keeps user type names program-global
     normalized outer tag, payload word `k` is word `k` of the active inner
     enum's `%T.CEnum`/`%T.CEnum_<Name>` C row, inactive `None` rows and
     short/inactive `Result` sides zero remaining words, and inner tags and
-    `Bool` fields normalize exactly as standalone enums. Internal enum layout
-    is unchanged. Native SysV passes and returns these rows through memory
+    `Bool` fields normalize exactly as standalone enums; D436 extends this to
+    scalar user enums with nested scalar aggregate variant fields using the
+    same flattened `max_fields` leaf counts and recursive field conversion.
+    Internal enum layout is unchanged. Native SysV passes and returns these rows through memory
     (`byval`/hidden-`sret`, sized from the defs-aware `abi.rs` helpers), while
     wasm32 uses an out-pointer plus one flattened `i64` JS argument per C row
     word. D358 also maps these enum-payload `Option`/`Result` values as C-ABI
@@ -2912,6 +2921,8 @@ path in trap strings) and snapshotted exactly.
   structs, structural tuples, and fixed-width scalar vectors from D433/D434,
   scalar user structs with nested scalar user struct, scalar structural tuple,
   or fixed-width scalar vector fields from D435,
+  scalar user enums with nested scalar user struct, scalar structural tuple, or
+  fixed-width scalar vector variant fields from D436,
   standalone mixed scalar/`Str` `Result` values
   from D359, their C-ABI list rows from D360, standalone enum-shaped
   `Option`/`Result` values over built-in scalar `Option`/`Result` payloads

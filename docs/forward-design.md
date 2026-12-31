@@ -2926,7 +2926,11 @@ changes them.
    user structs to nested scalar user struct, scalar structural tuple, and
    fixed-width scalar vector fields flattened to one C word per scalar leaf
    (`max(2, leaf_count)` rows, leaf-count SysV placement, recursive leaf
-   conversion) across LLVM/owned/wasm.
+   conversion) across LLVM/owned/wasm; D436 extends scalar-payload user enums
+   to nested scalar user struct, scalar structural tuple, and fixed-width
+   scalar vector variant fields flattened to one C word per scalar leaf
+   (leaf-count `max_fields`, SysV placement, recursive field conversion)
+   across LLVM/owned/wasm.
    D393
    removes the six-GP
    parameter limit for the existing classified C shapes through the shared
@@ -3854,7 +3858,11 @@ the worker execution breakdown.
    LLVM/owned/wasm conversions; D435 extends scalar user structs to nested
    scalar user struct, scalar structural tuple, and fixed-width scalar vector
    fields flattened to one C word per scalar leaf with leaf-count C rows,
-   SysV placement, and recursive leaf conversion across LLVM/owned/wasm.
+   SysV placement, and recursive leaf conversion across LLVM/owned/wasm; D436
+   extends scalar-payload user enums to nested scalar user struct, scalar
+   structural tuple, and fixed-width scalar vector variant fields flattened to
+   one C word per scalar leaf with leaf-count rows, SysV placement, and
+   recursive field conversion across LLVM/owned/wasm.
 3. **C8.3 profiles, targets, modules, native tests (P5–P8).** Forward
    `TargetProfile::clang_flags()` through owned assembly exe/library/link/
    rust-crate paths in `driver.rs` and remove owned profile gates in
@@ -3985,7 +3993,11 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    D435 extends scalar user structs to nested scalar user struct, scalar
    structural tuple, and fixed-width scalar vector fields flattened to one C
    word per scalar leaf with leaf-count rows, SysV placement, and recursive
-   leaf conversion across LLVM/owned/wasm.
+   leaf conversion across LLVM/owned/wasm; D436 extends scalar-payload user
+   enums to nested scalar user struct, scalar structural tuple, and fixed-width
+   scalar vector variant fields flattened to one C word per scalar leaf with
+   leaf-count rows, SysV placement, and recursive field conversion across
+   LLVM/owned/wasm.
 2. **C9.2 widen parameter/return budgets across backends.** Add SysV stack
    argument/return handling through shared `FnAbi` descriptors in LLVM and
    owned wrappers/calls, keep wasm flattening consistent, and remove
@@ -4175,6 +4187,14 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    `wasm_struct_nested_bools_opt_echo`, and
    `wasm_struct_nested_bools_rows_echo` exports for scalar user structs with
    nested scalar struct, tuple, and vector fields with host checks and
+   refreshed snapshots; D436 adds `wasm_enum_nested_echo`,
+   `wasm_enum_nested_make_big`, `wasm_enum_nested_make_flat`,
+   `wasm_enum_nested_desc`, `wasm_enum_nested_opt_echo`,
+   `wasm_enum_nested_opt_make_some`, `wasm_enum_nested_opt_make_none`,
+   `wasm_enum_nested_rows_echo`, `wasm_enum_nested_rows_make`,
+   `wasm_enum_nested_opt_rows_echo`, `wasm_enum_nested_narrow_echo`, and
+   `wasm_enum_nested_narrow_make` exports for scalar-payload user enums with
+   nested scalar struct, tuple, and vector variant fields with host checks and
    refreshed snapshots.
 
 ### C10 — Tooling, context interfaces, verification, benchmarks, and rollout

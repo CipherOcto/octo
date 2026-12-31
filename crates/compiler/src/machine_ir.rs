@@ -615,18 +615,17 @@ fn is_c_abi_scalar_enum_list_payload(ty: &Type) -> bool {
     }
 }
 
-/// True for a user enum with the D418 scalar C-ABI row profile: at least one
-/// variant and every variant field is `Int` or `Bool` (zero or more fields).
+/// True for a user enum with the D418/D436 scalar C-ABI row profile: at least
+/// one variant and every variant field is `Int`, `Bool`, a nested scalar user
+/// struct, a scalar structural tuple, or a fixed-width scalar vector.
 fn is_c_abi_scalar_user_enum(ty: &Type) -> bool {
     let Type::Enum { variants, .. } = ty else {
         return false;
     };
     !variants.is_empty()
-        && variants.iter().all(|fields| {
-            fields
-                .iter()
-                .all(|field| matches!(field, Type::Int | Type::Bool))
-        })
+        && variants
+            .iter()
+            .all(|fields| fields.iter().all(is_c_abi_scalar_struct_field_type))
 }
 
 /// True for a scalar user enum admissible as a standalone `Option`/`Result`
@@ -3497,6 +3496,110 @@ mod tests {
                 assert_eq!(sig.ret_ownership, AbiOwnership::Copy);
             }
         }
+        // D436: scalar user enums with nested scalar struct/tuple/vector
+        // fields keep the ScalarUserEnum class and copy ownership across
+        // values, list rows, and Option/Result payloads.
+        let width_struct = Type::Struct {
+            name: "Width".to_string(),
+            fields: vec![
+                Type::Tuple(vec![Type::Int, Type::Bool]),
+                Type::Vector {
+                    elem: VectorElem::Int,
+                    lanes: 3,
+                },
+            ],
+        };
+        let nested_scalar_enum = Type::Enum {
+            name: "Nested".to_string(),
+            variants: vec![
+                vec![],
+                vec![
+                    Type::Struct {
+                        name: "Inner".to_string(),
+                        fields: vec![Type::Int, Type::Bool],
+                    },
+                    Type::Int,
+                ],
+                vec![Type::Tuple(vec![Type::Int, Type::Bool, Type::Int])],
+                vec![Type::Vector {
+                    elem: VectorElem::Bool,
+                    lanes: 2,
+                }],
+                vec![width_struct, Type::Bool],
+            ],
+        };
+        let nested_enum_value = Function {
+            symbol: "octo_fn_nested_scalar_enum_value".to_string(),
+            entry: 0,
+            params: vec![(VReg(0), nested_scalar_enum.clone())],
+            ret_ty: nested_scalar_enum.clone(),
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let nested_enum_sig = nested_enum_value
+            .export_signature(AbiFlavor::C, "nested_scalar_enum_value")
+            .expect("nested scalar user enum C signature");
+        assert_eq!(
+            nested_enum_sig.params[0].abi_class,
+            AbiClass::ScalarUserEnum
+        );
+        assert_eq!(nested_enum_sig.params[0].ownership, AbiOwnership::Copy);
+        assert_eq!(nested_enum_sig.ret_class, AbiClass::ScalarUserEnum);
+        assert_eq!(nested_enum_sig.ret_ownership, AbiOwnership::Copy);
+        for payload_ty in [
+            Type::Option(Box::new(nested_scalar_enum.clone())),
+            Type::Result(
+                Box::new(nested_scalar_enum.clone()),
+                Box::new(nested_scalar_enum.clone()),
+            ),
+            Type::List(Box::new(nested_scalar_enum.clone())),
+            Type::List(Box::new(Type::Option(Box::new(nested_scalar_enum.clone())))),
+        ] {
+            let good = Function {
+                symbol: "octo_fn_nested_enum_payload".to_string(),
+                entry: 0,
+                params: vec![(VReg(0), payload_ty.clone())],
+                ret_ty: payload_ty.clone(),
+                blocks: vec![Block {
+                    id: 0,
+                    insts: Vec::new(),
+                    terminator: Terminator::Return(None),
+                }],
+            };
+            let sig = good
+                .export_signature(AbiFlavor::C, "nested_enum_payload")
+                .expect("nested scalar user enum payload/row C signature");
+            if matches!(payload_ty, Type::List(_)) {
+                assert_eq!(sig.params[0].ownership, AbiOwnership::Owned);
+                assert_eq!(sig.ret_ownership, AbiOwnership::CallerOwned);
+            } else {
+                assert_eq!(sig.params[0].ownership, AbiOwnership::Copy);
+                assert_eq!(sig.ret_ownership, AbiOwnership::Copy);
+            }
+        }
+        let bad_nested_enum = Type::Enum {
+            name: "Bad".to_string(),
+            variants: vec![vec![Type::Option(Box::new(Type::Int))]],
+        };
+        let bad_enum_value = Function {
+            symbol: "octo_fn_bad_nested_enum".to_string(),
+            entry: 0,
+            params: vec![(VReg(0), bad_nested_enum)],
+            ret_ty: Type::Unit,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        assert!(
+            bad_enum_value
+                .export_signature(AbiFlavor::C, "bad_nested_enum")
+                .is_err()
+        );
         // D347: standalone affine-payload user-enum values are owned values.
         let affine_enum_value = Function {
             symbol: "octo_fn_affine_enum_value".to_string(),

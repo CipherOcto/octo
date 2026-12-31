@@ -1178,7 +1178,11 @@ semantics, tests, and measurements.
      nested scalar user struct, scalar structural tuple, and fixed-width
      scalar vector fields flattened to one C word per scalar leaf with
      leaf-count C rows, shared SysV placement, recursive leaf conversion, and
-     LLVM/owned/wasm fixtures.
+     LLVM/owned/wasm fixtures, and D436 extends scalar-payload user enums to
+     nested scalar user struct, scalar structural tuple, and fixed-width
+     scalar vector variant fields flattened to one C word per scalar leaf with
+     leaf-count `%T.CEnum_<Name>` rows, shared SysV placement, recursive field
+     conversion, LLVM/owned differential fixtures, and wasm fixtures.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

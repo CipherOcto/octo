@@ -470,9 +470,10 @@ fn c_abi_list_ty(program: &mir::Program, ty: &Ty) -> bool {
     matches!(ty, Ty::List(inner) if c_abi_list_elem_ty(program, inner))
 }
 
-/// True for a scalar user enum (`Ty::Enum`, D343, D418): the definition
-/// exists with at least one variant and every variant has zero or more
-/// `Int`/`Bool` fields.
+/// True for a scalar user enum (`Ty::Enum`, D343, D418, D436): the
+/// definition exists with at least one variant and every variant has zero or
+/// more fields, each `Int`, `Bool`, a nested scalar user struct, a scalar
+/// structural tuple, or a fixed-width scalar vector.
 fn c_abi_scalar_user_enum_ty(program: &mir::Program, ty: &Ty) -> bool {
     let Ty::Enum(name) = ty else {
         return false;
@@ -485,7 +486,7 @@ fn c_abi_scalar_user_enum_ty(program: &mir::Program, ty: &Ty) -> bool {
             variant
                 .fields
                 .iter()
-                .all(|field| matches!(field, Ty::Int | Ty::Bool))
+                .all(|field| c_abi_scalar_struct_field_ty(program, field))
         })
 }
 
@@ -563,7 +564,8 @@ fn c_abi_enum_result_wide(program: &mir::Program, ty: &Ty) -> bool {
     c_abi_enum_result_ty(program, ty) && c_abi_enum_result_qwords(program, ty) > 3
 }
 
-/// Widest-variant field count of a validated scalar user enum (D418).
+/// Widest-variant flattened scalar leaf count of a validated scalar user
+/// enum (D418, D436).
 fn c_abi_scalar_user_enum_max_fields(program: &mir::Program, ty: &Ty) -> usize {
     let Ty::Enum(name) = ty else {
         unreachable!("scalar user enum type expected")
@@ -575,7 +577,13 @@ fn c_abi_scalar_user_enum_max_fields(program: &mir::Program, ty: &Ty) -> usize {
         .expect("validated scalar user enum");
     def.variants
         .iter()
-        .map(|variant| variant.fields.len())
+        .map(|variant| {
+            variant
+                .fields
+                .iter()
+                .map(|field| c_abi_scalar_struct_field_leaf_count(program, field))
+                .sum()
+        })
         .max()
         .unwrap_or(0)
 }
@@ -606,6 +614,21 @@ fn c_abi_scalar_user_enum_variant_fields(
         .find(|def| &def.name == name)
         .expect("validated scalar user enum");
     def.variants[variant].fields.clone()
+}
+
+/// Flattened scalar-leaf `Bool` flags of one scalar user enum variant
+/// (D436), in C-row word order.
+fn c_abi_scalar_user_enum_variant_leaf_bools(
+    program: &mir::Program,
+    ty: &Ty,
+    variant: usize,
+) -> Vec<bool> {
+    let fields = c_abi_scalar_user_enum_variant_fields(program, ty, variant);
+    let mut leaves = Vec::new();
+    for field in &fields {
+        c_abi_scalar_struct_field_leaf_bools(program, field, &mut leaves);
+    }
+    leaves
 }
 
 /// Number of variants of a validated scalar user enum (D418).
@@ -13688,23 +13711,28 @@ impl<'a> Emitter<'a> {
     /// `{ptr, len}` pairs into owned 3-qword strings, and nested lists
     /// recurse into the next depth group's slots; replaced C buffers are
     /// freed.
-    /// Emit the payload conversion into `rsi` for one scalar-payload user
-    /// enum variant (D343): unit variants zero, `Int` copies, `Bool`
-    /// normalizes non-zero to `0`/`1`.
+    /// Emit the payload conversion into `rsi` for one narrow scalar-payload
+    /// user enum variant (D343, D436): unit variants zero, and a variant with
+    /// one flattened scalar leaf copies `Int` or normalizes a `Bool` leaf
+    /// (plain or inside a nested scalar field) to `0`/`1`.
     fn emit_scalar_user_enum_payload(&mut self, fields: &[Ty], src: &str) {
-        match fields {
+        let mut leaves = Vec::new();
+        for field in fields {
+            c_abi_scalar_struct_field_leaf_bools(self.program, field, &mut leaves);
+        }
+        match leaves.as_slice() {
             [] => {
                 let _ = writeln!(self.out, "  xor esi, esi");
             }
-            [Ty::Int] => {
+            [false] => {
                 let _ = writeln!(self.out, "  mov rsi, {src}");
             }
-            [Ty::Bool] => {
+            [true] => {
                 let _ = writeln!(self.out, "  test {src}, {src}");
                 let _ = writeln!(self.out, "  setne sil");
                 let _ = writeln!(self.out, "  movzx esi, sil");
             }
-            _ => unreachable!("validated C ABI scalar user enum variant"),
+            _ => unreachable!("narrow scalar user enum variant has at most one leaf"),
         }
     }
 
@@ -14182,16 +14210,16 @@ impl<'a> Emitter<'a> {
         let _ = writeln!(self.out, "  jmp {}", labels[last]);
         for (index, label) in labels.iter().enumerate() {
             let _ = writeln!(self.out, "{label}:");
-            let fields = c_abi_scalar_user_enum_variant_fields(self.program, elem_ty, index);
+            let leaves = c_abi_scalar_user_enum_variant_leaf_bools(self.program, elem_ty, index);
             for field in 0..max_fields {
                 let offset = (1 + field) * 8;
-                if let Some(field_ty) = fields.get(field) {
+                if let Some(is_bool) = leaves.get(field) {
                     let _ = writeln!(
                         self.out,
                         "  mov r11, qword ptr {}",
                         mem(src, src_off + offset)
                     );
-                    if *field_ty == Ty::Bool {
+                    if *is_bool {
                         let _ = writeln!(self.out, "  test r11, r11");
                         let _ = writeln!(self.out, "  setne r11b");
                         let _ = writeln!(self.out, "  movzx r11d, r11b");
@@ -23263,6 +23291,44 @@ mod tests {
             );
         }
         assert!(executable.contains("setne r10b"));
+    }
+
+    #[test]
+    fn lowers_c_abi_nested_scalar_enum_field_values_deterministically() {
+        let source = "struct Inner:\n    a: Int\n    b: Bool\n\nstruct Pair:\n    x: (Int, Bool)\n    y: Vector[Int, 3]\n\nstruct S:\n    p: Pair\n    z: Bool\n\nenum E:\n    Empty\n    Flat(Int, Bool)\n    Nested(Inner, Int)\n    Tup((Int, Bool, Int))\n    Vec(Vector[Bool, 2])\n    Big(S, Bool)\n\nextern \"C\":\n    def host_e(x: E) -> E\n    def host_opt(x: Option[E]) -> Option[E]\n    def host_res(x: Result[E, E]) -> Result[E, E]\n    def host_rows(xs: List[E]) -> List[E]\n\nexport \"C\" def e_echo(x: E) -> E:\n    return x\n\nexport \"C\" def e_make() -> E:\n    return E.Big(S(Pair((7, True), [1, 2, 3]), False), True)\n\nexport \"C\" def e_sum(x: E) -> Int:\n    match x:\n        case E.Empty:\n            return 0\n        case E.Flat(a, b):\n            if b:\n                return a + 1\n            return a\n        case E.Nested(i, n):\n            return i.a + n\n        case E.Tup(t):\n            return t.0 + t.2\n        case E.Vec(v):\n            if v[0]:\n                return 1\n            return 0\n        case E.Big(s, f):\n            t: Int = s.p.x.0 + s.p.y[0] + s.p.y[1] + s.p.y[2]\n            if s.z:\n                t += 10\n            if f:\n                t += 100\n            return t\n\nexport \"C\" def oe_echo(x: Option[E]) -> Option[E]:\n    return x\n\nexport \"C\" def re_echo(x: Result[E, E]) -> Result[E, E]:\n    return x\n\nexport \"C\" def rows_echo(xs: List[E]) -> List[E]:\n    return xs\n\ndef main():\n    e: E = host_e(E.Big(S(Pair((1, True), [2, 3, 4]), False), True))\n    print(e_sum(e))\n    o: Option[E] = host_opt(Some(E.Flat(5, True)))\n    match o:\n        case Some(v):\n            print(e_sum(v))\n        case None:\n            print(-1)\n    r: Result[E, E] = host_res(Ok(E.Flat(5, False)))\n    match r:\n        case Ok(v):\n            print(e_sum(v))\n        case Err(err):\n            print(-2)\n    rows: List[E] = host_rows([E.Vec([True, False])])\n    print(len(rows))\n";
+        let program = compile(source);
+        let library = lower_library(&program).expect("nested scalar enum exports lower");
+        let second = lower_library(&program).expect("nested scalar enum exports lower twice");
+        assert_eq!(library, second);
+        for name in [
+            "e_echo",
+            "e_make",
+            "e_sum",
+            "oe_echo",
+            "re_echo",
+            "rows_echo",
+        ] {
+            assert!(
+                library.contains(&format!(".globl {name}\n.type {name}, @function\n{name}:")),
+                "missing wrapper {name}"
+            );
+        }
+        assert!(library.contains("_wtag_"));
+        assert!(library.contains("_wdone_"));
+        assert!(library.contains("setne r11b"));
+        assert!(library.contains("movzx r11d, r11b"));
+        assert!(library.contains("call octo_alloc@PLT"));
+        assert!(library.contains("call octo_free@PLT"));
+        let executable = lower(&program).expect("nested scalar enum externs lower");
+        let executable_second = lower(&program).expect("nested scalar enum externs lower twice");
+        assert_eq!(executable, executable_second);
+        for symbol in ["host_e", "host_opt", "host_res", "host_rows"] {
+            assert!(
+                executable.contains(&format!("call {symbol}@PLT")),
+                "missing extern call {symbol}"
+            );
+        }
+        assert!(executable.contains("_wtag_"));
     }
 
     #[test]

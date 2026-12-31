@@ -23,7 +23,8 @@ use crate::abi::{
     c_abi_affine_struct_passing, c_abi_affine_tuple_passing, c_abi_affine_user_enum_c_words,
     c_abi_affine_user_enum_passing, c_abi_enum_option_c_words, c_abi_enum_payload_c_words,
     c_abi_enum_result_c_words, c_abi_large_bytes_with_defs, c_abi_nested_scalar_option_depth,
-    c_abi_nested_str_option_depth, c_abi_scalar_struct_leaf_count, c_abi_scalar_struct_row_c_words,
+    c_abi_nested_str_option_depth, c_abi_scalar_struct_field_leaf_count,
+    c_abi_scalar_struct_leaf_count, c_abi_scalar_struct_row_c_words,
     c_abi_scalar_struct_type_is_memory, c_abi_scalar_struct_type_passing, c_abi_scalar_tuple_arity,
     c_abi_scalar_tuple_is_memory, c_abi_scalar_tuple_passing, c_abi_scalar_user_enum_c_words,
     c_abi_scalar_user_enum_is_memory, c_abi_scalar_user_enum_max_fields,
@@ -2494,6 +2495,15 @@ fn collect_c_abi_scalar_structs(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<S
                 }
             }
         }
+        Ty::Enum(name) if is_c_abi_scalar_user_enum_type(ty, defs) => {
+            if let Some(def) = defs.enum_def(name) {
+                for variant in &def.variants {
+                    for field in &variant.fields {
+                        collect_c_abi_scalar_structs(field, defs, set);
+                    }
+                }
+            }
+        }
         Ty::List(inner) | Ty::Option(inner) => collect_c_abi_scalar_structs(inner, defs, set),
         Ty::Result(ok, err) => {
             collect_c_abi_scalar_structs(ok, defs, set);
@@ -2532,6 +2542,15 @@ fn collect_c_abi_scalar_tuples(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<us
                 }
             }
         }
+        Ty::Enum(name) if is_c_abi_scalar_user_enum_type(ty, defs) => {
+            if let Some(def) = defs.enum_def(name) {
+                for variant in &def.variants {
+                    for field in &variant.fields {
+                        collect_c_abi_scalar_tuples(field, defs, set);
+                    }
+                }
+            }
+        }
         Ty::List(inner) | Ty::Option(inner) => collect_c_abi_scalar_tuples(inner, defs, set),
         Ty::Result(ok, err) => {
             collect_c_abi_scalar_tuples(ok, defs, set);
@@ -2567,6 +2586,15 @@ fn collect_c_abi_scalar_vectors(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<u
             if let Some(def) = defs.struct_def(name) {
                 for field in &def.fields {
                     collect_c_abi_scalar_vectors(&field.ty, defs, set);
+                }
+            }
+        }
+        Ty::Enum(name) if is_c_abi_scalar_user_enum_type(ty, defs) => {
+            if let Some(def) = defs.enum_def(name) {
+                for variant in &def.variants {
+                    for field in &variant.fields {
+                        collect_c_abi_scalar_vectors(field, defs, set);
+                    }
                 }
             }
         }
@@ -4836,10 +4864,11 @@ impl Codegen<'_> {
     }
 
     /// Convert an internal scalar-payload user enum (`Ty::Enum`, D343,
-    /// D418) to its C-ABI row (`%T.CEnum` for zero/one-field enums,
-    /// `%T.CEnum_<Name>` for multi-field enums). Word 0 is the variant index;
-    /// each payload word selects the active variant's `Int` field or
-    /// zero-extended `Bool` field, zeroing absent/inactive words.
+    /// D418, D436) to its C-ABI row (`%T.CEnum` for zero/one-word enums,
+    /// `%T.CEnum_<Name>` for multi-word enums). Word 0 is the variant index;
+    /// each variant field flattens to scalar leaves (plain `Int`/`Bool`,
+    /// nested scalar struct/tuple/vector recursively), and each payload word
+    /// selects the active variant's leaf, zeroing absent/inactive words.
     fn emit_cabi_scalar_user_enum_from_octo(&mut self, ty: &Ty, value: &str) -> String {
         let Ty::Enum(name) = ty else {
             unreachable!("C ABI scalar user enum conversion requires an enum type");
@@ -4878,10 +4907,8 @@ impl Codegen<'_> {
                 Some(payload_struct)
             };
             let mut words = Vec::with_capacity(payload_words);
-            for field_index in 0..payload_words {
-                if let (Some(payload_struct), Some(field_ty)) =
-                    (&payload_struct, variant.fields.get(field_index))
-                {
+            if let Some(payload_struct) = &payload_struct {
+                for (field_index, field_ty) in variant.fields.iter().enumerate() {
                     let field = self.new_temp();
                     self.ins(Instruction::extract_value(
                         field.clone(),
@@ -4889,21 +4916,11 @@ impl Codegen<'_> {
                         Value::from(payload_struct.clone()),
                         field_index as u32,
                     ));
-                    if *field_ty == Ty::Bool {
-                        let extended = self.new_temp();
-                        self.ins(Instruction::zext(
-                            extended.clone(),
-                            Type::I1,
-                            Value::from(field),
-                            Type::I64,
-                        ));
-                        words.push(extended);
-                    } else {
-                        words.push(field);
-                    }
-                } else {
-                    words.push("0".to_string());
+                    words.extend(self.emit_cabi_scalar_struct_field_words(field_ty, &field));
                 }
+            }
+            while words.len() < payload_words {
+                words.push("0".to_string());
             }
             variant_words.push(words);
         }
@@ -4957,10 +4974,11 @@ impl Codegen<'_> {
     }
 
     /// Convert a C-ABI scalar user-enum row to an internal user enum (D343,
-    /// D418). Tags `0..variant_count-1` select their variant; other tags
-    /// normalize to the last variant. Each active field is read from its
-    /// matching payload word, with `Bool` fields normalizing non-zero values
-    /// to `true`; inactive payload words are ignored.
+    /// D418, D436). Tags `0..variant_count-1` select their variant; other
+    /// tags normalize to the last variant. Each active field's flattened
+    /// leaf words rebuild the field (with `Bool` normalization and nested
+    /// scalar struct/tuple/vector reconstruction); inactive payload words
+    /// are ignored.
     fn emit_octo_scalar_user_enum_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
         let Ty::Enum(name) = ty else {
             unreachable!("C ABI scalar user enum conversion requires an enum type");
@@ -5010,27 +5028,20 @@ impl Codegen<'_> {
             } else {
                 let payload_ll = format!("%T.P_{key}_{variant_index}");
                 let mut payload = "undef".to_string();
+                let mut word_offset = 0usize;
                 for (field_index, field_ty) in variant.fields.iter().enumerate() {
-                    let raw_word = raw_words[field_index].clone();
-                    let (field_ll, field_value) = if *field_ty == Ty::Bool {
-                        let flag = self.new_temp();
-                        self.ins(Instruction::icmp(
-                            flag.clone(),
-                            CmpPred::Ne,
-                            Type::I64,
-                            Value::from(raw_word),
-                            Value::from("0"),
-                        ));
-                        (Type::I1, flag)
-                    } else {
-                        (Type::I64, raw_word)
-                    };
+                    let leaves = c_abi_scalar_struct_field_leaf_count(field_ty, self.defs)
+                        .expect("validated scalar enum field");
+                    let words: Vec<String> = raw_words[word_offset..word_offset + leaves].to_vec();
+                    word_offset += leaves;
+                    let field_value =
+                        self.emit_octo_scalar_struct_field_from_words(field_ty, &words);
                     let next = self.new_temp();
                     self.ins(Instruction::insert_value(
                         next.clone(),
                         Type::from(payload_ll.clone()),
                         Value::from(payload),
-                        field_ll,
+                        Type::from(llvm_ty(field_ty)),
                         Value::from(field_value),
                         field_index as u32,
                     ));
@@ -17040,6 +17051,60 @@ mod tests {
         assert!(wasm_library.contains(
             "define %T.CStruct_S3 @s3_echo(%T.CStruct_S3 %arg0) \"wasm-export-name\"=\"s3_echo\""
         ));
+    }
+
+    #[test]
+    fn emits_c_abi_nested_scalar_enum_field_values() {
+        let program = crate::compile_to_mir(
+            "struct Inner:\n    a: Int\n    b: Bool\n\nstruct Pair:\n    x: (Int, Bool)\n    y: Vector[Int, 3]\n\nstruct S:\n    p: Pair\n    z: Bool\n\nenum E:\n    Empty\n    Flat(Int, Bool)\n    Nested(Inner, Int)\n    Tup((Int, Bool, Int))\n    Vec(Vector[Bool, 2])\n    Big(S, Bool)\n\nextern \"C\":\n    def host_e(x: E) -> E\n    def host_opt(x: Option[E]) -> Option[E]\n    def host_res(x: Result[E, E]) -> Result[E, E]\n    def host_rows(xs: List[E]) -> List[E]\n\nexport \"C\" def e_echo(x: E) -> E:\n    return x\n\nexport \"C\" def e_make() -> E:\n    return E.Big(S(Pair((7, True), [1, 2, 3]), False), True)\n\nexport \"C\" def e_sum(x: E) -> Int:\n    match x:\n        case E.Empty:\n            return 0\n        case E.Flat(a, b):\n            if b:\n                return a + 1\n            return a\n        case E.Nested(i, n):\n            return i.a + n\n        case E.Tup(t):\n            return t.0 + t.2\n        case E.Vec(v):\n            if v[0]:\n                return 1\n            return 0\n        case E.Big(s, f):\n            t: Int = s.p.x.0 + s.p.y[0] + s.p.y[1] + s.p.y[2]\n            if s.z:\n                t += 10\n            if f:\n                t += 100\n            return t\n\nexport \"C\" def oe_echo(x: Option[E]) -> Option[E]:\n    return x\n\nexport \"C\" def re_echo(x: Result[E, E]) -> Result[E, E]:\n    return x\n\nexport \"C\" def rows_echo(xs: List[E]) -> List[E]:\n    return xs\n\ndef main():\n    e: E = host_e(E.Big(S(Pair((1, True), [2, 3, 4]), False), True))\n    print(e_sum(e))\n    o: Option[E] = host_opt(Some(E.Flat(5, True)))\n    match o:\n        case Some(v):\n            print(e_sum(v))\n        case None:\n            print(-1)\n    r: Result[E, E] = host_res(Ok(E.Flat(5, False)))\n    match r:\n        case Ok(v):\n            print(e_sum(v))\n        case Err(err):\n            print(-2)\n    rows: List[E] = host_rows([E.Vec([True, False])])\n    print(len(rows))\n",
+            "test.octo",
+        )
+        .expect("compile nested scalar enum fields C ABI fixture");
+        let library = emit_library(&program);
+        for ty in [
+            "%T.CEnum_E = type { i64, i64, i64, i64, i64, i64, i64, i64 }",
+            "%T.COptionEnum_E = type { i64, i64, i64, i64, i64, i64, i64, i64, i64 }",
+            "%T.CResultEnum_E_E = type { i64, i64, i64, i64, i64, i64, i64, i64, i64 }",
+            "%T.CStruct_Inner = type { i64, i64 }",
+            "%T.CStruct_Pair = type { i64, i64, i64, i64, i64 }",
+            "%T.CStruct_S = type { i64, i64, i64, i64, i64, i64 }",
+            "%T.CTuple2 = type { i64, i64 }",
+            "%T.CTuple3 = type { i64, i64, i64 }",
+            "%T.CVector_2 = type { i64, i64 }",
+            "%T.CVector_3 = type { i64, i64, i64 }",
+        ] {
+            assert!(library.contains(ty), "missing {ty}");
+        }
+        assert!(library.contains(
+            "declare void @host_e(ptr sret(%T.CEnum_E) align 8, ptr byval(%T.CEnum_E) align 8)"
+        ));
+        assert!(library.contains(
+            "declare void @host_opt(ptr sret(%T.COptionEnum_E) align 8, ptr byval(%T.COptionEnum_E) align 8)"
+        ));
+        assert!(library.contains(
+            "declare void @host_res(ptr sret(%T.CResultEnum_E_E) align 8, ptr byval(%T.CResultEnum_E_E) align 8)"
+        ));
+        assert!(library.contains("declare %T.CList @host_rows(%T.CList)"));
+        assert!(library.contains(
+            "define void @e_echo(ptr sret(%T.CEnum_E) align 8 %sret, ptr byval(%T.CEnum_E) align 8 %arg0)"
+        ));
+        assert!(library.contains("define void @e_make(ptr sret(%T.CEnum_E) align 8 %sret)"));
+        assert!(library.contains("define i64 @e_sum(ptr byval(%T.CEnum_E) align 8 %arg0)"));
+        assert!(library.contains("define void @oe_echo(ptr sret(%T.COptionEnum_E)"));
+        assert!(library.contains("define void @re_echo(ptr sret(%T.CResultEnum_E_E)"));
+        assert!(library.contains("define %T.CList @rows_echo(%T.CList %arg0)"));
+        assert!(library.contains("zext i1"));
+        assert!(library.contains("icmp ne i64"));
+        let executable = emit(&program);
+        assert!(
+            executable.contains("%T.CEnum_E = type { i64, i64, i64, i64, i64, i64, i64, i64 }")
+        );
+        assert!(executable.contains("call void @host_e(ptr sret(%T.CEnum_E)"));
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(
+            wasm_library.contains("%T.CEnum_E = type { i64, i64, i64, i64, i64, i64, i64, i64 }")
+        );
+        assert!(wasm_library.contains("\"wasm-export-name\"=\"e_echo\""));
     }
 
     #[test]

@@ -1290,14 +1290,21 @@ fn c_abi_nested_str_option_llvm_name(depth: usize) -> String {
 }
 
 /// Short shape token for one enum-shaped payload inside a named wide
-/// enum-payload `Option`/`Result` row (D419).
+/// enum-payload `Option`/`Result` row (D419, D425): nested `Option`/`Result`
+/// sides encode their inner structure recursively so distinct nested row
+/// widths never share a named type unless their layouts match.
 fn cabi_enum_payload_type_tag(ty: &Ty) -> String {
     match ty {
         Ty::Int => "Int".to_string(),
         Ty::Bool => "Bool".to_string(),
         Ty::Enum(name) => name.clone(),
-        Ty::Option(_) => "Option".to_string(),
-        Ty::Result(_, _) => "Result".to_string(),
+        Ty::Option(inner) if matches!(inner.as_ref(), Ty::Int | Ty::Bool) => "Option".to_string(),
+        Ty::Option(inner) => format!("Option_{}", cabi_enum_payload_type_tag(inner)),
+        Ty::Result(ok, err) => format!(
+            "Result_{}_{}",
+            cabi_enum_payload_type_tag(ok),
+            cabi_enum_payload_type_tag(err)
+        ),
         _ => unreachable!("enum-shaped payload expected"),
     }
 }
@@ -1526,17 +1533,24 @@ fn cabi_scalar_user_enum_llvm(ty: &Ty, defs: TypeDefs<'_>) -> String {
     }
 }
 
-/// Named C-ABI aggregate type for a scalar enum-shaped payload (D361, D419):
-/// a user enum uses `%T.CEnum` or its wide `%T.CEnum_<Name>` row, scalar
-/// `Option[Int|Bool]` uses `%T.COption`, and scalar
+/// Named C-ABI aggregate type for a scalar enum-shaped payload (D361, D419,
+/// D425): a user enum uses `%T.CEnum` or its wide `%T.CEnum_<Name>` row,
+/// scalar `Option[Int|Bool]` uses `%T.COption`, nested scalar option chains
+/// use their `%T.COption...` chain rows, enum-shaped `Option`/`Result`
+/// compositions use their named enum-payload rows, and scalar
 /// `Result[Int|Bool, Int|Bool]` uses `%T.CResult`.
 fn cabi_enum_payload_llvm(ty: &Ty, defs: TypeDefs<'_>) -> String {
     match ty {
         Ty::Enum(_) => cabi_scalar_user_enum_llvm(ty, defs),
-        Ty::Option(_) => "%T.COption".to_string(),
-        Ty::Result(_, _) => "%T.CResult".to_string(),
+        Ty::Option(_) if is_c_abi_scalar_option_type(ty) => "%T.COption".to_string(),
+        Ty::Option(_) if is_c_abi_nested_scalar_option_type(ty) => {
+            cabi_nested_scalar_option_llvm(ty)
+        }
+        Ty::Option(_) if is_c_abi_enum_option_type(ty) => cabi_enum_option_llvm_name(ty, defs),
+        Ty::Result(_, _) if is_c_abi_scalar_result_type(ty) => "%T.CResult".to_string(),
+        Ty::Result(_, _) if is_c_abi_enum_result_type(ty) => cabi_enum_result_llvm_name(ty, defs),
         _ => unreachable!(
-            "C ABI enum-shaped payload requires a user enum, scalar Option, or scalar Result"
+            "C ABI enum-shaped payload requires a user enum, Option, or Result composition"
         ),
     }
 }
@@ -2178,10 +2192,11 @@ fn collect_struct_result_type_uses(
     }
 }
 
-/// Collect enum-payload `Option[P]` named-type uses (D357, D419): narrow
-/// payloads use the legacy `%T.COptionEnum` three-word row, while wide
-/// scalar-enum payloads use `%T.COptionEnum_<Name>` sized to
-/// `1 + payload C words`.
+/// Collect enum-payload `Option[P]` named-type uses (D357, D419, D425):
+/// narrow payloads use the legacy `%T.COptionEnum` three-word row, while
+/// wider payloads use `%T.COptionEnum_<tag>` sized to `1 + payload C words`.
+/// Nested enum-shaped payloads are collected recursively so inner row types
+/// are declared whenever the outer conversion references them.
 fn collect_enum_option_type_uses(
     ty: &Ty,
     defs: TypeDefs<'_>,
@@ -2196,7 +2211,6 @@ fn collect_enum_option_type_uses(
                 wide.insert(cabi_enum_option_llvm_name(ty, defs), words);
             }
         }
-        return;
     }
     match ty {
         Ty::List(inner) | Ty::Option(inner) => {
@@ -2210,10 +2224,11 @@ fn collect_enum_option_type_uses(
     }
 }
 
-/// Collect enum-payload `Result[P, Q]` named-type uses (D357, D419): narrow
-/// payloads use the legacy `%T.CResultEnum` three-word row, while wide
-/// scalar-enum payloads use `%T.CResultEnum_<Ok>_<Err>` sized to
-/// `1 + max(ok C words, err C words)`.
+/// Collect enum-payload `Result[P, Q]` named-type uses (D357, D419, D425):
+/// narrow payloads use the legacy `%T.CResultEnum` three-word row, while
+/// wider payloads use `%T.CResultEnum_<Ok>_<Err>` sized to
+/// `1 + max(ok C words, err C words)`. Nested enum-shaped payloads are
+/// collected recursively so inner row types are declared whenever needed.
 fn collect_enum_result_type_uses(
     ty: &Ty,
     defs: TypeDefs<'_>,
@@ -2228,7 +2243,6 @@ fn collect_enum_result_type_uses(
                 wide.insert(cabi_enum_result_llvm_name(ty, defs), words);
             }
         }
-        return;
     }
     match ty {
         Ty::List(inner) | Ty::Option(inner) => {
@@ -7250,14 +7264,28 @@ impl Codegen<'_> {
         r1
     }
 
-    /// Convert an internal scalar enum-shaped payload (D361) to its 2-word
-    /// C-ABI aggregate: user enum `%T.CEnum`, scalar `Option` `%T.COption`,
-    /// or scalar `Result` `%T.CResult`.
+    /// Convert an internal scalar enum-shaped payload (D361, D425) to its
+    /// named C-ABI aggregate: user enum `%T.CEnum`, scalar `Option`/`Result`,
+    /// nested scalar option chain, or nested enum-shaped `Option`/`Result`
+    /// composition.
     fn emit_cabi_enum_shape_from_octo(&mut self, ty: &Ty, value: &str) -> String {
         match ty {
             Ty::Enum(_) => self.emit_cabi_scalar_user_enum_from_octo(ty, value),
-            Ty::Option(_) => self.emit_cabi_option_from_octo(ty, value),
-            Ty::Result(_, _) => self.emit_cabi_result_from_octo(ty, value),
+            Ty::Option(_) if is_c_abi_scalar_option_type(ty) => {
+                self.emit_cabi_option_from_octo(ty, value)
+            }
+            Ty::Option(_) if is_c_abi_nested_scalar_option_type(ty) => {
+                self.emit_cabi_nested_scalar_option_from_octo(ty, value)
+            }
+            Ty::Option(_) if is_c_abi_enum_option_type(ty) => {
+                self.emit_cabi_enum_option_from_octo(ty, value)
+            }
+            Ty::Result(_, _) if is_c_abi_scalar_result_type(ty) => {
+                self.emit_cabi_result_from_octo(ty, value)
+            }
+            Ty::Result(_, _) if is_c_abi_enum_result_type(ty) => {
+                self.emit_cabi_enum_result_from_octo(ty, value)
+            }
             _ => unreachable!("C ABI enum-shaped payload conversion"),
         }
     }
@@ -7278,6 +7306,10 @@ impl Codegen<'_> {
                     Type::I64,
                 ));
                 vec![extended, String::from("0")]
+            }
+            Ty::Option(_) if is_c_abi_nested_scalar_option_type(ty) => {
+                let converted = self.emit_cabi_enum_shape_from_octo(ty, value);
+                self.emit_cabi_nested_scalar_option_fields(ty, &converted)
             }
             Ty::Enum(_) | Ty::Option(_) | Ty::Result(_, _) => {
                 let converted = self.emit_cabi_enum_shape_from_octo(ty, value);
@@ -7319,6 +7351,10 @@ impl Codegen<'_> {
                 ));
                 normalized
             }
+            Ty::Option(_) if is_c_abi_nested_scalar_option_type(ty) => {
+                let built = self.emit_build_cabi_nested_scalar_option(ty, words);
+                self.emit_octo_enum_shape_from_cabi(ty, &built)
+            }
             Ty::Enum(_) | Ty::Option(_) | Ty::Result(_, _) => {
                 let c_ll = cabi_enum_payload_llvm(ty, self.defs);
                 let count = c_abi_enum_payload_c_words(ty, self.defs)
@@ -7342,14 +7378,27 @@ impl Codegen<'_> {
         }
     }
 
-    /// Convert a 2-word C-ABI enum-shaped aggregate back to its internal
-    /// value (D361): `%T.CEnum` user enum, `%T.COption` scalar Option, or
-    /// `%T.CResult` scalar Result.
+    /// Convert a C-ABI enum-shaped aggregate back to its internal value
+    /// (D361, D425): `%T.CEnum` user enum, scalar `Option`/`Result`, nested
+    /// scalar option chain, or nested enum-shaped `Option`/`Result`.
     fn emit_octo_enum_shape_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
         match ty {
             Ty::Enum(_) => self.emit_octo_scalar_user_enum_from_cabi(ty, value),
-            Ty::Option(_) => self.emit_octo_option_from_cabi(ty, value),
-            Ty::Result(_, _) => self.emit_octo_result_from_cabi(ty, value),
+            Ty::Option(_) if is_c_abi_scalar_option_type(ty) => {
+                self.emit_octo_option_from_cabi(ty, value)
+            }
+            Ty::Option(_) if is_c_abi_nested_scalar_option_type(ty) => {
+                self.emit_octo_nested_scalar_option_from_cabi(ty, value)
+            }
+            Ty::Option(_) if is_c_abi_enum_option_type(ty) => {
+                self.emit_octo_enum_option_from_cabi(ty, value)
+            }
+            Ty::Result(_, _) if is_c_abi_scalar_result_type(ty) => {
+                self.emit_octo_result_from_cabi(ty, value)
+            }
+            Ty::Result(_, _) if is_c_abi_enum_result_type(ty) => {
+                self.emit_octo_enum_result_from_cabi(ty, value)
+            }
             _ => unreachable!("C ABI enum-shaped payload conversion"),
         }
     }
@@ -7370,7 +7419,6 @@ impl Codegen<'_> {
         let outer_ll = cabi_enum_option_llvm_name(ty, self.defs);
         let inner_words =
             c_abi_enum_payload_c_words(inner_ty, self.defs).expect("validated enum-shaped payload");
-        let inner_c_ll = cabi_enum_payload_llvm(inner_ty, self.defs);
         let tag = self.new_temp();
         self.ins(Instruction::extract_value(
             tag.clone(),
@@ -7392,7 +7440,7 @@ impl Codegen<'_> {
             Value::from(payload),
             0,
         ));
-        let converted = self.emit_cabi_enum_shape_from_octo(inner_ty, &inner_enum);
+        let inner_side_words = self.emit_cabi_enum_side_words_from_octo(inner_ty, &inner_enum);
         let is_some = self.new_temp();
         self.ins(Instruction::icmp(
             is_some.clone(),
@@ -7419,13 +7467,7 @@ impl Codegen<'_> {
             0,
         ));
         for word_index in 0..inner_words {
-            let word = self.new_temp();
-            self.ins(Instruction::extract_value(
-                word.clone(),
-                Type::named(inner_c_ll.clone()),
-                Value::from(converted.clone()),
-                word_index as u32,
-            ));
+            let word = inner_side_words[word_index].clone();
             let selected = self.new_temp();
             self.ins(Instruction::select(
                 selected.clone(),
@@ -7462,7 +7504,6 @@ impl Codegen<'_> {
         let outer_ll = cabi_enum_option_llvm_name(ty, self.defs);
         let inner_words =
             c_abi_enum_payload_c_words(inner_ty, self.defs).expect("validated enum-shaped payload");
-        let inner_c_ll = cabi_enum_payload_llvm(inner_ty, self.defs);
         let raw_tag = self.new_temp();
         self.ins(Instruction::extract_value(
             raw_tag.clone(),
@@ -7497,20 +7538,7 @@ impl Codegen<'_> {
             Value::from("0"),
             Value::from("1"),
         ));
-        let mut inner_row = String::from("undef");
-        for (word_index, word) in raw_words.into_iter().enumerate() {
-            let next = self.new_temp();
-            self.ins(Instruction::insert_value(
-                next.clone(),
-                Type::named(inner_c_ll.clone()),
-                Value::from(inner_row),
-                Type::I64,
-                Value::from(word),
-                word_index as u32,
-            ));
-            inner_row = next;
-        }
-        let inner_enum = self.emit_octo_enum_shape_from_cabi(inner_ty, &inner_row);
+        let inner_enum = self.emit_octo_enum_side_from_words(inner_ty, &raw_words);
         let payload0 = self.new_temp();
         self.ins(Instruction::insert_value(
             payload0.clone(),

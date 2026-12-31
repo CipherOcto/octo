@@ -1127,7 +1127,11 @@ semantics, tests, and measurements.
      payload rows by leaf count, and D424 admits C-ABI `Result` values and
      list rows mixing plain `Int`/`Bool` sides with enum-shaped scalar sides,
      using two-word plain side rows and `%T.CResultEnum_<OkTag>_<ErrTag>`
-     widened rows while reusing the `%T.CResultEnum` row family.
+     widened rows while reusing the `%T.CResultEnum` row family, and D425
+     admits recursively nested safe enum-shaped scalar `Option`/`Result`
+     compositions over nested scalar option chains and plain scalars as
+     standalone values and `List[...]` rows with recursive per-side row widths
+     and recursively tagged named rows.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

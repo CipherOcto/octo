@@ -1466,7 +1466,12 @@ explicit `E0001` diagnostic and keeps user type names program-global
     standalone and list-row mixed plain `Int`/`Bool` and enum-shaped scalar
     `Result` values (D424: `%T.CResultEnum_<OkTag>_<ErrTag>` widened rows
     with two-word plain `{value, 0}` side rows and existing enum-shaped side
-    conversion, normalization, and zeroing), and
+    conversion, normalization, and zeroing; D425 extends those rows to nested
+    safe enum-shaped scalar `Option`/`Result` compositions such as
+    `Result[Option[Option[Int]], Int]`, `Option[Result[Option[Int], Int]]`,
+    `Option[Result[Option[Option[Int]], Int]]`, and nested scalar `Result`
+    sides, with recursive per-side widths and recursively tagged named rows),
+    and
     C-ABI list rows of those built-in enum-shaped `Option`/`Result` payloads
     (D362: `List[Option[Result[...]]]`, `List[Result[Option[...], ...]]`,
     `List[Result[Result[...], ...]]`, and combinations with user-enum
@@ -1743,11 +1748,26 @@ explicit `E0001` diagnostic and keeps user type names program-global
     `%T.CResultEnum_<OkTag>_<ErrTag>` rows sized
     `1 + max(payload C words)` with tags `Int`, `Bool`, enum name, `Option`,
     or `Result` (plain/plain `Result[Int|Bool, Int|Bool]` keeps `%T.CResult`
-    and plain `Option[Int|Bool]` keeps `%T.COption`). Nested built-in options
-    such as `Result[Option[Option[Int]], Int]` stay rejected, and
-    `Option[Option[Int|Bool]]` keeps its separate D327
-    `%T.COptionOption` mapping, and depth-three and deeper scalar options keep
-    the D363–D365 dynamically named `%T.COption...` mappings. D362 also maps these built-in-payload
+    and plain `Option[Int|Bool]` keeps `%T.COption`). D425 additionally
+    admits recursively nested safe enum-shaped scalar `Option`/`Result`
+    compositions as `Result` sides and standalone/list rows, for example
+    `Result[Option[Option[Int]], Int]`,
+    `Option[Result[Option[Int], Int]]`,
+    `Result[Option[Option[Int]], Option[Option[Bool]]]`,
+    `Option[Option[Result[Int, Bool]]]`, and nested scalar `Result` sides.
+    A safe nested side is a plain `Int`/`Bool`, an `Option` chain of depth
+    `1..=MAX_NESTED_OPTION_CHAIN_DEPTH` over those or over a safe nested
+    scalar `Result`, or a safe nested scalar `Result` of those; user enums are
+    excluded from nested composite sides, pure scalar option chains keep their
+    `ScalarOption`/`NestedScalarOption` mapping (depth 64 and deeper stay
+    rejected), and non-scalar sides stay rejected. Row widths recurse as
+    `1 + inner words` for general `Option` sides and `1 + max(ok, err)` for
+    general `Result` sides, while named row tags recurse as
+    `Option_<inner>` for nested option chains and `Result_<ok>_<err>` for
+    `Result` sides. Standalone `Option[Option[Int|Bool]]` keeps its separate
+    D327 `%T.COptionOption` mapping, and depth-three and deeper pure scalar
+    options keep the D363–D365 dynamically named `%T.COption...` mappings.
+    D362 also maps these built-in-payload
     `Option`/`Result` values as C-ABI list rows
     (`List[Option[Result[...]]]`, `List[Result[Option[...], ...]]`,
     `List[Result[Result[...], ...]]`, combinations with user-enum payloads,

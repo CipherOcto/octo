@@ -23897,6 +23897,817 @@ fn main() {
 }
 
 #[test]
+fn owned_library_exports_nested_enum_shaped_compositions() {
+    let temp = TempDir::new("library-nested-enum-compositions");
+    let source = temp.path().join("owned_nested_enum_compositions.octo");
+    fs::write(
+        &source,
+        r#"export "C" def echo_res_opt2(x: Result[Option[Option[Int]], Int]) -> Result[Option[Option[Int]], Int]:
+    return x
+
+export "C" def make_res_opt2_some() -> Result[Option[Option[Int]], Int]:
+    return Ok(Some(Some(5)))
+
+export "C" def make_res_opt2_none() -> Result[Option[Option[Int]], Int]:
+    return Ok(Some(None))
+
+export "C" def make_res_opt2_none2() -> Result[Option[Option[Int]], Int]:
+    return Ok(None)
+
+export "C" def make_res_opt2_err() -> Result[Option[Option[Int]], Int]:
+    return Err(-7)
+
+export "C" def echo_opt_res_opt(x: Option[Result[Option[Int], Int]]) -> Option[Result[Option[Int], Int]]:
+    return x
+
+export "C" def make_opt_res_ok() -> Option[Result[Option[Int], Int]]:
+    return Some(Ok(Some(9)))
+
+export "C" def make_opt_res_none(x: Int) -> Option[Result[Option[Int], Int]]:
+    return Some(Ok(None))
+
+export "C" def make_opt_res_err() -> Option[Result[Option[Int], Int]]:
+    return Some(Err(-4))
+
+export "C" def make_opt_res_none_outer() -> Option[Result[Option[Int], Int]]:
+    return None
+
+export "C" def echo_res_opt2_pair(x: Result[Option[Option[Int]], Option[Option[Bool]]]) -> Result[Option[Option[Int]], Option[Option[Bool]]]:
+    return x
+
+export "C" def make_res_opt2_pair_ok() -> Result[Option[Option[Int]], Option[Option[Bool]]]:
+    return Ok(Some(Some(6)))
+
+export "C" def make_res_opt2_pair_err() -> Result[Option[Option[Int]], Option[Option[Bool]]]:
+    return Err(Some(Some(True)))
+
+export "C" def echo_opt_over_res_opt2(x: Option[Result[Option[Option[Int]], Int]]) -> Option[Result[Option[Option[Int]], Int]]:
+    return x
+
+export "C" def make_opt_over_res_ok() -> Option[Result[Option[Option[Int]], Int]]:
+    return Some(Ok(Some(Some(8))))
+
+export "C" def make_opt_over_res_err() -> Option[Result[Option[Option[Int]], Int]]:
+    return Some(Err(-2))
+
+export "C" def make_opt_over_res_none() -> Option[Result[Option[Option[Int]], Int]]:
+    return None
+
+export "C" def echo_nested_res(x: Result[Result[Int, Bool], Option[Option[Int]]]) -> Result[Result[Int, Bool], Option[Option[Int]]]:
+    return x
+
+export "C" def make_nested_res_ok() -> Result[Result[Int, Bool], Option[Option[Int]]]:
+    return Ok(Ok(3))
+
+export "C" def make_nested_res_ok_err() -> Result[Result[Int, Bool], Option[Option[Int]]]:
+    return Ok(Err(True))
+
+export "C" def make_nested_res_err() -> Result[Result[Int, Bool], Option[Option[Int]]]:
+    return Err(Some(Some(4)))
+
+export "C" def echo_opt2_result(x: Option[Option[Result[Int, Bool]]]) -> Option[Option[Result[Int, Bool]]]:
+    return x
+
+export "C" def make_opt2_result_some() -> Option[Option[Result[Int, Bool]]]:
+    return Some(Some(Ok(7)))
+
+export "C" def make_opt2_result_some_err() -> Option[Option[Result[Int, Bool]]]:
+    return Some(Some(Err(True)))
+
+export "C" def make_opt2_result_inner_none() -> Option[Option[Result[Int, Bool]]]:
+    return Some(None)
+
+export "C" def make_opt2_result_none() -> Option[Option[Result[Int, Bool]]]:
+    return None
+
+export "C" def echo_res_opt2_bool(x: Result[Option[Option[Bool]], Bool]) -> Result[Option[Option[Bool]], Bool]:
+    return x
+
+export "C" def make_res_opt2_bool_ok() -> Result[Option[Option[Bool]], Bool]:
+    return Ok(Some(Some(True)))
+
+export "C" def make_res_opt2_bool_err_true() -> Result[Option[Option[Bool]], Bool]:
+    return Err(True)
+
+export "C" def make_res_opt2_bool_err_false() -> Result[Option[Option[Bool]], Bool]:
+    return Err(False)
+
+export "C" def echo_rows_res_opt2(xs: List[Result[Option[Option[Int]], Int]]) -> List[Result[Option[Option[Int]], Int]]:
+    return xs
+
+export "C" def make_rows_res_opt2() -> List[Result[Option[Option[Int]], Int]]:
+    return [Ok(Some(Some(1))), Ok(None), Err(-5)]
+
+export "C" def echo_rows_opt_res(xs: List[Option[Result[Option[Int], Int]]]) -> List[Option[Result[Option[Int], Int]]]:
+    return xs
+
+export "C" def make_rows_opt_res() -> List[Option[Result[Option[Int], Int]]]:
+    return [Some(Ok(Some(2))), Some(Err(-6)), None]
+
+export "C" def echo_rows_opt_over_res5(xs: List[Option[Result[Option[Option[Int]], Int]]]) -> List[Option[Result[Option[Option[Int]], Int]]]:
+    return xs
+
+export "C" def make_rows_opt_over_res5() -> List[Option[Result[Option[Option[Int]], Int]]]:
+    return [Some(Ok(Some(Some(3)))), Some(Err(4)), None]
+
+export "C" def echo_rows_opt2_result(xs: List[Option[Option[Result[Int, Bool]]]]) -> List[Option[Option[Result[Int, Bool]]]]:
+    return xs
+
+export "C" def make_rows_opt2_result() -> List[Option[Option[Result[Int, Bool]]]]:
+    return [Some(Some(Ok(5))), Some(Some(Err(True))), Some(None), None]
+"#,
+    )
+    .expect("write nested enum composition library fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let owned_archive = temp.path().join("libnestedenumown.a");
+    let llvm_archive = temp.path().join("libnestedenumllvm.a");
+    for (backend, archive) in [(Some("owned"), &owned_archive), (None, &llvm_archive)] {
+        let build = octo(backend)
+            .args([
+                "build",
+                source_str,
+                "--library",
+                "-o",
+                archive.to_str().unwrap(),
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "library build failed: {}",
+            stderr(&build)
+        );
+    }
+    let runtime = temp.path().join("libocto_runtime_host.a");
+    let runtime_build = octo(None)
+        .args(["runtime", "--host", "-o"])
+        .arg(&runtime)
+        .output()
+        .expect("octo runtime starts");
+    assert!(
+        runtime_build.status.success(),
+        "host runtime write failed: {}",
+        stderr(&runtime_build)
+    );
+    let host_source = temp.path().join("host.rs");
+    fs::write(
+        &host_source,
+        r#"#[repr(C)]
+#[derive(Clone, Copy)]
+struct Res4 { outer: i64, a: i64, b: i64, c: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Res5 { outer: i64, a: i64, b: i64, c: i64, d: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CList { ptr: *mut u8, len: i64 }
+unsafe extern "C" {
+    fn echo_res_opt2(x: Res4) -> Res4;
+    fn make_res_opt2_some() -> Res4;
+    fn make_res_opt2_none() -> Res4;
+    fn make_res_opt2_none2() -> Res4;
+    fn make_res_opt2_err() -> Res4;
+    fn echo_opt_res_opt(x: Res4) -> Res4;
+    fn make_opt_res_ok() -> Res4;
+    fn make_opt_res_none(x: i64) -> Res4;
+    fn make_opt_res_err() -> Res4;
+    fn make_opt_res_none_outer() -> Res4;
+    fn echo_res_opt2_pair(x: Res4) -> Res4;
+    fn make_res_opt2_pair_ok() -> Res4;
+    fn make_res_opt2_pair_err() -> Res4;
+    fn echo_opt_over_res_opt2(x: Res5) -> Res5;
+    fn make_opt_over_res_ok() -> Res5;
+    fn make_opt_over_res_err() -> Res5;
+    fn make_opt_over_res_none() -> Res5;
+    fn echo_nested_res(x: Res4) -> Res4;
+    fn make_nested_res_ok() -> Res4;
+    fn make_nested_res_ok_err() -> Res4;
+    fn make_nested_res_err() -> Res4;
+    fn echo_opt2_result(x: Res4) -> Res4;
+    fn make_opt2_result_some() -> Res4;
+    fn make_opt2_result_some_err() -> Res4;
+    fn make_opt2_result_inner_none() -> Res4;
+    fn make_opt2_result_none() -> Res4;
+    fn echo_res_opt2_bool(x: Res4) -> Res4;
+    fn make_res_opt2_bool_ok() -> Res4;
+    fn make_res_opt2_bool_err_true() -> Res4;
+    fn make_res_opt2_bool_err_false() -> Res4;
+    fn echo_rows_res_opt2(xs: CList) -> CList;
+    fn make_rows_res_opt2() -> CList;
+    fn echo_rows_opt_res(xs: CList) -> CList;
+    fn make_rows_opt_res() -> CList;
+    fn echo_rows_opt_over_res5(xs: CList) -> CList;
+    fn make_rows_opt_over_res5() -> CList;
+    fn echo_rows_opt2_result(xs: CList) -> CList;
+    fn make_rows_opt2_result() -> CList;
+    fn octo_alloc(size: i64) -> *mut u8;
+    fn octo_free(ptr: *mut u8);
+    fn octo_runtime_finish();
+}
+fn show4(v: Res4) -> String { format!("{},{},{},{}", v.outer, v.a, v.b, v.c) }
+fn show5(v: Res5) -> String { format!("{},{},{},{},{}", v.outer, v.a, v.b, v.c, v.d) }
+fn take_rows<T: Copy>(list: CList) -> Vec<T> {
+    let rows = if list.len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(list.ptr as *const T, list.len as usize) }.to_vec()
+    };
+    if !list.ptr.is_null() {
+        unsafe { octo_free(list.ptr) };
+    }
+    rows
+}
+fn rows_text<T: Copy>(rows: &[T], render: fn(T) -> String) -> String {
+    format!(
+        "{}:{}",
+        rows.len(),
+        rows.iter().map(|r| render(*r)).collect::<Vec<_>>().join(";")
+    )
+}
+fn make4(rows: &[Res4]) -> CList {
+    let ptr = unsafe { octo_alloc((rows.len() * std::mem::size_of::<Res4>()) as i64) };
+    for (index, row) in rows.iter().enumerate() {
+        unsafe { (ptr.add(index * std::mem::size_of::<Res4>()) as *mut Res4).write(*row) };
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+fn make5(rows: &[Res5]) -> CList {
+    let ptr = unsafe { octo_alloc((rows.len() * std::mem::size_of::<Res5>()) as i64) };
+    for (index, row) in rows.iter().enumerate() {
+        unsafe { (ptr.add(index * std::mem::size_of::<Res5>()) as *mut Res5).write(*row) };
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+fn main() {
+    unsafe {
+        println!("echo_res_opt2={}", show4(echo_res_opt2(Res4 { outer: 0, a: 0, b: 0, c: 5 })));
+        println!("echo_res_opt2_err={}", show4(echo_res_opt2(Res4 { outer: 4, a: 0, b: 1, c: 99 })));
+        println!("echo_res_opt2_somenone={}", show4(echo_res_opt2(Res4 { outer: 0, a: 0, b: 1, c: 99 })));
+        println!("echo_res_opt2_none={}", show4(echo_res_opt2(Res4 { outer: 0, a: 1, b: 0, c: 99 })));
+        println!("make_res_opt2_some={}", show4(make_res_opt2_some()));
+        println!("make_res_opt2_none={}", show4(make_res_opt2_none()));
+        println!("make_res_opt2_none2={}", show4(make_res_opt2_none2()));
+        println!("make_res_opt2_err={}", show4(make_res_opt2_err()));
+        println!("echo_opt_res_opt={}", show4(echo_opt_res_opt(Res4 { outer: 0, a: 0, b: 0, c: 9 })));
+        println!("echo_opt_res_opt_none={}", show4(echo_opt_res_opt(Res4 { outer: 0, a: 0, b: 1, c: 99 })));
+        println!("echo_opt_res_opt_err={}", show4(echo_opt_res_opt(Res4 { outer: 0, a: 1, b: -4, c: 99 })));
+        println!("echo_opt_res_opt_outer={}", show4(echo_opt_res_opt(Res4 { outer: 5, a: 9, b: 9, c: 9 })));
+        println!("make_opt_res_ok={}", show4(make_opt_res_ok()));
+        println!("make_opt_res_none={}", show4(make_opt_res_none(0)));
+        println!("make_opt_res_err={}", show4(make_opt_res_err()));
+        println!("make_opt_res_none_outer={}", show4(make_opt_res_none_outer()));
+        println!("echo_res_opt2_pair={}", show4(echo_res_opt2_pair(Res4 { outer: 0, a: 0, b: 0, c: 6 })));
+        println!("echo_res_opt2_pair_err={}", show4(echo_res_opt2_pair(Res4 { outer: 1, a: 0, b: 0, c: 1 })));
+        println!("echo_res_opt2_pair_somenone={}", show4(echo_res_opt2_pair(Res4 { outer: 0, a: 0, b: 1, c: 99 })));
+        println!("echo_res_opt2_pair_none={}", show4(echo_res_opt2_pair(Res4 { outer: 1, a: 1, b: 0, c: 99 })));
+        println!("make_res_opt2_pair_ok={}", show4(make_res_opt2_pair_ok()));
+        println!("make_res_opt2_pair_err={}", show4(make_res_opt2_pair_err()));
+        println!("echo_opt_over_res_opt2={}", show5(echo_opt_over_res_opt2(Res5 { outer: 0, a: 0, b: 0, c: 0, d: 8 })));
+        println!("echo_opt_over_res_opt2_err={}", show5(echo_opt_over_res_opt2(Res5 { outer: 0, a: 1, b: -2, c: 99, d: 99 })));
+        println!("echo_opt_over_res_opt2_none={}", show5(echo_opt_over_res_opt2(Res5 { outer: 1, a: 9, b: 9, c: 9, d: 9 })));
+        println!("echo_opt_over_res_opt2_norm={}", show5(echo_opt_over_res_opt2(Res5 { outer: 0, a: 9, b: 0, c: 1, d: 77 })));
+        println!("make_opt_over_res_ok={}", show5(make_opt_over_res_ok()));
+        println!("make_opt_over_res_err={}", show5(make_opt_over_res_err()));
+        println!("make_opt_over_res_none={}", show5(make_opt_over_res_none()));
+        println!("echo_nested_res={}", show4(echo_nested_res(Res4 { outer: 0, a: 0, b: 3, c: 99 })));
+        println!("echo_nested_res_okerr={}", show4(echo_nested_res(Res4 { outer: 0, a: 1, b: 1, c: 99 })));
+        println!("echo_nested_res_err={}", show4(echo_nested_res(Res4 { outer: 1, a: 0, b: 0, c: 4 })));
+        println!("echo_nested_res_errnone={}", show4(echo_nested_res(Res4 { outer: 1, a: 0, b: 1, c: 99 })));
+        println!("make_nested_res_ok={}", show4(make_nested_res_ok()));
+        println!("make_nested_res_ok_err={}", show4(make_nested_res_ok_err()));
+        println!("make_nested_res_err={}", show4(make_nested_res_err()));
+        println!("echo_opt2_result={}", show4(echo_opt2_result(Res4 { outer: 0, a: 0, b: 0, c: 7 })));
+        println!("echo_opt2_result_err={}", show4(echo_opt2_result(Res4 { outer: 0, a: 0, b: 1, c: 1 })));
+        println!("echo_opt2_result_inner_none={}", show4(echo_opt2_result(Res4 { outer: 0, a: 1, b: 99, c: 99 })));
+        println!("echo_opt2_result_none={}", show4(echo_opt2_result(Res4 { outer: 1, a: 9, b: 9, c: 9 })));
+        println!("echo_opt2_result_norm={}", show4(echo_opt2_result(Res4 { outer: 0, a: 9, b: 7, c: 5 })));
+        println!("make_opt2_result_some={}", show4(make_opt2_result_some()));
+        println!("make_opt2_result_some_err={}", show4(make_opt2_result_some_err()));
+        println!("make_opt2_result_inner_none={}", show4(make_opt2_result_inner_none()));
+        println!("make_opt2_result_none={}", show4(make_opt2_result_none()));
+        println!("echo_res_opt2_bool={}", show4(echo_res_opt2_bool(Res4 { outer: 0, a: 0, b: 0, c: 1 })));
+        println!("echo_res_opt2_bool_err={}", show4(echo_res_opt2_bool(Res4 { outer: 1, a: 1, b: 9, c: 9 })));
+        println!("echo_res_opt2_bool_err_false={}", show4(echo_res_opt2_bool(Res4 { outer: 1, a: 0, b: 9, c: 9 })));
+        println!("make_res_opt2_bool_ok={}", show4(make_res_opt2_bool_ok()));
+        println!("make_res_opt2_bool_err_true={}", show4(make_res_opt2_bool_err_true()));
+        println!("make_res_opt2_bool_err_false={}", show4(make_res_opt2_bool_err_false()));
+        let rows = [Res4 { outer: 0, a: 0, b: 0, c: 5 }, Res4 { outer: 0, a: 0, b: 1, c: 99 }, Res4 { outer: 1, a: -7, b: 99, c: 99 }];
+        let out = take_rows::<Res4>(echo_rows_res_opt2(make4(&rows)));
+        println!("echo_rows_res_opt2={}", rows_text(&out, show4));
+        let out = take_rows::<Res4>(make_rows_res_opt2());
+        println!("make_rows_res_opt2={}", rows_text(&out, show4));
+        let rows = [Res4 { outer: 0, a: 0, b: 0, c: 2 }, Res4 { outer: 0, a: 1, b: -6, c: 99 }, Res4 { outer: 7, a: 9, b: 9, c: 9 }];
+        let out = take_rows::<Res4>(echo_rows_opt_res(make4(&rows)));
+        println!("echo_rows_opt_res={}", rows_text(&out, show4));
+        let out = take_rows::<Res4>(make_rows_opt_res());
+        println!("make_rows_opt_res={}", rows_text(&out, show4));
+        let rows = [Res5 { outer: 0, a: 0, b: 0, c: 0, d: 8 }, Res5 { outer: 0, a: 1, b: -2, c: 99, d: 99 }, Res5 { outer: 9, a: 9, b: 9, c: 9, d: 9 }];
+        let out = take_rows::<Res5>(echo_rows_opt_over_res5(make5(&rows)));
+        println!("echo_rows_opt_over_res5={}", rows_text(&out, show5));
+        let out = take_rows::<Res5>(make_rows_opt_over_res5());
+        println!("make_rows_opt_over_res5={}", rows_text(&out, show5));
+        let rows = [Res4 { outer: 0, a: 0, b: 0, c: 5 }, Res4 { outer: 0, a: 0, b: 1, c: 1 }, Res4 { outer: 0, a: 1, b: 0, c: 0 }, Res4 { outer: 1, a: 0, b: 0, c: 0 }];
+        let out = take_rows::<Res4>(echo_rows_opt2_result(make4(&rows)));
+        println!("echo_rows_opt2_result={}", rows_text(&out, show4));
+        let out = take_rows::<Res4>(make_rows_opt2_result());
+        println!("make_rows_opt2_result={}", rows_text(&out, show4));
+        octo_runtime_finish();
+    }
+}
+"#,
+    )
+    .expect("write nested enum composition host fixture");
+    let owned_host = compile_host_exe(&host_source, &temp, "static=nestedenumown", "host-owned");
+    let llvm_host = compile_host_exe(&host_source, &temp, "static=nestedenumllvm", "host-llvm");
+    let owned_ran = Command::new(&owned_host).output().expect("owned host runs");
+    let llvm_ran = Command::new(&llvm_host).output().expect("llvm host runs");
+    assert_eq!(
+        owned_ran.status.code(),
+        Some(0),
+        "owned stderr: {}",
+        stderr(&owned_ran)
+    );
+    assert_eq!(stderr(&owned_ran), "");
+    assert_eq!(
+        llvm_ran.status.code(),
+        Some(0),
+        "llvm stderr: {}",
+        stderr(&llvm_ran)
+    );
+    assert_eq!(stderr(&llvm_ran), "");
+    assert_eq!(
+        stdout(&owned_ran),
+        stdout(&llvm_ran),
+        "owned and LLVM library host outputs differ"
+    );
+    let expected = concat!(
+        "echo_res_opt2=0,0,0,5\n",
+        "echo_res_opt2_err=1,0,0,0\n",
+        "echo_res_opt2_somenone=0,0,1,0\n",
+        "echo_res_opt2_none=0,1,0,0\n",
+        "make_res_opt2_some=0,0,0,5\n",
+        "make_res_opt2_none=0,0,1,0\n",
+        "make_res_opt2_none2=0,1,0,0\n",
+        "make_res_opt2_err=1,-7,0,0\n",
+        "echo_opt_res_opt=0,0,0,9\n",
+        "echo_opt_res_opt_none=0,0,1,0\n",
+        "echo_opt_res_opt_err=0,1,-4,0\n",
+        "echo_opt_res_opt_outer=1,0,0,0\n",
+        "make_opt_res_ok=0,0,0,9\n",
+        "make_opt_res_none=0,0,1,0\n",
+        "make_opt_res_err=0,1,-4,0\n",
+        "make_opt_res_none_outer=1,0,0,0\n",
+        "echo_res_opt2_pair=0,0,0,6\n",
+        "echo_res_opt2_pair_err=1,0,0,1\n",
+        "echo_res_opt2_pair_somenone=0,0,1,0\n",
+        "echo_res_opt2_pair_none=1,1,0,0\n",
+        "make_res_opt2_pair_ok=0,0,0,6\n",
+        "make_res_opt2_pair_err=1,0,0,1\n",
+        "echo_opt_over_res_opt2=0,0,0,0,8\n",
+        "echo_opt_over_res_opt2_err=0,1,-2,0,0\n",
+        "echo_opt_over_res_opt2_none=1,0,0,0,0\n",
+        "echo_opt_over_res_opt2_norm=0,1,0,0,0\n",
+        "make_opt_over_res_ok=0,0,0,0,8\n",
+        "make_opt_over_res_err=0,1,-2,0,0\n",
+        "make_opt_over_res_none=1,0,0,0,0\n",
+        "echo_nested_res=0,0,3,0\n",
+        "echo_nested_res_okerr=0,1,1,0\n",
+        "echo_nested_res_err=1,0,0,4\n",
+        "echo_nested_res_errnone=1,0,1,0\n",
+        "make_nested_res_ok=0,0,3,0\n",
+        "make_nested_res_ok_err=0,1,1,0\n",
+        "make_nested_res_err=1,0,0,4\n",
+        "echo_opt2_result=0,0,0,7\n",
+        "echo_opt2_result_err=0,0,1,1\n",
+        "echo_opt2_result_inner_none=0,1,0,0\n",
+        "echo_opt2_result_none=1,0,0,0\n",
+        "echo_opt2_result_norm=0,1,0,0\n",
+        "make_opt2_result_some=0,0,0,7\n",
+        "make_opt2_result_some_err=0,0,1,1\n",
+        "make_opt2_result_inner_none=0,1,0,0\n",
+        "make_opt2_result_none=1,0,0,0\n",
+        "echo_res_opt2_bool=0,0,0,1\n",
+        "echo_res_opt2_bool_err=1,1,0,0\n",
+        "echo_res_opt2_bool_err_false=1,0,0,0\n",
+        "make_res_opt2_bool_ok=0,0,0,1\n",
+        "make_res_opt2_bool_err_true=1,1,0,0\n",
+        "make_res_opt2_bool_err_false=1,0,0,0\n",
+        "echo_rows_res_opt2=3:0,0,0,5;0,0,1,0;1,-7,0,0\n",
+        "make_rows_res_opt2=3:0,0,0,1;0,1,0,0;1,-5,0,0\n",
+        "echo_rows_opt_res=3:0,0,0,2;0,1,-6,0;1,0,0,0\n",
+        "make_rows_opt_res=3:0,0,0,2;0,1,-6,0;1,0,0,0\n",
+        "echo_rows_opt_over_res5=3:0,0,0,0,8;0,1,-2,0,0;1,0,0,0,0\n",
+        "make_rows_opt_over_res5=3:0,0,0,0,3;0,1,4,0,0;1,0,0,0,0\n",
+        "echo_rows_opt2_result=4:0,0,0,5;0,0,1,1;0,1,0,0;1,0,0,0\n",
+        "make_rows_opt2_result=4:0,0,0,5;0,0,1,1;0,1,0,0;1,0,0,0\n",
+    );
+    assert_eq!(stdout(&owned_ran), expected);
+    assert_eq!(stdout(&llvm_ran), expected);
+}
+
+#[test]
+fn owned_extern_c_nested_enum_shaped_compositions_match_llvm() {
+    let temp = TempDir::new("extern-nested-enum-compositions");
+    let bridge_source = temp.path().join("bridge.rs");
+    fs::write(
+        &bridge_source,
+        r#"#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Res4 { pub outer: i64, pub a: i64, pub b: i64, pub c: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Res5 { pub outer: i64, pub a: i64, pub b: i64, pub c: i64, pub d: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CList { pub ptr: *mut u8, pub len: i64 }
+unsafe extern "C" {
+    fn octo_alloc(size: i64) -> *mut u8;
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_opt2_make_some() -> Res4 { Res4 { outer: 0, a: 0, b: 0, c: 5 } }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_opt2_make_none() -> Res4 { Res4 { outer: 0, a: 0, b: 1, c: 99 } }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_opt2_make_err() -> Res4 { Res4 { outer: 7, a: -7, b: 99, c: 99 } }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_opt2_echo(x: Res4) -> Res4 { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_res_make_ok() -> Res4 { Res4 { outer: 0, a: 0, b: 0, c: 9 } }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_res_make_noneinner() -> Res4 { Res4 { outer: 0, a: 0, b: 1, c: 99 } }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_res_make_err() -> Res4 { Res4 { outer: 0, a: 1, b: -4, c: 99 } }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_res_make_none() -> Res4 { Res4 { outer: 5, a: 9, b: 9, c: 9 } }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_res_echo(x: Res4) -> Res4 { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_over_res_make_ok() -> Res5 {
+    Res5 { outer: 0, a: 0, b: 0, c: 0, d: 8 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_over_res_make_err() -> Res5 {
+    Res5 { outer: 0, a: 1, b: -2, c: 99, d: 99 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_over_res_make_none() -> Res5 {
+    Res5 { outer: 1, a: 9, b: 9, c: 9, d: 9 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_nested_res_make_okerr() -> Res4 { Res4 { outer: 0, a: 1, b: 1, c: 99 } }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_nested_res_echo(x: Res4) -> Res4 { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt2_result_make() -> Res4 { Res4 { outer: 0, a: 0, b: 1, c: 1 } }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt2_result_echo(x: Res4) -> Res4 { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_opt2_bool_make_err() -> Res4 { Res4 { outer: 9, a: 1, b: 9, c: 9 } }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_opt2_bool_make_true_ok() -> Res4 {
+    Res4 { outer: 0, a: 0, b: 0, c: 1 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rows_make() -> CList {
+    let rows = [
+        Res4 { outer: 0, a: 0, b: 0, c: 1 },
+        Res4 { outer: 0, a: 1, b: 0, c: 0 },
+        Res4 { outer: 1, a: -5, b: 99, c: 99 },
+    ];
+    let ptr = unsafe { octo_alloc((rows.len() * std::mem::size_of::<Res4>()) as i64) };
+    for (index, row) in rows.iter().enumerate() {
+        unsafe { (ptr.add(index * std::mem::size_of::<Res4>()) as *mut Res4).write(*row) };
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rows_echo(list: CList) -> CList {
+    let count = list.len as usize;
+    let ptr = unsafe { octo_alloc((count * std::mem::size_of::<Res4>()) as i64) };
+    for index in 0..count {
+        let row = unsafe {
+            std::ptr::read((list.ptr as *const Res4).add(index))
+        };
+        unsafe { (ptr.add(index * std::mem::size_of::<Res4>()) as *mut Res4).write(row) };
+    }
+    CList { ptr, len: list.len }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rows_opt_res_make() -> CList {
+    let rows = [
+        Res4 { outer: 0, a: 0, b: 0, c: 2 },
+        Res4 { outer: 0, a: 1, b: -6, c: 99 },
+        Res4 { outer: 5, a: 9, b: 9, c: 9 },
+    ];
+    let ptr = unsafe { octo_alloc((rows.len() * std::mem::size_of::<Res4>()) as i64) };
+    for (index, row) in rows.iter().enumerate() {
+        unsafe { (ptr.add(index * std::mem::size_of::<Res4>()) as *mut Res4).write(*row) };
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+"#,
+    )
+    .expect("write nested enum composition bridge");
+    let bridge = temp.path().join("libocto_nested_enum_bridge.so");
+    compile_bridge_cdylib(&bridge_source, &bridge);
+    let source = temp.path().join("extern_nested_enum_compositions.octo");
+    fs::write(
+        &source,
+        r#"extern "C":
+    def rs_res_opt2_make_some() -> Result[Option[Option[Int]], Int]
+    def rs_res_opt2_make_none() -> Result[Option[Option[Int]], Int]
+    def rs_res_opt2_make_err() -> Result[Option[Option[Int]], Int]
+    def rs_res_opt2_echo(x: Result[Option[Option[Int]], Int]) -> Result[Option[Option[Int]], Int]
+    def rs_opt_res_make_ok() -> Option[Result[Option[Int], Int]]
+    def rs_opt_res_make_noneinner() -> Option[Result[Option[Int], Int]]
+    def rs_opt_res_make_err() -> Option[Result[Option[Int], Int]]
+    def rs_opt_res_make_none() -> Option[Result[Option[Int], Int]]
+    def rs_opt_res_echo(x: Option[Result[Option[Int], Int]]) -> Option[Result[Option[Int], Int]]
+    def rs_opt_over_res_make_ok() -> Option[Result[Option[Option[Int]], Int]]
+    def rs_opt_over_res_make_err() -> Option[Result[Option[Option[Int]], Int]]
+    def rs_opt_over_res_make_none() -> Option[Result[Option[Option[Int]], Int]]
+    def rs_nested_res_make_okerr() -> Result[Result[Int, Bool], Option[Option[Int]]]
+    def rs_nested_res_echo(x: Result[Result[Int, Bool], Option[Option[Int]]]) -> Result[Result[Int, Bool], Option[Option[Int]]]
+    def rs_opt2_result_make() -> Option[Option[Result[Int, Bool]]]
+    def rs_opt2_result_echo(x: Option[Option[Result[Int, Bool]]]) -> Option[Option[Result[Int, Bool]]]
+    def rs_res_opt2_bool_make_err() -> Result[Option[Option[Bool]], Bool]
+    def rs_res_opt2_bool_make_true_ok() -> Result[Option[Option[Bool]], Bool]
+    def rs_rows_make() -> List[Result[Option[Option[Int]], Int]]
+    def rs_rows_echo(xs: List[Result[Option[Option[Int]], Int]]) -> List[Result[Option[Option[Int]], Int]]
+    def rs_rows_opt_res_make() -> List[Option[Result[Option[Int], Int]]]
+
+def bit(value: Bool) -> Int:
+    if value:
+        return 1
+    return 0
+
+def show_res_opt2(r: Result[Option[Option[Int]], Int]):
+    match r:
+        case Ok(o):
+            match o:
+                case Some(inner):
+                    match inner:
+                        case Some(v):
+                            print(0)
+                            print(0)
+                            print(0)
+                            print(v)
+                        case None:
+                            print(0)
+                            print(0)
+                            print(1)
+                            print(0)
+                case None:
+                    print(0)
+                    print(1)
+                    print(0)
+                    print(0)
+        case Err(e):
+            print(1)
+            print(e)
+            print(0)
+            print(0)
+
+def show_opt_res(r: Option[Result[Option[Int], Int]]):
+    match r:
+        case Some(inner):
+            match inner:
+                case Ok(o):
+                    match o:
+                        case Some(v):
+                            print(0)
+                            print(0)
+                            print(0)
+                            print(v)
+                        case None:
+                            print(0)
+                            print(0)
+                            print(1)
+                            print(0)
+                case Err(e):
+                    print(0)
+                    print(1)
+                    print(e)
+                    print(0)
+        case None:
+            print(1)
+            print(0)
+            print(0)
+            print(0)
+
+def show_opt_over_res(r: Option[Result[Option[Option[Int]], Int]]):
+    match r:
+        case Some(inner):
+            match inner:
+                case Ok(o):
+                    match o:
+                        case Some(deep):
+                            match deep:
+                                case Some(v):
+                                    print(0)
+                                    print(0)
+                                    print(0)
+                                    print(0)
+                                    print(v)
+                                case None:
+                                    print(0)
+                                    print(0)
+                                    print(0)
+                                    print(1)
+                                    print(0)
+                        case None:
+                            print(0)
+                            print(0)
+                            print(1)
+                            print(0)
+                            print(0)
+                case Err(e):
+                    print(0)
+                    print(1)
+                    print(e)
+                    print(0)
+                    print(0)
+        case None:
+            print(1)
+            print(0)
+            print(0)
+            print(0)
+            print(0)
+
+def show_nested_res(r: Result[Result[Int, Bool], Option[Option[Int]]]):
+    match r:
+        case Ok(inner):
+            match inner:
+                case Ok(v):
+                    print(0)
+                    print(0)
+                    print(v)
+                    print(0)
+                case Err(b):
+                    print(0)
+                    print(1)
+                    print(bit(b))
+                    print(0)
+        case Err(o):
+            match o:
+                case Some(deep):
+                    match deep:
+                        case Some(v):
+                            print(1)
+                            print(0)
+                            print(0)
+                            print(v)
+                        case None:
+                            print(1)
+                            print(0)
+                            print(1)
+                            print(0)
+                case None:
+                    print(1)
+                    print(1)
+                    print(0)
+                    print(0)
+
+def show_opt2_result(r: Option[Option[Result[Int, Bool]]]):
+    match r:
+        case Some(inner):
+            match inner:
+                case Some(res):
+                    match res:
+                        case Ok(v):
+                            print(0)
+                            print(0)
+                            print(0)
+                            print(v)
+                        case Err(b):
+                            print(0)
+                            print(0)
+                            print(1)
+                            print(bit(b))
+                case None:
+                    print(0)
+                    print(1)
+                    print(0)
+                    print(0)
+        case None:
+            print(1)
+            print(0)
+            print(0)
+            print(0)
+
+def show_res_opt2_bool(r: Result[Option[Option[Bool]], Bool]):
+    match r:
+        case Ok(o):
+            match o:
+                case Some(inner):
+                    match inner:
+                        case Some(b):
+                            print(0)
+                            print(0)
+                            print(0)
+                            print(bit(b))
+                        case None:
+                            print(0)
+                            print(0)
+                            print(1)
+                            print(0)
+                case None:
+                    print(0)
+                    print(1)
+                    print(0)
+                    print(0)
+        case Err(b):
+            print(1)
+            print(bit(b))
+            print(0)
+            print(0)
+
+def main():
+    show_res_opt2(rs_res_opt2_make_some())
+    show_res_opt2(rs_res_opt2_make_none())
+    show_res_opt2(rs_res_opt2_make_err())
+    show_res_opt2(rs_res_opt2_echo(Ok(Some(Some(9)))))
+    show_res_opt2(rs_res_opt2_echo(Err(-4)))
+    show_opt_res(rs_opt_res_make_ok())
+    show_opt_res(rs_opt_res_make_noneinner())
+    show_opt_res(rs_opt_res_make_err())
+    show_opt_res(rs_opt_res_make_none())
+    show_opt_res(rs_opt_res_echo(Some(Ok(Some(3)))))
+    show_opt_res(rs_opt_res_echo(None))
+    show_opt_over_res(rs_opt_over_res_make_ok())
+    show_opt_over_res(rs_opt_over_res_make_err())
+    show_opt_over_res(rs_opt_over_res_make_none())
+    show_nested_res(rs_nested_res_make_okerr())
+    show_nested_res(rs_nested_res_echo(Err(Some(Some(6)))))
+    show_opt2_result(rs_opt2_result_make())
+    show_opt2_result(rs_opt2_result_echo(Some(Some(Ok(7)))))
+    show_res_opt2_bool(rs_res_opt2_bool_make_err())
+    show_res_opt2_bool(rs_res_opt2_bool_make_true_ok())
+    rows: List[Result[Option[Option[Int]], Int]] = rs_rows_make()
+    for i in 0..len(rows):
+        show_res_opt2(rows[i])
+    echoed: List[Result[Option[Option[Int]], Int]] = rs_rows_echo(rows)
+    for i in 0..len(echoed):
+        show_res_opt2(echoed[i])
+    opt_rows: List[Option[Result[Option[Int], Int]]] = rs_rows_opt_res_make()
+    for i in 0..len(opt_rows):
+        show_opt_res(opt_rows[i])
+"#,
+    )
+    .expect("write extern nested enum composition fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let bridge_str = bridge.to_str().expect("utf-8 path");
+    let llvm_run = octo(None)
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("llvm run starts");
+    let owned_run = octo(Some("owned"))
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("owned run starts");
+    assert_eq!(
+        owned_run.status.code(),
+        llvm_run.status.code(),
+        "exit mismatch; owned stderr: {}",
+        stderr(&owned_run)
+    );
+    assert_eq!(stdout(&owned_run), stdout(&llvm_run), "stdout mismatch");
+    assert_eq!(stderr(&owned_run), stderr(&llvm_run), "stderr mismatch");
+    let expected = concat!(
+        "0\n0\n0\n5\n",
+        "0\n0\n1\n0\n",
+        "1\n-7\n0\n0\n",
+        "0\n0\n0\n9\n",
+        "1\n-4\n0\n0\n",
+        "0\n0\n0\n9\n",
+        "0\n0\n1\n0\n",
+        "0\n1\n-4\n0\n",
+        "1\n0\n0\n0\n",
+        "0\n0\n0\n3\n",
+        "1\n0\n0\n0\n",
+        "0\n0\n0\n0\n8\n",
+        "0\n1\n-2\n0\n0\n",
+        "1\n0\n0\n0\n0\n",
+        "0\n1\n1\n0\n",
+        "1\n0\n0\n6\n",
+        "0\n0\n1\n1\n",
+        "0\n0\n0\n7\n",
+        "1\n1\n0\n0\n",
+        "0\n0\n0\n1\n",
+        "0\n0\n0\n1\n",
+        "0\n1\n0\n0\n",
+        "1\n-5\n0\n0\n",
+        "0\n0\n0\n1\n",
+        "0\n1\n0\n0\n",
+        "1\n-5\n0\n0\n",
+        "0\n0\n0\n2\n",
+        "0\n1\n-6\n0\n",
+        "1\n0\n0\n0\n",
+    );
+    assert_eq!(stdout(&llvm_run), expected);
+}
+
+#[test]
 fn owned_extern_c_mixed_plain_enum_shaped_results_match_llvm() {
     let temp = TempDir::new("extern-mixed-plain-enum-results");
     let bridge_source = temp.path().join("bridge.rs");

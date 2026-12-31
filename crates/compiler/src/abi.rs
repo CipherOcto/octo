@@ -217,7 +217,11 @@ fn is_c_abi_nested_list_element_type(ty: &Ty) -> bool {
             ty if is_c_abi_mixed_str_result_type(ty) => true,
             ty if is_c_abi_str_result_type(ty) => true,
             ty if is_c_abi_option_str_result_type(ty) => true,
-            ty if is_c_abi_scalar_enum_payload_type(ty) => true,
+            ty if is_c_abi_scalar_enum_payload_type(ty)
+                && !is_c_abi_pure_scalar_option_chain(ty) =>
+            {
+                true
+            }
             _ => false,
         },
         Ty::Result(ok, err) => {
@@ -269,7 +273,11 @@ pub(crate) fn is_c_abi_list_element_type(ty: &Ty) -> bool {
             ty if is_c_abi_mixed_str_result_type(ty) => true,
             ty if is_c_abi_str_result_type(ty) => true,
             ty if is_c_abi_option_str_result_type(ty) => true,
-            ty if is_c_abi_scalar_enum_payload_type(ty) => true,
+            ty if is_c_abi_scalar_enum_payload_type(ty)
+                && !is_c_abi_pure_scalar_option_chain(ty) =>
+            {
+                true
+            }
             _ => false,
         },
         Ty::Result(ok, err) => {
@@ -310,7 +318,12 @@ pub(crate) fn c_abi_class(ty: &Ty) -> CAbiClass {
             inner if is_c_abi_mixed_str_result_type(inner) => CAbiClass::MixedResultOption,
             inner if is_c_abi_str_result_type(inner) => CAbiClass::StrResultOption,
             inner if is_c_abi_option_str_result_type(inner) => CAbiClass::OptionStrResultOption,
-            inner if is_c_abi_scalar_enum_payload_type(inner) => CAbiClass::EnumOption,
+            inner
+                if is_c_abi_scalar_enum_payload_type(inner)
+                    && !is_c_abi_pure_scalar_option_chain(inner) =>
+            {
+                CAbiClass::EnumOption
+            }
             _ => CAbiClass::Unsupported,
         },
         Ty::Result(ok, err) => {
@@ -558,21 +571,76 @@ c_abi_class_predicates! {
     is_c_abi_enum_result_type => EnumResult,
 }
 
-/// True for a scalar enum-shaped C-ABI payload (D361, D424): a user enum
-/// (syntactically; the resolver validates the scalar-payload profile), a
-/// scalar `Option[Int|Bool]` (`%T.COption`), a scalar
-/// `Result[Int|Bool, Int|Bool]` (`%T.CResult`), or a plain `Int`/`Bool`
-/// side of a mixed enum-shaped `Result` (D424). Enum-shaped aggregates share
-/// the `{ i64 tag, i64 payload }` profile and can be nested inside a
-/// standalone enum-shaped `Option`/`Result` (D361); plain `Int`/`Bool` sides
-/// use the normalized two-word side row `{value, 0}` when mixed with an
-/// enum-shaped `Result` side (D424).
+/// True when `ty` is an `Option` chain (depth `1..=MAX_NESTED_OPTION_CHAIN_DEPTH`)
+/// over nested scalar option chains, a scalar `Result`, or plain scalars
+/// (D425): such option sides are safe nested enum-shaped composites because
+/// their internal enum layout width equals their C row width.
+pub(crate) fn is_c_abi_safe_enum_option_side(ty: &Ty) -> bool {
+    let mut depth = 0usize;
+    let mut current = ty;
+    while let Ty::Option(inner) = current {
+        depth += 1;
+        current = inner;
+    }
+    if depth == 0 || depth > MAX_NESTED_OPTION_CHAIN_DEPTH {
+        return false;
+    }
+    match current {
+        Ty::Int | Ty::Bool => depth == 1 || c_abi_nested_scalar_option_depth(ty).is_some(),
+        Ty::Result(ok, err) => {
+            is_c_abi_safe_enum_composite_side(ok) && is_c_abi_safe_enum_composite_side(err)
+        }
+        _ => false,
+    }
+}
+
+/// True for a nested enum-shaped composite side (D425): plain `Int`/`Bool`,
+/// safe option compositions, or recursively nested scalar `Result`s over
+/// those. User enums are excluded from nested composites so legacy
+/// unit-only `%T.CEnum` padding can never widen an internal enum layout
+/// relative to its C row.
+pub(crate) fn is_c_abi_safe_enum_composite_side(ty: &Ty) -> bool {
+    match ty {
+        Ty::Int | Ty::Bool => true,
+        Ty::Option(_) => is_c_abi_safe_enum_option_side(ty),
+        Ty::Result(ok, err) => {
+            is_c_abi_safe_enum_composite_side(ok) && is_c_abi_safe_enum_composite_side(err)
+        }
+        _ => false,
+    }
+}
+
+/// True when `ty` is a non-empty `Option` chain whose innermost payload is a
+/// plain `Int`/`Bool` (D425): such chains keep their dedicated
+/// `ScalarOption`/`NestedScalarOption` classification and must never be
+/// reclassified as enum-shaped payload sides when the chain exceeds the
+/// depth bound.
+pub(crate) fn is_c_abi_pure_scalar_option_chain(ty: &Ty) -> bool {
+    let mut depth = 0usize;
+    let mut current = ty;
+    while let Ty::Option(inner) = current {
+        depth += 1;
+        current = inner;
+    }
+    depth > 0 && matches!(current, Ty::Int | Ty::Bool)
+}
+
+/// True for a scalar enum-shaped C-ABI payload (D361, D424, D425): a user
+/// enum (syntactically; the resolver validates the scalar-payload profile),
+/// a scalar `Option[Int|Bool]` (`%T.COption`), a scalar
+/// `Result[Int|Bool, Int|Bool]` (`%T.CResult`), a plain `Int`/`Bool` side of
+/// a mixed enum-shaped `Result` (D424), or a nested safe enum-shaped
+/// `Option`/`Result` composition over nested scalar option chains and plain
+/// scalars (D425). Enum-shaped aggregates share the `{ i64 tag, i64 payload }`
+/// profile and can be nested inside a standalone enum-shaped `Option`/`Result`
+/// (D361, D425); plain `Int`/`Bool` sides use the normalized two-word side
+/// row `{value, 0}` when mixed with an enum-shaped `Result` side (D424).
 fn is_c_abi_scalar_enum_payload_type(ty: &Ty) -> bool {
     match ty {
         Ty::Int | Ty::Bool | Ty::Enum(_) => true,
-        Ty::Option(inner) => matches!(inner.as_ref(), Ty::Int | Ty::Bool),
+        Ty::Option(_) => is_c_abi_safe_enum_option_side(ty),
         Ty::Result(ok, err) => {
-            matches!(ok.as_ref(), Ty::Int | Ty::Bool) && matches!(err.as_ref(), Ty::Int | Ty::Bool)
+            is_c_abi_safe_enum_composite_side(ok) && is_c_abi_safe_enum_composite_side(err)
         }
         _ => false,
     }
@@ -669,10 +737,13 @@ pub(crate) fn is_c_abi_scalar_user_enum_list_payload_type(ty: &Ty, defs: TypeDef
 }
 
 /// C-row qword count of a scalar enum-shaped payload stored inside an
-/// `Option`/`Result` C-ABI row (D361, D419, D424): a user enum uses its D418
-/// C row width (`%T.CEnum` or `%T.CEnum_<Name>`), while built-in scalar
+/// `Option`/`Result` C-ABI row (D361, D419, D424, D425): a user enum uses
+/// its D418 C row width (`%T.CEnum` or `%T.CEnum_<Name>`), built-in scalar
 /// `Option`/`Result` payloads and plain `Int`/`Bool` mixed-`Result` sides
-/// use their conceptual two-word side row (`{value, 0}` for plain scalars).
+/// use their conceptual two-word side row (`{value, 0}` for plain scalars),
+/// and nested safe enum-shaped compositions add one outer tag word to the
+/// payload side width (`1 + inner words` for `Option`, `1 + max(ok, err)`
+/// for non-scalar `Result`).
 pub(crate) fn c_abi_enum_payload_c_words(ty: &Ty, defs: TypeDefs<'_>) -> Option<usize> {
     match ty {
         Ty::Int | Ty::Bool => Some(2),
@@ -680,11 +751,17 @@ pub(crate) fn c_abi_enum_payload_c_words(ty: &Ty, defs: TypeDefs<'_>) -> Option<
             c_abi_scalar_user_enum_max_fields(ty, defs).map(c_abi_scalar_user_enum_c_words)
         }
         Ty::Option(inner) if matches!(inner.as_ref(), Ty::Int | Ty::Bool) => Some(2),
+        Ty::Option(inner) => c_abi_enum_payload_c_words(inner, defs).map(|words| words + 1),
         Ty::Result(ok, err)
             if matches!(ok.as_ref(), Ty::Int | Ty::Bool)
                 && matches!(err.as_ref(), Ty::Int | Ty::Bool) =>
         {
             Some(2)
+        }
+        Ty::Result(ok, err) => {
+            let ok_words = c_abi_enum_payload_c_words(ok, defs)?;
+            let err_words = c_abi_enum_payload_c_words(err, defs)?;
+            Some(1 + ok_words.max(err_words))
         }
         _ => None,
     }
@@ -1828,8 +1905,42 @@ mod tests {
             c_abi_class(&result(option(Ty::Int), Ty::Int)),
             CAbiClass::EnumResult
         );
+        // D425: nested scalar option chains and safe nested Result
+        // compositions are enum-shaped payload sides and rows.
+        let res_opt2 = result(option(option(Ty::Int)), Ty::Int);
+        let opt_res2 = option(result(option(Ty::Int), Ty::Int));
+        assert_eq!(c_abi_class(&res_opt2), CAbiClass::EnumResult);
+        assert_eq!(c_abi_enum_result_c_words(&res_opt2, defs), Some(4));
+        assert_eq!(c_abi_class(&opt_res2), CAbiClass::EnumOption);
+        assert_eq!(c_abi_enum_option_c_words(&opt_res2, defs), Some(4));
+        let res_both_opt2 = result(option(option(Ty::Int)), option(option(Ty::Bool)));
+        assert_eq!(c_abi_class(&res_both_opt2), CAbiClass::EnumResult);
+        assert_eq!(c_abi_enum_result_c_words(&res_both_opt2, defs), Some(4));
+        let opt_over_res2 = option(result(option(option(Ty::Int)), Ty::Int));
+        assert_eq!(c_abi_class(&opt_over_res2), CAbiClass::EnumOption);
+        assert_eq!(c_abi_enum_option_c_words(&opt_over_res2, defs), Some(5));
+        let nested_res = result(res_opt2.clone(), option(option(Ty::Int)));
+        assert_eq!(c_abi_class(&nested_res), CAbiClass::EnumResult);
+        assert_eq!(c_abi_enum_result_c_words(&nested_res, defs), Some(5));
+        let opt_nested_res = option(option(result(Ty::Int, Ty::Bool)));
+        assert_eq!(c_abi_class(&opt_nested_res), CAbiClass::EnumOption);
+        assert_eq!(c_abi_enum_option_c_words(&opt_nested_res, defs), Some(4));
         assert_eq!(
-            c_abi_class(&result(option(option(Ty::Int)), option(option(Ty::Int)))),
+            c_abi_class(&result(option(option(Ty::Int)), Ty::Str)),
+            CAbiClass::Unsupported
+        );
+        assert_eq!(
+            c_abi_class(&option(option(option(option(Ty::Int))))),
+            CAbiClass::NestedScalarOption
+        );
+        // Unsupported nested compositions remain rejected: user enums cannot
+        // appear inside nested enum-shaped Results/Options.
+        assert_eq!(
+            c_abi_class(&option(result(shape.clone(), Ty::Int))),
+            CAbiClass::Unsupported
+        );
+        assert_eq!(
+            c_abi_class(&result(option(shape.clone()), Ty::Int)),
             CAbiClass::Unsupported
         );
         assert_eq!(
@@ -1847,7 +1958,27 @@ mod tests {
             depth64 = option(depth64);
         }
         assert_eq!(c_abi_class(&depth64), CAbiClass::Unsupported);
-        assert_eq!(c_abi_class(&list(depth64)), CAbiClass::Unsupported);
+        assert_eq!(c_abi_class(&list(depth64.clone())), CAbiClass::Unsupported);
+        assert_eq!(
+            c_abi_class(&option(option(depth63.clone()))),
+            CAbiClass::Unsupported
+        );
+        assert_eq!(
+            c_abi_class(&result(depth63.clone(), Ty::Int)),
+            CAbiClass::EnumResult
+        );
+        assert_eq!(
+            c_abi_enum_result_c_words(&result(depth63.clone(), Ty::Int), defs),
+            Some(65)
+        );
+        assert_eq!(
+            c_abi_class(&result(depth64.clone(), Ty::Int)),
+            CAbiClass::Unsupported
+        );
+        assert_eq!(
+            c_abi_class(&list(result(depth64.clone(), Ty::Int))),
+            CAbiClass::Unsupported
+        );
         let mut deep_str_depth64 = Ty::Str;
         for _ in 0..64 {
             deep_str_depth64 = option(deep_str_depth64);

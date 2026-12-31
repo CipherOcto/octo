@@ -2872,7 +2872,10 @@ changes them.
    `Result` values and list rows mixing plain `Int`/`Bool` sides with
    enum-shaped scalar sides, using two-word plain side rows and
    `%T.CResultEnum_<OkTag>_<ErrTag>` widened rows while reusing the
-   `%T.CResultEnum` row family. D393
+   `%T.CResultEnum` row family; D425 admits recursively nested safe
+   enum-shaped scalar `Option`/`Result` compositions over nested scalar option
+   chains and plain scalars as standalone values and `List[...]` rows with
+   recursive per-side row widths and recursively tagged named rows. D393
    removes the six-GP
    parameter limit for the existing classified C shapes through the shared
    SysV planner (scalar stack arguments, memory aggregates, whole-value
@@ -3761,7 +3764,10 @@ the worker execution breakdown.
    to its scalar leaves and widening nested-tuple payload rows by leaf count;
    D424 admits `Result` C-ABI values and list rows that mix plain `Int`/`Bool`
    sides with enum-shaped scalar sides, using two-word plain side rows and
-   `%T.CResultEnum_<OkTag>_<ErrTag>` widened rows.
+   `%T.CResultEnum_<OkTag>_<ErrTag>` widened rows; D425 admits recursively
+   nested safe enum-shaped scalar `Option`/`Result` compositions over nested
+   scalar option chains and plain scalars as standalone values and list rows
+   with recursive per-side widths and recursively tagged named rows.
 3. **C8.3 profiles, targets, modules, native tests (P5–P8).** Forward
    `TargetProfile::clang_flags()` through owned assembly exe/library/link/
    rust-crate paths in `driver.rs` and remove owned profile gates in
@@ -3858,7 +3864,9 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    payload rows by leaf count; D424 admits mixed plain `Int`/`Bool` and
    enum-shaped scalar `Result` C-ABI values and list rows with two-word
    plain side rows, `%T.CResultEnum_<OkTag>_<ErrTag>` widened named rows, and
-   shared `abi.rs` SysV placement.
+   shared `abi.rs` SysV placement; D425 extends `abi.rs`/LLVM/owned/wasm
+   classification, recursion, and row normalization to nested safe
+   enum-shaped scalar `Option`/`Result` compositions.
 2. **C9.2 widen parameter/return budgets across backends.** Add SysV stack
    argument/return handling through shared `FnAbi` descriptors in LLVM and
    owned wrappers/calls, keep wasm flattening consistent, and remove
@@ -3940,7 +3948,24 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    `wasm_mixed_wide_rows_make`, `wasm_mixed_int_rows_echo`,
    `wasm_mixed_int_rows_make`, `wasm_mixed_res_rows_echo`, and
    `wasm_mixed_res_rows_make` exports for mixed plain/enum-shaped scalar
-   `Result` values and list rows with host checks and refreshed snapshots.
+   `Result` values and list rows with host checks and refreshed snapshots;
+   D425 adds `wasm_nested_res_opt2_echo`, `wasm_nested_res_opt2_some`,
+   `wasm_nested_res_opt2_none_inner`, `wasm_nested_res_opt2_err`,
+   `wasm_nested_opt_res_echo`, `wasm_nested_opt_res_ok`,
+   `wasm_nested_opt_res_err`, `wasm_nested_opt_res_none`,
+   `wasm_nested_opt_over_res_echo`, `wasm_nested_opt_over_res_ok`,
+   `wasm_nested_opt_over_res_none`, `wasm_nested_res_res_echo`,
+   `wasm_nested_res_res_okerr`, `wasm_nested_opt2_result_echo`,
+   `wasm_nested_opt2_result_some`, `wasm_nested_opt2_result_some_err`,
+   `wasm_nested_bool_echo`, `wasm_nested_bool_ok`, `wasm_nested_bool_err`,
+   `wasm_nested_res_opt2_rows_echo`, `wasm_nested_res_opt2_rows_make`,
+   `wasm_nested_opt_res_rows_echo`, `wasm_nested_opt_res_rows_make`,
+   `wasm_nested_opt_over_res_rows_echo`,
+   `wasm_nested_opt_over_res_rows_make`,
+   `wasm_nested_opt2_result_rows_echo`, and
+   `wasm_nested_opt2_result_rows_make` exports for nested enum-shaped scalar
+   `Option`/`Result` values and list rows with host checks and refreshed
+   snapshots.
 
 ### C10 — Tooling, context interfaces, verification, benchmarks, and rollout
 

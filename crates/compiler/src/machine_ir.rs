@@ -406,37 +406,81 @@ fn is_c_abi_option_str_result_option(ty: &Type) -> bool {
     )
 }
 
-fn is_c_abi_scalar_enum_payload(ty: &Type) -> bool {
-    matches!(ty, Type::Int | Type::Bool)
-        || is_c_abi_scalar_user_enum_payload(ty)
-        || matches!(
-            ty,
-            Type::Option(inner) if matches!(inner.as_ref(), Type::Int | Type::Bool)
-        )
-        || matches!(
-            ty,
-            Type::Result(ok, err)
-                if matches!(ok.as_ref(), Type::Int | Type::Bool)
-                    && matches!(err.as_ref(), Type::Int | Type::Bool)
-        )
+/// True for an `Option` chain (depth `1..=MAX_NESTED_OPTION_CHAIN_DEPTH`)
+/// over nested scalar option chains, a scalar `Result`, or plain scalars
+/// (D425): safe nested enum-shaped option sides whose internal layout width
+/// equals their C row width.
+fn is_c_abi_safe_enum_option_side(ty: &Type) -> bool {
+    let mut depth = 0usize;
+    let mut current = ty;
+    while let Type::Option(inner) = current {
+        depth += 1;
+        current = inner;
+    }
+    if depth == 0 || depth > MAX_NESTED_OPTION_CHAIN_DEPTH {
+        return false;
+    }
+    match current {
+        Type::Int | Type::Bool => {
+            depth == 1 || matches!(ty, Type::Option(_)) && is_c_abi_nested_scalar_option(ty)
+        }
+        Type::Result(ok, err) => {
+            is_c_abi_safe_enum_composite_side(ok) && is_c_abi_safe_enum_composite_side(err)
+        }
+        _ => false,
+    }
 }
 
-/// True for a scalar enum-shaped list-row payload (D357/D358, D419): list
-/// rows over scalar user-enum `Option`/`Result` payloads accept any width,
-/// matching standalone values.
+/// True for a nested enum-shaped composite side (D425): plain `Int`/`Bool`,
+/// safe option compositions, or recursively nested scalar `Result`s over
+/// those.
+fn is_c_abi_safe_enum_composite_side(ty: &Type) -> bool {
+    match ty {
+        Type::Int | Type::Bool => true,
+        Type::Option(_) => is_c_abi_safe_enum_option_side(ty),
+        Type::Result(ok, err) => {
+            is_c_abi_safe_enum_composite_side(ok) && is_c_abi_safe_enum_composite_side(err)
+        }
+        _ => false,
+    }
+}
+
+fn is_c_abi_pure_scalar_option_chain(ty: &Type) -> bool {
+    let mut depth = 0usize;
+    let mut current = ty;
+    while let Type::Option(inner) = current {
+        depth += 1;
+        current = inner;
+    }
+    depth > 0 && matches!(current, Type::Int | Type::Bool)
+}
+
+fn is_c_abi_scalar_enum_payload(ty: &Type) -> bool {
+    match ty {
+        Type::Int | Type::Bool => true,
+        Type::Enum { .. } => is_c_abi_scalar_user_enum_payload(ty),
+        Type::Option(_) => is_c_abi_safe_enum_option_side(ty),
+        Type::Result(ok, err) => {
+            is_c_abi_safe_enum_composite_side(ok) && is_c_abi_safe_enum_composite_side(err)
+        }
+        _ => false,
+    }
+}
+
+/// True for a scalar enum-shaped list-row payload (D357/D358, D419, D424,
+/// D425): list rows over scalar user-enum `Option`/`Result` payloads accept
+/// any width and nested safe enum-shaped compositions, matching standalone
+/// values.
 fn is_c_abi_scalar_enum_list_payload(ty: &Type) -> bool {
-    matches!(ty, Type::Int | Type::Bool)
-        || is_c_abi_scalar_user_enum_list_payload(ty)
-        || matches!(
-            ty,
-            Type::Option(inner) if matches!(inner.as_ref(), Type::Int | Type::Bool)
-        )
-        || matches!(
-            ty,
-            Type::Result(ok, err)
-                if matches!(ok.as_ref(), Type::Int | Type::Bool)
-                    && matches!(err.as_ref(), Type::Int | Type::Bool)
-        )
+    match ty {
+        Type::Int | Type::Bool => true,
+        Type::Enum { .. } => is_c_abi_scalar_user_enum_list_payload(ty),
+        Type::Option(_) => is_c_abi_safe_enum_option_side(ty),
+        Type::Result(ok, err) => {
+            is_c_abi_safe_enum_composite_side(ok) && is_c_abi_safe_enum_composite_side(err)
+        }
+        _ => false,
+    }
 }
 
 /// True for a user enum with the D418 scalar C-ABI row profile: at least one
@@ -506,7 +550,11 @@ fn is_c_abi_nested_list_elem(ty: &Type) -> bool {
                 ty if is_c_abi_mixed_str_result(ty) => true,
                 ty if is_c_abi_str_result(ty) => true,
                 ty if is_c_abi_option_str_result(ty) => true,
-                ty if is_c_abi_scalar_enum_list_payload(ty) => true,
+                ty if is_c_abi_scalar_enum_list_payload(ty)
+                    && !is_c_abi_pure_scalar_option_chain(ty) =>
+                {
+                    true
+                }
                 _ => false,
             }
         }
@@ -551,7 +599,11 @@ fn is_c_abi_list_elem(ty: &Type) -> bool {
                 ty if is_c_abi_mixed_str_result(ty) => true,
                 ty if is_c_abi_str_result(ty) => true,
                 ty if is_c_abi_option_str_result(ty) => true,
-                ty if is_c_abi_scalar_enum_list_payload(ty) => true,
+                ty if is_c_abi_scalar_enum_list_payload(ty)
+                    && !is_c_abi_pure_scalar_option_chain(ty) =>
+                {
+                    true
+                }
                 _ => false,
             }
         }
@@ -606,7 +658,11 @@ fn c_abi_class(ty: &Type) -> AbiClass {
                     ty if is_c_abi_mixed_str_result(ty) => AbiClass::MixedResultOption,
                     ty if is_c_abi_str_result(ty) => AbiClass::StrResultOption,
                     ty if is_c_abi_option_str_result(ty) => AbiClass::OptionStrResultOption,
-                    ty if is_c_abi_scalar_enum_payload(ty) => AbiClass::EnumOption,
+                    ty if is_c_abi_scalar_enum_payload(ty)
+                        && !is_c_abi_pure_scalar_option_chain(ty) =>
+                    {
+                        AbiClass::EnumOption
+                    }
                     _ => AbiClass::Unsupported,
                 }
             }
@@ -3973,7 +4029,7 @@ mod tests {
                 VReg(0),
                 Type::Result(
                     Box::new(Type::Option(Box::new(Type::Option(Box::new(Type::Int))))),
-                    Box::new(Type::Int),
+                    Box::new(Type::Str),
                 ),
             )],
             ret_ty: Type::Unit,
@@ -4086,7 +4142,7 @@ mod tests {
                 VReg(0),
                 Type::Result(
                     Box::new(Type::Option(Box::new(Type::Option(Box::new(Type::Int))))),
-                    Box::new(Type::Int),
+                    Box::new(Type::Str),
                 ),
             )],
             ret_ty: Type::Unit,

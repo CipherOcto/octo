@@ -1520,3 +1520,84 @@ export "C" def wasm_mixed_res_rows_echo(xs: List[Result[Option[Int], Int]]) -> L
 export "C" def wasm_mixed_res_rows_make() -> List[Result[Option[Int], Int]]:
     o: Option[Int] = None
     return [Ok(Some(5)), Ok(o), Err(-7)]
+
+export "C" def wasm_nested_res_opt2_echo(x: Result[Option[Option[Int]], Int]) -> Result[Option[Option[Int]], Int]:
+    return x
+
+export "C" def wasm_nested_res_opt2_some() -> Result[Option[Option[Int]], Int]:
+    return Ok(Some(Some(5)))
+
+export "C" def wasm_nested_res_opt2_none_inner() -> Result[Option[Option[Int]], Int]:
+    return Ok(Some(None))
+
+export "C" def wasm_nested_res_opt2_err() -> Result[Option[Option[Int]], Int]:
+    return Err(-7)
+
+export "C" def wasm_nested_opt_res_echo(x: Option[Result[Option[Int], Int]]) -> Option[Result[Option[Int], Int]]:
+    return x
+
+export "C" def wasm_nested_opt_res_ok() -> Option[Result[Option[Int], Int]]:
+    return Some(Ok(Some(9)))
+
+export "C" def wasm_nested_opt_res_err() -> Option[Result[Option[Int], Int]]:
+    return Some(Err(-4))
+
+export "C" def wasm_nested_opt_res_none() -> Option[Result[Option[Int], Int]]:
+    return None
+
+export "C" def wasm_nested_opt_over_res_echo(x: Option[Result[Option[Option[Int]], Int]]) -> Option[Result[Option[Option[Int]], Int]]:
+    return x
+
+export "C" def wasm_nested_opt_over_res_ok() -> Option[Result[Option[Option[Int]], Int]]:
+    return Some(Ok(Some(Some(8))))
+
+export "C" def wasm_nested_opt_over_res_none() -> Option[Result[Option[Option[Int]], Int]]:
+    return None
+
+export "C" def wasm_nested_res_res_echo(x: Result[Result[Int, Bool], Option[Option[Int]]]) -> Result[Result[Int, Bool], Option[Option[Int]]]:
+    return x
+
+export "C" def wasm_nested_res_res_okerr() -> Result[Result[Int, Bool], Option[Option[Int]]]:
+    return Ok(Err(True))
+
+export "C" def wasm_nested_opt2_result_echo(x: Option[Option[Result[Int, Bool]]]) -> Option[Option[Result[Int, Bool]]]:
+    return x
+
+export "C" def wasm_nested_opt2_result_some() -> Option[Option[Result[Int, Bool]]]:
+    return Some(Some(Ok(7)))
+
+export "C" def wasm_nested_opt2_result_some_err() -> Option[Option[Result[Int, Bool]]]:
+    return Some(Some(Err(True)))
+
+export "C" def wasm_nested_bool_echo(x: Result[Option[Option[Bool]], Bool]) -> Result[Option[Option[Bool]], Bool]:
+    return x
+
+export "C" def wasm_nested_bool_ok() -> Result[Option[Option[Bool]], Bool]:
+    return Ok(Some(Some(True)))
+
+export "C" def wasm_nested_bool_err() -> Result[Option[Option[Bool]], Bool]:
+    return Err(True)
+
+export "C" def wasm_nested_res_opt2_rows_echo(xs: List[Result[Option[Option[Int]], Int]]) -> List[Result[Option[Option[Int]], Int]]:
+    return xs
+
+export "C" def wasm_nested_res_opt2_rows_make() -> List[Result[Option[Option[Int]], Int]]:
+    return [Ok(Some(Some(1))), Ok(None), Err(-5)]
+
+export "C" def wasm_nested_opt_res_rows_echo(xs: List[Option[Result[Option[Int], Int]]]) -> List[Option[Result[Option[Int], Int]]]:
+    return xs
+
+export "C" def wasm_nested_opt_res_rows_make() -> List[Option[Result[Option[Int], Int]]]:
+    return [Some(Ok(Some(2))), Some(Err(-6)), None]
+
+export "C" def wasm_nested_opt_over_res_rows_echo(xs: List[Option[Result[Option[Option[Int]], Int]]]) -> List[Option[Result[Option[Option[Int]], Int]]]:
+    return xs
+
+export "C" def wasm_nested_opt_over_res_rows_make() -> List[Option[Result[Option[Option[Int]], Int]]]:
+    return [Some(Ok(Some(Some(3)))), Some(Err(4)), None]
+
+export "C" def wasm_nested_opt2_result_rows_echo(xs: List[Option[Option[Result[Int, Bool]]]]) -> List[Option[Option[Result[Int, Bool]]]]:
+    return xs
+
+export "C" def wasm_nested_opt2_result_rows_make() -> List[Option[Option[Result[Int, Bool]]]]:
+    return [Some(Some(Ok(5))), Some(Some(Err(True))), Some(None), None]

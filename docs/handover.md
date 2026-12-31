@@ -294,7 +294,12 @@ conceptual two-word `{value, 0}` rows with `Bool` normalization, narrow
 both-enum-shaped pairs keep `%T.CResultEnum`, wider pairs use
 `%T.CResultEnum_<OkTag>_<ErrTag>` rows sized `1 + max(payload C words)`, and
 shared `abi.rs` SysV placement plus LLVM/owned/wasm conversions, differential
-tests, and wasm fixtures cover the mixed shapes.
+tests, and wasm fixtures cover the mixed shapes, and D425 admits recursively
+nested safe enum-shaped scalar `Option`/`Result` compositions over nested
+scalar option chains and plain scalars as standalone values and `List[...]`
+rows with recursive per-side C widths, recursively tagged named LLVM rows,
+owned recursive row normalization, differential fixtures, and 27
+`wasm_nested_*` exports with host checks.
 
 The canonical pipeline is:
 
@@ -308,7 +313,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-30, current D424 suite):
+Measured on the current host (2026-12-30, current D425 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -328,13 +333,13 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 536 |
+| compiler unit tests | 537 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
 | trace cases | 48 |
 | prove cases | 240 |
-| wasm C exports | 291 |
+| wasm C exports | 318 |
 <!-- octo-dev counts end -->
 
 Self-contained verification commands:
@@ -1284,7 +1289,9 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   standalone scalar-payload user-enum values (D344/D418), `Option`/`Result`
   values and list rows over scalar user enums of any width (D419), mixed
   plain `Int`/`Bool` and enum-shaped scalar `Result` values and list rows
-  (D424),
+  (D424), nested safe enum-shaped scalar `Option`/`Result` compositions over
+  nested scalar option chains and plain scalars as values and list rows
+  (D425),
   struct- and tuple-payload `Option`/`Result` values and list rows over any
   scalar struct field count or scalar tuple arity, including recursively
   nested scalar structured tuples flattened to their scalar leaves (D420/D423),
@@ -1882,14 +1889,31 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   tags, and LLVM helper side conversions (`emit_cabi_enum_side_words_from_octo`/
   `emit_octo_enum_side_from_words`) feed the same named-row conversion in
   both directions. Nested built-in options such as
-  `Result[Option[Option[Int]], Int]` stay rejected. LLVM dispatches inner
+  `Result[Option[Option[Int]], Int]` stay rejected (superseded by D425:
+  nested safe enum-shaped scalar `Option`/`Result` compositions over nested
+  scalar option chains and plain scalars are accepted as `Result` sides,
+  standalone values, and list rows, while user enums inside nested composites
+  and non-scalar sides stay rejected). D425 guards pure scalar `Option`
+  chains of depth 64+ from being reclassified as enum-shaped sides via
+  `is_c_abi_pure_scalar_option_chain` in `abi.rs`/`machine_ir.rs`/`x86_64.rs`,
+  recurses `c_abi_enum_payload_c_words`, and tags nested LLVM rows as
+  `Option_<inner>`/`Result_<ok>_<err>`. LLVM dispatches inner
   conversions through `emit_cabi_enum_shape_from_octo`/
   `emit_octo_enum_shape_from_cabi`, selecting `%T.CEnum`/`%T.COption`/
   `%T.CResult` extraction via `cabi_enum_payload_llvm`, and
   `c_abi_uses_scalar_option` recurses through `Result` so `%T.COption` is
-  declared when nested in an inner result payload. Owned x86-64 reuses
+  declared when nested in an inner result payload. D425 side-word conversion
+  special-cases nested scalar `Option` chains whose LLVM C type is a nested
+  `{ i64, %T.COption... }` struct rather than a flat `i64` row: use
+  `emit_cabi_nested_scalar_option_fields` to extract flat words and
+  `emit_build_cabi_nested_scalar_option` plus
+  `emit_octo_nested_scalar_option_from_cabi` to rebuild before extracting
+  words. Owned x86-64 reuses
   `emit_user_enum_normalize` because `enum_info_ty` already models scalar
-  `Option` (Some/None) and `Result` (Ok/Err) as two-qword enums. D362
+  `Option` (Some/None) and `Result` (Ok/Err) as two-qword enums, and D425
+  extends `emit_enum_payload_row_norm` into offset-based recursion over
+  nested `Option`/`Result` rows (`emit_wide_scalar_user_enum_row_at` keeps
+  base pointer registers unmodified and preserves `rax`). D362
   generalizes both `abi.rs`/`machine_ir.rs` list-element predicates and the
   owned `c_abi_enum_option_list_ty`/`c_abi_enum_result_list_ty` predicates to
   the same scalar enum-shaped payload predicate, so built-in-payload list
@@ -2300,7 +2324,9 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   directions; standalone enum-shaped `Option`/`Result` exports over built-in
   scalar `Option`/`Result` payloads (D361), mixed plain/enum-shaped scalar
   `Result` exports (D424: three-word or widened out buffers with two-word
-  plain side rows), use the same 24-byte or widened out buffer convention and
+  plain side rows), nested safe enum-shaped scalar `Option`/`Result`
+  exports and list rows (D425: 4/5-word out buffers and matching C list-row
+  strides with recursive normalization), use the same 24-byte or widened out buffer convention and
   flattened `(tag, inner tag, payload)` JS arguments, normalizing outer/inner
   tags and `Bool` payloads and zeroing inactive `None` inner words in both
   directions; built-in-payload `Option`/`Result` list rows (D362) use fixed
@@ -2782,7 +2808,16 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D424 is the latest recorded slice (mixed plain `Int`/`Bool` and enum-shaped
+D425 is the latest recorded slice (recursively nested safe enum-shaped scalar
+`Option`/`Result` compositions over nested scalar option chains and plain
+scalars as standalone values and `List[...]` rows: recursive classification,
+C widths, and pure-scalar-option-chain guards in `abi.rs`/`machine_ir.rs`
+mirrored in owned `x86_64.rs`, recursively tagged `%T.COption...`/
+`%T.CResult...` named LLVM rows and nested-scalar-option flat-word bridging
+in `llvm_ir.rs`, offset-based recursive owned row normalization, resolver
+hint updates, compiler/LLVM/owned unit tests, LLVM/owned CLI differential
+fixtures, and 27 `wasm_nested_*` exports with host checks and refreshed
+snapshots), following D424 (mixed plain `Int`/`Bool` and enum-shaped
 scalar `Result` C-ABI values and list rows: plain two-word `{value, 0}` side
 rows with `Bool` normalization, `%T.CResultEnum_<OkTag>_<ErrTag>` widened rows
 and existing `%T.CResultEnum` reuse in `abi.rs`/`llvm_ir.rs`/`x86_64.rs`,

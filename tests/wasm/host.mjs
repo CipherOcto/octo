@@ -6812,6 +6812,298 @@ console.log(`wasm_mixed_res_rows_make=${mixedResRowsMakeRendered}`);
 if (mixedResRowsMake.ptr) e.octo_free(mixedResRowsMake.ptr);
 e.octo_free(mixedResRowsMakeOut);
 
+// D425: nested enum-shaped scalar Option/Result compositions.
+const nested4Out = e.octo_alloc(32n);
+e.wasm_nested_res_opt2_some(nested4Out);
+const nestedResOpt2Some = readCWordsRow(nested4Out, 4);
+check(nestedResOpt2Some.join(",") === "0,0,0,5", `nested res opt2 some ${nestedResOpt2Some}`);
+console.log(`wasm_nested_res_opt2_some=${nestedResOpt2Some.join(",")}`);
+e.wasm_nested_res_opt2_none_inner(nested4Out);
+const nestedResOpt2NoneInner = readCWordsRow(nested4Out, 4);
+check(
+  nestedResOpt2NoneInner.join(",") === "0,0,1,0",
+  `nested res opt2 none inner ${nestedResOpt2NoneInner}`,
+);
+console.log(`wasm_nested_res_opt2_none_inner=${nestedResOpt2NoneInner.join(",")}`);
+e.wasm_nested_res_opt2_err(nested4Out);
+const nestedResOpt2Err = readCWordsRow(nested4Out, 4);
+check(nestedResOpt2Err.join(",") === "1,-7,0,0", `nested res opt2 err ${nestedResOpt2Err}`);
+console.log(`wasm_nested_res_opt2_err=${nestedResOpt2Err.join(",")}`);
+e.wasm_nested_res_opt2_echo(nested4Out, 0n, 0n, 0n, 9n);
+const nestedResOpt2EchoSome = readCWordsRow(nested4Out, 4);
+check(
+  nestedResOpt2EchoSome.join(",") === "0,0,0,9",
+  `nested res opt2 echo some ${nestedResOpt2EchoSome}`,
+);
+console.log(`wasm_nested_res_opt2_echo_some=${nestedResOpt2EchoSome.join(",")}`);
+e.wasm_nested_res_opt2_echo(nested4Out, 4n, 0n, 1n, 99n);
+const nestedResOpt2EchoNorm = readCWordsRow(nested4Out, 4);
+check(
+  nestedResOpt2EchoNorm.join(",") === "1,0,0,0",
+  `nested res opt2 echo norm ${nestedResOpt2EchoNorm}`,
+);
+console.log(`wasm_nested_res_opt2_echo_norm=${nestedResOpt2EchoNorm.join(",")}`);
+
+e.wasm_nested_opt_res_ok(nested4Out);
+const nestedOptResOk = readCWordsRow(nested4Out, 4);
+check(nestedOptResOk.join(",") === "0,0,0,9", `nested opt res ok ${nestedOptResOk}`);
+console.log(`wasm_nested_opt_res_ok=${nestedOptResOk.join(",")}`);
+e.wasm_nested_opt_res_err(nested4Out);
+const nestedOptResErr = readCWordsRow(nested4Out, 4);
+check(nestedOptResErr.join(",") === "0,1,-4,0", `nested opt res err ${nestedOptResErr}`);
+console.log(`wasm_nested_opt_res_err=${nestedOptResErr.join(",")}`);
+e.wasm_nested_opt_res_none(nested4Out);
+const nestedOptResNone = readCWordsRow(nested4Out, 4);
+check(nestedOptResNone.join(",") === "1,0,0,0", `nested opt res none ${nestedOptResNone}`);
+console.log(`wasm_nested_opt_res_none=${nestedOptResNone.join(",")}`);
+e.wasm_nested_opt_res_echo(nested4Out, 0n, 0n, 1n, 99n);
+const nestedOptResEchoNoneInner = readCWordsRow(nested4Out, 4);
+check(
+  nestedOptResEchoNoneInner.join(",") === "0,0,1,0",
+  `nested opt res echo none inner ${nestedOptResEchoNoneInner}`,
+);
+console.log(`wasm_nested_opt_res_echo_none_inner=${nestedOptResEchoNoneInner.join(",")}`);
+e.wasm_nested_opt_res_echo(nested4Out, 0n, 7n, -3n, 99n);
+const nestedOptResEchoErr = readCWordsRow(nested4Out, 4);
+check(
+  nestedOptResEchoErr.join(",") === "0,1,-3,0",
+  `nested opt res echo err ${nestedOptResEchoErr}`,
+);
+console.log(`wasm_nested_opt_res_echo_err=${nestedOptResEchoErr.join(",")}`);
+
+const nested5Out = e.octo_alloc(40n);
+e.wasm_nested_opt_over_res_ok(nested5Out);
+const nestedOptOverResOk = readCWordsRow(nested5Out, 5);
+check(
+  nestedOptOverResOk.join(",") === "0,0,0,0,8",
+  `nested opt over res ok ${nestedOptOverResOk}`,
+);
+console.log(`wasm_nested_opt_over_res_ok=${nestedOptOverResOk.join(",")}`);
+e.wasm_nested_opt_over_res_none(nested5Out);
+const nestedOptOverResNone = readCWordsRow(nested5Out, 5);
+check(
+  nestedOptOverResNone.join(",") === "1,0,0,0,0",
+  `nested opt over res none ${nestedOptOverResNone}`,
+);
+console.log(`wasm_nested_opt_over_res_none=${nestedOptOverResNone.join(",")}`);
+e.wasm_nested_opt_over_res_echo(nested5Out, 0n, 1n, -2n, 99n, 99n);
+const nestedOptOverResEchoErr = readCWordsRow(nested5Out, 5);
+check(
+  nestedOptOverResEchoErr.join(",") === "0,1,-2,0,0",
+  `nested opt over res echo err ${nestedOptOverResEchoErr}`,
+);
+console.log(`wasm_nested_opt_over_res_echo_err=${nestedOptOverResEchoErr.join(",")}`);
+e.wasm_nested_opt_over_res_echo(nested5Out, 9n, 9n, 9n, 9n, 9n);
+const nestedOptOverResEchoNone = readCWordsRow(nested5Out, 5);
+check(
+  nestedOptOverResEchoNone.join(",") === "1,0,0,0,0",
+  `nested opt over res echo none ${nestedOptOverResEchoNone}`,
+);
+console.log(`wasm_nested_opt_over_res_echo_none=${nestedOptOverResEchoNone.join(",")}`);
+e.octo_free(nested5Out);
+
+e.wasm_nested_res_res_okerr(nested4Out);
+const nestedResResOkerr = readCWordsRow(nested4Out, 4);
+check(nestedResResOkerr.join(",") === "0,1,1,0", `nested res res okerr ${nestedResResOkerr}`);
+console.log(`wasm_nested_res_res_okerr=${nestedResResOkerr.join(",")}`);
+e.wasm_nested_res_res_echo(nested4Out, 1n, 0n, 0n, 4n);
+const nestedResResEchoErr = readCWordsRow(nested4Out, 4);
+check(nestedResResEchoErr.join(",") === "1,0,0,4", `nested res res echo err ${nestedResResEchoErr}`);
+console.log(`wasm_nested_res_res_echo_err=${nestedResResEchoErr.join(",")}`);
+e.wasm_nested_res_res_echo(nested4Out, 0n, 0n, 3n, 99n);
+const nestedResResEchoOk = readCWordsRow(nested4Out, 4);
+check(nestedResResEchoOk.join(",") === "0,0,3,0", `nested res res echo ok ${nestedResResEchoOk}`);
+console.log(`wasm_nested_res_res_echo_ok=${nestedResResEchoOk.join(",")}`);
+
+e.wasm_nested_opt2_result_some(nested4Out);
+const nestedOpt2ResultSome = readCWordsRow(nested4Out, 4);
+check(nestedOpt2ResultSome.join(",") === "0,0,0,7", `nested opt2 result some ${nestedOpt2ResultSome}`);
+console.log(`wasm_nested_opt2_result_some=${nestedOpt2ResultSome.join(",")}`);
+e.wasm_nested_opt2_result_some_err(nested4Out);
+const nestedOpt2ResultSomeErr = readCWordsRow(nested4Out, 4);
+check(
+  nestedOpt2ResultSomeErr.join(",") === "0,0,1,1",
+  `nested opt2 result some err ${nestedOpt2ResultSomeErr}`,
+);
+console.log(`wasm_nested_opt2_result_some_err=${nestedOpt2ResultSomeErr.join(",")}`);
+e.wasm_nested_opt2_result_echo(nested4Out, 0n, 1n, 9n, 9n);
+const nestedOpt2ResultEchoInnerNone = readCWordsRow(nested4Out, 4);
+check(
+  nestedOpt2ResultEchoInnerNone.join(",") === "0,1,0,0",
+  `nested opt2 result echo inner none ${nestedOpt2ResultEchoInnerNone}`,
+);
+console.log(`wasm_nested_opt2_result_echo_inner_none=${nestedOpt2ResultEchoInnerNone.join(",")}`);
+e.wasm_nested_opt2_result_echo(nested4Out, 5n, 0n, 0n, 2n);
+const nestedOpt2ResultEchoNone = readCWordsRow(nested4Out, 4);
+check(
+  nestedOpt2ResultEchoNone.join(",") === "1,0,0,0",
+  `nested opt2 result echo none ${nestedOpt2ResultEchoNone}`,
+);
+console.log(`wasm_nested_opt2_result_echo_none=${nestedOpt2ResultEchoNone.join(",")}`);
+
+e.wasm_nested_bool_ok(nested4Out);
+const nestedBoolOk = readCWordsRow(nested4Out, 4);
+check(nestedBoolOk.join(",") === "0,0,0,1", `nested bool ok ${nestedBoolOk}`);
+console.log(`wasm_nested_bool_ok=${nestedBoolOk.join(",")}`);
+e.wasm_nested_bool_err(nested4Out);
+const nestedBoolErr = readCWordsRow(nested4Out, 4);
+check(nestedBoolErr.join(",") === "1,1,0,0", `nested bool err ${nestedBoolErr}`);
+console.log(`wasm_nested_bool_err=${nestedBoolErr.join(",")}`);
+e.wasm_nested_bool_echo(nested4Out, 0n, 0n, 1n, 99n);
+const nestedBoolEchoNoneInner = readCWordsRow(nested4Out, 4);
+check(
+  nestedBoolEchoNoneInner.join(",") === "0,0,1,0",
+  `nested bool echo none inner ${nestedBoolEchoNoneInner}`,
+);
+console.log(`wasm_nested_bool_echo_none_inner=${nestedBoolEchoNoneInner.join(",")}`);
+e.wasm_nested_bool_echo(nested4Out, 1n, 0n, 9n, 9n);
+const nestedBoolEchoErrFalse = readCWordsRow(nested4Out, 4);
+check(
+  nestedBoolEchoErrFalse.join(",") === "1,0,0,0",
+  `nested bool echo err false ${nestedBoolEchoErrFalse}`,
+);
+console.log(`wasm_nested_bool_echo_err_false=${nestedBoolEchoErrFalse.join(",")}`);
+e.octo_free(nested4Out);
+
+const nestedRowsOut = e.octo_alloc(16n);
+const nestedRowsEchoInput = e.octo_alloc(96n);
+const nestedRowsEchoRaw = [
+  [0, 0, 0, 5],
+  [0, 0, 1, 99],
+  [1, -7, 99, 99],
+];
+for (const [index, row] of nestedRowsEchoRaw.entries()) {
+  for (const [word, value] of row.entries()) {
+    dv().setBigInt64(Number(nestedRowsEchoInput) + index * 32 + word * 8, BigInt(value), true);
+  }
+}
+e.wasm_nested_res_opt2_rows_echo(nestedRowsOut, nestedRowsEchoInput, 3n);
+const nestedResOpt2RowsEcho = readCList(nestedRowsOut);
+const nestedResOpt2RowsEchoRendered = readCWordsRowList(nestedResOpt2RowsEcho, 4);
+check(
+  nestedResOpt2RowsEchoRendered === "3:[0,0,0,5];[0,0,1,0];[1,-7,0,0]",
+  `nested res opt2 rows echo ${nestedResOpt2RowsEchoRendered}`,
+);
+console.log(`wasm_nested_res_opt2_rows_echo=${nestedResOpt2RowsEchoRendered}`);
+if (nestedResOpt2RowsEcho.ptr) e.octo_free(nestedResOpt2RowsEcho.ptr);
+
+e.wasm_nested_res_opt2_rows_make(nestedRowsOut);
+const nestedResOpt2RowsMake = readCList(nestedRowsOut);
+const nestedResOpt2RowsMakeRendered = readCWordsRowList(nestedResOpt2RowsMake, 4);
+check(
+  nestedResOpt2RowsMakeRendered === "3:[0,0,0,1];[0,1,0,0];[1,-5,0,0]",
+  `nested res opt2 rows make ${nestedResOpt2RowsMakeRendered}`,
+);
+console.log(`wasm_nested_res_opt2_rows_make=${nestedResOpt2RowsMakeRendered}`);
+if (nestedResOpt2RowsMake.ptr) e.octo_free(nestedResOpt2RowsMake.ptr);
+
+const nestedOptRowsEchoInput = e.octo_alloc(96n);
+const nestedOptRowsEchoRaw = [
+  [0, 0, 0, 2],
+  [0, 1, -6, 99],
+  [7, 9, 9, 9],
+];
+for (const [index, row] of nestedOptRowsEchoRaw.entries()) {
+  for (const [word, value] of row.entries()) {
+    dv().setBigInt64(
+      Number(nestedOptRowsEchoInput) + index * 32 + word * 8,
+      BigInt(value),
+      true,
+    );
+  }
+}
+e.wasm_nested_opt_res_rows_echo(nestedRowsOut, nestedOptRowsEchoInput, 3n);
+const nestedOptResRowsEcho = readCList(nestedRowsOut);
+const nestedOptResRowsEchoRendered = readCWordsRowList(nestedOptResRowsEcho, 4);
+check(
+  nestedOptResRowsEchoRendered === "3:[0,0,0,2];[0,1,-6,0];[1,0,0,0]",
+  `nested opt res rows echo ${nestedOptResRowsEchoRendered}`,
+);
+console.log(`wasm_nested_opt_res_rows_echo=${nestedOptResRowsEchoRendered}`);
+if (nestedOptResRowsEcho.ptr) e.octo_free(nestedOptResRowsEcho.ptr);
+
+e.wasm_nested_opt_res_rows_make(nestedRowsOut);
+const nestedOptResRowsMake = readCList(nestedRowsOut);
+const nestedOptResRowsMakeRendered = readCWordsRowList(nestedOptResRowsMake, 4);
+check(
+  nestedOptResRowsMakeRendered === "3:[0,0,0,2];[0,1,-6,0];[1,0,0,0]",
+  `nested opt res rows make ${nestedOptResRowsMakeRendered}`,
+);
+console.log(`wasm_nested_opt_res_rows_make=${nestedOptResRowsMakeRendered}`);
+if (nestedOptResRowsMake.ptr) e.octo_free(nestedOptResRowsMake.ptr);
+
+const nested5RowsEchoInput = e.octo_alloc(120n);
+const nested5RowsEchoRaw = [
+  [0, 0, 0, 0, 8],
+  [0, 1, -2, 99, 99],
+  [9, 9, 9, 9, 9],
+];
+for (const [index, row] of nested5RowsEchoRaw.entries()) {
+  for (const [word, value] of row.entries()) {
+    dv().setBigInt64(
+      Number(nested5RowsEchoInput) + index * 40 + word * 8,
+      BigInt(value),
+      true,
+    );
+  }
+}
+e.wasm_nested_opt_over_res_rows_echo(nestedRowsOut, nested5RowsEchoInput, 3n);
+const nestedOptOverResRowsEcho = readCList(nestedRowsOut);
+const nestedOptOverResRowsEchoRendered = readCWordsRowList(nestedOptOverResRowsEcho, 5);
+check(
+  nestedOptOverResRowsEchoRendered === "3:[0,0,0,0,8];[0,1,-2,0,0];[1,0,0,0,0]",
+  `nested opt over res rows echo ${nestedOptOverResRowsEchoRendered}`,
+);
+console.log(`wasm_nested_opt_over_res_rows_echo=${nestedOptOverResRowsEchoRendered}`);
+if (nestedOptOverResRowsEcho.ptr) e.octo_free(nestedOptOverResRowsEcho.ptr);
+
+e.wasm_nested_opt_over_res_rows_make(nestedRowsOut);
+const nestedOptOverResRowsMake = readCList(nestedRowsOut);
+const nestedOptOverResRowsMakeRendered = readCWordsRowList(nestedOptOverResRowsMake, 5);
+check(
+  nestedOptOverResRowsMakeRendered === "3:[0,0,0,0,3];[0,1,4,0,0];[1,0,0,0,0]",
+  `nested opt over res rows make ${nestedOptOverResRowsMakeRendered}`,
+);
+console.log(`wasm_nested_opt_over_res_rows_make=${nestedOptOverResRowsMakeRendered}`);
+if (nestedOptOverResRowsMake.ptr) e.octo_free(nestedOptOverResRowsMake.ptr);
+
+const nestedOpt2EchoInput = e.octo_alloc(128n);
+const nestedOpt2EchoRaw = [
+  [0, 0, 0, 5],
+  [0, 0, 1, 1],
+  [0, 1, 0, 0],
+  [1, 0, 0, 0],
+];
+for (const [index, row] of nestedOpt2EchoRaw.entries()) {
+  for (const [word, value] of row.entries()) {
+    dv().setBigInt64(
+      Number(nestedOpt2EchoInput) + index * 32 + word * 8,
+      BigInt(value),
+      true,
+    );
+  }
+}
+e.wasm_nested_opt2_result_rows_echo(nestedRowsOut, nestedOpt2EchoInput, 4n);
+const nestedOpt2ResultRowsEcho = readCList(nestedRowsOut);
+const nestedOpt2ResultRowsEchoRendered = readCWordsRowList(nestedOpt2ResultRowsEcho, 4);
+check(
+  nestedOpt2ResultRowsEchoRendered === "4:[0,0,0,5];[0,0,1,1];[0,1,0,0];[1,0,0,0]",
+  `nested opt2 result rows echo ${nestedOpt2ResultRowsEchoRendered}`,
+);
+console.log(`wasm_nested_opt2_result_rows_echo=${nestedOpt2ResultRowsEchoRendered}`);
+if (nestedOpt2ResultRowsEcho.ptr) e.octo_free(nestedOpt2ResultRowsEcho.ptr);
+
+e.wasm_nested_opt2_result_rows_make(nestedRowsOut);
+const nestedOpt2ResultRowsMake = readCList(nestedRowsOut);
+const nestedOpt2ResultRowsMakeRendered = readCWordsRowList(nestedOpt2ResultRowsMake, 4);
+check(
+  nestedOpt2ResultRowsMakeRendered === "4:[0,0,0,5];[0,0,1,1];[0,1,0,0];[1,0,0,0]",
+  `nested opt2 result rows make ${nestedOpt2ResultRowsMakeRendered}`,
+);
+console.log(`wasm_nested_opt2_result_rows_make=${nestedOpt2ResultRowsMakeRendered}`);
+if (nestedOpt2ResultRowsMake.ptr) e.octo_free(nestedOpt2ResultRowsMake.ptr);
+e.octo_free(nestedRowsOut);
+
 e.octo_runtime_finish();
 console.log("wasm_finish=ok");
 

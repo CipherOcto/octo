@@ -178,8 +178,24 @@
     `ScalarOption`/`ScalarResult` from enum-shaped classes and emits matching
     two-word side rows, and wasm32 uses the same widened out-buffer/list
     layout. Plain/plain `Result[Int|Bool, Int|Bool]` keeps `%T.CResult`,
-    plain `Option[Int|Bool]` keeps `%T.COption`, and nested built-in options
-    inside `Result` sides stay rejected (`E0009`).
+    plain `Option[Int|Bool]` keeps `%T.COption`.
+  - D425 admits recursively nested safe enum-shaped scalar `Option`/`Result`
+    compositions over nested scalar option chains and plain scalars as `Result`
+    sides, standalone values, and `List[...]` rows (for example
+    `Result[Option[Option[Int]], Int]`,
+    `Option[Result[Option[Int], Int]]`,
+    `Option[Result[Option[Option[Int]], Int]]`, nested scalar `Result`
+    sides, and `Option[Option[Result[Int, Bool]]]`). User enums stay excluded
+    from nested composite sides; pure scalar option chains keep their
+    `ScalarOption`/`NestedScalarOption` classification (depth 64+ rejected)
+    through `is_c_abi_pure_scalar_option_chain`; row widths recurse as
+    `1 + inner words`/`1 + max(ok, err)` and LLVM named-row tags as
+    `Option_<inner>`/`Result_<ok>_<err>`. Nested scalar option C rows are
+    nested `{ i64, %T.COption... }` structs, so enum side-word bridging uses
+    `emit_cabi_nested_scalar_option_fields`/
+    `emit_build_cabi_nested_scalar_option`; owned `emit_enum_payload_row_norm`
+    recurses with row offsets and `emit_wide_scalar_user_enum_row_at` keeps
+    base registers and `rax` intact.
   - pinned native Rust ABI: `extern "Rust":` / `export "Rust"` and
     `build --rust-crate` generated Rust crates (D026–D028), pinned to the
     measured `rust-1.96.0-x86_64-unknown-linux-gnu` profile (no aggregates or

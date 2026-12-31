@@ -9547,6 +9547,298 @@ check(enNarrowEcho === "1,1", `enum nested narrow echo ${enNarrowEcho}`);
 console.log(`wasm_enum_nested_narrow_echo=${enNarrowEcho}`);
 e.octo_free(enOut);
 
+// D437: affine user enums with nested scalar struct/tuple/vector fields.
+function readAffEnumAt(base) {
+  const w = readCWordsRow(base, 10);
+  const str = (ptr, len) =>
+    len ? decoder.decode(new Uint8Array(e.memory.buffer, ptr, len)) : "";
+  const tag = w[0];
+  if (tag === 0) return { tag, text: "", ptrs: [] };
+  if (tag === 1) return { tag, text: str(w[1], w[2]), ptrs: [w[1]] };
+  if (tag === 2) {
+    return { tag, a: w[1], b: w[2], text: str(w[3], w[4]), ptrs: [w[3]] };
+  }
+  if (tag === 3) {
+    return { tag, a: w[1], b: w[2], text: str(w[3], w[4]), ptrs: [w[3]] };
+  }
+  if (tag === 4) {
+    return {
+      tag,
+      a: w[1],
+      b: w[2],
+      c: w[3],
+      text: str(w[4], w[5]),
+      ptrs: [w[4]],
+    };
+  }
+  if (tag === 5) {
+    return { tag, a: w[1], b: w[2], text: str(w[3], w[4]), ptrs: [w[3]] };
+  }
+  return {
+    tag,
+    a: w[1],
+    b: w[2],
+    c: w[3],
+    d: w[4],
+    e: w[5],
+    f: w[6],
+    text: str(w[7], w[8]),
+    g: w[9],
+    ptrs: [w[7]],
+  };
+}
+function showAffEnum(row) {
+  if (row.tag === 0) return "empty";
+  if (row.tag === 1) return `text:${row.text}`;
+  if (row.tag === 2) return `flat:${row.a},${row.b},${row.text}`;
+  if (row.tag === 3) return `nested:${row.a},${row.b},${row.text}`;
+  if (row.tag === 4) return `tup:${row.a},${row.b},${row.c},${row.text}`;
+  if (row.tag === 5) return `vec:${row.a},${row.b},${row.text}`;
+  return `big:${row.a},${row.b},${row.c},${row.d},${row.e},${row.f},${row.text},${row.g}`;
+}
+function freeAffEnum(row) {
+  for (const ptr of row.ptrs) {
+    if (ptr) e.octo_free(ptr);
+  }
+}
+function showAffOptAt(base) {
+  const w = readCWordsRow(base, 11);
+  if (w[0] === 0) {
+    const row = readAffEnumAt(base + 8);
+    const text = `some:${showAffEnum(row)}`;
+    freeAffEnum(row);
+    return text;
+  }
+  return `none:${w.slice(1).join(",")}`;
+}
+function showAffResAt(base) {
+  const w = readCWordsRow(base, 11);
+  const row = readAffEnumAt(base + 8);
+  const text = `${w[0] === 0 ? "ok" : "err"}:${showAffEnum(row)}`;
+  freeAffEnum(row);
+  return text;
+}
+function showAffRows(list) {
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    const row = readAffEnumAt(list.ptr + index * 80);
+    rows.push(showAffEnum(row));
+    freeAffEnum(row);
+  }
+  return `${list.len}:${rows.join(";")}`;
+}
+function showAffOptRows(list) {
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    rows.push(showAffOptAt(list.ptr + index * 88));
+  }
+  return `${list.len}:${rows.join(";")}`;
+}
+const aaOut = e.octo_alloc(128n);
+e.wasm_aff_enum_nested_make_big(aaOut);
+const aaBigRow = readAffEnumAt(aaOut);
+const aaBig = showAffEnum(aaBigRow);
+check(aaBig === "big:7,1,1,2,3,0,bg,1", `aff enum nested make big ${aaBig}`);
+console.log(`wasm_aff_enum_nested_make_big=${aaBig}`);
+freeAffEnum(aaBigRow);
+e.wasm_aff_enum_nested_make_flat(aaOut);
+const aaFlatRow = readAffEnumAt(aaOut);
+const aaFlat = showAffEnum(aaFlatRow);
+check(aaFlat === "flat:5,1,fl", `aff enum nested make flat ${aaFlat}`);
+console.log(`wasm_aff_enum_nested_make_flat=${aaFlat}`);
+freeAffEnum(aaFlatRow);
+const aaEchoText = allocString("ec");
+e.wasm_aff_enum_nested_echo(
+  aaOut,
+  6n,
+  1n,
+  5n,
+  2n,
+  3n,
+  4n,
+  1n,
+  BigInt(aaEchoText.ptr),
+  BigInt(aaEchoText.len),
+  3n,
+);
+const aaEchoRow = readAffEnumAt(aaOut);
+const aaEcho = showAffEnum(aaEchoRow);
+check(aaEcho === "big:1,1,2,3,4,1,ec,1", `aff enum nested echo ${aaEcho}`);
+console.log(`wasm_aff_enum_nested_echo=${aaEcho}`);
+freeAffEnum(aaEchoRow);
+const aaDescEmpty = Number(e.wasm_aff_enum_nested_desc(0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n));
+check(aaDescEmpty === 0, `aff enum nested desc empty ${aaDescEmpty}`);
+console.log(`wasm_aff_enum_nested_desc_empty=${aaDescEmpty}`);
+for (const [label, args, expected] of [
+  ["text", [1n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n], null],
+  ["flat", [2n, 5n, 1n, 0n, 0n, 0n, 0n, 0n, 0n, 0n], null],
+]) {
+  const s = allocString("tx");
+  const rowArgs = args.slice();
+  if (label === "text") {
+    rowArgs[1] = BigInt(s.ptr);
+    rowArgs[2] = BigInt(s.len);
+  } else {
+    rowArgs[3] = BigInt(s.ptr);
+    rowArgs[4] = BigInt(s.len);
+  }
+  const got = Number(e.wasm_aff_enum_nested_desc(...rowArgs));
+  const want = expected ?? (label === "text" ? 2 : 17);
+  check(got === want, `aff enum nested desc ${label} ${got}`);
+  console.log(`wasm_aff_enum_nested_desc_${label}=${got}`);
+}
+{
+  const s = allocString("ne");
+  const got = Number(e.wasm_aff_enum_nested_desc(3n, 4n, 1n, BigInt(s.ptr), BigInt(s.len), 0n, 0n, 0n, 0n, 0n));
+  check(got === 106, `aff enum nested desc nested ${got}`);
+  console.log(`wasm_aff_enum_nested_desc_nested=${got}`);
+}
+{
+  const s = allocString("tu");
+  const got = Number(
+    e.wasm_aff_enum_nested_desc(4n, 7n, 1n, 2n, BigInt(s.ptr), BigInt(s.len), 0n, 0n, 0n, 0n),
+  );
+  check(got === 21, `aff enum nested desc tup ${got}`);
+  console.log(`wasm_aff_enum_nested_desc_tup=${got}`);
+}
+{
+  const s = allocString("ve");
+  const got = Number(
+    e.wasm_aff_enum_nested_desc(5n, 1n, 0n, BigInt(s.ptr), BigInt(s.len), 0n, 0n, 0n, 0n, 0n),
+  );
+  check(got === 3, `aff enum nested desc vec ${got}`);
+  console.log(`wasm_aff_enum_nested_desc_vec=${got}`);
+}
+{
+  const s = allocString("bg");
+  const got = Number(
+    e.wasm_aff_enum_nested_desc(6n, 7n, 1n, 1n, 2n, 3n, 0n, BigInt(s.ptr), BigInt(s.len), 1n),
+  );
+  check(got === 11015, `aff enum nested desc big ${got}`);
+  console.log(`wasm_aff_enum_nested_desc_big=${got}`);
+}
+e.wasm_aff_enum_nested_opt_make_some(aaOut);
+const aaOptSome = showAffOptAt(aaOut);
+check(
+  aaOptSome === "some:big:7,1,1,2,3,0,op,1",
+  `aff enum nested opt make some ${aaOptSome}`,
+);
+console.log(`wasm_aff_enum_nested_opt_make_some=${aaOptSome}`);
+e.wasm_aff_enum_nested_opt_make_none(aaOut);
+const aaOptNone = showAffOptAt(aaOut);
+check(
+  aaOptNone === "none:0,0,0,0,0,0,0,0,0,0",
+  `aff enum nested opt make none ${aaOptNone}`,
+);
+console.log(`wasm_aff_enum_nested_opt_make_none=${aaOptNone}`);
+const aaOptText = allocString("oe");
+e.wasm_aff_enum_nested_opt_echo(
+  aaOut,
+  0n,
+  2n,
+  6n,
+  1n,
+  BigInt(aaOptText.ptr),
+  BigInt(aaOptText.len),
+  0n,
+  0n,
+  0n,
+  0n,
+  0n,
+);
+const aaOptEcho = showAffOptAt(aaOut);
+check(aaOptEcho === "some:flat:6,1,oe", `aff enum nested opt echo ${aaOptEcho}`);
+console.log(`wasm_aff_enum_nested_opt_echo=${aaOptEcho}`);
+e.wasm_aff_enum_nested_opt_echo(
+  aaOut,
+  1n,
+  0n,
+  0n,
+  0n,
+  0n,
+  0n,
+  0n,
+  0n,
+  0n,
+  0n,
+  0n,
+);
+const aaOptEchoNone = showAffOptAt(aaOut);
+check(
+  aaOptEchoNone === "none:0,0,0,0,0,0,0,0,0,0",
+  `aff enum nested opt echo none ${aaOptEchoNone}`,
+);
+console.log(`wasm_aff_enum_nested_opt_echo_none=${aaOptEchoNone}`);
+e.wasm_aff_enum_nested_res_make_ok(aaOut);
+const aaResOk = showAffResAt(aaOut);
+check(aaResOk === "ok:flat:9,0,ok", `aff enum nested res make ok ${aaResOk}`);
+console.log(`wasm_aff_enum_nested_res_make_ok=${aaResOk}`);
+const aaResText = allocString("re");
+e.wasm_aff_enum_nested_res_echo(
+  aaOut,
+  1n,
+  5n,
+  1n,
+  0n,
+  BigInt(aaResText.ptr),
+  BigInt(aaResText.len),
+  0n,
+  0n,
+  0n,
+  0n,
+  0n,
+);
+const aaResEcho = showAffResAt(aaOut);
+check(aaResEcho === "err:vec:1,0,re", `aff enum nested res echo ${aaResEcho}`);
+console.log(`wasm_aff_enum_nested_res_echo=${aaResEcho}`);
+const aaRowsOut = e.octo_alloc(16n);
+e.wasm_aff_enum_nested_rows_make(aaRowsOut);
+const aaRowsMakeList = readCList(aaRowsOut);
+const aaRowsMake = showAffRows(aaRowsMakeList);
+check(
+  aaRowsMake === "2:flat:1,1,aa;big:2,0,3,4,5,0,bb,1",
+  `aff enum nested rows make ${aaRowsMake}`,
+);
+console.log(`wasm_aff_enum_nested_rows_make=${aaRowsMake}`);
+if (aaRowsMakeList.ptr) e.octo_free(aaRowsMakeList.ptr);
+const aaRowsInText1 = allocString("cc");
+const aaRowsInText2 = allocString("dd");
+const aaRowsIn = allocQwordRows(
+  [
+    [2, 1, 1, aaRowsInText1.ptr, aaRowsInText1.len, 0, 0, 0, 0, 0],
+    [6, 2, 1, 4, 5, 6, 0, aaRowsInText2.ptr, aaRowsInText2.len, 0],
+  ],
+  10,
+);
+e.wasm_aff_enum_nested_rows_echo(aaRowsOut, aaRowsIn.ptr, BigInt(aaRowsIn.len));
+const aaRowsEchoList = readCList(aaRowsOut);
+const aaRowsEcho = showAffRows(aaRowsEchoList);
+check(
+  aaRowsEcho === "2:flat:1,1,cc;big:2,1,4,5,6,0,dd,0",
+  `aff enum nested rows echo ${aaRowsEcho}`,
+);
+console.log(`wasm_aff_enum_nested_rows_echo=${aaRowsEcho}`);
+if (aaRowsEchoList.ptr) e.octo_free(aaRowsEchoList.ptr);
+const aaOptRowsText = allocString("ee");
+const aaOptRowsIn = allocQwordRows(
+  [
+    [0, 2, 1, 1, aaOptRowsText.ptr, aaOptRowsText.len, 0, 0, 0, 0, 0],
+    [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  ],
+  11,
+);
+e.wasm_aff_enum_nested_opt_rows_echo(aaRowsOut, aaOptRowsIn.ptr, BigInt(aaOptRowsIn.len));
+const aaOptRowsList = readCList(aaRowsOut);
+const aaOptRowsEcho = showAffOptRows(aaOptRowsList);
+check(
+  aaOptRowsEcho === "2:some:flat:1,1,ee;none:0,0,0,0,0,0,0,0,0,0",
+  `aff enum nested opt rows echo ${aaOptRowsEcho}`,
+);
+console.log(`wasm_aff_enum_nested_opt_rows_echo=${aaOptRowsEcho}`);
+if (aaOptRowsList.ptr) e.octo_free(aaOptRowsList.ptr);
+e.octo_free(aaRowsOut);
+e.octo_free(aaOut);
+
 e.octo_free(nsOut);
 
 e.octo_free(nnOut);

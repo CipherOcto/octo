@@ -359,7 +359,14 @@ structural tuple, and fixed-width scalar vector variant fields flattened to
 one C word per scalar leaf (leaf-count `%T.CEnum_<Name>` rows, shared SysV
 placement, recursive LLVM field conversion, leaf-flag owned normalization and
 list strides, resolver acceptance and updated hints, LLVM/owned differential
-fixtures) with 12 `wasm_enum_nested_*` exports.
+fixtures) with 12 `wasm_enum_nested_*` exports, and D437 extends
+affine-payload user enums to nested scalar user struct, scalar structural
+tuple, and fixed-width scalar vector variant fields alongside `Str` fields
+flattened to one C word per scalar leaf (leaf-count
+`%T.CEnumAffine_<Name>` rows, shared SysV placement, recursive LLVM field
+conversion, leaf-flag owned normalization and list strides, resolver
+acceptance and updated hints, LLVM/owned differential fixtures) with 12
+`wasm_aff_enum_nested_*` exports.
 
 The canonical pipeline is:
 
@@ -373,7 +380,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-31, current D436 suite):
+Measured on the current host (2026-12-31, current D437 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -393,13 +400,13 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 577 |
+| compiler unit tests | 581 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
 | trace cases | 48 |
 | prove cases | 240 |
-| wasm C exports | 484 |
+| wasm C exports | 496 |
 <!-- octo-dev counts end -->
 
 Self-contained verification commands:
@@ -2253,6 +2260,21 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   dedicated top-level struct/tuple option/result paths keep handling those
   outer shapes. C list strides are 40/32/48 bytes for 5/4/6-word rows
   against matching internal layout strides.
+- **Nested scalar affine enum field pitfalls (D437):**
+  affine user enum variant fields may be `Str` or any
+  `is_c_abi_scalar_struct_field_type` scalar field (nested scalar user struct,
+  scalar structural tuple, fixed-width scalar vector `1..=16`), with at least
+  one `Str` field somewhere; row width is
+  `(1 + max flattened payload words).max(3)` where `Str` counts two words and
+  each scalar leaf one. LLVM flattens/rebuilds nested fields through the D435
+  scalar field helpers and recurses the struct/tuple/vector collectors into
+  affine enum variant fields; owned `x86_64.rs` copies flattened leaf words
+  directly (no structural conversion) using leaf `Bool` flags to normalize
+  nested `Bool` leaves, and export wrappers rebase `enum_temp_base` to
+  `conv_base + 8 * conv_depth` with `32 * (enum_depth + 1)` extra frame bytes
+  so wide affine-enum wrappers do not scribble the spill area. Affine
+  struct/tuple, `Option`/`Result`, list, user-enum, or out-of-range fields stay
+  rejected with `E0009`.
 - **Nested scalar enum field pitfalls (D436):**
   scalar user enum variant fields may be `Int`, `Bool`, nested scalar user
   structs, scalar structural tuples, or fixed-width scalar vectors (`1..=16`)
@@ -2663,7 +2685,10 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   per leaf with flattened out-pointer-plus-row-word arguments), and
   scalar-payload user enums with nested scalar struct, tuple, and vector
   variant fields (D436: leaf-count rows and 64/72-byte C list strides with
-  flattened out-pointer-plus-row-word arguments), use
+  flattened out-pointer-plus-row-word arguments), and affine-payload user enums
+  with nested scalar struct, tuple, vector, and `Str` fields (D437: per-shape
+  leaf-count rows and 72/80/88-byte C list strides with flattened
+  out-pointer-plus-row-word arguments), use
   the same 24-byte or widened out buffer convention and
   flattened `(tag, inner tag, payload)` JS arguments, normalizing outer/inner
   tags and `Bool` payloads and zeroing inactive `None` inner words in both
@@ -3146,14 +3171,22 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D436 is the latest recorded slice (scalar-payload user enums with nested
+D437 is the latest recorded slice (affine-payload user enums with nested
 scalar user struct, scalar structural tuple, and fixed-width scalar vector
-variant fields flattened to one C word per scalar leaf: leaf-count
-`%T.CEnum_<Name>` rows and shared SysV placement, recursive LLVM field
-conversion, leaf-flag owned normalization and list strides, resolver
-acceptance and updated hints, LLVM/owned backend differential fixtures, and 12
-new `wasm_enum_nested_*` exports with host checks and refreshed snapshots),
-following D435 (scalar user structs with nested scalar user
+variant fields alongside `Str` fields flattened to one C word per scalar leaf:
+leaf-count `%T.CEnumAffine_<Name>` rows and shared SysV placement, recursive
+LLVM field conversion, leaf-flag owned normalization and list strides, export
+wrapper `enum_temp_base` frame rebasing, resolver acceptance and updated
+hints, LLVM/owned backend differential fixtures, and 12 new
+`wasm_aff_enum_nested_*` exports with host checks and refreshed snapshots),
+following D436 (scalar-payload user enums with nested scalar user struct,
+scalar structural tuple, and fixed-width scalar vector variant fields
+flattened to one C word per scalar leaf: leaf-count `%T.CEnum_<Name>` rows and
+shared SysV placement, recursive LLVM field conversion, leaf-flag owned
+normalization and list strides, resolver acceptance and updated hints,
+LLVM/owned backend differential fixtures, and 12 new `wasm_enum_nested_*`
+exports with host checks and refreshed snapshots), following D435 (scalar
+user structs with nested scalar user
 struct, scalar structural tuple, and fixed-width scalar vector fields flattened
 to one C word per scalar leaf: leaf-count `%T.CStruct_<Name>` rows and SysV
 placement, recursive LLVM field conversion, leaf-flag owned normalization and

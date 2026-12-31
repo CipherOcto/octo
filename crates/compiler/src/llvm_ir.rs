@@ -2495,7 +2495,10 @@ fn collect_c_abi_scalar_structs(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<S
                 }
             }
         }
-        Ty::Enum(name) if is_c_abi_scalar_user_enum_type(ty, defs) => {
+        Ty::Enum(name)
+            if is_c_abi_scalar_user_enum_type(ty, defs)
+                || is_c_abi_affine_user_enum_type(ty, defs) =>
+        {
             if let Some(def) = defs.enum_def(name) {
                 for variant in &def.variants {
                     for field in &variant.fields {
@@ -2542,7 +2545,10 @@ fn collect_c_abi_scalar_tuples(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<us
                 }
             }
         }
-        Ty::Enum(name) if is_c_abi_scalar_user_enum_type(ty, defs) => {
+        Ty::Enum(name)
+            if is_c_abi_scalar_user_enum_type(ty, defs)
+                || is_c_abi_affine_user_enum_type(ty, defs) =>
+        {
             if let Some(def) = defs.enum_def(name) {
                 for variant in &def.variants {
                     for field in &variant.fields {
@@ -2589,7 +2595,10 @@ fn collect_c_abi_scalar_vectors(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<u
                 }
             }
         }
-        Ty::Enum(name) if is_c_abi_scalar_user_enum_type(ty, defs) => {
+        Ty::Enum(name)
+            if is_c_abi_scalar_user_enum_type(ty, defs)
+                || is_c_abi_affine_user_enum_type(ty, defs) =>
+        {
             if let Some(def) = defs.enum_def(name) {
                 for variant in &def.variants {
                     for field in &variant.fields {
@@ -5085,10 +5094,11 @@ impl Codegen<'_> {
     }
 
     /// Emit the flattened C payload words for one affine user-enum variant
-    /// from the internal enum value (D346, D431), zero-padding through
-    /// `payload_words`. Unit variants produce all zeros, `Int` copies, `Bool`
-    /// zero-extends, and each active `Str` field transfers an owned buffer or
-    /// clones a borrowed literal through `octo_str_clone`.
+    /// from the internal enum value (D346, D431, D437), zero-padding through
+    /// `payload_words`. Unit variants produce all zeros, each active `Str`
+    /// field transfers an owned buffer or clones a borrowed literal through
+    /// `octo_str_clone`, and every scalar field (`Int`/`Bool` or nested
+    /// scalar user struct/tuple/vector) flattens through the D435 helper.
     #[allow(clippy::too_many_arguments)]
     fn emit_cabi_affine_user_enum_variant_words(
         &mut self,
@@ -5122,90 +5132,78 @@ impl Codegen<'_> {
                 Value::from(payload_struct.clone()),
                 field_index as u32,
             ));
-            match field_ty {
-                Ty::Int => words.push(field),
-                Ty::Bool => {
-                    let extended = self.new_temp();
-                    self.ins(Instruction::zext(
-                        extended.clone(),
-                        Type::I1,
-                        Value::from(field),
-                        Type::I64,
-                    ));
-                    words.push(extended);
-                }
-                Ty::Str => {
-                    let ptr = self.new_temp();
-                    self.ins(Instruction::extract_value(
-                        ptr.clone(),
-                        Type::named("%T.Str"),
-                        Value::from(field.clone()),
-                        0,
-                    ));
-                    let len = self.new_temp();
-                    self.ins(Instruction::extract_value(
-                        len.clone(),
-                        Type::named("%T.Str"),
-                        Value::from(field.clone()),
-                        1,
-                    ));
-                    let owned = self.new_temp();
-                    self.ins(Instruction::extract_value(
-                        owned.clone(),
-                        Type::named("%T.Str"),
-                        Value::from(field),
-                        2,
-                    ));
-                    let owned_label = self.new_label("cabi_affenum_owned");
-                    let clone_label = self.new_label("cabi_affenum_clone");
-                    let merge_label = self.new_label("cabi_affenum_str");
-                    self.ins(Instruction::cond_br(
-                        Value::from(owned),
-                        owned_label.clone(),
-                        clone_label.clone(),
-                    ));
-                    self.begin_block(&owned_label);
-                    let ptr_int = self.new_temp();
-                    self.ins(Instruction::ptrtoint(
-                        ptr_int.clone(),
-                        Value::from(ptr.clone()),
-                        Type::I64,
-                    ));
-                    let owned_pred = self.current_block.clone();
-                    self.ins(Instruction::br(merge_label.clone()));
-                    self.begin_block(&clone_label);
-                    let cloned = self.new_temp();
-                    self.ins(Instruction::call(
-                        Some(cloned.clone()),
-                        RetType::plain(Type::Ptr),
-                        Value::global("@octo_str_clone"),
-                        vec![
-                            ir::CallArg::new(Type::Ptr, Value::from(ptr)),
-                            ir::CallArg::new(Type::I64, Value::from(len.clone())),
-                        ],
-                    ));
-                    let cloned_int = self.new_temp();
-                    self.ins(Instruction::ptrtoint(
-                        cloned_int.clone(),
-                        Value::from(cloned),
-                        Type::I64,
-                    ));
-                    let clone_pred = self.current_block.clone();
-                    self.ins(Instruction::br(merge_label.clone()));
-                    self.begin_block(&merge_label);
-                    let word = self.new_temp();
-                    self.ins(Instruction::phi(
-                        word.clone(),
-                        Type::I64,
-                        vec![
-                            (Value::from(ptr_int), owned_pred),
-                            (Value::from(cloned_int), clone_pred),
-                        ],
-                    ));
-                    words.push(word);
-                    words.push(len);
-                }
-                _ => unreachable!("resolver restricts C ABI affine user enum payloads"),
+            if *field_ty == Ty::Str {
+                let ptr = self.new_temp();
+                self.ins(Instruction::extract_value(
+                    ptr.clone(),
+                    Type::named("%T.Str"),
+                    Value::from(field.clone()),
+                    0,
+                ));
+                let len = self.new_temp();
+                self.ins(Instruction::extract_value(
+                    len.clone(),
+                    Type::named("%T.Str"),
+                    Value::from(field.clone()),
+                    1,
+                ));
+                let owned = self.new_temp();
+                self.ins(Instruction::extract_value(
+                    owned.clone(),
+                    Type::named("%T.Str"),
+                    Value::from(field),
+                    2,
+                ));
+                let owned_label = self.new_label("cabi_affenum_owned");
+                let clone_label = self.new_label("cabi_affenum_clone");
+                let merge_label = self.new_label("cabi_affenum_str");
+                self.ins(Instruction::cond_br(
+                    Value::from(owned),
+                    owned_label.clone(),
+                    clone_label.clone(),
+                ));
+                self.begin_block(&owned_label);
+                let ptr_int = self.new_temp();
+                self.ins(Instruction::ptrtoint(
+                    ptr_int.clone(),
+                    Value::from(ptr.clone()),
+                    Type::I64,
+                ));
+                let owned_pred = self.current_block.clone();
+                self.ins(Instruction::br(merge_label.clone()));
+                self.begin_block(&clone_label);
+                let cloned = self.new_temp();
+                self.ins(Instruction::call(
+                    Some(cloned.clone()),
+                    RetType::plain(Type::Ptr),
+                    Value::global("@octo_str_clone"),
+                    vec![
+                        ir::CallArg::new(Type::Ptr, Value::from(ptr)),
+                        ir::CallArg::new(Type::I64, Value::from(len.clone())),
+                    ],
+                ));
+                let cloned_int = self.new_temp();
+                self.ins(Instruction::ptrtoint(
+                    cloned_int.clone(),
+                    Value::from(cloned),
+                    Type::I64,
+                ));
+                let clone_pred = self.current_block.clone();
+                self.ins(Instruction::br(merge_label.clone()));
+                self.begin_block(&merge_label);
+                let word = self.new_temp();
+                self.ins(Instruction::phi(
+                    word.clone(),
+                    Type::I64,
+                    vec![
+                        (Value::from(ptr_int), owned_pred),
+                        (Value::from(cloned_int), clone_pred),
+                    ],
+                ));
+                words.push(word);
+                words.push(len);
+            } else {
+                words.extend(self.emit_cabi_scalar_struct_field_words(field_ty, &field));
             }
         }
         while words.len() < payload_words {
@@ -5214,12 +5212,12 @@ impl Codegen<'_> {
         words
     }
 
-    /// Convert an internal affine-payload user enum (`Ty::Enum`, D346, D431)
-    /// to its C-ABI row (`%T.CEnumAffine` or `%T.CEnumAffine_<Name>`). Word 0
-    /// is the variant index; payload words flatten each variant's fields in
-    /// declaration order (`Int`/`Bool` one word, `Str` two words), zeroing
-    /// absent/inactive words. Tags outside `0..variant_count-1` normalize to
-    /// the last variant.
+    /// Convert an internal affine-payload user enum (`Ty::Enum`, D346, D431,
+    /// D437) to its C-ABI row (`%T.CEnumAffine` or `%T.CEnumAffine_<Name>`).
+    /// Word 0 is the variant index; payload words flatten each variant's
+    /// fields in declaration order (one word per scalar leaf, two per `Str`),
+    /// zeroing absent/inactive words. Tags outside `0..variant_count-1`
+    /// normalize to the last variant.
     fn emit_cabi_affine_user_enum_from_octo(&mut self, ty: &Ty, value: &str) -> String {
         let Ty::Enum(name) = ty else {
             unreachable!("C ABI affine user enum conversion requires an enum type");
@@ -5335,11 +5333,12 @@ impl Codegen<'_> {
     }
 
     /// Convert a C-ABI `%T.CEnumAffine` or `%T.CEnumAffine_<Name>` row to an
-    /// internal affine-payload user enum (D346, D431). Tags `0..variant_count-1`
-    /// select their variant; other tags normalize to the last variant. Each
-    /// variant reads its fields from the flattened C payload words: `Bool`
-    /// payloads normalize non-zero to `true`, and each active `Str` field
-    /// transfers its ptr/len pair into an owning `%T.Str`.
+    /// internal affine-payload user enum (D346, D431, D437). Tags
+    /// `0..variant_count-1` select their variant; other tags normalize to the
+    /// last variant. Each variant reads its fields from the flattened C
+    /// payload words: scalar fields (`Int`/`Bool` or nested scalar user
+    /// struct/tuple/vector) rebuild through the D435 helper, and each active
+    /// `Str` field transfers its ptr/len pair into an owning `%T.Str`.
     fn emit_octo_affine_user_enum_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
         let Ty::Enum(name) = ty else {
             unreachable!("C ABI affine user enum conversion requires an enum type");
@@ -5379,89 +5378,75 @@ impl Codegen<'_> {
             let mut payload = "undef".to_string();
             let mut word = 0usize;
             for (field_index, field_ty) in variant.fields.iter().enumerate() {
-                let (field_ll, field_value) = match field_ty {
-                    Ty::Int => {
-                        let raw = self.new_temp();
-                        self.ins(Instruction::extract_value(
-                            raw.clone(),
-                            Type::named(cabi.clone()),
-                            Value::from(value),
-                            (1 + word) as u32,
-                        ));
-                        word += 1;
-                        (Type::I64, raw)
-                    }
-                    Ty::Bool => {
-                        let raw = self.new_temp();
-                        self.ins(Instruction::extract_value(
-                            raw.clone(),
-                            Type::named(cabi.clone()),
-                            Value::from(value),
-                            (1 + word) as u32,
-                        ));
-                        word += 1;
-                        let flag = self.new_temp();
-                        self.ins(Instruction::icmp(
-                            flag.clone(),
-                            CmpPred::Ne,
-                            Type::I64,
-                            Value::from(raw),
-                            Value::from("0"),
-                        ));
-                        (Type::I1, flag)
-                    }
-                    Ty::Str => {
-                        let raw_ptr = self.new_temp();
-                        self.ins(Instruction::extract_value(
-                            raw_ptr.clone(),
-                            Type::named(cabi.clone()),
-                            Value::from(value),
-                            (1 + word) as u32,
-                        ));
-                        let raw_len = self.new_temp();
-                        self.ins(Instruction::extract_value(
-                            raw_len.clone(),
-                            Type::named(cabi.clone()),
-                            Value::from(value),
-                            (2 + word) as u32,
-                        ));
-                        word += 2;
-                        let ptr = self.new_temp();
-                        self.ins(Instruction::inttoptr(
-                            ptr.clone(),
-                            Value::from(raw_ptr),
-                            Type::Ptr,
-                        ));
-                        let s0 = self.new_temp();
-                        self.ins(Instruction::insert_value(
-                            s0.clone(),
-                            Type::named("%T.Str"),
-                            Value::from("undef"),
-                            Type::Ptr,
-                            Value::from(ptr),
-                            0,
-                        ));
-                        let s1 = self.new_temp();
-                        self.ins(Instruction::insert_value(
-                            s1.clone(),
-                            Type::named("%T.Str"),
-                            Value::from(s0),
-                            Type::I64,
-                            Value::from(raw_len),
-                            1,
-                        ));
-                        let s2 = self.new_temp();
-                        self.ins(Instruction::insert_value(
-                            s2.clone(),
-                            Type::named("%T.Str"),
-                            Value::from(s1),
-                            Type::I1,
-                            Value::from("true"),
-                            2,
-                        ));
-                        (Type::named("%T.Str"), s2)
-                    }
-                    _ => unreachable!("resolver restricts C ABI affine user enum payloads"),
+                let (field_ll, field_value) = if *field_ty == Ty::Str {
+                    let raw_ptr = self.new_temp();
+                    self.ins(Instruction::extract_value(
+                        raw_ptr.clone(),
+                        Type::named(cabi.clone()),
+                        Value::from(value),
+                        (1 + word) as u32,
+                    ));
+                    let raw_len = self.new_temp();
+                    self.ins(Instruction::extract_value(
+                        raw_len.clone(),
+                        Type::named(cabi.clone()),
+                        Value::from(value),
+                        (2 + word) as u32,
+                    ));
+                    word += 2;
+                    let ptr = self.new_temp();
+                    self.ins(Instruction::inttoptr(
+                        ptr.clone(),
+                        Value::from(raw_ptr),
+                        Type::Ptr,
+                    ));
+                    let s0 = self.new_temp();
+                    self.ins(Instruction::insert_value(
+                        s0.clone(),
+                        Type::named("%T.Str"),
+                        Value::from("undef"),
+                        Type::Ptr,
+                        Value::from(ptr),
+                        0,
+                    ));
+                    let s1 = self.new_temp();
+                    self.ins(Instruction::insert_value(
+                        s1.clone(),
+                        Type::named("%T.Str"),
+                        Value::from(s0),
+                        Type::I64,
+                        Value::from(raw_len),
+                        1,
+                    ));
+                    let s2 = self.new_temp();
+                    self.ins(Instruction::insert_value(
+                        s2.clone(),
+                        Type::named("%T.Str"),
+                        Value::from(s1),
+                        Type::I1,
+                        Value::from("true"),
+                        2,
+                    ));
+                    (Type::named("%T.Str"), s2)
+                } else {
+                    let leaves = c_abi_scalar_struct_field_leaf_count(field_ty, self.defs)
+                        .expect("validated affine user enum scalar field");
+                    let raw_words: Vec<String> = (0..leaves)
+                        .map(|leaf| {
+                            let raw = self.new_temp();
+                            self.ins(Instruction::extract_value(
+                                raw.clone(),
+                                Type::named(cabi.clone()),
+                                Value::from(value),
+                                (1 + word + leaf) as u32,
+                            ));
+                            raw
+                        })
+                        .collect();
+                    word += leaves;
+                    let rebuilt =
+                        self.emit_octo_scalar_struct_field_from_words(field_ty, &raw_words);
+                    (Type::from(llvm_ty(field_ty)), rebuilt)
                 };
                 let next = self.new_temp();
                 self.ins(Instruction::insert_value(
@@ -18373,6 +18358,66 @@ mod tests {
         assert!(
             wasm_library.contains("define %T.CEnumAffine_Payload @make_wide(i1 zeroext %arg0)")
         );
+    }
+
+    #[test]
+    fn emits_c_abi_nested_scalar_affine_user_enum_field_values() {
+        let program = crate::compile_to_mir(
+            "struct Inner:\n    a: Int\n    b: Bool\n\nstruct S:\n    p: (Int, Bool)\n    y: Vector[Int, 3]\n\nenum AE:\n    Empty\n    Text(Str)\n    Flat(Int, Bool, Str)\n    Nested(Inner, Str)\n    Tup((Int, Bool, Int), Str)\n    Vec(Vector[Bool, 2], Str)\n    Big(S, Str, Bool)\n\nextern \"C\":\n    def host_ae(x: AE) -> AE\n    def host_opt(x: Option[AE]) -> Option[AE]\n    def host_res(x: Result[AE, Int]) -> Result[AE, Int]\n    def host_rows(xs: List[AE]) -> List[AE]\n\nexport \"C\" def ae_echo(x: AE) -> AE:\n    return x\n\nexport \"C\" def ae_make() -> AE:\n    return AE.Big(S((7, True), [1, 2, 3]), \"a\" + \"b\", True)\n\nexport \"C\" def ae_make_flat() -> AE:\n    return AE.Flat(5, True, \"c\" + \"d\")\n\nexport \"C\" def ae_desc(x: AE) -> Int:\n    match x:\n        case AE.Empty:\n            return 0\n        case AE.Text(s):\n            return len(s)\n        case AE.Flat(a, b, s):\n            return a + len(s)\n        case AE.Nested(i, s):\n            return i.a + len(s)\n        case AE.Tup(t, s):\n            return t.0 + len(s)\n        case AE.Vec(v, s):\n            return len(s)\n        case AE.Big(st, s, f):\n            return st.p.0 + len(s)\n\nexport \"C\" def opt_echo(x: Option[AE]) -> Option[AE]:\n    return x\n\nexport \"C\" def res_echo(x: Result[AE, Int]) -> Result[AE, Int]:\n    return x\n\nexport \"C\" def rows_echo(xs: List[AE]) -> List[AE]:\n    return xs\n\ndef main():\n    y: AE = host_ae(AE.Big(S((7, True), [1, 2, 3]), \"e\" + \"f\", True))\n    print(ae_desc(y))\n    o: Option[AE] = host_opt(Some(AE.Flat(5, True, \"g\" + \"h\")))\n    match o:\n        case Some(v):\n            print(ae_desc(v))\n        case None:\n            print(-1)\n    rows: List[AE] = [AE.Vec([True, False], \"i\" + \"j\")]\n    out_rows: List[AE] = host_rows(rows)\n    print(len(out_rows))\n",
+            "test.octo",
+        )
+        .expect("compile nested scalar affine user enum fixture");
+        let library = emit_library(&program);
+        for ty in [
+            "%T.CEnumAffine_AE = type { i64, i64, i64, i64, i64, i64, i64, i64, i64 }",
+            "%T.COptionEnum_AE = type { i64, i64, i64, i64, i64, i64, i64, i64, i64, i64 }",
+            "%T.CResultEnum_AE_Int = type { i64, i64, i64, i64, i64, i64, i64, i64, i64, i64 }",
+            "%T.CStruct_Inner = type { i64, i64 }",
+            "%T.CStruct_S = type { i64, i64, i64, i64, i64 }",
+            "%T.CTuple2 = type { i64, i64 }",
+            "%T.CTuple3 = type { i64, i64, i64 }",
+            "%T.CVector_2 = type { i64, i64 }",
+            "%T.CVector_3 = type { i64, i64, i64 }",
+        ] {
+            assert!(library.contains(ty), "missing {ty}");
+        }
+        assert!(!library.contains("%T.CEnumAffine = type"));
+        assert!(library.contains(
+            "declare void @host_ae(ptr sret(%T.CEnumAffine_AE) align 8, ptr byval(%T.CEnumAffine_AE) align 8)"
+        ));
+        assert!(library.contains(
+            "declare void @host_opt(ptr sret(%T.COptionEnum_AE) align 8, ptr byval(%T.COptionEnum_AE) align 8)"
+        ));
+        assert!(library.contains(
+            "declare void @host_res(ptr sret(%T.CResultEnum_AE_Int) align 8, ptr byval(%T.CResultEnum_AE_Int) align 8)"
+        ));
+        assert!(library.contains("declare %T.CList @host_rows(%T.CList)"));
+        assert!(library.contains(
+            "define void @ae_echo(ptr sret(%T.CEnumAffine_AE) align 8 %sret, ptr byval(%T.CEnumAffine_AE) align 8 %arg0)"
+        ));
+        assert!(
+            library.contains("define void @ae_make(ptr sret(%T.CEnumAffine_AE) align 8 %sret)")
+        );
+        assert!(library.contains("define void @opt_echo(ptr sret(%T.COptionEnum_AE)"));
+        assert!(library.contains("define void @res_echo(ptr sret(%T.CResultEnum_AE_Int)"));
+        assert!(library.contains("define %T.CList @rows_echo(%T.CList %arg0)"));
+        assert!(library.contains("call ptr @octo_str_clone"));
+        assert!(library.contains("zext i1"));
+        assert!(library.contains("icmp ne i64"));
+        let executable = emit(&program);
+        assert!(
+            executable.contains(
+                "%T.CEnumAffine_AE = type { i64, i64, i64, i64, i64, i64, i64, i64, i64 }"
+            )
+        );
+        assert!(executable.contains("call void @host_ae(ptr sret(%T.CEnumAffine_AE)"));
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(
+            wasm_library.contains(
+                "%T.CEnumAffine_AE = type { i64, i64, i64, i64, i64, i64, i64, i64, i64 }"
+            )
+        );
+        assert!(wasm_library.contains("\"wasm-export-name\"=\"ae_echo\""));
     }
 
     #[test]

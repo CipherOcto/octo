@@ -1182,6 +1182,11 @@ semantics, tests, and measurements.
      nested scalar user struct, scalar structural tuple, and fixed-width
      scalar vector variant fields flattened to one C word per scalar leaf with
      leaf-count `%T.CEnum_<Name>` rows, shared SysV placement, recursive field
+     conversion, LLVM/owned differential fixtures, and wasm fixtures, and D437
+     extends affine-payload user enums to nested scalar user struct, scalar
+     structural tuple, and fixed-width scalar vector variant fields alongside
+     `Str` fields flattened to one C word per scalar leaf with leaf-count
+     `%T.CEnumAffine_<Name>` rows, shared SysV placement, recursive field
      conversion, LLVM/owned differential fixtures, and wasm fixtures.
      The complete
      remaining owned-backend completeness inventory (structural capacity,

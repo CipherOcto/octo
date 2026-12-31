@@ -668,9 +668,10 @@ fn is_c_abi_affine_user_enum_payload(ty: &Type) -> bool {
     }
 }
 
-/// True for a user enum with the D346/D431 affine C-ABI profile: at least
-/// one variant, every variant field is `Int`/`Bool`/`Str`, and at least one
-/// field somewhere is `Str`.
+/// True for a user enum with the D346/D431/D437 affine C-ABI profile: at
+/// least one variant, every variant field is `Str` or a nested scalar user
+/// struct, scalar structural tuple, fixed-width scalar vector, `Int`, or
+/// `Bool`, and at least one field somewhere is `Str`.
 fn is_c_abi_affine_user_enum(ty: &Type) -> bool {
     let Type::Enum { variants, .. } = ty else {
         return false;
@@ -679,7 +680,7 @@ fn is_c_abi_affine_user_enum(ty: &Type) -> bool {
         && variants.iter().all(|fields| {
             fields
                 .iter()
-                .all(|field| matches!(field, Type::Int | Type::Bool | Type::Str))
+                .all(|field| *field == Type::Str || is_c_abi_scalar_struct_field_type(field))
         })
         && variants
             .iter()
@@ -3722,6 +3723,68 @@ mod tests {
             }
             .export_signature(AbiFlavor::C, "affine_enum_payload")
             .expect("affine user enum payload C signature");
+            assert_eq!(sig.params[0].abi_class, class);
+            assert_eq!(sig.params[0].ownership, AbiOwnership::Owned);
+            assert_eq!(sig.ret_class, class);
+            assert_eq!(sig.ret_ownership, AbiOwnership::CallerOwned);
+        }
+        // D437: affine user enums with nested scalar struct/tuple/vector
+        // fields stay affine and owned/caller-owned across values,
+        // Option/Result payloads, and list rows.
+        let nested_affine_enum = Type::Enum {
+            name: "AEMsg".to_string(),
+            variants: vec![
+                vec![],
+                vec![Type::Str],
+                vec![
+                    Type::Struct {
+                        name: "Inner".to_string(),
+                        fields: vec![Type::Int, Type::Bool],
+                    },
+                    Type::Str,
+                    Type::Tuple(vec![Type::Int, Type::Bool]),
+                    Type::Vector {
+                        elem: VectorElem::Bool,
+                        lanes: 2,
+                    },
+                ],
+            ],
+        };
+        for (ty, class) in [
+            (nested_affine_enum.clone(), AbiClass::AffineUserEnum),
+            (
+                Type::Option(Box::new(nested_affine_enum.clone())),
+                AbiClass::EnumOption,
+            ),
+            (
+                Type::Result(
+                    Box::new(nested_affine_enum.clone()),
+                    Box::new(nested_affine_enum.clone()),
+                ),
+                AbiClass::EnumResult,
+            ),
+            (
+                Type::List(Box::new(nested_affine_enum.clone())),
+                AbiClass::List,
+            ),
+            (
+                Type::List(Box::new(Type::Option(Box::new(nested_affine_enum.clone())))),
+                AbiClass::List,
+            ),
+        ] {
+            let sig = Function {
+                symbol: "octo_fn_nested_affine_enum".to_string(),
+                entry: 0,
+                params: vec![(VReg(0), ty.clone())],
+                ret_ty: ty,
+                blocks: vec![Block {
+                    id: 0,
+                    insts: Vec::new(),
+                    terminator: Terminator::Return(None),
+                }],
+            }
+            .export_signature(AbiFlavor::C, "nested_affine_enum")
+            .expect("nested affine enum C signature");
             assert_eq!(sig.params[0].abi_class, class);
             assert_eq!(sig.params[0].ownership, AbiOwnership::Owned);
             assert_eq!(sig.ret_class, class);

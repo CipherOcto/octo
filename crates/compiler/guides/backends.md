@@ -343,6 +343,21 @@
     (`c_abi_scalar_user_enum_variant_leaf_bools`) and narrow paths by the
     single leaf flag. Internal payload qword order equals flattened C leaf
     order.
+  - D437 extends affine-payload user enums to nested scalar user struct,
+    scalar structural tuple, and fixed-width scalar vector variant fields
+    alongside `Str` fields (`1 <= N <= 16`). `abi.rs`/`machine_ir.rs` accept
+    each variant field as `Str` or `is_c_abi_scalar_struct_field_type` with at
+    least one `Str` field somewhere, and row widths sum per-field words
+    (`Str` two, scalar fields their leaf count) for
+    `(1 + max_payload).max(3)`; LLVM flattens/rebuilds nested fields through
+    `emit_cabi_scalar_struct_field_words`/
+    `emit_octo_scalar_struct_field_from_words` and recurses the
+    struct/tuple/vector collectors through affine enum variant fields. Owned
+    `x86_64.rs` mirrors the field predicate/width, copies and normalizes
+    flattened leaf words via the shared scalar leaf `Bool` helpers, and
+    export wrappers rebase `enum_temp_base` to `conv_base + 8 * conv_depth`
+    with `32 * (enum_depth + 1)` extra frame bytes to avoid spill overwrites.
+    Internal payload qword order equals flattened C leaf order.
   - D435 extends scalar user structs to nested scalar user struct, scalar
     structural tuple, and fixed-width scalar vector fields (`1 <= N <= 16`).
     `abi.rs` adds leaf-count descriptors

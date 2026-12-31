@@ -32132,3 +32132,634 @@ def main():
     let expected = "1105\n5120\n10020\n6\n2\n4\n1022\n1022\n2\n4\n-2\n";
     assert_eq!(stdout(&llvm_run), expected);
 }
+
+#[test]
+fn owned_library_exports_nested_scalar_affine_user_enums() {
+    let temp = TempDir::new("library-nested-scalar-affine-enums");
+    let source = temp.path().join("owned_nested_scalar_affine_enums.octo");
+    fs::write(
+        &source,
+        r#"struct Inner:
+    a: Int
+    b: Bool
+
+struct S:
+    p: (Int, Bool)
+    y: Vector[Int, 3]
+
+enum AE:
+    Empty
+    Text(Str)
+    Flat(Int, Bool, Str)
+    Nested(Inner, Str)
+    Tup((Int, Bool, Int), Str)
+    Vec(Vector[Bool, 2], Str)
+    Big(S, Str, Bool)
+
+export "C" def ae_echo(x: AE) -> AE:
+    return x
+
+export "C" def ae_make_empty() -> AE:
+    return AE.Empty
+
+export "C" def ae_make_text() -> AE:
+    return AE.Text("tx")
+
+export "C" def ae_make_flat() -> AE:
+    return AE.Flat(5, True, "fl")
+
+export "C" def ae_make_nested() -> AE:
+    return AE.Nested(Inner(4, True), "ne")
+
+export "C" def ae_make_tup() -> AE:
+    return AE.Tup((7, True, 2), "tu")
+
+export "C" def ae_make_vec() -> AE:
+    return AE.Vec([True, False], "ve")
+
+export "C" def ae_make_big() -> AE:
+    return AE.Big(S((7, True), [1, 2, 3]), "bg", True)
+
+def describe(x: AE) -> Int:
+    match x:
+        case AE.Empty:
+            return 0
+        case AE.Text(s):
+            return len(s)
+        case AE.Flat(a, b, s):
+            t: Int = a + len(s)
+            if b:
+                t += 10
+            return t
+        case AE.Nested(i, s):
+            t2: Int = i.a + len(s)
+            if i.b:
+                t2 += 100
+            return t2
+        case AE.Tup(tr, s):
+            t3: Int = tr.0 + tr.2 + len(s)
+            if tr.1:
+                t3 += 10
+            return t3
+        case AE.Vec(v, s):
+            t4: Int = len(s)
+            if v[0]:
+                t4 += 1
+            if v[1]:
+                t4 += 2
+            return t4
+        case AE.Big(st, s, f):
+            t5: Int = st.p.0 + st.y[0] + st.y[1] + st.y[2] + len(s)
+            if st.p.1:
+                t5 += 1000
+            if f:
+                t5 += 10000
+            return t5
+
+export "C" def ae_describe(x: AE) -> Int:
+    return describe(x)
+
+export "C" def oae_echo(x: Option[AE]) -> Option[AE]:
+    return x
+
+export "C" def oae_make_some() -> Option[AE]:
+    return Some(AE.Big(S((7, True), [1, 2, 3]), "bg", True))
+
+export "C" def oae_make_none() -> Option[AE]:
+    o: Option[AE] = None
+    return o
+
+export "C" def rae_echo(x: Result[AE, AE]) -> Result[AE, AE]:
+    return x
+
+export "C" def rae_make_ok() -> Result[AE, AE]:
+    return Ok(AE.Big(S((7, True), [1, 2, 3]), "bg", True))
+
+export "C" def rae_make_err() -> Result[AE, AE]:
+    return Err(AE.Nested(Inner(4, True), "ne"))
+
+export "C" def rows_echo(xs: List[AE]) -> List[AE]:
+    return xs
+
+export "C" def rows_make() -> List[AE]:
+    return [AE.Flat(1, True, "aa"), AE.Big(S((2, False), [3, 4, 5]), "bb", True)]
+
+export "C" def oae_rows_echo(xs: List[Option[AE]]) -> List[Option[AE]]:
+    return xs"#,
+    )
+    .expect("write nested scalar affine enum library fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let owned_archive = temp.path().join("libnestedscalaraffown.a");
+    let llvm_archive = temp.path().join("libnestedscalaraffllvm.a");
+    for (backend, archive) in [(Some("owned"), &owned_archive), (None, &llvm_archive)] {
+        let build = octo(backend)
+            .args([
+                "build",
+                source_str,
+                "--library",
+                "-o",
+                archive.to_str().unwrap(),
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "library build failed: {}",
+            stderr(&build)
+        );
+    }
+    let runtime = temp.path().join("libocto_runtime_host.a");
+    let runtime_build = octo(None)
+        .args(["runtime", "--host", "-o"])
+        .arg(&runtime)
+        .output()
+        .expect("octo runtime starts");
+    assert!(
+        runtime_build.status.success(),
+        "host runtime write failed: {}",
+        stderr(&runtime_build)
+    );
+    let host_source = temp.path().join("host.rs");
+    fs::write(
+        &host_source,
+        r##"#[repr(C)]
+#[derive(Clone, Copy)]
+struct CAE { w: [i64; 9] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct COpt { w: [i64; 10] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CList { ptr: *mut u8, len: i64 }
+unsafe extern "C" {
+    fn ae_echo(x: CAE) -> CAE;
+    fn ae_make_empty() -> CAE;
+    fn ae_make_text() -> CAE;
+    fn ae_make_flat() -> CAE;
+    fn ae_make_nested() -> CAE;
+    fn ae_make_tup() -> CAE;
+    fn ae_make_vec() -> CAE;
+    fn ae_make_big() -> CAE;
+    fn ae_describe(x: CAE) -> i64;
+    fn oae_echo(x: COpt) -> COpt;
+    fn oae_make_some() -> COpt;
+    fn oae_make_none() -> COpt;
+    fn rae_echo(x: COpt) -> COpt;
+    fn rae_make_ok() -> COpt;
+    fn rae_make_err() -> COpt;
+    fn rows_echo(xs: CList) -> CList;
+    fn rows_make() -> CList;
+    fn oae_rows_echo(xs: CList) -> CList;
+    fn octo_alloc(size: i64) -> *mut u8;
+    fn octo_free(ptr: *mut u8);
+    fn octo_runtime_finish();
+}
+fn alloc_str(s: &str) -> (i64, i64) {
+    let p = unsafe { octo_alloc(s.len() as i64) };
+    if !s.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), p, s.len()) };
+    }
+    (p as i64, s.len() as i64)
+}
+fn read_str(ptr: i64, len: i64) -> String {
+    let bytes = if ptr == 0 || len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(ptr as *const u8, len as usize) }.to_vec()
+    };
+    if ptr != 0 {
+        unsafe { octo_free(ptr as *mut u8) };
+    }
+    String::from_utf8(bytes).unwrap()
+}
+fn tail(words: &[i64]) -> String {
+    words.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(",")
+}
+fn show_ae(p: CAE) -> String {
+    let w = p.w;
+    match w[0] {
+        0 => format!("empty:{}", tail(&w[1..])),
+        1 => format!("text:{}:{}", read_str(w[1], w[2]), tail(&w[3..])),
+        2 => format!("flat:{},{},{}:{}", w[1], w[2], read_str(w[3], w[4]), tail(&w[5..])),
+        3 => format!("nested:{},{},{}:{}", w[1], w[2], read_str(w[3], w[4]), tail(&w[5..])),
+        4 => format!("tup:{},{},{},{}:{}", w[1], w[2], w[3], read_str(w[4], w[5]), tail(&w[6..])),
+        5 => format!("vec:{},{},{}:{}", w[1], w[2], read_str(w[3], w[4]), tail(&w[5..])),
+        _ => format!(
+            "big:{},{},{},{},{},{}:{}",
+            w[1], w[2], w[3], w[4], w[5], read_str(w[6], w[7]), w[8]
+        ),
+    }
+}
+fn show_opt(o: COpt) -> String {
+    if o.w[0] == 0 {
+        let mut w = [0i64; 9];
+        w.copy_from_slice(&o.w[1..10]);
+        format!("some:{}", show_ae(CAE { w }))
+    } else {
+        format!("none:{}", tail(&o.w[1..]))
+    }
+}
+fn show_res(r: COpt) -> String {
+    if r.w[0] == 0 {
+        let mut w = [0i64; 9];
+        w.copy_from_slice(&r.w[1..10]);
+        format!("ok:{}", show_ae(CAE { w }))
+    } else {
+        let mut w = [0i64; 9];
+        w.copy_from_slice(&r.w[1..10]);
+        format!("err:{}", show_ae(CAE { w }))
+    }
+}
+fn take_rows(list: CList) -> Vec<CAE> {
+    let rows = if list.len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(list.ptr as *const CAE, list.len as usize) }.to_vec()
+    };
+    if !list.ptr.is_null() {
+        unsafe { octo_free(list.ptr) };
+    }
+    rows
+}
+fn take_opt_rows(list: CList) -> Vec<COpt> {
+    let rows = if list.len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(list.ptr as *const COpt, list.len as usize) }.to_vec()
+    };
+    if !list.ptr.is_null() {
+        unsafe { octo_free(list.ptr) };
+    }
+    rows
+}
+fn rows_text(rows: &[CAE]) -> String {
+    format!(
+        "{}:{}",
+        rows.len(),
+        rows.iter().map(|r| show_ae(*r)).collect::<Vec<_>>().join(";")
+    )
+}
+fn opt_rows_text(rows: &[COpt]) -> String {
+    format!(
+        "{}:{}",
+        rows.len(),
+        rows.iter().map(|r| show_opt(*r)).collect::<Vec<_>>().join(";")
+    )
+}
+fn ae_empty() -> CAE { CAE { w: [0; 9] } }
+fn ae_text(s: &str) -> CAE {
+    let (p, l) = alloc_str(s);
+    let mut w = [0i64; 9];
+    w[0] = 1; w[1] = p; w[2] = l;
+    CAE { w }
+}
+fn ae_flat(a: i64, b: i64, s: &str) -> CAE {
+    let (p, l) = alloc_str(s);
+    let mut w = [0i64; 9];
+    w[0] = 2; w[1] = a; w[2] = b; w[3] = p; w[4] = l;
+    CAE { w }
+}
+fn ae_nested(a: i64, b: i64, s: &str) -> CAE {
+    let (p, l) = alloc_str(s);
+    let mut w = [0i64; 9];
+    w[0] = 3; w[1] = a; w[2] = b; w[3] = p; w[4] = l;
+    CAE { w }
+}
+fn ae_tup(a: i64, b: i64, c: i64, s: &str) -> CAE {
+    let (p, l) = alloc_str(s);
+    let mut w = [0i64; 9];
+    w[0] = 4; w[1] = a; w[2] = b; w[3] = c; w[4] = p; w[5] = l;
+    CAE { w }
+}
+fn ae_vec(a: i64, b: i64, s: &str) -> CAE {
+    let (p, l) = alloc_str(s);
+    let mut w = [0i64; 9];
+    w[0] = 5; w[1] = a; w[2] = b; w[3] = p; w[4] = l;
+    CAE { w }
+}
+fn ae_big(p0: i64, p1: i64, y0: i64, y1: i64, y2: i64, s: &str, f: i64) -> CAE {
+    let (p, l) = alloc_str(s);
+    let mut w = [0i64; 9];
+    w[0] = 6; w[1] = p0; w[2] = p1; w[3] = y0; w[4] = y1; w[5] = y2;
+    w[6] = p; w[7] = l; w[8] = f;
+    CAE { w }
+}
+fn opt_some(p: CAE) -> COpt {
+    let mut w = [0i64; 10];
+    w[1..10].copy_from_slice(&p.w);
+    COpt { w }
+}
+fn opt_none(v: i64) -> COpt {
+    let mut w = [0i64; 10];
+    w[0] = 1; w[1] = v;
+    COpt { w }
+}
+fn main() {
+    unsafe {
+        println!("make_empty={}", show_ae(ae_make_empty()));
+        println!("make_text={}", show_ae(ae_make_text()));
+        println!("make_flat={}", show_ae(ae_make_flat()));
+        println!("make_nested={}", show_ae(ae_make_nested()));
+        println!("make_tup={}", show_ae(ae_make_tup()));
+        println!("make_vec={}", show_ae(ae_make_vec()));
+        println!("make_big={}", show_ae(ae_make_big()));
+        println!("echo_empty={}", show_ae(ae_echo(ae_empty())));
+        println!("echo_text={}", show_ae(ae_echo(ae_text("hi"))));
+        println!("echo_flat={}", show_ae(ae_echo(ae_flat(5, 5, "fl"))));
+        println!("echo_nested={}", show_ae(ae_echo(ae_nested(4, 0, "ne"))));
+        println!("echo_tup={}", show_ae(ae_echo(ae_tup(7, 7, 2, "tu"))));
+        println!("echo_vec={}", show_ae(ae_echo(ae_vec(1, 0, "ve"))));
+        println!("echo_big={}", show_ae(ae_echo(ae_big(7, 1, 1, 2, 3, "bg", 3))));
+        println!("desc_empty={}", ae_describe(ae_empty()));
+        println!("desc_text={}", ae_describe(ae_text("tx")));
+        println!("desc_flat={}", ae_describe(ae_flat(5, 1, "fl")));
+        println!("desc_nested={}", ae_describe(ae_nested(4, 1, "ne")));
+        println!("desc_tup={}", ae_describe(ae_tup(7, 1, 2, "tu")));
+        println!("desc_vec={}", ae_describe(ae_vec(1, 0, "ve")));
+        println!("desc_big={}", ae_describe(ae_big(7, 1, 1, 2, 3, "bg", 1)));
+        println!("opt_echo_some={}", show_opt(oae_echo(opt_some(ae_big(7, 1, 1, 2, 3, "xy", 1)))));
+        println!("opt_echo_none={}", show_opt(oae_echo(opt_none(99))));
+        println!("opt_make_some={}", show_opt(oae_make_some()));
+        println!("opt_make_none={}", show_opt(oae_make_none()));
+        println!("res_echo_ok={}", show_res(rae_echo(opt_some(ae_flat(5, 1, "rs")))));
+        println!("res_echo_err={}", show_res(rae_echo(opt_none(0))));
+        println!("res_make_ok={}", show_res(rae_make_ok()));
+        println!("res_make_err={}", show_res(rae_make_err()));
+        println!("rows_echo={}", rows_text(&take_rows(rows_echo(rows_make()))));
+        println!("rows_make={}", rows_text(&take_rows(rows_make())));
+        let p = octo_alloc(3 * 72);
+        let rows = [ae_empty(), ae_flat(1, 1, "aa"), ae_big(2, 0, 3, 4, 5, "bb", 1)];
+        for (i, r) in rows.iter().enumerate() {
+            (p.add(i * 72) as *mut CAE).write(*r);
+        }
+        println!("rows_echo_in={}", rows_text(&take_rows(rows_echo(CList { ptr: p, len: 3 }))));
+        let p2 = octo_alloc(3 * 80);
+        let orows = [opt_some(ae_flat(1, 1, "cc")), opt_none(0), opt_some(ae_big(2, 1, 4, 5, 6, "dd", 0))];
+        for (i, r) in orows.iter().enumerate() {
+            (p2.add(i * 80) as *mut COpt).write(*r);
+        }
+        println!("opt_rows_echo={}", opt_rows_text(&take_opt_rows(oae_rows_echo(CList { ptr: p2, len: 3 }))));
+        octo_runtime_finish();
+    }
+}"##,
+    )
+    .expect("write nested scalar affine enum host fixture");
+    let owned_host = compile_host_exe(
+        &host_source,
+        &temp,
+        "static=nestedscalaraffown",
+        "host-owned",
+    );
+    let llvm_host = compile_host_exe(
+        &host_source,
+        &temp,
+        "static=nestedscalaraffllvm",
+        "host-llvm",
+    );
+    let owned_ran = Command::new(&owned_host).output().expect("owned host runs");
+    let llvm_ran = Command::new(&llvm_host).output().expect("llvm host runs");
+    assert_eq!(
+        owned_ran.status.code(),
+        Some(0),
+        "owned stderr: {}",
+        stderr(&owned_ran)
+    );
+    assert_eq!(stderr(&owned_ran), "");
+    assert_eq!(
+        llvm_ran.status.code(),
+        Some(0),
+        "llvm stderr: {}",
+        stderr(&llvm_ran)
+    );
+    assert_eq!(stderr(&llvm_ran), "");
+    assert_eq!(
+        stdout(&owned_ran),
+        stdout(&llvm_ran),
+        "owned and LLVM library host outputs differ"
+    );
+    let expected = "make_empty=empty:0,0,0,0,0,0,0,0\nmake_text=text:tx:0,0,0,0,0,0\nmake_flat=flat:5,1,fl:0,0,0,0\nmake_nested=nested:4,1,ne:0,0,0,0\nmake_tup=tup:7,1,2,tu:0,0,0\nmake_vec=vec:1,0,ve:0,0,0,0\nmake_big=big:7,1,1,2,3,bg:1\necho_empty=empty:0,0,0,0,0,0,0,0\necho_text=text:hi:0,0,0,0,0,0\necho_flat=flat:5,1,fl:0,0,0,0\necho_nested=nested:4,0,ne:0,0,0,0\necho_tup=tup:7,1,2,tu:0,0,0\necho_vec=vec:1,0,ve:0,0,0,0\necho_big=big:7,1,1,2,3,bg:1\ndesc_empty=0\ndesc_text=2\ndesc_flat=17\ndesc_nested=106\ndesc_tup=21\ndesc_vec=3\ndesc_big=11015\nopt_echo_some=some:big:7,1,1,2,3,xy:1\nopt_echo_none=none:0,0,0,0,0,0,0,0,0\nopt_make_some=some:big:7,1,1,2,3,bg:1\nopt_make_none=none:0,0,0,0,0,0,0,0,0\nres_echo_ok=ok:flat:5,1,rs:0,0,0,0\nres_echo_err=err:empty:0,0,0,0,0,0,0,0\nres_make_ok=ok:big:7,1,1,2,3,bg:1\nres_make_err=err:nested:4,1,ne:0,0,0,0\nrows_echo=2:flat:1,1,aa:0,0,0,0;big:2,0,3,4,5,bb:1\nrows_make=2:flat:1,1,aa:0,0,0,0;big:2,0,3,4,5,bb:1\nrows_echo_in=3:empty:0,0,0,0,0,0,0,0;flat:1,1,aa:0,0,0,0;big:2,0,3,4,5,bb:1\nopt_rows_echo=3:some:flat:1,1,cc:0,0,0,0;none:0,0,0,0,0,0,0,0,0;some:big:2,1,4,5,6,dd:0\n";
+    assert_eq!(stdout(&owned_ran), expected);
+    assert_eq!(stdout(&llvm_ran), expected);
+}
+
+#[test]
+fn owned_extern_c_nested_scalar_affine_user_enums_match_llvm() {
+    let temp = TempDir::new("extern-nested-scalar-affine-enums");
+    let bridge_source = temp.path().join("bridge.rs");
+    fs::write(
+        &bridge_source,
+        r##"#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CAE { pub w: [i64; 9] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct COpt { pub w: [i64; 10] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CList { pub ptr: *mut u8, pub len: i64 }
+unsafe extern "C" {
+    fn octo_alloc(size: i64) -> *mut u8;
+}
+fn alloc_str(s: &str) -> (i64, i64) {
+    let p = unsafe { octo_alloc(s.len() as i64) };
+    if !s.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), p, s.len()) };
+    }
+    (p as i64, s.len() as i64)
+}
+fn flat(a: i64, b: i64, s: &str) -> CAE {
+    let (p, l) = alloc_str(s);
+    let mut w = [0i64; 9];
+    w[0] = 2; w[1] = a; w[2] = b; w[3] = p; w[4] = l;
+    CAE { w }
+}
+fn big(p0: i64, p1: i64, y0: i64, y1: i64, y2: i64, s: &str, f: i64) -> CAE {
+    let (p, l) = alloc_str(s);
+    let mut w = [0i64; 9];
+    w[0] = 6; w[1] = p0; w[2] = p1; w[3] = y0; w[4] = y1; w[5] = y2;
+    w[6] = p; w[7] = l; w[8] = f;
+    CAE { w }
+}
+fn some(p: CAE) -> COpt {
+    let mut w = [0i64; 10];
+    w[1..10].copy_from_slice(&p.w);
+    COpt { w }
+}
+fn err(p: CAE) -> COpt {
+    let mut w = [0i64; 10];
+    w[0] = 1;
+    w[1..10].copy_from_slice(&p.w);
+    COpt { w }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_ae_flat() -> CAE { flat(5, 1, "fl") }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_ae_big() -> CAE { big(7, 1, 1, 2, 3, "bg", 1) }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_ae_echo(x: CAE) -> CAE { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_some() -> COpt { some(big(7, 1, 1, 2, 3, "op", 1)) }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_none() -> COpt { COpt { w: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0] } }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_echo(x: COpt) -> COpt { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_ok() -> COpt { some(flat(9, 0, "ok")) }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_err() -> COpt { err(flat(3, 1, "er")) }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_res_echo(x: COpt) -> COpt { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rows_make() -> CList {
+    let rows = [flat(1, 1, "aa"), big(2, 0, 3, 4, 5, "bb", 1)];
+    let ptr = unsafe { octo_alloc((rows.len() * 72) as i64) };
+    for (i, row) in rows.iter().enumerate() {
+        unsafe { (ptr.add(i * 72) as *mut CAE).write(*row) };
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rows_echo(xs: CList) -> CList { xs }"##,
+    )
+    .expect("write nested scalar affine enum bridge");
+    let bridge = temp.path().join("libocto_nested_scalar_affine_bridge.so");
+    compile_bridge_cdylib(&bridge_source, &bridge);
+    let source = temp.path().join("extern_nested_scalar_affine_enums.octo");
+    fs::write(
+        &source,
+        r#"struct Inner:
+    a: Int
+    b: Bool
+
+struct S:
+    p: (Int, Bool)
+    y: Vector[Int, 3]
+
+enum AE:
+    Empty
+    Text(Str)
+    Flat(Int, Bool, Str)
+    Nested(Inner, Str)
+    Tup((Int, Bool, Int), Str)
+    Vec(Vector[Bool, 2], Str)
+    Big(S, Str, Bool)
+
+extern "C":
+    def rs_ae_flat() -> AE
+    def rs_ae_big() -> AE
+    def rs_ae_echo(x: AE) -> AE
+    def rs_opt_some() -> Option[AE]
+    def rs_opt_none() -> Option[AE]
+    def rs_opt_echo(x: Option[AE]) -> Option[AE]
+    def rs_res_ok() -> Result[AE, AE]
+    def rs_res_err() -> Result[AE, AE]
+    def rs_res_echo(x: Result[AE, AE]) -> Result[AE, AE]
+    def rs_rows_make() -> List[AE]
+    def rs_rows_echo(xs: List[AE]) -> List[AE]
+
+def bit(value: Bool) -> Int:
+    if value:
+        return 1
+    return 0
+
+def show_ae(x: AE):
+    match x:
+        case AE.Empty:
+            print("empty")
+        case AE.Text(s):
+            print("text")
+            print(s)
+        case AE.Flat(a, b, s):
+            print("flat")
+            print(a)
+            print(bit(b))
+            print(s)
+        case AE.Nested(i, s):
+            print("nested")
+            print(i.a)
+            print(bit(i.b))
+            print(s)
+        case AE.Tup(t, s):
+            print("tup")
+            print(t.0)
+            print(bit(t.1))
+            print(t.2)
+            print(s)
+        case AE.Vec(v, s):
+            print("vec")
+            print(bit(v[0]))
+            print(bit(v[1]))
+            print(s)
+        case AE.Big(st, s, f):
+            print("big")
+            print(st.p.0)
+            print(bit(st.p.1))
+            print(st.y[0])
+            print(st.y[1])
+            print(st.y[2])
+            print(s)
+            print(bit(f))
+
+def show_opt(o: Option[AE]):
+    match o:
+        case Some(x):
+            print("some")
+            show_ae(x)
+        case None:
+            print("none")
+
+def show_res(r: Result[AE, AE]):
+    match r:
+        case Ok(x):
+            print("ok")
+            show_ae(x)
+        case Err(x):
+            print("err")
+            show_ae(x)
+
+def show_rows(xs: List[AE]):
+    print(len(xs))
+    for i in 0..len(xs):
+        row: AE = xs[i].clone()
+        show_ae(row)
+
+def main():
+    show_ae(rs_ae_flat())
+    show_ae(rs_ae_big())
+    show_ae(rs_ae_echo(AE.Big(S((1, True), [2, 3, 4]), "ec", True)))
+    show_ae(rs_ae_echo(AE.Nested(Inner(8, False), "en")))
+    show_opt(rs_opt_some())
+    show_opt(rs_opt_none())
+    show_opt(rs_opt_echo(Some(AE.Flat(6, True, "oe"))))
+    none_v: Option[AE] = None
+    show_opt(rs_opt_echo(none_v))
+    show_res(rs_res_ok())
+    show_res(rs_res_err())
+    show_res(rs_res_echo(Ok(AE.Big(S((9, False), [7, 6, 5]), "rk", False))))
+    show_res(rs_res_echo(Err(AE.Vec([True, False], "re"))))
+    show_rows(rs_rows_make())
+    rows_in: List[AE] = [AE.Empty, AE.Text("rt"), AE.Big(S((2, True), [3, 4, 5]), "rb", True)]
+    show_rows(rs_rows_echo(rows_in))"#,
+    )
+    .expect("write extern nested scalar affine enum fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let bridge_str = bridge.to_str().expect("utf-8 path");
+    let llvm_run = octo(None)
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("llvm run starts");
+    let owned_run = octo(Some("owned"))
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("owned run starts");
+    assert_eq!(
+        owned_run.status.code(),
+        llvm_run.status.code(),
+        "exit mismatch; owned stderr: {}",
+        stderr(&owned_run)
+    );
+    assert_eq!(stdout(&owned_run), stdout(&llvm_run), "stdout mismatch");
+    assert_eq!(stderr(&owned_run), stderr(&llvm_run), "stderr mismatch");
+    let expected = "flat\n5\n1\nfl\nbig\n7\n1\n1\n2\n3\nbg\n1\nbig\n1\n1\n2\n3\n4\nec\n1\nnested\n8\n0\nen\nsome\nbig\n7\n1\n1\n2\n3\nop\n1\nnone\nsome\nflat\n6\n1\noe\nnone\nok\nflat\n9\n0\nok\nerr\nflat\n3\n1\ner\nok\nbig\n9\n0\n7\n6\n5\nrk\n0\nerr\nvec\n1\n0\nre\n2\nflat\n1\n1\naa\nbig\n2\n0\n3\n4\n5\nbb\n1\n3\nempty\ntext\nrt\nbig\n2\n1\n3\n4\n5\nrb\n1\n";
+    assert_eq!(stdout(&llvm_run), expected);
+}

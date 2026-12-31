@@ -2301,3 +2301,96 @@ export "C" def wasm_enum_nested_narrow_echo(x: WNestNarrow) -> WNestNarrow:
 
 export "C" def wasm_enum_nested_narrow_make() -> WNestNarrow:
     return WNestNarrow.Only(WNestOneBool(True))
+
+struct WAffInner:
+    a: Int
+    b: Bool
+
+struct WAffPair:
+    x: (Int, Bool)
+    y: Vector[Int, 3]
+
+struct WAffS:
+    p: WAffPair
+    z: Bool
+
+enum WAffEnum:
+    Empty
+    Text(Str)
+    Flat(Int, Bool, Str)
+    Nested(WAffInner, Str)
+    Tup((Int, Bool, Int), Str)
+    Vec(Vector[Bool, 2], Str)
+    Big(WAffS, Str, Bool)
+
+export "C" def wasm_aff_enum_nested_echo(x: WAffEnum) -> WAffEnum:
+    return x
+
+export "C" def wasm_aff_enum_nested_make_big() -> WAffEnum:
+    return WAffEnum.Big(WAffS(WAffPair((7, True), [1, 2, 3]), False), "bg", True)
+
+export "C" def wasm_aff_enum_nested_make_flat() -> WAffEnum:
+    return WAffEnum.Flat(5, True, "fl")
+
+export "C" def wasm_aff_enum_nested_desc(x: WAffEnum) -> Int:
+    match x:
+        case WAffEnum.Empty:
+            return 0
+        case WAffEnum.Text(s):
+            return len(s)
+        case WAffEnum.Flat(a, b, s):
+            t: Int = a + len(s)
+            if b:
+                t += 10
+            return t
+        case WAffEnum.Nested(i, s):
+            t2: Int = i.a + len(s)
+            if i.b:
+                t2 += 100
+            return t2
+        case WAffEnum.Tup(tr, s):
+            t3: Int = tr.0 + tr.2 + len(s)
+            if tr.1:
+                t3 += 10
+            return t3
+        case WAffEnum.Vec(v, s):
+            t4: Int = len(s)
+            if v[0]:
+                t4 += 1
+            if v[1]:
+                t4 += 2
+            return t4
+        case WAffEnum.Big(st, s, f):
+            t5: Int = st.p.x.0 + st.p.y[0] + st.p.y[1] + st.p.y[2] + len(s)
+            if st.p.x.1:
+                t5 += 1000
+            if st.z:
+                t5 += 10
+            if f:
+                t5 += 10000
+            return t5
+
+export "C" def wasm_aff_enum_nested_opt_echo(x: Option[WAffEnum]) -> Option[WAffEnum]:
+    return x
+
+export "C" def wasm_aff_enum_nested_opt_make_some() -> Option[WAffEnum]:
+    return Some(WAffEnum.Big(WAffS(WAffPair((7, True), [1, 2, 3]), False), "op", True))
+
+export "C" def wasm_aff_enum_nested_opt_make_none() -> Option[WAffEnum]:
+    o: Option[WAffEnum] = None
+    return o
+
+export "C" def wasm_aff_enum_nested_res_echo(x: Result[WAffEnum, WAffEnum]) -> Result[WAffEnum, WAffEnum]:
+    return x
+
+export "C" def wasm_aff_enum_nested_res_make_ok() -> Result[WAffEnum, WAffEnum]:
+    return Ok(WAffEnum.Flat(9, False, "ok"))
+
+export "C" def wasm_aff_enum_nested_rows_echo(xs: List[WAffEnum]) -> List[WAffEnum]:
+    return xs
+
+export "C" def wasm_aff_enum_nested_rows_make() -> List[WAffEnum]:
+    return [WAffEnum.Flat(1, True, "aa"), WAffEnum.Big(WAffS(WAffPair((2, False), [3, 4, 5]), False), "bb", True)]
+
+export "C" def wasm_aff_enum_nested_opt_rows_echo(xs: List[Option[WAffEnum]]) -> List[Option[WAffEnum]]:
+    return xs

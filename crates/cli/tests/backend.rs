@@ -31169,3 +31169,497 @@ def main():
     assert_eq!(stdout(&owned_ran), expected);
     assert_eq!(stdout(&llvm_ran), expected);
 }
+#[test]
+fn owned_library_exports_nested_scalar_struct_fields() {
+    let temp = TempDir::new("library-nested-scalar-struct-fields");
+    let source = temp.path().join("owned_nested_scalar_struct_fields.octo");
+    fs::write(
+        &source,
+        r#"struct Inner:
+    a: Int
+    b: Bool
+
+struct Pair:
+    x: (Int, Bool)
+    y: Vector[Int, 3]
+
+struct S:
+    p: Pair
+    q: Bool
+    z: Int
+
+struct S1:
+    o: Inner
+
+struct S2:
+    o: Inner
+    t: (Int, Bool)
+
+struct S3:
+    v: Vector[Bool, 2]
+
+export "C" def s_echo(x: S) -> S:
+    return x
+
+export "C" def s_make() -> S:
+    return S(Pair((7, True), [1, 2, 3]), False, 9)
+
+export "C" def s_sum(x: S) -> Int:
+    t: Int = x.p.x.0
+    if x.p.x.1:
+        t += 10
+    t += x.p.y[0] + x.p.y[1] + x.p.y[2]
+    if x.q:
+        t += 100
+    return t + x.z
+
+export "C" def s_inner_sum(x: S) -> Int:
+    t: Int = x.p.x.0
+    if x.p.x.1:
+        t += 1000
+    return t + x.z
+
+export "C" def os_echo(x: Option[S]) -> Option[S]:
+    return x
+
+export "C" def os_make_some() -> Option[S]:
+    return Some(S(Pair((7, True), [1, 2, 3]), False, 9))
+
+export "C" def os_make_none() -> Option[S]:
+    o: Option[S] = None
+    return o
+
+export "C" def rs_echo(x: Result[S, S]) -> Result[S, S]:
+    return x
+
+export "C" def rs_make_ok() -> Result[S, S]:
+    return Ok(S(Pair((7, True), [1, 2, 3]), False, 9))
+
+export "C" def rs_make_err() -> Result[S, S]:
+    return Err(S(Pair((4, False), [5, 6, 7]), True, 8))
+
+export "C" def rows_echo(xs: List[S]) -> List[S]:
+    return xs
+
+export "C" def rows_make() -> List[S]:
+    return [S(Pair((1, True), [2, 3, 4]), False, 5), S(Pair((6, False), [7, 8, 9]), True, 10)]
+
+export "C" def s1_echo(x: S1) -> S1:
+    return x
+
+export "C" def s1_make() -> S1:
+    return S1(Inner(42, True))
+
+export "C" def s1_os_echo(x: Option[S1]) -> Option[S1]:
+    return x
+
+export "C" def s1_os_make_some() -> Option[S1]:
+    return Some(S1(Inner(7, False)))
+
+export "C" def s2_echo(x: S2) -> S2:
+    return x
+
+export "C" def s2_make() -> S2:
+    return S2(Inner(5, True), (6, False))
+
+export "C" def s3_echo(x: S3) -> S3:
+    return x
+
+export "C" def s3_os_echo(x: Option[S3]) -> Option[S3]:
+    return x
+
+export "C" def s3_rows_echo(xs: List[S3]) -> List[S3]:
+    return xs
+
+export "C" def s3_rows_make() -> List[S3]:
+    return [S3([True, False]), S3([False, True])]"#,
+    )
+    .expect("write nested scalar struct fields library fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let owned_archive = temp.path().join("libnestedstructown.a");
+    let llvm_archive = temp.path().join("libnestedstructllvm.a");
+    for (backend, archive) in [(Some("owned"), &owned_archive), (None, &llvm_archive)] {
+        let build = octo(backend)
+            .args([
+                "build",
+                source_str,
+                "--library",
+                "-o",
+                archive.to_str().unwrap(),
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "library build failed: {}",
+            stderr(&build)
+        );
+    }
+    let runtime = temp.path().join("libocto_runtime_host.a");
+    let runtime_build = octo(None)
+        .args(["runtime", "--host", "-o"])
+        .arg(&runtime)
+        .output()
+        .expect("octo runtime starts");
+    assert!(
+        runtime_build.status.success(),
+        "host runtime write failed: {}",
+        stderr(&runtime_build)
+    );
+    let host_source = temp.path().join("host.rs");
+    fs::write(
+        &host_source,
+        r#"#[repr(C)]
+#[derive(Clone, Copy)]
+struct C2 { w: [i64; 2] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct C3 { w: [i64; 3] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct C4 { w: [i64; 4] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct C7 { w: [i64; 7] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct C8 { w: [i64; 8] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CList { ptr: *mut u8, len: i64 }
+unsafe extern "C" {
+    fn s_echo(x: C7) -> C7;
+    fn s_make() -> C7;
+    fn s_sum(x: C7) -> i64;
+    fn s_inner_sum(x: C7) -> i64;
+    fn os_echo(x: C8) -> C8;
+    fn os_make_some() -> C8;
+    fn os_make_none() -> C8;
+    fn rs_echo(x: C8) -> C8;
+    fn rs_make_ok() -> C8;
+    fn rs_make_err() -> C8;
+    fn rows_echo(xs: CList) -> CList;
+    fn rows_make() -> CList;
+    fn s1_echo(x: C2) -> C2;
+    fn s1_make() -> C2;
+    fn s1_os_echo(x: C3) -> C3;
+    fn s1_os_make_some() -> C3;
+    fn s2_echo(x: C4) -> C4;
+    fn s2_make() -> C4;
+    fn s3_echo(x: C2) -> C2;
+    fn s3_os_echo(x: C3) -> C3;
+    fn s3_rows_echo(xs: CList) -> CList;
+    fn s3_rows_make() -> CList;
+    fn octo_alloc(size: i64) -> *mut u8;
+    fn octo_free(ptr: *mut u8);
+    fn octo_runtime_finish();
+}
+fn show(w: &[i64]) -> String {
+    w.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(",")
+}
+fn take_rows(list: CList, stride: usize, width: usize) -> Vec<Vec<i64>> {
+    let count = list.len as usize;
+    let mut rows = Vec::with_capacity(count);
+    for i in 0..count {
+        let mut w = vec![0i64; width];
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                list.ptr.add(i * stride) as *const i64,
+                w.as_mut_ptr(),
+                width,
+            );
+        }
+        rows.push(w);
+    }
+    if !list.ptr.is_null() {
+        unsafe { octo_free(list.ptr) };
+    }
+    rows
+}
+fn put_rows(rows: &[Vec<i64>], stride: usize, width: usize) -> CList {
+    let ptr = unsafe { octo_alloc((rows.len() * stride) as i64) };
+    for (i, row) in rows.iter().enumerate() {
+        unsafe {
+            (ptr.add(i * stride) as *mut u8).write_bytes(0, stride);
+            std::ptr::copy_nonoverlapping(
+                row.as_ptr() as *const u8,
+                ptr.add(i * stride),
+                width * 8,
+            );
+        }
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+fn show_rows(rows: &[Vec<i64>]) -> String {
+    rows.iter().map(|r| show(r)).collect::<Vec<_>>().join(";")
+}
+fn main() {
+    unsafe {
+        let s_row = [1i64, 1, 2, 3, 4, 1, 5];
+        let echo = s_echo(C7 { w: s_row });
+        println!("s_echo={}", show(&echo.w));
+        let made = s_make();
+        println!("s_make={}", show(&made.w));
+        println!("s_sum={}", s_sum(C7 { w: s_row }));
+        println!("s_inner_sum={}", s_inner_sum(C7 { w: s_row }));
+        let os_echo_in = C8 { w: [0, 1, 1, 2, 3, 4, 1, 5] };
+        println!("os_echo={}", show(&os_echo(os_echo_in).w));
+        println!("os_make_some={}", show(&os_make_some().w));
+        println!("os_make_none={}", show(&os_make_none().w));
+        let rs_echo_in = C8 { w: [0, 1, 1, 2, 3, 4, 1, 5] };
+        println!("rs_echo={}", show(&rs_echo(rs_echo_in).w));
+        println!("rs_make_ok={}", show(&rs_make_ok().w));
+        println!("rs_make_err={}", show(&rs_make_err().w));
+        let rows = take_rows(rows_make(), 56, 7);
+        println!("rows_make={}", show_rows(&rows));
+        let rows_in = vec![vec![1i64, 1, 2, 3, 4, 0, 5], vec![6, 0, 7, 8, 9, 1, 10]];
+        let echoed = take_rows(rows_echo(put_rows(&rows_in, 56, 7)), 56, 7);
+        println!("rows_echo={}", show_rows(&echoed));
+        println!("s1_echo={}", show(&s1_echo(C2 { w: [9, 0] }).w));
+        println!("s1_make={}", show(&s1_make().w));
+        println!("s1_os_echo={}", show(&s1_os_echo(C3 { w: [0, 8, 0] }).w));
+        println!("s1_os_make_some={}", show(&s1_os_make_some().w));
+        println!("s2_echo={}", show(&s2_echo(C4 { w: [4, 9, 1, 1] }).w));
+        println!("s2_make={}", show(&s2_make().w));
+        println!("s3_echo={}", show(&s3_echo(C2 { w: [1, 1] }).w));
+        println!("s3_os_echo={}", show(&s3_os_echo(C3 { w: [0, 1, 1] }).w));
+        let s3_rows = take_rows(s3_rows_make(), 16, 2);
+        println!("s3_rows_make={}", show_rows(&s3_rows));
+        let s3_in = vec![vec![1i64, 1], vec![0, 1]];
+        let s3_echoed = take_rows(s3_rows_echo(put_rows(&s3_in, 16, 2)), 16, 2);
+        println!("s3_rows_echo={}", show_rows(&s3_echoed));
+        octo_runtime_finish();
+    }
+}"#,
+    )
+    .expect("write nested scalar struct fields host fixture");
+    let owned_host = compile_host_exe(&host_source, &temp, "static=nestedstructown", "host-owned");
+    let llvm_host = compile_host_exe(&host_source, &temp, "static=nestedstructllvm", "host-llvm");
+    let owned_ran = Command::new(&owned_host).output().expect("owned host runs");
+    let llvm_ran = Command::new(&llvm_host).output().expect("llvm host runs");
+    assert_eq!(
+        owned_ran.status.code(),
+        Some(0),
+        "owned stderr: {}",
+        stderr(&owned_ran)
+    );
+    assert_eq!(stderr(&owned_ran), "");
+    assert_eq!(
+        llvm_ran.status.code(),
+        Some(0),
+        "llvm stderr: {}",
+        stderr(&llvm_ran)
+    );
+    assert_eq!(stderr(&llvm_ran), "");
+    assert_eq!(
+        stdout(&owned_ran),
+        stdout(&llvm_ran),
+        "owned and LLVM library host outputs differ"
+    );
+    let expected = "s_echo=1,1,2,3,4,1,5
+s_make=7,1,1,2,3,0,9
+s_sum=125
+s_inner_sum=1006
+os_echo=0,1,1,2,3,4,1,5
+os_make_some=0,7,1,1,2,3,0,9
+os_make_none=1,0,0,0,0,0,0,0
+rs_echo=0,1,1,2,3,4,1,5
+rs_make_ok=0,7,1,1,2,3,0,9
+rs_make_err=1,4,0,5,6,7,1,8
+rows_make=1,1,2,3,4,0,5;6,0,7,8,9,1,10
+rows_echo=1,1,2,3,4,0,5;6,0,7,8,9,1,10
+s1_echo=9,0
+s1_make=42,1
+s1_os_echo=0,8,0
+s1_os_make_some=0,7,0
+s2_echo=4,1,1,1
+s2_make=5,1,6,0
+s3_echo=1,1
+s3_os_echo=0,1,1
+s3_rows_make=1,0;0,1
+s3_rows_echo=1,1;0,1
+";
+    assert_eq!(stdout(&owned_ran), expected);
+    assert_eq!(stdout(&llvm_ran), expected);
+}
+
+#[test]
+fn owned_extern_c_nested_scalar_struct_fields_match_llvm() {
+    let temp = TempDir::new("extern-nested-scalar-struct-fields");
+    let bridge_source = temp.path().join("bridge.rs");
+    fs::write(
+        &bridge_source,
+        r#"#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct C2 { pub w: [i64; 2] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct C5 { pub w: [i64; 5] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct C7 { pub w: [i64; 7] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct C8 { pub w: [i64; 8] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CList { pub ptr: *mut u8, pub len: i64 }
+unsafe extern "C" {
+    fn octo_alloc(size: i64) -> *mut u8;
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_inner_sum(p: C2) -> i64 {
+    p.w[0] * 10 + if p.w[1] != 0 { 100 } else { 0 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_pair_sum(p: C5) -> i64 {
+    p.w[0] + if p.w[1] != 0 { 20 } else { 0 } + p.w[2] + p.w[3] + p.w[4]
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_s_next(s: C7) -> C7 {
+    C7 { w: [s.w[0] + 1, if s.w[1] != 0 { 0 } else { 1 }, s.w[2] + 1, s.w[3] + 1, s.w[4] + 1, if s.w[5] != 0 { 0 } else { 1 }, s.w[6] + 2] }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_s_make() -> C7 {
+    C7 { w: [11, 9, 13, 14, 15, 0, 17] }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_s3_echo(x: C2) -> C2 {
+    C2 { w: [if x.w[0] != 0 { 1 } else { 0 }, if x.w[1] != 0 { 1 } else { 0 }] }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_s_echo(x: C8) -> C8 {
+    C8 { w: [if x.w[0] != 0 { 1 } else { 0 }, x.w[1], x.w[2], x.w[3], x.w[4], x.w[5], x.w[6], x.w[7]] }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rows_s_echo(xs: CList) -> CList {
+    xs
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rows_s_make() -> CList {
+    let rows = [
+        [21i64, 1, 22, 23, 24, 0, 25],
+        [26, 0, 27, 28, 29, 1, 30],
+    ];
+    let ptr = unsafe { octo_alloc((rows.len() * 56) as i64) };
+    for (i, row) in rows.iter().enumerate() {
+        unsafe {
+            (ptr.add(i * 56) as *mut u8).write_bytes(0, 56);
+            std::ptr::copy_nonoverlapping(row.as_ptr() as *const u8, ptr.add(i * 56), 56);
+        }
+    }
+    CList { ptr, len: 2 }
+}"#,
+    )
+    .expect("write nested scalar struct fields bridge");
+    let bridge = temp.path().join("libocto_nested_struct_bridge.so");
+    compile_bridge_cdylib(&bridge_source, &bridge);
+    let source = temp.path().join("extern_nested_scalar_struct_fields.octo");
+    fs::write(
+        &source,
+        r#"struct Inner:
+    a: Int
+    b: Bool
+
+struct Pair:
+    x: (Int, Bool)
+    y: Vector[Int, 3]
+
+struct S:
+    p: Pair
+    q: Bool
+    z: Int
+
+struct S3:
+    v: Vector[Bool, 2]
+
+extern "C":
+    def rs_inner_sum(p: Inner) -> Int
+    def rs_pair_sum(p: Pair) -> Int
+    def rs_s_next(s: S) -> S
+    def rs_s_make() -> S
+    def rs_s3_echo(x: S3) -> S3
+    def rs_opt_s_echo(x: Option[S]) -> Option[S]
+    def rs_rows_s_echo(xs: List[S]) -> List[S]
+    def rs_rows_s_make() -> List[S]
+
+def main():
+    print(rs_inner_sum(Inner(5, True)))
+    print(rs_pair_sum(Pair((2, True), [3, 4, 5])))
+    n: S = rs_s_next(S(Pair((1, True), [2, 3, 4]), False, 5))
+    print(n.p.x.0)
+    if n.p.x.1:
+        print(1)
+    else:
+        print(0)
+    if n.q:
+        print(1)
+    else:
+        print(0)
+    print(n.z)
+    m: S = rs_s_make()
+    print(m.p.y[2])
+    print(m.z)
+    s3: S3 = rs_s3_echo(S3([False, True]))
+    if s3.v[0]:
+        print(1)
+    else:
+        print(0)
+    if s3.v[1]:
+        print(1)
+    else:
+        print(0)
+    o: Option[S] = rs_opt_s_echo(Some(S(Pair((1, True), [2, 3, 4]), False, 5)))
+    match o:
+        case Some(v):
+            print(v.p.x.0)
+            print(v.z)
+        case None:
+            print(-1)
+    rows: List[S] = rs_rows_s_make()
+    print(len(rows))
+    print(rows[0].p.y[1])
+    print(rows[1].z)
+    echoed: List[S] = rs_rows_s_echo(rows)
+    print(len(echoed))
+    print(echoed[0].p.x.0)"#,
+    )
+    .expect("write extern nested scalar struct fields fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let bridge_str = bridge.to_str().expect("utf-8 path");
+    let llvm_run = octo(None)
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("llvm run starts");
+    let owned_run = octo(Some("owned"))
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("owned run starts");
+    assert_eq!(
+        owned_run.status.code(),
+        llvm_run.status.code(),
+        "exit mismatch; owned stderr: {}",
+        stderr(&owned_run)
+    );
+    assert_eq!(stdout(&owned_run), stdout(&llvm_run), "stdout mismatch");
+    assert_eq!(stderr(&owned_run), stderr(&llvm_run), "stderr mismatch");
+    let expected = "150
+34
+2
+0
+1
+7
+15
+17
+0
+1
+1
+5
+2
+23
+30
+2
+21
+";
+    assert_eq!(stdout(&llvm_run), expected);
+}

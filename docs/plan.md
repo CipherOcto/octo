@@ -1174,7 +1174,11 @@ semantics, tests, and measurements.
      scalar vector leaves as standalone values, list rows, and extern/export
      signatures with recursive per-side widths, vector-tagged named rows,
      vector lane conversion with `Bool` normalization and padding zeroing,
-     and LLVM/owned/wasm conversions.
+     and LLVM/owned/wasm conversions, and D435 extends scalar user structs to
+     nested scalar user struct, scalar structural tuple, and fixed-width
+     scalar vector fields flattened to one C word per scalar leaf with
+     leaf-count C rows, shared SysV placement, recursive leaf conversion, and
+     LLVM/owned/wasm fixtures.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

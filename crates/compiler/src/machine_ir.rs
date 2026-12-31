@@ -359,18 +359,29 @@ fn is_c_abi_affine_tuple_payload(ty: &Type) -> bool {
     }
 }
 
-/// True for a standalone scalar user struct (D353, D416): at least one
-/// field, each `Int` or `Bool`. Such structs map to a C-ABI
-/// `%T.CStruct_<Name> = { i64, ... }` row with `max(2, fields)` words and
-/// `Bool` fields normalized to `0`/`1`.
+/// True when `ty` is admissible as one field of a scalar user struct
+/// (D353, D416, D435): `Int`, `Bool`, a nested scalar user struct, a scalar
+/// structural tuple, or a fixed-width scalar vector.
+fn is_c_abi_scalar_struct_field_type(ty: &Type) -> bool {
+    match ty {
+        Type::Int | Type::Bool => true,
+        Type::Struct { .. } => is_c_abi_scalar_struct(ty),
+        ty if is_c_abi_scalar_tuple(ty) => true,
+        ty if is_c_abi_scalar_vector(ty) => true,
+        _ => false,
+    }
+}
+
+/// True for a standalone scalar user struct (D353, D416, D435): at least one
+/// field, each `Int`, `Bool`, a nested scalar user struct, a scalar
+/// structural tuple, or a fixed-width scalar vector. Such structs flatten to
+/// a C-ABI `%T.CStruct_<Name> = { i64, ... }` row with `max(2, leaves)` words
+/// and scalar `Bool` leaves normalized to `0`/`1`.
 fn is_c_abi_scalar_struct(ty: &Type) -> bool {
     let Type::Struct { fields, .. } = ty else {
         return false;
     };
-    !fields.is_empty()
-        && fields
-            .iter()
-            .all(|field| matches!(field, Type::Int | Type::Bool))
+    !fields.is_empty() && fields.iter().all(is_c_abi_scalar_struct_field_type)
 }
 
 /// Scalar user struct admissible as an `Option`/`Result` C-ABI payload
@@ -4026,6 +4037,96 @@ mod tests {
             wide_struct_list_option_sig.params[0].abi_class,
             AbiClass::List
         );
+        // D435: scalar structs with nested scalar struct, tuple, and vector
+        // fields stay Copy values and list/option/result payloads.
+        let inner_point = Type::Struct {
+            name: "Point".to_string(),
+            fields: vec![Type::Int, Type::Bool],
+        };
+        let flag_field = Type::Struct {
+            name: "Flag".to_string(),
+            fields: vec![Type::Bool],
+        };
+        let nested_struct = Type::Struct {
+            name: "Deep".to_string(),
+            fields: vec![
+                inner_point.clone(),
+                Type::Tuple(vec![Type::Int, Type::Bool]),
+                Type::Vector {
+                    elem: VectorElem::Int,
+                    lanes: 3,
+                },
+                flag_field.clone(),
+            ],
+        };
+        for (ty, class, owned) in [
+            (nested_struct.clone(), AbiClass::ScalarStruct, false),
+            (
+                Type::List(Box::new(nested_struct.clone())),
+                AbiClass::List,
+                true,
+            ),
+            (
+                Type::Option(Box::new(nested_struct.clone())),
+                AbiClass::StructOption,
+                false,
+            ),
+            (
+                Type::List(Box::new(Type::Option(Box::new(nested_struct.clone())))),
+                AbiClass::List,
+                true,
+            ),
+        ] {
+            let sig = Function {
+                symbol: "octo_fn_nested_struct_fields".to_string(),
+                entry: 0,
+                params: vec![(VReg(0), ty.clone())],
+                ret_ty: ty,
+                blocks: vec![Block {
+                    id: 0,
+                    insts: Vec::new(),
+                    terminator: Terminator::Return(None),
+                }],
+            }
+            .export_signature(AbiFlavor::C, "nested_struct_fields")
+            .expect("nested scalar struct fields C signature");
+            assert_eq!(sig.params[0].abi_class, class);
+            assert_eq!(sig.ret_class, class);
+            if owned {
+                assert_eq!(sig.params[0].ownership, AbiOwnership::Owned);
+                assert_eq!(sig.ret_ownership, AbiOwnership::CallerOwned);
+            } else {
+                assert_eq!(sig.params[0].ownership, AbiOwnership::Copy);
+                assert_eq!(sig.ret_ownership, AbiOwnership::Copy);
+            }
+        }
+        for bad in [
+            Type::Struct {
+                name: "BadNested".to_string(),
+                fields: vec![inner_point.clone(), Type::Option(Box::new(Type::Int))],
+            },
+            Type::Struct {
+                name: "EmptyNested".to_string(),
+                fields: vec![Type::Struct {
+                    name: "Empty".to_string(),
+                    fields: Vec::new(),
+                }],
+            },
+        ] {
+            let sig = Function {
+                symbol: "octo_fn_bad_nested_struct_fields".to_string(),
+                entry: 0,
+                params: vec![(VReg(0), bad.clone())],
+                ret_ty: Type::Unit,
+                blocks: vec![Block {
+                    id: 0,
+                    insts: Vec::new(),
+                    terminator: Terminator::Return(None),
+                }],
+            }
+            .export_signature(AbiFlavor::C, "bad_nested_struct_fields");
+            assert!(sig.is_err(), "{bad:?}");
+        }
         // D351: standalone tuple Option/Result values are 24-byte copy rows.
         let tuple_option_value = Function {
             symbol: "octo_fn_tuple_option_value".to_string(),

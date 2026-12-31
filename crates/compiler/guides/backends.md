@@ -331,6 +331,19 @@
     `emit_struct_side_from_c`/`to_c` and `emit_tuple_side_from_c`/`to_c` with
     per-depth temp slots while `c_abi_enum_option_ty`/`c_abi_enum_result_ty`
     keep excluding top-level struct/tuple option/result classes.
+  - D435 extends scalar user structs to nested scalar user struct, scalar
+    structural tuple, and fixed-width scalar vector fields (`1 <= N <= 16`).
+    `abi.rs` adds leaf-count descriptors
+    (`is_c_abi_scalar_struct_field_type`, `c_abi_scalar_struct_*_leaf_count`,
+    `c_abi_scalar_struct_row_c_words`, `_type_passing`, `_type_is_memory`) and
+    re-keys `c_abi_scalar_struct_c_words`/`_passing`/`_is_memory` on leaf
+    count; `machine_ir.rs` mirrors the nested field predicate. LLVM emits
+    `max(2, leaf_count)`-word `%T.CStruct_<Name>` rows and recurses field
+    conversions through the scalar tuple and vector row helpers while the
+    collectors recurse into struct fields for named tuple/vector rows; owned
+    `x86_64.rs` normalizes leaves at matching offsets with a leaf `Bool` flag
+    vector and leaf-count list strides. Leaf order is depth-first and matches
+    both internal layouts.
   - D434 extends nested enum-shaped `Option`/`Result` compositions to
     fixed-width scalar vector leaves `Vector[Int|Bool, N]` (`1 <= N <= 16`) as
     standalone values, list rows, and extern/export signatures.

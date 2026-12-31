@@ -2126,3 +2126,84 @@ export "C" def wasm_nested_vec_rop_rows_echo(xs: List[Result[Option[Vector[Bool,
 export "C" def wasm_nested_vec_rop_rows_make() -> List[Result[Option[Vector[Bool, 1]], (Int, Bool)]]:
     inner: Option[Vector[Bool, 1]] = None
     return [Ok(Some([False])), Ok(inner), Err((2, False))]
+
+struct WDeepInner:
+    a: Int
+    b: Bool
+
+struct WDeepPair:
+    x: (Int, Bool)
+    y: Vector[Int, 3]
+
+struct WDeepS:
+    p: WDeepPair
+    q: Bool
+    z: Int
+
+struct WDeepOne:
+    v: Int
+
+struct WDeepS1:
+    o: WDeepOne
+
+struct WDeepS2:
+    o: WDeepOne
+    t: (Int, Bool)
+
+struct WDeepS3:
+    v: Vector[Bool, 2]
+
+export "C" def wasm_struct_nested_echo(x: WDeepS) -> WDeepS:
+    return x
+
+export "C" def wasm_struct_nested_make() -> WDeepS:
+    return WDeepS(WDeepPair((7, True), [1, 2, 3]), False, 9)
+
+export "C" def wasm_struct_nested_sum(x: WDeepS) -> Int:
+    t: Int = x.p.x.0
+    if x.p.x.1:
+        t += 10
+    t += x.p.y[0] + x.p.y[1] + x.p.y[2]
+    if x.q:
+        t += 100
+    return t + x.z
+
+export "C" def wasm_struct_nested_opt_echo(x: Option[WDeepS]) -> Option[WDeepS]:
+    return x
+
+export "C" def wasm_struct_nested_opt_make() -> Option[WDeepS]:
+    return Some(WDeepS(WDeepPair((7, True), [1, 2, 3]), False, 9))
+
+export "C" def wasm_struct_nested_opt_none() -> Option[WDeepS]:
+    o: Option[WDeepS] = None
+    return o
+
+export "C" def wasm_struct_nested_rows_echo(xs: List[WDeepS]) -> List[WDeepS]:
+    return xs
+
+export "C" def wasm_struct_nested_rows_make() -> List[WDeepS]:
+    return [WDeepS(WDeepPair((1, True), [2, 3, 4]), False, 5), WDeepS(WDeepPair((6, False), [7, 8, 9]), True, 10)]
+
+export "C" def wasm_struct_nested_one_echo(x: WDeepS1) -> WDeepS1:
+    return x
+
+export "C" def wasm_struct_nested_one_make() -> WDeepS1:
+    return WDeepS1(WDeepOne(42))
+
+export "C" def wasm_struct_nested_one_opt_echo(x: Option[WDeepS1]) -> Option[WDeepS1]:
+    return x
+
+export "C" def wasm_struct_nested_two_echo(x: WDeepS2) -> WDeepS2:
+    return x
+
+export "C" def wasm_struct_nested_two_make() -> WDeepS2:
+    return WDeepS2(WDeepOne(5), (6, True))
+
+export "C" def wasm_struct_nested_bools_echo(x: WDeepS3) -> WDeepS3:
+    return x
+
+export "C" def wasm_struct_nested_bools_opt_echo(x: Option[WDeepS3]) -> Option[WDeepS3]:
+    return x
+
+export "C" def wasm_struct_nested_bools_rows_echo(xs: List[WDeepS3]) -> List[WDeepS3]:
+    return xs

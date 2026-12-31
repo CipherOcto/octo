@@ -9376,6 +9376,97 @@ console.log(`wasm_nested_vec_rop_rows_make=${nvRopRowsMakeText}`);
 if (nvRopRowsMakeList.ptr) e.octo_free(nvRopRowsMakeList.ptr);
 e.octo_free(nvRopRowsMakeOut);
 
+// D435: scalar user structs with nested scalar struct, tuple, and vector fields.
+function dsShow(words) {
+  return words.join(",");
+}
+function dsReadRows(list, words) {
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    rows.push(dsShow(readCWordsRow(list.ptr + index * words * 8, words)));
+  }
+  return `${list.len}:${rows.join(";")}`;
+}
+const dsOut = e.octo_alloc(80n);
+e.wasm_struct_nested_make(dsOut);
+const dsMake = dsShow(readCWordsRow(dsOut, 7));
+check(dsMake === "7,1,1,2,3,0,9", `struct nested make ${dsMake}`);
+console.log(`wasm_struct_nested_make=${dsMake}`);
+e.wasm_struct_nested_echo(dsOut, 1n, 1n, 2n, 3n, 4n, 9n, 5n);
+const dsEcho = dsShow(readCWordsRow(dsOut, 7));
+check(dsEcho === "1,1,2,3,4,1,5", `struct nested echo ${dsEcho}`);
+console.log(`wasm_struct_nested_echo=${dsEcho}`);
+const dsSum = Number(e.wasm_struct_nested_sum(1n, 1n, 2n, 3n, 4n, 1n, 5n));
+check(dsSum === 125, `struct nested sum ${dsSum}`);
+console.log(`wasm_struct_nested_sum=${dsSum}`);
+e.wasm_struct_nested_opt_make(dsOut);
+const dsOptMake = dsShow(readCWordsRow(dsOut, 8));
+check(dsOptMake === "0,7,1,1,2,3,0,9", `struct nested opt make ${dsOptMake}`);
+console.log(`wasm_struct_nested_opt_make=${dsOptMake}`);
+e.wasm_struct_nested_opt_none(dsOut);
+const dsOptNone = dsShow(readCWordsRow(dsOut, 8));
+check(dsOptNone === "1,0,0,0,0,0,0,0", `struct nested opt none ${dsOptNone}`);
+console.log(`wasm_struct_nested_opt_none=${dsOptNone}`);
+e.wasm_struct_nested_opt_echo(dsOut, 0n, 1n, 1n, 2n, 3n, 4n, 1n, 5n);
+const dsOptEcho = dsShow(readCWordsRow(dsOut, 8));
+check(dsOptEcho === "0,1,1,2,3,4,1,5", `struct nested opt echo ${dsOptEcho}`);
+console.log(`wasm_struct_nested_opt_echo=${dsOptEcho}`);
+const dsRowsIn = allocQwordRows([[1, 1, 2, 3, 4, 0, 5], [6, 0, 7, 8, 9, 1, 10]], 7);
+const dsRowsOut = e.octo_alloc(16n);
+e.wasm_struct_nested_rows_echo(dsRowsOut, dsRowsIn.ptr, BigInt(dsRowsIn.len));
+const dsRowsEchoList = readCList(dsRowsOut);
+const dsRowsEcho = dsReadRows(dsRowsEchoList, 7);
+check(dsRowsEcho === "2:1,1,2,3,4,0,5;6,0,7,8,9,1,10", `struct nested rows echo ${dsRowsEcho}`);
+console.log(`wasm_struct_nested_rows_echo=${dsRowsEcho}`);
+if (dsRowsEchoList.ptr) e.octo_free(dsRowsEchoList.ptr);
+e.octo_free(dsRowsOut);
+const dsRowsMakeOut = e.octo_alloc(16n);
+e.wasm_struct_nested_rows_make(dsRowsMakeOut);
+const dsRowsMakeList = readCList(dsRowsMakeOut);
+const dsRowsMake = dsReadRows(dsRowsMakeList, 7);
+check(dsRowsMake === "2:1,1,2,3,4,0,5;6,0,7,8,9,1,10", `struct nested rows make ${dsRowsMake}`);
+console.log(`wasm_struct_nested_rows_make=${dsRowsMake}`);
+if (dsRowsMakeList.ptr) e.octo_free(dsRowsMakeList.ptr);
+e.octo_free(dsRowsMakeOut);
+e.wasm_struct_nested_one_make(dsOut);
+const dsOneMake = dsShow(readCWordsRow(dsOut, 2));
+check(dsOneMake === "42,0", `struct nested one make ${dsOneMake}`);
+console.log(`wasm_struct_nested_one_make=${dsOneMake}`);
+e.wasm_struct_nested_one_echo(dsOut, 9n, 7n);
+const dsOneEcho = dsShow(readCWordsRow(dsOut, 2));
+check(dsOneEcho === "9,0", `struct nested one echo ${dsOneEcho}`);
+console.log(`wasm_struct_nested_one_echo=${dsOneEcho}`);
+e.wasm_struct_nested_one_opt_echo(dsOut, 0n, 8n, 2n);
+const dsOneOpt = dsShow(readCWordsRow(dsOut, 3));
+check(dsOneOpt === "0,8,0", `struct nested one opt ${dsOneOpt}`);
+console.log(`wasm_struct_nested_one_opt_echo=${dsOneOpt}`);
+e.wasm_struct_nested_two_make(dsOut);
+const dsTwoMake = dsShow(readCWordsRow(dsOut, 3));
+check(dsTwoMake === "5,6,1", `struct nested two make ${dsTwoMake}`);
+console.log(`wasm_struct_nested_two_make=${dsTwoMake}`);
+e.wasm_struct_nested_two_echo(dsOut, 4n, 9n, 1n);
+const dsTwoEcho = dsShow(readCWordsRow(dsOut, 3));
+check(dsTwoEcho === "4,9,1", `struct nested two echo ${dsTwoEcho}`);
+console.log(`wasm_struct_nested_two_echo=${dsTwoEcho}`);
+e.wasm_struct_nested_bools_echo(dsOut, 1n, 1n);
+const dsBoolsEcho = dsShow(readCWordsRow(dsOut, 2));
+check(dsBoolsEcho === "1,1", `struct nested bools echo ${dsBoolsEcho}`);
+console.log(`wasm_struct_nested_bools_echo=${dsBoolsEcho}`);
+e.wasm_struct_nested_bools_opt_echo(dsOut, 0n, 1n, 1n);
+const dsBoolsOpt = dsShow(readCWordsRow(dsOut, 3));
+check(dsBoolsOpt === "0,1,1", `struct nested bools opt ${dsBoolsOpt}`);
+console.log(`wasm_struct_nested_bools_opt_echo=${dsBoolsOpt}`);
+const dsBoolsRowsIn = allocQwordRows([[1, 1], [0, 1]], 2);
+const dsBoolsRowsOut = e.octo_alloc(16n);
+e.wasm_struct_nested_bools_rows_echo(dsBoolsRowsOut, dsBoolsRowsIn.ptr, BigInt(dsBoolsRowsIn.len));
+const dsBoolsRowsList = readCList(dsBoolsRowsOut);
+const dsBoolsRows = dsReadRows(dsBoolsRowsList, 2);
+check(dsBoolsRows === "2:1,1;0,1", `struct nested bools rows ${dsBoolsRows}`);
+console.log(`wasm_struct_nested_bools_rows_echo=${dsBoolsRows}`);
+if (dsBoolsRowsList.ptr) e.octo_free(dsBoolsRowsList.ptr);
+e.octo_free(dsBoolsRowsOut);
+e.octo_free(dsOut);
+
 e.octo_free(nsOut);
 
 e.octo_free(nnOut);

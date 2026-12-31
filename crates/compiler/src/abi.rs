@@ -750,11 +750,27 @@ fn is_c_abi_scalar_enum_payload_type(ty: &Ty) -> bool {
     }
 }
 
+/// True when `ty` is admissible as one field of a scalar user struct
+/// (D353, D416, D435): `Int`, `Bool`, a nested scalar user struct, a scalar
+/// structural tuple, or a fixed-width scalar vector. All such fields flatten
+/// to scalar leaf words with no `Str`/affine leaves or tag-dependent words.
+pub(crate) fn is_c_abi_scalar_struct_field_type(ty: &Ty, defs: TypeDefs<'_>) -> bool {
+    match ty {
+        Ty::Int | Ty::Bool => true,
+        Ty::Struct(_) => is_c_abi_scalar_struct_type(ty, defs),
+        Ty::Tuple(_) if is_c_abi_scalar_tuple_type(ty) => true,
+        Ty::Vector(..) if is_c_abi_scalar_vector_type(ty) => true,
+        _ => false,
+    }
+}
+
 /// True for a standalone scalar user struct with at least one field, each
-/// `Int` or `Bool` (D353, D416). Such structs map to the C-ABI
-/// `%T.CStruct_<Name> = { i64, ... }` row with `max(2, fields)` words and
-/// `Bool` fields normalized to `0`/`1`; a one-field row pads a second zero
-/// word. Zero-field and non-scalar-field structs remain unsupported.
+/// `Int`, `Bool`, a nested scalar user struct, a scalar structural tuple, or
+/// a fixed-width scalar vector (D353, D416, D435). Such structs flatten to
+/// the C-ABI `%T.CStruct_<Name> = { i64, ... }` row with `max(2, leaves)`
+/// words and scalar `Bool` leaves normalized to `0`/`1`; a one-leaf row pads
+/// a second zero word. Zero-field and affine/non-scalar-field structs remain
+/// unsupported.
 pub(crate) fn is_c_abi_scalar_struct_type(ty: &Ty, defs: TypeDefs<'_>) -> bool {
     let Ty::Struct(name) = ty else {
         return false;
@@ -766,7 +782,62 @@ pub(crate) fn is_c_abi_scalar_struct_type(ty: &Ty, defs: TypeDefs<'_>) -> bool {
         && def
             .fields
             .iter()
-            .all(|field| matches!(field.ty, Ty::Int | Ty::Bool))
+            .all(|field| is_c_abi_scalar_struct_field_type(&field.ty, defs))
+}
+
+/// Flattened scalar leaf count of one admissible scalar user struct field
+/// (D435): one word for `Int`/`Bool`, the recursive leaf count for a nested
+/// scalar struct, the flattened arity for a scalar tuple, and the lane count
+/// for a fixed-width scalar vector.
+pub(crate) fn c_abi_scalar_struct_field_leaf_count(ty: &Ty, defs: TypeDefs<'_>) -> Option<usize> {
+    if !is_c_abi_scalar_struct_field_type(ty, defs) {
+        return None;
+    }
+    match ty {
+        Ty::Int | Ty::Bool => Some(1),
+        Ty::Struct(_) => c_abi_scalar_struct_leaf_count(ty, defs),
+        Ty::Tuple(_) => Some(c_abi_scalar_tuple_arity(ty)),
+        Ty::Vector(..) => Some(c_abi_scalar_vector_lanes(ty)),
+        _ => None,
+    }
+}
+
+/// Flattened scalar leaf count of a validated scalar user struct (D435): the
+/// sum of its recursive field leaf counts, matching the internal owned
+/// layout's qword count.
+pub(crate) fn c_abi_scalar_struct_leaf_count(ty: &Ty, defs: TypeDefs<'_>) -> Option<usize> {
+    if !is_c_abi_scalar_struct_type(ty, defs) {
+        return None;
+    }
+    let Ty::Struct(name) = ty else {
+        return None;
+    };
+    let def = defs.struct_def(name)?;
+    let mut leaves = 0usize;
+    for field in &def.fields {
+        leaves += c_abi_scalar_struct_field_leaf_count(&field.ty, defs)?;
+    }
+    Some(leaves)
+}
+
+/// C-ABI qword count of a validated scalar user struct row (D416, D435):
+/// one word per flattened scalar leaf, padded to at least two words.
+pub(crate) fn c_abi_scalar_struct_row_c_words(ty: &Ty, defs: TypeDefs<'_>) -> Option<usize> {
+    c_abi_scalar_struct_leaf_count(ty, defs).map(c_abi_scalar_struct_c_words)
+}
+
+/// Shared SysV placement of a validated scalar user struct (D416, D435):
+/// one/two flattened leaves use two GP slots, three or more leaves cross by
+/// memory (`byval` parameter and hidden `sret` return).
+pub(crate) fn c_abi_scalar_struct_type_passing(ty: &Ty, defs: TypeDefs<'_>) -> CAbiArgPassing {
+    let leaves = c_abi_scalar_struct_leaf_count(ty, defs).unwrap_or(1);
+    c_abi_scalar_struct_passing(leaves)
+}
+
+/// True when a validated scalar user struct row is wider than two qwords and
+/// therefore memory-passed/returned (D416, D435).
+pub(crate) fn c_abi_scalar_struct_type_is_memory(ty: &Ty, defs: TypeDefs<'_>) -> bool {
+    c_abi_scalar_struct_leaf_count(ty, defs).is_some_and(c_abi_scalar_struct_is_memory)
 }
 
 /// True when `ty` is a scalar user struct admissible as an
@@ -834,28 +905,28 @@ pub(crate) fn c_abi_affine_struct_passing(ty: &Ty, defs: TypeDefs<'_>) -> CAbiAr
     CAbiArgPassing::Memory(c_abi_affine_struct_c_words(ty, defs).unwrap_or(3) * 8)
 }
 
-/// C-ABI qword count of a scalar user struct with `field_count` fields
-/// (D416): one-field rows stay 16 bytes for compatibility, wider rows carry
-/// one qword per field.
-pub(crate) fn c_abi_scalar_struct_c_words(field_count: usize) -> usize {
-    field_count.max(2)
+/// C-ABI qword count of a scalar user struct with `leaf_count` flattened
+/// scalar leaves (D416, D435): one-leaf rows stay 16 bytes for compatibility,
+/// wider rows carry one qword per leaf.
+pub(crate) fn c_abi_scalar_struct_c_words(leaf_count: usize) -> usize {
+    leaf_count.max(2)
 }
 
-/// Shared SysV placement of a scalar user struct with `field_count` fields
-/// (D416): one/two fields use two GP slots, three or more fields cross by
-/// memory (`byval` parameter and hidden `sret` return).
-pub(crate) fn c_abi_scalar_struct_passing(field_count: usize) -> CAbiArgPassing {
-    if field_count > 2 {
-        CAbiArgPassing::Memory(field_count * 8)
+/// Shared SysV placement of a scalar user struct with `leaf_count` flattened
+/// scalar leaves (D416, D435): one/two leaves use two GP slots, three or more
+/// leaves cross by memory (`byval` parameter and hidden `sret` return).
+pub(crate) fn c_abi_scalar_struct_passing(leaf_count: usize) -> CAbiArgPassing {
+    if leaf_count > 2 {
+        CAbiArgPassing::Memory(leaf_count * 8)
     } else {
         CAbiArgPassing::Gp(2)
     }
 }
 
 /// True when a scalar user struct row is wider than two qwords and therefore
-/// memory-passed/returned (D416).
-pub(crate) fn c_abi_scalar_struct_is_memory(field_count: usize) -> bool {
-    field_count > 2
+/// memory-passed/returned (D416, D435).
+pub(crate) fn c_abi_scalar_struct_is_memory(leaf_count: usize) -> bool {
+    leaf_count > 2
 }
 
 /// True when `ty` is a user enum whose variants are all C-ABI scalar rows
@@ -1000,11 +1071,7 @@ pub(crate) fn c_abi_struct_payload_c_words(ty: &Ty, defs: TypeDefs<'_>) -> Optio
     if !is_c_abi_scalar_struct_type(ty, defs) {
         return None;
     }
-    let Ty::Struct(name) = ty else {
-        return None;
-    };
-    defs.struct_def(name)
-        .map(|def| c_abi_scalar_struct_c_words(def.fields.len()))
+    c_abi_scalar_struct_row_c_words(ty, defs)
 }
 
 /// C-row qword count of a tuple-shaped payload stored inside an
@@ -2697,6 +2764,52 @@ mod tests {
                 ],
             },
             StructDef {
+                name: "Pair".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![
+                    field("p", Ty::Tuple(vec![Ty::Int, Ty::Bool])),
+                    field("v", Ty::Vector(Box::new(Ty::Int), 3)),
+                ],
+            },
+            StructDef {
+                name: "Nested".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![
+                    field("a", Ty::Struct("Point".to_string())),
+                    field("f", Ty::Struct("Flag".to_string())),
+                ],
+            },
+            StructDef {
+                name: "AffNested".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![field("inner", Ty::Struct("Label".to_string()))],
+            },
+            StructDef {
+                name: "OptField".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![field("x", Ty::Option(Box::new(Ty::Int)))],
+            },
+            StructDef {
+                name: "EmptyNested".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                fields: vec![field("inner", Ty::Struct("Empty".to_string()))],
+            },
+            StructDef {
                 name: "Label".to_string(),
                 module: "main".to_string(),
                 visible: true,
@@ -2799,6 +2912,61 @@ mod tests {
             c_abi_class(&option(list(point_res.clone()))),
             CAbiClass::ListOption
         );
+        // D435: nested scalar struct, tuple, and vector fields flatten to
+        // scalar leaves and keep the scalar struct row/passing profile.
+        for name in ["Pair", "Nested"] {
+            let ty = Ty::Struct(name.to_string());
+            assert!(is_c_abi_scalar_struct_type(&ty, defs), "{name}");
+            assert!(is_c_abi_scalar_struct_payload_type(&ty, defs), "{name}");
+        }
+        for name in ["AffNested", "OptField", "EmptyNested"] {
+            let ty = Ty::Struct(name.to_string());
+            assert!(!is_c_abi_scalar_struct_type(&ty, defs), "{name}");
+            assert!(!is_c_abi_scalar_struct_payload_type(&ty, defs), "{name}");
+        }
+        let nested = Ty::Struct("Nested".to_string());
+        let pair = Ty::Struct("Pair".to_string());
+        assert_eq!(
+            c_abi_scalar_struct_field_leaf_count(&Ty::Struct("Point".to_string()), defs),
+            Some(2)
+        );
+        assert_eq!(
+            c_abi_scalar_struct_field_leaf_count(&Ty::Tuple(vec![Ty::Int, Ty::Bool]), defs),
+            Some(2)
+        );
+        assert_eq!(
+            c_abi_scalar_struct_field_leaf_count(&Ty::Vector(Box::new(Ty::Int), 3), defs),
+            Some(3)
+        );
+        assert_eq!(
+            c_abi_scalar_struct_field_leaf_count(&Ty::Struct("Label".to_string()), defs),
+            None
+        );
+        assert_eq!(c_abi_scalar_struct_leaf_count(&nested, defs), Some(3));
+        assert_eq!(c_abi_scalar_struct_leaf_count(&pair, defs), Some(5));
+        assert_eq!(c_abi_scalar_struct_row_c_words(&nested, defs), Some(3));
+        assert_eq!(c_abi_scalar_struct_row_c_words(&pair, defs), Some(5));
+        assert_eq!(
+            c_abi_scalar_struct_type_passing(&nested, defs),
+            CAbiArgPassing::Memory(24)
+        );
+        assert_eq!(
+            c_abi_scalar_struct_type_passing(&pair, defs),
+            CAbiArgPassing::Memory(40)
+        );
+        assert!(c_abi_scalar_struct_type_is_memory(&nested, defs));
+        assert!(c_abi_scalar_struct_type_is_memory(&pair, defs));
+        assert!(!c_abi_scalar_struct_type_is_memory(&point, defs));
+        let nested_opt = option(nested.clone());
+        let nested_res = result(nested.clone(), point.clone());
+        assert_eq!(c_abi_class(&nested_opt), CAbiClass::StructOption);
+        assert_eq!(c_abi_class(&nested_res), CAbiClass::StructResult);
+        assert_eq!(c_abi_struct_option_c_words(&nested_opt, defs), Some(4));
+        assert_eq!(c_abi_struct_result_c_words(&nested_res, defs), Some(4));
+        for list_ty in [list(nested.clone()), list(nested_opt), list(nested_res)] {
+            assert_eq!(c_abi_class(&list_ty), CAbiClass::List, "{list_ty:?}");
+            assert!(is_c_abi_type(&list_ty), "{list_ty:?}");
+        }
     }
 
     #[test]

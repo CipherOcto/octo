@@ -2019,26 +2019,33 @@ explicit `E0001` diagnostic and keeps user type names program-global
     internal-to-C conversions, zero inactive `Option` payloads, and honor
     differing `Ok`/`Err` tuple shapes. Tuples remain copy values with
     unchanged internal layout and semantics.
-  - Standalone and list-element scalar user structs (D353/D354/D416, C ABI
+  - Standalone and list-element scalar user structs (D353/D354/D416/D435, C ABI
     only) admit a struct definition with at least one field, each of type
-    `Int` or `Bool`, as extern/export parameters and returns and as C-ABI
-    list elements. Each struct name maps to a
-    `%T.CStruct_<Name> = type { i64, ... }` row with `max(2, field_count)`
-    words emitted only when a C-ABI signature uses it: field `i` occupies
-    word `i`, a one-field row keeps an absent second word zeroed in both
-    directions, and `Bool` fields normalize to `0`/`1` in both directions
+    `Int`, `Bool`, a nested scalar user struct, a scalar structural tuple of
+    the D349/D417 profile, or a fixed-width scalar vector `Vector[Int|Bool, N]`
+    with `1 <= N <= 16` (D435; the field types compose recursively), as
+    extern/export parameters and returns and as C-ABI list elements. D435
+    flattens every field recursively to scalar leaves in depth-first order
+    (matching the internal LLVM/owned qword layout): each struct name maps to a
+    `%T.CStruct_<Name> = type { i64, ... }` row with
+    `max(2, leaf_count)` words emitted only when a C-ABI signature uses it,
+    where `leaf_count` sums field leaf counts (`Int`/`Bool` = 1, nested struct
+    = its leaf count, scalar tuple = its flattened arity, scalar vector = its
+    lane count), nested tuple/vector C helper rows are emitted through the
+    recursing collectors, a one-leaf row keeps an absent second word zeroed in
+    both directions, and `Bool` leaves normalize to `0`/`1` in both directions
     (`zext i1` outward, non-zero-to-true inward). Scalar-field structs are
     copy values with no string or list ownership, and internal struct layout
     (one qword per field) is unchanged. Native SysV placement is owned by the
-    shared `abi.rs` planner: one- or two-field structs pass and return their
+    shared `abi.rs` planner: one- or two-leaf structs pass and return their
     two words directly in general-purpose registers without `byval` or
     hidden `sret` when both words fit the remaining GP slots, and spill the
     whole 16-byte value as a `byval` stack argument when fewer than two slots
-    remain (D393); three-or-more-field structs cross by memory (`byval`
-    parameter and hidden `sret` return). Internal owned returns keep
+    remain (D393); three-or-more-leaf structs cross by memory (`byval`
+    parameter and hidden `sret` return, D435). Internal owned returns keep
     registers through three qwords and use internal `sret` above that.
     wasm32 lowers a scalar struct value to an out-pointer plus one flattened
-    `i64` JS argument per C row word (`max(2, field_count)`). D420 lifts the
+    `i64` JS argument per C row word (`max(2, leaf_count)`, D435). D420 lifts the
     `Option`/`Result` payload bound to any scalar struct field count: wide
     structs act as standalone `Option`/`Result` payloads and as
     `List[Option[...]]`/`List[Result[...]]` rows using
@@ -2224,8 +2231,9 @@ explicit `E0001` diagnostic and keeps user type names program-global
   `abi.rs` SysV `byval`/hidden-`sret` descriptors and wasm32 uses an
   out-pointer plus one flattened `i64` per row word with padded C list
   strides against the internal enum layout stride.
-  Structs other than standalone scalar user structs with `Int`/`Bool` fields
-  and list elements of those structs (D353/D354/D416), standalone affine user
+  Structs other than standalone scalar user structs with `Int`/`Bool`, nested
+  scalar user struct, scalar structural tuple, or fixed-width scalar vector
+  fields and list elements of those structs (D353/D354/D416/D435), standalone affine user
   structs with `Int`/`Bool`/`Str` fields containing at least one `Str` and
   their list elements (D426), standalone
   `Option`/`Result` payloads of scalar user structs of any field count
@@ -2902,6 +2910,8 @@ path in trap strings) and snapshotted exactly.
   compositions over plain scalars and scalar/affine user enums from D432,
   nested enum-shaped `Option`/`Result` compositions over scalar/affine user
   structs, structural tuples, and fixed-width scalar vectors from D433/D434,
+  scalar user structs with nested scalar user struct, scalar structural tuple,
+  or fixed-width scalar vector fields from D435,
   standalone mixed scalar/`Str` `Result` values
   from D359, their C-ABI list rows from D360, standalone enum-shaped
   `Option`/`Result` values over built-in scalar `Option`/`Result` payloads

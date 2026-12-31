@@ -349,7 +349,11 @@ example `Option[Option[Vector[Int, 4]]]`,
 `Result[Option[Vector[Int, 4]], (Int, Str)]`) as standalone values, list
 rows, and extern/export signatures with recursive per-side widths,
 vector-tagged named rows, vector lane conversion with `Bool` normalization
-and padding zeroing, and 19 `wasm_nested_vec_*` exports.
+and padding zeroing, and 19 `wasm_nested_vec_*` exports, and D435 extends
+scalar user structs to nested scalar user struct, scalar structural tuple, and
+fixed-width scalar vector fields (flattened to one C word per scalar leaf with
+`max(2, leaf_count)` C rows, leaf-count SysV placement, and recursive leaf
+conversion in LLVM/owned/wasm) with 16 `wasm_struct_nested_*` exports.
 
 The canonical pipeline is:
 
@@ -363,7 +367,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-31, current D434 suite):
+Measured on the current host (2026-12-31, current D435 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -383,13 +387,13 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 570 |
+| compiler unit tests | 573 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
 | trace cases | 48 |
 | prove cases | 240 |
-| wasm C exports | 456 |
+| wasm C exports | 472 |
 <!-- octo-dev counts end -->
 
 Self-contained verification commands:
@@ -2243,6 +2247,19 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   dedicated top-level struct/tuple option/result paths keep handling those
   outer shapes. C list strides are 40/32/48 bytes for 5/4/6-word rows
   against matching internal layout strides.
+- **Nested scalar struct field pitfalls (D435):**
+  scalar user struct fields may be `Int`, `Bool`, nested scalar user structs,
+  scalar structural tuples, or fixed-width scalar vectors (`1..=16`), and all
+  flatten recursively depth-first so `leaf_count` matches the internal
+  LLVM/owned qword order; `%T.CStruct_<Name>` uses `max(2, leaf_count)` words
+  and SysV placement keys on leaf count (`<= 2` GP, `>= 3` memory `byval`/
+  `sret`). LLVM needs recursive field conversion helpers while the owned
+  backend copies/normalizes leaves at matching offsets using a leaf `Bool`
+  flag vector and zero-fills `bools.len()..pad_words` toward C. The scalar
+  struct/tuple/vector collectors recurse through struct fields so nested
+  `%T.CTuple<N>`/`%T.CVector_<N>` helper rows are emitted; `Str`, `List`,
+  `Option`/`Result`, enum, affine, empty, or out-of-range vector fields stay
+  rejected with `E0009`.
 - **Nested vector composition pitfalls (D434):**
   nested `Option`/`Result` leaves over fixed-width scalar vectors reuse the
   nested predicates in `abi.rs`/`machine_ir.rs` with
@@ -2621,7 +2638,9 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   6-word nested rows and 40/32/48-byte C list strides with flattened
   row-word arguments), nested vector `Option`/`Result` compositions (D434:
   6-word/4-word nested rows and 48/32-byte C list strides with flattened
-  row-word arguments), use
+  row-word arguments), and scalar user structs with nested scalar struct,
+  tuple, and vector fields (D435: leaf-count rows and 8-byte C list strides
+  per leaf with flattened out-pointer-plus-row-word arguments), use
   the same 24-byte or widened out buffer convention and
   flattened `(tag, inner tag, payload)` JS arguments, normalizing outer/inner
   tags and `Bool` payloads and zeroing inactive `None` inner words in both
@@ -3104,14 +3123,20 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D434 is the latest recorded slice (nested enum-shaped `Option`/`Result`
-compositions whose leaves are plain `Int`/`Bool`, scalar/affine-payload user
-enums, scalar/affine user structs, scalar/affine structural tuples, or
-fixed-width scalar vectors: recursive per-side widths, vector-tagged named
-rows, vector lane conversion with `Bool` normalization and padding zeroing,
-generic owned vector-side conversion, resolver acceptance and updated hints,
-LLVM/owned backend differential fixtures, and 19 new `wasm_nested_vec_*`
-exports with host checks and refreshed snapshots), following D433 (nested
+D435 is the latest recorded slice (scalar user structs with nested scalar user
+struct, scalar structural tuple, and fixed-width scalar vector fields flattened
+to one C word per scalar leaf: leaf-count `%T.CStruct_<Name>` rows and SysV
+placement, recursive LLVM field conversion, leaf-flag owned normalization and
+list strides, resolver acceptance and updated hints, LLVM/owned backend
+differential fixtures, and 16 new `wasm_struct_nested_*` exports with host
+checks and refreshed snapshots), following D434 (nested enum-shaped
+`Option`/`Result` compositions whose leaves are plain `Int`/`Bool`,
+scalar/affine-payload user enums, scalar/affine user structs, scalar/affine
+structural tuples, or fixed-width scalar vectors: recursive per-side widths,
+vector-tagged named rows, vector lane conversion with `Bool` normalization and
+padding zeroing, generic owned vector-side conversion, resolver acceptance and
+updated hints, LLVM/owned backend differential fixtures, and 19 new
+`wasm_nested_vec_*` exports with host checks and refreshed snapshots), following D433 (nested
 enum-shaped `Option`/`Result` compositions whose leaves are plain `Int`/`Bool`,
 scalar/affine-payload user enums, scalar/affine user structs, or
 scalar/affine structural tuples: recursive per-side widths, struct/tuple-tagged

@@ -23,25 +23,26 @@ use crate::abi::{
     c_abi_affine_struct_passing, c_abi_affine_tuple_passing, c_abi_affine_user_enum_c_words,
     c_abi_affine_user_enum_passing, c_abi_enum_option_c_words, c_abi_enum_payload_c_words,
     c_abi_enum_result_c_words, c_abi_large_bytes_with_defs, c_abi_nested_scalar_option_depth,
-    c_abi_nested_str_option_depth, c_abi_scalar_struct_c_words, c_abi_scalar_struct_is_memory,
-    c_abi_scalar_struct_passing, c_abi_scalar_tuple_arity, c_abi_scalar_tuple_is_memory,
-    c_abi_scalar_tuple_passing, c_abi_scalar_user_enum_c_words, c_abi_scalar_user_enum_is_memory,
-    c_abi_scalar_user_enum_max_fields, c_abi_scalar_user_enum_passing, c_abi_struct_option_c_words,
-    c_abi_struct_result_c_words, c_abi_tuple_option_c_words, c_abi_tuple_result_c_words,
-    c_abi_vector_option_c_words, c_abi_vector_payload_c_words, c_abi_vector_result_c_words,
-    is_c_abi_affine_struct_type, is_c_abi_affine_tuple_type, is_c_abi_affine_user_enum_type,
-    is_c_abi_enum_option_type, is_c_abi_enum_result_type, is_c_abi_large_option_type,
-    is_c_abi_large_result_type, is_c_abi_list_element_type, is_c_abi_list_option_type,
-    is_c_abi_mixed_result_option_type, is_c_abi_mixed_str_result_type,
-    is_c_abi_nested_scalar_option_type, is_c_abi_nested_str_option_type,
-    is_c_abi_option_str_result_option_type, is_c_abi_option_str_result_type, is_c_abi_option_type,
-    is_c_abi_result_type, is_c_abi_scalar_option_bool_leaf, is_c_abi_scalar_option_type,
-    is_c_abi_scalar_result_type, is_c_abi_scalar_struct_type, is_c_abi_scalar_tuple_payload_type,
-    is_c_abi_scalar_tuple_type, is_c_abi_scalar_user_enum_type, is_c_abi_scalar_vector_type,
-    is_c_abi_str_option_type, is_c_abi_str_result_option_type, is_c_abi_str_result_type,
-    is_c_abi_struct_option_type, is_c_abi_struct_result_type, is_c_abi_tuple_option_type,
-    is_c_abi_tuple_result_type, is_c_abi_tuple_type, is_c_abi_vector_option_type,
-    is_c_abi_vector_result_type, sysv_call_layout,
+    c_abi_nested_str_option_depth, c_abi_scalar_struct_leaf_count, c_abi_scalar_struct_row_c_words,
+    c_abi_scalar_struct_type_is_memory, c_abi_scalar_struct_type_passing, c_abi_scalar_tuple_arity,
+    c_abi_scalar_tuple_is_memory, c_abi_scalar_tuple_passing, c_abi_scalar_user_enum_c_words,
+    c_abi_scalar_user_enum_is_memory, c_abi_scalar_user_enum_max_fields,
+    c_abi_scalar_user_enum_passing, c_abi_struct_option_c_words, c_abi_struct_result_c_words,
+    c_abi_tuple_option_c_words, c_abi_tuple_result_c_words, c_abi_vector_option_c_words,
+    c_abi_vector_payload_c_words, c_abi_vector_result_c_words, is_c_abi_affine_struct_type,
+    is_c_abi_affine_tuple_type, is_c_abi_affine_user_enum_type, is_c_abi_enum_option_type,
+    is_c_abi_enum_result_type, is_c_abi_large_option_type, is_c_abi_large_result_type,
+    is_c_abi_list_element_type, is_c_abi_list_option_type, is_c_abi_mixed_result_option_type,
+    is_c_abi_mixed_str_result_type, is_c_abi_nested_scalar_option_type,
+    is_c_abi_nested_str_option_type, is_c_abi_option_str_result_option_type,
+    is_c_abi_option_str_result_type, is_c_abi_option_type, is_c_abi_result_type,
+    is_c_abi_scalar_option_bool_leaf, is_c_abi_scalar_option_type, is_c_abi_scalar_result_type,
+    is_c_abi_scalar_struct_type, is_c_abi_scalar_tuple_payload_type, is_c_abi_scalar_tuple_type,
+    is_c_abi_scalar_user_enum_type, is_c_abi_scalar_vector_type, is_c_abi_str_option_type,
+    is_c_abi_str_result_option_type, is_c_abi_str_result_type, is_c_abi_struct_option_type,
+    is_c_abi_struct_result_type, is_c_abi_tuple_option_type, is_c_abi_tuple_result_type,
+    is_c_abi_tuple_type, is_c_abi_vector_option_type, is_c_abi_vector_result_type,
+    sysv_call_layout,
 };
 use crate::diag::Span;
 use crate::hir::{self, BinOp, Callee, FunctionId, LocalId, LocalKind, Ty, TypeDefs, UnaryOp};
@@ -641,17 +642,21 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target, scope: Option<&
     let mut c_scalar_tuples = HashSet::new();
     for function in &program.externs {
         if function.abi == "C" {
-            collect_c_abi_scalar_tuples(&function.ret_ty, &mut c_scalar_tuples);
+            collect_c_abi_scalar_tuples(&function.ret_ty, defs, &mut c_scalar_tuples);
             for ty in &function.params {
-                collect_c_abi_scalar_tuples(ty, &mut c_scalar_tuples);
+                collect_c_abi_scalar_tuples(ty, defs, &mut c_scalar_tuples);
             }
         }
     }
     for function in &program.functions {
         if function.export_abi.as_deref() == Some("C") {
-            collect_c_abi_scalar_tuples(&function.ret_ty, &mut c_scalar_tuples);
+            collect_c_abi_scalar_tuples(&function.ret_ty, defs, &mut c_scalar_tuples);
             for &id in &function.params {
-                collect_c_abi_scalar_tuples(&function.locals[id as usize].ty, &mut c_scalar_tuples);
+                collect_c_abi_scalar_tuples(
+                    &function.locals[id as usize].ty,
+                    defs,
+                    &mut c_scalar_tuples,
+                );
             }
         }
     }
@@ -691,18 +696,19 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target, scope: Option<&
     let mut c_scalar_vectors = HashSet::new();
     for function in &program.externs {
         if function.abi == "C" {
-            collect_c_abi_scalar_vectors(&function.ret_ty, &mut c_scalar_vectors);
+            collect_c_abi_scalar_vectors(&function.ret_ty, defs, &mut c_scalar_vectors);
             for ty in &function.params {
-                collect_c_abi_scalar_vectors(ty, &mut c_scalar_vectors);
+                collect_c_abi_scalar_vectors(ty, defs, &mut c_scalar_vectors);
             }
         }
     }
     for function in &program.functions {
         if function.export_abi.as_deref() == Some("C") {
-            collect_c_abi_scalar_vectors(&function.ret_ty, &mut c_scalar_vectors);
+            collect_c_abi_scalar_vectors(&function.ret_ty, defs, &mut c_scalar_vectors);
             for &id in &function.params {
                 collect_c_abi_scalar_vectors(
                     &function.locals[id as usize].ty,
+                    defs,
                     &mut c_scalar_vectors,
                 );
             }
@@ -1061,10 +1067,9 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target, scope: Option<&
     let mut c_scalar_struct_names: Vec<String> = c_scalar_structs.into_iter().collect();
     c_scalar_struct_names.sort();
     for name in c_scalar_struct_names {
-        let def = defs
-            .struct_def(&name)
+        let ty = Ty::Struct(name.clone());
+        let words = c_abi_scalar_struct_row_c_words(&ty, defs)
             .expect("validated C-ABI scalar struct definition");
-        let words = c_abi_scalar_struct_c_words(def.fields.len());
         module.types.push(NamedType::new(
             format!("%T.CStruct_{name}"),
             Type::Struct(vec![Type::I64; words]),
@@ -1716,15 +1721,10 @@ fn cabi_affine_struct_llvm(ty: &Ty) -> String {
     }
 }
 
-/// Field count of a validated C-ABI scalar user struct (D416).
-fn cabi_scalar_struct_fields(ty: &Ty, defs: TypeDefs<'_>) -> Option<usize> {
-    if !is_c_abi_scalar_struct_type(ty, defs) {
-        return None;
-    }
-    let Ty::Struct(name) = ty else {
-        return None;
-    };
-    defs.struct_def(name).map(|def| def.fields.len())
+/// C-row word count of a validated scalar user struct (D416, D435): one word
+/// per flattened scalar leaf, padded to at least two words.
+fn cabi_scalar_struct_row_words(ty: &Ty, defs: TypeDefs<'_>) -> Option<usize> {
+    c_abi_scalar_struct_row_c_words(ty, defs)
 }
 
 /// Named C-ABI row type for a fixed-width scalar vector (D415):
@@ -1753,7 +1753,7 @@ fn cabi_large_value_llvm(ty: &Ty, defs: TypeDefs<'_>) -> Option<String> {
         && c_abi_scalar_tuple_is_memory(c_abi_scalar_tuple_arity(ty))
     {
         Some(cabi_scalar_tuple_llvm(ty))
-    } else if cabi_scalar_struct_fields(ty, defs).is_some_and(c_abi_scalar_struct_is_memory) {
+    } else if c_abi_scalar_struct_type_is_memory(ty, defs) {
         Some(cabi_scalar_struct_llvm(ty))
     } else if is_c_abi_scalar_user_enum_type(ty, defs)
         && c_abi_scalar_user_enum_max_fields(ty, defs)
@@ -1790,16 +1790,12 @@ fn c_abi_llvm_arg_passing(ty: &Ty, defs: TypeDefs<'_>) -> CAbiArgPassing {
             c_abi_affine_struct_passing(ty, defs)
         }
         _ if cabi_large_value_llvm(ty, defs).is_some() => {
-            let bytes = cabi_scalar_struct_fields(ty, defs)
-                .map(|fields| c_abi_scalar_struct_c_words(fields) * 8)
+            let bytes = cabi_scalar_struct_row_words(ty, defs)
+                .map(|words| words * 8)
                 .unwrap_or_else(|| c_abi_large_bytes_with_defs(ty, defs));
             CAbiArgPassing::Memory(bytes)
         }
-        Ty::Struct(_) => {
-            let fields = cabi_scalar_struct_fields(ty, defs)
-                .expect("resolver restricts C ABI struct parameters to scalar user structs");
-            c_abi_scalar_struct_passing(fields)
-        }
+        Ty::Struct(_) => c_abi_scalar_struct_type_passing(ty, defs),
         Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => CAbiArgPassing::Gp(2),
         _ => unreachable!("resolver restricts C ABI parameter types"),
     }
@@ -2490,7 +2486,13 @@ fn collect_enum_result_type_uses(
 fn collect_c_abi_scalar_structs(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<String>) {
     match ty {
         Ty::Struct(name) if is_c_abi_scalar_struct_type(ty, defs) => {
-            set.insert(name.clone());
+            if set.insert(name.clone()) {
+                if let Some(def) = defs.struct_def(name) {
+                    for field in &def.fields {
+                        collect_c_abi_scalar_structs(&field.ty, defs, set);
+                    }
+                }
+            }
         }
         Ty::List(inner) | Ty::Option(inner) => collect_c_abi_scalar_structs(inner, defs, set),
         Ty::Result(ok, err) => {
@@ -2518,15 +2520,22 @@ fn collect_c_abi_affine_structs(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<S
 
 /// Collect every scalar structural tuple flattened width used by a C-ABI
 /// type (D417, D423).
-fn collect_c_abi_scalar_tuples(ty: &Ty, set: &mut HashSet<usize>) {
+fn collect_c_abi_scalar_tuples(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<usize>) {
     match ty {
         Ty::Tuple(_) if is_c_abi_scalar_tuple_type(ty) => {
             set.insert(crate::abi::c_abi_scalar_tuple_arity(ty));
         }
-        Ty::List(inner) | Ty::Option(inner) => collect_c_abi_scalar_tuples(inner, set),
+        Ty::Struct(name) if is_c_abi_scalar_struct_type(ty, defs) => {
+            if let Some(def) = defs.struct_def(name) {
+                for field in &def.fields {
+                    collect_c_abi_scalar_tuples(&field.ty, defs, set);
+                }
+            }
+        }
+        Ty::List(inner) | Ty::Option(inner) => collect_c_abi_scalar_tuples(inner, defs, set),
         Ty::Result(ok, err) => {
-            collect_c_abi_scalar_tuples(ok, set);
-            collect_c_abi_scalar_tuples(err, set);
+            collect_c_abi_scalar_tuples(ok, defs, set);
+            collect_c_abi_scalar_tuples(err, defs, set);
         }
         _ => {}
     }
@@ -2549,15 +2558,22 @@ fn collect_c_abi_affine_tuples(ty: &Ty, set: &mut HashSet<usize>) {
 }
 
 /// Collect every scalar-vector lane count used by a C-ABI type (D415).
-fn collect_c_abi_scalar_vectors(ty: &Ty, set: &mut HashSet<u32>) {
+fn collect_c_abi_scalar_vectors(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<u32>) {
     match ty {
         Ty::Vector(_, lanes) if is_c_abi_scalar_vector_type(ty) => {
             set.insert(*lanes);
         }
-        Ty::List(inner) | Ty::Option(inner) => collect_c_abi_scalar_vectors(inner, set),
+        Ty::Struct(name) if is_c_abi_scalar_struct_type(ty, defs) => {
+            if let Some(def) = defs.struct_def(name) {
+                for field in &def.fields {
+                    collect_c_abi_scalar_vectors(&field.ty, defs, set);
+                }
+            }
+        }
+        Ty::List(inner) | Ty::Option(inner) => collect_c_abi_scalar_vectors(inner, defs, set),
         Ty::Result(ok, err) => {
-            collect_c_abi_scalar_vectors(ok, set);
-            collect_c_abi_scalar_vectors(err, set);
+            collect_c_abi_scalar_vectors(ok, defs, set);
+            collect_c_abi_scalar_vectors(err, defs, set);
         }
         _ => {}
     }
@@ -4392,9 +4408,106 @@ impl Codegen<'_> {
         current
     }
 
-    /// Convert an internal scalar-field user struct (D353, D416) to the
-    /// C-ABI `%T.CStruct_<Name> { i64, ... }` row, zero-extending `Bool`
-    /// fields and zeroing pad words for one-field structs.
+    /// Convert one admissible scalar-struct field to its flattened C-row
+    /// scalar leaf words (D435): plain scalars zero-extend `Bool`; nested
+    /// scalar structs, scalar tuples, and fixed-width scalar vectors convert
+    /// through their own C-row conversion and contribute their flattened leaf
+    /// words.
+    fn emit_cabi_scalar_struct_field_words(&mut self, field_ty: &Ty, value: &str) -> Vec<String> {
+        match field_ty {
+            Ty::Int => vec![value.to_string()],
+            Ty::Bool => {
+                let extended = self.new_temp();
+                self.ins(Instruction::zext(
+                    extended.clone(),
+                    Type::I1,
+                    Value::from(value),
+                    Type::I64,
+                ));
+                vec![extended]
+            }
+            Ty::Struct(_) => {
+                let converted = self.emit_cabi_scalar_struct_from_octo(field_ty, value);
+                let cabi = cabi_scalar_struct_llvm(field_ty);
+                let leaves = c_abi_scalar_struct_leaf_count(field_ty, self.defs)
+                    .expect("validated scalar struct field");
+                (0..leaves)
+                    .map(|index| self.emit_extract_cabi_flat_word(&cabi, &converted, index))
+                    .collect()
+            }
+            Ty::Tuple(_) => {
+                let converted = self.emit_cabi_scalar_tuple_from_octo(field_ty, value);
+                let cabi = cabi_scalar_tuple_llvm(field_ty);
+                let arity = crate::abi::c_abi_scalar_tuple_arity(field_ty);
+                (0..arity)
+                    .map(|index| self.emit_extract_cabi_flat_word(&cabi, &converted, index))
+                    .collect()
+            }
+            Ty::Vector(..) => {
+                let converted = self.emit_cabi_scalar_vector_from_octo(field_ty, value);
+                let cabi = cabi_scalar_vector_llvm(field_ty);
+                let lanes = crate::abi::c_abi_scalar_vector_lanes(field_ty);
+                (0..lanes)
+                    .map(|index| self.emit_extract_cabi_flat_word(&cabi, &converted, index))
+                    .collect()
+            }
+            _ => unreachable!("validated scalar struct field"),
+        }
+    }
+
+    /// Rebuild one admissible scalar-struct field from its flattened C-row
+    /// scalar leaf words (D435): `Bool` words normalize non-zero to `i1`;
+    /// nested scalar structs, scalar tuples, and fixed-width scalar vectors
+    /// rebuild their named C row and delegate to the reverse conversion.
+    fn emit_octo_scalar_struct_field_from_words(
+        &mut self,
+        field_ty: &Ty,
+        words: &[String],
+    ) -> String {
+        match field_ty {
+            Ty::Int => words[0].clone(),
+            Ty::Bool => {
+                let flag = self.new_temp();
+                self.ins(Instruction::icmp(
+                    flag.clone(),
+                    CmpPred::Ne,
+                    Type::I64,
+                    Value::from(words[0].clone()),
+                    Value::from("0"),
+                ));
+                flag
+            }
+            Ty::Struct(_) => {
+                let leaves = c_abi_scalar_struct_leaf_count(field_ty, self.defs)
+                    .expect("validated scalar struct field");
+                let row_words = cabi_scalar_struct_row_words(field_ty, self.defs)
+                    .expect("validated scalar struct field");
+                let mut row: Vec<String> = words[..leaves].to_vec();
+                while row.len() < row_words {
+                    row.push(String::from("0"));
+                }
+                let cabi = cabi_scalar_struct_llvm(field_ty);
+                let built = self.emit_build_cabi_flat_row(&cabi, &row);
+                self.emit_octo_scalar_struct_from_cabi(field_ty, &built)
+            }
+            Ty::Tuple(_) => {
+                let arity = crate::abi::c_abi_scalar_tuple_arity(field_ty);
+                let mut offset = 0usize;
+                self.emit_octo_scalar_tuple_from_words(field_ty, &words[..arity], &mut offset)
+            }
+            Ty::Vector(..) => {
+                let lanes = crate::abi::c_abi_scalar_vector_lanes(field_ty);
+                self.emit_octo_scalar_vector_from_words(field_ty, &words[..lanes])
+            }
+            _ => unreachable!("validated scalar struct field"),
+        }
+    }
+
+    /// Convert an internal scalar-field user struct (D353, D416, D435) to the
+    /// C-ABI `%T.CStruct_<Name> { i64, ... }` row, recursively flattening
+    /// nested scalar struct/tuple/vector fields to scalar leaf words,
+    /// zero-extending `Bool` leaves, and zeroing pad words for one-leaf
+    /// structs.
     fn emit_cabi_scalar_struct_from_octo(&mut self, ty: &Ty, value: &str) -> String {
         let Ty::Struct(name) = ty else {
             unreachable!("C ABI scalar struct conversion requires a struct type");
@@ -4404,8 +4517,9 @@ impl Codegen<'_> {
             .struct_def(name)
             .expect("validated scalar struct definition");
         let ll = llvm_ty(ty);
-        let c_words = c_abi_scalar_struct_c_words(def.fields.len());
-        let mut words = Vec::with_capacity(c_words);
+        let row_words =
+            cabi_scalar_struct_row_words(ty, self.defs).expect("validated scalar struct");
+        let mut words = Vec::with_capacity(row_words);
         for (index, field) in def.fields.iter().enumerate() {
             let extracted = self.new_temp();
             self.ins(Instruction::extract_value(
@@ -4414,42 +4528,19 @@ impl Codegen<'_> {
                 Value::from(value),
                 index as u32,
             ));
-            if field.ty == Ty::Bool {
-                let extended = self.new_temp();
-                self.ins(Instruction::zext(
-                    extended.clone(),
-                    Type::I1,
-                    Value::from(extracted),
-                    Type::I64,
-                ));
-                words.push(extended);
-            } else {
-                words.push(extracted);
-            }
+            words.extend(self.emit_cabi_scalar_struct_field_words(&field.ty, &extracted));
         }
-        while words.len() < c_words {
+        while words.len() < row_words {
             words.push("0".to_string());
         }
         let cabi = cabi_scalar_struct_llvm(ty);
-        let mut current = "undef".to_string();
-        for (index, word) in words.iter().enumerate() {
-            let next = self.new_temp();
-            self.ins(Instruction::insert_value(
-                next.clone(),
-                Type::named(cabi.clone()),
-                Value::from(current.clone()),
-                Type::I64,
-                Value::from(word.clone()),
-                index as u32,
-            ));
-            current = next;
-        }
-        current
+        self.emit_build_cabi_flat_row(&cabi, &words)
     }
 
     /// Convert a C-ABI `%T.CStruct_<Name> { i64, ... }` row to an internal
-    /// scalar-field user struct (D353, D416), normalizing non-zero `Bool`
-    /// fields to `true` and ignoring one-field pad words.
+    /// scalar-field user struct (D353, D416, D435), normalizing non-zero
+    /// `Bool` leaves and rebuilding nested scalar struct/tuple/vector fields
+    /// from their flattened leaf words while ignoring one-leaf pad words.
     fn emit_octo_scalar_struct_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
         let Ty::Struct(name) = ty else {
             unreachable!("C ABI scalar struct conversion requires a struct type");
@@ -4461,38 +4552,26 @@ impl Codegen<'_> {
         let ll = llvm_ty(ty);
         let cabi = cabi_scalar_struct_llvm(ty);
         let mut current: Option<String> = None;
+        let mut word_offset = 0usize;
         for (index, field) in def.fields.iter().enumerate() {
-            let raw = self.new_temp();
-            self.ins(Instruction::extract_value(
-                raw.clone(),
-                Type::named(cabi.clone()),
-                Value::from(value),
-                index as u32,
-            ));
-            let (field_ty, field_value) = if field.ty == Ty::Bool {
-                let flag = self.new_temp();
-                self.ins(Instruction::icmp(
-                    flag.clone(),
-                    CmpPred::Ne,
-                    Type::I64,
-                    Value::from(raw),
-                    Value::from("0"),
-                ));
-                (Type::I1, flag)
-            } else {
-                (Type::I64, raw)
-            };
-            let next = self.new_temp();
+            let leaves = crate::abi::c_abi_scalar_struct_field_leaf_count(&field.ty, self.defs)
+                .expect("validated scalar struct field");
+            let words: Vec<String> = (0..leaves)
+                .map(|leaf| self.emit_extract_cabi_flat_word(&cabi, value, word_offset + leaf))
+                .collect();
+            word_offset += leaves;
+            let field_value = self.emit_octo_scalar_struct_field_from_words(&field.ty, &words);
+            let field_ll = self.new_temp();
             let base = current.clone().unwrap_or_else(|| "undef".to_string());
             self.ins(Instruction::insert_value(
-                next.clone(),
+                field_ll.clone(),
                 Type::from(ll.clone()),
                 Value::from(base),
-                field_ty,
+                Type::from(llvm_ty(&field.ty)),
                 Value::from(field_value),
                 index as u32,
             ));
-            current = Some(next);
+            current = Some(field_ll);
         }
         current.unwrap_or_else(|| "undef".to_string())
     }
@@ -8057,9 +8136,7 @@ impl Codegen<'_> {
         }
         let cstruct = self.emit_cabi_scalar_struct_from_octo(ty, value);
         let cabi = cabi_scalar_struct_llvm(ty);
-        let c_words = cabi_scalar_struct_fields(ty, self.defs)
-            .map(crate::abi::c_abi_scalar_struct_c_words)
-            .expect("scalar struct");
+        let c_words = cabi_scalar_struct_row_words(ty, self.defs).expect("scalar struct");
         let mut words = Vec::with_capacity(c_words);
         for index in 0..c_words {
             let word = self.new_temp();
@@ -16893,6 +16970,76 @@ mod tests {
         );
         assert!(wasm_library.contains("declare %T.CStruct_Quad @host_quad(%T.CStruct_Quad)"));
         assert!(wasm_library.contains("define %T.CStruct_Quad @echo_quad(%T.CStruct_Quad %arg0)"));
+    }
+
+    #[test]
+    fn emits_c_abi_nested_scalar_struct_field_values_and_rows() {
+        let program = crate::compile_to_mir(
+            "struct Inner:\n    a: Int\n    b: Bool\n\nstruct Pair:\n    x: (Int, Bool)\n    y: Vector[Int, 3]\n\nstruct S:\n    p: Pair\n    q: Bool\n    z: Int\n\nstruct S1:\n    o: Inner\n\nstruct S2:\n    o: Inner\n    t: (Int, Bool)\n\nstruct S3:\n    v: Vector[Bool, 2]\n\nextern \"C\":\n    def host_s(x: S) -> S\n    def host_opt(x: Option[S]) -> Option[S]\n    def host_res(x: Result[S, S]) -> Result[S, S]\n    def host_rows(xs: List[S]) -> List[S]\n    def host_s1(x: S1) -> S1\n    def host_s2(x: S2) -> S2\n    def host_s3(x: S3) -> S3\n\nexport \"C\" def s_echo(x: S) -> S:\n    return x\n\nexport \"C\" def s_make() -> S:\n    return S(Pair((7, True), [1, 2, 3]), False, 9)\n\nexport \"C\" def s_sum(x: S) -> Int:\n    t: Int = x.p.x.0\n    if x.p.x.1:\n        t += 10\n    t += x.p.y[0] + x.p.y[1] + x.p.y[2]\n    return t + x.z\n\nexport \"C\" def os_echo(x: Option[S]) -> Option[S]:\n    return x\n\nexport \"C\" def rs_echo(x: Result[S, S]) -> Result[S, S]:\n    return x\n\nexport \"C\" def rows_echo(xs: List[S]) -> List[S]:\n    return xs\n\nexport \"C\" def s1_echo(x: S1) -> S1:\n    return x\n\nexport \"C\" def s2_echo(x: S2) -> S2:\n    return x\n\nexport \"C\" def s3_echo(x: S3) -> S3:\n    return x\n\nexport \"C\" def s3_make() -> S3:\n    return S3([True, False])\n\ndef main():\n    s: S = host_s(S(Pair((1, True), [2, 3, 4]), False, 5))\n    print(s_sum(s))\n    o: Option[S] = host_opt(Some(S(Pair((1, True), [2, 3, 4]), False, 5)))\n    match o:\n        case Some(v):\n            print(v.z)\n        case None:\n            print(-1)\n    r: Result[S, S] = host_res(Ok(S(Pair((1, True), [2, 3, 4]), False, 5)))\n    match r:\n        case Ok(v):\n            print(v.z)\n        case Err(e):\n            print(e.z)\n    rows: List[S] = host_rows([S(Pair((1, True), [2, 3, 4]), False, 5)])\n    print(len(rows))\n    a: S1 = host_s1(S1(Inner(1, True)))\n    print(a.o.a)\n    b: S2 = host_s2(S2(Inner(1, True), (2, False)))\n    print(b.o.a)\n    c: S3 = host_s3(S3([True, False]))\n    if c.v[0]:\n        print(1)\n",
+            "test.octo",
+        )
+        .expect("compile nested scalar struct fields C ABI fixture");
+        let library = emit_library(&program);
+        for ty in [
+            "%T.CStruct_Inner = type { i64, i64 }",
+            "%T.CStruct_Pair = type { i64, i64, i64, i64, i64 }",
+            "%T.CStruct_S = type { i64, i64, i64, i64, i64, i64, i64 }",
+            "%T.CStruct_S1 = type { i64, i64 }",
+            "%T.CStruct_S2 = type { i64, i64, i64, i64 }",
+            "%T.CStruct_S3 = type { i64, i64 }",
+            "%T.CTuple2 = type { i64, i64 }",
+            "%T.CVector_2 = type { i64, i64 }",
+            "%T.CVector_3 = type { i64, i64, i64 }",
+            "%T.COptionStruct_S = type { i64, i64, i64, i64, i64, i64, i64, i64 }",
+            "%T.CResultStruct_S_S = type { i64, i64, i64, i64, i64, i64, i64, i64 }",
+            "%T.S_Inner = type { i64, i1 }",
+            "%T.S_Pair = type { %T.T_2_Int__Bool, <3 x i64> }",
+            "%T.S_S = type { %T.S_Pair, i1, i64 }",
+            "%T.S_S1 = type { %T.S_Inner }",
+            "%T.S_S2 = type { %T.S_Inner, %T.T_2_Int__Bool }",
+            "%T.S_S3 = type { <2 x i1> }",
+        ] {
+            assert!(library.contains(ty), "missing {ty}");
+        }
+        assert!(library.contains(
+            "declare void @host_s(ptr sret(%T.CStruct_S) align 8, ptr byval(%T.CStruct_S) align 8)"
+        ));
+        assert!(library.contains(
+            "declare void @host_s2(ptr sret(%T.CStruct_S2) align 8, ptr byval(%T.CStruct_S2) align 8)"
+        ));
+        assert!(library.contains("declare %T.CStruct_S1 @host_s1(%T.CStruct_S1)"));
+        assert!(library.contains("declare %T.CStruct_S3 @host_s3(%T.CStruct_S3)"));
+        assert!(library.contains("declare %T.CList @host_rows(%T.CList)"));
+        assert!(library.contains(
+            "define void @s_echo(ptr sret(%T.CStruct_S) align 8 %sret, ptr byval(%T.CStruct_S) align 8 %arg0)"
+        ));
+        assert!(library.contains("define i64 @s_sum(ptr byval(%T.CStruct_S) align 8 %arg0)"));
+        assert!(library.contains("define %T.CStruct_S1 @s1_echo(%T.CStruct_S1 %arg0)"));
+        assert!(library.contains(
+            "define void @s2_echo(ptr sret(%T.CStruct_S2) align 8 %sret, ptr byval(%T.CStruct_S2) align 8 %arg0)"
+        ));
+        assert!(library.contains("define %T.CStruct_S3 @s3_echo(%T.CStruct_S3 %arg0)"));
+        assert!(library.contains("define %T.CStruct_S3 @s3_make()"));
+        assert!(library.contains("call void @host_s(ptr sret(%T.CStruct_S)"));
+        assert!(library.contains("call void @host_s2(ptr sret(%T.CStruct_S2)"));
+        assert!(library.contains("%T.CStruct_S1 @host_s1("));
+        assert!(library.contains("%T.CStruct_S3 @host_s3("));
+        assert!(library.contains("zext i1"));
+        assert!(library.contains("icmp ne i64"));
+        let executable = emit(&program);
+        assert!(executable.contains("%T.CStruct_S = type { i64, i64, i64, i64, i64, i64, i64 }"));
+        assert!(executable.contains("call void @host_s(ptr sret(%T.CStruct_S)"));
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(wasm_library.contains("%T.CStruct_S = type { i64, i64, i64, i64, i64, i64, i64 }"));
+        assert!(wasm_library.contains(
+            "define %T.CStruct_S1 @s1_echo(%T.CStruct_S1 %arg0) \"wasm-export-name\"=\"s1_echo\""
+        ));
+        assert!(wasm_library.contains(
+            "define %T.CStruct_S2 @s2_echo(%T.CStruct_S2 %arg0) \"wasm-export-name\"=\"s2_echo\""
+        ));
+        assert!(wasm_library.contains(
+            "define %T.CStruct_S3 @s3_echo(%T.CStruct_S3 %arg0) \"wasm-export-name\"=\"s3_echo\""
+        ));
     }
 
     #[test]

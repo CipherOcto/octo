@@ -1165,7 +1165,12 @@ semantics, tests, and measurements.
      `Option`/`Result` compositions over plain scalars and scalar or
      affine user enums as standalone values, list rows, and extern/export
      signatures with recursive per-side widths, recursively tagged named
-     rows, recursive owned conversion, and LLVM/owned/wasm conversions.
+     rows, recursive owned conversion, and LLVM/owned/wasm conversions, and
+     D433 extends those nested compositions to scalar/affine user structs and
+     structural tuples as standalone values, list rows, and extern/export
+     signatures with recursive per-side widths, struct/tuple-tagged named
+     rows, recursive affine ownership/branching, and LLVM/owned/wasm
+     conversions.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

@@ -8947,6 +8947,247 @@ check(nnRuRowsMakeText === "2:ok:some:1;err:some:0", `nested ru rows make ${nnRu
 console.log(`wasm_nested_ru_rows_make=${nnRuRowsMakeText}`);
 if (nnRuRowsMakeList.ptr) e.octo_free(nnRuRowsMakeList.ptr);
 e.octo_free(nnRuRowsMakeOut);
+
+// D433: nested enum-shaped Option/Result compositions over structs and tuples.
+const nsOut = e.octo_alloc(64n);
+function nsShowRopSmall(words) {
+  if (words[0] === 0) return words[1] !== 0 ? "ok-none" : `ok-some:${words[2]}:${words[3]}`;
+  return `err:${words[1]}:${words[2]}`;
+}
+function nsShowOO(words) {
+  if (words[0] !== 0) return "none";
+  if (words[1] !== 0) return "some-none";
+  const ptr = words[3];
+  const len = words[4];
+  const text = len ? decoder.decode(new Uint8Array(e.memory.buffer, ptr, len)) : "";
+  if (ptr) e.octo_free(ptr);
+  return `some-some:${words[2]}:${text}`;
+}
+function nsShowAtup(words) {
+  if (words[0] === 0) {
+    if (words[1] !== 0) return "ok-none";
+    const ptr = words[3];
+    const len = words[4];
+    const text = len ? decoder.decode(new Uint8Array(e.memory.buffer, ptr, len)) : "";
+    if (ptr) e.octo_free(ptr);
+    return `ok-some:${words[2]}:${text}`;
+  }
+  return `err:${words[1]}:${words[2]}`;
+}
+function nsShowDeep(words) {
+  if (words[0] !== 0) return "none";
+  if (words[1] === 0) {
+    if (words[2] !== 0) return "some-ok-none";
+    return `some-ok-some:${words[3]}:${words[4]}`;
+  }
+  if (words[2] !== 0) return "some-err-none";
+  const ptr = words[4];
+  const len = words[5];
+  const text = len ? decoder.decode(new Uint8Array(e.memory.buffer, ptr, len)) : "";
+  if (ptr) e.octo_free(ptr);
+  return `some-err-some:${words[3]}:${text}`;
+}
+e.wasm_nested_struct_oo_make_some(nsOut);
+const nsOoMakeSome = nsShowOO(readCWordsRow(nsOut, 5));
+check(nsOoMakeSome === "some-some:7:ab", `nested struct oo make some ${nsOoMakeSome}`);
+console.log(`wasm_nested_struct_oo_make_some=${nsOoMakeSome}`);
+e.wasm_nested_struct_oo_make_nested_none(nsOut);
+const nsOoMakeNestedNone = nsShowOO(readCWordsRow(nsOut, 5));
+check(nsOoMakeNestedNone === "some-none", `nested struct oo make nested none ${nsOoMakeNestedNone}`);
+console.log(`wasm_nested_struct_oo_make_nested_none=${nsOoMakeNestedNone}`);
+e.wasm_nested_struct_oo_make_none(nsOut);
+const nsOoMakeNone = nsShowOO(readCWordsRow(nsOut, 5));
+check(nsOoMakeNone === "none", `nested struct oo make none ${nsOoMakeNone}`);
+console.log(`wasm_nested_struct_oo_make_none=${nsOoMakeNone}`);
+const nsOoText = allocString("hi");
+e.wasm_nested_struct_oo_echo(nsOut, 0n, 0n, 3n, BigInt(nsOoText.ptr), BigInt(nsOoText.len));
+const nsOoEchoSome = nsShowOO(readCWordsRow(nsOut, 5));
+check(nsOoEchoSome === "some-some:3:hi", `nested struct oo echo some ${nsOoEchoSome}`);
+console.log(`wasm_nested_struct_oo_echo_some=${nsOoEchoSome}`);
+e.wasm_nested_struct_oo_echo(nsOut, 0n, 1n, 99n, 99n, 99n);
+const nsOoEchoNestedNone = nsShowOO(readCWordsRow(nsOut, 5));
+check(nsOoEchoNestedNone === "some-none", `nested struct oo echo nested none ${nsOoEchoNestedNone}`);
+console.log(`wasm_nested_struct_oo_echo_nested_none=${nsOoEchoNestedNone}`);
+e.wasm_nested_struct_oo_echo(nsOut, 1n, 99n, 99n, 99n, 99n);
+const nsOoEchoNone = nsShowOO(readCWordsRow(nsOut, 5));
+check(nsOoEchoNone === "none", `nested struct oo echo none ${nsOoEchoNone}`);
+console.log(`wasm_nested_struct_oo_echo_none=${nsOoEchoNone}`);
+
+e.wasm_nested_struct_rop_small_make_ok(nsOut);
+const nsRopOk = nsShowRopSmall(readCWordsRow(nsOut, 4));
+check(nsRopOk === "ok-some:5:1", `nested struct rop make ok ${nsRopOk}`);
+console.log(`wasm_nested_struct_rop_small_make_ok=${nsRopOk}`);
+e.wasm_nested_struct_rop_small_make_ok_none(nsOut);
+const nsRopOkNone = nsShowRopSmall(readCWordsRow(nsOut, 4));
+check(nsRopOkNone === "ok-none", `nested struct rop make ok none ${nsRopOkNone}`);
+console.log(`wasm_nested_struct_rop_small_make_ok_none=${nsRopOkNone}`);
+e.wasm_nested_struct_rop_small_make_err(nsOut);
+const nsRopErr = nsShowRopSmall(readCWordsRow(nsOut, 4));
+check(nsRopErr === "err:9:0", `nested struct rop make err ${nsRopErr}`);
+console.log(`wasm_nested_struct_rop_small_make_err=${nsRopErr}`);
+e.wasm_nested_struct_rop_small_echo(nsOut, 0n, 0n, 4n, 1n);
+const nsRopEchoOk = nsShowRopSmall(readCWordsRow(nsOut, 4));
+check(nsRopEchoOk === "ok-some:4:1", `nested struct rop echo ok ${nsRopEchoOk}`);
+console.log(`wasm_nested_struct_rop_small_echo_ok=${nsRopEchoOk}`);
+e.wasm_nested_struct_rop_small_echo(nsOut, 1n, 5n, 1n, 0n);
+const nsRopEchoErr = nsShowRopSmall(readCWordsRow(nsOut, 4));
+check(nsRopEchoErr === "err:5:1", `nested struct rop echo err ${nsRopEchoErr}`);
+console.log(`wasm_nested_struct_rop_small_echo_err=${nsRopEchoErr}`);
+
+e.wasm_nested_struct_atup_make_ok(nsOut);
+const nsAtupOk = nsShowAtup(readCWordsRow(nsOut, 5));
+check(nsAtupOk === "ok-some:3:cd", `nested struct atup make ok ${nsAtupOk}`);
+console.log(`wasm_nested_struct_atup_make_ok=${nsAtupOk}`);
+e.wasm_nested_struct_atup_make_err(nsOut);
+const nsAtupErr = nsShowAtup(readCWordsRow(nsOut, 5));
+check(nsAtupErr === "err:1:4", `nested struct atup make err ${nsAtupErr}`);
+console.log(`wasm_nested_struct_atup_make_err=${nsAtupErr}`);
+const nsAtupText = allocString("xy");
+e.wasm_nested_struct_atup_echo(nsOut, 0n, 0n, 2n, BigInt(nsAtupText.ptr), BigInt(nsAtupText.len));
+const nsAtupEchoOk = nsShowAtup(readCWordsRow(nsOut, 5));
+check(nsAtupEchoOk === "ok-some:2:xy", `nested struct atup echo ok ${nsAtupEchoOk}`);
+console.log(`wasm_nested_struct_atup_echo_ok=${nsAtupEchoOk}`);
+e.wasm_nested_struct_atup_echo(nsOut, 1n, 1n, 7n, 0n, 0n);
+const nsAtupEchoErr = nsShowAtup(readCWordsRow(nsOut, 5));
+check(nsAtupEchoErr === "err:1:7", `nested struct atup echo err ${nsAtupEchoErr}`);
+console.log(`wasm_nested_struct_atup_echo_err=${nsAtupEchoErr}`);
+
+e.wasm_nested_struct_deep_make_ok(nsOut);
+const nsDeepOk = nsShowDeep(readCWordsRow(nsOut, 6));
+check(nsDeepOk === "some-ok-some:6:0", `nested struct deep make ok ${nsDeepOk}`);
+console.log(`wasm_nested_struct_deep_make_ok=${nsDeepOk}`);
+e.wasm_nested_struct_deep_make_err(nsOut);
+const nsDeepErr = nsShowDeep(readCWordsRow(nsOut, 6));
+check(nsDeepErr === "some-err-some:2:ef", `nested struct deep make err ${nsDeepErr}`);
+console.log(`wasm_nested_struct_deep_make_err=${nsDeepErr}`);
+e.wasm_nested_struct_deep_make_none(nsOut);
+const nsDeepNone = nsShowDeep(readCWordsRow(nsOut, 6));
+check(nsDeepNone === "none", `nested struct deep make none ${nsDeepNone}`);
+console.log(`wasm_nested_struct_deep_make_none=${nsDeepNone}`);
+e.wasm_nested_struct_deep_echo(nsOut, 0n, 0n, 0n, 8n, 1n, 0n);
+const nsDeepEchoOk = nsShowDeep(readCWordsRow(nsOut, 6));
+check(nsDeepEchoOk === "some-ok-some:8:1", `nested struct deep echo ok ${nsDeepEchoOk}`);
+console.log(`wasm_nested_struct_deep_echo_ok=${nsDeepEchoOk}`);
+e.wasm_nested_struct_deep_echo(nsOut, 0n, 0n, 1n, 0n, 0n, 0n);
+const nsDeepEchoOkNone = nsShowDeep(readCWordsRow(nsOut, 6));
+check(nsDeepEchoOkNone === "some-ok-none", `nested struct deep echo ok none ${nsDeepEchoOkNone}`);
+console.log(`wasm_nested_struct_deep_echo_ok_none=${nsDeepEchoOkNone}`);
+const nsDeepText = allocString("zz");
+e.wasm_nested_struct_deep_echo(nsOut, 0n, 1n, 0n, 6n, BigInt(nsDeepText.ptr), BigInt(nsDeepText.len));
+const nsDeepEchoErr = nsShowDeep(readCWordsRow(nsOut, 6));
+check(nsDeepEchoErr === "some-err-some:6:zz", `nested struct deep echo err ${nsDeepEchoErr}`);
+console.log(`wasm_nested_struct_deep_echo_err=${nsDeepEchoErr}`);
+e.wasm_nested_struct_deep_echo(nsOut, 0n, 1n, 1n, 99n, 99n, 99n);
+const nsDeepEchoErrNone = nsShowDeep(readCWordsRow(nsOut, 6));
+check(nsDeepEchoErrNone === "some-err-none", `nested struct deep echo err none ${nsDeepEchoErrNone}`);
+console.log(`wasm_nested_struct_deep_echo_err_none=${nsDeepEchoErrNone}`);
+e.wasm_nested_struct_deep_echo(nsOut, 1n, 0n, 0n, 0n, 0n, 0n);
+const nsDeepEchoNone = nsShowDeep(readCWordsRow(nsOut, 6));
+check(nsDeepEchoNone === "none", `nested struct deep echo none ${nsDeepEchoNone}`);
+console.log(`wasm_nested_struct_deep_echo_none=${nsDeepEchoNone}`);
+
+const nsOoRowsText = allocString("ab");
+const nsOoRowsIn = allocQwordRows(
+  [
+    [0, 0, 1, nsOoRowsText.ptr, nsOoRowsText.len],
+    [0, 1, 0, 0, 0],
+    [1, 0, 0, 0, 0],
+  ],
+  5,
+);
+const nsOoRowsOut = e.octo_alloc(16n);
+e.wasm_nested_struct_oo_rows_echo(nsOoRowsOut, nsOoRowsIn.ptr, BigInt(nsOoRowsIn.len));
+const nsOoRowsList = readCList(nsOoRowsOut);
+const nsOoRowsRendered = [];
+for (let index = 0; index < nsOoRowsList.len; index += 1) {
+  const base = nsOoRowsList.ptr + index * 40;
+  const words = Array.from({ length: 5 }, (_, w) => Number(dv().getBigInt64(base + w * 8, true)));
+  nsOoRowsRendered.push(nsShowOO(words));
+}
+const nsOoRowsEchoText = `${nsOoRowsList.len}:${nsOoRowsRendered.join(";")}`;
+check(nsOoRowsEchoText === "3:some-some:1:ab;some-none;none", `nested struct oo rows echo ${nsOoRowsEchoText}`);
+console.log(`wasm_nested_struct_oo_rows_echo=${nsOoRowsEchoText}`);
+if (nsOoRowsList.ptr) e.octo_free(nsOoRowsList.ptr);
+e.octo_free(nsOoRowsOut);
+const nsOoRowsMakeOut = e.octo_alloc(16n);
+e.wasm_nested_struct_oo_rows_make(nsOoRowsMakeOut);
+const nsOoRowsMakeList = readCList(nsOoRowsMakeOut);
+const nsOoRowsMakeRendered = [];
+for (let index = 0; index < nsOoRowsMakeList.len; index += 1) {
+  const base = nsOoRowsMakeList.ptr + index * 40;
+  const words = Array.from({ length: 5 }, (_, w) => Number(dv().getBigInt64(base + w * 8, true)));
+  nsOoRowsMakeRendered.push(nsShowOO(words));
+}
+const nsOoRowsMakeText = `${nsOoRowsMakeList.len}:${nsOoRowsMakeRendered.join(";")}`;
+check(nsOoRowsMakeText === "3:some-some:1:gh;some-none;none", `nested struct oo rows make ${nsOoRowsMakeText}`);
+console.log(`wasm_nested_struct_oo_rows_make=${nsOoRowsMakeText}`);
+if (nsOoRowsMakeList.ptr) e.octo_free(nsOoRowsMakeList.ptr);
+e.octo_free(nsOoRowsMakeOut);
+
+const nsRopRowsIn = allocQwordRows([[0, 0, 2, 1], [1, 6, 0, 0]], 4);
+const nsRopRowsOut = e.octo_alloc(16n);
+e.wasm_nested_struct_rop_rows_echo(nsRopRowsOut, nsRopRowsIn.ptr, BigInt(nsRopRowsIn.len));
+const nsRopRowsList = readCList(nsRopRowsOut);
+const nsRopRowsRendered = [];
+for (let index = 0; index < nsRopRowsList.len; index += 1) {
+  nsRopRowsRendered.push(nsShowRopSmall(readCWordsRow(nsRopRowsList.ptr + index * 32, 4)));
+}
+const nsRopRowsEchoText = `${nsRopRowsList.len}:${nsRopRowsRendered.join(";")}`;
+check(nsRopRowsEchoText === "2:ok-some:2:1;err:6:0", `nested struct rop rows echo ${nsRopRowsEchoText}`);
+console.log(`wasm_nested_struct_rop_rows_echo=${nsRopRowsEchoText}`);
+if (nsRopRowsList.ptr) e.octo_free(nsRopRowsList.ptr);
+e.octo_free(nsRopRowsOut);
+const nsRopRowsMakeOut = e.octo_alloc(16n);
+e.wasm_nested_struct_rop_rows_make(nsRopRowsMakeOut);
+const nsRopRowsMakeList = readCList(nsRopRowsMakeOut);
+const nsRopRowsMakeRendered = [];
+for (let index = 0; index < nsRopRowsMakeList.len; index += 1) {
+  nsRopRowsMakeRendered.push(nsShowRopSmall(readCWordsRow(nsRopRowsMakeList.ptr + index * 32, 4)));
+}
+const nsRopRowsMakeText = `${nsRopRowsMakeList.len}:${nsRopRowsMakeRendered.join(";")}`;
+check(nsRopRowsMakeText === "2:ok-some:1:1;err:2:0", `nested struct rop rows make ${nsRopRowsMakeText}`);
+console.log(`wasm_nested_struct_rop_rows_make=${nsRopRowsMakeText}`);
+if (nsRopRowsMakeList.ptr) e.octo_free(nsRopRowsMakeList.ptr);
+e.octo_free(nsRopRowsMakeOut);
+
+const nsAtupRowsText = allocString("cd");
+const nsAtupRowsIn = allocQwordRows(
+  [
+    [0, 0, 7, nsAtupRowsText.ptr, nsAtupRowsText.len],
+    [1, 1, 4, 0, 0],
+  ],
+  5,
+);
+const nsAtupRowsOut = e.octo_alloc(16n);
+e.wasm_nested_struct_atup_rows_echo(nsAtupRowsOut, nsAtupRowsIn.ptr, BigInt(nsAtupRowsIn.len));
+const nsAtupRowsList = readCList(nsAtupRowsOut);
+const nsAtupRowsRendered = [];
+for (let index = 0; index < nsAtupRowsList.len; index += 1) {
+  const base = nsAtupRowsList.ptr + index * 40;
+  const words = Array.from({ length: 5 }, (_, w) => Number(dv().getBigInt64(base + w * 8, true)));
+  nsAtupRowsRendered.push(nsShowAtup(words));
+}
+const nsAtupRowsEchoText = `${nsAtupRowsList.len}:${nsAtupRowsRendered.join(";")}`;
+check(nsAtupRowsEchoText === "2:ok-some:7:cd;err:1:4", `nested struct atup rows echo ${nsAtupRowsEchoText}`);
+console.log(`wasm_nested_struct_atup_rows_echo=${nsAtupRowsEchoText}`);
+if (nsAtupRowsList.ptr) e.octo_free(nsAtupRowsList.ptr);
+e.octo_free(nsAtupRowsOut);
+const nsAtupRowsMakeOut = e.octo_alloc(16n);
+e.wasm_nested_struct_atup_rows_make(nsAtupRowsMakeOut);
+const nsAtupRowsMakeList = readCList(nsAtupRowsMakeOut);
+const nsAtupRowsMakeRendered = [];
+for (let index = 0; index < nsAtupRowsMakeList.len; index += 1) {
+  const base = nsAtupRowsMakeList.ptr + index * 40;
+  const words = Array.from({ length: 5 }, (_, w) => Number(dv().getBigInt64(base + w * 8, true)));
+  nsAtupRowsMakeRendered.push(nsShowAtup(words));
+}
+const nsAtupRowsMakeText = `${nsAtupRowsMakeList.len}:${nsAtupRowsMakeRendered.join(";")}`;
+check(nsAtupRowsMakeText === "2:ok-some:5:ij;err:0:6", `nested struct atup rows make ${nsAtupRowsMakeText}`);
+console.log(`wasm_nested_struct_atup_rows_make=${nsAtupRowsMakeText}`);
+if (nsAtupRowsMakeList.ptr) e.octo_free(nsAtupRowsMakeList.ptr);
+e.octo_free(nsAtupRowsMakeOut);
+e.octo_free(nsOut);
+
 e.octo_free(nnOut);
 
 e.octo_free(mfOut);

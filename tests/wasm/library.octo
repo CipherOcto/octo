@@ -1981,3 +1981,82 @@ export "C" def wasm_nested_ru_rows_echo(xs: List[Result[Option[WUnit], Option[WU
 
 export "C" def wasm_nested_ru_rows_make() -> List[Result[Option[WUnit], Option[WUnit]]]:
     return [Ok(Some(WUnit.B)), Err(Some(WUnit.A))]
+
+struct WZNestedSmall:
+    a: Int
+    b: Bool
+
+struct WZNestedAff:
+    id: Int
+    tag: Str
+
+export "C" def wasm_nested_struct_oo_echo(x: Option[Option[WZNestedAff]]) -> Option[Option[WZNestedAff]]:
+    return x
+
+export "C" def wasm_nested_struct_oo_make_some() -> Option[Option[WZNestedAff]]:
+    return Some(Some(WZNestedAff(7, "a" + "b")))
+
+export "C" def wasm_nested_struct_oo_make_nested_none() -> Option[Option[WZNestedAff]]:
+    inner: Option[WZNestedAff] = None
+    return Some(inner)
+
+export "C" def wasm_nested_struct_oo_make_none() -> Option[Option[WZNestedAff]]:
+    outer: Option[Option[WZNestedAff]] = None
+    return outer
+
+export "C" def wasm_nested_struct_rop_small_echo(x: Result[Option[WZNestedSmall], (Int, Bool)]) -> Result[Option[WZNestedSmall], (Int, Bool)]:
+    return x
+
+export "C" def wasm_nested_struct_rop_small_make_ok() -> Result[Option[WZNestedSmall], (Int, Bool)]:
+    return Ok(Some(WZNestedSmall(5, True)))
+
+export "C" def wasm_nested_struct_rop_small_make_ok_none() -> Result[Option[WZNestedSmall], (Int, Bool)]:
+    inner: Option[WZNestedSmall] = None
+    return Ok(inner)
+
+export "C" def wasm_nested_struct_rop_small_make_err() -> Result[Option[WZNestedSmall], (Int, Bool)]:
+    return Err((9, False))
+
+export "C" def wasm_nested_struct_atup_echo(x: Result[Option[(Int, Str)], (Bool, Int)]) -> Result[Option[(Int, Str)], (Bool, Int)]:
+    return x
+
+export "C" def wasm_nested_struct_atup_make_ok() -> Result[Option[(Int, Str)], (Bool, Int)]:
+    return Ok(Some((3, "c" + "d")))
+
+export "C" def wasm_nested_struct_atup_make_err() -> Result[Option[(Int, Str)], (Bool, Int)]:
+    return Err((True, 4))
+
+export "C" def wasm_nested_struct_deep_echo(x: Option[Result[Option[WZNestedSmall], Option[WZNestedAff]]]) -> Option[Result[Option[WZNestedSmall], Option[WZNestedAff]]]:
+    return x
+
+export "C" def wasm_nested_struct_deep_make_ok() -> Option[Result[Option[WZNestedSmall], Option[WZNestedAff]]]:
+    return Some(Ok(Some(WZNestedSmall(6, False))))
+
+export "C" def wasm_nested_struct_deep_make_err() -> Option[Result[Option[WZNestedSmall], Option[WZNestedAff]]]:
+    return Some(Err(Some(WZNestedAff(2, "e" + "f"))))
+
+export "C" def wasm_nested_struct_deep_make_none() -> Option[Result[Option[WZNestedSmall], Option[WZNestedAff]]]:
+    o: Option[Result[Option[WZNestedSmall], Option[WZNestedAff]]] = None
+    return o
+
+export "C" def wasm_nested_struct_oo_rows_echo(xs: List[Option[Option[WZNestedAff]]]) -> List[Option[Option[WZNestedAff]]]:
+    return xs
+
+export "C" def wasm_nested_struct_oo_rows_make() -> List[Option[Option[WZNestedAff]]]:
+    row0: Option[Option[WZNestedAff]] = Some(Some(WZNestedAff(1, "g" + "h")))
+    inner: Option[WZNestedAff] = None
+    row1: Option[Option[WZNestedAff]] = Some(inner)
+    row2: Option[Option[WZNestedAff]] = None
+    return [row0, row1, row2]
+
+export "C" def wasm_nested_struct_rop_rows_echo(xs: List[Result[Option[WZNestedSmall], (Int, Bool)]]) -> List[Result[Option[WZNestedSmall], (Int, Bool)]]:
+    return xs
+
+export "C" def wasm_nested_struct_rop_rows_make() -> List[Result[Option[WZNestedSmall], (Int, Bool)]]:
+    return [Ok(Some(WZNestedSmall(1, True))), Err((2, False))]
+
+export "C" def wasm_nested_struct_atup_rows_echo(xs: List[Result[Option[(Int, Str)], (Bool, Int)]]) -> List[Result[Option[(Int, Str)], (Bool, Int)]]:
+    return xs
+
+export "C" def wasm_nested_struct_atup_rows_make() -> List[Result[Option[(Int, Str)], (Bool, Int)]]:
+    return [Ok(Some((5, "i" + "j"))), Err((False, 6))]

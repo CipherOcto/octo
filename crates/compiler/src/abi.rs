@@ -666,12 +666,12 @@ c_abi_class_predicates! {
 }
 
 /// True when `ty` is an `Option` chain (depth `1..=MAX_NESTED_OPTION_CHAIN_DEPTH`)
-/// over nested scalar option chains, a scalar `Result`, plain scalars, or a
-/// user enum (D425, D432): such option sides are safe nested enum-shaped
-/// composites. Nested compositions are admitted by the resolver only when
-/// every nested user enum satisfies the scalar/affine payload profiles, and
-/// conversion helpers use explicit per-side C/row widths rather than
-/// symmetric word copies.
+/// over nested scalar option chains, a scalar `Result`, plain scalars, a
+/// user enum, a user struct, or a structural tuple (D425, D432, D433): such
+/// option sides are safe nested enum-shaped composites. Nested compositions
+/// are admitted by the resolver only when every nested user enum/struct
+/// satisfies the scalar/affine payload profiles, and conversion helpers use
+/// explicit per-side C/row widths rather than symmetric word copies.
 pub(crate) fn is_c_abi_safe_enum_option_side(ty: &Ty) -> bool {
     let mut depth = 0usize;
     let mut current = ty;
@@ -687,18 +687,20 @@ pub(crate) fn is_c_abi_safe_enum_option_side(ty: &Ty) -> bool {
         Ty::Result(ok, err) => {
             is_c_abi_safe_enum_composite_side(ok) && is_c_abi_safe_enum_composite_side(err)
         }
-        Ty::Enum(_) => true,
+        Ty::Enum(_) | Ty::Struct(_) => true,
+        Ty::Tuple(_) if is_c_abi_tuple_type(current) => true,
         _ => false,
     }
 }
 
-/// True for a nested enum-shaped composite side (D425, D432): plain
-/// `Int`/`Bool`, a user enum (validated by the resolver against the
-/// scalar/affine payload profiles), safe option compositions, or recursively
-/// nested scalar `Result`s over those.
+/// True for a nested enum-shaped composite side (D425, D432, D433): plain
+/// `Int`/`Bool`, a user enum or user struct (profile-validated by the
+/// resolver), a scalar or affine structural tuple, safe option compositions,
+/// or recursively nested scalar `Result`s over those.
 pub(crate) fn is_c_abi_safe_enum_composite_side(ty: &Ty) -> bool {
     match ty {
-        Ty::Int | Ty::Bool | Ty::Enum(_) => true,
+        Ty::Int | Ty::Bool | Ty::Enum(_) | Ty::Struct(_) => true,
+        Ty::Tuple(_) if is_c_abi_tuple_type(ty) => true,
         Ty::Option(_) => is_c_abi_safe_enum_option_side(ty),
         Ty::Result(ok, err) => {
             is_c_abi_safe_enum_composite_side(ok) && is_c_abi_safe_enum_composite_side(err)
@@ -734,7 +736,8 @@ pub(crate) fn is_c_abi_pure_scalar_option_chain(ty: &Ty) -> bool {
 /// row `{value, 0}` when mixed with an enum-shaped `Result` side (D424).
 fn is_c_abi_scalar_enum_payload_type(ty: &Ty) -> bool {
     match ty {
-        Ty::Int | Ty::Bool | Ty::Enum(_) => true,
+        Ty::Int | Ty::Bool | Ty::Enum(_) | Ty::Struct(_) => true,
+        Ty::Tuple(_) if is_c_abi_tuple_type(ty) => true,
         Ty::Option(_) => is_c_abi_safe_enum_option_side(ty),
         Ty::Result(ok, err) => {
             is_c_abi_safe_enum_composite_side(ok) && is_c_abi_safe_enum_composite_side(err)
@@ -927,6 +930,8 @@ pub(crate) fn c_abi_enum_payload_c_words(ty: &Ty, defs: TypeDefs<'_>) -> Option<
         Ty::Enum(_) => {
             c_abi_scalar_user_enum_max_fields(ty, defs).map(c_abi_scalar_user_enum_c_words)
         }
+        Ty::Struct(_) => c_abi_struct_payload_c_words(ty, defs),
+        Ty::Tuple(_) => c_abi_tuple_payload_c_words(ty),
         Ty::Option(inner) if matches!(inner.as_ref(), Ty::Int | Ty::Bool) => Some(2),
         Ty::Option(inner) => c_abi_enum_payload_c_words(inner, defs).map(|words| words + 1),
         Ty::Result(ok, err)
@@ -2608,7 +2613,7 @@ mod tests {
             list(Ty::Tuple(vec![Ty::Int, Ty::None])),
             list(Ty::Option(Box::new(Ty::Tuple(vec![Ty::Int, Ty::None])))),
             list(Ty::Result(
-                Box::new(Ty::Tuple(vec![Ty::Int, Ty::Bool])),
+                Box::new(Ty::Tuple(vec![Ty::Int, Ty::None])),
                 Box::new(Ty::Int),
             )),
             list(list(Ty::Option(Box::new(Ty::Tuple(vec![
@@ -2621,7 +2626,7 @@ mod tests {
             ]))))),
             Ty::Option(Box::new(Ty::Tuple(vec![Ty::Int, Ty::None]))),
             Ty::Result(
-                Box::new(Ty::Tuple(vec![Ty::Int, Ty::Bool])),
+                Box::new(Ty::Tuple(vec![Ty::Int, Ty::None])),
                 Box::new(Ty::Int),
             ),
             Ty::Tuple(vec![Ty::Int, Ty::None]),
@@ -3030,8 +3035,55 @@ mod tests {
         for bad in [
             result(rec.clone(), Ty::Str),
             result(Ty::Str, rec.clone()),
-            result(rec.clone(), option(Ty::Int)),
+            result(rec.clone(), option(list(Ty::Int))),
             result(list(rec.clone()), Ty::Int),
+        ] {
+            assert_eq!(c_abi_class(&bad), CAbiClass::Unsupported, "{bad:?}");
+            assert!(!is_c_abi_type(&bad), "{bad:?}");
+        }
+        // D433: nested enum-shaped compositions over user structs and tuples.
+        let nested_struct_opt = option(option(scalar.clone()));
+        assert_eq!(
+            c_abi_class(&nested_struct_opt),
+            CAbiClass::EnumOption,
+            "{nested_struct_opt:?}"
+        );
+        assert_eq!(c_abi_enum_option_c_words(&nested_struct_opt, defs), Some(4));
+        assert_eq!(
+            c_abi_enum_payload_c_words(&option(rec.clone()), defs),
+            Some(4)
+        );
+        let opt_rec_label = result(option(rec.clone()), Ty::Struct("Label".to_string()));
+        assert_eq!(
+            c_abi_class(&opt_rec_label),
+            CAbiClass::EnumResult,
+            "{opt_rec_label:?}"
+        );
+        assert_eq!(c_abi_enum_result_c_words(&opt_rec_label, defs), Some(5));
+        let affine_tuple = Ty::Tuple(vec![Ty::Int, Ty::Str]);
+        let scalar_tuple = Ty::Tuple(vec![Ty::Int, Ty::Bool]);
+        let res_opt_atup = result(option(affine_tuple.clone()), scalar_tuple.clone());
+        assert_eq!(
+            c_abi_class(&res_opt_atup),
+            CAbiClass::EnumResult,
+            "{res_opt_atup:?}"
+        );
+        assert_eq!(c_abi_enum_result_c_words(&res_opt_atup, defs), Some(5));
+        let deep = option(result(option(scalar.clone()), option(rec.clone())));
+        assert_eq!(c_abi_class(&deep), CAbiClass::EnumOption, "{deep:?}");
+        assert_eq!(c_abi_enum_option_c_words(&deep, defs), Some(6));
+        for list_ty in [
+            list(nested_struct_opt.clone()),
+            list(opt_rec_label.clone()),
+            list(res_opt_atup.clone()),
+        ] {
+            assert_eq!(c_abi_class(&list_ty), CAbiClass::List, "{list_ty:?}");
+            assert!(is_c_abi_type(&list_ty), "{list_ty:?}");
+        }
+        for bad in [
+            option(option(list(Ty::Int))),
+            result(option(option(list(Ty::Str))), Ty::Int),
+            option(option(Ty::Tuple(vec![Ty::Int]))),
         ] {
             assert_eq!(c_abi_class(&bad), CAbiClass::Unsupported, "{bad:?}");
             assert!(!is_c_abi_type(&bad), "{bad:?}");

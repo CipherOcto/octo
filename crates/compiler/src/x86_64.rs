@@ -512,6 +512,8 @@ fn c_abi_enum_payload_c_qwords(program: &mir::Program, ty: &Ty) -> usize {
             c_abi_affine_user_enum_c_qwords(program, ty)
         }
         Ty::Enum(_) => c_abi_scalar_user_enum_c_qwords(program, ty),
+        Ty::Struct(_) => c_abi_struct_payload_c_qwords(program, ty),
+        Ty::Tuple(_) => c_abi_tuple_payload_c_qwords(ty),
         Ty::Option(inner) if matches!(inner.as_ref(), Ty::Int | Ty::Bool) => 2,
         Ty::Option(inner) => 1 + c_abi_enum_payload_c_qwords(program, inner),
         Ty::Result(ok, err)
@@ -899,6 +901,8 @@ fn c_abi_enum_payload_has_affine(program: &mir::Program, ty: &Ty) -> bool {
     fn side_contains_affine(program: &mir::Program, ty: &Ty) -> bool {
         match ty {
             Ty::Enum(_) => c_abi_affine_user_enum_ty(program, ty),
+            Ty::Struct(_) => c_abi_affine_struct_ty(program, ty),
+            Ty::Tuple(_) => c_abi_affine_tuple_ty(ty),
             Ty::Option(inner) => side_contains_affine(program, inner),
             Ty::Result(ok, err) => {
                 side_contains_affine(program, ok) || side_contains_affine(program, err)
@@ -921,6 +925,8 @@ fn c_abi_enum_payload_has_affine(program: &mir::Program, ty: &Ty) -> bool {
 fn c_abi_scalar_enum_payload_ty(program: &mir::Program, ty: &Ty) -> bool {
     matches!(ty, Ty::Int | Ty::Bool)
         || c_abi_user_enum_payload_ty(program, ty)
+        || c_abi_struct_payload_ty(program, ty)
+        || c_abi_tuple_ty(ty)
         || match ty {
             Ty::Option(_) => is_c_abi_safe_enum_option_side(ty),
             Ty::Result(ok, err) => {
@@ -936,7 +942,10 @@ fn c_abi_scalar_enum_payload_ty(program: &mir::Program, ty: &Ty) -> bool {
 /// (D327).
 fn c_abi_enum_option_ty(program: &mir::Program, ty: &Ty) -> bool {
     !is_c_abi_pure_scalar_option_chain(ty)
-        && matches!(ty, Ty::Option(inner) if c_abi_scalar_enum_payload_ty(program, inner))
+        && matches!(ty, Ty::Option(inner)
+            if !c_abi_struct_payload_ty(program, inner)
+                && !c_abi_tuple_payload_ty(inner)
+                && c_abi_scalar_enum_payload_ty(program, inner))
 }
 
 /// True for a standalone enum-shaped `Result[P, Q]` C-ABI value (D357/D419
@@ -944,6 +953,8 @@ fn c_abi_enum_option_ty(program: &mir::Program, ty: &Ty) -> bool {
 /// payloads).
 fn c_abi_enum_result_ty(program: &mir::Program, ty: &Ty) -> bool {
     !c_abi_scalar_result_ty(ty)
+        && !c_abi_struct_result_ty(program, ty)
+        && !c_abi_tuple_result_ty(ty)
         && matches!(ty, Ty::Result(ok, err)
             if c_abi_scalar_enum_payload_ty(program, ok)
                 && c_abi_scalar_enum_payload_ty(program, err))
@@ -17592,6 +17603,28 @@ impl<'a> Emitter<'a> {
                 );
                 let _ = writeln!(self.out, "{done}:");
             }
+            Ty::Struct(_) => {
+                self.emit_struct_side_from_c(side_ty, src, src_off, dst, dst_off);
+                let written = self.struct_payload_internal_qwords(side_ty);
+                for word in written..pad_words {
+                    let _ = writeln!(
+                        self.out,
+                        "  mov qword ptr {}, 0",
+                        mem(dst, dst_off + word * 8)
+                    );
+                }
+            }
+            Ty::Tuple(_) => {
+                self.emit_tuple_side_from_c(side_ty, src, src_off, dst, dst_off);
+                let written = self.tuple_payload_internal_qwords(side_ty);
+                for word in written..pad_words {
+                    let _ = writeln!(
+                        self.out,
+                        "  mov qword ptr {}, 0",
+                        mem(dst, dst_off + word * 8)
+                    );
+                }
+            }
             _ => unreachable!("C ABI enum-shaped payload expected"),
         }
     }
@@ -17744,6 +17777,48 @@ impl<'a> Emitter<'a> {
                     depth + 1,
                 );
                 let _ = writeln!(self.out, "{done}:");
+            }
+            Ty::Struct(_) => {
+                let saved_src = self.enum_temp_slot(depth, 0);
+                let saved_dst = self.enum_temp_slot(depth, 1);
+                let saved_r8 = self.enum_temp_slot(depth, 2);
+                let saved_c_dst = self.enum_temp_slot(depth, 3);
+                let _ = writeln!(self.out, "  mov qword ptr {saved_src}, {src}");
+                let _ = writeln!(self.out, "  mov qword ptr {saved_dst}, {dst}");
+                self.emit_struct_side_to_c(
+                    side_ty,
+                    &format!("{prefix}_struct"),
+                    src,
+                    src_off,
+                    dst,
+                    dst_off,
+                    pad_words,
+                    &saved_r8,
+                    &saved_c_dst,
+                );
+                let _ = writeln!(self.out, "  mov {src}, qword ptr {saved_src}");
+                let _ = writeln!(self.out, "  mov {dst}, qword ptr {saved_dst}");
+            }
+            Ty::Tuple(_) => {
+                let saved_src = self.enum_temp_slot(depth, 0);
+                let saved_dst = self.enum_temp_slot(depth, 1);
+                let saved_r8 = self.enum_temp_slot(depth, 2);
+                let saved_c_dst = self.enum_temp_slot(depth, 3);
+                let _ = writeln!(self.out, "  mov qword ptr {saved_src}, {src}");
+                let _ = writeln!(self.out, "  mov qword ptr {saved_dst}, {dst}");
+                self.emit_tuple_side_to_c(
+                    side_ty,
+                    &format!("{prefix}_tuple"),
+                    src,
+                    src_off,
+                    dst,
+                    dst_off,
+                    pad_words,
+                    &saved_r8,
+                    &saved_c_dst,
+                );
+                let _ = writeln!(self.out, "  mov {src}, qword ptr {saved_src}");
+                let _ = writeln!(self.out, "  mov {dst}, qword ptr {saved_dst}");
             }
             _ => unreachable!("C ABI enum-shaped payload expected"),
         }
@@ -24217,6 +24292,85 @@ mod tests {
         assert!(executable.contains("extern_resenum_ret_res_ok_opt_inner_affuenum_done_"));
         assert!(executable.contains("extern_nestedlist_arg_opt_inner_opt_inner_affuenum_done_"));
         assert!(executable.contains("extern_nestedlist_ret_opt_inner_opt_inner_affuenum_done_"));
+    }
+
+    #[test]
+    fn lowers_c_abi_nested_struct_tuple_payload_compositions_deterministically() {
+        let source = "struct Small:\n    a: Int\n    b: Bool\n\nstruct Aff:\n    name: Str\n    n: Int\n\nextern \"C\":\n    def host_oo(x: Option[Option[Aff]]) -> Option[Option[Aff]]\n    def host_rop(x: Result[Option[Small], (Int, Bool)]) -> Result[Option[Small], (Int, Bool)]\n    def host_atup(x: Result[Option[(Int, Str)], (Bool, Int)]) -> Result[Option[(Int, Str)], (Bool, Int)]\n    def host_deep(x: Option[Result[Option[Small], Option[Aff]]]) -> Option[Result[Option[Small], Option[Aff]]]\n    def host_oo_rows(xs: List[Option[Option[Aff]]]) -> List[Option[Option[Aff]]]\n\nexport \"C\" def oo_echo(x: Option[Option[Aff]]) -> Option[Option[Aff]]:\n    return x\n\nexport \"C\" def rop_echo(x: Result[Option[Small], (Int, Bool)]) -> Result[Option[Small], (Int, Bool)]:\n    return x\n\nexport \"C\" def atup_echo(x: Result[Option[(Int, Str)], (Bool, Int)]) -> Result[Option[(Int, Str)], (Bool, Int)]:\n    return x\n\nexport \"C\" def deep_echo(x: Option[Result[Option[Small], Option[Aff]]]) -> Option[Result[Option[Small], Option[Aff]]]:\n    return x\n\nexport \"C\" def oo_rows_echo(xs: List[Option[Option[Aff]]]) -> List[Option[Option[Aff]]]:\n    return xs\n\ndef main():\n    inner: Option[Aff] = None\n    oo: Option[Option[Aff]] = Some(inner)\n    oo_out: Option[Option[Aff]] = host_oo(oo)\n    s: Small = Small(1, True)\n    rop: Result[Option[Small], (Int, Bool)] = Ok(Some(s))\n    rop_out: Result[Option[Small], (Int, Bool)] = host_rop(rop)\n    t: (Int, Str) = (3, \"lit\")\n    at: Result[Option[(Int, Str)], (Bool, Int)] = Ok(Some(t))\n    at_out: Result[Option[(Int, Str)], (Bool, Int)] = host_atup(at)\n    inner3: Option[Small] = None\n    deep: Option[Result[Option[Small], Option[Aff]]] = Some(Ok(inner3))\n    deep_out: Option[Result[Option[Small], Option[Aff]]] = host_deep(deep)\n    rows: List[Option[Option[Aff]]] = [None]\n    rows_out: List[Option[Option[Aff]]] = host_oo_rows(rows)\n    print(len(rows_out))\n";
+        let program = compile(source);
+        let library = lower_library(&program).expect("nested struct/tuple payload exports lower");
+        let second =
+            lower_library(&program).expect("nested struct/tuple payload exports lower twice");
+        assert_eq!(library, second);
+        for name in [
+            "oo_echo",
+            "rop_echo",
+            "atup_echo",
+            "deep_echo",
+            "oo_rows_echo",
+        ] {
+            assert!(
+                library.contains(&format!(".globl {name}\n.type {name}, @function\n{name}:")),
+                "missing wrapper {name}"
+            );
+        }
+        assert!(library.contains(".Lexport_optenum_arg_opt_inner_opt_side_none_"));
+        assert!(library.contains(".Lexport_optenum_arg_opt_inner_res_ok_opt_side_none_"));
+        assert!(
+            library.contains(".Lexport_optenum_ret_opt_inner_opt_inner_struct_affstruct_clone_")
+        );
+        assert!(
+            library.contains(".Lexport_optenum_ret_opt_inner_opt_inner_struct_affstruct_ready_")
+        );
+        assert!(
+            library.contains(
+                ".Lexport_optenum_ret_opt_inner_res_err_opt_inner_struct_affstruct_clone_"
+            )
+        );
+        assert!(library.contains(".Lexport_resenum_ret_res_ok_opt_inner_tuple_afftuple_clone_"));
+        assert!(library.contains(".Lexport_nestedlist_arg_opt_inner_opt_side_none_"));
+        assert!(
+            library.contains(".Lexport_nestedlist_ret_opt_inner_opt_inner_struct_affstruct_clone_")
+        );
+        assert!(
+            library.contains(".Lexport_nestedlist_ret_opt_inner_opt_inner_struct_affstruct_ready_")
+        );
+        assert!(library.contains("imul rdi, rdi, 40"));
+        assert!(library.contains("imul rcx, rcx, 48"));
+        assert!(library.contains("call octo_str_clone@PLT"));
+        assert!(library.contains("call octo_alloc@PLT"));
+        assert!(library.contains("call octo_free@PLT"));
+        let executable = lower(&program).expect("nested struct/tuple payload externs lower");
+        let executable_second =
+            lower(&program).expect("nested struct/tuple payload externs lower twice");
+        assert_eq!(executable, executable_second);
+        for symbol in [
+            "host_oo",
+            "host_rop",
+            "host_atup",
+            "host_deep",
+            "host_oo_rows",
+        ] {
+            assert!(
+                executable.contains(&format!("call {symbol}@PLT")),
+                "missing extern call {symbol}"
+            );
+        }
+        assert!(
+            executable.contains(".Lextern_optenum_arg_opt_inner_opt_inner_struct_affstruct_clone_")
+        );
+        assert!(
+            executable.contains(
+                ".Lextern_optenum_arg_opt_inner_res_err_opt_inner_struct_affstruct_ready_"
+            )
+        );
+        assert!(executable.contains(".Lextern_resenum_arg_res_ok_opt_inner_tuple_afftuple_clone_"));
+        assert!(executable.contains(".Lextern_optenum_ret_opt_inner_res_ok_opt_side_none_"));
+        assert!(
+            executable
+                .contains(".Lextern_nestedlist_arg_opt_inner_opt_inner_struct_affstruct_clone_")
+        );
+        assert!(executable.contains(".Lextern_nestedlist_ret_opt_inner_opt_side_none_"));
     }
 
     #[test]

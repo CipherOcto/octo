@@ -512,8 +512,9 @@ fn is_c_abi_option_str_result_option(ty: &Type) -> bool {
 }
 
 /// True for an `Option` chain (depth `1..=MAX_NESTED_OPTION_CHAIN_DEPTH`)
-/// over nested scalar option chains, a scalar `Result`, plain scalars, or a
-/// user enum (D425, D432): safe nested enum-shaped option sides.
+/// over nested scalar option chains, a scalar `Result`, plain scalars, a
+/// user enum, a user struct, or a structural tuple (D425, D432, D433): safe
+/// nested enum-shaped option sides.
 fn is_c_abi_safe_enum_option_side(ty: &Type) -> bool {
     let mut depth = 0usize;
     let mut current = ty;
@@ -532,16 +533,21 @@ fn is_c_abi_safe_enum_option_side(ty: &Type) -> bool {
             is_c_abi_safe_enum_composite_side(ok) && is_c_abi_safe_enum_composite_side(err)
         }
         Type::Enum { .. } => true,
+        Type::Struct { .. } if is_c_abi_struct_payload(current) => true,
+        Type::Tuple(_) if is_c_abi_tuple_payload(current) => true,
         _ => false,
     }
 }
 
-/// True for a nested enum-shaped composite side (D425, D432): plain
-/// `Int`/`Bool`, a user enum (profile-validated by the resolver), safe
-/// option compositions, or recursively nested scalar `Result`s over those.
+/// True for a nested enum-shaped composite side (D425, D432, D433): plain
+/// `Int`/`Bool`, a user enum or user struct (profile-validated by the
+/// resolver), a scalar or affine structural tuple, safe option compositions,
+/// or recursively nested scalar `Result`s over those.
 fn is_c_abi_safe_enum_composite_side(ty: &Type) -> bool {
     match ty {
         Type::Int | Type::Bool | Type::Enum { .. } => true,
+        Type::Struct { .. } if is_c_abi_struct_payload(ty) => true,
+        Type::Tuple(_) if is_c_abi_tuple_payload(ty) => true,
         Type::Option(_) => is_c_abi_safe_enum_option_side(ty),
         Type::Result(ok, err) => {
             is_c_abi_safe_enum_composite_side(ok) && is_c_abi_safe_enum_composite_side(err)
@@ -563,7 +569,9 @@ fn is_c_abi_pure_scalar_option_chain(ty: &Type) -> bool {
 fn is_c_abi_scalar_enum_payload(ty: &Type) -> bool {
     match ty {
         Type::Int | Type::Bool => true,
+        Type::Struct { .. } => is_c_abi_struct_payload(ty),
         Type::Enum { .. } => is_c_abi_scalar_user_enum_payload(ty) || is_c_abi_affine_user_enum(ty),
+        Type::Tuple(_) if is_c_abi_tuple_payload(ty) => true,
         Type::Option(_) => is_c_abi_safe_enum_option_side(ty),
         Type::Result(ok, err) => {
             is_c_abi_safe_enum_composite_side(ok) && is_c_abi_safe_enum_composite_side(err)
@@ -573,15 +581,17 @@ fn is_c_abi_scalar_enum_payload(ty: &Type) -> bool {
 }
 
 /// True for a scalar enum-shaped list-row payload (D357/D358, D419, D424,
-/// D425): list rows over scalar user-enum `Option`/`Result` payloads accept
-/// any width and nested safe enum-shaped compositions, matching standalone
-/// values.
+/// D425, D433): list rows over scalar user-enum, user-struct, and structural
+/// tuple `Option`/`Result` payloads accept any width and nested safe
+/// enum-shaped compositions, matching standalone values.
 fn is_c_abi_scalar_enum_list_payload(ty: &Type) -> bool {
     match ty {
         Type::Int | Type::Bool => true,
+        Type::Struct { .. } => is_c_abi_struct_payload(ty),
         Type::Enum { .. } => {
             is_c_abi_scalar_user_enum_list_payload(ty) || is_c_abi_affine_user_enum(ty)
         }
+        Type::Tuple(_) if is_c_abi_tuple_payload(ty) => true,
         Type::Option(_) => is_c_abi_safe_enum_option_side(ty),
         Type::Result(ok, err) => {
             is_c_abi_safe_enum_composite_side(ok) && is_c_abi_safe_enum_composite_side(err)
@@ -626,6 +636,8 @@ fn is_c_abi_affine_user_enum_payload(ty: &Type) -> bool {
     fn side_contains_affine_enum(ty: &Type) -> bool {
         match ty {
             Type::Enum { .. } => is_c_abi_affine_user_enum(ty),
+            Type::Struct { .. } => is_c_abi_affine_struct(ty),
+            Type::Tuple(_) => is_c_abi_affine_tuple(ty),
             Type::Option(inner) => side_contains_affine_enum(inner.as_ref()),
             Type::Result(ok, err) => {
                 side_contains_affine_enum(ok.as_ref()) || side_contains_affine_enum(err.as_ref())
@@ -4356,6 +4368,93 @@ mod tests {
             nested_scalar_enum_list_sig.ret_ownership,
             AbiOwnership::CallerOwned
         );
+        // D433: nested enum-shaped compositions over user structs and tuples.
+        let affine_tuple = Type::Tuple(vec![Type::Int, Type::Str]);
+        let scalar_tuple = Type::Tuple(vec![Type::Int, Type::Bool]);
+        for (ty, class, owned) in [
+            (
+                Type::Option(Box::new(Type::Option(Box::new(scalar_struct.clone())))),
+                AbiClass::EnumOption,
+                false,
+            ),
+            (
+                Type::Result(
+                    Box::new(Type::Option(Box::new(affine_struct.clone()))),
+                    Box::new(scalar_struct.clone()),
+                ),
+                AbiClass::EnumResult,
+                true,
+            ),
+            (
+                Type::Result(
+                    Box::new(Type::Option(Box::new(affine_tuple.clone()))),
+                    Box::new(scalar_tuple.clone()),
+                ),
+                AbiClass::EnumResult,
+                true,
+            ),
+            (
+                Type::Option(Box::new(Type::Result(
+                    Box::new(Type::Option(Box::new(scalar_struct.clone()))),
+                    Box::new(Type::Option(Box::new(affine_struct.clone()))),
+                ))),
+                AbiClass::EnumOption,
+                true,
+            ),
+            (
+                Type::List(Box::new(Type::Option(Box::new(Type::Option(Box::new(
+                    affine_struct.clone(),
+                )))))),
+                AbiClass::List,
+                true,
+            ),
+        ] {
+            let sig = Function {
+                symbol: "octo_fn_nested_struct_tuple_payload".to_string(),
+                entry: 0,
+                params: vec![(VReg(0), ty.clone())],
+                ret_ty: ty,
+                blocks: vec![Block {
+                    id: 0,
+                    insts: Vec::new(),
+                    terminator: Terminator::Return(None),
+                }],
+            }
+            .export_signature(AbiFlavor::C, "nested_struct_tuple_payload")
+            .expect("nested struct/tuple payload C signature");
+            assert_eq!(sig.params[0].abi_class, class);
+            assert_eq!(sig.ret_class, class);
+            if owned {
+                assert_eq!(sig.params[0].ownership, AbiOwnership::Owned);
+                assert_eq!(sig.ret_ownership, AbiOwnership::CallerOwned);
+            } else {
+                assert_eq!(sig.params[0].ownership, AbiOwnership::Copy);
+                assert_eq!(sig.ret_ownership, AbiOwnership::Copy);
+            }
+        }
+        for bad in [
+            Type::Option(Box::new(Type::Option(Box::new(Type::List(Box::new(
+                Type::Int,
+            )))))),
+            Type::Option(Box::new(Type::Option(Box::new(Type::Struct {
+                name: "Bad".to_string(),
+                fields: vec![Type::List(Box::new(Type::Str))],
+            })))),
+        ] {
+            let sig = Function {
+                symbol: "octo_fn_bad_nested_payload".to_string(),
+                entry: 0,
+                params: vec![(VReg(0), bad.clone())],
+                ret_ty: Type::Unit,
+                blocks: vec![Block {
+                    id: 0,
+                    insts: Vec::new(),
+                    terminator: Terminator::Return(None),
+                }],
+            }
+            .export_signature(AbiFlavor::C, "bad_nested_payload");
+            assert!(sig.is_err(), "{bad:?}");
+        }
         // D361: built-in scalar Option/Result payloads are accepted in
         // standalone enum-shaped Option/Result values, while nested scalar
         // Option[Option[...]] keeps its own class and mixed plain payloads
@@ -4774,7 +4873,7 @@ mod tests {
                 Type::Unit,
             ]))))),
             Type::List(Box::new(Type::Result(
-                Box::new(Type::Tuple(vec![Type::Int, Type::Bool])),
+                Box::new(Type::Tuple(vec![Type::Int, Type::Unit])),
                 Box::new(Type::Int),
             ))),
         ] {

@@ -1385,6 +1385,14 @@ fn cabi_enum_payload_type_tag(ty: &Ty) -> String {
         Ty::Int => "Int".to_string(),
         Ty::Bool => "Bool".to_string(),
         Ty::Enum(name) => name.clone(),
+        Ty::Struct(name) => format!("Struct_{name}"),
+        Ty::Tuple(_) if is_c_abi_affine_tuple_type(ty) => {
+            let words = crate::abi::c_abi_tuple_c_words(ty).expect("affine tuple words");
+            format!("ATuple_{words}")
+        }
+        Ty::Tuple(_) => {
+            format!("Tuple_{}", crate::abi::c_abi_scalar_tuple_arity(ty))
+        }
         Ty::Option(inner) if matches!(inner.as_ref(), Ty::Int | Ty::Bool) => "Option".to_string(),
         Ty::Option(inner) => format!("Option_{}", cabi_enum_payload_type_tag(inner)),
         Ty::Result(ok, err) => format!(
@@ -1640,12 +1648,22 @@ fn cabi_enum_payload_llvm(ty: &Ty, defs: TypeDefs<'_>) -> String {
             cabi_affine_user_enum_llvm(ty, defs)
         }
         Ty::Enum(_) => cabi_scalar_user_enum_llvm(ty, defs),
+        Ty::Struct(_) if is_c_abi_affine_struct_type(ty, defs) => cabi_affine_struct_llvm(ty),
+        Ty::Struct(_) => cabi_scalar_struct_llvm(ty),
+        Ty::Tuple(_) if is_c_abi_affine_tuple_type(ty) => cabi_affine_tuple_llvm(ty),
+        Ty::Tuple(_) => cabi_scalar_tuple_llvm(ty),
         Ty::Option(_) if is_c_abi_scalar_option_type(ty) => "%T.COption".to_string(),
         Ty::Option(_) if is_c_abi_nested_scalar_option_type(ty) => {
             cabi_nested_scalar_option_llvm(ty)
         }
+        Ty::Option(_) if is_c_abi_struct_option_type(ty) => cabi_struct_option_llvm_name(ty, defs),
+        Ty::Option(_) if is_c_abi_tuple_option_type(ty) => cabi_tuple_option_llvm_name(ty),
         Ty::Option(_) if is_c_abi_enum_option_type(ty) => cabi_enum_option_llvm_name(ty, defs),
         Ty::Result(_, _) if is_c_abi_scalar_result_type(ty) => "%T.CResult".to_string(),
+        Ty::Result(_, _) if is_c_abi_struct_result_type(ty) => {
+            cabi_struct_result_llvm_name(ty, defs)
+        }
+        Ty::Result(_, _) if is_c_abi_tuple_result_type(ty) => cabi_tuple_result_llvm_name(ty),
         Ty::Result(_, _) if is_c_abi_enum_result_type(ty) => cabi_enum_result_llvm_name(ty, defs),
         _ => unreachable!(
             "C ABI enum-shaped payload requires a user enum, Option, or Result composition"
@@ -2200,6 +2218,8 @@ fn cabi_affine_user_enum_llvm(ty: &Ty, defs: TypeDefs<'_>) -> String {
 fn enum_payload_side_contains_affine(ty: &Ty, defs: TypeDefs<'_>) -> bool {
     match ty {
         Ty::Enum(_) => is_c_abi_affine_user_enum_type(ty, defs),
+        Ty::Struct(_) => is_c_abi_affine_struct_type(ty, defs),
+        Ty::Tuple(_) => is_c_abi_affine_tuple_type(ty),
         Ty::Option(inner) => enum_payload_side_contains_affine(inner, defs),
         Ty::Result(ok, err) => {
             enum_payload_side_contains_affine(ok, defs)
@@ -8294,17 +8314,37 @@ impl Codegen<'_> {
                 self.emit_cabi_affine_user_enum_from_octo(ty, value)
             }
             Ty::Enum(_) => self.emit_cabi_scalar_user_enum_from_octo(ty, value),
+            Ty::Struct(_) if is_c_abi_affine_struct_type(ty, self.defs) => {
+                self.emit_cabi_affine_struct_from_octo(ty, value)
+            }
+            Ty::Struct(_) => self.emit_cabi_scalar_struct_from_octo(ty, value),
+            Ty::Tuple(_) if is_c_abi_affine_tuple_type(ty) => {
+                self.emit_cabi_affine_tuple_from_octo(ty, value)
+            }
+            Ty::Tuple(_) => self.emit_cabi_scalar_tuple_from_octo(ty, value),
             Ty::Option(_) if is_c_abi_scalar_option_type(ty) => {
                 self.emit_cabi_option_from_octo(ty, value)
             }
             Ty::Option(_) if is_c_abi_nested_scalar_option_type(ty) => {
                 self.emit_cabi_nested_scalar_option_from_octo(ty, value)
             }
+            Ty::Option(_) if is_c_abi_struct_option_type(ty) => {
+                self.emit_cabi_struct_option_from_octo(ty, value)
+            }
+            Ty::Option(_) if is_c_abi_tuple_option_type(ty) => {
+                self.emit_cabi_tuple_option_from_octo(ty, value)
+            }
             Ty::Option(_) if is_c_abi_enum_option_type(ty) => {
                 self.emit_cabi_enum_option_from_octo(ty, value)
             }
             Ty::Result(_, _) if is_c_abi_scalar_result_type(ty) => {
                 self.emit_cabi_result_from_octo(ty, value)
+            }
+            Ty::Result(_, _) if is_c_abi_struct_result_type(ty) => {
+                self.emit_cabi_struct_result_from_octo(ty, value)
+            }
+            Ty::Result(_, _) if is_c_abi_tuple_result_type(ty) => {
+                self.emit_cabi_tuple_result_from_octo(ty, value)
             }
             Ty::Result(_, _) if is_c_abi_enum_result_type(ty) => {
                 self.emit_cabi_enum_result_from_octo(ty, value)
@@ -8334,7 +8374,7 @@ impl Codegen<'_> {
                 let converted = self.emit_cabi_enum_shape_from_octo(ty, value);
                 self.emit_cabi_nested_scalar_option_fields(ty, &converted)
             }
-            Ty::Enum(_) | Ty::Option(_) | Ty::Result(_, _) => {
+            Ty::Enum(_) | Ty::Struct(_) | Ty::Tuple(_) | Ty::Option(_) | Ty::Result(_, _) => {
                 let converted = self.emit_cabi_enum_shape_from_octo(ty, value);
                 let c_ll = cabi_enum_payload_llvm(ty, self.defs);
                 let words = c_abi_enum_payload_c_words(ty, self.defs)
@@ -8378,7 +8418,7 @@ impl Codegen<'_> {
                 let built = self.emit_build_cabi_nested_scalar_option(ty, words);
                 self.emit_octo_enum_shape_from_cabi(ty, &built)
             }
-            Ty::Enum(_) | Ty::Option(_) | Ty::Result(_, _) => {
+            Ty::Enum(_) | Ty::Struct(_) | Ty::Tuple(_) | Ty::Option(_) | Ty::Result(_, _) => {
                 let c_ll = cabi_enum_payload_llvm(ty, self.defs);
                 let count = c_abi_enum_payload_c_words(ty, self.defs)
                     .expect("validated enum-shaped payload");
@@ -8410,17 +8450,37 @@ impl Codegen<'_> {
                 self.emit_octo_affine_user_enum_from_cabi(ty, value)
             }
             Ty::Enum(_) => self.emit_octo_scalar_user_enum_from_cabi(ty, value),
+            Ty::Struct(_) if is_c_abi_affine_struct_type(ty, self.defs) => {
+                self.emit_octo_affine_struct_from_cabi(ty, value)
+            }
+            Ty::Struct(_) => self.emit_octo_scalar_struct_from_cabi(ty, value),
+            Ty::Tuple(_) if is_c_abi_affine_tuple_type(ty) => {
+                self.emit_octo_affine_tuple_from_cabi(ty, value)
+            }
+            Ty::Tuple(_) => self.emit_octo_scalar_tuple_from_cabi(ty, value),
             Ty::Option(_) if is_c_abi_scalar_option_type(ty) => {
                 self.emit_octo_option_from_cabi(ty, value)
             }
             Ty::Option(_) if is_c_abi_nested_scalar_option_type(ty) => {
                 self.emit_octo_nested_scalar_option_from_cabi(ty, value)
             }
+            Ty::Option(_) if is_c_abi_struct_option_type(ty) => {
+                self.emit_octo_struct_option_from_cabi(ty, value)
+            }
+            Ty::Option(_) if is_c_abi_tuple_option_type(ty) => {
+                self.emit_octo_tuple_option_from_cabi(ty, value)
+            }
             Ty::Option(_) if is_c_abi_enum_option_type(ty) => {
                 self.emit_octo_enum_option_from_cabi(ty, value)
             }
             Ty::Result(_, _) if is_c_abi_scalar_result_type(ty) => {
                 self.emit_octo_result_from_cabi(ty, value)
+            }
+            Ty::Result(_, _) if is_c_abi_struct_result_type(ty) => {
+                self.emit_octo_struct_result_from_cabi(ty, value)
+            }
+            Ty::Result(_, _) if is_c_abi_tuple_result_type(ty) => {
+                self.emit_octo_tuple_result_from_cabi(ty, value)
             }
             Ty::Result(_, _) if is_c_abi_enum_result_type(ty) => {
                 self.emit_octo_enum_result_from_cabi(ty, value)
@@ -18185,6 +18245,100 @@ mod tests {
         ));
         assert!(wasm_library.contains(
             "define %T.CResultEnum_Option_Unit_Option_Unit @ru_echo(%T.CResultEnum_Option_Unit_Option_Unit %arg0)"
+        ));
+    }
+
+    #[test]
+    fn emits_c_abi_nested_struct_tuple_payload_compositions() {
+        let program = crate::compile_to_mir(
+            "struct Small:\n    a: Int\n    b: Bool\n\nstruct Aff:\n    name: Str\n    n: Int\n\nextern \"C\":\n    def host_oo(x: Option[Option[Aff]]) -> Option[Option[Aff]]\n    def host_rop(x: Result[Option[Small], (Int, Bool)]) -> Result[Option[Small], (Int, Bool)]\n    def host_atup(x: Result[Option[(Int, Str)], (Bool, Int)]) -> Result[Option[(Int, Str)], (Bool, Int)]\n    def host_oo_rows(xs: List[Option[Option[Aff]]]) -> List[Option[Option[Aff]]]\n    def host_deep(x: Option[Result[Option[Small], Option[Aff]]]) -> Option[Result[Option[Small], Option[Aff]]]\n\nexport \"C\" def oo_echo(x: Option[Option[Aff]]) -> Option[Option[Aff]]:\n    return x\n\nexport \"C\" def rop_echo(x: Result[Option[Small], (Int, Bool)]) -> Result[Option[Small], (Int, Bool)]:\n    return x\n\nexport \"C\" def atup_echo(x: Result[Option[(Int, Str)], (Bool, Int)]) -> Result[Option[(Int, Str)], (Bool, Int)]:\n    return x\n\nexport \"C\" def oo_rows_echo(xs: List[Option[Option[Aff]]]) -> List[Option[Option[Aff]]]:\n    return xs\n\nexport \"C\" def deep_echo(x: Option[Result[Option[Small], Option[Aff]]]) -> Option[Result[Option[Small], Option[Aff]]]:\n    return x\n\ndef main():\n    inner: Option[Aff] = None\n    oo: Option[Option[Aff]] = Some(inner)\n    out: Option[Option[Aff]] = host_oo(oo)\n    s: Small = Small(1, True)\n    r: Result[Option[Small], (Int, Bool)] = Ok(Some(s))\n    r2: Result[Option[Small], (Int, Bool)] = host_rop(r)\n    t: (Int, Str) = (3, \"lit\")\n    at: Result[Option[(Int, Str)], (Bool, Int)] = Ok(Some(t))\n    at2: Result[Option[(Int, Str)], (Bool, Int)] = host_atup(at)\n    inner3: Option[Small] = None\n    deep: Option[Result[Option[Small], Option[Aff]]] = Some(Ok(inner3))\n    deep_out: Option[Result[Option[Small], Option[Aff]]] = host_deep(deep)\n    rows_out: List[Option[Option[Aff]]] = host_oo_rows([None])\n    print(len(rows_out))\n",
+            "test.octo",
+        )
+        .expect("compile nested struct/tuple payload composition fixture");
+        let library = emit_library(&program);
+        for ty in [
+            "%T.COptionStruct_Aff = type { i64, i64, i64, i64 }",
+            "%T.COptionEnum_Option_Struct_Aff = type { i64, i64, i64, i64, i64 }",
+            "%T.CResultEnum_Option_Struct_Small_Tuple_2 = type { i64, i64, i64, i64 }",
+            "%T.COptionEnum_Result_Option_Struct_Small_Option_Struct_Aff = type { i64, i64, i64, i64, i64, i64 }",
+            "%T.CResultEnum_Option_ATuple_3_Tuple_2 = type { i64, i64, i64, i64, i64 }",
+            "%T.COptionTuple_A3 = type { i64, i64, i64, i64 }",
+            "%T.CTupleAffine3 = type { i64, i64, i64 }",
+        ] {
+            assert!(library.contains(ty), "missing named C row {ty}");
+        }
+        for ty in [
+            "%T.O_O_S_Aff = type",
+            "%T.R_O_S_Small_O_S_Aff = type",
+            "%T.O_R_O_S_Small_O_S_Aff = type",
+            "%T.O_S_Small = type",
+            "%T.O_T_2_Int__Str = type",
+        ] {
+            assert!(library.contains(ty), "missing internal row {ty}");
+        }
+        for elem in ["%T.COptionEnum_Option_Struct_Aff", "%T.O_O_S_Aff"] {
+            assert!(
+                library
+                    .lines()
+                    .any(|line| line.contains(&format!("getelementptr {elem}, ptr null"))),
+                "missing list element array GEP for {elem}"
+            );
+        }
+        for row in [
+            "%T.COptionEnum_Option_Struct_Aff",
+            "%T.CResultEnum_Option_Struct_Small_Tuple_2",
+            "%T.CResultEnum_Option_ATuple_3_Tuple_2",
+            "%T.COptionEnum_Result_Option_Struct_Small_Option_Struct_Aff",
+        ] {
+            assert!(
+                library.contains(&format!("sret({row})")),
+                "missing sret for {row}"
+            );
+            assert!(
+                library.contains(&format!("byval({row})")),
+                "missing byval for {row}"
+            );
+        }
+        assert!(
+            library.contains("define void @oo_echo(ptr sret(%T.COptionEnum_Option_Struct_Aff)")
+        );
+        assert!(library.contains(
+            "define void @rop_echo(ptr sret(%T.CResultEnum_Option_Struct_Small_Tuple_2)"
+        ));
+        assert!(
+            library.contains(
+                "define void @atup_echo(ptr sret(%T.CResultEnum_Option_ATuple_3_Tuple_2)"
+            )
+        );
+        assert!(library.contains(
+            "define void @deep_echo(ptr sret(%T.COptionEnum_Result_Option_Struct_Small_Option_Struct_Aff)"
+        ));
+        assert!(library.contains("define %T.CList @oo_rows_echo(%T.CList %arg0)"));
+        assert!(library.contains("call void @host_oo(ptr sret(%T.COptionEnum_Option_Struct_Aff)"));
+        assert!(library.contains("call %T.CList @host_oo_rows(%T.CList"));
+        assert!(library.contains("cabi_optenum_affine_some"));
+        assert!(library.contains("cabi_resenum_affine_ok"));
+        let executable = emit(&program);
+        assert!(
+            executable
+                .contains("%T.COptionEnum_Option_Struct_Aff = type { i64, i64, i64, i64, i64 }")
+        );
+        assert!(
+            executable.contains("call void @host_oo(ptr sret(%T.COptionEnum_Option_Struct_Aff)")
+        );
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(
+            wasm_library
+                .contains("%T.COptionEnum_Option_Struct_Aff = type { i64, i64, i64, i64, i64 }")
+        );
+        assert!(wasm_library.contains(
+            "define %T.COptionEnum_Option_Struct_Aff @oo_echo(%T.COptionEnum_Option_Struct_Aff %arg0)"
+        ));
+        assert!(wasm_library.contains(
+            "define %T.CResultEnum_Option_Struct_Small_Tuple_2 @rop_echo(%T.CResultEnum_Option_Struct_Small_Tuple_2 %arg0)"
+        ));
+        assert!(wasm_library.contains(
+            "define %T.CResultEnum_Option_ATuple_3_Tuple_2 @atup_echo(%T.CResultEnum_Option_ATuple_3_Tuple_2 %arg0)"
         ));
     }
 

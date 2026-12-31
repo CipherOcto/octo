@@ -319,6 +319,18 @@
     four-argument dispatch contract (`r8`/`rdx` bases plus saved-slot names)
     is shared by extern args/returns, export wrapper args/returns, option/
     result side conversions, and list rows.
+  - D433 extends nested `Option`/`Result` compositions to scalar/affine user
+    structs and structural tuples as standalone values, list rows, and
+    extern/export signatures. `abi.rs`/`machine_ir.rs` admit `Ty::Struct`/
+    `Ty::Tuple` leaves with `c_abi_struct_payload_c_words`/
+    `c_abi_tuple_payload_c_words`, `side_contains_affine` treats affine
+    structs/tuples as owning, LLVM tags struct/tuple leaves
+    (`Struct_<Name>`, `Tuple_<arity>`, `ATuple_<words>`) and branches forward
+    conversions when a side contains an affine struct/tuple, and owned
+    `x86_64.rs` routes struct/tuple leaves through
+    `emit_struct_side_from_c`/`to_c` and `emit_tuple_side_from_c`/`to_c` with
+    per-depth temp slots while `c_abi_enum_option_ty`/`c_abi_enum_result_ty`
+    keep excluding top-level struct/tuple option/result classes.
   - D432 admits nested enum-shaped `Option`/`Result` compositions whose
     leaves are plain `Int`/`Bool`, scalar-payload user enums, or affine-payload
     user enums, standalone and as list rows. `abi.rs`/

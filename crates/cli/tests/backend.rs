@@ -29741,3 +29741,741 @@ def main():
     assert_eq!(stdout(&owned_ran), expected);
     assert_eq!(stdout(&llvm_ran), expected);
 }
+
+#[test]
+fn owned_library_exports_nested_struct_tuple_payload_compositions() {
+    let temp = TempDir::new("library-nested-struct-tuple-compositions");
+    let source = temp
+        .path()
+        .join("owned_nested_struct_tuple_compositions.octo");
+    fs::write(
+        &source,
+        r#"struct Small:
+    a: Int
+    b: Bool
+
+struct Aff:
+    name: Str
+    n: Int
+
+export "C" def oo_aff_echo(x: Option[Option[Aff]]) -> Option[Option[Aff]]:
+    return x
+
+export "C" def oo_aff_make_some() -> Option[Option[Aff]]:
+    return Some(Some(Aff("a" + "b", 7)))
+
+export "C" def oo_aff_make_nested_none() -> Option[Option[Aff]]:
+    inner: Option[Aff] = None
+    return Some(inner)
+
+export "C" def oo_aff_make_none() -> Option[Option[Aff]]:
+    outer: Option[Option[Aff]] = None
+    return outer
+
+export "C" def rop_small_echo(x: Result[Option[Small], (Int, Bool)]) -> Result[Option[Small], (Int, Bool)]:
+    return x
+
+export "C" def rop_small_make_ok() -> Result[Option[Small], (Int, Bool)]:
+    return Ok(Some(Small(5, True)))
+
+export "C" def rop_small_make_ok_none() -> Result[Option[Small], (Int, Bool)]:
+    inner: Option[Small] = None
+    return Ok(inner)
+
+export "C" def rop_small_make_err() -> Result[Option[Small], (Int, Bool)]:
+    return Err((9, False))
+
+export "C" def atup_echo(x: Result[Option[(Int, Str)], (Bool, Int)]) -> Result[Option[(Int, Str)], (Bool, Int)]:
+    return x
+
+export "C" def atup_make_ok() -> Result[Option[(Int, Str)], (Bool, Int)]:
+    return Ok(Some((3, "c" + "d")))
+
+export "C" def atup_make_err() -> Result[Option[(Int, Str)], (Bool, Int)]:
+    return Err((True, 4))
+
+export "C" def deep_echo(x: Option[Result[Option[Small], Option[Aff]]]) -> Option[Result[Option[Small], Option[Aff]]]:
+    return x
+
+export "C" def deep_make_some_ok() -> Option[Result[Option[Small], Option[Aff]]]:
+    return Some(Ok(Some(Small(6, False))))
+
+export "C" def deep_make_some_err() -> Option[Result[Option[Small], Option[Aff]]]:
+    return Some(Err(Some(Aff("e" + "f", 2))))
+
+export "C" def deep_make_none() -> Option[Result[Option[Small], Option[Aff]]]:
+    o: Option[Result[Option[Small], Option[Aff]]] = None
+    return o
+
+export "C" def oo_aff_rows_echo(xs: List[Option[Option[Aff]]]) -> List[Option[Option[Aff]]]:
+    return xs
+
+export "C" def oo_aff_rows_make() -> List[Option[Option[Aff]]]:
+    row0: Option[Option[Aff]] = Some(Some(Aff("g" + "h", 1)))
+    inner: Option[Aff] = None
+    row1: Option[Option[Aff]] = Some(inner)
+    row2: Option[Option[Aff]] = None
+    return [row0, row1, row2]
+
+export "C" def rop_small_rows_echo(xs: List[Result[Option[Small], (Int, Bool)]]) -> List[Result[Option[Small], (Int, Bool)]]:
+    return xs
+
+export "C" def rop_small_rows_make() -> List[Result[Option[Small], (Int, Bool)]]:
+    return [Ok(Some(Small(1, True))), Err((2, False))]
+
+export "C" def atup_rows_echo(xs: List[Result[Option[(Int, Str)], (Bool, Int)]]) -> List[Result[Option[(Int, Str)], (Bool, Int)]]:
+    return xs
+
+export "C" def atup_rows_make() -> List[Result[Option[(Int, Str)], (Bool, Int)]]:
+    return [Ok(Some((5, "i" + "j"))), Err((False, 6))]
+"#,
+    )
+    .expect("write nested struct/tuple payload library fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let owned_archive = temp.path().join("libnestedstructown.a");
+    let llvm_archive = temp.path().join("libnestedstructllvm.a");
+    for (backend, archive) in [(Some("owned"), &owned_archive), (None, &llvm_archive)] {
+        let build = octo(backend)
+            .args([
+                "build",
+                source_str,
+                "--library",
+                "-o",
+                archive.to_str().unwrap(),
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "library build failed: {}",
+            stderr(&build)
+        );
+    }
+    let runtime = temp.path().join("libocto_runtime_host.a");
+    let runtime_build = octo(None)
+        .args(["runtime", "--host", "-o"])
+        .arg(&runtime)
+        .output()
+        .expect("octo runtime starts");
+    assert!(
+        runtime_build.status.success(),
+        "host runtime write failed: {}",
+        stderr(&runtime_build)
+    );
+    let host_source = temp.path().join("host.rs");
+    fs::write(
+        &host_source,
+        r##"#[repr(C)]
+#[derive(Clone, Copy)]
+struct C4 { w: [i64; 4] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct C5 { w: [i64; 5] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct C6 { w: [i64; 6] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CList { ptr: *mut u8, len: i64 }
+unsafe extern "C" {
+    fn oo_aff_echo(x: C5) -> C5;
+    fn oo_aff_make_some() -> C5;
+    fn oo_aff_make_nested_none() -> C5;
+    fn oo_aff_make_none() -> C5;
+    fn rop_small_echo(x: C4) -> C4;
+    fn rop_small_make_ok() -> C4;
+    fn rop_small_make_ok_none() -> C4;
+    fn rop_small_make_err() -> C4;
+    fn atup_echo(x: C5) -> C5;
+    fn atup_make_ok() -> C5;
+    fn atup_make_err() -> C5;
+    fn deep_echo(x: C6) -> C6;
+    fn deep_make_some_ok() -> C6;
+    fn deep_make_some_err() -> C6;
+    fn deep_make_none() -> C6;
+    fn oo_aff_rows_echo(xs: CList) -> CList;
+    fn oo_aff_rows_make() -> CList;
+    fn rop_small_rows_echo(xs: CList) -> CList;
+    fn rop_small_rows_make() -> CList;
+    fn atup_rows_echo(xs: CList) -> CList;
+    fn atup_rows_make() -> CList;
+    fn octo_alloc(size: i64) -> *mut u8;
+    fn octo_free(ptr: *mut u8);
+    fn octo_runtime_finish();
+}
+fn alloc_str(s: &str) -> (i64, i64) {
+    let p = unsafe { octo_alloc(s.len() as i64) };
+    if !s.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), p, s.len()) };
+    }
+    (p as i64, s.len() as i64)
+}
+fn read_str(ptr: i64, len: i64) -> String {
+    let bytes = if ptr == 0 || len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(ptr as *const u8, len as usize) }.to_vec()
+    };
+    if ptr != 0 {
+        unsafe { octo_free(ptr as *mut u8) };
+    }
+    String::from_utf8(bytes).unwrap()
+}
+fn show_oo(c: C5) -> String {
+    if c.w[0] != 0 {
+        return "none".to_string();
+    }
+    if c.w[1] != 0 {
+        return "some-none".to_string();
+    }
+    format!("some-some({},{})", read_str(c.w[2], c.w[3]), c.w[4])
+}
+fn show_rop_small(c: C4) -> String {
+    if c.w[0] == 0 {
+        if c.w[1] != 0 {
+            "ok-none".to_string()
+        } else {
+            format!("ok-some({},{})", c.w[2], c.w[3])
+        }
+    } else {
+        format!("err({},{})", c.w[1], c.w[2])
+    }
+}
+fn show_atup(c: C5) -> String {
+    if c.w[0] == 0 {
+        if c.w[1] != 0 {
+            "ok-none".to_string()
+        } else {
+            format!("ok-some({},{})", c.w[2], read_str(c.w[3], c.w[4]))
+        }
+    } else {
+        format!("err({},{})", c.w[1], c.w[2])
+    }
+}
+fn show_deep(c: C6) -> String {
+    if c.w[0] != 0 {
+        return "none".to_string();
+    }
+    if c.w[1] == 0 {
+        if c.w[2] != 0 {
+            "some-ok-none".to_string()
+        } else {
+            format!("some-ok-some({},{})", c.w[3], c.w[4])
+        }
+    } else if c.w[2] != 0 {
+        "some-err-none".to_string()
+    } else {
+        format!("some-err-some({},{})", read_str(c.w[3], c.w[4]), c.w[5])
+    }
+}
+fn take_rows(list: CList, stride: usize, width: usize) -> Vec<Vec<i64>> {
+    let count = list.len as usize;
+    let mut rows = Vec::with_capacity(count);
+    for i in 0..count {
+        let mut w = vec![0i64; width];
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                list.ptr.add(i * stride) as *const i64,
+                w.as_mut_ptr(),
+                width,
+            );
+        }
+        rows.push(w);
+    }
+    if !list.ptr.is_null() {
+        unsafe { octo_free(list.ptr) };
+    }
+    rows
+}
+fn put_rows(rows: &[Vec<i64>], stride: usize, width: usize) -> CList {
+    let ptr = unsafe { octo_alloc((rows.len() * stride) as i64) };
+    for (i, row) in rows.iter().enumerate() {
+        unsafe {
+            (ptr.add(i * stride) as *mut u8).write_bytes(0, stride);
+            std::ptr::copy_nonoverlapping(
+                row.as_ptr() as *const u8,
+                ptr.add(i * stride),
+                width * 8,
+            );
+        }
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+fn main() {
+    unsafe {
+        let (p, l) = alloc_str("hi");
+        println!("oo_echo_some={}", show_oo(oo_aff_echo(C5 { w: [0, 0, p, l, 9] })));
+        println!("oo_echo_nested_none={}", show_oo(oo_aff_echo(C5 { w: [0, 1, 9, 9, 9] })));
+        println!("oo_echo_none={}", show_oo(oo_aff_echo(C5 { w: [1, 9, 9, 9, 9] })));
+        println!("oo_make_some={}", show_oo(oo_aff_make_some()));
+        println!("oo_make_nested_none={}", show_oo(oo_aff_make_nested_none()));
+        println!("oo_make_none={}", show_oo(oo_aff_make_none()));
+        println!("rop_echo_ok_some={}", show_rop_small(rop_small_echo(C4 { w: [0, 0, 5, 1] })));
+        println!("rop_echo_ok_none={}", show_rop_small(rop_small_echo(C4 { w: [0, 1, 9, 9] })));
+        println!("rop_echo_err={}", show_rop_small(rop_small_echo(C4 { w: [1, 7, 1, 9] })));
+        println!("rop_make_ok={}", show_rop_small(rop_small_make_ok()));
+        println!("rop_make_ok_none={}", show_rop_small(rop_small_make_ok_none()));
+        println!("rop_make_err={}", show_rop_small(rop_small_make_err()));
+        let (p2, l2) = alloc_str("xy");
+        println!("atup_echo_ok_some={}", show_atup(atup_echo(C5 { w: [0, 0, 3, p2, l2] })));
+        println!("atup_echo_err={}", show_atup(atup_echo(C5 { w: [1, 1, 8, 9, 9] })));
+        println!("atup_make_ok={}", show_atup(atup_make_ok()));
+        println!("atup_make_err={}", show_atup(atup_make_err()));
+        println!("deep_echo_ok_some={}", show_deep(deep_echo(C6 { w: [0, 0, 0, 5, 1, 0] })));
+        println!("deep_echo_ok_none={}", show_deep(deep_echo(C6 { w: [0, 0, 1, 9, 9, 9] })));
+        let (p3, l3) = alloc_str("zz");
+        println!("deep_echo_err_some={}", show_deep(deep_echo(C6 { w: [0, 1, 0, p3, l3, 4] })));
+        println!("deep_echo_err_none={}", show_deep(deep_echo(C6 { w: [0, 1, 1, 9, 9, 9] })));
+        println!("deep_echo_none={}", show_deep(deep_echo(C6 { w: [1, 9, 9, 9, 9, 9] })));
+        println!("deep_make_ok={}", show_deep(deep_make_some_ok()));
+        println!("deep_make_err={}", show_deep(deep_make_some_err()));
+        println!("deep_make_none={}", show_deep(deep_make_none()));
+        let (pa, la) = alloc_str("ab");
+        let in_oo = vec![
+            vec![0, 0, pa, la, 3],
+            vec![0, 1, 0, 0, 0],
+            vec![1, 0, 0, 0, 0],
+        ];
+        let out_oo = take_rows(oo_aff_rows_echo(put_rows(&in_oo, 40, 5)), 40, 5);
+        println!(
+            "oo_rows_echo={}",
+            out_oo
+                .iter()
+                .map(|w| show_oo(C5 { w: [w[0], w[1], w[2], w[3], w[4]] }))
+                .collect::<Vec<_>>()
+                .join(";")
+        );
+        let made_oo = take_rows(oo_aff_rows_make(), 40, 5);
+        println!(
+            "oo_rows_make={}",
+            made_oo
+                .iter()
+                .map(|w| show_oo(C5 { w: [w[0], w[1], w[2], w[3], w[4]] }))
+                .collect::<Vec<_>>()
+                .join(";")
+        );
+        let in_rop = vec![vec![0, 0, 2, 1], vec![1, 6, 0, 0]];
+        let out_rop = take_rows(rop_small_rows_echo(put_rows(&in_rop, 32, 4)), 32, 4);
+        println!(
+            "rop_rows_echo={}",
+            out_rop
+                .iter()
+                .map(|w| show_rop_small(C4 { w: [w[0], w[1], w[2], w[3]] }))
+                .collect::<Vec<_>>()
+                .join(";")
+        );
+        let made_rop = take_rows(rop_small_rows_make(), 32, 4);
+        println!(
+            "rop_rows_make={}",
+            made_rop
+                .iter()
+                .map(|w| show_rop_small(C4 { w: [w[0], w[1], w[2], w[3]] }))
+                .collect::<Vec<_>>()
+                .join(";")
+        );
+        let (pt, lt) = alloc_str("cd");
+        let in_atup = vec![vec![0, 0, 7, pt, lt], vec![1, 1, 4, 0, 0]];
+        let out_atup = take_rows(atup_rows_echo(put_rows(&in_atup, 40, 5)), 40, 5);
+        println!(
+            "atup_rows_echo={}",
+            out_atup
+                .iter()
+                .map(|w| show_atup(C5 { w: [w[0], w[1], w[2], w[3], w[4]] }))
+                .collect::<Vec<_>>()
+                .join(";")
+        );
+        let made_atup = take_rows(atup_rows_make(), 40, 5);
+        println!(
+            "atup_rows_make={}",
+            made_atup
+                .iter()
+                .map(|w| show_atup(C5 { w: [w[0], w[1], w[2], w[3], w[4]] }))
+                .collect::<Vec<_>>()
+                .join(";")
+        );
+        octo_runtime_finish();
+    }
+}
+"##,
+    )
+    .expect("write nested struct/tuple payload host fixture");
+    let owned_host = compile_host_exe(&host_source, &temp, "static=nestedstructown", "host-owned");
+    let llvm_host = compile_host_exe(&host_source, &temp, "static=nestedstructllvm", "host-llvm");
+    let owned_ran = Command::new(&owned_host).output().expect("owned host runs");
+    let llvm_ran = Command::new(&llvm_host).output().expect("llvm host runs");
+    assert_eq!(
+        owned_ran.status.code(),
+        Some(0),
+        "owned stderr: {}",
+        stderr(&owned_ran)
+    );
+    assert_eq!(stderr(&owned_ran), "");
+    assert_eq!(
+        llvm_ran.status.code(),
+        Some(0),
+        "llvm stderr: {}",
+        stderr(&llvm_ran)
+    );
+    assert_eq!(stderr(&llvm_ran), "");
+    assert_eq!(
+        stdout(&owned_ran),
+        stdout(&llvm_ran),
+        "owned and LLVM nested struct/tuple host outputs differ"
+    );
+    let expected = concat!(
+        "oo_echo_some=some-some(hi,9)\n",
+        "oo_echo_nested_none=some-none\n",
+        "oo_echo_none=none\n",
+        "oo_make_some=some-some(ab,7)\n",
+        "oo_make_nested_none=some-none\n",
+        "oo_make_none=none\n",
+        "rop_echo_ok_some=ok-some(5,1)\n",
+        "rop_echo_ok_none=ok-none\n",
+        "rop_echo_err=err(7,1)\n",
+        "rop_make_ok=ok-some(5,1)\n",
+        "rop_make_ok_none=ok-none\n",
+        "rop_make_err=err(9,0)\n",
+        "atup_echo_ok_some=ok-some(3,xy)\n",
+        "atup_echo_err=err(1,8)\n",
+        "atup_make_ok=ok-some(3,cd)\n",
+        "atup_make_err=err(1,4)\n",
+        "deep_echo_ok_some=some-ok-some(5,1)\n",
+        "deep_echo_ok_none=some-ok-none\n",
+        "deep_echo_err_some=some-err-some(zz,4)\n",
+        "deep_echo_err_none=some-err-none\n",
+        "deep_echo_none=none\n",
+        "deep_make_ok=some-ok-some(6,0)\n",
+        "deep_make_err=some-err-some(ef,2)\n",
+        "deep_make_none=none\n",
+        "oo_rows_echo=some-some(ab,3);some-none;none\n",
+        "oo_rows_make=some-some(gh,1);some-none;none\n",
+        "rop_rows_echo=ok-some(2,1);err(6,0)\n",
+        "rop_rows_make=ok-some(1,1);err(2,0)\n",
+        "atup_rows_echo=ok-some(7,cd);err(1,4)\n",
+        "atup_rows_make=ok-some(5,ij);err(0,6)\n",
+    );
+    assert_eq!(stdout(&owned_ran), expected);
+    assert_eq!(stdout(&llvm_ran), expected);
+}
+
+#[test]
+fn owned_extern_c_nested_struct_tuple_payload_compositions_match_llvm() {
+    let temp = TempDir::new("extern-nested-struct-tuple-compositions");
+    let bridge_source = temp.path().join("bridge.rs");
+    fs::write(
+        &bridge_source,
+        r##"#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct C4 { pub w: [i64; 4] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct C5 { pub w: [i64; 5] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct C6 { pub w: [i64; 6] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CList { pub ptr: *mut u8, pub len: i64 }
+unsafe extern "C" {
+    fn octo_alloc(size: i64) -> *mut u8;
+}
+fn alloc_str(s: &str) -> (i64, i64) {
+    let p = unsafe { octo_alloc(s.len() as i64) };
+    if !s.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), p, s.len()) };
+    }
+    (p as i64, s.len() as i64)
+}
+fn put_rows(rows: &[[i64; 5]], stride: usize) -> CList {
+    let ptr = unsafe { octo_alloc((rows.len() * stride) as i64) };
+    for (i, row) in rows.iter().enumerate() {
+        unsafe {
+            (ptr.add(i * stride) as *mut u8).write_bytes(0, stride);
+            std::ptr::copy_nonoverlapping(row.as_ptr() as *const u8, ptr.add(i * stride), 40);
+        }
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+fn put_rows4(rows: &[[i64; 4]], stride: usize) -> CList {
+    let ptr = unsafe { octo_alloc((rows.len() * stride) as i64) };
+    for (i, row) in rows.iter().enumerate() {
+        unsafe {
+            (ptr.add(i * stride) as *mut u8).write_bytes(0, stride);
+            std::ptr::copy_nonoverlapping(row.as_ptr() as *const u8, ptr.add(i * stride), 32);
+        }
+    }
+    CList { ptr, len: rows.len() as i64 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_oo_some_some() -> C5 {
+    let (p, l) = alloc_str("hi");
+    C5 { w: [0, 0, p, l, 1] }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_oo_nested_none() -> C5 { C5 { w: [0, 1, 0, 0, 0] } }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_oo_none() -> C5 { C5 { w: [1, 0, 0, 0, 0] } }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_oo_echo(x: C5) -> C5 { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rop_ok_some() -> C4 { C4 { w: [0, 0, 3, 1] } }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rop_ok_none() -> C4 { C4 { w: [0, 1, 0, 0] } }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rop_err() -> C4 { C4 { w: [1, 8, 0, 0] } }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rop_err_bad() -> C4 { C4 { w: [1, 8, 9, 9] } }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rop_echo(x: C4) -> C4 { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_atup_ok_some() -> C5 {
+    let (p, l) = alloc_str("kl");
+    C5 { w: [0, 0, 4, p, l] }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_atup_err() -> C5 { C5 { w: [1, 1, 6, 0, 0] } }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_atup_echo(x: C5) -> C5 { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_deep_ok() -> C6 { C6 { w: [0, 0, 0, 2, 1, 0] } }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_deep_err() -> C6 {
+    let (p, l) = alloc_str("mn");
+    C6 { w: [0, 1, 0, p, l, 5] }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_deep_none() -> C6 { C6 { w: [1, 0, 0, 0, 0, 0] } }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_deep_echo(x: C6) -> C6 { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_oo_rows_make() -> CList {
+    let (p, l) = alloc_str("op");
+    let rows = [[0, 0, p, l, 7], [0, 1, 0, 0, 0], [1, 0, 0, 0, 0]];
+    put_rows(&rows, 40)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_oo_rows_echo(xs: CList) -> CList { xs }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rop_rows_make() -> CList {
+    let rows = [[0, 0, 2, 1], [1, 6, 0, 0]];
+    put_rows4(&rows, 32)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rop_rows_echo(xs: CList) -> CList { xs }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_atup_rows_make() -> CList {
+    let (p, l) = alloc_str("qr");
+    let rows = [[0, 0, 4, p, l], [1, 0, 9, 0, 0]];
+    put_rows(&rows, 40)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_atup_rows_echo(xs: CList) -> CList { xs }
+"##,
+    )
+    .expect("write nested struct/tuple payload bridge");
+    let bridge = temp.path().join("libocto_nested_struct_bridge.so");
+    compile_bridge_cdylib(&bridge_source, &bridge);
+    let source = temp
+        .path()
+        .join("extern_nested_struct_tuple_compositions.octo");
+    fs::write(
+        &source,
+        r#"struct Small:
+    a: Int
+    b: Bool
+
+struct Aff:
+    name: Str
+    n: Int
+
+extern "C":
+    def rs_oo_some_some() -> Option[Option[Aff]]
+    def rs_oo_nested_none() -> Option[Option[Aff]]
+    def rs_oo_none() -> Option[Option[Aff]]
+    def rs_oo_echo(x: Option[Option[Aff]]) -> Option[Option[Aff]]
+    def rs_rop_ok_some() -> Result[Option[Small], (Int, Bool)]
+    def rs_rop_ok_none() -> Result[Option[Small], (Int, Bool)]
+    def rs_rop_err() -> Result[Option[Small], (Int, Bool)]
+    def rs_rop_err_bad() -> Result[Option[Small], (Int, Bool)]
+    def rs_rop_echo(x: Result[Option[Small], (Int, Bool)]) -> Result[Option[Small], (Int, Bool)]
+    def rs_atup_ok_some() -> Result[Option[(Int, Str)], (Bool, Int)]
+    def rs_atup_err() -> Result[Option[(Int, Str)], (Bool, Int)]
+    def rs_atup_echo(x: Result[Option[(Int, Str)], (Bool, Int)]) -> Result[Option[(Int, Str)], (Bool, Int)]
+    def rs_deep_ok() -> Option[Result[Option[Small], Option[Aff]]]
+    def rs_deep_err() -> Option[Result[Option[Small], Option[Aff]]]
+    def rs_deep_none() -> Option[Result[Option[Small], Option[Aff]]]
+    def rs_deep_echo(x: Option[Result[Option[Small], Option[Aff]]]) -> Option[Result[Option[Small], Option[Aff]]]
+    def rs_oo_rows_make() -> List[Option[Option[Aff]]]
+    def rs_oo_rows_echo(xs: List[Option[Option[Aff]]]) -> List[Option[Option[Aff]]]
+    def rs_rop_rows_make() -> List[Result[Option[Small], (Int, Bool)]]
+    def rs_rop_rows_echo(xs: List[Result[Option[Small], (Int, Bool)]]) -> List[Result[Option[Small], (Int, Bool)]]
+    def rs_atup_rows_make() -> List[Result[Option[(Int, Str)], (Bool, Int)]]
+    def rs_atup_rows_echo(xs: List[Result[Option[(Int, Str)], (Bool, Int)]]) -> List[Result[Option[(Int, Str)], (Bool, Int)]]
+
+def bit(b: Bool) -> Int:
+    if b:
+        return 1
+    return 0
+
+def show_oo(o: Option[Option[Aff]]):
+    match o:
+        case Some(inner):
+            match inner:
+                case Some(a):
+                    print("some-some")
+                    print(a.name)
+                    print(a.n)
+                case None:
+                    print("some-none")
+        case None:
+            print("none")
+
+def show_rop_small(r: Result[Option[Small], (Int, Bool)]):
+    match r:
+        case Ok(inner):
+            match inner:
+                case Some(s):
+                    print("ok-some")
+                    print(s.a)
+                    print(bit(s.b))
+                case None:
+                    print("ok-none")
+        case Err(t):
+            print("err")
+            print(t.0)
+            print(bit(t.1))
+
+def show_atup(r: Result[Option[(Int, Str)], (Bool, Int)]):
+    match r:
+        case Ok(inner):
+            match inner:
+                case Some(t):
+                    print("ok-some")
+                    print(t.0)
+                    print(t.1)
+                case None:
+                    print("ok-none")
+        case Err(t):
+            print("err")
+            print(bit(t.0))
+            print(t.1)
+
+def show_deep(o: Option[Result[Option[Small], Option[Aff]]]):
+    match o:
+        case Some(r):
+            match r:
+                case Ok(inner):
+                    match inner:
+                        case Some(s):
+                            print("some-ok-some")
+                            print(s.a)
+                            print(bit(s.b))
+                        case None:
+                            print("some-ok-none")
+                case Err(inner):
+                    match inner:
+                        case Some(a):
+                            print("some-err-some")
+                            print(a.name)
+                            print(a.n)
+                        case None:
+                            print("some-err-none")
+        case None:
+            print("none")
+
+def main():
+    print("==oo")
+    show_oo(rs_oo_some_some())
+    show_oo(rs_oo_nested_none())
+    show_oo(rs_oo_none())
+    built_inner: Option[Aff] = Some(Aff("a" + "b", 5))
+    built: Option[Option[Aff]] = Some(built_inner)
+    show_oo(rs_oo_echo(built))
+    print("==rop")
+    show_rop_small(rs_rop_ok_some())
+    show_rop_small(rs_rop_ok_none())
+    show_rop_small(rs_rop_err())
+    show_rop_small(rs_rop_err_bad())
+    built_rop: Result[Option[Small], (Int, Bool)] = Ok(Some(Small(2, False)))
+    show_rop_small(rs_rop_echo(built_rop))
+    print("==atup")
+    show_atup(rs_atup_ok_some())
+    show_atup(rs_atup_err())
+    built_atup: Result[Option[(Int, Str)], (Bool, Int)] = Err((True, 7))
+    show_atup(rs_atup_echo(built_atup))
+    print("==deep")
+    show_deep(rs_deep_ok())
+    show_deep(rs_deep_err())
+    show_deep(rs_deep_none())
+    built_deep: Option[Result[Option[Small], Option[Aff]]] = Some(Ok(None))
+    show_deep(rs_deep_echo(built_deep))
+    print("==rows")
+    oo_rows: List[Option[Option[Aff]]] = rs_oo_rows_make()
+    print(len(oo_rows))
+    show_oo(oo_rows[0].clone())
+    show_oo(oo_rows[1].clone())
+    show_oo(oo_rows[2].clone())
+    rop_rows: List[Result[Option[Small], (Int, Bool)]] = rs_rop_rows_make()
+    print(len(rop_rows))
+    show_rop_small(rop_rows[0].clone())
+    show_rop_small(rop_rows[1].clone())
+    atup_rows: List[Result[Option[(Int, Str)], (Bool, Int)]] = rs_atup_rows_make()
+    print(len(atup_rows))
+    show_atup(atup_rows[0].clone())
+    show_atup(atup_rows[1].clone())
+    out_oo: List[Option[Option[Aff]]] = rs_oo_rows_echo(oo_rows.clone())
+    out_rop: List[Result[Option[Small], (Int, Bool)]] = rs_rop_rows_echo(rop_rows.clone())
+    out_atup: List[Result[Option[(Int, Str)], (Bool, Int)]] = rs_atup_rows_echo(atup_rows.clone())
+    print(len(out_oo) + len(out_rop) + len(out_atup))
+"#,
+    )
+    .expect("write nested struct/tuple payload extern fixture");
+    let owned_exe = temp.path().join("owned-nested-struct-extern");
+    let llvm_exe = temp.path().join("llvm-nested-struct-extern");
+    for (backend, exe) in [(Some("owned"), &owned_exe), (None, &llvm_exe)] {
+        let build = octo(backend)
+            .args([
+                "build",
+                source.to_str().unwrap(),
+                "--link",
+                bridge.to_str().unwrap(),
+                "-o",
+                exe.to_str().unwrap(),
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "extern build failed: {}",
+            stderr(&build)
+        );
+    }
+    let owned_ran = Command::new(&owned_exe).output().expect("owned exe runs");
+    let llvm_ran = Command::new(&llvm_exe).output().expect("llvm exe runs");
+    assert_eq!(
+        owned_ran.status.code(),
+        Some(0),
+        "owned stderr: {}",
+        stderr(&owned_ran)
+    );
+    assert_eq!(
+        llvm_ran.status.code(),
+        Some(0),
+        "llvm stderr: {}",
+        stderr(&llvm_ran)
+    );
+    assert_eq!(
+        stdout(&owned_ran),
+        stdout(&llvm_ran),
+        "owned and LLVM nested struct/tuple extern outputs differ"
+    );
+    let expected = concat!(
+        "==oo\nsome-some\nhi\n1\nsome-none\nnone\nsome-some\nab\n5\n",
+        "==rop\nok-some\n3\n1\nok-none\nerr\n8\n0\nerr\n8\n1\nok-some\n2\n0\n",
+        "==atup\nok-some\n4\nkl\nerr\n1\n6\nerr\n1\n7\n",
+        "==deep\nsome-ok-some\n2\n1\nsome-err-some\nmn\n5\nnone\nsome-ok-none\n",
+        "==rows\n3\nsome-some\nop\n7\nsome-none\nnone\n2\nok-some\n2\n1\nerr\n6\n0\n2\nok-some\n4\nqr\nerr\n0\n9\n7\n",
+    );
+    assert_eq!(stdout(&owned_ran), expected);
+    assert_eq!(stdout(&llvm_ran), expected);
+}

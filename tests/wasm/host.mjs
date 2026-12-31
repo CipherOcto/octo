@@ -10120,6 +10120,352 @@ if (wsOptRowsList.ptr) e.octo_free(wsOptRowsList.ptr);
 e.octo_free(wsRowsOut);
 e.octo_free(wsOut);
 
+// D439: affine structural tuples with nested scalar struct/tuple/vector fields.
+function readWtBigAt(base) {
+  const w = readCWordsRow(base, 10);
+  const text =
+    w[8] ? decoder.decode(new Uint8Array(e.memory.buffer, w[7], w[8])) : "";
+  return { w, text };
+}
+function showWtBigAt(base) {
+  const { w, text } = readWtBigAt(base);
+  return `big:${w[0]},${w[1]},${w[2]},${w[3]},${w[4]},${w[5]},${w[6]},${text},${w[9]}`;
+}
+function freeWtBigAt(base) {
+  const w = readCWordsRow(base, 10);
+  if (w[7]) e.octo_free(w[7]);
+}
+function showWtNestAt(base) {
+  const w = readCWordsRow(base, 4);
+  const text =
+    w[3] ? decoder.decode(new Uint8Array(e.memory.buffer, w[2], w[3])) : "";
+  if (w[2]) e.octo_free(w[2]);
+  return `nest:${w[0]},${w[1]},${text}`;
+}
+function showWtStupAt(base) {
+  const w = readCWordsRow(base, 4);
+  const text =
+    w[3] ? decoder.decode(new Uint8Array(e.memory.buffer, w[2], w[3])) : "";
+  if (w[2]) e.octo_free(w[2]);
+  return `stup:${w[0]},${w[1]},${text}`;
+}
+function showWtVecAt(base) {
+  const w = readCWordsRow(base, 4);
+  const text =
+    w[3] ? decoder.decode(new Uint8Array(e.memory.buffer, w[2], w[3])) : "";
+  if (w[2]) e.octo_free(w[2]);
+  return `vec:${w[0]},${w[1]},${text}`;
+}
+function showWtNestedAt(base) {
+  const w = readCWordsRow(base, 5);
+  const text =
+    w[4] ? decoder.decode(new Uint8Array(e.memory.buffer, w[3], w[4])) : "";
+  if (w[3]) e.octo_free(w[3]);
+  return `nested:${w[0]},${w[1]},${w[2]},${text}`;
+}
+function showWtOptAt(base) {
+  const w = readCWordsRow(base, 11);
+  if (w[0] === 0) {
+    const text = `some:${showWtBigAt(base + 8)}`;
+    freeWtBigAt(base + 8);
+    return text;
+  }
+  return `none:${w.slice(1).join(",")}`;
+}
+function showWtResAt(base) {
+  const w = readCWordsRow(base, 11);
+  if (w[0] === 0) {
+    const text = `ok:${showWtBigAt(base + 8)}`;
+    freeWtBigAt(base + 8);
+    return text;
+  }
+  return `err:${showWtNestAt(base + 8)}`;
+}
+function showWtRows(list) {
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    rows.push(showWtBigAt(list.ptr + index * 80));
+    freeWtBigAt(list.ptr + index * 80);
+  }
+  return `${list.len}:${rows.join(";")}`;
+}
+function showWtOptRows(list) {
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    rows.push(showWtOptAt(list.ptr + index * 88));
+  }
+  return `${list.len}:${rows.join(";")}`;
+}
+const wtOut = e.octo_alloc(160n);
+e.wasm_aff_tuple_nested_nest_make(wtOut);
+const wtNest = showWtNestAt(wtOut);
+check(wtNest === "nest:4,1,ne", `aff tuple nested make nest ${wtNest}`);
+console.log(`wasm_aff_tuple_nested_nest_make=${wtNest}`);
+const wtNestText = allocString("ec");
+e.wasm_aff_tuple_nested_nest_echo(
+  wtOut,
+  7n,
+  1n,
+  BigInt(wtNestText.ptr),
+  BigInt(wtNestText.len),
+);
+const wtNestEcho = showWtNestAt(wtOut);
+check(wtNestEcho === "nest:7,1,ec", `aff tuple nested echo nest ${wtNestEcho}`);
+console.log(`wasm_aff_tuple_nested_nest_echo=${wtNestEcho}`);
+e.wasm_aff_tuple_nested_stup_make(wtOut);
+const wtStup = showWtStupAt(wtOut);
+check(wtStup === "stup:7,1,st", `aff tuple nested make stup ${wtStup}`);
+console.log(`wasm_aff_tuple_nested_stup_make=${wtStup}`);
+const wtStupText = allocString("st");
+e.wasm_aff_tuple_nested_stup_echo(
+  wtOut,
+  2n,
+  0n,
+  BigInt(wtStupText.ptr),
+  BigInt(wtStupText.len),
+);
+const wtStupEcho = showWtStupAt(wtOut);
+check(wtStupEcho === "stup:2,0,st", `aff tuple nested echo stup ${wtStupEcho}`);
+console.log(`wasm_aff_tuple_nested_stup_echo=${wtStupEcho}`);
+e.wasm_aff_tuple_nested_vec_make(wtOut);
+const wtVec = showWtVecAt(wtOut);
+check(wtVec === "vec:1,0,ve", `aff tuple nested make vec ${wtVec}`);
+console.log(`wasm_aff_tuple_nested_vec_make=${wtVec}`);
+const wtVecText = allocString("ve");
+e.wasm_aff_tuple_nested_vec_echo(
+  wtOut,
+  0n,
+  1n,
+  BigInt(wtVecText.ptr),
+  BigInt(wtVecText.len),
+);
+const wtVecEcho = showWtVecAt(wtOut);
+check(wtVecEcho === "vec:0,1,ve", `aff tuple nested echo vec ${wtVecEcho}`);
+console.log(`wasm_aff_tuple_nested_vec_echo=${wtVecEcho}`);
+e.wasm_aff_tuple_nested_nested_make(wtOut);
+const wtNested = showWtNestedAt(wtOut);
+check(wtNested === "nested:5,6,0,ns", `aff tuple nested make nested ${wtNested}`);
+console.log(`wasm_aff_tuple_nested_nested_make=${wtNested}`);
+const wtNestedText = allocString("ns");
+e.wasm_aff_tuple_nested_nested_echo(
+  wtOut,
+  7n,
+  8n,
+  1n,
+  BigInt(wtNestedText.ptr),
+  BigInt(wtNestedText.len),
+);
+const wtNestedEcho = showWtNestedAt(wtOut);
+check(
+  wtNestedEcho === "nested:7,8,1,ns",
+  `aff tuple nested echo nested ${wtNestedEcho}`,
+);
+console.log(`wasm_aff_tuple_nested_nested_echo=${wtNestedEcho}`);
+e.wasm_aff_tuple_nested_big_make(wtOut);
+const wtBig = showWtBigAt(wtOut);
+check(wtBig === "big:1,2,1,3,0,1,0,bg,1", `aff tuple nested make big ${wtBig}`);
+console.log(`wasm_aff_tuple_nested_big_make=${wtBig}`);
+freeWtBigAt(wtOut);
+const wtEchoText = allocString("ec");
+e.wasm_aff_tuple_nested_big_echo(
+  wtOut,
+  1n,
+  2n,
+  0n,
+  3n,
+  1n,
+  0n,
+  1n,
+  BigInt(wtEchoText.ptr),
+  BigInt(wtEchoText.len),
+  0n,
+);
+const wtEcho = showWtBigAt(wtOut);
+check(
+  wtEcho === "big:1,2,0,3,1,0,1,ec,0",
+  `aff tuple nested echo big ${wtEcho}`,
+);
+console.log(`wasm_aff_tuple_nested_big_echo=${wtEcho}`);
+freeWtBigAt(wtOut);
+{
+  const s = allocString("dg");
+  const got = Number(
+    e.wasm_aff_tuple_nested_desc(
+      1n,
+      2n,
+      1n,
+      3n,
+      0n,
+      1n,
+      0n,
+      BigInt(s.ptr),
+      BigInt(s.len),
+      1n,
+    ),
+  );
+  check(got === 11018, `aff tuple nested desc base ${got}`);
+  console.log(`wasm_aff_tuple_nested_desc_base=${got}`);
+}
+{
+  const s = allocString("zz");
+  const got = Number(
+    e.wasm_aff_tuple_nested_desc(
+      1n,
+      2n,
+      0n,
+      3n,
+      0n,
+      0n,
+      0n,
+      BigInt(s.ptr),
+      BigInt(s.len),
+      0n,
+    ),
+  );
+  check(got === 8, `aff tuple nested desc zero ${got}`);
+  console.log(`wasm_aff_tuple_nested_desc_zero=${got}`);
+}
+e.wasm_aff_tuple_nested_opt_make_some(wtOut);
+const wtOptSome = showWtOptAt(wtOut);
+check(
+  wtOptSome === "some:big:1,2,1,3,0,1,0,op,1",
+  `aff tuple nested opt make some ${wtOptSome}`,
+);
+console.log(`wasm_aff_tuple_nested_opt_make_some=${wtOptSome}`);
+e.wasm_aff_tuple_nested_opt_make_none(wtOut);
+const wtOptNone = showWtOptAt(wtOut);
+check(
+  wtOptNone === "none:0,0,0,0,0,0,0,0,0,0",
+  `aff tuple nested opt make none ${wtOptNone}`,
+);
+console.log(`wasm_aff_tuple_nested_opt_make_none=${wtOptNone}`);
+const wtOptText = allocString("oe");
+e.wasm_aff_tuple_nested_opt_echo(
+  wtOut,
+  0n,
+  1n,
+  2n,
+  0n,
+  3n,
+  1n,
+  0n,
+  1n,
+  BigInt(wtOptText.ptr),
+  BigInt(wtOptText.len),
+  0n,
+);
+const wtOptEcho = showWtOptAt(wtOut);
+check(
+  wtOptEcho === "some:big:1,2,0,3,1,0,1,oe,0",
+  `aff tuple nested opt echo ${wtOptEcho}`,
+);
+console.log(`wasm_aff_tuple_nested_opt_echo=${wtOptEcho}`);
+e.wasm_aff_tuple_nested_opt_echo(
+  wtOut,
+  1n,
+  0n,
+  0n,
+  0n,
+  0n,
+  0n,
+  0n,
+  0n,
+  0n,
+  0n,
+  0n,
+);
+const wtOptEchoNone = showWtOptAt(wtOut);
+check(
+  wtOptEchoNone === "none:0,0,0,0,0,0,0,0,0,0",
+  `aff tuple nested opt echo none ${wtOptEchoNone}`,
+);
+console.log(`wasm_aff_tuple_nested_opt_echo_none=${wtOptEchoNone}`);
+e.wasm_aff_tuple_nested_res_make_ok(wtOut);
+const wtResOk = showWtResAt(wtOut);
+check(
+  wtResOk === "ok:big:1,2,1,3,0,1,0,ok,1",
+  `aff tuple nested res make ok ${wtResOk}`,
+);
+console.log(`wasm_aff_tuple_nested_res_make_ok=${wtResOk}`);
+e.wasm_aff_tuple_nested_res_make_err(wtOut);
+const wtResErr = showWtResAt(wtOut);
+check(
+  wtResErr === "err:nest:4,0,ee",
+  `aff tuple nested res make err ${wtResErr}`,
+);
+console.log(`wasm_aff_tuple_nested_res_make_err=${wtResErr}`);
+const wtResText = allocString("re");
+e.wasm_aff_tuple_nested_res_echo(
+  wtOut,
+  0n,
+  1n,
+  2n,
+  1n,
+  3n,
+  0n,
+  1n,
+  0n,
+  BigInt(wtResText.ptr),
+  BigInt(wtResText.len),
+  1n,
+);
+const wtResEcho = showWtResAt(wtOut);
+check(
+  wtResEcho === "ok:big:1,2,1,3,0,1,0,re,1",
+  `aff tuple nested res echo ${wtResEcho}`,
+);
+console.log(`wasm_aff_tuple_nested_res_echo=${wtResEcho}`);
+const wtRowsOut = e.octo_alloc(16n);
+e.wasm_aff_tuple_nested_rows_make(wtRowsOut);
+const wtRowsMakeList = readCList(wtRowsOut);
+const wtRowsMake = showWtRows(wtRowsMakeList);
+check(
+  wtRowsMake ===
+    "2:big:1,2,1,3,0,1,0,aa,1;big:5,6,0,7,1,0,1,bb,0",
+  `aff tuple nested rows make ${wtRowsMake}`,
+);
+console.log(`wasm_aff_tuple_nested_rows_make=${wtRowsMake}`);
+if (wtRowsMakeList.ptr) e.octo_free(wtRowsMakeList.ptr);
+const wtRowsInText1 = allocString("cc");
+const wtRowsInText2 = allocString("dd");
+const wtRowsIn = allocQwordRows(
+  [
+    [1, 2, 1, 3, 0, 1, 0, wtRowsInText1.ptr, wtRowsInText1.len, 1],
+    [5, 6, 0, 7, 1, 0, 1, wtRowsInText2.ptr, wtRowsInText2.len, 0],
+  ],
+  10,
+);
+e.wasm_aff_tuple_nested_rows_echo(wtRowsOut, wtRowsIn.ptr, BigInt(wtRowsIn.len));
+const wtRowsEchoList = readCList(wtRowsOut);
+const wtRowsEcho = showWtRows(wtRowsEchoList);
+check(
+  wtRowsEcho ===
+    "2:big:1,2,1,3,0,1,0,cc,1;big:5,6,0,7,1,0,1,dd,0",
+  `aff tuple nested rows echo ${wtRowsEcho}`,
+);
+console.log(`wasm_aff_tuple_nested_rows_echo=${wtRowsEcho}`);
+if (wtRowsEchoList.ptr) e.octo_free(wtRowsEchoList.ptr);
+const wtOptRowsText = allocString("ee");
+const wtOptRowsIn = allocQwordRows(
+  [
+    [0, 1, 2, 1, 3, 0, 1, 0, wtOptRowsText.ptr, wtOptRowsText.len, 1],
+    [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  ],
+  11,
+);
+e.wasm_aff_tuple_nested_opt_rows_echo(wtRowsOut, wtOptRowsIn.ptr, BigInt(wtOptRowsIn.len));
+const wtOptRowsList = readCList(wtRowsOut);
+const wtOptRowsEcho = showWtOptRows(wtOptRowsList);
+check(
+  wtOptRowsEcho ===
+    "2:some:big:1,2,1,3,0,1,0,ee,1;none:0,0,0,0,0,0,0,0,0,0",
+  `aff tuple nested opt rows echo ${wtOptRowsEcho}`,
+);
+console.log(`wasm_aff_tuple_nested_opt_rows_echo=${wtOptRowsEcho}`);
+if (wtOptRowsList.ptr) e.octo_free(wtOptRowsList.ptr);
+e.octo_free(wtRowsOut);
+e.octo_free(wtOut);
+
 e.octo_free(nsOut);
 
 e.octo_free(nnOut);

@@ -2938,7 +2938,11 @@ changes them.
    user struct, scalar structural tuple, and fixed-width scalar vector fields
    alongside `Str` fields flattened to one C word per scalar leaf (leaf-count
    row words, SysV placement, recursive field conversion) across
-   LLVM/owned/wasm.
+   LLVM/owned/wasm; D439 extends affine structural tuples to nested scalar
+   user struct, scalar structural tuple, and fixed-width scalar vector elements
+   alongside `Str` elements flattened to one C word per scalar leaf (leaf-count
+   row words, shared SysV memory placement, recursive element conversion)
+   across LLVM/owned/wasm.
    D393
    removes the six-GP
    parameter limit for the existing classified C shapes through the shared
@@ -4017,7 +4021,11 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    struct, scalar structural tuple, and fixed-width scalar vector fields
    alongside `Str` fields flattened to one C word per scalar leaf with
    leaf-count rows, SysV placement, and recursive field conversion across
-   LLVM/owned/wasm.
+   LLVM/owned/wasm; D439 extends affine structural tuples to nested scalar
+   user struct, scalar structural tuple, and fixed-width scalar vector elements
+   alongside `Str` elements flattened to one C word per scalar leaf with
+   leaf-count rows, shared SysV memory placement, and recursive element
+   conversion across LLVM/owned/wasm.
 2. **C9.2 widen parameter/return budgets across backends.** Add SysV stack
    argument/return handling through shared `FnAbi` descriptors in LLVM and
    owned wrappers/calls, keep wasm flattening consistent, and remove
@@ -4233,7 +4241,20 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    `wasm_aff_struct_nested_rows_echo`, `wasm_aff_struct_nested_rows_make`,
    and `wasm_aff_struct_nested_opt_rows_echo` exports for affine user structs
    with nested scalar struct, tuple, and vector fields alongside `Str` fields
-   with host checks and refreshed snapshots.
+   with host checks and refreshed snapshots; D439 adds
+   `wasm_aff_tuple_nested_nest_echo`, `wasm_aff_tuple_nested_nest_make`,
+   `wasm_aff_tuple_nested_stup_echo`, `wasm_aff_tuple_nested_stup_make`,
+   `wasm_aff_tuple_nested_vec_echo`, `wasm_aff_tuple_nested_vec_make`,
+   `wasm_aff_tuple_nested_nested_echo`, `wasm_aff_tuple_nested_nested_make`,
+   `wasm_aff_tuple_nested_big_echo`, `wasm_aff_tuple_nested_big_make`,
+   `wasm_aff_tuple_nested_desc`, `wasm_aff_tuple_nested_opt_echo`,
+   `wasm_aff_tuple_nested_opt_make_some`,
+   `wasm_aff_tuple_nested_opt_make_none`, `wasm_aff_tuple_nested_res_echo`,
+   `wasm_aff_tuple_nested_res_make_ok`, `wasm_aff_tuple_nested_res_make_err`,
+   `wasm_aff_tuple_nested_rows_echo`, `wasm_aff_tuple_nested_rows_make`, and
+   `wasm_aff_tuple_nested_opt_rows_echo` exports for affine structural tuples
+   with nested scalar struct, tuple, and vector elements alongside `Str`
+   elements with host checks and refreshed snapshots.
 
 ### C10 — Tooling, context interfaces, verification, benchmarks, and rollout
 

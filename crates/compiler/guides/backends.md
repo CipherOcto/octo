@@ -372,6 +372,21 @@
     `Bool` helpers; `c_abi_large_bytes_with_defs` reports the affine struct row
     width. Internal layout keeps nested scalar leaves contiguous in qword
     order.
+  - D439 extends affine structural tuples to nested scalar user struct, scalar
+    structural tuple, and fixed-width scalar vector elements alongside `Str`
+    elements (`1 <= N <= 16`). `abi.rs`/`machine_ir.rs` accept each element as
+    `Int`/`Bool`/`Str`, a scalar aggregate leaf type, or a nested affine tuple
+    with at least one `Str` leaf and at least two elements, and `c_abi_tuple_c_words`
+    sums per-element words (`Str` two, scalar struct its leaf count, vector its
+    lanes, nested tuple recursive) with `defs` threaded through the tuple/option/
+    result/affine-enum payload sizers; `c_abi_large_bytes_with_defs` reports the
+    affine tuple row width. LLVM threads `defs` into the tuple row helpers,
+    recurses the struct/tuple/vector collectors into affine tuple elements, and
+    flattens/rebuilds nested scalar aggregate elements through
+    `emit_cabi_scalar_struct_field_words`/`emit_octo_scalar_struct_field_from_words`;
+    owned `x86_64.rs` copies/normalizes flattened leaf words at tuple layout
+    offsets via `c_abi_scalar_struct_field_leaf_bools`. Internal layout keeps
+    nested scalar element leaves contiguous in qword order.
   - D435 extends scalar user structs to nested scalar user struct, scalar
     structural tuple, and fixed-width scalar vector fields (`1 <= N <= 16`).
     `abi.rs` adds leaf-count descriptors

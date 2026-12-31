@@ -10,7 +10,7 @@
 use std::fmt::Write as _;
 
 use crate::abi::{
-    CAbiArgLocation, CAbiArgPassing, c_abi_large_bytes, c_abi_nested_scalar_option_depth,
+    CAbiArgLocation, CAbiArgPassing, c_abi_large_bytes_with_defs, c_abi_nested_scalar_option_depth,
     c_abi_option_str_result_err_is_option, c_abi_option_str_result_ok_is_option,
     c_abi_option_str_result_option_err_is_option, c_abi_option_str_result_option_ok_is_option,
     c_abi_scalar_struct_c_words, c_abi_scalar_struct_is_memory, c_abi_scalar_struct_passing,
@@ -514,7 +514,7 @@ fn c_abi_enum_payload_c_qwords(program: &mir::Program, ty: &Ty) -> usize {
         }
         Ty::Enum(_) => c_abi_scalar_user_enum_c_qwords(program, ty),
         Ty::Struct(_) => c_abi_struct_payload_c_qwords(program, ty),
-        Ty::Tuple(_) => c_abi_tuple_payload_c_qwords(ty),
+        Ty::Tuple(_) => c_abi_tuple_payload_c_qwords(program, ty),
         Ty::Vector(..) if c_abi_scalar_vector_ty(ty) => c_abi_vector_payload_c_qwords(ty),
         Ty::Option(inner) if matches!(inner.as_ref(), Ty::Int | Ty::Bool) => 2,
         Ty::Option(inner) => 1 + c_abi_enum_payload_c_qwords(program, inner),
@@ -717,10 +717,17 @@ fn c_abi_struct_payload_c_qwords(program: &mir::Program, ty: &Ty) -> usize {
     }
 }
 
+/// C-ABI qword count of a scalar or affine structural tuple (D428, D439)
+/// using the program's scalar struct definitions for nested scalar
+/// aggregate elements.
+fn c_abi_tuple_c_qwords(program: &mir::Program, ty: &Ty) -> Option<usize> {
+    c_abi_tuple_c_words(ty, program.defs())
+}
+
 /// C-ABI qword count of a scalar or affine structural tuple payload inside an
-/// `Option`/`Result` row (D420, D428): its C row width.
-fn c_abi_tuple_payload_c_qwords(ty: &Ty) -> usize {
-    c_abi_tuple_c_words(ty).expect("validated tuple payload")
+/// `Option`/`Result` row (D420, D428, D439): its C row width.
+fn c_abi_tuple_payload_c_qwords(program: &mir::Program, ty: &Ty) -> usize {
+    c_abi_tuple_c_qwords(program, ty).expect("validated tuple payload")
 }
 
 /// C-ABI qword count of a struct-payload `Option[S]` row (D355, D420): one
@@ -748,7 +755,7 @@ fn c_abi_tuple_option_qwords(program: &mir::Program, ty: &Ty) -> usize {
     let Ty::Option(inner) = ty else {
         unreachable!("C ABI tuple option type expected")
     };
-    1 + c_abi_tuple_payload_c_qwords(inner)
+    1 + c_abi_tuple_payload_c_qwords(program, inner)
 }
 
 /// C-ABI qword count of a tuple-payload `Result[T1, T2]` row (D351, D420):
@@ -758,7 +765,7 @@ fn c_abi_tuple_result_qwords(program: &mir::Program, ty: &Ty) -> usize {
     let Ty::Result(ok, err) = ty else {
         unreachable!("C ABI tuple result type expected")
     };
-    1 + c_abi_tuple_payload_c_qwords(ok).max(c_abi_tuple_payload_c_qwords(err))
+    1 + c_abi_tuple_payload_c_qwords(program, ok).max(c_abi_tuple_payload_c_qwords(program, err))
 }
 
 /// C-ABI qword count of a scalar vector payload inside an `Option`/`Result`
@@ -1536,7 +1543,7 @@ fn c_abi_param_passing(program: &mir::Program, ty: &Ty) -> Option<CAbiArgPassing
             c_abi_affine_user_enum_c_qwords(program, ty) * 8,
         )),
         ty if c_abi_affine_tuple_ty(ty) => Some(CAbiArgPassing::Memory(
-            c_abi_tuple_c_words(ty).unwrap_or(3) * 8,
+            c_abi_tuple_c_qwords(program, ty).unwrap_or(3) * 8,
         )),
         ty if c_abi_scalar_tuple_ty(ty) => {
             Some(c_abi_scalar_tuple_passing(c_abi_scalar_tuple_arity(ty)))
@@ -1572,7 +1579,9 @@ fn c_abi_param_passing(program: &mir::Program, ty: &Ty) -> Option<CAbiArgPassing
         ty if c_abi_vector_result_ty(ty) => Some(CAbiArgPassing::Memory(
             c_abi_vector_result_qwords(program, ty) * 8,
         )),
-        ty if c_abi_large_ty(program, ty) => Some(CAbiArgPassing::Memory(c_abi_large_bytes(ty))),
+        ty if c_abi_large_ty(program, ty) => Some(CAbiArgPassing::Memory(
+            c_abi_large_bytes_with_defs(ty, program.defs()),
+        )),
         _ => None,
     }
 }
@@ -3661,7 +3670,7 @@ fn type_scratch_qwords(
     } else if c_abi_tuple_result_ty(ty) {
         *max = (*max).max(c_abi_tuple_result_qwords(program, ty));
     } else if c_abi_affine_tuple_ty(ty) {
-        *max = (*max).max(c_abi_tuple_c_words(ty).unwrap_or(0));
+        *max = (*max).max(c_abi_tuple_c_qwords(program, ty).unwrap_or(0));
     } else if c_abi_vector_option_ty(ty) {
         *max = (*max).max(c_abi_vector_option_qwords(program, ty));
     } else if c_abi_vector_result_ty(ty) {
@@ -10403,7 +10412,8 @@ impl<'a> Emitter<'a> {
                 // hidden sret pointer into scratch block 0. Copy that row to
                 // block 1 first so expanding `Str` leaves into the wider
                 // internal tuple row at block 0 cannot overwrite unread words.
-                let c_words = c_abi_tuple_c_words(ty).expect("validated affine tuple");
+                let c_words =
+                    c_abi_tuple_c_qwords(self.program, ty).expect("validated affine tuple");
                 for word in 0..c_words {
                     let _ = writeln!(
                         self.out,
@@ -17077,9 +17087,26 @@ impl<'a> Emitter<'a> {
                     let _ = writeln!(self.out, "  mov qword ptr [{dst} + {}], 1", int_byte + 16);
                     c_off += 2;
                 }
-                Ty::Tuple(_) => {
+                Ty::Tuple(_) if c_abi_affine_tuple_ty(&field_ty) => {
                     self.emit_c_affine_tuple_row_at(&field_ty, src, c_byte, dst, int_byte);
-                    c_off += c_abi_tuple_c_words(&field_ty).expect("validated affine tuple");
+                    c_off += c_abi_tuple_c_qwords(self.program, &field_ty)
+                        .expect("validated affine tuple");
+                }
+                elem_ty @ (Ty::Struct(_) | Ty::Tuple(_) | Ty::Vector(..)) => {
+                    let mut bools = Vec::new();
+                    c_abi_scalar_struct_field_leaf_bools(self.program, elem_ty, &mut bools);
+                    for (leaf, is_bool) in bools.iter().enumerate() {
+                        let c_leaf = c_byte + leaf * 8;
+                        let int_leaf = int_byte + leaf * 8;
+                        let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {c_leaf}]");
+                        if *is_bool {
+                            let _ = writeln!(self.out, "  test r10, r10");
+                            let _ = writeln!(self.out, "  setne r10b");
+                            let _ = writeln!(self.out, "  movzx r10d, r10b");
+                        }
+                        let _ = writeln!(self.out, "  mov qword ptr [{dst} + {int_leaf}], r10");
+                    }
+                    c_off += bools.len();
                 }
                 _ => unreachable!("validated affine tuple field"),
             }
@@ -17100,7 +17127,7 @@ impl<'a> Emitter<'a> {
         saved_src: &str,
         saved_dst: &str,
     ) {
-        let c_words = c_abi_tuple_c_words(ty).expect("validated affine tuple");
+        let c_words = c_abi_tuple_c_qwords(self.program, ty).expect("validated affine tuple");
         self.emit_internal_affine_tuple_row_padded_at(
             ty, prefix, src, 0, dst, 0, saved_src, saved_dst, c_words,
         );
@@ -17164,9 +17191,9 @@ impl<'a> Emitter<'a> {
                     let _ = writeln!(self.out, "{ready}:");
                     c_off += 2;
                 }
-                Ty::Tuple(_) => {
-                    let nested_words =
-                        c_abi_tuple_c_words(&field_ty).expect("validated affine tuple");
+                Ty::Tuple(_) if c_abi_affine_tuple_ty(&field_ty) => {
+                    let nested_words = c_abi_tuple_c_qwords(self.program, &field_ty)
+                        .expect("validated affine tuple");
                     self.emit_internal_affine_tuple_row_padded_at(
                         &field_ty,
                         prefix,
@@ -17179,6 +17206,22 @@ impl<'a> Emitter<'a> {
                         nested_words,
                     );
                     c_off += nested_words;
+                }
+                elem_ty @ (Ty::Struct(_) | Ty::Tuple(_) | Ty::Vector(..)) => {
+                    let mut bools = Vec::new();
+                    c_abi_scalar_struct_field_leaf_bools(self.program, elem_ty, &mut bools);
+                    for (leaf, is_bool) in bools.iter().enumerate() {
+                        let int_leaf = int_byte + leaf * 8;
+                        let c_leaf = c_byte + leaf * 8;
+                        let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {int_leaf}]");
+                        if *is_bool {
+                            let _ = writeln!(self.out, "  test r10, r10");
+                            let _ = writeln!(self.out, "  setne r10b");
+                            let _ = writeln!(self.out, "  movzx r10d, r10b");
+                        }
+                        let _ = writeln!(self.out, "  mov qword ptr [{dst} + {c_leaf}], r10");
+                    }
+                    c_off += bools.len();
                 }
                 _ => unreachable!("validated affine tuple field"),
             }
@@ -17368,7 +17411,7 @@ impl<'a> Emitter<'a> {
             self.emit_tuple_option_row(elem_ty, src, dst, prefix);
             return;
         }
-        let c_words = c_abi_tuple_payload_c_qwords(inner_ty);
+        let c_words = c_abi_tuple_payload_c_qwords(self.program, inner_ty);
         let none = self.label(&format!("{prefix}_opttuple_none"));
         let done = self.label(&format!("{prefix}_opttuple_done"));
         let _ = writeln!(self.out, "  mov r10, qword ptr [{src}]");
@@ -17411,8 +17454,8 @@ impl<'a> Emitter<'a> {
             self.emit_tuple_result_row(elem_ty, src, dst, prefix);
             return;
         }
-        let ok_c = c_abi_tuple_payload_c_qwords(ok_ty);
-        let err_c = c_abi_tuple_payload_c_qwords(err_ty);
+        let ok_c = c_abi_tuple_payload_c_qwords(self.program, ok_ty);
+        let err_c = c_abi_tuple_payload_c_qwords(self.program, err_ty);
         let max_c = ok_c.max(err_c);
         let err_label = self.label(&format!("{prefix}_restuple_err"));
         let done = self.label(&format!("{prefix}_restuple_done"));
@@ -17455,7 +17498,8 @@ impl<'a> Emitter<'a> {
     /// flattened C tuple width and the internal row stride is the tuple layout
     /// width.
     fn emit_c_affine_tuple_list_row(&mut self, elem_ty: &Ty, src_ptr: &str, dst_ptr: &str) {
-        let c_stride = c_abi_tuple_c_words(elem_ty).expect("validated affine tuple") * 8;
+        let c_stride =
+            c_abi_tuple_c_qwords(self.program, elem_ty).expect("validated affine tuple") * 8;
         let list_ty = Ty::List(Box::new(elem_ty.clone()));
         let internal_stride = list_elem_stride_bytes(self.program, &list_ty).expect("validated");
         let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
@@ -17483,7 +17527,8 @@ impl<'a> Emitter<'a> {
     ) {
         let list_ty = Ty::List(Box::new(elem_ty.clone()));
         let internal_stride = list_elem_stride_bytes(self.program, &list_ty).expect("validated");
-        let c_stride = c_abi_tuple_c_words(elem_ty).expect("validated affine tuple") * 8;
+        let c_stride =
+            c_abi_tuple_c_qwords(self.program, elem_ty).expect("validated affine tuple") * 8;
         let saved_src = Self::conv_slot(base, depth, 5);
         let saved_dst = Self::conv_slot(base, depth, 6);
         let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
@@ -19070,7 +19115,8 @@ impl<'a> Emitter<'a> {
             let _ = writeln!(self.out, "  imul rdi, rdi, {stride}");
             let _ = writeln!(self.out, "  call octo_alloc@PLT");
         } else if c_abi_affine_tuple_list_ty(list_ty) {
-            let stride = c_abi_tuple_c_words(&elem_ty).expect("validated affine tuple") * 8;
+            let stride =
+                c_abi_tuple_c_qwords(self.program, &elem_ty).expect("validated affine tuple") * 8;
             let _ = writeln!(self.out, "  imul rdi, rdi, {stride}");
             let _ = writeln!(self.out, "  call octo_alloc@PLT");
         } else if c_abi_scalar_tuple_list_ty(list_ty) {
@@ -19464,7 +19510,7 @@ impl<'a> Emitter<'a> {
             }
             if c_abi_affine_tuple_ty(&local.ty) {
                 let internal = tuple_qwords(program, &local.ty).unwrap_or(0);
-                let c_words = c_abi_tuple_c_words(&local.ty).unwrap_or(0);
+                let c_words = c_abi_tuple_c_qwords(program, &local.ty).unwrap_or(0);
                 block_qwords = block_qwords.max(internal.max(c_words));
             }
             if c_abi_struct_option_ty(program, &local.ty) {
@@ -26234,5 +26280,96 @@ mod tests {
         assert!(wide_frame >= 40 * 7 * 8);
         assert_eq!(narrow_frame, 560);
         assert_eq!(wide_frame, 5376);
+    }
+
+    #[test]
+    fn lowers_c_abi_nested_scalar_affine_tuple_values_deterministically() {
+        let source = r#"struct Inner:
+    a: Int
+    b: Bool
+
+extern "C":
+    def host_nest(x: (Inner, Str)) -> (Inner, Str)
+    def host_big(x: (Int, Inner, (Int, Bool), Vector[Bool, 2], Str, Bool)) -> (Int, Inner, (Int, Bool), Vector[Bool, 2], Str, Bool)
+    def host_opt(x: Option[(Int, Inner, (Int, Bool), Vector[Bool, 2], Str, Bool)]) -> Option[(Int, Inner, (Int, Bool), Vector[Bool, 2], Str, Bool)]
+    def host_rows(xs: List[(Int, Inner, (Int, Bool), Vector[Bool, 2], Str, Bool)]) -> List[(Int, Inner, (Int, Bool), Vector[Bool, 2], Str, Bool)]
+
+export "C" def nest_echo(x: (Inner, Str)) -> (Inner, Str):
+    return x
+
+export "C" def big_echo(x: (Int, Inner, (Int, Bool), Vector[Bool, 2], Str, Bool)) -> (Int, Inner, (Int, Bool), Vector[Bool, 2], Str, Bool):
+    return x
+
+export "C" def big_make() -> (Int, Inner, (Int, Bool), Vector[Bool, 2], Str, Bool):
+    return (1, Inner(2, True), (3, False), [True, False], "a" + "b", True)
+
+export "C" def big_desc(x: (Int, Inner, (Int, Bool), Vector[Bool, 2], Str, Bool)) -> Int:
+    t: Int = x.0 + x.1.a + x.2.0 + len(x.4)
+    if x.1.b:
+        t += 1
+    if x.3[0]:
+        t += 2
+    if x.5:
+        t += 3
+    return t
+
+export "C" def opt_echo(x: Option[(Int, Inner, (Int, Bool), Vector[Bool, 2], Str, Bool)]) -> Option[(Int, Inner, (Int, Bool), Vector[Bool, 2], Str, Bool)]:
+    return x
+
+export "C" def res_echo(x: Result[(Int, Inner, (Int, Bool), Vector[Bool, 2], Str, Bool), (Inner, Str)]) -> Result[(Int, Inner, (Int, Bool), Vector[Bool, 2], Str, Bool), (Inner, Str)]:
+    return x
+
+export "C" def rows_echo(xs: List[(Int, Inner, (Int, Bool), Vector[Bool, 2], Str, Bool)]) -> List[(Int, Inner, (Int, Bool), Vector[Bool, 2], Str, Bool)]:
+    return xs
+
+def main():
+    nn: (Inner, Str) = host_nest((Inner(2, True), "n" + "l"))
+    print(nn.0.a)
+    y: (Int, Inner, (Int, Bool), Vector[Bool, 2], Str, Bool) = host_big((1, Inner(2, True), (3, False), [True, False], "e" + "f", True))
+    print(big_desc(y))
+    o: Option[(Int, Inner, (Int, Bool), Vector[Bool, 2], Str, Bool)] = host_opt(Some((1, Inner(2, True), (3, False), [True, False], "g" + "h", True)))
+    match o:
+        case Some(v):
+            print(v.0)
+        case None:
+            print(-1)
+    rows: List[(Int, Inner, (Int, Bool), Vector[Bool, 2], Str, Bool)] = host_rows([(1, Inner(2, True), (3, False), [True, False], "i" + "j", True)])
+    print(len(rows))
+"#;
+        let program = compile(source);
+        let library = lower_library(&program).expect("nested scalar affine tuple exports lower");
+        let second =
+            lower_library(&program).expect("nested scalar affine tuple exports lower twice");
+        assert_eq!(library, second);
+        for name in [
+            "nest_echo",
+            "big_echo",
+            "big_make",
+            "big_desc",
+            "opt_echo",
+            "res_echo",
+            "rows_echo",
+        ] {
+            assert!(
+                library.contains(&format!(".globl {name}\n.type {name}, @function\n{name}:")),
+                "missing wrapper {name}"
+            );
+        }
+        assert!(library.contains("setne r10b"));
+        assert!(library.contains("movzx r10d, r10b"));
+        assert!(library.contains("call octo_str_clone@PLT"));
+        assert!(library.contains("call octo_alloc@PLT"));
+        assert!(library.contains("call octo_free@PLT"));
+        let executable = lower(&program).expect("nested scalar affine tuple externs lower");
+        let executable_second =
+            lower(&program).expect("nested scalar affine tuple externs lower twice");
+        assert_eq!(executable, executable_second);
+        for symbol in ["host_nest", "host_big", "host_opt", "host_rows"] {
+            assert!(
+                executable.contains(&format!("call {symbol}@PLT")),
+                "missing extern call {symbol}"
+            );
+        }
+        assert!(executable.contains("call octo_str_clone@PLT"));
     }
 }

@@ -1437,12 +1437,16 @@ explicit `E0001` diagnostic and keeps user type names program-global
     active-side `Str` transfer/clone and inactive/absent words zeroed; D430
     extends those struct-payload `Result` rows to mixed plain `Int`/`Bool`
     and scalar/affine user-struct sides),
-    affine structural tuples with `Int`/`Bool`/`Str` leaves and at least one
-    `Str` leaf (at least two elements, nested tuples allowed) as standalone
-    values, list elements, and `Option`/`Result` payload values and list rows
-    (D428: `%T.CTupleAffine<W>` rows of `scalar leaves + 2 * Str leaves` words
-    and widened `%T.COptionTuple_A<W>`/`%T.CResultTuple_<OkTag>_<ErrTag>` rows
-    with shared SysV memory placement and active-side `Str` transfer/clone),
+    affine structural tuples with at least two elements, at least one `Str`
+    leaf recursively, each element `Int`/`Bool`/`Str`, a scalar user struct
+    (D435 profile), a fixed-width scalar vector (D415 profile), a scalar
+    structural tuple (D417/D423 profile), or a nested affine structural tuple,
+    as standalone values, list elements, and `Option`/`Result` payload values
+    and list rows (D428/D439: `%T.CTupleAffine<W>` rows of
+    `Int`/`Bool leaves + 2 * Str leaves` words with nested scalar aggregate
+    elements contributing their flattened scalar leaf count, and widened
+    `%T.COptionTuple_A<W>`/`%T.CResultTuple_<OkTag>_<ErrTag>` rows with shared
+    SysV memory placement and active-side `Str` transfer/clone),
     one- or
     two-field scalar user structs keeping the legacy
     standalone `Option[S]`/`Result[S1, S2]` C-ABI payloads
@@ -2136,18 +2140,25 @@ explicit `E0001` diagnostic and keeps user type names program-global
   words are padded and inactive/short-side words zeroed, and any affine struct
   side makes the value and its list rows non-Copy owned/caller-owned with
   active-side `Str` transfer/clone and cleared drop flags after conversion.
-  Affine structural tuples with at least two elements, every leaf recursively
-  `Int`/`Bool`/`Str`, and at least one `Str` leaf are admitted by D428 as
+  Affine structural tuples with at least two elements, at least one `Str` leaf
+  recursively, and every element `Int`/`Bool`/`Str`, a nested scalar user
+  struct (D435 profile), a scalar structural tuple (D417/D423 profile), a
+  fixed-width scalar vector `Vector[Int|Bool, N]` with `1 <= N <= 16`, or a
+  nested affine structural tuple (D428/D439) are admitted as
   extern/export parameters and returns, C-ABI list elements (`List[T]`,
   nested lists, and `Option[List[...]]` compositions), and `Option`/`Result`
   payload values and `List[Option[...]]`/`List[Result[...]]` rows (mixed
   scalar/affine tuple `Result` sides allowed). Each tuple maps to
   `%T.CTupleAffine<W> = type { i64, ... }` with `W = Int/Bool leaves + 2 * Str
-  leaves` C words (`{ptr, len}` for `Str`) and always crosses by memory on
-  native SysV (`byval` parameter and hidden `sret` return through shared
-  `abi.rs` `is_c_abi_affine_tuple_type`/`c_abi_tuple_c_words`/
+  leaves` C words (`{ptr, len}` for `Str`), where a nested scalar aggregate
+  element contributes its flattened scalar leaf count and nested affine tuples
+  recurse (D439), and always crosses by memory on native SysV (`byval`
+  parameter and hidden `sret` return through shared `abi.rs`
+  `is_c_abi_affine_tuple_type`/`c_abi_tuple_c_words`/
   `c_abi_affine_tuple_passing` descriptors), while wasm32 uses an out-pointer
-  plus one flattened `i64` argument per row word. `Bool` leaves normalize to
+  plus one flattened `i64` argument per row word. Nested scalar aggregate
+  elements occupy their internal layout offsets and copy flattened leaf words
+  directly, normalizing `Bool` leaves in both directions (D439); `Bool` leaves normalize to
   `0`/`1` both ways; owned `Str` buffers transfer and borrowed literals clone
   with `octo_str_clone`, and inbound C `Str` words become owning internal
   values. Tuple-payload `Option`/`Result` rows use
@@ -2278,9 +2289,10 @@ explicit `E0001` diagnostic and keeps user type names program-global
   standalone/list-element scalar tuples with at least two `Int`/`Bool`
   elements and standalone/`List[Option[...]]`/`List[Result[...]]`
   `Option`/`Result` payloads of scalar tuples of any arity, and affine
-  structural tuples with `Int`/`Bool`/`Str` leaves and at least one `Str`
-  leaf and their list and `Option`/`Result` payloads (D349–D352, D417, D420,
-  D428), mixed
+  structural tuples with `Int`/`Bool`/`Str`, nested scalar user struct,
+  scalar structural tuple, or fixed-width scalar vector elements and at least
+  one `Str` leaf and their list and `Option`/`Result` payloads (D349–D352,
+  D417, D420, D428, D439), mixed
   scalar/`Str` `Result` values beyond standalone signatures,
   `List[Result[...]]` rows, standalone `Option[Result[Int|Bool, Str]]`/
   `Option[Result[Str, Int|Bool]]` values (D366), their
@@ -2943,6 +2955,8 @@ path in trap strings) and snapshotted exactly.
   or fixed-width scalar vector and `Str` variant fields from D437,
   affine user structs with nested scalar user struct, scalar structural tuple,
   or fixed-width scalar vector and `Str` fields from D438,
+  affine structural tuples with nested scalar user struct, scalar structural
+  tuple, or fixed-width scalar vector and `Str` elements from D439,
   standalone mixed scalar/`Str` `Result` values
   from D359, their C-ABI list rows from D360, standalone enum-shaped
   `Option`/`Result` values over built-in scalar `Option`/`Result` payloads

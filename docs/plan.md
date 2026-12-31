@@ -1192,7 +1192,12 @@ semantics, tests, and measurements.
      structural tuple, and fixed-width scalar vector fields alongside `Str`
      fields flattened to one C word per scalar leaf with leaf-count
      `%T.CStructAffine_<Name>` rows, shared SysV placement, recursive field
-     conversion, LLVM/owned differential fixtures, and wasm fixtures.
+     conversion, LLVM/owned differential fixtures, and wasm fixtures, and D439
+     extends affine structural tuples to nested scalar user struct, scalar
+     structural tuple, and fixed-width scalar vector elements alongside `Str`
+     elements flattened to one C word per scalar leaf with leaf-count
+     `%T.CTupleAffine<W>` rows, shared SysV memory placement, recursive
+     element conversion, LLVM/owned differential fixtures, and wasm fixtures.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

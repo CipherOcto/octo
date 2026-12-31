@@ -372,7 +372,13 @@ vector fields alongside `Str` fields flattened to one C word per scalar leaf
 (leaf-count `%T.CStructAffine_<Name>` rows, shared SysV placement, recursive
 LLVM field conversion, leaf-flag owned normalization and list strides,
 resolver acceptance and updated hints, LLVM/owned differential fixtures) with
-12 `wasm_aff_struct_nested_*` exports.
+12 `wasm_aff_struct_nested_*` exports, and D439 extends affine structural
+tuples to nested scalar user struct, scalar structural tuple, or fixed-width
+scalar vector elements alongside `Str` elements flattened to one C word per
+scalar leaf (leaf-count `%T.CTupleAffine<W>` rows, shared SysV memory
+placement, recursive LLVM element conversion, leaf-flag owned normalization
+and list strides, resolver acceptance and updated hints, LLVM/owned
+differential fixtures) with 20 `wasm_aff_tuple_nested_*` exports.
 
 The canonical pipeline is:
 
@@ -386,7 +392,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-31, current D438 suite):
+Measured on the current host (2026-12-31, current D439 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -406,13 +412,13 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 585 |
+| compiler unit tests | 590 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
 | trace cases | 48 |
 | prove cases | 240 |
-| wasm C exports | 508 |
+| wasm C exports | 528 |
 <!-- octo-dev counts end -->
 
 Self-contained verification commands:
@@ -2266,6 +2272,24 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   dedicated top-level struct/tuple option/result paths keep handling those
   outer shapes. C list strides are 40/32/48 bytes for 5/4/6-word rows
   against matching internal layout strides.
+- **Nested scalar affine tuple element pitfalls (D439):**
+  affine structural tuple elements may be `Int`, `Bool`, `Str`, or any
+  `is_c_abi_scalar_struct_field_type` scalar aggregate (nested scalar user
+  struct, scalar structural tuple, fixed-width scalar vector `1..=16`), or a
+  nested affine tuple, with at least one `Str` leaf recursively and at least two
+  elements; row width sums per-element words (`Str` two, scalar struct its
+  `c_abi_scalar_struct_field_leaf_count`, vector its lanes, nested tuple
+  recursive). `c_abi_tuple_c_words(ty, defs)` is fallible and threads `defs`
+  through tuple/option/result/affine-enum payload sizing; `c_abi_large_bytes_with_defs`
+  must report affine tuple row widths before its legacy fallback. LLVM threads
+  `defs` into the tuple row helpers, recurses the scalar struct/tuple/vector
+  collectors into affine tuple elements so nested named helper rows are
+  emitted, and flattens/rebuilds nested scalar aggregate elements through the
+  D435 scalar field helpers; owned `x86_64.rs` copies/normalizes flattened
+  leaves at tuple layout offsets through `c_abi_scalar_struct_field_leaf_bools`.
+  Affine user struct, user enum, `Option`/`Result`, list, or out-of-range
+  elements stay rejected with `E0009` (invalid vector element/lane shapes are
+  rejected earlier by the resolver's vector rules).
 - **Nested scalar affine struct field pitfalls (D438):**
   affine user struct fields may be `Str` or any
   `is_c_abi_scalar_struct_field_type` scalar field (nested scalar user struct,
@@ -2711,7 +2735,10 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   out-pointer-plus-row-word arguments), and affine user structs with nested
   scalar struct, tuple, vector, and `Str` fields (D438: 4/5/11-word values and
   12-word `Option`/`Result` rows with 88/96-byte C list strides and flattened
-  out-pointer-plus-row-word arguments), use
+  out-pointer-plus-row-word arguments), and affine structural tuples with
+  nested scalar struct, tuple, vector, and `Str` elements (D439: 4/5/10-word
+  values and 11-word `Option`/`Result` rows with 80/88-byte C list strides and
+  flattened out-pointer-plus-row-word arguments), use
   the same 24-byte or widened out buffer convention and
   flattened `(tag, inner tag, payload)` JS arguments, normalizing outer/inner
   tags and `Bool` payloads and zeroing inactive `None` inner words in both
@@ -3194,7 +3221,14 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D438 is the latest recorded slice (affine user structs with nested scalar user
+D439 is the latest recorded slice (affine structural tuples with nested scalar
+user struct, scalar structural tuple, and fixed-width scalar vector elements
+alongside `Str` elements flattened to one C word per scalar leaf: leaf-count
+`%T.CTupleAffine<W>` rows and shared SysV memory placement, recursive LLVM
+element conversion, leaf-flag owned normalization and list strides, resolver
+acceptance and updated hints, LLVM/owned backend differential fixtures, and 20
+new `wasm_aff_tuple_nested_*` exports with host checks and refreshed
+snapshots), following D438 (affine user structs with nested scalar user
 struct, scalar structural tuple, and fixed-width scalar vector fields alongside
 `Str` fields flattened to one C word per scalar leaf: leaf-count
 `%T.CStructAffine_<Name>` rows and shared SysV placement, recursive LLVM field

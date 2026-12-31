@@ -307,7 +307,9 @@ fn is_c_abi_scalar_tuple_payload(ty: &Type) -> bool {
 }
 
 /// True when `ty` is a structural tuple shape with at least two elements
-/// whose leaves are `Int`, `Bool`, or `Str` recursively (D428).
+/// whose leaves are `Int`, `Bool`, `Str`, scalar user structs, fixed-width
+/// scalar vectors, or nested scalar/affine structural tuples recursively
+/// (D428, D439).
 fn is_c_abi_tuple_shape(ty: &Type) -> bool {
     let Type::Tuple(elems) = ty else {
         return false;
@@ -315,7 +317,9 @@ fn is_c_abi_tuple_shape(ty: &Type) -> bool {
     elems.len() >= 2
         && elems.iter().all(|elem| match elem {
             Type::Int | Type::Bool | Type::Str => true,
-            Type::Tuple(_) => is_c_abi_tuple_shape(elem),
+            Type::Struct { .. } => is_c_abi_scalar_struct(elem),
+            Type::Vector { .. } => is_c_abi_scalar_vector(elem),
+            Type::Tuple(_) => is_c_abi_scalar_tuple(elem) || is_c_abi_affine_tuple(elem),
             _ => false,
         })
 }
@@ -334,8 +338,8 @@ fn c_abi_tuple_has_str(ty: &Type) -> bool {
     })
 }
 
-/// Affine structural tuple (D428): a tuple shape with at least one `Str`
-/// leaf.
+/// Affine structural tuple (D428, D439): a tuple shape with at least one
+/// `Str` leaf.
 fn is_c_abi_affine_tuple(ty: &Type) -> bool {
     is_c_abi_tuple_shape(ty) && c_abi_tuple_has_str(ty)
 }
@@ -6137,5 +6141,83 @@ mod tests {
                 .iter()
                 .any(|error| error.contains("has no variant 2"))
         );
+    }
+
+    #[test]
+    fn classifies_nested_scalar_affine_tuple_signatures() {
+        let inner = Type::Struct {
+            name: "Inner".to_string(),
+            fields: vec![Type::Int, Type::Bool],
+        };
+        let nest = Type::Tuple(vec![inner.clone(), Type::Str]);
+        let stup = Type::Tuple(vec![Type::Tuple(vec![Type::Int, Type::Bool]), Type::Str]);
+        let vec = Type::Tuple(vec![
+            Type::Vector {
+                elem: VectorElem::Bool,
+                lanes: 2,
+            },
+            Type::Str,
+        ]);
+        let nested = Type::Tuple(vec![Type::Int, Type::Tuple(vec![inner.clone(), Type::Str])]);
+        let big = Type::Tuple(vec![
+            Type::Int,
+            inner.clone(),
+            Type::Tuple(vec![Type::Int, Type::Bool]),
+            Type::Vector {
+                elem: VectorElem::Int,
+                lanes: 3,
+            },
+            Type::Str,
+            Type::Bool,
+        ]);
+        for ty in [nest.clone(), stup, vec, nested, big.clone()] {
+            for (param_ty, class) in [
+                (ty.clone(), AbiClass::AffineTuple),
+                (Type::Option(Box::new(ty.clone())), AbiClass::TupleOption),
+                (
+                    Type::Result(Box::new(ty.clone()), Box::new(nest.clone())),
+                    AbiClass::TupleResult,
+                ),
+                (Type::List(Box::new(ty.clone())), AbiClass::List),
+            ] {
+                let function = Function {
+                    symbol: "octo_fn_nested_affine_tuple".to_string(),
+                    entry: 0,
+                    params: vec![(VReg(0), param_ty.clone())],
+                    ret_ty: param_ty.clone(),
+                    blocks: vec![Block {
+                        id: 0,
+                        insts: Vec::new(),
+                        terminator: Terminator::Return(None),
+                    }],
+                };
+                let sig = function
+                    .export_signature(AbiFlavor::C, "nested_affine_tuple")
+                    .expect("nested scalar affine tuple C signature");
+                assert_eq!(sig.params[0].abi_class, class);
+                assert_eq!(sig.params[0].ownership, AbiOwnership::Owned);
+                assert_eq!(sig.ret_class, class);
+                assert_eq!(sig.ret_ownership, AbiOwnership::CallerOwned);
+            }
+        }
+        let label = Type::Struct {
+            name: "Label".to_string(),
+            fields: vec![Type::Str],
+        };
+        for bad in [
+            Type::Tuple(vec![label.clone(), Type::Str]),
+            Type::Tuple(vec![
+                Type::Enum {
+                    name: "E".to_string(),
+                    variants: vec![vec![Type::Str]],
+                },
+                Type::Str,
+            ]),
+            Type::Tuple(vec![Type::List(Box::new(Type::Int)), Type::Str]),
+            Type::Tuple(vec![Type::Option(Box::new(Type::Int)), Type::Str]),
+            Type::Tuple(vec![Type::Int, Type::Tuple(vec![label, Type::Int])]),
+        ] {
+            assert_eq!(c_abi_class(&bad), AbiClass::Unsupported, "{bad}");
+        }
     }
 }

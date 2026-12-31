@@ -2458,3 +2458,79 @@ export "C" def wasm_aff_struct_nested_rows_make() -> List[WAsBig]:
 
 export "C" def wasm_aff_struct_nested_opt_rows_echo(xs: List[Option[WAsBig]]) -> List[Option[WAsBig]]:
     return xs
+
+struct WAtInner:
+    a: Int
+    b: Bool
+
+export "C" def wasm_aff_tuple_nested_nest_echo(x: (WAtInner, Str)) -> (WAtInner, Str):
+    return x
+
+export "C" def wasm_aff_tuple_nested_nest_make() -> (WAtInner, Str):
+    return (WAtInner(4, True), "ne")
+
+export "C" def wasm_aff_tuple_nested_stup_echo(x: ((Int, Bool), Str)) -> ((Int, Bool), Str):
+    return x
+
+export "C" def wasm_aff_tuple_nested_stup_make() -> ((Int, Bool), Str):
+    return ((7, True), "st")
+
+export "C" def wasm_aff_tuple_nested_vec_echo(x: (Vector[Bool, 2], Str)) -> (Vector[Bool, 2], Str):
+    return x
+
+export "C" def wasm_aff_tuple_nested_vec_make() -> (Vector[Bool, 2], Str):
+    return ([True, False], "ve")
+
+export "C" def wasm_aff_tuple_nested_nested_echo(x: (Int, (WAtInner, Str))) -> (Int, (WAtInner, Str)):
+    return x
+
+export "C" def wasm_aff_tuple_nested_nested_make() -> (Int, (WAtInner, Str)):
+    return (5, (WAtInner(6, False), "ns"))
+
+export "C" def wasm_aff_tuple_nested_big_echo(x: (Int, WAtInner, (Int, Bool), Vector[Bool, 2], Str, Bool)) -> (Int, WAtInner, (Int, Bool), Vector[Bool, 2], Str, Bool):
+    return x
+
+export "C" def wasm_aff_tuple_nested_big_make() -> (Int, WAtInner, (Int, Bool), Vector[Bool, 2], Str, Bool):
+    return (1, WAtInner(2, True), (3, False), [True, False], "bg", True)
+
+export "C" def wasm_aff_tuple_nested_desc(x: (Int, WAtInner, (Int, Bool), Vector[Bool, 2], Str, Bool)) -> Int:
+    t: Int = x.0 + x.1.a + x.2.0 + len(x.4)
+    if x.1.b:
+        t += 10
+    if x.2.1:
+        t += 100
+    if x.3[0]:
+        t += 1000
+    if x.3[1]:
+        t += 2000
+    if x.5:
+        t += 10000
+    return t
+
+export "C" def wasm_aff_tuple_nested_opt_echo(x: Option[(Int, WAtInner, (Int, Bool), Vector[Bool, 2], Str, Bool)]) -> Option[(Int, WAtInner, (Int, Bool), Vector[Bool, 2], Str, Bool)]:
+    return x
+
+export "C" def wasm_aff_tuple_nested_opt_make_some() -> Option[(Int, WAtInner, (Int, Bool), Vector[Bool, 2], Str, Bool)]:
+    return Some((1, WAtInner(2, True), (3, False), [True, False], "op", True))
+
+export "C" def wasm_aff_tuple_nested_opt_make_none() -> Option[(Int, WAtInner, (Int, Bool), Vector[Bool, 2], Str, Bool)]:
+    o: Option[(Int, WAtInner, (Int, Bool), Vector[Bool, 2], Str, Bool)] = None
+    return o
+
+export "C" def wasm_aff_tuple_nested_res_echo(x: Result[(Int, WAtInner, (Int, Bool), Vector[Bool, 2], Str, Bool), (WAtInner, Str)]) -> Result[(Int, WAtInner, (Int, Bool), Vector[Bool, 2], Str, Bool), (WAtInner, Str)]:
+    return x
+
+export "C" def wasm_aff_tuple_nested_res_make_ok() -> Result[(Int, WAtInner, (Int, Bool), Vector[Bool, 2], Str, Bool), (WAtInner, Str)]:
+    return Ok((1, WAtInner(2, True), (3, False), [True, False], "ok", True))
+
+export "C" def wasm_aff_tuple_nested_res_make_err() -> Result[(Int, WAtInner, (Int, Bool), Vector[Bool, 2], Str, Bool), (WAtInner, Str)]:
+    return Err((WAtInner(4, False), "ee"))
+
+export "C" def wasm_aff_tuple_nested_rows_echo(xs: List[(Int, WAtInner, (Int, Bool), Vector[Bool, 2], Str, Bool)]) -> List[(Int, WAtInner, (Int, Bool), Vector[Bool, 2], Str, Bool)]:
+    return xs
+
+export "C" def wasm_aff_tuple_nested_rows_make() -> List[(Int, WAtInner, (Int, Bool), Vector[Bool, 2], Str, Bool)]:
+    return [(1, WAtInner(2, True), (3, False), [True, False], "aa", True), (5, WAtInner(6, False), (7, True), [False, True], "bb", False)]
+
+export "C" def wasm_aff_tuple_nested_opt_rows_echo(xs: List[Option[(Int, WAtInner, (Int, Bool), Vector[Bool, 2], Str, Bool)]]) -> List[Option[(Int, WAtInner, (Int, Bool), Vector[Bool, 2], Str, Bool)]]:
+    return xs

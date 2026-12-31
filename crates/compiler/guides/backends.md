@@ -228,6 +228,28 @@
     C side; extern returns stage C words into a separate block before
     expanding in place. Wasm32 uses 4+-word out buffers and matching C list
     strides.
+  - D428 admits affine structural tuples (at least two elements, every leaf
+    recursively `Int`/`Bool`/`Str`, at least one `Str` leaf) as standalone
+    values, list elements, and `Option`/`Result` payload values and list rows.
+    Shared `abi.rs` helpers `is_c_abi_tuple_shape`/`c_abi_tuple_has_str`/
+    `is_c_abi_affine_tuple_type`/`c_abi_tuple_c_words`/
+    `c_abi_affine_tuple_passing` size `%T.CTupleAffine<W>` at
+    `Int/Bool leaves + 2 * Str leaves` qwords with always-memory SysV
+    `byval`/hidden-`sret` placement; `Option`/`Result` rows use
+    `%T.COptionTuple_A<W>`/`%T.CResultTuple_<OkTag>_<ErrTag>` of
+    `1 + max(side C words)` words (affine tag `A<W>`, scalar tag arity, mixed
+    sides allowed). LLVM conversion helpers transfer owned `Str` buffers,
+    clone borrowed literals with `octo_str_clone`, and normalize `Bool`
+    leaves; owned `x86_64.rs` uses offset-aware recursive
+    `emit_c_affine_tuple_row_at`/`emit_internal_affine_tuple_row_padded_at`,
+    `emit_tuple_side_from_c`/`to_c`, and tuple `Option`/`Result` row helpers
+    that convert only the active side, preserve base registers across
+    `octo_str_clone`, and zero inactive/short-side words. Machine-IR and
+    owned code classify affine tuple payloads as non-Copy owned/caller-owned;
+    extern arguments lower to `CallArg::Owned(OwnedVal::Local)` and owned
+    codegen clears the enum/tuple drop flag after conversion. Wasm32 exposes
+    affine tuple rows through out buffers plus flattened row-word arguments
+    and matching C list strides.
   - pinned native Rust ABI: `extern "Rust":` / `export "Rust"` and
     `build --rust-crate` generated Rust crates (D026–D028), pinned to the
     measured `rust-1.96.0-x86_64-unknown-linux-gnu` profile (no aggregates or

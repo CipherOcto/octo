@@ -1431,7 +1431,14 @@ explicit `E0001` diagnostic and keeps user type names program-global
     `Option`/`Result` values, list rows, and `Option[List[...]]`
     compositions (D427: `%T.COptionStruct_<Name>`/`%T.CResultStruct_<Ok>_<Err>`
     rows of `1 + max(affine C words)` after the leading normalized tag with
-    active-side `Str` transfer/clone and inactive/absent words zeroed), one- or
+    active-side `Str` transfer/clone and inactive/absent words zeroed),
+    affine structural tuples with `Int`/`Bool`/`Str` leaves and at least one
+    `Str` leaf (at least two elements, nested tuples allowed) as standalone
+    values, list elements, and `Option`/`Result` payload values and list rows
+    (D428: `%T.CTupleAffine<W>` rows of `scalar leaves + 2 * Str leaves` words
+    and widened `%T.COptionTuple_A<W>`/`%T.CResultTuple_<OkTag>_<ErrTag>` rows
+    with shared SysV memory placement and active-side `Str` transfer/clone),
+    one- or
     two-field scalar user structs keeping the legacy
     standalone `Option[S]`/`Result[S1, S2]` C-ABI payloads
     (D355: 24-byte `%T.COptionStruct`/`%T.CResultStruct` aggregates with tag
@@ -2064,6 +2071,26 @@ explicit `E0001` diagnostic and keeps user type names program-global
   `byval`/hidden-`sret` descriptors and wasm32 uses an out-pointer plus one
   flattened `i64` per row word, while list rows use the padded C stride
   against the internal enum layout stride.
+  Affine structural tuples with at least two elements, every leaf recursively
+  `Int`/`Bool`/`Str`, and at least one `Str` leaf are admitted by D428 as
+  extern/export parameters and returns, C-ABI list elements (`List[T]`,
+  nested lists, and `Option[List[...]]` compositions), and `Option`/`Result`
+  payload values and `List[Option[...]]`/`List[Result[...]]` rows (mixed
+  scalar/affine tuple `Result` sides allowed). Each tuple maps to
+  `%T.CTupleAffine<W> = type { i64, ... }` with `W = Int/Bool leaves + 2 * Str
+  leaves` C words (`{ptr, len}` for `Str`) and always crosses by memory on
+  native SysV (`byval` parameter and hidden `sret` return through shared
+  `abi.rs` `is_c_abi_affine_tuple_type`/`c_abi_tuple_c_words`/
+  `c_abi_affine_tuple_passing` descriptors), while wasm32 uses an out-pointer
+  plus one flattened `i64` argument per row word. `Bool` leaves normalize to
+  `0`/`1` both ways; owned `Str` buffers transfer and borrowed literals clone
+  with `octo_str_clone`, and inbound C `Str` words become owning internal
+  values. Tuple-payload `Option`/`Result` rows use
+  `%T.COptionTuple_A<W>`/`%T.CResultTuple_<OkTag>_<ErrTag>` rows sized
+  `1 + max(side C words)` where an affine side is tagged `A<W>` and a scalar
+  side uses its flattened arity, with the leading normalized `0`/`1` tag,
+  active-side padding to the wider C side, zeroed inactive/short-side words,
+  and padded C list strides against the internal enum layout stride.
   Standalone and list-element fixed-width scalar vectors (D415, C ABI only)
     admit `Vector[Int, N]` and `Vector[Bool, N]` with lane count `N` in
     `1..=16` as extern/export parameters and returns and as C-ABI list
@@ -2139,8 +2166,10 @@ explicit `E0001` diagnostic and keeps user type names program-global
   other than
   standalone/list-element scalar tuples with at least two `Int`/`Bool`
   elements and standalone/`List[Option[...]]`/`List[Result[...]]`
-  `Option`/`Result` payloads of scalar tuples of any arity
-  (D349–D352, D417, D420), mixed
+  `Option`/`Result` payloads of scalar tuples of any arity, and affine
+  structural tuples with `Int`/`Bool`/`Str` leaves and at least one `Str`
+  leaf and their list and `Option`/`Result` payloads (D349–D352, D417, D420,
+  D428), mixed
   scalar/`Str` `Result` values beyond standalone signatures,
   `List[Result[...]]` rows, standalone `Option[Result[Int|Bool, Str]]`/
   `Option[Result[Str, Int|Bool]]` values (D366), their

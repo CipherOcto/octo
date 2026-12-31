@@ -307,7 +307,13 @@ differential tests, and 7 `wasm_rec_*` exports, and D427 admits affine
 user-struct `Option`/`Result` payload values and list rows with
 `%T.COptionStruct_<Name>`/`%T.CResultStruct_<Ok>_<Err>` rows, shared `abi.rs`
 SysV placement, LLVM/owned/wasm conversions, differential tests, and 9
-`wasm_rec_*` exports.
+`wasm_rec_*` exports, and D428 admits affine structural tuples with
+`Int`/`Bool`/`Str` leaves and at least one `Str` leaf as standalone values,
+list elements, `Option`/`Result` payload values, and list rows with
+`%T.CTupleAffine<W>` and widened `%T.COptionTuple_A<W>`/
+`%T.CResultTuple_<OkTag>_<ErrTag>` rows, shared `abi.rs` SysV placement,
+LLVM/owned/wasm conversions, differential tests, and 16 `wasm_tup_*`
+exports.
 
 The canonical pipeline is:
 
@@ -321,7 +327,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-30, current D427 suite):
+Measured on the current host (2026-12-31, current D428 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -341,13 +347,13 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 547 |
+| compiler unit tests | 552 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
 | trace cases | 48 |
 | prove cases | 240 |
-| wasm C exports | 334 |
+| wasm C exports | 350 |
 <!-- octo-dev counts end -->
 
 Self-contained verification commands:
@@ -1301,7 +1307,9 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   nested scalar option chains and plain scalars as values and list rows
   (D425), affine user structs with `Int`/`Bool`/`Str` fields and at least one
   `Str` field as values and list rows (D426), their `Option`/`Result` values
-  and list rows (D427),
+  and list rows (D427), affine structural tuples with `Int`/`Bool`/`Str`
+  leaves and at least one `Str` leaf as values, list rows, and `Option`/
+  `Result` payload values and list rows (D428),
   struct- and tuple-payload `Option`/`Result` values and list rows over any
   scalar struct field count or scalar tuple arity, including recursively
   nested scalar structured tuples flattened to their scalar leaves (D420/D423),
@@ -2051,6 +2059,33 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   internal enum layout stride, and `emit_internal_struct_enum_list_row` must
   forward `base`/`depth` to the affine helpers; scalar payloads keep the
   legacy symmetric helpers.
+- **Owned affine structural tuple C-ABI pitfalls (D428):** `abi.rs`
+  classifies a tuple shape with at least two elements, all leaves recursively
+  `Int`/`Bool`/`Str`, and at least one `Str` leaf as `AffineTuple`; C words
+  count `Int`/`Bool` one and `Str` two recursively and affine tuples always
+  pass by memory (`%T.CTupleAffine<W>`). Tuple-payload `Option`/`Result` rows
+  use `%T.COptionTuple_A<W>`/`%T.CResultTuple_<OkTag>_<ErrTag>` where affine
+  sides are tagged `A<W>` and scalar sides keep their flattened arity, sized
+  `1 + max(side C words)`. `machine_ir.rs` and owned code classify affine
+  tuple values and `Option`/`Result` values over affine tuple payloads as
+  non-Copy owned/caller-owned, so extern arguments lower to
+  `CallArg::Owned(OwnedVal::Local)`; owned call validation must include
+  `c_abi_tuple_option_ty`/`c_abi_tuple_result_ty` in the tuple branch so
+  those arguments reach Owned handling instead of failing `call-arg-mode`,
+  and codegen must clear the enum/tuple drop flag after conversion. Owned
+  conversion helpers are offset-aware and recursive (nested tuples, `Bool`
+  normalization both ways, internal `Str` is three qwords `{ptr,len,owned}`
+  while C `Str` is two words) and save/restore base pointers in conv slots
+  5/6 across `octo_str_clone`. C list rows use the flattened C word stride
+  against `list_elem_stride_bytes`; extern returns copy C words block0→block1
+  before converting to avoid overlap; `Result` `to_c` passes distinct
+  `{prefix}_ok`/`{prefix}_err` prefixes to avoid label collisions. Wasm
+  explicit `Str` export parameters are CStr `(ptr i32 Number, len i64 BigInt)`
+  while flattened aggregate/tuple fields and row words are `i64` BigInt
+  arguments; host code must free caller output buffers it allocates but must
+  not free input row buffers/strings transferred to echo/sum exports (Octo
+  consumes and frees them), while explicit borrowed `Str` argument buffers
+  are host-freed after the call.
 - **Owned nested vector-list pitfalls (D342):** `nested_list_shape` and
   `nested_list_ty_value_ok` accept fixed-width vector leaves when
   `vector_parts` succeeds, with strides `lanes * 8`; vector leaves are copy
@@ -2386,7 +2421,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   least 32/40 bytes plus flattened row-word arguments and matching C list
   strides; standalone `Str` export params are borrowed and cloned by the
   callee, so hosts free host-allocated argument buffers after calls while
-  struct-typed params flatten to `i64` fields), use
+  struct-typed params flatten to `i64` fields), affine structural tuple
+  values, `Option`/`Result` payloads, and list rows (D428:
+  `%T.CTupleAffine<W>` rows of at least 24 bytes and widened
+  `%T.COptionTuple_A<W>`/`%T.CResultTuple_<OkTag>_<ErrTag>` rows of at least
+  32/40 bytes plus flattened row-word arguments and matching C list strides;
+  nested tuple params flatten to `i64` fields while explicit `Str` params
+  use `(ptr i32, len i64)`), use
   the same 24-byte or widened out buffer convention and
   flattened `(tag, inner tag, payload)` JS arguments, normalizing outer/inner
   tags and `Bool` payloads and zeroing inactive `None` inner words in both
@@ -2869,7 +2910,17 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D427 is the latest recorded slice (affine user-struct `Option`/`Result`
+D428 is the latest recorded slice (affine structural tuples with
+`Int`/`Bool`/`Str` leaves and at least one `Str` leaf as standalone values,
+list elements, `Option`/`Result` payload values, and list rows:
+`%T.CTupleAffine<W>` rows of `Int/Bool leaves + 2 * Str leaves` words,
+widened `%T.COptionTuple_A<W>`/`%T.CResultTuple_<OkTag>_<ErrTag>` rows with
+`1 + max(side C words)` words, non-Copy owned/caller-owned classification in
+`machine_ir.rs` and owned `x86_64.rs`, offset-aware recursive conversions with
+active-side `Str` transfer/clone and inactive/short-side zeroing, resolver
+acceptance and updated hints, LLVM/owned wrappers and extern calls, backend
+differential fixtures, and 16 new `wasm_tup_*` exports with host checks and
+refreshed snapshots), following D427 (affine user-struct `Option`/`Result`
 payload values and list rows: non-Copy owned/caller-owned classification in
 `machine_ir.rs` and owned `x86_64.rs`, `%T.COptionStruct_<Name>`/
 `%T.CResultStruct_<Ok>_<Err>` C rows of `1 + max(payload C words)` words,

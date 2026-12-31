@@ -34,6 +34,7 @@ pub(crate) enum CAbiClass {
     EnumOption,
     EnumResult,
     ScalarTuple,
+    AffineTuple,
     ScalarVector,
     None,
     Unsupported,
@@ -203,14 +204,14 @@ pub(crate) fn is_c_abi_scalar_option_bool_leaf(ty: &Ty) -> bool {
 fn is_c_abi_nested_list_element_type(ty: &Ty) -> bool {
     match ty {
         Ty::Int | Ty::Bool | Ty::Str | Ty::Enum(_) | Ty::Struct(_) => true,
-        Ty::Tuple(_) if is_c_abi_scalar_tuple_type(ty) => true,
+        Ty::Tuple(_) if is_c_abi_tuple_type(ty) => true,
         Ty::Vector(..) if is_c_abi_scalar_vector_type(ty) => true,
         Ty::List(inner) => is_c_abi_nested_list_element_type(inner),
         Ty::Option(_) if c_abi_nested_scalar_option_depth(ty).is_some() => true,
         Ty::Option(_) if is_nested_str_option_shape(ty) => true,
         Ty::Option(inner) => match inner.as_ref() {
             Ty::Int | Ty::Bool | Ty::Str => true,
-            Ty::Tuple(_) if is_c_abi_scalar_tuple_payload_type(inner.as_ref()) => true,
+            Ty::Tuple(_) if is_c_abi_tuple_payload_type(inner.as_ref()) => true,
             Ty::Vector(..) if is_c_abi_scalar_vector_payload_type(inner.as_ref()) => true,
             Ty::List(elem) => is_c_abi_list_element_type(elem),
             Ty::Struct(_) => true,
@@ -230,8 +231,8 @@ fn is_c_abi_nested_list_element_type(ty: &Ty) -> bool {
                 || (matches!(ok.as_ref(), Ty::Str) && matches!(err.as_ref(), Ty::Str))
                 || (matches!(ok.as_ref(), Ty::Int | Ty::Bool) && err.as_ref() == &Ty::Str)
                 || (ok.as_ref() == &Ty::Str && matches!(err.as_ref(), Ty::Int | Ty::Bool))
-                || (is_c_abi_scalar_tuple_payload_type(ok.as_ref())
-                    && is_c_abi_scalar_tuple_payload_type(err.as_ref()))
+                || (is_c_abi_tuple_payload_type(ok.as_ref())
+                    && is_c_abi_tuple_payload_type(err.as_ref()))
                 || (is_c_abi_scalar_vector_payload_type(ok.as_ref())
                     && is_c_abi_scalar_vector_payload_type(err.as_ref()))
                 || (matches!(ok.as_ref(), Ty::Struct(_)) && matches!(err.as_ref(), Ty::Struct(_)))
@@ -259,14 +260,14 @@ fn is_c_abi_nested_list_element_type(ty: &Ty) -> bool {
 pub(crate) fn is_c_abi_list_element_type(ty: &Ty) -> bool {
     match ty {
         Ty::Int | Ty::Bool | Ty::Str | Ty::Enum(_) | Ty::Struct(_) => true,
-        Ty::Tuple(_) if is_c_abi_scalar_tuple_type(ty) => true,
+        Ty::Tuple(_) if is_c_abi_tuple_type(ty) => true,
         Ty::Vector(..) if is_c_abi_scalar_vector_type(ty) => true,
         Ty::List(inner) => is_c_abi_nested_list_element_type(inner),
         Ty::Option(_) if c_abi_nested_scalar_option_depth(ty).is_some() => true,
         Ty::Option(_) if is_nested_str_option_shape(ty) => true,
         Ty::Option(inner) => match inner.as_ref() {
             Ty::Int | Ty::Bool | Ty::Str => true,
-            Ty::Tuple(_) if is_c_abi_scalar_tuple_payload_type(inner.as_ref()) => true,
+            Ty::Tuple(_) if is_c_abi_tuple_payload_type(inner.as_ref()) => true,
             Ty::Vector(..) if is_c_abi_scalar_vector_payload_type(inner.as_ref()) => true,
             Ty::List(elem) => is_c_abi_list_element_type(elem),
             Ty::Struct(_) => true,
@@ -286,8 +287,8 @@ pub(crate) fn is_c_abi_list_element_type(ty: &Ty) -> bool {
                 || (matches!(ok.as_ref(), Ty::Str) && matches!(err.as_ref(), Ty::Str))
                 || (matches!(ok.as_ref(), Ty::Int | Ty::Bool) && err.as_ref() == &Ty::Str)
                 || (ok.as_ref() == &Ty::Str && matches!(err.as_ref(), Ty::Int | Ty::Bool))
-                || (is_c_abi_scalar_tuple_payload_type(ok.as_ref())
-                    && is_c_abi_scalar_tuple_payload_type(err.as_ref()))
+                || (is_c_abi_tuple_payload_type(ok.as_ref())
+                    && is_c_abi_tuple_payload_type(err.as_ref()))
                 || (is_c_abi_scalar_vector_payload_type(ok.as_ref())
                     && is_c_abi_scalar_vector_payload_type(err.as_ref()))
                 || (matches!(ok.as_ref(), Ty::Struct(_)) && matches!(err.as_ref(), Ty::Struct(_)))
@@ -312,7 +313,7 @@ pub(crate) fn c_abi_class(ty: &Ty) -> CAbiClass {
             _ if is_nested_str_option_shape(ty) => CAbiClass::NestedStrOption,
             Ty::Str => CAbiClass::StrOption,
             Ty::List(elem) if is_c_abi_list_element_type(elem) => CAbiClass::ListOption,
-            Ty::Tuple(_) if is_c_abi_scalar_tuple_payload_type(inner) => CAbiClass::TupleOption,
+            Ty::Tuple(_) if is_c_abi_tuple_payload_type(inner) => CAbiClass::TupleOption,
             Ty::Struct(_) => CAbiClass::StructOption,
             Ty::Vector(..) if is_c_abi_scalar_vector_payload_type(inner) => CAbiClass::VectorOption,
             inner if is_c_abi_mixed_str_result_type(inner) => CAbiClass::MixedResultOption,
@@ -337,9 +338,7 @@ pub(crate) fn c_abi_class(ty: &Ty) -> CAbiClass {
                 || (**ok == Ty::Str && matches!(err.as_ref(), Ty::Int | Ty::Bool))
             {
                 CAbiClass::MixedStrResult
-            } else if is_c_abi_scalar_tuple_payload_type(ok)
-                && is_c_abi_scalar_tuple_payload_type(err)
-            {
+            } else if is_c_abi_tuple_payload_type(ok) && is_c_abi_tuple_payload_type(err) {
                 CAbiClass::TupleResult
             } else if matches!(ok.as_ref(), Ty::Struct(_)) && matches!(err.as_ref(), Ty::Struct(_))
             {
@@ -359,6 +358,7 @@ pub(crate) fn c_abi_class(ty: &Ty) -> CAbiClass {
             }
         }
         Ty::Tuple(_) if is_c_abi_scalar_tuple_type(ty) => CAbiClass::ScalarTuple,
+        Ty::Tuple(_) if is_c_abi_affine_tuple_type(ty) => CAbiClass::AffineTuple,
         Ty::Vector(..) if is_c_abi_scalar_vector_type(ty) => CAbiClass::ScalarVector,
         _ => CAbiClass::Unsupported,
     }
@@ -388,6 +388,87 @@ pub(crate) fn is_c_abi_scalar_tuple_type(ty: &Ty) -> bool {
 /// widened `1 + max(payload C words)` `Option`/`Result` rows.
 pub(crate) fn is_c_abi_scalar_tuple_payload_type(ty: &Ty) -> bool {
     is_c_abi_scalar_tuple_type(ty)
+}
+
+/// True when `ty` is a structural tuple with at least two elements whose
+/// leaves are `Int`, `Bool`, or `Str`, recursively through nested tuples
+/// (D428).
+pub(crate) fn is_c_abi_tuple_shape(ty: &Ty) -> bool {
+    let Ty::Tuple(elems) = ty else {
+        return false;
+    };
+    elems.len() >= 2
+        && elems.iter().all(|elem| match elem {
+            Ty::Int | Ty::Bool | Ty::Str => true,
+            Ty::Tuple(_) => is_c_abi_tuple_shape(elem),
+            _ => false,
+        })
+}
+
+/// True when a tuple shape contains at least one `Str` leaf (D428).
+pub(crate) fn c_abi_tuple_has_str(ty: &Ty) -> bool {
+    let Ty::Tuple(elems) = ty else {
+        return false;
+    };
+    if !is_c_abi_tuple_shape(ty) {
+        return false;
+    }
+    elems.iter().any(|elem| match elem {
+        Ty::Str => true,
+        Ty::Tuple(_) => c_abi_tuple_has_str(elem),
+        _ => false,
+    })
+}
+
+/// True when `ty` is an affine structural tuple (D428): a tuple shape with
+/// at least two elements and at least one `Str` leaf. Such tuples map to
+/// `%T.CTupleAffine<W>` memory rows of `W = scalar leaves + 2 * Str leaves`
+/// C words (`Int`/`Bool` one word, `Str` `{ptr, len}` two words).
+pub(crate) fn is_c_abi_affine_tuple_type(ty: &Ty) -> bool {
+    is_c_abi_tuple_shape(ty) && c_abi_tuple_has_str(ty)
+}
+
+/// True when `ty` is a scalar or affine structural tuple C-ABI value (D428).
+pub(crate) fn is_c_abi_tuple_type(ty: &Ty) -> bool {
+    is_c_abi_scalar_tuple_type(ty) || is_c_abi_affine_tuple_type(ty)
+}
+
+/// True when `ty` is a scalar or affine structural tuple admissible as an
+/// `Option`/`Result` C-ABI payload (D351, D420, D423, D428).
+pub(crate) fn is_c_abi_tuple_payload_type(ty: &Ty) -> bool {
+    is_c_abi_tuple_type(ty)
+}
+
+/// C-ABI qword count of a scalar or affine structural tuple row (D428):
+/// scalar tuples use their D417 arity, affine tuples count one word per
+/// `Int`/`Bool` leaf and two words per `Str` leaf recursively.
+pub(crate) fn c_abi_tuple_c_words(ty: &Ty) -> Option<usize> {
+    if is_c_abi_scalar_tuple_type(ty) {
+        return Some(c_abi_scalar_tuple_c_words(c_abi_scalar_tuple_arity(ty)));
+    }
+    if !is_c_abi_affine_tuple_type(ty) {
+        return None;
+    }
+    let Ty::Tuple(elems) = ty else {
+        return None;
+    };
+    Some(
+        elems
+            .iter()
+            .map(|elem| match elem {
+                Ty::Int | Ty::Bool => 1,
+                Ty::Str => 2,
+                Ty::Tuple(_) => c_abi_tuple_c_words(elem).unwrap_or(0),
+                _ => unreachable!("validated affine tuple element"),
+            })
+            .sum(),
+    )
+}
+
+/// Shared SysV placement of an affine structural tuple (D428): affine tuples
+/// have at least three C words and always cross by memory (`byval`/`sret`).
+pub(crate) fn c_abi_affine_tuple_passing(ty: &Ty) -> CAbiArgPassing {
+    CAbiArgPassing::Memory(c_abi_tuple_c_words(ty).unwrap_or(3) * 8)
 }
 
 /// Flattened scalar-leaf count of a classified scalar tuple C-ABI value
@@ -872,13 +953,10 @@ pub(crate) fn c_abi_struct_payload_c_words(ty: &Ty, defs: TypeDefs<'_>) -> Optio
 }
 
 /// C-row qword count of a tuple-shaped payload stored inside an
-/// `Option`/`Result` C-ABI row (D420): a scalar structural tuple uses its
-/// D417 C row width (`%T.CTuple<N>`).
+/// `Option`/`Result` C-ABI row (D420, D428): a scalar structural tuple uses
+/// its D417 arity and an affine structural tuple uses its D428 C word count.
 pub(crate) fn c_abi_tuple_payload_c_words(ty: &Ty) -> Option<usize> {
-    if !is_c_abi_scalar_tuple_type(ty) {
-        return None;
-    }
-    Some(c_abi_scalar_tuple_c_words(c_abi_scalar_tuple_arity(ty)))
+    c_abi_tuple_c_words(ty)
 }
 
 /// C-row qword count of a struct-payload `Option[S]` C-ABI value (D355,
@@ -1213,6 +1291,7 @@ pub(crate) fn c_abi_large_fields(ty: &Ty) -> usize {
         CAbiClass::OptionStrResultOption => 5,
         CAbiClass::VectorOption => c_abi_vector_option_c_words(ty).unwrap_or(3),
         CAbiClass::VectorResult => c_abi_vector_result_c_words(ty).unwrap_or(3),
+        CAbiClass::AffineTuple => c_abi_tuple_c_words(ty).unwrap_or(3),
         _ => 3,
     }
 }
@@ -2319,28 +2398,28 @@ mod tests {
             result(list(Ty::Int), list(Ty::Int)),
             Ty::Struct("User".to_string()),
             Ty::Enum("Choice".to_string()),
-            list(Ty::Tuple(vec![Ty::Int, Ty::Str])),
-            list(Ty::Option(Box::new(Ty::Tuple(vec![Ty::Int, Ty::Str])))),
+            list(Ty::Tuple(vec![Ty::Int, Ty::None])),
+            list(Ty::Option(Box::new(Ty::Tuple(vec![Ty::Int, Ty::None])))),
             list(Ty::Result(
                 Box::new(Ty::Tuple(vec![Ty::Int, Ty::Bool])),
                 Box::new(Ty::Int),
             )),
             list(list(Ty::Option(Box::new(Ty::Tuple(vec![
                 Ty::Int,
-                Ty::Str,
+                Ty::None,
             ]))))),
             option(list(Ty::Option(Box::new(Ty::Tuple(vec![
                 Ty::Int,
-                Ty::Str,
+                Ty::None,
             ]))))),
-            Ty::Option(Box::new(Ty::Tuple(vec![Ty::Int, Ty::Str]))),
+            Ty::Option(Box::new(Ty::Tuple(vec![Ty::Int, Ty::None]))),
             Ty::Result(
                 Box::new(Ty::Tuple(vec![Ty::Int, Ty::Bool])),
                 Box::new(Ty::Int),
             ),
-            Ty::Tuple(vec![Ty::Int, Ty::Str]),
+            Ty::Tuple(vec![Ty::Int, Ty::None]),
             Ty::Tuple(vec![Ty::Int]),
-            Ty::Tuple(vec![Ty::Int, Ty::Tuple(vec![Ty::Bool, Ty::Str])]),
+            Ty::Tuple(vec![Ty::Int, Ty::Tuple(vec![Ty::Bool, list(Ty::Str)])]),
             deep_str_option.clone(),
             list(deep_str_option),
         ];
@@ -2501,6 +2580,69 @@ mod tests {
             c_abi_class(&option(list(point_res.clone()))),
             CAbiClass::ListOption
         );
+    }
+
+    #[test]
+    fn classifies_affine_tuples() {
+        let defs = TypeDefs {
+            structs: &[],
+            enums: &[],
+        };
+        let int_str = Ty::Tuple(vec![Ty::Int, Ty::Str]);
+        let str_int = Ty::Tuple(vec![Ty::Str, Ty::Int]);
+        let str_str = Ty::Tuple(vec![Ty::Str, Ty::Str]);
+        let nested = Ty::Tuple(vec![Ty::Int, Ty::Tuple(vec![Ty::Bool, Ty::Str])]);
+        let wide_err = Ty::Tuple(vec![Ty::Str, Ty::Bool, Ty::Int]);
+        let scalar = Ty::Tuple(vec![Ty::Int, Ty::Bool]);
+        for (ty, words) in [(&int_str, 3), (&str_int, 3), (&str_str, 4), (&nested, 4)] {
+            assert!(is_c_abi_affine_tuple_type(ty), "{ty:?}");
+            assert!(is_c_abi_tuple_type(ty), "{ty:?}");
+            assert!(is_c_abi_tuple_payload_type(ty), "{ty:?}");
+            assert!(!is_c_abi_scalar_tuple_type(ty), "{ty:?}");
+            assert_eq!(c_abi_tuple_c_words(ty), Some(words), "{ty:?}");
+            assert_eq!(c_abi_class(ty), CAbiClass::AffineTuple, "{ty:?}");
+            assert!(is_c_abi_type(ty), "{ty:?}");
+            assert_eq!(
+                c_abi_affine_tuple_passing(ty),
+                CAbiArgPassing::Memory(words * 8),
+                "{ty:?}"
+            );
+        }
+        let _ = &wide_err;
+        assert!(is_c_abi_scalar_tuple_type(&scalar));
+        assert!(!is_c_abi_affine_tuple_type(&scalar));
+        assert_eq!(c_abi_tuple_c_words(&scalar), Some(2));
+
+        let opt = option(int_str.clone());
+        assert_eq!(c_abi_class(&opt), CAbiClass::TupleOption);
+        assert_eq!(c_abi_tuple_option_c_words(&opt), Some(4));
+        assert_eq!(c_abi_large_bytes_with_defs(&opt, defs), 32);
+        let res = result(int_str.clone(), wide_err.clone());
+        assert_eq!(c_abi_class(&res), CAbiClass::TupleResult);
+        assert_eq!(c_abi_tuple_result_c_words(&res), Some(5));
+        assert_eq!(c_abi_large_bytes_with_defs(&res, defs), 40);
+        for list_ty in [
+            list(int_str.clone()),
+            list(opt.clone()),
+            list(res.clone()),
+            list(list(option(int_str.clone()))),
+        ] {
+            assert_eq!(c_abi_class(&list_ty), CAbiClass::List, "{list_ty:?}");
+            assert!(is_c_abi_type(&list_ty), "{list_ty:?}");
+        }
+        assert_eq!(
+            c_abi_class(&option(list(option(int_str.clone())))),
+            CAbiClass::ListOption
+        );
+        assert!(!is_c_abi_tuple_shape(&Ty::Tuple(vec![Ty::Int])));
+        assert!(!is_c_abi_tuple_shape(&Ty::Tuple(vec![
+            Ty::Int,
+            list(Ty::Str)
+        ])));
+        assert!(!is_c_abi_affine_tuple_type(&Ty::Tuple(vec![
+            Ty::Int,
+            Ty::None
+        ])));
     }
 
     #[test]

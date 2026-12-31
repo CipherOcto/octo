@@ -26377,3 +26377,810 @@ def main():
     let expected = "5\n1\n0\n9\n10\n1\n-2\n3\n1\n-2\n4\n0\n8\n0\n7\n1\n-3\n1\n0\n0\n0\n0\n7\n1\n2\n0\n1\n1\n2\n1\n0\n7\n9\n1\n1\n-4\n9\n0\n1\n1\n2\n1\n0\n0\n0\n0\n1\n1\n2\n1\n0\n7\n9\n";
     assert_eq!(stdout(&llvm_run), expected);
 }
+
+#[test]
+fn owned_library_exports_affine_tuples_options_and_results() {
+    let temp = TempDir::new("library-affine-tuples");
+    let source = temp.path().join("owned_affine_tuples.octo");
+    fs::write(
+        &source,
+        r###"export "C" def echo_pair(p: (Int, Str)) -> (Int, Str):
+    return p
+
+export "C" def echo_nested(p: (Bool, (Str, Int))) -> (Bool, (Str, Int)):
+    return p
+
+export "C" def make_pair(n: Int, s: Str) -> (Int, Str):
+    return (n, s + "!")
+
+export "C" def make_lit() -> (Int, Str):
+    return (5, "lit")
+
+export "C" def make_nested(flag: Bool, s: Str) -> (Bool, (Str, Int)):
+    return (flag, (s + "n", 9))
+
+export "C" def echo_opt(p: Option[(Int, Str)]) -> Option[(Int, Str)]:
+    return p
+
+export "C" def make_opt(n: Int, s: Str) -> Option[(Int, Str)]:
+    if n < 0:
+        none: Option[(Int, Str)] = None
+        return none
+    return Some((n, s + "o"))
+
+export "C" def make_opt_lit() -> Option[(Int, Str)]:
+    return Some((7, "ol"))
+
+export "C" def echo_res(p: Result[(Int, Str), (Bool, Str)]) -> Result[(Int, Str), (Bool, Str)]:
+    return p
+
+export "C" def make_res(ok: Bool, n: Int, s: Str) -> Result[(Int, Str), (Bool, Str)]:
+    if ok:
+        return Ok((n, s + "k"))
+    return Err((True, s + "e"))
+
+export "C" def echo_res_mixed(p: Result[(Int, Str), (Bool, Int)]) -> Result[(Int, Str), (Bool, Int)]:
+    return p
+
+export "C" def make_res_ok(n: Int, s: Str) -> Result[(Int, Str), (Bool, Int)]:
+    return Ok((n, s + "m"))
+
+export "C" def make_res_err(n: Int, s: Str) -> Result[(Int, Str), (Bool, Int)]:
+    return Err((False, n))
+
+export "C" def echo_res_wide(p: Result[(Int, Str), (Str, Bool, Int)]) -> Result[(Int, Str), (Str, Bool, Int)]:
+    return p
+
+export "C" def make_res_wide_ok(n: Int, s: Str) -> Result[(Int, Str), (Str, Bool, Int)]:
+    return Ok((n, s + "w"))
+
+export "C" def make_res_wide_err(flag: Bool, n: Int, s: Str) -> Result[(Int, Str), (Str, Bool, Int)]:
+    return Err((s + "W", flag, n))
+
+export "C" def echo_list(xs: List[(Int, Str)]) -> List[(Int, Str)]:
+    return xs
+
+export "C" def make_list() -> List[(Int, Str)]:
+    return [(1, "a" + "b"), (2, "lit")]
+
+export "C" def echo_opt_rows(xs: List[Option[(Int, Str)]]) -> List[Option[(Int, Str)]]:
+    return xs
+
+export "C" def make_opt_rows() -> List[Option[(Int, Str)]]:
+    none_row: Option[(Int, Str)] = None
+    return [Some((3, "c" + "d")), none_row, Some((4, "lit"))]
+
+export "C" def echo_res_rows(xs: List[Result[(Int, Str), (Bool, Str)]]) -> List[Result[(Int, Str), (Bool, Str)]]:
+    return xs
+
+export "C" def make_res_rows() -> List[Result[(Int, Str), (Bool, Str)]]:
+    return [Ok((5, "e" + "f")), Err((True, "g" + "h")), Ok((6, "lit"))]
+
+export "C" def echo_nested_list(xs: List[List[(Int, Str)]]) -> List[List[(Int, Str)]]:
+    return xs
+
+export "C" def make_nested_list() -> List[List[(Int, Str)]]:
+    return [[(1, "p" + "q")], [(2, "r")]]
+"###,
+    )
+    .expect("write affine tuple library fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let owned_archive = temp.path().join("libafftupleown.a");
+    let llvm_archive = temp.path().join("libafftuplellvm.a");
+    for (backend, archive) in [(Some("owned"), &owned_archive), (None, &llvm_archive)] {
+        let build = octo(backend)
+            .args([
+                "build",
+                source_str,
+                "--library",
+                "-o",
+                archive.to_str().unwrap(),
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "library build failed: {}",
+            stderr(&build)
+        );
+    }
+    let runtime = temp.path().join("libocto_runtime_host.a");
+    let runtime_build = octo(None)
+        .args(["runtime", "--host", "-o"])
+        .arg(&runtime)
+        .output()
+        .expect("octo runtime starts");
+    assert!(
+        runtime_build.status.success(),
+        "host runtime write failed: {}",
+        stderr(&runtime_build)
+    );
+    let host_source = temp.path().join("host.rs");
+    fs::write(
+        &host_source,
+        r###"use std::ffi::c_void;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+struct Aff3 { a: i64, b: i64, c: i64 }
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+struct Aff4 { a: i64, b: i64, c: i64, d: i64 }
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+struct Aff5 { a: i64, b: i64, c: i64, d: i64, e: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CList { ptr: *mut c_void, len: i64 }
+
+unsafe extern "C" {
+    fn octo_alloc(size: i64) -> *mut c_void;
+    fn octo_free(p: *mut c_void);
+    fn echo_pair(p: Aff3) -> Aff3;
+    fn echo_nested(p: Aff4) -> Aff4;
+    fn make_pair(n: i64, p: *const u8, len: i64) -> Aff3;
+    fn make_lit() -> Aff3;
+    fn make_nested(flag: bool, p: *const u8, len: i64) -> Aff4;
+    fn echo_opt(p: Aff4) -> Aff4;
+    fn make_opt(n: i64, p: *const u8, len: i64) -> Aff4;
+    fn make_opt_lit() -> Aff4;
+    fn echo_res(p: Aff4) -> Aff4;
+    fn make_res(ok: bool, n: i64, p: *const u8, len: i64) -> Aff4;
+    fn echo_res_mixed(p: Aff4) -> Aff4;
+    fn make_res_ok(n: i64, p: *const u8, len: i64) -> Aff4;
+    fn make_res_err(n: i64, p: *const u8, len: i64) -> Aff4;
+    fn echo_res_wide(p: Aff5) -> Aff5;
+    fn make_res_wide_ok(n: i64, p: *const u8, len: i64) -> Aff5;
+    fn make_res_wide_err(flag: bool, n: i64, p: *const u8, len: i64) -> Aff5;
+    fn echo_list(xs: CList) -> CList;
+    fn make_list() -> CList;
+    fn echo_opt_rows(xs: CList) -> CList;
+    fn make_opt_rows() -> CList;
+    fn echo_res_rows(xs: CList) -> CList;
+    fn make_res_rows() -> CList;
+    fn echo_nested_list(xs: CList) -> CList;
+    fn make_nested_list() -> CList;
+}
+
+fn alloc_str(s: &str) -> (i64, i64) {
+    let len = s.len() as i64;
+    let p = unsafe { octo_alloc(len.max(1)) };
+    unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), p as *mut u8, s.len()); }
+    (p as i64, len)
+}
+fn read_str(ptr: i64, len: i64) -> String {
+    let bytes = unsafe { std::slice::from_raw_parts(ptr as *const u8, len as usize) };
+    String::from_utf8(bytes.to_vec()).unwrap()
+}
+fn free_str(ptr: i64) {
+    if ptr != 0 { unsafe { octo_free(ptr as *mut c_void) }; }
+}
+
+fn main() {
+    unsafe {
+        // echo_pair
+        let (p, l) = alloc_str("hello");
+        let r = echo_pair(Aff3 { a: 7, b: p, c: l });
+        assert_eq!((r.a, read_str(r.b, r.c).as_str()), (7, "hello"));
+        free_str(r.b);
+
+        // echo_nested
+        let (p, l) = alloc_str("nested");
+        let r = echo_nested(Aff4 { a: 1, b: p, c: l, d: 42 });
+        assert_eq!((r.a, read_str(r.b, r.c).as_str(), r.d), (1, "nested", 42));
+        free_str(r.b);
+
+        // make_pair (borrowed arg)
+        let s = "abc";
+        let r = make_pair(3, s.as_ptr(), s.len() as i64);
+        assert_eq!((r.a, read_str(r.b, r.c).as_str()), (3, "abc!"));
+        free_str(r.b);
+
+        // make_lit (literal cloned on return)
+        let r = make_lit();
+        assert_eq!((r.a, read_str(r.b, r.c).as_str()), (5, "lit"));
+        free_str(r.b);
+
+        // make_nested
+        let s = "xy";
+        let r = make_nested(true, s.as_ptr(), s.len() as i64);
+        assert_eq!((r.a, read_str(r.b, r.c).as_str(), r.d), (1, "xyn", 9));
+        free_str(r.b);
+
+        // echo_opt Some/None
+        let (p, l) = alloc_str("opt");
+        let r = echo_opt(Aff4 { a: 0, b: 5, c: p, d: l });
+        assert_eq!((r.a, r.b, read_str(r.c, r.d).as_str()), (0, 5, "opt"));
+        free_str(r.c);
+        let r = echo_opt(Aff4 { a: 1, b: 0, c: 0, d: 0 });
+        assert_eq!((r.a, r.b, r.c, r.d), (1, 0, 0, 0));
+
+        // make_opt
+        let s = "o";
+        let r = make_opt(4, s.as_ptr(), s.len() as i64);
+        assert_eq!((r.a, r.b, read_str(r.c, r.d).as_str()), (0, 4, "oo"));
+        free_str(r.c);
+        let r = make_opt(-1, s.as_ptr(), s.len() as i64);
+        assert_eq!((r.a, r.b, r.c, r.d), (1, 0, 0, 0));
+        let r = make_opt_lit();
+        assert_eq!((r.a, r.b, read_str(r.c, r.d).as_str()), (0, 7, "ol"));
+        free_str(r.c);
+
+        // echo_res Ok/Err
+        let (p, l) = alloc_str("okstr");
+        let r = echo_res(Aff4 { a: 0, b: 9, c: p, d: l });
+        assert_eq!((r.a, r.b, read_str(r.c, r.d).as_str()), (0, 9, "okstr"));
+        free_str(r.c);
+        let (p, l) = alloc_str("errstr");
+        let r = echo_res(Aff4 { a: 1, b: 1, c: p, d: l });
+        assert_eq!((r.a, r.b, read_str(r.c, r.d).as_str()), (1, 1, "errstr"));
+        free_str(r.c);
+
+        // make_res
+        let s = "r";
+        let r = make_res(true, 2, s.as_ptr(), s.len() as i64);
+        assert_eq!((r.a, r.b, read_str(r.c, r.d).as_str()), (0, 2, "rk"));
+        free_str(r.c);
+        let r = make_res(false, 2, s.as_ptr(), s.len() as i64);
+        assert_eq!((r.a, r.b, read_str(r.c, r.d).as_str()), (1, 1, "re"));
+        free_str(r.c);
+
+        // mixed result ok/err
+        let (p, l) = alloc_str("mix");
+        let r = echo_res_mixed(Aff4 { a: 0, b: 11, c: p, d: l });
+        assert_eq!((r.a, r.b, read_str(r.c, r.d).as_str()), (0, 11, "mix"));
+        free_str(r.c);
+        let r = echo_res_mixed(Aff4 { a: 1, b: 0, c: 23, d: 0 });
+        assert_eq!((r.a, r.b, r.c, r.d), (1, 0, 23, 0));
+        let s = "m";
+        let r = make_res_ok(8, s.as_ptr(), s.len() as i64);
+        assert_eq!((r.a, r.b, read_str(r.c, r.d).as_str()), (0, 8, "mm"));
+        free_str(r.c);
+        let r = make_res_err(77, s.as_ptr(), s.len() as i64);
+        assert_eq!((r.a, r.b, r.c, r.d), (1, 0, 77, 0));
+
+        // wide result (5 C words): Ok = [tag, int, ptr, len, 0], Err = [tag, ptr, len, bool, int]
+        let (p, l) = alloc_str("wok");
+        let r = echo_res_wide(Aff5 { a: 0, b: 13, c: p, d: l, e: 0 });
+        assert_eq!((r.a, r.b, read_str(r.c, r.d).as_str(), r.e), (0, 13, "wok", 0));
+        free_str(r.c);
+        let (p, l) = alloc_str("werr");
+        let r = echo_res_wide(Aff5 { a: 1, b: p, c: l, d: 1, e: 55 });
+        assert_eq!((r.a, read_str(r.b, r.c).as_str(), r.d, r.e), (1, "werr", 1, 55));
+        free_str(r.b);
+        let s = "w";
+        let r = make_res_wide_ok(14, s.as_ptr(), s.len() as i64);
+        assert_eq!((r.a, r.b, read_str(r.c, r.d).as_str(), r.e), (0, 14, "ww", 0));
+        free_str(r.c);
+        let r = make_res_wide_err(true, 15, s.as_ptr(), s.len() as i64);
+        assert_eq!((r.a, read_str(r.b, r.c).as_str(), r.d, r.e), (1, "wW", 1, 15));
+        free_str(r.b);
+
+        // list of (Int, Str)
+        let elems = octo_alloc(48) as *mut Aff3;
+        let (p0, l0) = alloc_str("one");
+        let (p1, l1) = alloc_str("two");
+        std::ptr::write(elems, Aff3 { a: 1, b: p0, c: l0 });
+        std::ptr::write(elems.add(1), Aff3 { a: 2, b: p1, c: l1 });
+        let r = echo_list(CList { ptr: elems as *mut c_void, len: 2 });
+        assert_eq!(r.len, 2);
+        let rp = r.ptr as *mut Aff3;
+        let e0 = std::ptr::read(rp);
+        let e1 = std::ptr::read(rp.add(1));
+        assert_eq!((e0.a, read_str(e0.b, e0.c).as_str()), (1, "one"));
+        assert_eq!((e1.a, read_str(e1.b, e1.c).as_str()), (2, "two"));
+        free_str(e0.b); free_str(e1.b); octo_free(r.ptr);
+
+        let r = make_list();
+        assert_eq!(r.len, 2);
+        let rp = r.ptr as *mut Aff3;
+        let e0 = std::ptr::read(rp);
+        let e1 = std::ptr::read(rp.add(1));
+        assert_eq!((e0.a, read_str(e0.b, e0.c).as_str()), (1, "ab"));
+        assert_eq!((e1.a, read_str(e1.b, e1.c).as_str()), (2, "lit"));
+        free_str(e0.b); free_str(e1.b); octo_free(r.ptr);
+
+        // Option tuple rows: C row 4 words [tag,w0,w1,w2]
+        let rows = octo_alloc(96) as *mut Aff4;
+        let (p0, l0) = alloc_str("ra");
+        let (p1, l1) = alloc_str("rc");
+        std::ptr::write(rows, Aff4 { a: 0, b: 10, c: p0, d: l0 });
+        std::ptr::write(rows.add(1), Aff4 { a: 1, b: 0, c: 0, d: 0 });
+        std::ptr::write(rows.add(2), Aff4 { a: 0, b: 12, c: p1, d: l1 });
+        let r = echo_opt_rows(CList { ptr: rows as *mut c_void, len: 3 });
+        assert_eq!(r.len, 3);
+        let rp = r.ptr as *mut Aff4;
+        let e0 = std::ptr::read(rp);
+        let e1 = std::ptr::read(rp.add(1));
+        let e2 = std::ptr::read(rp.add(2));
+        assert_eq!((e0.a, e0.b, read_str(e0.c, e0.d).as_str()), (0, 10, "ra"));
+        assert_eq!((e1.a, e1.b, e1.c, e1.d), (1, 0, 0, 0));
+        assert_eq!((e2.a, e2.b, read_str(e2.c, e2.d).as_str()), (0, 12, "rc"));
+        free_str(e0.c); free_str(e2.c); octo_free(r.ptr);
+
+        let r = make_opt_rows();
+        assert_eq!(r.len, 3);
+        let rp = r.ptr as *mut Aff4;
+        let e0 = std::ptr::read(rp);
+        let e1 = std::ptr::read(rp.add(1));
+        let e2 = std::ptr::read(rp.add(2));
+        assert_eq!((e0.a, e0.b, read_str(e0.c, e0.d).as_str()), (0, 3, "cd"));
+        assert_eq!((e1.a, e1.b, e1.c, e1.d), (1, 0, 0, 0));
+        assert_eq!((e2.a, e2.b, read_str(e2.c, e2.d).as_str()), (0, 4, "lit"));
+        free_str(e0.c); free_str(e2.c); octo_free(r.ptr);
+
+        // Result tuple rows
+        let rows = octo_alloc(128) as *mut Aff4;
+        let (p0, l0) = alloc_str("x1");
+        let (p2, l2) = alloc_str("x3");
+        let (p4, l4) = alloc_str("x1");
+        std::ptr::write(rows, Aff4 { a: 0, b: 5, c: p0, d: l0 });
+        std::ptr::write(rows.add(1), Aff4 { a: 1, b: 1, c: p2, d: l2 });
+        std::ptr::write(rows.add(2), Aff4 { a: 0, b: 6, c: p4, d: l4 });
+        let (p3, l3) = alloc_str("x4");
+        std::ptr::write(rows.add(3), Aff4 { a: 1, b: 0, c: p3, d: l3 });
+        let r = echo_res_rows(CList { ptr: rows as *mut c_void, len: 4 });
+        assert_eq!(r.len, 4);
+        let rp = r.ptr as *mut Aff4;
+        let e0 = std::ptr::read(rp);
+        let e1 = std::ptr::read(rp.add(1));
+        let e2 = std::ptr::read(rp.add(2));
+        let e3 = std::ptr::read(rp.add(3));
+        assert_eq!((e0.a, e0.b, read_str(e0.c, e0.d).as_str()), (0, 5, "x1"));
+        assert_eq!((e1.a, e1.b, read_str(e1.c, e1.d).as_str()), (1, 1, "x3"));
+        assert_eq!((e2.a, e2.b, read_str(e2.c, e2.d).as_str()), (0, 6, "x1"));
+        assert_eq!((e3.a, e3.b, read_str(e3.c, e3.d).as_str()), (1, 0, "x4"));
+        free_str(e0.c); free_str(e1.c); free_str(e2.c); free_str(e3.c); octo_free(r.ptr);
+
+        let r = make_res_rows();
+        assert_eq!(r.len, 3);
+        let rp = r.ptr as *mut Aff4;
+        let e0 = std::ptr::read(rp);
+        let e1 = std::ptr::read(rp.add(1));
+        let e2 = std::ptr::read(rp.add(2));
+        assert_eq!((e0.a, e0.b, read_str(e0.c, e0.d).as_str()), (0, 5, "ef"));
+        assert_eq!((e1.a, e1.b, read_str(e1.c, e1.d).as_str()), (1, 1, "gh"));
+        assert_eq!((e2.a, e2.b, read_str(e2.c, e2.d).as_str()), (0, 6, "lit"));
+        free_str(e0.c); free_str(e1.c); free_str(e2.c); octo_free(r.ptr);
+
+        // Nested lists of pairs
+        let inner0 = octo_alloc(24) as *mut Aff3;
+        let (p0, l0) = alloc_str("pq");
+        std::ptr::write(inner0, Aff3 { a: 1, b: p0, c: l0 });
+        let outer = octo_alloc(16) as *mut CList;
+        std::ptr::write(outer, CList { ptr: inner0 as *mut c_void, len: 1 });
+        let r = echo_nested_list(CList { ptr: outer as *mut c_void, len: 1 });
+        assert_eq!(r.len, 1);
+        let orp = r.ptr as *mut CList;
+        let o0 = std::ptr::read(orp);
+        assert_eq!(o0.len, 1);
+        let irp = o0.ptr as *mut Aff3;
+        let i0 = std::ptr::read(irp);
+        assert_eq!((i0.a, read_str(i0.b, i0.c).as_str()), (1, "pq"));
+        free_str(i0.b); octo_free(o0.ptr); octo_free(r.ptr);
+
+        let r = make_nested_list();
+        assert_eq!(r.len, 2);
+        let orp = r.ptr as *mut CList;
+        for (idx, expect) in [(0usize, (1i64, "pq")), (1, (2, "r"))] {
+            let o = std::ptr::read(orp.add(idx));
+            assert_eq!(o.len, 1);
+            let irp = o.ptr as *mut Aff3;
+            let i0 = std::ptr::read(irp);
+            assert_eq!((i0.a, read_str(i0.b, i0.c).as_str()), expect);
+            free_str(i0.b); octo_free(o.ptr);
+        }
+        octo_free(r.ptr);
+    }
+    println!("affine tuple library ok");
+}
+"###,
+    )
+    .expect("write affine tuple host fixture");
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+    let compile_host = |library: &str, name: &str| {
+        let exe = temp.path().join(name);
+        let compile = Command::new(&rustc)
+            .args(["--edition=2024", "-C", "opt-level=2"])
+            .arg(&host_source)
+            .arg("-L")
+            .arg(format!("native={}", temp.path().display()))
+            .args(["-l", library, "-l", "static=octo_runtime_host", "-o"])
+            .arg(&exe)
+            .output()
+            .expect("rustc starts");
+        assert!(
+            compile.status.success(),
+            "host compile failed for {library}: {}",
+            stderr(&compile)
+        );
+        exe
+    };
+    let owned_host = compile_host("static=afftupleown", "host-owned");
+    let llvm_host = compile_host("static=afftuplellvm", "host-llvm");
+    let owned_ran = Command::new(&owned_host).output().expect("owned host runs");
+    let llvm_ran = Command::new(&llvm_host).output().expect("llvm host runs");
+    assert_eq!(
+        owned_ran.status.code(),
+        Some(0),
+        "owned stderr: {}",
+        stderr(&owned_ran)
+    );
+    assert_eq!(stderr(&owned_ran), "");
+    assert_eq!(
+        llvm_ran.status.code(),
+        Some(0),
+        "llvm stderr: {}",
+        stderr(&llvm_ran)
+    );
+    assert_eq!(stderr(&llvm_ran), "");
+    assert_eq!(
+        stdout(&owned_ran),
+        stdout(&llvm_ran),
+        "owned and LLVM library host outputs differ"
+    );
+    assert_eq!(stdout(&owned_ran), "affine tuple library ok\n");
+}
+
+#[test]
+fn owned_extern_c_affine_tuples_match_llvm() {
+    let temp = TempDir::new("extern-affine-tuples");
+    let bridge_source = temp.path().join("bridge.rs");
+    fs::write(
+        &bridge_source,
+        r###"use std::ffi::c_void;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CAff3 { pub a: i64, pub b: i64, pub c: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CAff4 { pub a: i64, pub b: i64, pub c: i64, pub d: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CList { pub ptr: *mut c_void, pub len: i64 }
+
+unsafe extern "C" {
+    fn octo_alloc(size: i64) -> *mut c_void;
+    fn octo_free(ptr: *mut c_void);
+}
+
+unsafe fn take_bytes(ptr: i64, len: i64) -> Vec<u8> {
+    let data = if ptr == 0 || len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(ptr as *const u8, len as usize) }.to_vec()
+    };
+    if ptr != 0 {
+        unsafe { octo_free(ptr as *mut c_void) };
+    }
+    data
+}
+unsafe fn alloc_bytes(bytes: &[u8]) -> (i64, i64) {
+    let p = unsafe { octo_alloc(bytes.len() as i64) };
+    if !bytes.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), p as *mut u8, bytes.len()) };
+    }
+    (p as i64, bytes.len() as i64)
+}
+unsafe fn wrap(data: &[u8]) -> (i64, i64) {
+    let mut out = Vec::with_capacity(data.len() + 2);
+    out.push(b'<');
+    out.extend_from_slice(data);
+    out.push(b'>');
+    unsafe { alloc_bytes(&out) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_tup_echo(x: CAff3) -> CAff3 {
+    let data = unsafe { take_bytes(x.b, x.c) };
+    let (p, l) = unsafe { wrap(&data) };
+    CAff3 { a: x.a + 10, b: p, c: l }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_tup_nested_echo(x: CAff4) -> CAff4 {
+    let data = unsafe { take_bytes(x.b, x.c) };
+    let (p, l) = unsafe { wrap(&data) };
+    CAff4 { a: if x.a != 0 { 0 } else { 1 }, b: p, c: l, d: x.d + 100 }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_tup_make(n: i64, p: *const u8, len: i64) -> CAff3 {
+    let data = if p.is_null() || len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(p, len as usize) }.to_vec()
+    };
+    let (rp, rl) = unsafe { wrap(&data) };
+    CAff3 { a: n * 2, b: rp, c: rl }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_tup_opt_echo(x: CAff4) -> CAff4 {
+    if x.a != 0 {
+        return CAff4 { a: 1, b: 0, c: 0, d: 0 };
+    }
+    let data = unsafe { take_bytes(x.c, x.d) };
+    let (p, l) = unsafe { wrap(&data) };
+    CAff4 { a: 0, b: x.b + 1, c: p, d: l }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_tup_opt_make(n: i64, p: *const u8, len: i64) -> CAff4 {
+    if n < 0 {
+        return CAff4 { a: 1, b: 0, c: 0, d: 0 };
+    }
+    let data = if p.is_null() || len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(p, len as usize) }.to_vec()
+    };
+    let (rp, rl) = unsafe { wrap(&data) };
+    CAff4 { a: 0, b: n, c: rp, d: rl }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_tup_res_echo(x: CAff4) -> CAff4 {
+    if x.a == 0 {
+        let data = unsafe { take_bytes(x.c, x.d) };
+        let (p, l) = unsafe { wrap(&data) };
+        CAff4 { a: 0, b: x.b + 2, c: p, d: l }
+    } else {
+        let data = unsafe { take_bytes(x.c, x.d) };
+        let (p, l) = unsafe { wrap(&data) };
+        CAff4 { a: 1, b: if x.b != 0 { 0 } else { 1 }, c: p, d: l }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_tup_res_mixed_echo(x: CAff4) -> CAff4 {
+    if x.a == 0 {
+        let data = unsafe { take_bytes(x.c, x.d) };
+        let (p, l) = unsafe { wrap(&data) };
+        CAff4 { a: 0, b: x.b + 3, c: p, d: l }
+    } else {
+        CAff4 { a: 1, b: if x.b != 0 { 0 } else { 1 }, c: x.c + 4, d: 0 }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_tup_list_echo(xs: CList) -> CList {
+    let raw: Vec<CAff3> = if xs.len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(xs.ptr as *const CAff3, xs.len as usize) }.to_vec()
+    };
+    if !xs.ptr.is_null() {
+        unsafe { octo_free(xs.ptr) };
+    }
+    let out = unsafe { octo_alloc((raw.len() * 24) as i64) } as *mut CAff3;
+    for (i, row) in raw.iter().enumerate() {
+        let data = unsafe { take_bytes(row.b, row.c) };
+        let (p, l) = unsafe { wrap(&data) };
+        unsafe { out.add(i).write(CAff3 { a: row.a + 5, b: p, c: l }) };
+    }
+    CList { ptr: out as *mut c_void, len: raw.len() as i64 }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_tup_res_rows_echo(xs: CList) -> CList {
+    let raw: Vec<CAff4> = if xs.len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(xs.ptr as *const CAff4, xs.len as usize) }.to_vec()
+    };
+    if !xs.ptr.is_null() {
+        unsafe { octo_free(xs.ptr) };
+    }
+    let out = unsafe { octo_alloc((raw.len() * 32) as i64) } as *mut CAff4;
+    for (i, row) in raw.iter().enumerate() {
+        let out_row = if row.a == 0 {
+            let data = unsafe { take_bytes(row.c, row.d) };
+            let (p, l) = unsafe { wrap(&data) };
+            CAff4 { a: 0, b: row.b + 7, c: p, d: l }
+        } else {
+            let data = unsafe { take_bytes(row.c, row.d) };
+            let (p, l) = unsafe { wrap(&data) };
+            CAff4 { a: 1, b: if row.b != 0 { 0 } else { 1 }, c: p, d: l }
+        };
+        unsafe { out.add(i).write(out_row) };
+    }
+    CList { ptr: out as *mut c_void, len: raw.len() as i64 }
+}
+"###,
+    )
+    .expect("write affine tuple bridge");
+    let bridge = temp.path().join("libocto_affine_tuple_bridge.so");
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+    let cdylib = Command::new(&rustc)
+        .args([
+            "--edition=2024",
+            "-C",
+            "panic=abort",
+            "-C",
+            "opt-level=2",
+            "--crate-type=cdylib",
+            "-o",
+        ])
+        .arg(&bridge)
+        .arg(&bridge_source)
+        .output()
+        .expect("rustc starts");
+    assert!(
+        cdylib.status.success(),
+        "failed to build bridge cdylib: {}",
+        stderr(&cdylib)
+    );
+    let source = temp.path().join("extern_affine_tuples.octo");
+    fs::write(
+        &source,
+        r###"extern "C":
+    def rs_tup_echo(x: (Int, Str)) -> (Int, Str)
+    def rs_tup_nested_echo(x: (Bool, (Str, Int))) -> (Bool, (Str, Int))
+    def rs_tup_make(n: Int, s: Str) -> (Int, Str)
+    def rs_tup_opt_echo(x: Option[(Int, Str)]) -> Option[(Int, Str)]
+    def rs_tup_opt_make(n: Int, s: Str) -> Option[(Int, Str)]
+    def rs_tup_res_echo(x: Result[(Int, Str), (Bool, Str)]) -> Result[(Int, Str), (Bool, Str)]
+    def rs_tup_res_mixed_echo(x: Result[(Int, Str), (Bool, Int)]) -> Result[(Int, Str), (Bool, Int)]
+    def rs_tup_list_echo(xs: List[(Int, Str)]) -> List[(Int, Str)]
+    def rs_tup_res_rows_echo(xs: List[Result[(Int, Str), (Bool, Str)]]) -> List[Result[(Int, Str), (Bool, Str)]]
+
+def show_pair(p: (Int, Str)):
+    print(p.0)
+    print(p.1)
+
+def show_opt(o: Option[(Int, Str)]):
+    match o:
+        case Some(p):
+            print("some")
+            print(p.0)
+            print(p.1)
+        case None:
+            print("none")
+
+def show_res(v: Result[(Int, Str), (Bool, Str)]):
+    match v:
+        case Ok(p):
+            print("ok")
+            print(p.0)
+            print(p.1)
+        case Err(q):
+            print("err")
+            if q.0:
+                print(1)
+            else:
+                print(0)
+            print(q.1)
+
+def main():
+    a: (Int, Str) = (1, "x" + "y")
+    b: (Int, Str) = rs_tup_echo(a)
+    show_pair(b)
+    c: (Int, Str) = rs_tup_make(3, "mk")
+    show_pair(c)
+    n: (Bool, (Str, Int)) = (True, ("n" + "s", 4))
+    m: (Bool, (Str, Int)) = rs_tup_nested_echo(n)
+    if m.0:
+        print(1)
+    else:
+        print(0)
+    print(m.1.0)
+    print(m.1.1)
+    o1: Option[(Int, Str)] = rs_tup_opt_echo(Some((5, "p" + "q")))
+    show_opt(o1)
+    none_a: Option[(Int, Str)] = None
+    o2: Option[(Int, Str)] = rs_tup_opt_echo(none_a)
+    show_opt(o2)
+    o3: Option[(Int, Str)] = rs_tup_opt_make(6, "r")
+    show_opt(o3)
+    o4: Option[(Int, Str)] = rs_tup_opt_make(-1, "s")
+    show_opt(o4)
+    r1: Result[(Int, Str), (Bool, Str)] = rs_tup_res_echo(Ok((7, "t" + "u")))
+    show_res(r1)
+    r2: Result[(Int, Str), (Bool, Str)] = rs_tup_res_echo(Err((True, "v" + "w")))
+    show_res(r2)
+    r3: Result[(Int, Str), (Bool, Int)] = rs_tup_res_mixed_echo(Ok((8, "a" + "b")))
+    match r3:
+        case Ok(p):
+            print("mok")
+            print(p.0)
+            print(p.1)
+        case Err(q):
+            print("merr")
+            if q.0:
+                print(1)
+            else:
+                print(0)
+            print(q.1)
+    r4: Result[(Int, Str), (Bool, Int)] = rs_tup_res_mixed_echo(Err((False, 9)))
+    match r4:
+        case Ok(p):
+            print("mok")
+            print(p.0)
+            print(p.1)
+        case Err(q):
+            print("merr")
+            if q.0:
+                print(1)
+            else:
+                print(0)
+            print(q.1)
+    xs: List[(Int, Str)] = [(1, "c" + "d"), (2, "e")]
+    ys: List[(Int, Str)] = rs_tup_list_echo(xs)
+    print(len(ys))
+    for i in 0..len(ys):
+        p = ys[i].clone()
+        print(p.0)
+        print(p.1)
+    rows: List[Result[(Int, Str), (Bool, Str)]] = [Ok((3, "f" + "g")), Err((True, "h" + "i"))]
+    out: List[Result[(Int, Str), (Bool, Str)]] = rs_tup_res_rows_echo(rows)
+    print(len(out))
+    for j in 0..len(out):
+        v = out[j].clone()
+        show_res(v)
+"###,
+    )
+    .expect("write extern affine tuple fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let bridge_str = bridge.to_str().expect("utf-8 path");
+    let llvm_run = octo(None)
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("llvm run starts");
+    let owned_run = octo(Some("owned"))
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("owned run starts");
+    assert_eq!(
+        owned_run.status.code(),
+        llvm_run.status.code(),
+        "exit mismatch; owned stderr: {}",
+        stderr(&owned_run)
+    );
+    assert_eq!(stdout(&owned_run), stdout(&llvm_run), "stdout mismatch");
+    assert_eq!(stderr(&owned_run), stderr(&llvm_run), "stderr mismatch");
+    assert_eq!(
+        stdout(&llvm_run),
+        r###"11
+<xy>
+6
+<mk>
+0
+<ns>
+104
+some
+6
+<pq>
+none
+some
+6
+<r>
+none
+ok
+9
+<tu>
+err
+0
+<vw>
+mok
+11
+<ab>
+merr
+1
+13
+2
+6
+<cd>
+7
+<e>
+2
+ok
+10
+<fg>
+err
+0
+<hi>
+"###
+    );
+}

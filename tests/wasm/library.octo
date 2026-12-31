@@ -1667,3 +1667,63 @@ export "C" def wasm_nested_opt2_result_rows_echo(xs: List[Option[Option[Result[I
 
 export "C" def wasm_nested_opt2_result_rows_make() -> List[Option[Option[Result[Int, Bool]]]]:
     return [Some(Some(Ok(5))), Some(Some(Err(True))), Some(None), None]
+
+export "C" def wasm_tup_echo(x: (Int, Str)) -> (Int, Str):
+    return x
+
+export "C" def wasm_tup_make(n: Int, name: Str) -> (Int, Str):
+    return (n, name)
+
+export "C" def wasm_tup_lit() -> (Int, Str):
+    return (7, "lit")
+
+export "C" def wasm_tup_nested_echo(x: (Bool, (Str, Int))) -> (Bool, (Str, Int)):
+    return x
+
+export "C" def wasm_tup_rows_echo(xs: List[(Int, Str)]) -> List[(Int, Str)]:
+    return xs
+
+export "C" def wasm_tup_rows_make() -> List[(Int, Str)]:
+    text: Str = "a" + "b"
+    return [(1, text), (2, "lit")]
+
+export "C" def wasm_tup_sum(xs: List[(Int, Str)]) -> Int:
+    total = 0
+    for i in 0..len(xs):
+        total += xs[i].0 + len(xs[i].1)
+    return total
+
+export "C" def wasm_tup_opt_echo(x: Option[(Int, Str)]) -> Option[(Int, Str)]:
+    return x
+
+export "C" def wasm_tup_opt_make(n: Int, name: Str) -> Option[(Int, Str)]:
+    if n < 0:
+        none: Option[(Int, Str)] = None
+        return none
+    return Some((n, name))
+
+export "C" def wasm_tup_opt_lit() -> Option[(Int, Str)]:
+    return Some((4, "lit"))
+
+export "C" def wasm_tup_opt_rows_echo(xs: List[Option[(Int, Str)]]) -> List[Option[(Int, Str)]]:
+    return xs
+
+export "C" def wasm_tup_opt_rows_make() -> List[Option[(Int, Str)]]:
+    none_row: Option[(Int, Str)] = None
+    text: Str = "a" + "b"
+    return [Some((1, text)), none_row, Some((2, "lit"))]
+
+export "C" def wasm_tup_res_echo(x: Result[(Int, Str), (Bool, Str)]) -> Result[(Int, Str), (Bool, Str)]:
+    return x
+
+export "C" def wasm_tup_res_make(ok: Bool, n: Int, name: Str) -> Result[(Int, Str), (Bool, Str)]:
+    if ok:
+        return Ok((n, name))
+    return Err((True, name))
+
+export "C" def wasm_tup_res_rows_echo(xs: List[Result[(Int, Str), (Bool, Str)]]) -> List[Result[(Int, Str), (Bool, Str)]]:
+    return xs
+
+export "C" def wasm_tup_res_rows_make() -> List[Result[(Int, Str), (Bool, Str)]]:
+    text: Str = "c" + "d"
+    return [Ok((3, text)), Err((False, "e" + "f")), Ok((4, "lit"))]

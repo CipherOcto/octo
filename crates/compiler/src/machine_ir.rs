@@ -173,6 +173,7 @@ pub enum AbiClass {
     EnumOption,
     EnumResult,
     ScalarTuple,
+    AffineTuple,
     ScalarStruct,
     ScalarVector,
     None,
@@ -210,6 +211,7 @@ impl AbiClass {
             AbiClass::EnumOption => "enum-option",
             AbiClass::EnumResult => "enum-result",
             AbiClass::ScalarTuple => "scalar-tuple",
+            AbiClass::AffineTuple => "affine-tuple",
             AbiClass::ScalarStruct => "scalar-struct",
             AbiClass::ScalarVector => "scalar-vector",
             AbiClass::None => "none",
@@ -302,6 +304,59 @@ fn is_c_abi_scalar_tuple(ty: &Type) -> bool {
 /// tuples flattened.
 fn is_c_abi_scalar_tuple_payload(ty: &Type) -> bool {
     is_c_abi_scalar_tuple(ty)
+}
+
+/// True when `ty` is a structural tuple shape with at least two elements
+/// whose leaves are `Int`, `Bool`, or `Str` recursively (D428).
+fn is_c_abi_tuple_shape(ty: &Type) -> bool {
+    let Type::Tuple(elems) = ty else {
+        return false;
+    };
+    elems.len() >= 2
+        && elems.iter().all(|elem| match elem {
+            Type::Int | Type::Bool | Type::Str => true,
+            Type::Tuple(_) => is_c_abi_tuple_shape(elem),
+            _ => false,
+        })
+}
+
+fn c_abi_tuple_has_str(ty: &Type) -> bool {
+    let Type::Tuple(elems) = ty else {
+        return false;
+    };
+    if !is_c_abi_tuple_shape(ty) {
+        return false;
+    }
+    elems.iter().any(|elem| match elem {
+        Type::Str => true,
+        Type::Tuple(_) => c_abi_tuple_has_str(elem),
+        _ => false,
+    })
+}
+
+/// Affine structural tuple (D428): a tuple shape with at least one `Str`
+/// leaf.
+fn is_c_abi_affine_tuple(ty: &Type) -> bool {
+    is_c_abi_tuple_shape(ty) && c_abi_tuple_has_str(ty)
+}
+
+/// Scalar or affine structural tuple admissible as an `Option`/`Result`
+/// C-ABI payload (D428).
+fn is_c_abi_tuple_payload(ty: &Type) -> bool {
+    is_c_abi_scalar_tuple_payload(ty) || is_c_abi_affine_tuple(ty)
+}
+
+/// True when a tuple or tuple-payload `Option`/`Result` carries an affine
+/// tuple side and therefore owned `Str` buffers across the C ABI (D428).
+fn is_c_abi_affine_tuple_payload(ty: &Type) -> bool {
+    match ty {
+        ty if is_c_abi_affine_tuple(ty) => true,
+        Type::Option(inner) => is_c_abi_affine_tuple(inner.as_ref()),
+        Type::Result(ok, err) => {
+            is_c_abi_affine_tuple(ok.as_ref()) || is_c_abi_affine_tuple(err.as_ref())
+        }
+        _ => false,
+    }
 }
 
 /// True for a standalone scalar user struct (D353, D416): at least one
@@ -566,7 +621,7 @@ fn is_c_abi_affine_user_enum(ty: &Type) -> bool {
 fn is_c_abi_nested_list_elem(ty: &Type) -> bool {
     match ty {
         Type::Int | Type::Bool | Type::Str => true,
-        ty if is_c_abi_scalar_tuple(ty) => true,
+        ty if is_c_abi_scalar_tuple(ty) || is_c_abi_affine_tuple(ty) => true,
         ty if is_c_abi_scalar_struct(ty) || is_c_abi_affine_struct(ty) => true,
         ty if is_c_abi_scalar_vector(ty) => true,
         ty if is_c_abi_scalar_user_enum(ty) || is_c_abi_affine_user_enum(ty) => true,
@@ -577,7 +632,7 @@ fn is_c_abi_nested_list_elem(ty: &Type) -> bool {
             }
             match inner.as_ref() {
                 Type::Int | Type::Bool | Type::Str => true,
-                Type::Tuple(_) if is_c_abi_scalar_tuple_payload(inner.as_ref()) => true,
+                Type::Tuple(_) if is_c_abi_tuple_payload(inner.as_ref()) => true,
                 Type::Vector { .. } if is_c_abi_scalar_vector_payload(inner.as_ref()) => true,
                 Type::List(elem) => is_c_abi_list_elem(elem),
                 ty if is_c_abi_struct_payload(ty) => true,
@@ -598,8 +653,7 @@ fn is_c_abi_nested_list_elem(ty: &Type) -> bool {
                 || (matches!(ok.as_ref(), Type::Str) && matches!(err.as_ref(), Type::Str))
                 || (matches!(ok.as_ref(), Type::Int | Type::Bool) && err.as_ref() == &Type::Str)
                 || (ok.as_ref() == &Type::Str && matches!(err.as_ref(), Type::Int | Type::Bool))
-                || (is_c_abi_scalar_tuple_payload(ok.as_ref())
-                    && is_c_abi_scalar_tuple_payload(err.as_ref()))
+                || (is_c_abi_tuple_payload(ok.as_ref()) && is_c_abi_tuple_payload(err.as_ref()))
                 || (is_c_abi_struct_payload(ok.as_ref()) && is_c_abi_struct_payload(err.as_ref()))
                 || (is_c_abi_scalar_vector_payload(ok.as_ref())
                     && is_c_abi_scalar_vector_payload(err.as_ref()))
@@ -614,7 +668,7 @@ fn is_c_abi_nested_list_elem(ty: &Type) -> bool {
 fn is_c_abi_list_elem(ty: &Type) -> bool {
     match ty {
         Type::Int | Type::Bool | Type::Str => true,
-        ty if is_c_abi_scalar_tuple(ty) => true,
+        ty if is_c_abi_scalar_tuple(ty) || is_c_abi_affine_tuple(ty) => true,
         ty if is_c_abi_scalar_struct(ty) || is_c_abi_affine_struct(ty) => true,
         ty if is_c_abi_scalar_vector(ty) => true,
         ty if is_c_abi_scalar_user_enum(ty) || is_c_abi_affine_user_enum(ty) => true,
@@ -625,7 +679,7 @@ fn is_c_abi_list_elem(ty: &Type) -> bool {
             }
             match inner.as_ref() {
                 Type::Int | Type::Bool | Type::Str => true,
-                Type::Tuple(_) if is_c_abi_scalar_tuple_payload(inner.as_ref()) => true,
+                Type::Tuple(_) if is_c_abi_tuple_payload(inner.as_ref()) => true,
                 Type::Vector { .. } if is_c_abi_scalar_vector_payload(inner.as_ref()) => true,
                 Type::List(elem) => is_c_abi_list_elem(elem),
                 ty if is_c_abi_struct_payload(ty) => true,
@@ -646,8 +700,7 @@ fn is_c_abi_list_elem(ty: &Type) -> bool {
                 || (matches!(ok.as_ref(), Type::Str) && matches!(err.as_ref(), Type::Str))
                 || (matches!(ok.as_ref(), Type::Int | Type::Bool) && err.as_ref() == &Type::Str)
                 || (ok.as_ref() == &Type::Str && matches!(err.as_ref(), Type::Int | Type::Bool))
-                || (is_c_abi_scalar_tuple_payload(ok.as_ref())
-                    && is_c_abi_scalar_tuple_payload(err.as_ref()))
+                || (is_c_abi_tuple_payload(ok.as_ref()) && is_c_abi_tuple_payload(err.as_ref()))
                 || (is_c_abi_struct_payload(ok.as_ref()) && is_c_abi_struct_payload(err.as_ref()))
                 || (is_c_abi_scalar_vector_payload(ok.as_ref())
                     && is_c_abi_scalar_vector_payload(err.as_ref()))
@@ -680,7 +733,7 @@ fn c_abi_class(ty: &Type) -> AbiClass {
                     Type::Int | Type::Bool => AbiClass::ScalarOption,
                     Type::Str => AbiClass::StrOption,
                     Type::List(elem) if is_c_abi_list_elem(elem) => AbiClass::ListOption,
-                    Type::Tuple(_) if is_c_abi_scalar_tuple_payload(inner) => AbiClass::TupleOption,
+                    Type::Tuple(_) if is_c_abi_tuple_payload(inner) => AbiClass::TupleOption,
                     Type::Struct { .. } if is_c_abi_struct_payload(inner) => AbiClass::StructOption,
                     Type::Vector { .. } if is_c_abi_scalar_vector_payload(inner) => {
                         AbiClass::VectorOption
@@ -708,7 +761,7 @@ fn c_abi_class(ty: &Type) -> AbiClass {
                 || (**ok == Type::Str && matches!(err.as_ref(), Type::Int | Type::Bool))
             {
                 AbiClass::MixedStrResult
-            } else if is_c_abi_scalar_tuple_payload(ok) && is_c_abi_scalar_tuple_payload(err) {
+            } else if is_c_abi_tuple_payload(ok) && is_c_abi_tuple_payload(err) {
                 AbiClass::TupleResult
             } else if is_c_abi_struct_payload(ok) && is_c_abi_struct_payload(err) {
                 AbiClass::StructResult
@@ -723,6 +776,7 @@ fn c_abi_class(ty: &Type) -> AbiClass {
             }
         }
         ty if is_c_abi_scalar_tuple(ty) => AbiClass::ScalarTuple,
+        ty if is_c_abi_affine_tuple(ty) => AbiClass::AffineTuple,
         ty if is_c_abi_scalar_struct(ty) => AbiClass::ScalarStruct,
         ty if is_c_abi_affine_struct(ty) => AbiClass::AffineUserStruct,
         ty if is_c_abi_scalar_vector(ty) => AbiClass::ScalarVector,
@@ -742,7 +796,7 @@ fn rust_abi_param_class(ty: &Type) -> AbiClass {
 }
 
 fn c_abi_ownership(ty: &Type, is_return: bool) -> AbiOwnership {
-    if is_c_abi_affine_struct_payload(ty) {
+    if is_c_abi_affine_struct_payload(ty) || is_c_abi_affine_tuple_payload(ty) {
         return if is_return {
             AbiOwnership::CallerOwned
         } else {
@@ -785,7 +839,8 @@ fn c_abi_ownership(ty: &Type, is_return: bool) -> AbiOwnership {
         | AbiClass::OptionStrResult
         | AbiClass::OptionStrResultOption
         | AbiClass::AffineUserEnum
-        | AbiClass::AffineUserStruct => {
+        | AbiClass::AffineUserStruct
+        | AbiClass::AffineTuple => {
             if is_return {
                 AbiOwnership::CallerOwned
             } else {
@@ -4360,6 +4415,45 @@ mod tests {
                     .is_err()
             );
         }
+        // D428: affine structural tuples and their Option/Result payloads are
+        // owned/caller-owned and list-admissible.
+        let int_str = Type::Tuple(vec![Type::Int, Type::Str]);
+        let str_bool = Type::Tuple(vec![Type::Str, Type::Bool]);
+        for (ty, class) in [
+            (int_str.clone(), AbiClass::AffineTuple),
+            (
+                Type::Option(Box::new(int_str.clone())),
+                AbiClass::TupleOption,
+            ),
+            (
+                Type::Result(Box::new(int_str.clone()), Box::new(str_bool.clone())),
+                AbiClass::TupleResult,
+            ),
+            (Type::List(Box::new(int_str.clone())), AbiClass::List),
+            (
+                Type::List(Box::new(Type::Option(Box::new(int_str.clone())))),
+                AbiClass::List,
+            ),
+        ] {
+            let affine_tuple = Function {
+                symbol: "octo_fn_affine_tuple".to_string(),
+                entry: 0,
+                params: vec![(VReg(0), ty.clone())],
+                ret_ty: ty.clone(),
+                blocks: vec![Block {
+                    id: 0,
+                    insts: Vec::new(),
+                    terminator: Terminator::Return(None),
+                }],
+            };
+            let sig = affine_tuple
+                .export_signature(AbiFlavor::C, "affine_tuple")
+                .expect("affine tuple C signature");
+            assert_eq!(sig.params[0].abi_class, class);
+            assert_eq!(sig.params[0].ownership, AbiOwnership::Owned);
+            assert_eq!(sig.ret_class, class);
+            assert_eq!(sig.ret_ownership, AbiOwnership::CallerOwned);
+        }
         // D352: lists of tuple-backed Option/Result rows use the List class.
         for list_ty in [
             Type::List(Box::new(Type::Option(Box::new(Type::Tuple(vec![
@@ -4389,12 +4483,12 @@ mod tests {
             assert_eq!(list_sig.ret_class, AbiClass::List);
         }
         for bad_ty in [
-            Type::Tuple(vec![Type::Int, Type::Str]),
+            Type::Tuple(vec![Type::Int, Type::Unit]),
             Type::Tuple(vec![Type::Int]),
-            Type::List(Box::new(Type::Tuple(vec![Type::Int, Type::Str]))),
+            Type::List(Box::new(Type::Tuple(vec![Type::Int, Type::Unit]))),
             Type::List(Box::new(Type::Option(Box::new(Type::Tuple(vec![
                 Type::Int,
-                Type::Str,
+                Type::Unit,
             ]))))),
             Type::List(Box::new(Type::Result(
                 Box::new(Type::Tuple(vec![Type::Int, Type::Bool])),

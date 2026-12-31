@@ -3782,7 +3782,12 @@ the worker execution breakdown.
    `Str` field as standalone values and list rows with `%T.CStructAffine_<Name>`
    memory rows, shared SysV placement, and LLVM/owned/wasm conversions;
    D427 extends that classification, row layout, and conversion to
-   affine-struct `Option`/`Result` values and list rows.
+   affine-struct `Option`/`Result` values and list rows; D428 extends it to
+   affine structural tuples with `Int`/`Bool`/`Str` leaves and at least one
+   `Str` leaf as standalone values, list elements, and `Option`/`Result`
+   payload values and list rows with `%T.CTupleAffine<W>` and widened
+   `%T.COptionTuple_A<W>`/`%T.CResultTuple_<OkTag>_<ErrTag>` rows, shared
+   SysV memory placement, and LLVM/owned/wasm conversions.
 3. **C8.3 profiles, targets, modules, native tests (P5–P8).** Forward
    `TargetProfile::clang_flags()` through owned assembly exe/library/link/
    rust-crate paths in `driver.rs` and remove owned profile gates in
@@ -3887,7 +3892,10 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    list-element C-ABI values across `abi.rs`/LLVM/owned/wasm; D427 extends
    shared `abi.rs`/LLVM/owned/wasm classification, row sizing, ownership
    transfer/cloning, and list-row conversion to `Option`/`Result` values and
-   rows over affine user structs.
+   rows over affine user structs; D428 extends the same classification,
+   `%T.CTupleAffine<W>` row layout, widened tuple-payload rows, ownership
+   transfer/cloning, and list-row conversion to affine structural tuples
+   with `Int`/`Bool`/`Str` leaves and at least one `Str` leaf.
 2. **C9.2 widen parameter/return budgets across backends.** Add SysV stack
    argument/return handling through shared `FnAbi` descriptors in LLVM and
    owned wrappers/calls, keep wasm flattening consistent, and remove
@@ -3994,7 +4002,15 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    `wasm_rec_res_echo`, `wasm_rec_res_make`, `wasm_rec_opt_rows_echo`,
    `wasm_rec_opt_rows_make`, `wasm_rec_res_rows_echo`, and
    `wasm_rec_res_rows_make` exports for affine-struct `Option`/`Result`
-   values and list rows with host checks and refreshed snapshots.
+   values and list rows with host checks and refreshed snapshots; D428 adds
+   `wasm_tup_echo`, `wasm_tup_make`, `wasm_tup_lit`,
+   `wasm_tup_nested_echo`, `wasm_tup_rows_echo`, `wasm_tup_rows_make`,
+   `wasm_tup_sum`, `wasm_tup_opt_echo`, `wasm_tup_opt_make`,
+   `wasm_tup_opt_lit`, `wasm_tup_opt_rows_echo`, `wasm_tup_opt_rows_make`,
+   `wasm_tup_res_echo`, `wasm_tup_res_make`, `wasm_tup_res_rows_echo`, and
+   `wasm_tup_res_rows_make` exports for affine structural tuple values,
+   `Option`/`Result` payloads, and list rows with host checks and refreshed
+   snapshots.
 
 ### C10 — Tooling, context interfaces, verification, benchmarks, and rollout
 

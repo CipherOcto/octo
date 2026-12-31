@@ -1140,6 +1140,12 @@ semantics, tests, and measurements.
      user-struct `Option`/`Result` payload values and list rows with
      `%T.COptionStruct_<Name>`/`%T.CResultStruct_<Ok>_<Err>` rows, shared
      `abi.rs` SysV memory placement, LLVM/owned/wasm conversions, and
+     differential/wasm fixtures, and D428 admits affine structural tuples
+     whose leaves are `Int`/`Bool`/`Str` with at least one `Str` leaf as
+     standalone C-ABI values, list elements, and `Option`/`Result` payload
+     values and list rows with `%T.CTupleAffine<W>` rows,
+     `%T.COptionTuple_A<W>`/`%T.CResultTuple_<OkTag>_<ErrTag>` widened rows,
+     shared `abi.rs` SysV memory placement, LLVM/owned/wasm conversions, and
      differential/wasm fixtures.
      The complete
      remaining owned-backend completeness inventory (structural capacity,

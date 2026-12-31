@@ -7490,6 +7490,358 @@ freeResRecRows(recResRowsMake);
 if (recResRowsMakeList.ptr) e.octo_free(recResRowsMakeList.ptr);
 e.octo_free(recResRowsMakeOut);
 
+// C ABI affine structural tuple values and list rows (D428).
+function readCTupPair(out, base = out) {
+  const view = new DataView(e.memory.buffer);
+  const a = Number(view.getBigInt64(base, true));
+  const ptr = Number(view.getBigInt64(base + 8, true));
+  const len = Number(view.getBigInt64(base + 16, true));
+  const text = len === 0 ? "" : decoder.decode(new Uint8Array(e.memory.buffer, ptr, len));
+  return { a, ptr, len, text };
+}
+function showTupPair(row) {
+  return `${row.a}:${row.text}`;
+}
+function allocTupRows(rows) {
+  const ptr = e.octo_alloc(BigInt(rows.length * 24));
+  rows.forEach((row, index) => {
+    const s = allocString(row[1]);
+    const base = ptr + index * 24;
+    const view = new DataView(e.memory.buffer);
+    view.setBigInt64(base, BigInt(row[0]), true);
+    view.setBigInt64(base + 8, BigInt(s.ptr), true);
+    view.setBigInt64(base + 16, BigInt(s.len), true);
+  });
+  return { ptr, len: rows.length };
+}
+function readTupRows(list) {
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    rows.push(readCTupPair(list.ptr + index * 24));
+  }
+  return rows;
+}
+function readTupOptRow(out) {
+  const view = new DataView(e.memory.buffer);
+  const tag = Number(view.getBigInt64(out, true));
+  if (tag !== 0) return { tag: 1, a: 0, ptr: 0, len: 0, text: "" };
+  const row = readCTupPair(out, out + 8);
+  return { tag: 0, ...row };
+}
+function showTupOpt(row) {
+  return row.tag === 0 ? `some:${row.a}:${row.text}` : "none";
+}
+function allocTupOptRows(rows) {
+  const ptr = e.octo_alloc(BigInt(rows.length * 32));
+  rows.forEach((row, index) => {
+    const base = ptr + index * 32;
+    const view = new DataView(e.memory.buffer);
+    if (row === null) {
+      view.setBigInt64(base, 1n, true);
+      view.setBigInt64(base + 8, 0n, true);
+      view.setBigInt64(base + 16, 0n, true);
+      view.setBigInt64(base + 24, 0n, true);
+    } else {
+      const s = allocString(row[1]);
+      view.setBigInt64(base, 0n, true);
+      view.setBigInt64(base + 8, BigInt(row[0]), true);
+      view.setBigInt64(base + 16, BigInt(s.ptr), true);
+      view.setBigInt64(base + 24, BigInt(s.len), true);
+    }
+  });
+  return { ptr, len: rows.length };
+}
+function readTupOptRows(list) {
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    rows.push(readTupOptRow(list.ptr + index * 32));
+  }
+  return rows;
+}
+function readTupResRow(out) {
+  const view = new DataView(e.memory.buffer);
+  const tag = Number(view.getBigInt64(out, true));
+  const w0 = Number(view.getBigInt64(out + 8, true));
+  const ptr = Number(view.getBigInt64(out + 16, true));
+  const len = Number(view.getBigInt64(out + 24, true));
+  const text = len === 0 ? "" : decoder.decode(new Uint8Array(e.memory.buffer, ptr, len));
+  return { tag: tag === 0 ? 0 : 1, w0, ptr, len, text };
+}
+function showTupRes(row) {
+  return `${row.tag === 0 ? "ok" : "err"}:${row.w0}:${row.text}`;
+}
+function allocTupResRows(rows) {
+  const ptr = e.octo_alloc(BigInt(rows.length * 32));
+  rows.forEach((row, index) => {
+    const s = allocString(row[2]);
+    const base = ptr + index * 32;
+    const view = new DataView(e.memory.buffer);
+    view.setBigInt64(base, BigInt(row[0]), true);
+    view.setBigInt64(base + 8, BigInt(row[1]), true);
+    view.setBigInt64(base + 16, BigInt(s.ptr), true);
+    view.setBigInt64(base + 24, BigInt(s.len), true);
+  });
+  return { ptr, len: rows.length };
+}
+function readTupResRows(list) {
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    rows.push(readTupResRow(list.ptr + index * 32));
+  }
+  return rows;
+}
+
+const tupEchoOut = e.octo_alloc(24n);
+const tupEchoName = allocString("hi");
+e.wasm_tup_echo(tupEchoOut, 3n, BigInt(tupEchoName.ptr), BigInt(tupEchoName.len));
+const tupEcho = readCTupPair(tupEchoOut);
+check(showTupPair(tupEcho) === "3:hi", `tup echo ${showTupPair(tupEcho)}`);
+console.log(`wasm_tup_echo=${showTupPair(tupEcho)}`);
+e.octo_free(tupEcho.ptr);
+e.octo_free(tupEchoOut);
+
+const tupMakeOut = e.octo_alloc(24n);
+const tupMakeName = allocString("mk");
+e.wasm_tup_make(tupMakeOut, 5n, tupMakeName.ptr, BigInt(tupMakeName.len));
+e.octo_free(tupMakeName.ptr);
+const tupMake = readCTupPair(tupMakeOut);
+check(showTupPair(tupMake) === "5:mk", `tup make ${showTupPair(tupMake)}`);
+console.log(`wasm_tup_make=${showTupPair(tupMake)}`);
+e.octo_free(tupMake.ptr);
+e.octo_free(tupMakeOut);
+
+const tupLitOut = e.octo_alloc(24n);
+e.wasm_tup_lit(tupLitOut);
+const tupLit = readCTupPair(tupLitOut);
+check(showTupPair(tupLit) === "7:lit", `tup lit ${showTupPair(tupLit)}`);
+console.log(`wasm_tup_lit=${showTupPair(tupLit)}`);
+e.octo_free(tupLit.ptr);
+e.octo_free(tupLitOut);
+
+const nestedOut = e.octo_alloc(32n);
+const nestedName = allocString("ns");
+e.wasm_tup_nested_echo(
+  nestedOut,
+  1n,
+  BigInt(nestedName.ptr),
+  BigInt(nestedName.len),
+  42n,
+);
+{
+  const view = new DataView(e.memory.buffer);
+  const flag = Number(view.getBigInt64(nestedOut, true));
+  const ptr = Number(view.getBigInt64(nestedOut + 8, true));
+  const len = Number(view.getBigInt64(nestedOut + 16, true));
+  const tail = Number(view.getBigInt64(nestedOut + 24, true));
+  const text = decoder.decode(new Uint8Array(e.memory.buffer, ptr, len));
+  check(flag === 1 && text === "ns" && tail === 42, `tup nested ${flag}:${text}:${tail}`);
+  console.log(`wasm_tup_nested_echo=${flag}:${text}:${tail}`);
+  e.octo_free(ptr);
+}
+e.octo_free(nestedOut);
+
+const tupRowsOut = e.octo_alloc(16n);
+const tupRowsInput = allocTupRows([
+  [1, "ab"],
+  [2, "lit"],
+]);
+e.wasm_tup_rows_echo(tupRowsOut, tupRowsInput.ptr, BigInt(tupRowsInput.len));
+const tupRowsEchoList = readCList(tupRowsOut);
+const tupRowsEcho = readTupRows(tupRowsEchoList);
+const tupRowsEchoText = tupRowsEcho.map(showTupPair).join(";");
+check(tupRowsEchoText === "1:ab;2:lit", `tup rows echo ${tupRowsEchoText}`);
+console.log(`wasm_tup_rows_echo=${tupRowsEchoText}`);
+for (const row of tupRowsEcho) e.octo_free(row.ptr);
+if (tupRowsEchoList.ptr) e.octo_free(tupRowsEchoList.ptr);
+e.octo_free(tupRowsOut);
+
+const tupRowsMakeOut = e.octo_alloc(16n);
+e.wasm_tup_rows_make(tupRowsMakeOut);
+const tupRowsMakeList = readCList(tupRowsMakeOut);
+const tupRowsMake = readTupRows(tupRowsMakeList);
+const tupRowsMakeText = tupRowsMake.map(showTupPair).join(";");
+check(tupRowsMakeText === "1:ab;2:lit", `tup rows make ${tupRowsMakeText}`);
+console.log(`wasm_tup_rows_make=${tupRowsMakeText}`);
+for (const row of tupRowsMake) e.octo_free(row.ptr);
+if (tupRowsMakeList.ptr) e.octo_free(tupRowsMakeList.ptr);
+e.octo_free(tupRowsMakeOut);
+
+const tupSumInput = allocTupRows([
+  [1, "ab"],
+  [2, "abc"],
+]);
+const tupSum = e.wasm_tup_sum(tupSumInput.ptr, BigInt(tupSumInput.len));
+check(tupSum === 8n, `tup sum ${tupSum}`);
+console.log(`wasm_tup_sum=${tupSum}`);
+
+const tupOptEchoOut = e.octo_alloc(32n);
+const tupOptEchoName = allocString("hi");
+e.wasm_tup_opt_echo(
+  tupOptEchoOut,
+  0n,
+  3n,
+  BigInt(tupOptEchoName.ptr),
+  BigInt(tupOptEchoName.len),
+);
+const tupOptEcho = readTupOptRow(tupOptEchoOut);
+check(showTupOpt(tupOptEcho) === "some:3:hi", `tup opt echo ${showTupOpt(tupOptEcho)}`);
+console.log(`wasm_tup_opt_echo=${showTupOpt(tupOptEcho)}`);
+e.octo_free(tupOptEcho.ptr);
+e.octo_free(tupOptEchoOut);
+
+const tupOptEchoNoneOut = e.octo_alloc(32n);
+e.wasm_tup_opt_echo(tupOptEchoNoneOut, 1n, 0n, 0n, 0n);
+const tupOptEchoNone = readTupOptRow(tupOptEchoNoneOut);
+check(tupOptEchoNone.tag === 1, `tup opt echo none ${tupOptEchoNone.tag}`);
+console.log(`wasm_tup_opt_echo_none=${showTupOpt(tupOptEchoNone)}`);
+e.octo_free(tupOptEchoNoneOut);
+
+const tupOptMakeOut = e.octo_alloc(32n);
+const tupOptMakeName = allocString("ok");
+e.wasm_tup_opt_make(
+  tupOptMakeOut,
+  5n,
+  tupOptMakeName.ptr,
+  BigInt(tupOptMakeName.len),
+);
+e.octo_free(tupOptMakeName.ptr);
+const tupOptMake = readTupOptRow(tupOptMakeOut);
+check(showTupOpt(tupOptMake) === "some:5:ok", `tup opt make ${showTupOpt(tupOptMake)}`);
+console.log(`wasm_tup_opt_make=${showTupOpt(tupOptMake)}`);
+e.octo_free(tupOptMake.ptr);
+e.octo_free(tupOptMakeOut);
+
+const tupOptLitOut = e.octo_alloc(32n);
+e.wasm_tup_opt_lit(tupOptLitOut);
+const tupOptLit = readTupOptRow(tupOptLitOut);
+check(showTupOpt(tupOptLit) === "some:4:lit", `tup opt lit ${showTupOpt(tupOptLit)}`);
+console.log(`wasm_tup_opt_lit=${showTupOpt(tupOptLit)}`);
+e.octo_free(tupOptLit.ptr);
+e.octo_free(tupOptLitOut);
+
+const tupOptRowsOut = e.octo_alloc(16n);
+const tupOptRowsInput = allocTupOptRows([
+  [1, "ab"],
+  null,
+  [2, "lit"],
+]);
+e.wasm_tup_opt_rows_echo(
+  tupOptRowsOut,
+  tupOptRowsInput.ptr,
+  BigInt(tupOptRowsInput.len),
+);
+const tupOptRowsEchoList = readCList(tupOptRowsOut);
+const tupOptRowsEcho = readTupOptRows(tupOptRowsEchoList);
+const tupOptRowsEchoText = tupOptRowsEcho.map(showTupOpt).join(";");
+check(tupOptRowsEchoText === "some:1:ab;none;some:2:lit", `tup opt rows echo ${tupOptRowsEchoText}`);
+console.log(`wasm_tup_opt_rows_echo=${tupOptRowsEchoText}`);
+for (const row of tupOptRowsEcho) if (row.ptr) e.octo_free(row.ptr);
+if (tupOptRowsEchoList.ptr) e.octo_free(tupOptRowsEchoList.ptr);
+e.octo_free(tupOptRowsOut);
+
+const tupOptRowsMakeOut = e.octo_alloc(16n);
+e.wasm_tup_opt_rows_make(tupOptRowsMakeOut);
+const tupOptRowsMakeList = readCList(tupOptRowsMakeOut);
+const tupOptRowsMake = readTupOptRows(tupOptRowsMakeList);
+const tupOptRowsMakeText = tupOptRowsMake.map(showTupOpt).join(";");
+check(tupOptRowsMakeText === "some:1:ab;none;some:2:lit", `tup opt rows make ${tupOptRowsMakeText}`);
+console.log(`wasm_tup_opt_rows_make=${tupOptRowsMakeText}`);
+for (const row of tupOptRowsMake) if (row.ptr) e.octo_free(row.ptr);
+if (tupOptRowsMakeList.ptr) e.octo_free(tupOptRowsMakeList.ptr);
+e.octo_free(tupOptRowsMakeOut);
+
+const tupResEchoOkOut = e.octo_alloc(32n);
+const tupResEchoOkName = allocString("ab");
+e.wasm_tup_res_echo(
+  tupResEchoOkOut,
+  0n,
+  2n,
+  BigInt(tupResEchoOkName.ptr),
+  BigInt(tupResEchoOkName.len),
+);
+const tupResEchoOk = readTupResRow(tupResEchoOkOut);
+check(showTupRes(tupResEchoOk) === "ok:2:ab", `tup res echo ok ${showTupRes(tupResEchoOk)}`);
+console.log(`wasm_tup_res_echo_ok=${showTupRes(tupResEchoOk)}`);
+e.octo_free(tupResEchoOk.ptr);
+e.octo_free(tupResEchoOkOut);
+
+const tupResEchoErrOut = e.octo_alloc(32n);
+const tupResEchoErrName = allocString("cd");
+e.wasm_tup_res_echo(
+  tupResEchoErrOut,
+  1n,
+  1n,
+  BigInt(tupResEchoErrName.ptr),
+  BigInt(tupResEchoErrName.len),
+);
+const tupResEchoErr = readTupResRow(tupResEchoErrOut);
+check(showTupRes(tupResEchoErr) === "err:1:cd", `tup res echo err ${showTupRes(tupResEchoErr)}`);
+console.log(`wasm_tup_res_echo_err=${showTupRes(tupResEchoErr)}`);
+e.octo_free(tupResEchoErr.ptr);
+e.octo_free(tupResEchoErrOut);
+
+const tupResMakeOkOut = e.octo_alloc(32n);
+const tupResMakeOkName = allocString("rm");
+e.wasm_tup_res_make(
+  tupResMakeOkOut,
+  1,
+  6n,
+  tupResMakeOkName.ptr,
+  BigInt(tupResMakeOkName.len),
+);
+e.octo_free(tupResMakeOkName.ptr);
+const tupResMakeOk = readTupResRow(tupResMakeOkOut);
+check(showTupRes(tupResMakeOk) === "ok:6:rm", `tup res make ok ${showTupRes(tupResMakeOk)}`);
+console.log(`wasm_tup_res_make_ok=${showTupRes(tupResMakeOk)}`);
+e.octo_free(tupResMakeOk.ptr);
+e.octo_free(tupResMakeOkOut);
+
+const tupResMakeErrOut = e.octo_alloc(32n);
+const tupResMakeErrName = allocString("re");
+e.wasm_tup_res_make(
+  tupResMakeErrOut,
+  0,
+  7n,
+  tupResMakeErrName.ptr,
+  BigInt(tupResMakeErrName.len),
+);
+e.octo_free(tupResMakeErrName.ptr);
+const tupResMakeErr = readTupResRow(tupResMakeErrOut);
+check(showTupRes(tupResMakeErr) === "err:1:re", `tup res make err ${showTupRes(tupResMakeErr)}`);
+console.log(`wasm_tup_res_make_err=${showTupRes(tupResMakeErr)}`);
+e.octo_free(tupResMakeErr.ptr);
+e.octo_free(tupResMakeErrOut);
+
+const tupResRowsOut = e.octo_alloc(16n);
+const tupResRowsInput = allocTupResRows([
+  [0, 3, "c"],
+  [1, 0, "d"],
+]);
+e.wasm_tup_res_rows_echo(
+  tupResRowsOut,
+  tupResRowsInput.ptr,
+  BigInt(tupResRowsInput.len),
+);
+const tupResRowsEchoList = readCList(tupResRowsOut);
+const tupResRowsEcho = readTupResRows(tupResRowsEchoList);
+const tupResRowsEchoText = tupResRowsEcho.map(showTupRes).join(";");
+check(tupResRowsEchoText === "ok:3:c;err:0:d", `tup res rows echo ${tupResRowsEchoText}`);
+console.log(`wasm_tup_res_rows_echo=${tupResRowsEchoText}`);
+for (const row of tupResRowsEcho) e.octo_free(row.ptr);
+if (tupResRowsEchoList.ptr) e.octo_free(tupResRowsEchoList.ptr);
+e.octo_free(tupResRowsOut);
+
+const tupResRowsMakeOut = e.octo_alloc(16n);
+e.wasm_tup_res_rows_make(tupResRowsMakeOut);
+const tupResRowsMakeList = readCList(tupResRowsMakeOut);
+const tupResRowsMake = readTupResRows(tupResRowsMakeList);
+const tupResRowsMakeText = tupResRowsMake.map(showTupRes).join(";");
+check(tupResRowsMakeText === "ok:3:cd;err:0:ef;ok:4:lit", `tup res rows make ${tupResRowsMakeText}`);
+console.log(`wasm_tup_res_rows_make=${tupResRowsMakeText}`);
+for (const row of tupResRowsMake) e.octo_free(row.ptr);
+if (tupResRowsMakeList.ptr) e.octo_free(tupResRowsMakeList.ptr);
+e.octo_free(tupResRowsMakeOut);
+
 e.octo_runtime_finish();
 console.log("wasm_finish=ok");
 

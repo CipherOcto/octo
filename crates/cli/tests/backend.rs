@@ -37211,3 +37211,424 @@ def main():
     let expected = "slot\nel\n105\nslot\nsm\n6\nchoice\na\ncs\nchoice\nb\n6\n4\nchoice\nb\n18\n8\nsec\n6\nes\nsec\n104\nts\nmix\n0\n7\nms\nmix\n0\n9\nmx\nsome\nsec\n104\nts\nnone\nsome\nsec\n18\nos\nok\nsec\n0\nro\nerr\nmix\n0\n11\ner\nrows\n1\nsec\n102\nh1\nrows\n2\nsec\n0\nra\nsec\n6\nrb\n";
     assert_eq!(stdout(&llvm_run), expected);
 }
+
+#[test]
+fn owned_library_exports_scalar_tuple_vectors() {
+    let temp = TempDir::new("library-scalar-tuple-vector");
+    let source = temp.path().join("owned_scalar_tuple_vector.octo");
+    fs::write(
+        &source,
+        r##"export "C" def t3_echo(x: (Vector[Int, 2], Int)) -> (Vector[Int, 2], Int):
+    return x
+
+export "C" def t3_make() -> (Vector[Int, 2], Int):
+    return ([4, 5], 6)
+
+export "C" def t3_desc(x: (Vector[Int, 2], Int)) -> Int:
+    return x.0[0] + x.0[1] + x.1
+
+export "C" def t4_echo(x: (Bool, Vector[Bool, 3])) -> (Bool, Vector[Bool, 3]):
+    return x
+
+export "C" def t4_make() -> (Bool, Vector[Bool, 3]):
+    return (True, [True, False, True])
+
+export "C" def t5_echo(x: ((Vector[Int, 2], Bool), Vector[Bool, 2])) -> ((Vector[Int, 2], Bool), Vector[Bool, 2]):
+    return x
+
+export "C" def t5_make() -> ((Vector[Int, 2], Bool), Vector[Bool, 2]):
+    return (([2, 3], False), [True, False])
+
+export "C" def opt_echo(x: Option[(Vector[Int, 2], Int)]) -> Option[(Vector[Int, 2], Int)]:
+    return x
+
+export "C" def opt_some() -> Option[(Vector[Int, 2], Int)]:
+    return Some(([7, 8], 9))
+
+export "C" def opt_none() -> Option[(Vector[Int, 2], Int)]:
+    o: Option[(Vector[Int, 2], Int)] = None
+    return o
+
+export "C" def res_echo(x: Result[(Vector[Int, 2], Int), (Bool, Vector[Int, 2])]) -> Result[(Vector[Int, 2], Int), (Bool, Vector[Int, 2])]:
+    return x
+
+export "C" def res_ok() -> Result[(Vector[Int, 2], Int), (Bool, Vector[Int, 2])]:
+    return Ok(([3, 4], 5))
+
+export "C" def res_err() -> Result[(Vector[Int, 2], Int), (Bool, Vector[Int, 2])]:
+    return Err((True, [6, 7]))
+
+export "C" def rows_echo(xs: List[(Vector[Bool, 2], Int)]) -> List[(Vector[Bool, 2], Int)]:
+    return xs
+
+export "C" def rows_make() -> List[(Vector[Bool, 2], Int)]:
+    return [([True, False], 11), ([False, True], 12)]
+"##,
+    )
+    .expect("write scalar tuple vector library fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let owned_archive = temp.path().join("libscalartvown.a");
+    let llvm_archive = temp.path().join("libscalartvllvm.a");
+    for (backend, archive) in [(Some("owned"), &owned_archive), (None, &llvm_archive)] {
+        let build = octo(backend)
+            .args([
+                "build",
+                source_str,
+                "--library",
+                "-o",
+                archive.to_str().unwrap(),
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "library build failed: {}",
+            stderr(&build)
+        );
+    }
+    let runtime = temp.path().join("libocto_runtime_host.a");
+    let runtime_build = octo(None)
+        .args(["runtime", "--host", "-o"])
+        .arg(&runtime)
+        .output()
+        .expect("octo runtime starts");
+    assert!(
+        runtime_build.status.success(),
+        "host runtime write failed: {}",
+        stderr(&runtime_build)
+    );
+    let host_source = temp.path().join("host.rs");
+    fs::write(
+        &host_source,
+        r##"#[repr(C)]
+#[derive(Clone, Copy)]
+struct T3 { w: [i64; 3] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct T4 { w: [i64; 4] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct T5 { w: [i64; 5] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct OptT3 { w: [i64; 4] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ResT3 { w: [i64; 4] }
+#[repr(C)]
+struct CList { ptr: *mut u8, len: i64 }
+unsafe extern "C" {
+    fn t3_echo(x: T3) -> T3;
+    fn t3_make() -> T3;
+    fn t3_desc(x: T3) -> i64;
+    fn t4_echo(x: T4) -> T4;
+    fn t4_make() -> T4;
+    fn t5_echo(x: T5) -> T5;
+    fn t5_make() -> T5;
+    fn opt_echo(x: OptT3) -> OptT3;
+    fn opt_some() -> OptT3;
+    fn opt_none() -> OptT3;
+    fn res_echo(x: ResT3) -> ResT3;
+    fn res_ok() -> ResT3;
+    fn res_err() -> ResT3;
+    fn rows_echo(xs: CList) -> CList;
+    fn rows_make() -> CList;
+    fn octo_alloc(size: i64) -> *mut u8;
+    fn octo_free(ptr: *mut u8);
+    fn octo_runtime_finish();
+}
+fn show(w: &[i64]) -> String {
+    w.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(",")
+}
+fn show_rows(ptr: *mut u8, len: i64) -> String {
+    let mut rows = Vec::new();
+    for i in 0..len as usize {
+        let row = unsafe { std::slice::from_raw_parts(ptr.add(i * 24) as *const i64, 3) };
+        rows.push(show(row));
+    }
+    format!("{len}:{}", rows.join(";"))
+}
+fn main() {
+    println!("t3_make={}", show(&unsafe { t3_make() }.w));
+    println!("t3_echo={}", show(&unsafe { t3_echo(T3 { w: [1, 2, 3] }) }.w));
+    println!("t3_desc={}", unsafe { t3_desc(T3 { w: [2, 3, 4] }) });
+    println!("t4_make={}", show(&unsafe { t4_make() }.w));
+    println!("t4_echo={}", show(&unsafe { t4_echo(T4 { w: [2, 9, 0, 5] }) }.w));
+    println!("t5_make={}", show(&unsafe { t5_make() }.w));
+    println!("t5_echo={}", show(&unsafe { t5_echo(T5 { w: [4, 5, 2, 1, 0] }) }.w));
+    println!("opt_some={}", show(&unsafe { opt_some() }.w));
+    println!("opt_none={}", show(&unsafe { opt_none() }.w));
+    println!("opt_echo_some={}", show(&unsafe { opt_echo(OptT3 { w: [0, 4, 5, 6] }) }.w));
+    println!("opt_echo_none={}", show(&unsafe { opt_echo(OptT3 { w: [1, 4, 5, 6] }) }.w));
+    println!("res_ok={}", show(&unsafe { res_ok() }.w));
+    println!("res_err={}", show(&unsafe { res_err() }.w));
+    println!("res_echo_ok={}", show(&unsafe { res_echo(ResT3 { w: [0, 7, 8, 9] }) }.w));
+    println!("res_echo_err={}", show(&unsafe { res_echo(ResT3 { w: [1, 3, 1, 2] }) }.w));
+    let rm = unsafe { rows_make() };
+    println!("rows_make={}", show_rows(rm.ptr, rm.len));
+    unsafe { octo_free(rm.ptr) };
+    let ptr = unsafe { octo_alloc(24 * 2) };
+    let r0: [i64; 3] = [2, 0, 17];
+    let r1: [i64; 3] = [0, 5, 19];
+    unsafe {
+        std::ptr::copy_nonoverlapping(r0.as_ptr() as *const u8, ptr, 24);
+        std::ptr::copy_nonoverlapping(r1.as_ptr() as *const u8, ptr.add(24), 24);
+    }
+    let re = unsafe { rows_echo(CList { ptr, len: 2 }) };
+    println!("rows_echo={}", show_rows(re.ptr, re.len));
+    unsafe { octo_free(re.ptr) };
+    unsafe { octo_runtime_finish() };
+}
+"##,
+    )
+    .expect("write scalar tuple vector host fixture");
+    let owned_host = compile_host_exe(&host_source, &temp, "static=scalartvown", "host-owned");
+    let llvm_host = compile_host_exe(&host_source, &temp, "static=scalartvllvm", "host-llvm");
+    let owned_ran = Command::new(&owned_host).output().expect("owned host runs");
+    let llvm_ran = Command::new(&llvm_host).output().expect("llvm host runs");
+    assert_eq!(
+        owned_ran.status.code(),
+        Some(0),
+        "owned stderr: {}",
+        stderr(&owned_ran)
+    );
+    assert_eq!(stderr(&owned_ran), "");
+    assert_eq!(
+        llvm_ran.status.code(),
+        Some(0),
+        "llvm stderr: {}",
+        stderr(&llvm_ran)
+    );
+    assert_eq!(stderr(&llvm_ran), "");
+    assert_eq!(
+        stdout(&owned_ran),
+        stdout(&llvm_ran),
+        "owned and LLVM library host outputs differ"
+    );
+    let expected = r##"t3_make=4,5,6
+t3_echo=1,2,3
+t3_desc=9
+t4_make=1,1,0,1
+t4_echo=1,1,0,1
+t5_make=2,3,0,1,0
+t5_echo=4,5,1,1,0
+opt_some=0,7,8,9
+opt_none=1,0,0,0
+opt_echo_some=0,4,5,6
+opt_echo_none=1,0,0,0
+res_ok=0,3,4,5
+res_err=1,1,6,7
+res_echo_ok=0,7,8,9
+res_echo_err=1,1,1,2
+rows_make=2:1,0,11;0,1,12
+rows_echo=2:1,0,17;0,1,19
+"##;
+    assert_eq!(stdout(&owned_ran), expected);
+    assert_eq!(stdout(&llvm_ran), expected);
+}
+
+#[test]
+fn owned_extern_c_scalar_tuple_vectors_match_llvm() {
+    let temp = TempDir::new("extern-scalar-tuple-vector");
+    let bridge_source = temp.path().join("bridge.rs");
+    fs::write(
+        &bridge_source,
+        r##"#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct T3 { pub w: [i64; 3] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct T4 { pub w: [i64; 4] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct T5 { pub w: [i64; 5] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct OptT3 { pub w: [i64; 4] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ResT3 { pub w: [i64; 4] }
+#[repr(C)]
+pub struct CList { pub ptr: *mut u8, pub len: i64 }
+unsafe extern "C" {
+    fn octo_alloc(size: i64) -> *mut u8;
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_tv_echo(x: T3) -> T3 { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_tv_make() -> T3 { T3 { w: [4, 5, 6] } }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_tv_bool_echo(x: T4) -> T4 { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_tv_nested_echo(x: T5) -> T5 { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_tv_opt_echo(x: OptT3) -> OptT3 { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_tv_res_echo(x: ResT3) -> ResT3 { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_tv_rows_echo(xs: CList) -> CList { xs }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_tv_rows_make() -> CList {
+    let ptr = unsafe { octo_alloc(48) };
+    let a: [i64; 3] = [2, 0, 7];
+    let b: [i64; 3] = [0, 0, 9];
+    unsafe {
+        std::ptr::copy_nonoverlapping(a.as_ptr() as *const u8, ptr, 24);
+        std::ptr::copy_nonoverlapping(b.as_ptr() as *const u8, ptr.add(24), 24);
+    }
+    CList { ptr, len: 2 }
+}
+"##,
+    )
+    .expect("write scalar tuple vector bridge fixture");
+    let bridge = temp.path().join("libscalartvbridge.so");
+    compile_bridge_cdylib(&bridge_source, &bridge);
+    let source = temp.path().join("extern_scalar_tuple_vector.octo");
+    fs::write(
+        &source,
+        r##"extern "C":
+    def rs_tv_echo(x: (Vector[Int, 2], Int)) -> (Vector[Int, 2], Int)
+    def rs_tv_make() -> (Vector[Int, 2], Int)
+    def rs_tv_bool_echo(x: (Bool, Vector[Bool, 3])) -> (Bool, Vector[Bool, 3])
+    def rs_tv_nested_echo(x: ((Vector[Int, 2], Bool), Vector[Bool, 2])) -> ((Vector[Int, 2], Bool), Vector[Bool, 2])
+    def rs_tv_opt_echo(x: Option[(Vector[Int, 2], Int)]) -> Option[(Vector[Int, 2], Int)]
+    def rs_tv_res_echo(x: Result[(Vector[Int, 2], Int), (Bool, Vector[Int, 2])]) -> Result[(Vector[Int, 2], Int), (Bool, Vector[Int, 2])]
+    def rs_tv_rows_echo(xs: List[(Vector[Bool, 2], Int)]) -> List[(Vector[Bool, 2], Int)]
+    def rs_tv_rows_make() -> List[(Vector[Bool, 2], Int)]
+
+def bit(b: Bool) -> Int:
+    if b:
+        return 1
+    return 0
+
+def show3(t: (Vector[Int, 2], Int)):
+    print("t3")
+    print(t.0[0])
+    print(t.0[1])
+    print(t.1)
+
+def show4(t: (Bool, Vector[Bool, 3])):
+    print("t4")
+    print(bit(t.0))
+    print(bit(t.1[0]))
+    print(bit(t.1[1]))
+    print(bit(t.1[2]))
+
+def show5(t: ((Vector[Int, 2], Bool), Vector[Bool, 2])):
+    print("t5")
+    print(t.0.0[0])
+    print(t.0.0[1])
+    print(bit(t.0.1))
+    print(bit(t.1[0]))
+    print(bit(t.1[1]))
+
+def show_opt(o: Option[(Vector[Int, 2], Int)]):
+    match o:
+        case Some(t):
+            print("some")
+            show3(t)
+        case None:
+            print("none")
+
+def show_res(r: Result[(Vector[Int, 2], Int), (Bool, Vector[Int, 2])]):
+    match r:
+        case Ok(t):
+            print("ok")
+            show3(t)
+        case Err(e):
+            print("err")
+            print(bit(e.0))
+            print(e.1[0])
+            print(e.1[1])
+
+def show_rows(xs: List[(Vector[Bool, 2], Int)]):
+    print("rows")
+    print(len(xs))
+    for i in 0..len(xs):
+        row: (Vector[Bool, 2], Int) = xs[i].clone()
+        print(bit(row.0[0]))
+        print(bit(row.0[1]))
+        print(row.1)
+
+def main():
+    show3(rs_tv_echo(([1, 2], 3)))
+    show3(rs_tv_make())
+    show4(rs_tv_bool_echo((True, [True, False, True])))
+    show5(rs_tv_nested_echo((([3, 4], False), [False, True])))
+    show_opt(rs_tv_opt_echo(Some(([5, 6], 7))))
+    show_opt(rs_tv_opt_echo(None))
+    show_res(rs_tv_res_echo(Ok(([8, 9], 10))))
+    show_res(rs_tv_res_echo(Err((True, [11, 12]))))
+    show_rows(rs_tv_rows_echo([([True, False], 13)]))
+    show_rows(rs_tv_rows_make())
+"##,
+    )
+    .expect("write scalar tuple vector extern fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let bridge_str = bridge.to_str().expect("utf-8 path");
+    let llvm_run = octo(None)
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("llvm run starts");
+    let owned_run = octo(Some("owned"))
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("owned run starts");
+    assert_eq!(
+        owned_run.status.code(),
+        llvm_run.status.code(),
+        "exit mismatch; owned stderr: {}",
+        stderr(&owned_run)
+    );
+    assert_eq!(stdout(&owned_run), stdout(&llvm_run), "stdout mismatch");
+    assert_eq!(stderr(&owned_run), stderr(&llvm_run), "stderr mismatch");
+    let expected = r##"t3
+1
+2
+3
+t3
+4
+5
+6
+t4
+1
+1
+0
+1
+t5
+3
+4
+0
+0
+1
+some
+t3
+5
+6
+7
+none
+ok
+t3
+8
+9
+10
+err
+1
+11
+12
+rows
+1
+1
+0
+13
+rows
+2
+1
+0
+7
+0
+0
+9
+"##;
+    assert_eq!(stdout(&llvm_run), expected);
+}

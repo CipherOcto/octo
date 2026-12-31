@@ -2770,7 +2770,7 @@ fn collect_c_abi_scalar_vectors(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<u
                 }
             }
         }
-        Ty::Tuple(elems) if is_c_abi_affine_tuple_type(ty) => {
+        Ty::Tuple(elems) if is_c_abi_affine_tuple_type(ty) || is_c_abi_scalar_tuple_type(ty) => {
             for elem in elems {
                 collect_c_abi_scalar_vectors(elem, defs, set);
             }
@@ -4246,8 +4246,9 @@ impl Codegen<'_> {
     }
 
     /// Rebuild an internal scalar structural tuple from its flattened C-ABI
-    /// words (D423), normalizing `Bool` leaves and recursing into nested
-    /// tuples.
+    /// words (D423, D445), normalizing `Bool` leaves, recursing into nested
+    /// tuples, and rebuilding fixed-width scalar vector elements from their
+    /// lanes.
     fn emit_octo_scalar_tuple_from_words(
         &mut self,
         ty: &Ty,
@@ -4282,6 +4283,13 @@ impl Codegen<'_> {
                 Ty::Tuple(_) => {
                     let nested = self.emit_octo_scalar_tuple_from_words(elem, words, offset);
                     (Type::from(llvm_ty(elem)), nested)
+                }
+                Ty::Vector(..) => {
+                    let lanes = crate::abi::c_abi_scalar_vector_lanes(elem);
+                    let slice: Vec<String> = words[*offset..*offset + lanes].to_vec();
+                    *offset += lanes;
+                    let vector = self.emit_octo_scalar_vector_from_words(elem, &slice);
+                    (Type::from(llvm_ty(elem)), vector)
                 }
                 _ => unreachable!("validated scalar tuple element"),
             };
@@ -7508,9 +7516,10 @@ impl Codegen<'_> {
     }
 
     /// Extract the normalized flattened `i64` fields of an internal scalar
-    /// structural tuple (D351, D420, D423): `Int` leaves pass through, `Bool`
-    /// leaves are zero-extended from `i1`, and nested tuples recurse in
-    /// flattening order.
+    /// structural tuple (D351, D420, D423, D445): `Int` leaves pass through,
+    /// `Bool` leaves are zero-extended from `i1`, nested tuples recurse in
+    /// flattening order, and fixed-width scalar vector elements flatten lane
+    /// by lane through the scalar vector row conversion.
     fn emit_cabi_scalar_tuple_fields(&mut self, ty: &Ty, value: &str) -> Vec<String> {
         let Ty::Tuple(elems) = ty else {
             unreachable!("C ABI scalar tuple conversion requires a tuple type");
@@ -7538,6 +7547,14 @@ impl Codegen<'_> {
                 }
                 Ty::Int => fields.push(raw),
                 Ty::Tuple(_) => fields.extend(self.emit_cabi_scalar_tuple_fields(elem, &raw)),
+                Ty::Vector(..) => {
+                    let converted = self.emit_cabi_scalar_vector_from_octo(elem, &raw);
+                    let cabi = cabi_scalar_vector_llvm(elem);
+                    let lanes = crate::abi::c_abi_scalar_vector_lanes(elem);
+                    for lane in 0..lanes {
+                        fields.push(self.emit_extract_cabi_flat_word(&cabi, &converted, lane));
+                    }
+                }
                 _ => unreachable!("validated scalar tuple element"),
             }
         }
@@ -20581,5 +20598,45 @@ def main():
         let wasm_library = crate::emit_wasm_library_ll(&program);
         assert!(wasm_library.contains("%T.CEnum_SE2 = type { i64, i64, i64, i64 }"));
         assert!(wasm_library.contains("\"wasm-export-name\"=\"slot_echo\""));
+    }
+
+    #[test]
+    fn emits_c_abi_scalar_tuple_vectors() {
+        let program = crate::compile_to_mir(
+            "extern \"C\":\n    def host_tv(x: (Vector[Int, 2], Int)) -> (Vector[Int, 2], Int)\n    def host_tv_bool(x: (Bool, Vector[Bool, 3])) -> (Bool, Vector[Bool, 3])\n    def host_tv_nested(x: ((Vector[Int, 2], Bool), Vector[Bool, 2])) -> ((Vector[Int, 2], Bool), Vector[Bool, 2])\n    def host_tv_opt(x: Option[(Vector[Int, 2], Int)]) -> Option[(Vector[Int, 2], Int)]\n    def host_tv_res(x: Result[(Vector[Int, 2], Int), (Bool, Vector[Bool, 3])]) -> Result[(Vector[Int, 2], Int), (Bool, Vector[Bool, 3])]\n    def host_tv_rows(xs: List[(Vector[Bool, 2], Int)]) -> List[(Vector[Bool, 2], Int)]\n\nexport \"C\" def echo_tv(x: (Vector[Int, 2], Int)) -> (Vector[Int, 2], Int):\n    return x\n\nexport \"C\" def make_tv() -> (Vector[Int, 2], Int):\n    return ([1, 2], 3)\n\nexport \"C\" def echo_tv_bool(x: (Bool, Vector[Bool, 3])) -> (Bool, Vector[Bool, 3]):\n    return x\n\nexport \"C\" def echo_tv_nested(x: ((Vector[Int, 2], Bool), Vector[Bool, 2])) -> ((Vector[Int, 2], Bool), Vector[Bool, 2]):\n    return x\n\nexport \"C\" def echo_tv_opt(x: Option[(Vector[Int, 2], Int)]) -> Option[(Vector[Int, 2], Int)]:\n    return x\n\nexport \"C\" def echo_tv_res(x: Result[(Vector[Int, 2], Int), (Bool, Vector[Bool, 3])]) -> Result[(Vector[Int, 2], Int), (Bool, Vector[Bool, 3])]:\n    return x\n\nexport \"C\" def echo_tv_rows(xs: List[(Vector[Bool, 2], Int)]) -> List[(Vector[Bool, 2], Int)]:\n    return xs\n\ndef main():\n    y: (Vector[Int, 2], Int) = host_tv(([1, 2], 3))\n    print(y.1)\n",
+            "test.octo",
+        )
+        .expect("compile scalar tuple vector C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.CTuple3 = type { i64, i64, i64 }"));
+        assert!(library.contains("%T.CTuple4 = type { i64, i64, i64, i64 }"));
+        assert!(library.contains("%T.CTuple5 = type { i64, i64, i64, i64, i64 }"));
+        assert!(library.contains("%T.CVector_2 = type { i64, i64 }"));
+        assert!(library.contains("%T.CVector_3 = type { i64, i64, i64 }"));
+        assert!(library.contains("%T.COptionTuple_3 = type { i64, i64, i64, i64 }"));
+        assert!(library.contains("%T.CResultTuple_3_4 = type { i64, i64, i64, i64, i64 }"));
+        assert!(library.contains("declare void @host_tv(ptr sret(%T.CTuple3)"));
+        assert!(library.contains("byval(%T.CTuple3)"));
+        assert!(library.contains("declare void @host_tv_bool(ptr sret(%T.CTuple4)"));
+        assert!(library.contains("byval(%T.CTuple4)"));
+        assert!(library.contains("declare void @host_tv_nested(ptr sret(%T.CTuple5)"));
+        assert!(library.contains("byval(%T.CTuple5)"));
+        assert!(library.contains("declare void @host_tv_opt(ptr sret(%T.COptionTuple_3)"));
+        assert!(library.contains("declare void @host_tv_res(ptr sret(%T.CResultTuple_3_4)"));
+        assert!(library.contains("declare %T.CList @host_tv_rows(%T.CList)"));
+        assert!(library.contains("define %T.CList @echo_tv_rows(%T.CList %arg0)"));
+        assert!(library.contains("extractelement <2 x i64>"));
+        assert!(library.contains("extractelement <3 x i1>"));
+        assert!(library.contains("insertelement <2 x i64>"));
+        assert!(library.contains("icmp ne i64"));
+        assert!(library.contains("zext i1"));
+        let executable = emit(&program);
+        assert!(executable.contains("%T.CTuple3 = type { i64, i64, i64 }"));
+        assert!(executable.contains("call void @host_tv(ptr sret(%T.CTuple3)"));
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(wasm_library.contains("%T.CTuple3 = type { i64, i64, i64 }"));
+        assert!(wasm_library.contains("%T.CVector_2 = type { i64, i64 }"));
+        assert!(wasm_library.contains("declare %T.CTuple3 @host_tv(%T.CTuple3)"));
+        assert!(wasm_library.contains("define %T.CTuple3 @echo_tv(%T.CTuple3 %arg0)"));
     }
 }

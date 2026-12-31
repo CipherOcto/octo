@@ -284,18 +284,21 @@ impl ExportSignature {
     }
 }
 
-/// True for a standalone scalar structural tuple (D349, D417, D423): at
-/// least two fields, each `Int`, `Bool`, or a nested scalar structural tuple
-/// of the same profile. Such tuples flatten to a `%T.CTuple<N>` C-ABI row
-/// with one qword per scalar leaf.
+/// True for a standalone scalar structural tuple (D349, D417, D423, D445):
+/// at least two fields, each `Int`, `Bool`, a nested scalar structural tuple
+/// of the same profile, or a fixed-width scalar vector. Such tuples flatten
+/// to a `%T.CTuple<N>` C-ABI row with one qword per scalar leaf or vector
+/// lane.
 fn is_c_abi_scalar_tuple(ty: &Type) -> bool {
     matches!(
         ty,
         Type::Tuple(elems)
             if elems.len() >= 2
-                && elems
-                    .iter()
-                    .all(|elem| matches!(elem, Type::Int | Type::Bool) || is_c_abi_scalar_tuple(elem))
+                && elems.iter().all(|elem| {
+                    matches!(elem, Type::Int | Type::Bool)
+                        || is_c_abi_scalar_vector(elem)
+                        || is_c_abi_scalar_tuple(elem)
+                })
     )
 }
 
@@ -6716,5 +6719,48 @@ mod tests {
         ] {
             assert_eq!(c_abi_class(&bad), AbiClass::Unsupported, "{bad}");
         }
+    }
+
+    #[test]
+    fn classifies_scalar_tuple_vectors() {
+        let int2 = Type::Vector {
+            elem: VectorElem::Int,
+            lanes: 2,
+        };
+        let t3 = Type::Tuple(vec![int2.clone(), Type::Int]);
+        assert!(is_c_abi_scalar_tuple(&t3));
+        assert_eq!(c_abi_class(&t3), AbiClass::ScalarTuple);
+        let func = Function {
+            symbol: "octo_fn_scalar_tuple_vec".to_string(),
+            entry: 0,
+            params: vec![(VReg(0), t3.clone())],
+            ret_ty: Type::Tuple(vec![
+                Type::Bool,
+                Type::Vector {
+                    elem: VectorElem::Bool,
+                    lanes: 3,
+                },
+            ]),
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let sig = func
+            .export_signature(AbiFlavor::C, "scalar_tuple_vec")
+            .expect("scalar tuple vector C signature");
+        assert_eq!(sig.params[0].abi_class, AbiClass::ScalarTuple);
+        assert_eq!(sig.params[0].ownership, AbiOwnership::Copy);
+        assert_eq!(sig.ret_class, AbiClass::ScalarTuple);
+        assert_eq!(sig.ret_ownership, AbiOwnership::Copy);
+        let bad = Type::Tuple(vec![
+            Type::Vector {
+                elem: VectorElem::Int,
+                lanes: 17,
+            },
+            Type::Int,
+        ]);
+        assert_eq!(c_abi_class(&bad), AbiClass::Unsupported);
     }
 }

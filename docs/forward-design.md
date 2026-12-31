@@ -2955,7 +2955,13 @@ changes them.
    LLVM/owned/wasm; D443 extends affine structural tuples to nested affine user
    struct and affine-payload user enum elements alongside scalar aggregate,
    affine tuple, and `Str` elements with recursive
-   struct/enum row words and conversion across LLVM/owned/wasm.
+   struct/enum row words and conversion across LLVM/owned/wasm; D444 extends
+   affine user structs, affine-payload user enums, and affine structural
+   tuples to scalar-payload user enum fields/elements with scalar-enum row
+   words, tag/`Bool` normalization, and zeroed inactive words across
+   LLVM/owned/wasm; D445 admits fixed-width scalar vectors as elements of
+   scalar structural tuples with lane-count row widths, vector C-row helpers,
+   and `Bool` lane normalization across LLVM/owned/wasm.
    D393
    removes the six-GP
    parameter limit for the existing classified C shapes through the shared
@@ -4054,7 +4060,11 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    conversion across LLVM/owned/wasm; D444 extends affine user structs,
    affine-payload user enums, and affine structural tuples to scalar-payload
    user enum fields/elements with scalar-enum row words, tag/`Bool`
-   normalization, and zeroed inactive words across LLVM/owned/wasm.
+   normalization, and zeroed inactive words across LLVM/owned/wasm; D445
+   admits fixed-width scalar vectors as elements of scalar structural tuples
+   (standalone values, list elements, and `Option`/`Result` payloads and rows
+   over those payloads) with lane-count row widths, vector C-row helpers, and
+   `Bool` lane normalization across LLVM/owned/wasm.
 2. **C9.2 widen parameter/return budgets across backends.** Add SysV stack
    argument/return handling through shared `FnAbi` descriptors in LLVM and
    owned wrappers/calls, keep wasm flattening consistent, and remove
@@ -4310,7 +4320,10 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    host checks and refreshed snapshots; D444 adds 12
    `wasm_aff_scalar_enum_*` exports for scalar-payload user enums as affine
    user struct fields, affine-payload user enum fields, and affine structural
-   tuple elements with host checks and refreshed snapshots.
+   tuple elements with host checks and refreshed snapshots; D445 adds 14
+   `wasm_scalar_tuple_vec_*` exports for fixed-width scalar vectors as
+   elements of scalar structural tuples (standalone, `Option`/`Result`
+   payloads and list rows) with host checks and refreshed snapshots.
 
 ### C10 — Tooling, context interfaces, verification, benchmarks, and rollout
 

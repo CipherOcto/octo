@@ -27404,4 +27404,46 @@ def main():
         }
         assert!(executable.contains("call octo_str_clone@PLT"));
     }
+
+    #[test]
+    fn lowers_c_abi_scalar_tuple_vectors_deterministically() {
+        let source = "extern \"C\":\n    def host_tv(x: (Vector[Int, 2], Int)) -> (Vector[Int, 2], Int)\n    def host_tv_bool(x: (Bool, Vector[Bool, 3])) -> (Bool, Vector[Bool, 3])\n    def host_tv_nested(x: ((Vector[Int, 2], Bool), Vector[Bool, 2])) -> ((Vector[Int, 2], Bool), Vector[Bool, 2])\n    def host_tv_opt(x: Option[(Vector[Int, 2], Int)]) -> Option[(Vector[Int, 2], Int)]\n    def host_tv_res(x: Result[(Vector[Int, 2], Int), (Bool, Vector[Bool, 3])]) -> Result[(Vector[Int, 2], Int), (Bool, Vector[Bool, 3])]\n    def host_tv_rows(xs: List[(Vector[Bool, 2], Int)]) -> List[(Vector[Bool, 2], Int)]\n\nexport \"C\" def echo_tv(x: (Vector[Int, 2], Int)) -> (Vector[Int, 2], Int):\n    return x\n\nexport \"C\" def make_tv() -> (Vector[Int, 2], Int):\n    return ([1, 2], 3)\n\nexport \"C\" def echo_tv_bool(x: (Bool, Vector[Bool, 3])) -> (Bool, Vector[Bool, 3]):\n    return x\n\nexport \"C\" def echo_tv_nested(x: ((Vector[Int, 2], Bool), Vector[Bool, 2])) -> ((Vector[Int, 2], Bool), Vector[Bool, 2]):\n    return x\n\nexport \"C\" def echo_tv_opt(x: Option[(Vector[Int, 2], Int)]) -> Option[(Vector[Int, 2], Int)]:\n    return x\n\nexport \"C\" def echo_tv_res(x: Result[(Vector[Int, 2], Int), (Bool, Vector[Bool, 3])]) -> Result[(Vector[Int, 2], Int), (Bool, Vector[Bool, 3])]:\n    return x\n\nexport \"C\" def echo_tv_rows(xs: List[(Vector[Bool, 2], Int)]) -> List[(Vector[Bool, 2], Int)]:\n    return xs\n\ndef main():\n    y: (Vector[Int, 2], Int) = host_tv(([1, 2], 3))\n    b: (Bool, Vector[Bool, 3]) = host_tv_bool((True, [True, False, True]))\n    n: ((Vector[Int, 2], Bool), Vector[Bool, 2]) = host_tv_nested((([1, 2], True), [True, False]))\n    o: Option[(Vector[Int, 2], Int)] = host_tv_opt(Some(([1, 2], 3)))\n    r: Result[(Vector[Int, 2], Int), (Bool, Vector[Bool, 3])] = host_tv_res(Ok(([1, 2], 3)))\n    rows: List[(Vector[Bool, 2], Int)] = host_tv_rows([([True, False], 4)])\n    print(y.1)\n    if b.0:\n        print(1)\n    if n.0.1:\n        print(2)\n    match o:\n        case Some(v):\n            print(v.1)\n        case None:\n            print(-1)\n    match r:\n        case Ok(v):\n            print(v.1)\n        case Err(e):\n            print(3)\n    print(len(rows))\n";
+        let program = compile(source);
+        let library = lower_library(&program).expect("scalar tuple vector exports lower");
+        let second = lower_library(&program).expect("scalar tuple vector exports lower twice");
+        assert_eq!(library, second);
+        for name in [
+            "echo_tv",
+            "make_tv",
+            "echo_tv_bool",
+            "echo_tv_nested",
+            "echo_tv_opt",
+            "echo_tv_res",
+            "echo_tv_rows",
+        ] {
+            assert!(
+                library.contains(&format!(".globl {name}\n.type {name}, @function\n{name}:")),
+                "missing wrapper {name}"
+            );
+        }
+        assert!(library.contains("setne r10b"));
+        assert!(library.contains("movzx r10d, r10b"));
+        assert!(!library.contains("call octo_str_clone@PLT"));
+        let executable = lower(&program).expect("scalar tuple vector externs lower");
+        let executable_second = lower(&program).expect("scalar tuple vector externs lower twice");
+        assert_eq!(executable, executable_second);
+        for symbol in [
+            "host_tv",
+            "host_tv_bool",
+            "host_tv_nested",
+            "host_tv_opt",
+            "host_tv_res",
+            "host_tv_rows",
+        ] {
+            assert!(
+                executable.contains(&format!("call {symbol}@PLT")),
+                "missing extern call {symbol}"
+            );
+        }
+    }
 }

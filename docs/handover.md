@@ -410,7 +410,13 @@ enum variant fields, and affine structural tuple elements alongside `Str` and
 scalar aggregate fields (scalar enum `%T.CEnum`/`%T.CEnum_<Name>` row words in
 widened affine rows, tag and `Bool` normalization, zeroed inactive words,
 recursive LLVM and owned conversion, resolver acceptance and updated hints,
-LLVM/owned differential fixtures) with 12 `wasm_aff_scalar_enum_*` exports.
+LLVM/owned differential fixtures) with 12 `wasm_aff_scalar_enum_*` exports, and
+D445 admits fixed-width scalar vectors as scalar structural tuple elements
+across standalone, list-element, and `Option`/`Result` payload/row C-ABI
+positions (lane-count `%T.CTuple<N>` row widths, vector C-row conversion,
+`Bool` lane normalization, recursive collector use, resolver acceptance and
+updated hints, LLVM/owned differential fixtures) with 14
+`wasm_scalar_tuple_vec_*` exports.
 
 The canonical pipeline is:
 
@@ -424,7 +430,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-31, current D444 suite):
+Measured on the current host (2026-12-31, current D445 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -444,13 +450,13 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 615 |
+| compiler unit tests | 620 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
 | trace cases | 48 |
 | prove cases | 240 |
-| wasm C exports | 603 |
+| wasm C exports | 617 |
 <!-- octo-dev counts end -->
 
 Self-contained verification commands:
@@ -2304,6 +2310,21 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   dedicated top-level struct/tuple option/result paths keep handling those
   outer shapes. C list strides are 40/32/48 bytes for 5/4/6-word rows
   against matching internal layout strides.
+- **Scalar structural tuple vector element pitfalls (D445):**
+  scalar structural tuple elements may be `Int`, `Bool`, a nested scalar
+  structural tuple, or a fixed-width scalar vector `Vector[Int|Bool, N]` with
+  `1 <= N <= 16`; `Vector[Str, N]`, `Option`/`Result`/`List` elements, and
+  out-of-range lanes remain rejected (out-of-range lanes fail with the resolver
+  `Type` `vector lane count` diagnostic, so negative tests accept either
+  diagnostic). A vector element contributes its lane count to
+  `c_abi_scalar_tuple_arity` and each `Bool` lane to
+  `c_abi_scalar_tuple_bool_leaves`, so `%T.CTuple<N>` rows widen to one word
+  per scalar leaf or vector lane and `Option`/`Result` rows widen accordingly.
+  LLVM `collect_c_abi_scalar_vectors` must recurse into scalar tuple elements
+  (`is_c_abi_affine_tuple_type(ty) || is_c_abi_scalar_tuple_type(ty)`) or
+  `%T.CVector_<N>` rows are missing. Owned needs no D445-specific row arm
+  because vectors already lower as inline qword lanes; do not assert absence
+  of `octo_free@PLT` in list-allocating owned fixtures.
 - **Affine scalar-payload user enum field/element pitfalls (D444):**
   scalar-payload user enums are admitted only as affine user struct fields,
   affine-payload user enum variant fields, and affine structural tuple
@@ -2884,7 +2905,10 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   3-word `%T.CEnum` rows, 5-word affine struct slots, 6-word affine enum and
   tuple rows, 7-word `Option` rows, and 40-byte C list strides for
   `(scalar enum, Str)` rows with flattened out-pointer-plus-row-word
-  arguments), use
+  arguments), and scalar structural tuples with fixed-width scalar vector
+  elements (D445: 3/4/5-word `%T.CTuple<N>` values, 4/5-word
+  `Option`/`Result` rows, and 24-byte C list strides with flattened
+  out-pointer-plus-row-word arguments), use
   the same 24-byte or widened out buffer convention and
   flattened `(tag, inner tag, payload)` JS arguments, normalizing outer/inner
   tags and `Bool` payloads and zeroing inactive `None` inner words in both
@@ -3367,10 +3391,15 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D444 is the latest recorded slice (scalar-payload user enums as affine user
-struct fields, affine-payload user enum variant fields, and affine structural
-tuple elements alongside `Str` and scalar aggregate fields: `%T.CEnum`/
-`%T.CEnum_<Name>` row words in widened affine rows, tag and `Bool`
+D445 is the latest recorded slice (fixed-width scalar vectors as scalar
+structural tuple elements in C-ABI positions: lane-count `%T.CTuple<N>` row
+widths, vector C-row conversion and collector recursion, `Bool` lane
+normalization, resolver acceptance and updated hints, LLVM/owned backend
+differential fixtures, and 14 new `wasm_scalar_tuple_vec_*` exports with host
+checks and refreshed snapshots), following D444 (scalar-payload user enums as
+affine user struct fields, affine-payload user enum variant fields, and affine
+structural tuple elements alongside `Str` and scalar aggregate fields:
+`%T.CEnum`/`%T.CEnum_<Name>` row words in widened affine rows, tag and `Bool`
 normalization, zeroed inactive words, recursive LLVM and owned conversion,
 resolver acceptance and updated hints, LLVM/owned backend differential
 fixtures, and 12 new `wasm_aff_scalar_enum_*` exports with host checks and

@@ -11814,6 +11814,142 @@ e.wasm_aff_scalar_enum_rows_make(wtrOut);
 }
 e.octo_free(wtrOut);
 
+// D445: fixed-width scalar vectors as elements of scalar structural tuples
+// in C-ABI positions (standalone, Option/Result payloads and list rows).
+function showWAsStvT3At(base) {
+  const w = readCWordsRow(base, 3);
+  return `t3(vec:${w[0]},${w[1]};${w[2]})`;
+}
+function showWAsStvT4At(base) {
+  const w = readCWordsRow(base, 4);
+  return `t4(${w[0]};vec:${w[1]},${w[2]},${w[3]})`;
+}
+function showWAsStvNestedAt(base) {
+  const w = readCWordsRow(base, 5);
+  return `nested(vec:${w[0]},${w[1]};${w[2]};vec:${w[3]},${w[4]})`;
+}
+function showWAsStvOptAt(base) {
+  const w = readCWordsRow(base, 4);
+  if (w[0] === 0) return `some[${showWAsStvT3At(base + 8)}]`;
+  return "none";
+}
+function showWAsStvResAt(base) {
+  const w = readCWordsRow(base, 5);
+  if (w[0] === 0) return `ok[${showWAsStvT3At(base + 8)}]`;
+  return `err[${showWAsStvT4At(base + 8)}]`;
+}
+function showWAsStvRows(list) {
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    rows.push(showWAsStvT3At(list.ptr + index * 24));
+  }
+  return `${list.len}:${rows.join(";")}`;
+}
+const stvOut = e.octo_alloc(64n);
+e.wasm_scalar_tuple_vec_t3_make(stvOut);
+{
+  const got = showWAsStvT3At(stvOut);
+  check(got === "t3(vec:4,5;9)", `scalar tuple vec t3 make ${got}`);
+  console.log(`wasm_scalar_tuple_vec_t3_make=${got}`);
+}
+e.wasm_scalar_tuple_vec_t3_echo(stvOut, 7n, -2n, 11n);
+{
+  const got = showWAsStvT3At(stvOut);
+  check(got === "t3(vec:7,-2;11)", `scalar tuple vec t3 echo ${got}`);
+  console.log(`wasm_scalar_tuple_vec_t3_echo=${got}`);
+}
+e.wasm_scalar_tuple_vec_t4_make(stvOut);
+{
+  const got = showWAsStvT4At(stvOut);
+  check(got === "t4(1;vec:1,0,1)", `scalar tuple vec t4 make ${got}`);
+  console.log(`wasm_scalar_tuple_vec_t4_make=${got}`);
+}
+e.wasm_scalar_tuple_vec_t4_echo(stvOut, 5n, 0n, 2n, 9n);
+{
+  const got = showWAsStvT4At(stvOut);
+  check(got === "t4(1;vec:0,1,1)", `scalar tuple vec t4 norm ${got}`);
+  console.log(`wasm_scalar_tuple_vec_t4_norm=${got}`);
+}
+e.wasm_scalar_tuple_vec_nested_make(stvOut);
+{
+  const got = showWAsStvNestedAt(stvOut);
+  check(got === "nested(vec:6,7;1;vec:1,0)", `scalar tuple vec nested make ${got}`);
+  console.log(`wasm_scalar_tuple_vec_nested_make=${got}`);
+}
+e.wasm_scalar_tuple_vec_nested_echo(stvOut, 0n, 0n, 7n, 3n, 8n);
+{
+  const got = showWAsStvNestedAt(stvOut);
+  check(got === "nested(vec:0,0;1;vec:1,1)", `scalar tuple vec nested norm ${got}`);
+  console.log(`wasm_scalar_tuple_vec_nested_norm=${got}`);
+}
+e.wasm_scalar_tuple_vec_opt_make(stvOut);
+{
+  const got = showWAsStvOptAt(stvOut);
+  check(got === "some[t3(vec:3,8;5)]", `scalar tuple vec opt make ${got}`);
+  console.log(`wasm_scalar_tuple_vec_opt_make=${got}`);
+}
+e.wasm_scalar_tuple_vec_opt_none(stvOut);
+{
+  const got = showWAsStvOptAt(stvOut);
+  check(got === "none", `scalar tuple vec opt none ${got}`);
+  console.log(`wasm_scalar_tuple_vec_opt_none=${got}`);
+}
+e.wasm_scalar_tuple_vec_opt_echo(stvOut, 0n, 6n, 7n, 8n);
+{
+  const got = showWAsStvOptAt(stvOut);
+  check(got === "some[t3(vec:6,7;8)]", `scalar tuple vec opt echo ${got}`);
+  console.log(`wasm_scalar_tuple_vec_opt_echo=${got}`);
+}
+e.wasm_scalar_tuple_vec_opt_echo(stvOut, 1n, 0n, 0n, 0n);
+{
+  const got = showWAsStvOptAt(stvOut);
+  check(got === "none", `scalar tuple vec opt echo none ${got}`);
+  console.log(`wasm_scalar_tuple_vec_opt_echo_none=${got}`);
+}
+e.wasm_scalar_tuple_vec_res_ok(stvOut);
+{
+  const got = showWAsStvResAt(stvOut);
+  check(got === "ok[t3(vec:2,6;4)]", `scalar tuple vec res ok ${got}`);
+  console.log(`wasm_scalar_tuple_vec_res_ok=${got}`);
+}
+e.wasm_scalar_tuple_vec_res_err(stvOut);
+{
+  const got = showWAsStvResAt(stvOut);
+  check(got === "err[t4(0;vec:0,1,0)]", `scalar tuple vec res err ${got}`);
+  console.log(`wasm_scalar_tuple_vec_res_err=${got}`);
+}
+e.wasm_scalar_tuple_vec_res_echo(stvOut, 0n, 9n, -2n, 3n, 99n);
+{
+  const got = showWAsStvResAt(stvOut);
+  check(got === "ok[t3(vec:9,-2;3)]", `scalar tuple vec res echo ok ${got}`);
+  console.log(`wasm_scalar_tuple_vec_res_echo_ok=${got}`);
+}
+e.wasm_scalar_tuple_vec_res_echo(stvOut, 1n, 5n, 2n, 9n, 7n);
+{
+  const got = showWAsStvResAt(stvOut);
+  check(got === "err[t4(1;vec:1,1,1)]", `scalar tuple vec res echo err norm ${got}`);
+  console.log(`wasm_scalar_tuple_vec_res_echo_err_norm=${got}`);
+}
+e.wasm_scalar_tuple_vec_rows_make(stvOut);
+{
+  const list = readCList(stvOut);
+  const got = showWAsStvRows(list);
+  check(got === "2:t3(vec:1,2;3);t3(vec:4,5;6)", `scalar tuple vec rows make ${got}`);
+  console.log(`wasm_scalar_tuple_vec_rows_make=${got}`);
+  if (list.ptr) e.octo_free(list.ptr);
+}
+{
+  const rows = allocQwordRows([[7, 8, 9], [0, 0, 0]], 3);
+  e.wasm_scalar_tuple_vec_rows_echo(stvOut, rows.ptr, BigInt(rows.len));
+  const list = readCList(stvOut);
+  const got = showWAsStvRows(list);
+  check(got === "2:t3(vec:7,8;9);t3(vec:0,0;0)", `scalar tuple vec rows echo ${got}`);
+  console.log(`wasm_scalar_tuple_vec_rows_echo=${got}`);
+  if (list.ptr) e.octo_free(list.ptr);
+}
+e.octo_free(stvOut);
+
+
 e.octo_free(wnOut);
 
 e.octo_free(nsOut);

@@ -1218,7 +1218,10 @@ semantics, tests, and measurements.
      affine user struct fields, affine-payload user enum fields, and affine
      structural tuple elements with `%T.CEnum`/`%T.CEnum_<Name>` row words,
      tag/`Bool` normalization, LLVM/owned differential fixtures, and wasm
-     fixtures.
+     fixtures, and D445 admits fixed-width scalar vectors as scalar structural
+     tuple elements in C-ABI positions with lane-count row widths, vector
+     C-row conversion, `Bool` lane normalization, LLVM/owned differential
+     fixtures, and wasm fixtures.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

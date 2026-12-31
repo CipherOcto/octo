@@ -459,6 +459,16 @@
     predicates and widths and converts nested scalar enums with
     `emit_nested_scalar_user_enum_row_at`, using only `r9`/`r11` scratch so
     nested base registers survive.
+  - D445 admits fixed-width scalar vectors (`Vector[Int|Bool, N]`, `1 <= N <= 16`)
+    as scalar structural tuple elements. `abi.rs` `is_c_abi_scalar_tuple_type`
+    accepts vector elements and `c_abi_scalar_tuple_arity`/
+    `c_abi_scalar_tuple_bool_leaves` add one word per vector lane (Bool lanes
+    marked as bool leaves); `machine_ir.rs` and `resolve.rs` mirror the profile
+    and hints. LLVM converts vector elements via
+    `emit_cabi_scalar_vector_from_octo`/`emit_octo_scalar_vector_from_words`,
+    extracts lanes with `emit_extract_cabi_flat_word`, and recurses
+    `collect_c_abi_scalar_vectors` through scalar tuples. Owned `x86_64.rs`
+    needs no D445-specific row arm because vectors are inline qword lanes.
   - D435 extends scalar user structs to nested scalar user struct, scalar
     structural tuple, and fixed-width scalar vector fields (`1 <= N <= 16`).
     `abi.rs` adds leaf-count descriptors

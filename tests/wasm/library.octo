@@ -2936,3 +2936,48 @@ export "C" def wasm_aff_scalar_enum_rows_make() -> List[(WAsFlag, Str)]:
 
 export "C" def wasm_aff_scalar_enum_rows_echo(xs: List[(WAsFlag, Str)]) -> List[(WAsFlag, Str)]:
     return xs
+
+export "C" def wasm_scalar_tuple_vec_t3_make() -> (Vector[Int, 2], Int):
+    return ([4, 5], 9)
+
+export "C" def wasm_scalar_tuple_vec_t3_echo(x: (Vector[Int, 2], Int)) -> (Vector[Int, 2], Int):
+    return x
+
+export "C" def wasm_scalar_tuple_vec_t4_make() -> (Bool, Vector[Bool, 3]):
+    v: Vector[Bool, 3] = [True, False, True]
+    return (True, v)
+
+export "C" def wasm_scalar_tuple_vec_t4_echo(x: (Bool, Vector[Bool, 3])) -> (Bool, Vector[Bool, 3]):
+    return x
+
+export "C" def wasm_scalar_tuple_vec_nested_make() -> ((Vector[Int, 2], Bool), Vector[Bool, 2]):
+    return (([6, 7], True), [True, False])
+
+export "C" def wasm_scalar_tuple_vec_nested_echo(x: ((Vector[Int, 2], Bool), Vector[Bool, 2])) -> ((Vector[Int, 2], Bool), Vector[Bool, 2]):
+    return x
+
+export "C" def wasm_scalar_tuple_vec_opt_make() -> Option[(Vector[Int, 2], Int)]:
+    return Some(([3, 8], 5))
+
+export "C" def wasm_scalar_tuple_vec_opt_none() -> Option[(Vector[Int, 2], Int)]:
+    o: Option[(Vector[Int, 2], Int)] = None
+    return o
+
+export "C" def wasm_scalar_tuple_vec_opt_echo(x: Option[(Vector[Int, 2], Int)]) -> Option[(Vector[Int, 2], Int)]:
+    return x
+
+export "C" def wasm_scalar_tuple_vec_res_ok() -> Result[(Vector[Int, 2], Int), (Bool, Vector[Bool, 3])]:
+    return Ok(([2, 6], 4))
+
+export "C" def wasm_scalar_tuple_vec_res_err() -> Result[(Vector[Int, 2], Int), (Bool, Vector[Bool, 3])]:
+    v: Vector[Bool, 3] = [False, True, False]
+    return Err((False, v))
+
+export "C" def wasm_scalar_tuple_vec_res_echo(x: Result[(Vector[Int, 2], Int), (Bool, Vector[Bool, 3])]) -> Result[(Vector[Int, 2], Int), (Bool, Vector[Bool, 3])]:
+    return x
+
+export "C" def wasm_scalar_tuple_vec_rows_make() -> List[(Vector[Int, 2], Int)]:
+    return [([1, 2], 3), ([4, 5], 6)]
+
+export "C" def wasm_scalar_tuple_vec_rows_echo(xs: List[(Vector[Int, 2], Int)]) -> List[(Vector[Int, 2], Int)]:
+    return xs

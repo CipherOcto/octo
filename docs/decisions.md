@@ -23244,3 +23244,15 @@ Solution implemented in the driver/compiler:
 - **Tests:** devtool integration suite green (new `octo-fuzz-v1:59:0:operators:3` replay across engines plus existing fourteen families), compiler unit tests unchanged at 668, and the workspace/Clang matrix gates green.
 - **Non-goals kept:** no new language syntax, proof/optimizer change, backend/ABI change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/forward-design.md` §14 C10.3 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, fuzz-family pitfall, and immediate next slice, `crates/devtool/guides/tooling.md` family list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D479 — Canonical meta expression encoding and decoding — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add `MetaExpr::canonical_record`/`encode_canonical`/`digest_hex`/`decode_canonical` over versioned `octo-meta-expr-v1` records with a single `expr` field.
+  - Tag every expression variant (`int`/`bool`/`str`/`list`/`tuple`/`record`/`unary`/`binary`/`if`/`list_index`/`tuple_index`/`record_field`/`decl`/`builtin`/`syntax`/`splice`/`hygiene`), encoding enum spellings as canonical text, tuple indices as decimal text, and syntax values with the D475 syntax record.
+  - Strictly decode with field-order, enum-spelling, nested-syntax, and re-encode-equality validation, rendering failures through `MetaExprDecodeError { Canonical, Structure }`; invalid tuple indices are structure errors.
+  - Keep encoding/decoding library-only: no source syntax, evaluation caching, pipeline wiring, or compiler behavior change.
+- **Implementation:** `crates/compiler/src/meta.rs` adds `META_EXPR_VERSION`, `MetaExprDecodeError`, canonical expression helpers, `MetaExpr` canonical methods, and unit tests; `crates/devtool/tests/devtool.rs` updates the compiler unit-test count.
+- **Tests:** compiler unit tests 669 passing (new `meta_expressions_encode_and_decode_canonically` covers every expression variant, deterministic digests, wrong version, swapped field order, unknown expression kind/splice position/declaration kind, non-record syntax values, and truncation, plus existing meta/schema tests).
+- **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, evaluation result caching, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` canonical-meta-expression paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

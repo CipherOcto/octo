@@ -45,6 +45,9 @@ pub const META_MANIFEST_CACHE_DIR: &str = "meta-manifests";
 /// Version string for canonical meta value artifacts (D475).
 pub const META_VALUE_VERSION: &str = "octo-meta-value-v1";
 
+/// Version string for canonical meta expression artifacts (D479).
+pub const META_EXPR_VERSION: &str = "octo-meta-expr-v1";
+
 /// Subdirectory of the shared cache root holding canonical meta values (D477).
 pub const META_VALUE_CACHE_DIR: &str = "meta-values";
 
@@ -2001,6 +2004,442 @@ impl MetaExpr {
     }
 }
 
+/// Deterministic failure decoding a canonical meta expression (D479).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MetaExprDecodeError {
+    Canonical(CanonicalDecodeError),
+    Structure(String),
+}
+
+impl MetaExprDecodeError {
+    pub fn render(&self) -> String {
+        match self {
+            MetaExprDecodeError::Canonical(error) => error.render(),
+            MetaExprDecodeError::Structure(message) => {
+                format!("meta expression decode error: {message}")
+            }
+        }
+    }
+}
+
+impl From<MetaValueDecodeError> for MetaExprDecodeError {
+    fn from(error: MetaValueDecodeError) -> Self {
+        match error {
+            MetaValueDecodeError::Canonical(error) => MetaExprDecodeError::Canonical(error),
+            MetaValueDecodeError::Structure(message) => MetaExprDecodeError::Structure(message),
+        }
+    }
+}
+
+fn expr_structure(message: impl Into<String>) -> MetaExprDecodeError {
+    MetaExprDecodeError::Structure(message.into())
+}
+
+fn meta_expr_canonical(expr: &MetaExpr) -> CanonicalValue {
+    match expr {
+        MetaExpr::Int(int) => CanonicalValue::record([
+            ("kind", CanonicalValue::Text("int".to_string())),
+            ("value", CanonicalValue::Int(*int)),
+        ]),
+        MetaExpr::Bool(flag) => CanonicalValue::record([
+            ("kind", CanonicalValue::Text("bool".to_string())),
+            ("value", CanonicalValue::Bool(*flag)),
+        ]),
+        MetaExpr::Str(text) => CanonicalValue::record([
+            ("kind", CanonicalValue::Text("str".to_string())),
+            ("value", CanonicalValue::Text(text.clone())),
+        ]),
+        MetaExpr::List(exprs) => CanonicalValue::record([
+            ("kind", CanonicalValue::Text("list".to_string())),
+            (
+                "items",
+                CanonicalValue::List(exprs.iter().map(meta_expr_canonical).collect()),
+            ),
+        ]),
+        MetaExpr::Tuple(exprs) => CanonicalValue::record([
+            ("kind", CanonicalValue::Text("tuple".to_string())),
+            (
+                "items",
+                CanonicalValue::List(exprs.iter().map(meta_expr_canonical).collect()),
+            ),
+        ]),
+        MetaExpr::Record(fields) => CanonicalValue::record([
+            ("kind", CanonicalValue::Text("record".to_string())),
+            (
+                "fields",
+                CanonicalValue::List(
+                    fields
+                        .iter()
+                        .map(|(name, expr)| {
+                            CanonicalValue::record([
+                                ("name", CanonicalValue::Text(name.clone())),
+                                ("expr", meta_expr_canonical(expr)),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+        ]),
+        MetaExpr::Unary { op, expr } => CanonicalValue::record([
+            ("kind", CanonicalValue::Text("unary".to_string())),
+            ("op", CanonicalValue::Text(op.symbol().to_string())),
+            ("expr", meta_expr_canonical(expr)),
+        ]),
+        MetaExpr::Binary { op, lhs, rhs } => CanonicalValue::record([
+            ("kind", CanonicalValue::Text("binary".to_string())),
+            ("op", CanonicalValue::Text(op.symbol().to_string())),
+            ("lhs", meta_expr_canonical(lhs)),
+            ("rhs", meta_expr_canonical(rhs)),
+        ]),
+        MetaExpr::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => CanonicalValue::record([
+            ("kind", CanonicalValue::Text("if".to_string())),
+            ("cond", meta_expr_canonical(cond)),
+            ("then", meta_expr_canonical(then_branch)),
+            ("else", meta_expr_canonical(else_branch)),
+        ]),
+        MetaExpr::ListIndex { base, index } => CanonicalValue::record([
+            ("kind", CanonicalValue::Text("list_index".to_string())),
+            ("base", meta_expr_canonical(base)),
+            ("index", meta_expr_canonical(index)),
+        ]),
+        MetaExpr::TupleIndex { base, index } => CanonicalValue::record([
+            ("kind", CanonicalValue::Text("tuple_index".to_string())),
+            ("base", meta_expr_canonical(base)),
+            ("index", CanonicalValue::Text(index.to_string())),
+        ]),
+        MetaExpr::RecordField { base, field } => CanonicalValue::record([
+            ("kind", CanonicalValue::Text("record_field".to_string())),
+            ("base", meta_expr_canonical(base)),
+            ("field", CanonicalValue::Text(field.clone())),
+        ]),
+        MetaExpr::Decl { name, kind, field } => CanonicalValue::record([
+            ("kind", CanonicalValue::Text("decl".to_string())),
+            ("name", CanonicalValue::Text(name.clone())),
+            (
+                "decl_kind",
+                CanonicalValue::Text(kind.map(DeclKind::as_str).unwrap_or("").to_string()),
+            ),
+            ("field", CanonicalValue::Text(field.as_str().to_string())),
+        ]),
+        MetaExpr::Builtin { builtin, args } => CanonicalValue::record([
+            ("kind", CanonicalValue::Text("builtin".to_string())),
+            (
+                "builtin",
+                CanonicalValue::Text(builtin.as_str().to_string()),
+            ),
+            (
+                "args",
+                CanonicalValue::List(args.iter().map(meta_expr_canonical).collect()),
+            ),
+        ]),
+        MetaExpr::Syntax(syntax) => CanonicalValue::record([
+            ("kind", CanonicalValue::Text("syntax".to_string())),
+            (
+                "syntax",
+                meta_value_canonical(&MetaValue::Syntax(syntax.clone())),
+            ),
+        ]),
+        MetaExpr::Splice { position, value } => CanonicalValue::record([
+            ("kind", CanonicalValue::Text("splice".to_string())),
+            (
+                "position",
+                CanonicalValue::Text(position.as_str().to_string()),
+            ),
+            ("value", meta_expr_canonical(value)),
+        ]),
+        MetaExpr::Hygiene { value } => CanonicalValue::record([
+            ("kind", CanonicalValue::Text("hygiene".to_string())),
+            ("value", meta_expr_canonical(value)),
+        ]),
+    }
+}
+
+fn decode_meta_decl_kind(text: &str) -> Result<DeclKind, MetaExprDecodeError> {
+    match text {
+        "const" => Ok(DeclKind::Const),
+        "function" => Ok(DeclKind::Function),
+        "struct" => Ok(DeclKind::Struct),
+        "enum" => Ok(DeclKind::Enum),
+        "trait" => Ok(DeclKind::Trait),
+        "impl" => Ok(DeclKind::Impl),
+        "test" => Ok(DeclKind::Test),
+        other => Err(expr_structure(format!(
+            "unknown declaration kind `{other}`"
+        ))),
+    }
+}
+
+fn decode_meta_decl_field(text: &str) -> Result<MetaDeclField, MetaExprDecodeError> {
+    match text {
+        "exists" => Ok(MetaDeclField::Exists),
+        "kind" => Ok(MetaDeclField::Kind),
+        "visible" => Ok(MetaDeclField::Visible),
+        "field_count" => Ok(MetaDeclField::FieldCount),
+        "variant_count" => Ok(MetaDeclField::VariantCount),
+        "method_count" => Ok(MetaDeclField::MethodCount),
+        "attribute_count" => Ok(MetaDeclField::AttributeCount),
+        "attribute_names" => Ok(MetaDeclField::AttributeNames),
+        other => Err(expr_structure(format!(
+            "unknown declaration field `{other}`"
+        ))),
+    }
+}
+
+fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
+    match text {
+        "len" => Ok(MetaBuiltin::Len),
+        "abs" => Ok(MetaBuiltin::Abs),
+        "min" => Ok(MetaBuiltin::Min),
+        "max" => Ok(MetaBuiltin::Max),
+        "to_str" => Ok(MetaBuiltin::ToStr),
+        "contains" => Ok(MetaBuiltin::Contains),
+        other => Err(expr_structure(format!("unknown builtin `{other}`"))),
+    }
+}
+
+fn decode_meta_unary_op(text: &str) -> Result<MetaUnaryOp, MetaExprDecodeError> {
+    match text {
+        "-" => Ok(MetaUnaryOp::Neg),
+        "not" => Ok(MetaUnaryOp::Not),
+        other => Err(expr_structure(format!("unknown unary operator `{other}`"))),
+    }
+}
+
+fn decode_meta_binary_op(text: &str) -> Result<MetaBinaryOp, MetaExprDecodeError> {
+    match text {
+        "+" => Ok(MetaBinaryOp::Add),
+        "-" => Ok(MetaBinaryOp::Sub),
+        "*" => Ok(MetaBinaryOp::Mul),
+        "/" => Ok(MetaBinaryOp::Div),
+        "%" => Ok(MetaBinaryOp::Mod),
+        "==" => Ok(MetaBinaryOp::Eq),
+        "!=" => Ok(MetaBinaryOp::Ne),
+        "<" => Ok(MetaBinaryOp::Lt),
+        "<=" => Ok(MetaBinaryOp::Le),
+        ">" => Ok(MetaBinaryOp::Gt),
+        ">=" => Ok(MetaBinaryOp::Ge),
+        "and" => Ok(MetaBinaryOp::And),
+        "or" => Ok(MetaBinaryOp::Or),
+        other => Err(expr_structure(format!("unknown binary operator `{other}`"))),
+    }
+}
+
+fn decode_meta_splice_position(text: &str) -> Result<MetaSplicePosition, MetaExprDecodeError> {
+    match text {
+        "decl" => Ok(MetaSplicePosition::Decl),
+        "field" => Ok(MetaSplicePosition::Field),
+        "variant" => Ok(MetaSplicePosition::Variant),
+        "method" => Ok(MetaSplicePosition::Method),
+        other => Err(expr_structure(format!("unknown splice position `{other}`"))),
+    }
+}
+
+fn decode_meta_expr_canonical(value: &CanonicalValue) -> Result<MetaExpr, MetaExprDecodeError> {
+    let tag = match value {
+        CanonicalValue::Record(fields) => match fields.first() {
+            Some((name, CanonicalValue::Text(tag))) if name == "kind" => tag.as_str(),
+            _ => {
+                return Err(expr_structure(
+                    "expression record must start with a `kind` text field",
+                ));
+            }
+        },
+        _ => return Err(expr_structure("canonical expression must be a record")),
+    };
+    match tag {
+        "int" => {
+            let fields = value_expect_fields(value, "int expression", &["kind", "value"])?;
+            Ok(MetaExpr::Int(value_expect_int(&fields[1].1, "value")?))
+        }
+        "bool" => {
+            let fields = value_expect_fields(value, "bool expression", &["kind", "value"])?;
+            match &fields[1].1 {
+                CanonicalValue::Bool(flag) => Ok(MetaExpr::Bool(*flag)),
+                _ => Err(expr_structure("field `value` must be a bool")),
+            }
+        }
+        "str" => {
+            let fields = value_expect_fields(value, "str expression", &["kind", "value"])?;
+            Ok(MetaExpr::Str(value_expect_text(&fields[1].1, "value")?))
+        }
+        "list" => {
+            let fields = value_expect_fields(value, "list expression", &["kind", "items"])?;
+            let mut items = Vec::new();
+            for item in value_expect_list(&fields[1].1, "items")? {
+                items.push(decode_meta_expr_canonical(item)?);
+            }
+            Ok(MetaExpr::List(items))
+        }
+        "tuple" => {
+            let fields = value_expect_fields(value, "tuple expression", &["kind", "items"])?;
+            let mut items = Vec::new();
+            for item in value_expect_list(&fields[1].1, "items")? {
+                items.push(decode_meta_expr_canonical(item)?);
+            }
+            Ok(MetaExpr::Tuple(items))
+        }
+        "record" => {
+            let fields = value_expect_fields(value, "record expression", &["kind", "fields"])?;
+            let mut record_fields = Vec::new();
+            for entry in value_expect_list(&fields[1].1, "fields")? {
+                let parts =
+                    value_expect_fields(entry, "record expression field", &["name", "expr"])?;
+                record_fields.push((
+                    value_expect_text(&parts[0].1, "name")?,
+                    decode_meta_expr_canonical(&parts[1].1)?,
+                ));
+            }
+            Ok(MetaExpr::Record(record_fields))
+        }
+        "unary" => {
+            let fields = value_expect_fields(value, "unary expression", &["kind", "op", "expr"])?;
+            Ok(MetaExpr::Unary {
+                op: decode_meta_unary_op(&value_expect_text(&fields[1].1, "op")?)?,
+                expr: Box::new(decode_meta_expr_canonical(&fields[2].1)?),
+            })
+        }
+        "binary" => {
+            let fields =
+                value_expect_fields(value, "binary expression", &["kind", "op", "lhs", "rhs"])?;
+            Ok(MetaExpr::Binary {
+                op: decode_meta_binary_op(&value_expect_text(&fields[1].1, "op")?)?,
+                lhs: Box::new(decode_meta_expr_canonical(&fields[2].1)?),
+                rhs: Box::new(decode_meta_expr_canonical(&fields[3].1)?),
+            })
+        }
+        "if" => {
+            let fields =
+                value_expect_fields(value, "if expression", &["kind", "cond", "then", "else"])?;
+            Ok(MetaExpr::If {
+                cond: Box::new(decode_meta_expr_canonical(&fields[1].1)?),
+                then_branch: Box::new(decode_meta_expr_canonical(&fields[2].1)?),
+                else_branch: Box::new(decode_meta_expr_canonical(&fields[3].1)?),
+            })
+        }
+        "list_index" => {
+            let fields =
+                value_expect_fields(value, "list index expression", &["kind", "base", "index"])?;
+            Ok(MetaExpr::ListIndex {
+                base: Box::new(decode_meta_expr_canonical(&fields[1].1)?),
+                index: Box::new(decode_meta_expr_canonical(&fields[2].1)?),
+            })
+        }
+        "tuple_index" => {
+            let fields =
+                value_expect_fields(value, "tuple index expression", &["kind", "base", "index"])?;
+            let index_text = value_expect_text(&fields[2].1, "index")?;
+            let index = index_text
+                .parse::<usize>()
+                .map_err(|_| expr_structure(format!("invalid tuple index `{index_text}`")))?;
+            Ok(MetaExpr::TupleIndex {
+                base: Box::new(decode_meta_expr_canonical(&fields[1].1)?),
+                index,
+            })
+        }
+        "record_field" => {
+            let fields =
+                value_expect_fields(value, "record field expression", &["kind", "base", "field"])?;
+            Ok(MetaExpr::RecordField {
+                base: Box::new(decode_meta_expr_canonical(&fields[1].1)?),
+                field: value_expect_text(&fields[2].1, "field")?,
+            })
+        }
+        "decl" => {
+            let fields = value_expect_fields(
+                value,
+                "decl expression",
+                &["kind", "name", "decl_kind", "field"],
+            )?;
+            let kind_text = value_expect_text(&fields[2].1, "decl_kind")?;
+            let kind = if kind_text.is_empty() {
+                None
+            } else {
+                Some(decode_meta_decl_kind(&kind_text)?)
+            };
+            Ok(MetaExpr::Decl {
+                name: value_expect_text(&fields[1].1, "name")?,
+                kind,
+                field: decode_meta_decl_field(&value_expect_text(&fields[3].1, "field")?)?,
+            })
+        }
+        "builtin" => {
+            let fields =
+                value_expect_fields(value, "builtin expression", &["kind", "builtin", "args"])?;
+            let builtin = decode_meta_builtin(&value_expect_text(&fields[1].1, "builtin")?)?;
+            let mut args = Vec::new();
+            for arg in value_expect_list(&fields[2].1, "args")? {
+                args.push(decode_meta_expr_canonical(arg)?);
+            }
+            Ok(MetaExpr::Builtin { builtin, args })
+        }
+        "syntax" => {
+            let fields = value_expect_fields(value, "syntax expression", &["kind", "syntax"])?;
+            match decode_value_canonical(&fields[1].1)? {
+                MetaValue::Syntax(syntax) => Ok(MetaExpr::Syntax(syntax)),
+                _ => Err(expr_structure("field `syntax` must be a syntax value")),
+            }
+        }
+        "splice" => {
+            let fields =
+                value_expect_fields(value, "splice expression", &["kind", "position", "value"])?;
+            Ok(MetaExpr::Splice {
+                position: decode_meta_splice_position(&value_expect_text(
+                    &fields[1].1,
+                    "position",
+                )?)?,
+                value: Box::new(decode_meta_expr_canonical(&fields[2].1)?),
+            })
+        }
+        "hygiene" => {
+            let fields = value_expect_fields(value, "hygiene expression", &["kind", "value"])?;
+            Ok(MetaExpr::Hygiene {
+                value: Box::new(decode_meta_expr_canonical(&fields[1].1)?),
+            })
+        }
+        other => Err(expr_structure(format!("unknown expression kind `{other}`"))),
+    }
+}
+
+impl MetaExpr {
+    /// Encode as the versioned canonical meta expression record (D479).
+    pub fn canonical_record(&self) -> CanonicalRecord {
+        CanonicalRecord::new(META_EXPR_VERSION, [("expr", meta_expr_canonical(self))])
+    }
+
+    /// Encode as canonical meta expression text (D479).
+    pub fn encode_canonical(&self) -> String {
+        self.canonical_record().encode()
+    }
+
+    /// Deterministic content digest for cache-key material (D479).
+    pub fn digest_hex(&self) -> String {
+        self.canonical_record().digest_hex()
+    }
+
+    /// Strictly decode a canonical meta expression, rejecting malformed or
+    /// non-canonical encodings (D479).
+    pub fn decode_canonical(text: &str) -> Result<Self, MetaExprDecodeError> {
+        let record = CanonicalRecord::decode(text).map_err(MetaExprDecodeError::Canonical)?;
+        if record.version != META_EXPR_VERSION {
+            return Err(expr_structure(format!(
+                "unsupported meta expression version `{}`",
+                record.version
+            )));
+        }
+        let record_value = CanonicalValue::Record(record.fields);
+        let fields = value_expect_fields(&record_value, "meta expression record", &["expr"])?;
+        let expr = decode_meta_expr_canonical(&fields[0].1)?;
+        if expr.canonical_record().encode() != text {
+            return Err(expr_structure("meta expression encoding is not canonical"));
+        }
+        Ok(expr)
+    }
+}
+
 /// Evaluate a pure meta expression under deterministic budgets.
 pub fn evaluate_meta(expr: &MetaExpr, limits: MetaLimits) -> Result<MetaValue, MetaError> {
     let context = MetaContext::default();
@@ -3445,6 +3884,191 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn meta_expressions_encode_and_decode_canonically() {
+        let syntax = MetaSyntax {
+            kind: MetaSyntaxKind::Field,
+            provenance: MetaSyntaxProvenance::Expansion(2),
+            binders: vec![MetaSyntaxBinder {
+                name: "__octo_def_x_3".to_string(),
+                origin: MetaBinderOrigin::DefinitionSite,
+            }],
+            spans: vec![Span::new(4, 5)],
+        };
+        let expressions = vec![
+            MetaExpr::Int(-7),
+            MetaExpr::Bool(true),
+            MetaExpr::Str("name".to_string()),
+            MetaExpr::List(vec![MetaExpr::Int(1), MetaExpr::Bool(false)]),
+            MetaExpr::Tuple(vec![MetaExpr::Str("t".to_string())]),
+            MetaExpr::Record(vec![("k".to_string(), MetaExpr::Bool(false))]),
+            MetaExpr::Unary {
+                op: MetaUnaryOp::Not,
+                expr: Box::new(MetaExpr::Bool(true)),
+            },
+            MetaExpr::Binary {
+                op: MetaBinaryOp::Add,
+                lhs: Box::new(MetaExpr::Int(1)),
+                rhs: Box::new(MetaExpr::Int(2)),
+            },
+            MetaExpr::If {
+                cond: Box::new(MetaExpr::Bool(true)),
+                then_branch: Box::new(MetaExpr::Int(1)),
+                else_branch: Box::new(MetaExpr::Int(2)),
+            },
+            MetaExpr::ListIndex {
+                base: Box::new(MetaExpr::List(vec![MetaExpr::Int(1)])),
+                index: Box::new(MetaExpr::Int(0)),
+            },
+            MetaExpr::TupleIndex {
+                base: Box::new(MetaExpr::Tuple(vec![MetaExpr::Bool(true)])),
+                index: 0,
+            },
+            MetaExpr::RecordField {
+                base: Box::new(MetaExpr::Record(vec![("x".to_string(), MetaExpr::Int(3))])),
+                field: "x".to_string(),
+            },
+            MetaExpr::Decl {
+                name: "Point".to_string(),
+                kind: Some(DeclKind::Struct),
+                field: MetaDeclField::AttributeNames,
+            },
+            MetaExpr::Decl {
+                name: "hidden".to_string(),
+                kind: None,
+                field: MetaDeclField::Exists,
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::Len,
+                args: vec![MetaExpr::List(Vec::new())],
+            },
+            MetaExpr::Syntax(Box::new(syntax.clone())),
+            MetaExpr::Splice {
+                position: MetaSplicePosition::Field,
+                value: Box::new(MetaExpr::Syntax(Box::new(syntax.clone()))),
+            },
+            MetaExpr::Hygiene {
+                value: Box::new(MetaExpr::Syntax(Box::new(syntax))),
+            },
+        ];
+        for expr in expressions {
+            let encoded = expr.encode_canonical();
+            assert_eq!(
+                MetaExpr::decode_canonical(&encoded).expect("expression decodes"),
+                expr
+            );
+            assert_eq!(expr.encode_canonical(), encoded);
+            assert_eq!(expr.digest_hex().len(), 32);
+        }
+
+        let expr = MetaExpr::Splice {
+            position: MetaSplicePosition::Decl,
+            value: Box::new(MetaExpr::Syntax(Box::new(MetaSyntax {
+                kind: MetaSyntaxKind::Decl,
+                provenance: MetaSyntaxProvenance::DefinitionSite,
+                binders: Vec::new(),
+                spans: Vec::new(),
+            }))),
+        };
+        let encoded = expr.encode_canonical();
+        let record = expr.canonical_record();
+        let fields = record.fields.clone();
+        let wrong_version = CanonicalRecord::new("octo-meta-expr-v2", fields.clone()).encode();
+        let error =
+            MetaExpr::decode_canonical(&wrong_version).expect_err("unsupported version rejected");
+        assert!(
+            error
+                .render()
+                .contains("unsupported meta expression version `octo-meta-expr-v2`")
+        );
+
+        let CanonicalValue::Record(inner) = &fields[0].1 else {
+            panic!("expression must encode as a record");
+        };
+        let mut swapped = inner.clone();
+        swapped.swap(0, 1);
+        let swapped_text = CanonicalRecord::new(
+            META_EXPR_VERSION,
+            [("expr", CanonicalValue::Record(swapped))],
+        )
+        .encode();
+        let error =
+            MetaExpr::decode_canonical(&swapped_text).expect_err("swapped field order rejected");
+        assert!(
+            error
+                .render()
+                .contains("expression record must start with a `kind` text field")
+        );
+
+        let mut unknown = inner.clone();
+        unknown[0].1 = CanonicalValue::Text("bogus".to_string());
+        let unknown_text = CanonicalRecord::new(
+            META_EXPR_VERSION,
+            [("expr", CanonicalValue::Record(unknown))],
+        )
+        .encode();
+        let error = MetaExpr::decode_canonical(&unknown_text)
+            .expect_err("unknown expression kind rejected");
+        assert!(error.render().contains("unknown expression kind `bogus`"));
+
+        let mut bad_position = inner.clone();
+        bad_position[1].1 = CanonicalValue::Text("bogus".to_string());
+        let bad_position_text = CanonicalRecord::new(
+            META_EXPR_VERSION,
+            [("expr", CanonicalValue::Record(bad_position))],
+        )
+        .encode();
+        let error = MetaExpr::decode_canonical(&bad_position_text)
+            .expect_err("unknown splice position rejected");
+        assert!(error.render().contains("unknown splice position `bogus`"));
+
+        let decl = MetaExpr::Decl {
+            name: "Point".to_string(),
+            kind: Some(DeclKind::Struct),
+            field: MetaDeclField::Exists,
+        };
+        let decl_fields = decl.canonical_record().fields.clone();
+        let CanonicalValue::Record(decl_inner) = &decl_fields[0].1 else {
+            panic!("declaration expression must encode as a record");
+        };
+        let mut bad_decl = decl_inner.clone();
+        bad_decl[2].1 = CanonicalValue::Text("bogus".to_string());
+        let bad_decl_text = CanonicalRecord::new(
+            META_EXPR_VERSION,
+            [("expr", CanonicalValue::Record(bad_decl))],
+        )
+        .encode();
+        let error = MetaExpr::decode_canonical(&bad_decl_text)
+            .expect_err("unknown declaration kind rejected");
+        assert!(error.render().contains("unknown declaration kind `bogus`"));
+
+        let syntax_expr = MetaExpr::Syntax(Box::new(MetaSyntax {
+            kind: MetaSyntaxKind::Type,
+            provenance: MetaSyntaxProvenance::CallSite,
+            binders: Vec::new(),
+            spans: Vec::new(),
+        }));
+        let syntax_fields = syntax_expr.canonical_record().fields.clone();
+        let CanonicalValue::Record(syntax_inner) = &syntax_fields[0].1 else {
+            panic!("syntax expression must encode as a record");
+        };
+        let mut bad_syntax = syntax_inner.clone();
+        bad_syntax[1].1 = CanonicalValue::Int(1);
+        let bad_syntax_text = CanonicalRecord::new(
+            META_EXPR_VERSION,
+            [("expr", CanonicalValue::Record(bad_syntax))],
+        )
+        .encode();
+        let error =
+            MetaExpr::decode_canonical(&bad_syntax_text).expect_err("non-record syntax rejected");
+        assert!(error.render().contains("canonical value must be a record"));
+
+        let truncated = &encoded[..encoded.len() - 2];
+        let error =
+            MetaExpr::decode_canonical(truncated).expect_err("truncated expression rejected");
+        assert!(error.render().contains("canonical decode error"));
     }
 
     #[test]

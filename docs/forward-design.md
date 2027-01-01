@@ -3355,6 +3355,8 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    with arity/type checks. D477 adds file-backed canonical meta value caching
    under the shared cache root with digest-keyed `meta-values/*.octo-value`
    entries and miss handling for missing/corrupt/digest-mismatched files.
+   D479 adds canonical meta expression encoding/decoding (`octo-meta-expr-v1`)
+   with digest-keyed cache material and strict structure diagnostics.
    Quote/splice host expansion and compiler pipeline cache wiring remain
    pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree

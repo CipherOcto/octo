@@ -706,6 +706,15 @@ explicit `E0001` diagnostic and keeps user type names program-global
   resolve the shared cache root through
   `OCTO_CACHE`/`OCTO_CACHE_DIR`/`XDG_CACHE_HOME`/`HOME` and return `None`
   when caching is disabled.
+- Canonical meta expressions (D479): `MetaExpr::canonical_record`/
+  `encode_canonical`/`decode_canonical` encode and strictly decode
+  `octo-meta-expr-v1` records for every expression variant (`int`/`bool`/
+  `str`/`list`/`tuple`/`record`/`unary`/`binary`/`if`/`list_index`/
+  `tuple_index`/`record_field`/`decl`/`builtin`/`syntax`/`splice`/
+  `hygiene`) with enum spellings, embedded syntax values, decimal-text
+  tuple indices, and re-encode equality; `digest_hex` derives deterministic
+  cache-key material and failures render through `MetaExprDecodeError`
+  (`Canonical`/`Structure`).
 - Structured data-parallel map (D115): builtin
   `parallel_map(worker, count) -> List[Int]`, where `parallel_map` is a
   reserved top-level name and the first argument must be an unqualified

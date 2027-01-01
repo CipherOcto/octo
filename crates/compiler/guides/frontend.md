@@ -50,6 +50,11 @@
   entries; stores write canonical `octo-meta-value-v1` text, loads treat
   missing/corrupt/digest-mismatched files as `None`, malformed digest
   arguments error, and shared-root helpers use the driver cache root helper.
+- **Canonical meta expressions are tagged and versioned (D479):**
+  `MetaExpr::encode_canonical`/`decode_canonical` use `octo-meta-expr-v1`
+  variant records with embedded D475 syntax values and decimal-text tuple
+  indices; `digest_hex` keys cache material, and decoding validates field
+  order, enum spellings, nested syntax kinds, and re-encode equality.
 - **Pure meta evaluator foundation (D460):** `meta.rs` owns
   `MetaExpr`/`MetaValue`/`MetaLimits`/`MetaError` and `evaluate_meta`.
   Evaluation is deterministic, uses checked 64-bit arithmetic and

@@ -1323,7 +1323,9 @@ semantics, tests, and measurements.
      deterministic differential fuzzing from fourteen to fifteen families with
      an `operators` generator covering custom
      binary/unary/comparison operator methods, compound assignments, and
-     reverse operators.
+     reverse operators, and D479 adds canonical meta expression
+     encoding/decoding (`octo-meta-expr-v1`) with strict structure
+     diagnostics for cache-key material.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

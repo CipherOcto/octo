@@ -1301,7 +1301,10 @@ semantics, tests, and measurements.
      generator covering structural tuple returns, indexing, destructuring,
      nested tuples, match patterns, tuple lists, and option tuples, and D469
      adds deterministic meta expansion manifest validation against reflection
-     schemas (`SchemaDigestMismatch`/`PositionMismatch` diagnostics).
+     schemas (`SchemaDigestMismatch`/`PositionMismatch` diagnostics), and D470
+     adds manifest construction from ordered declaration-position splice
+     requests under one schema-context evaluator with shared hygiene counters
+     and cumulative budgets.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

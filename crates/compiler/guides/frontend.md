@@ -78,6 +78,13 @@
   expansion's position/kind pair (`PositionMismatch { index, position,
   expected, actual }`); keep diagnostic fields and rendering stable and do not
   wire manifest storage/cache without a new C2.2 decision.
+- **Meta manifest construction shares one evaluator (D470):**
+  `build_meta_expansion_manifest` evaluates ordered `MetaSpliceRequest`s with a
+  schema-backed evaluator, threading monotonic hygiene counters and cumulative
+  step/memory/recursion budgets across requests and enforcing a cumulative
+  output-node budget reported with stack `["<manifest>"]`; keep request order
+  and schema digest authoritative and do not add storage/cache wiring without
+  a new C2.2 decision.
 - **Struct/enum methods and associated functions (D037, D040, D041):**
   top-level `def Type.method(self: Type | ref Type | mut ref Type, ...):` on
   user structs or enums only; a leading `self` with the receiver struct/enum

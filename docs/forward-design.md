@@ -3340,8 +3340,11 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    with schema digest and content digest. D469 adds deterministic manifest
    validation against a reflection schema (`validate_against` with
    `SchemaDigestMismatch`/`PositionMismatch` diagnostics, schema digest checked
-   before ordered position/kind checks). Quote/splice host expansion, manifest
-   storage, and cache wiring remain pending.
+   before ordered position/kind checks). D470 adds manifest construction from
+   ordered splice requests (`build_meta_expansion_manifest`) under one
+   evaluator with schema context, shared hygiene counters, and cumulative
+   budgets. Quote/splice host expansion, manifest storage, and cache wiring
+   remain pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree
    delimiter syntax to lexer/parser and splice positions; emit canonical
    expansion manifest; add a corpus measurement note/protocol for tokens

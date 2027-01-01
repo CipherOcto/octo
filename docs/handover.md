@@ -507,7 +507,10 @@ tuples, tuple fields, tuple match patterns, tuple list rows, and
 `Option[(Int, Int)]` patterns, and D469 adds deterministic meta expansion
 manifest validation against reflection schemas
 (`SchemaDigestMismatch`/`PositionMismatch` diagnostics, schema digest checked
-before ordered position/kind checks), with no language or semantic change.
+before ordered position/kind checks), and D470 adds manifest construction from
+ordered declaration-position splice requests under one schema-context
+evaluator with shared hygiene counters and cumulative budgets, with no
+language or semantic change.
 
 The canonical pipeline is:
 
@@ -521,7 +524,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D469 suite):
+Measured on the current host (2027-01-01, current D470 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -541,7 +544,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 659 |
+| compiler unit tests | 660 |
 | UI cases | 205 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -596,6 +599,12 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   in order for a matching position/kind pair; keep error fields and rendering
   (`manifest schema digest mismatch: ...`; `manifest expansion N at ...`)
   stable and do not add storage/cache wiring without a new C2.2 decision.
+- **Meta manifest construction shares one evaluator (D470):**
+  `build_meta_expansion_manifest` uses one schema-backed evaluator across
+  ordered `MetaSpliceRequest`s, so hygiene counters are monotonic across
+  entries and step/memory/recursion/output budgets are cumulative; output-node
+  limit errors render stack `["<manifest>"]`. Keep this cumulative semantics
+  and request ordering when adding storage/cache wiring.
 - **Meta syntax hygiene is deterministic (D463):** `MetaSyntax` carries
   kind/provenance/binders/spans with separate definition-site and call-site
   binder origins; `MetaHygiene` counters are monotonic per instance and fresh
@@ -3685,9 +3694,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D469 is the latest recorded slice (deterministic meta expansion manifest
-validation against reflection schemas: `validate_against` with
-`SchemaDigestMismatch`/`PositionMismatch` diagnostics), following D468
+D470 is the latest recorded slice (meta expansion manifest construction from
+ordered declaration-position splice requests under one schema-context
+evaluator with shared hygiene counters and cumulative budgets), following D469
+(deterministic meta expansion manifest validation against reflection schemas:
+`validate_against` with `SchemaDigestMismatch`/`PositionMismatch`
+diagnostics), following D468
 (deterministic differential fuzzing expanded from eleven to twelve families
 with a `tuples` generator for structural tuple
 returns/indexing/destructuring, nested tuples, tuple fields, tuple match

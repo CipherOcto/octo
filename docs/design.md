@@ -652,6 +652,16 @@ explicit `E0001` diagnostic and keeps user type names program-global
   `MetaManifestError::PositionMismatch { index, position, expected, actual }`;
   both errors render deterministically, and schema-digest validation runs
   before position checks. Manifest storage and host insertion remain deferred.
+- Meta manifest construction (D470): `MetaSpliceRequest { position, expr }`
+  and `build_meta_expansion_manifest(module, schema, requests, limits)`
+  evaluate ordered declaration-position splice requests under one deterministic
+  evaluator carrying the supplied reflection schema (so declaration-metadata
+  queries see the schema) and shared monotonic hygiene counters, with
+  cumulative step/memory/recursion budgets and a cumulative output-node budget
+  reported on `Limit { limit: OutputNodes, stack: ["<manifest>"] }`. Each
+  accepted splice becomes a `MetaExpansion` in request order, and the returned
+  manifest carries the schema digest; splice errors propagate with their
+  deterministic stacks, and repeat calls are identical.
 - Structured data-parallel map (D115): builtin
   `parallel_map(worker, count) -> List[Int]`, where `parallel_map` is a
   reserved top-level name and the first argument must be an unqualified

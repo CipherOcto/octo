@@ -17,8 +17,9 @@
 //! hygiene counters (D463), declaration-position splice validation (D465),
 //! deterministic hygienic binder renaming of syntax values (D466), canonical
 //! expansion manifests with content digests (D467), and deterministic manifest
-//! validation against reflection schemas (D469); quote/splice host expansion
-//! insertion and source syntax remain later C2.2 slices.
+//! validation against reflection schemas (D469), and manifest construction
+//! from ordered splice requests (D470); quote/splice host expansion insertion
+//! and source syntax remain later C2.2 slices.
 
 use crate::ast::{self, TypeAnn, TypeAnnKind};
 use crate::diag::Span;
@@ -828,6 +829,13 @@ impl MetaHygiene {
     }
 }
 
+/// One requested declaration-position splice for manifest construction (D470).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MetaSpliceRequest {
+    pub position: MetaSplicePosition,
+    pub expr: MetaExpr,
+}
+
 /// One accepted declaration-position expansion recorded in a manifest (D467).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MetaExpansion {
@@ -1248,6 +1256,49 @@ pub fn evaluate_meta_with_context<'a>(
         });
     }
     Ok(value)
+}
+
+/// Evaluate declaration-position splice requests in order under one
+/// deterministic evaluator (shared hygiene counters and cumulative budgets)
+/// and build the canonical manifest for the supplied reflection schema (D470).
+pub fn build_meta_expansion_manifest(
+    module: Option<&str>,
+    schema: &ReflectionSchema,
+    requests: &[MetaSpliceRequest],
+    limits: MetaLimits,
+) -> Result<MetaExpansionManifest, MetaError> {
+    let context = MetaContext {
+        schema: Some(schema),
+        capabilities: MetaCapabilities::default(),
+    };
+    let mut evaluator = MetaEvaluator::new(limits, context);
+    let mut expansions = Vec::with_capacity(requests.len());
+    let mut output_nodes = 0u64;
+    for request in requests {
+        let value = evaluator.eval(&MetaExpr::Splice {
+            position: request.position,
+            value: Box::new(request.expr.clone()),
+        })?;
+        output_nodes = output_nodes.saturating_add(value.node_count());
+        if output_nodes > limits.output_nodes {
+            return Err(MetaError::Limit {
+                limit: MetaLimit::OutputNodes,
+                stack: vec!["<manifest>".to_string()],
+            });
+        }
+        let MetaValue::Syntax(syntax) = value else {
+            unreachable!("splice evaluation returns a syntax value");
+        };
+        expansions.push(MetaExpansion {
+            position: request.position,
+            syntax: *syntax,
+        });
+    }
+    Ok(MetaExpansionManifest {
+        module: module.map(str::to_string),
+        schema_digest: schema.digest_hex(),
+        expansions,
+    })
 }
 
 struct MetaEvaluator<'a> {
@@ -2049,6 +2100,152 @@ mod tests {
             both.validate_against(&schema),
             Err(MetaManifestError::SchemaDigestMismatch { .. })
         ));
+    }
+
+    #[test]
+    fn meta_expansion_manifest_builder_threads_hygiene_and_schema_context() {
+        let schema = reflect_program(
+            &parse("module app\npub struct Point:\n    x: Int\nstruct Hidden:\n    y: Int\n"),
+            Some("app"),
+        );
+        let decl = MetaSyntax {
+            kind: MetaSyntaxKind::Decl,
+            provenance: MetaSyntaxProvenance::DefinitionSite,
+            binders: vec![MetaSyntaxBinder {
+                name: "x".to_string(),
+                origin: MetaBinderOrigin::DefinitionSite,
+            }],
+            spans: vec![Span::new(1, 1)],
+        };
+        let field = MetaSyntax {
+            kind: MetaSyntaxKind::Field,
+            provenance: MetaSyntaxProvenance::CallSite,
+            binders: vec![
+                MetaSyntaxBinder {
+                    name: "x".to_string(),
+                    origin: MetaBinderOrigin::DefinitionSite,
+                },
+                MetaSyntaxBinder {
+                    name: "y".to_string(),
+                    origin: MetaBinderOrigin::CallSite,
+                },
+            ],
+            spans: vec![Span::new(2, 1)],
+        };
+        let requests = vec![
+            MetaSpliceRequest {
+                position: MetaSplicePosition::Decl,
+                expr: MetaExpr::If {
+                    cond: Box::new(MetaExpr::Decl {
+                        name: "Point".to_string(),
+                        kind: None,
+                        field: MetaDeclField::Exists,
+                    }),
+                    then_branch: Box::new(MetaExpr::Hygiene {
+                        value: Box::new(MetaExpr::Syntax(Box::new(decl.clone()))),
+                    }),
+                    else_branch: Box::new(MetaExpr::Bool(false)),
+                },
+            },
+            MetaSpliceRequest {
+                position: MetaSplicePosition::Field,
+                expr: MetaExpr::Hygiene {
+                    value: Box::new(MetaExpr::Syntax(Box::new(field.clone()))),
+                },
+            },
+        ];
+        let manifest =
+            build_meta_expansion_manifest(Some("app"), &schema, &requests, MetaLimits::default())
+                .expect("manifest builds");
+        assert_eq!(manifest.module.as_deref(), Some("app"));
+        assert_eq!(manifest.schema_digest, schema.digest_hex());
+        assert_eq!(manifest.expansions.len(), 2);
+        assert_eq!(manifest.expansions[0].position, MetaSplicePosition::Decl);
+        assert_eq!(manifest.expansions[0].syntax.kind, MetaSyntaxKind::Decl);
+        assert_eq!(
+            manifest.expansions[0].syntax.provenance,
+            MetaSyntaxProvenance::Expansion(0)
+        );
+        assert_eq!(
+            manifest.expansions[0].syntax.binders,
+            vec![MetaSyntaxBinder {
+                name: "__octo_def_x_1".to_string(),
+                origin: MetaBinderOrigin::DefinitionSite,
+            }]
+        );
+        assert_eq!(manifest.expansions[1].position, MetaSplicePosition::Field);
+        assert_eq!(manifest.expansions[1].syntax.kind, MetaSyntaxKind::Field);
+        assert_eq!(
+            manifest.expansions[1].syntax.provenance,
+            MetaSyntaxProvenance::Expansion(2)
+        );
+        assert_eq!(
+            manifest.expansions[1].syntax.binders,
+            vec![
+                MetaSyntaxBinder {
+                    name: "__octo_def_x_3".to_string(),
+                    origin: MetaBinderOrigin::DefinitionSite,
+                },
+                MetaSyntaxBinder {
+                    name: "__octo_call_y_4".to_string(),
+                    origin: MetaBinderOrigin::CallSite,
+                },
+            ]
+        );
+        assert_eq!(manifest.validate_against(&schema), Ok(()));
+        let repeat =
+            build_meta_expansion_manifest(Some("app"), &schema, &requests, MetaLimits::default())
+                .expect("manifest repeats");
+        assert_eq!(manifest, repeat);
+        assert_eq!(manifest.digest_hex(), repeat.digest_hex());
+
+        let hidden = vec![MetaSpliceRequest {
+            position: MetaSplicePosition::Decl,
+            expr: MetaExpr::If {
+                cond: Box::new(MetaExpr::Decl {
+                    name: "Hidden".to_string(),
+                    kind: None,
+                    field: MetaDeclField::Exists,
+                }),
+                then_branch: Box::new(MetaExpr::Syntax(Box::new(decl.clone()))),
+                else_branch: Box::new(MetaExpr::Bool(false)),
+            },
+        }];
+        let hidden_error =
+            build_meta_expansion_manifest(None, &schema, &hidden, MetaLimits::default())
+                .unwrap_err();
+        assert!(matches!(hidden_error, MetaError::TypeMismatch { .. }));
+
+        let mismatch = vec![MetaSpliceRequest {
+            position: MetaSplicePosition::Field,
+            expr: MetaExpr::Syntax(Box::new(decl.clone())),
+        }];
+        let mismatch_error =
+            build_meta_expansion_manifest(None, &schema, &mismatch, MetaLimits::default())
+                .unwrap_err();
+        assert!(matches!(mismatch_error, MetaError::SpliceMismatch { .. }));
+        assert!(mismatch_error.render().contains("splice at `field`"));
+        assert!(mismatch_error.render().contains("splice field"));
+
+        let budget = MetaLimits {
+            steps: 1,
+            ..MetaLimits::default()
+        };
+        let budget_error =
+            build_meta_expansion_manifest(None, &schema, &requests, budget).unwrap_err();
+        assert!(matches!(
+            budget_error,
+            MetaError::Limit {
+                limit: MetaLimit::Steps,
+                ..
+            }
+        ));
+        assert!(budget_error.render().contains("splice decl"));
+
+        let empty = build_meta_expansion_manifest(Some("app"), &schema, &[], MetaLimits::default())
+            .expect("empty manifest builds");
+        assert!(empty.expansions.is_empty());
+        assert_eq!(empty.schema_digest, schema.digest_hex());
     }
 
     #[test]

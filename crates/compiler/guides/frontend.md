@@ -39,6 +39,12 @@
   the schema before storing, and missing/corrupt/digest-mismatched/stale
   entries load as `None`; resolve roots through the shared cache helper rather
   than new environment variables.
+- **Canonical meta values are tagged and versioned (D475):**
+  `MetaValue::encode_canonical`/`decode_canonical` use `octo-meta-value-v1`
+  records tagged `int`/`bool`/`str`/`list`/`tuple`/`record`/`syntax`, preserve
+  record field order, and share syntax provenance/binder/span encodings with
+  manifests; keep strict field validation and re-encode equality when adding
+  value variants.
 - **Pure meta evaluator foundation (D460):** `meta.rs` owns
   `MetaExpr`/`MetaValue`/`MetaLimits`/`MetaError` and `evaluate_meta`.
   Evaluation is deterministic, uses checked 64-bit arithmetic and

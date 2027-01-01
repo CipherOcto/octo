@@ -683,6 +683,15 @@ explicit `E0001` diagnostic and keeps user type names program-global
   `load_cached_meta_expansion_manifest` wrappers resolve the shared cache root
   through `OCTO_CACHE`/`OCTO_CACHE_DIR`/`XDG_CACHE_HOME`/`HOME` and return
   `None` when caching is disabled.
+- Canonical meta values (D475): `MetaValue::canonical_record`/
+  `encode_canonical`/`decode_canonical` encode and strictly decode
+  `octo-meta-value-v1` artifacts with tagged records for `int`/`bool`/`str`/
+  `list`/`tuple`/`record`/`syntax` values (ordered record fields, syntax
+  kind/provenance/expansion-id/binders/spans matching the manifest encoding
+  conventions) and deterministic `MetaValueDecodeError`
+  (`Canonical`/`Structure`) rendering. Decoding validates field names/order,
+  value types, enum spellings, provenance/expansion-id pairing, span ranges,
+  and re-encode equality, enabling canonical meta value caching.
 - Structured data-parallel map (D115): builtin
   `parallel_map(worker, count) -> List[Int]`, where `parallel_map` is a
   reserved top-level name and the first argument must be an unqualified

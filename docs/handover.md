@@ -519,8 +519,9 @@ expansion manifest decoding and schema-validated file-backed manifest caching
 under the shared cache root, and D474 expands deterministic differential
 fuzzing from thirteen to fourteen families with a `loops` generator covering
 contract-annotated while loops, break/continue, nested loops, for range/list
-loops, method loop mutation, and early exits, with no language or semantic
-change.
+loops, method loop mutation, and early exits, and D475 adds canonical meta
+value encoding/decoding (`octo-meta-value-v1`) with strict structure
+diagnostics, with no language or semantic change.
 
 The canonical pipeline is:
 
@@ -534,7 +535,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D474 suite):
+Measured on the current host (2027-01-01, current D475 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -554,7 +555,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 664 |
+| compiler unit tests | 666 |
 | UI cases | 205 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -628,6 +629,12 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   writing, and loads treat missing/corrupt/digest-mismatched/schema-stale
   entries as `None` (invalid digest arguments error). Use the shared cache
   root helper (`OCTO_CACHE`/`OCTO_CACHE_DIR`/`XDG_CACHE_HOME`/`HOME`).
+- **Canonical meta values are versioned and tagged (D475):**
+  `octo-meta-value-v1` records carry a `kind` tag (`int`/`bool`/`str`/`list`/
+  `tuple`/`record`/`syntax`), preserve record field order, and share syntax
+  provenance/binder/span conventions with manifests; `decode_canonical`
+  validates fields, enum spellings, provenance/expansion-id pairing, span
+  ranges, and re-encode equality, returning `MetaValueDecodeError`.
 - **Meta syntax hygiene is deterministic (D463):** `MetaSyntax` carries
   kind/provenance/binders/spans with separate definition-site and call-site
   binder origins; `MetaHygiene` counters are monotonic per instance and fresh
@@ -3718,10 +3725,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D474 is the latest recorded slice (deterministic differential fuzzing expanded
-from thirteen to fourteen families with a `loops` generator for
-contract-annotated while loops, break/continue, nested loops, for range/list
-loops, method loop mutation, and early exits), following D473 (canonical meta
+D475 is the latest recorded slice (canonical meta value encoding/decoding
+under `octo-meta-value-v1` with strict structure diagnostics), following D474
+(deterministic differential fuzzing expanded from thirteen to fourteen families
+with a `loops` generator for contract-annotated while loops, break/continue,
+nested loops, for range/list loops, method loop mutation, and early exits),
+following D473 (canonical meta
 expansion manifest decoding and schema-validated file-backed manifest caching
 under the shared cache root), following D472 (strict canonical record/value
 decoding with deterministic offset diagnostics for cache-artifact validation),

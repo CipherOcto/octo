@@ -1314,7 +1314,9 @@ semantics, tests, and measurements.
      shared cache root, and D474 expands deterministic differential fuzzing
      from thirteen to fourteen families with a `loops` generator covering
      contract-annotated while loops, break/continue, nested loops, for
-     range/list loops, method loop mutation, and early exits.
+     range/list loops, method loop mutation, and early exits, and D475 adds
+     canonical meta value encoding/decoding (`octo-meta-value-v1`) with strict
+     structure diagnostics for meta-value caches.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

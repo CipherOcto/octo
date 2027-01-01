@@ -19,9 +19,9 @@
 //! expansion manifests with content digests (D467), and deterministic manifest
 //! validation against reflection schemas (D469), and manifest construction
 //! from ordered splice requests (D470), strict canonical manifest
-//! decoding, and file-backed manifest caching under the shared cache root
-//! (D473); quote/splice host expansion insertion and source syntax remain
-//! later C2.2 slices.
+//! decoding, file-backed manifest caching under the shared cache root (D473),
+//! and canonical meta value encoding/decoding (D475); quote/splice host
+//! expansion insertion and source syntax remain later C2.2 slices.
 
 use std::path::{Path, PathBuf};
 
@@ -40,6 +40,9 @@ pub const META_EXPANSION_MANIFEST_VERSION: &str = "octo-meta-manifest-v1";
 
 /// Subdirectory of the shared cache root holding expansion manifests (D473).
 pub const META_MANIFEST_CACHE_DIR: &str = "meta-manifests";
+
+/// Version string for canonical meta value artifacts (D475).
+pub const META_VALUE_VERSION: &str = "octo-meta-value-v1";
 
 /// Top-level declaration kind recorded in the reflection schema.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -1364,6 +1367,357 @@ impl MetaValue {
                 .saturating_add(syntax.binders.len() as u64)
                 .saturating_add(syntax.spans.len() as u64),
         }
+    }
+}
+
+/// Deterministic failure decoding a canonical meta value (D475).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MetaValueDecodeError {
+    Canonical(CanonicalDecodeError),
+    Structure(String),
+}
+
+impl MetaValueDecodeError {
+    pub fn render(&self) -> String {
+        match self {
+            MetaValueDecodeError::Canonical(error) => error.render(),
+            MetaValueDecodeError::Structure(message) => {
+                format!("meta value decode error: {message}")
+            }
+        }
+    }
+}
+
+fn value_structure(message: impl Into<String>) -> MetaValueDecodeError {
+    MetaValueDecodeError::Structure(message.into())
+}
+
+fn meta_value_canonical(value: &MetaValue) -> CanonicalValue {
+    match value {
+        MetaValue::Int(int) => CanonicalValue::record([
+            ("kind", CanonicalValue::Text("int".to_string())),
+            ("value", CanonicalValue::Int(*int)),
+        ]),
+        MetaValue::Bool(flag) => CanonicalValue::record([
+            ("kind", CanonicalValue::Text("bool".to_string())),
+            ("value", CanonicalValue::Bool(*flag)),
+        ]),
+        MetaValue::Str(text) => CanonicalValue::record([
+            ("kind", CanonicalValue::Text("str".to_string())),
+            ("value", CanonicalValue::Text(text.clone())),
+        ]),
+        MetaValue::List(items) => CanonicalValue::record([
+            ("kind", CanonicalValue::Text("list".to_string())),
+            (
+                "values",
+                CanonicalValue::List(items.iter().map(meta_value_canonical).collect()),
+            ),
+        ]),
+        MetaValue::Tuple(items) => CanonicalValue::record([
+            ("kind", CanonicalValue::Text("tuple".to_string())),
+            (
+                "values",
+                CanonicalValue::List(items.iter().map(meta_value_canonical).collect()),
+            ),
+        ]),
+        MetaValue::Record(fields) => CanonicalValue::record([
+            ("kind", CanonicalValue::Text("record".to_string())),
+            (
+                "fields",
+                CanonicalValue::List(
+                    fields
+                        .iter()
+                        .map(|(name, value)| {
+                            CanonicalValue::record([
+                                ("name", CanonicalValue::Text(name.clone())),
+                                ("value", meta_value_canonical(value)),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+        ]),
+        MetaValue::Syntax(syntax) => {
+            let (provenance, expansion_id) = match syntax.provenance {
+                MetaSyntaxProvenance::DefinitionSite => ("definition_site", -1),
+                MetaSyntaxProvenance::CallSite => ("call_site", -1),
+                MetaSyntaxProvenance::Expansion(id) => {
+                    ("expansion", i64::try_from(id).unwrap_or(i64::MAX))
+                }
+            };
+            let binders = syntax
+                .binders
+                .iter()
+                .map(|binder| {
+                    let origin = match binder.origin {
+                        MetaBinderOrigin::DefinitionSite => "definition_site",
+                        MetaBinderOrigin::CallSite => "call_site",
+                    };
+                    CanonicalValue::record([
+                        ("name", CanonicalValue::Text(binder.name.clone())),
+                        ("origin", CanonicalValue::Text(origin.to_string())),
+                    ])
+                })
+                .collect();
+            CanonicalValue::record([
+                ("kind", CanonicalValue::Text("syntax".to_string())),
+                (
+                    "syntax_kind",
+                    CanonicalValue::Text(syntax.kind.as_str().to_string()),
+                ),
+                ("provenance", CanonicalValue::Text(provenance.to_string())),
+                ("expansion_id", CanonicalValue::Int(expansion_id)),
+                ("binders", CanonicalValue::List(binders)),
+                (
+                    "spans",
+                    CanonicalValue::List(
+                        syntax.spans.iter().map(|span| span_value(*span)).collect(),
+                    ),
+                ),
+            ])
+        }
+    }
+}
+
+fn value_expect_fields<'a>(
+    value: &'a CanonicalValue,
+    what: &str,
+    expected: &[&str],
+) -> Result<&'a [(String, CanonicalValue)], MetaValueDecodeError> {
+    let CanonicalValue::Record(fields) = value else {
+        return Err(value_structure(format!("{what} must be a record")));
+    };
+    if fields.len() != expected.len() {
+        return Err(value_structure(format!(
+            "{what}: expected {} fields, found {}",
+            expected.len(),
+            fields.len()
+        )));
+    }
+    for (index, name) in expected.iter().enumerate() {
+        if fields[index].0 != *name {
+            return Err(value_structure(format!(
+                "{what}: expected field `{name}` at index {index}, found `{}`",
+                fields[index].0
+            )));
+        }
+    }
+    Ok(fields)
+}
+
+fn value_expect_text(value: &CanonicalValue, field: &str) -> Result<String, MetaValueDecodeError> {
+    match value {
+        CanonicalValue::Text(text) => Ok(text.clone()),
+        _ => Err(value_structure(format!("field `{field}` must be text"))),
+    }
+}
+
+fn value_expect_int(value: &CanonicalValue, field: &str) -> Result<i64, MetaValueDecodeError> {
+    match value {
+        CanonicalValue::Int(int) => Ok(*int),
+        _ => Err(value_structure(format!(
+            "field `{field}` must be an integer"
+        ))),
+    }
+}
+
+fn value_expect_list<'a>(
+    value: &'a CanonicalValue,
+    field: &str,
+) -> Result<&'a [CanonicalValue], MetaValueDecodeError> {
+    match value {
+        CanonicalValue::List(items) => Ok(items),
+        _ => Err(value_structure(format!("field `{field}` must be a list"))),
+    }
+}
+
+fn decode_value_syntax_kind(text: &str) -> Result<MetaSyntaxKind, MetaValueDecodeError> {
+    match text {
+        "decl" => Ok(MetaSyntaxKind::Decl),
+        "field" => Ok(MetaSyntaxKind::Field),
+        "variant" => Ok(MetaSyntaxKind::Variant),
+        "method" => Ok(MetaSyntaxKind::Method),
+        "expr" => Ok(MetaSyntaxKind::Expr),
+        "type" => Ok(MetaSyntaxKind::Type),
+        other => Err(value_structure(format!("unknown syntax kind `{other}`"))),
+    }
+}
+
+fn decode_value_binder_origin(text: &str) -> Result<MetaBinderOrigin, MetaValueDecodeError> {
+    match text {
+        "definition_site" => Ok(MetaBinderOrigin::DefinitionSite),
+        "call_site" => Ok(MetaBinderOrigin::CallSite),
+        other => Err(value_structure(format!("unknown binder origin `{other}`"))),
+    }
+}
+
+fn decode_value_span(value: &CanonicalValue) -> Result<Span, MetaValueDecodeError> {
+    let fields = value_expect_fields(value, "span", &["source", "line", "col"])?;
+    let source = value_expect_int(&fields[0].1, "source")?;
+    let line = value_expect_int(&fields[1].1, "line")?;
+    let col = value_expect_int(&fields[2].1, "col")?;
+    let convert = |value: i64, field: &str| {
+        u32::try_from(value)
+            .map_err(|_| value_structure(format!("span field `{field}` is out of range")))
+    };
+    Ok(Span {
+        source: convert(source, "source")?,
+        line: convert(line, "line")?,
+        col: convert(col, "col")?,
+    })
+}
+
+fn decode_value_canonical(value: &CanonicalValue) -> Result<MetaValue, MetaValueDecodeError> {
+    let tag = match value {
+        CanonicalValue::Record(fields) => match fields.first() {
+            Some((name, CanonicalValue::Text(tag))) if name == "kind" => tag.as_str(),
+            _ => {
+                return Err(value_structure(
+                    "value record must start with a `kind` text field",
+                ));
+            }
+        },
+        _ => return Err(value_structure("canonical value must be a record")),
+    };
+    match tag {
+        "int" => {
+            let fields = value_expect_fields(value, "int", &["kind", "value"])?;
+            Ok(MetaValue::Int(value_expect_int(&fields[1].1, "value")?))
+        }
+        "bool" => {
+            let fields = value_expect_fields(value, "bool", &["kind", "value"])?;
+            match &fields[1].1 {
+                CanonicalValue::Bool(flag) => Ok(MetaValue::Bool(*flag)),
+                _ => Err(value_structure("field `value` must be a bool")),
+            }
+        }
+        "str" => {
+            let fields = value_expect_fields(value, "str", &["kind", "value"])?;
+            Ok(MetaValue::Str(value_expect_text(&fields[1].1, "value")?))
+        }
+        "list" => {
+            let fields = value_expect_fields(value, "list", &["kind", "values"])?;
+            let mut items = Vec::new();
+            for item in value_expect_list(&fields[1].1, "values")? {
+                items.push(decode_value_canonical(item)?);
+            }
+            Ok(MetaValue::List(items))
+        }
+        "tuple" => {
+            let fields = value_expect_fields(value, "tuple", &["kind", "values"])?;
+            let mut items = Vec::new();
+            for item in value_expect_list(&fields[1].1, "values")? {
+                items.push(decode_value_canonical(item)?);
+            }
+            Ok(MetaValue::Tuple(items))
+        }
+        "record" => {
+            let fields = value_expect_fields(value, "record", &["kind", "fields"])?;
+            let mut out = Vec::new();
+            for field in value_expect_list(&fields[1].1, "fields")? {
+                let parts = value_expect_fields(field, "record field", &["name", "value"])?;
+                out.push((
+                    value_expect_text(&parts[0].1, "name")?,
+                    decode_value_canonical(&parts[1].1)?,
+                ));
+            }
+            Ok(MetaValue::Record(out))
+        }
+        "syntax" => {
+            let fields = value_expect_fields(
+                value,
+                "syntax",
+                &[
+                    "kind",
+                    "syntax_kind",
+                    "provenance",
+                    "expansion_id",
+                    "binders",
+                    "spans",
+                ],
+            )?;
+            let syntax_kind =
+                decode_value_syntax_kind(&value_expect_text(&fields[1].1, "syntax_kind")?)?;
+            let provenance_text = value_expect_text(&fields[2].1, "provenance")?;
+            let expansion_id = value_expect_int(&fields[3].1, "expansion_id")?;
+            let provenance = match provenance_text.as_str() {
+                "definition_site" => {
+                    if expansion_id != -1 {
+                        return Err(value_structure(
+                            "non-expansion provenance must use expansion_id -1",
+                        ));
+                    }
+                    MetaSyntaxProvenance::DefinitionSite
+                }
+                "call_site" => {
+                    if expansion_id != -1 {
+                        return Err(value_structure(
+                            "non-expansion provenance must use expansion_id -1",
+                        ));
+                    }
+                    MetaSyntaxProvenance::CallSite
+                }
+                "expansion" => {
+                    if expansion_id < 0 {
+                        return Err(value_structure(
+                            "expansion provenance requires a non-negative expansion_id",
+                        ));
+                    }
+                    MetaSyntaxProvenance::Expansion(expansion_id as u64)
+                }
+                other => return Err(value_structure(format!("unknown provenance `{other}`"))),
+            };
+            let mut binders = Vec::new();
+            for binder in value_expect_list(&fields[4].1, "binders")? {
+                let parts = value_expect_fields(binder, "binder", &["name", "origin"])?;
+                binders.push(MetaSyntaxBinder {
+                    name: value_expect_text(&parts[0].1, "name")?,
+                    origin: decode_value_binder_origin(&value_expect_text(&parts[1].1, "origin")?)?,
+                });
+            }
+            let mut spans = Vec::new();
+            for span in value_expect_list(&fields[5].1, "spans")? {
+                spans.push(decode_value_span(span)?);
+            }
+            Ok(MetaValue::Syntax(Box::new(MetaSyntax {
+                kind: syntax_kind,
+                provenance,
+                binders,
+                spans,
+            })))
+        }
+        other => Err(value_structure(format!("unknown value kind `{other}`"))),
+    }
+}
+
+impl MetaValue {
+    /// Encode as the versioned canonical meta value record (D475).
+    pub fn canonical_record(&self) -> CanonicalRecord {
+        CanonicalRecord::new(META_VALUE_VERSION, [("value", meta_value_canonical(self))])
+    }
+
+    /// Encode as canonical meta value text (D475).
+    pub fn encode_canonical(&self) -> String {
+        self.canonical_record().encode()
+    }
+
+    /// Strictly decode a canonical meta value, rejecting malformed or
+    /// non-canonical encodings (D475).
+    pub fn decode_canonical(text: &str) -> Result<Self, MetaValueDecodeError> {
+        let record = CanonicalRecord::decode(text).map_err(MetaValueDecodeError::Canonical)?;
+        if record.version != META_VALUE_VERSION {
+            return Err(value_structure(format!(
+                "unsupported meta value version `{}`",
+                record.version
+            )));
+        }
+        let record_value = CanonicalValue::Record(record.fields);
+        let fields = value_expect_fields(&record_value, "meta value record", &["value"])?;
+        let value = decode_value_canonical(&fields[0].1)?;
+        if value.canonical_record().encode() != text {
+            return Err(value_structure("meta value encoding is not canonical"));
+        }
+        Ok(value)
     }
 }
 
@@ -2854,6 +3208,227 @@ mod tests {
         assert!(!manifest_cache_file(&root, &bad_digest).exists());
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn meta_values_encode_and_decode_canonically() {
+        let syntax = MetaSyntax {
+            kind: MetaSyntaxKind::Variant,
+            provenance: MetaSyntaxProvenance::Expansion(7),
+            binders: vec![
+                MetaSyntaxBinder {
+                    name: "__octo_def_x_8".to_string(),
+                    origin: MetaBinderOrigin::DefinitionSite,
+                },
+                MetaSyntaxBinder {
+                    name: "y".to_string(),
+                    origin: MetaBinderOrigin::CallSite,
+                },
+            ],
+            spans: vec![Span::new(1, 2), Span::new(3, 4)],
+        };
+        let values = vec![
+            MetaValue::Int(-42),
+            MetaValue::Bool(true),
+            MetaValue::Bool(false),
+            MetaValue::Str("caf\u{e9}:;".to_string()),
+            MetaValue::Str(String::new()),
+            MetaValue::List(Vec::new()),
+            MetaValue::Tuple(vec![
+                MetaValue::Int(1),
+                MetaValue::Tuple(vec![MetaValue::Bool(false)]),
+            ]),
+            MetaValue::Record(vec![
+                ("b".to_string(), MetaValue::List(vec![MetaValue::Int(2)])),
+                ("a".to_string(), MetaValue::Syntax(Box::new(syntax))),
+            ]),
+        ];
+        for value in values {
+            let text = value.encode_canonical();
+            assert!(text.starts_with("v:18:octo-meta-value-v1;"));
+            let decoded = MetaValue::decode_canonical(&text).expect("meta value decodes");
+            assert_eq!(decoded, value);
+            assert_eq!(decoded.encode_canonical(), text);
+            assert_eq!(decoded.cell_count(), value.cell_count());
+            assert_eq!(decoded.node_count(), value.node_count());
+        }
+    }
+
+    #[test]
+    fn rejects_malformed_canonical_meta_values() {
+        let base = MetaValue::Str("ok".to_string()).encode_canonical();
+        let field_list = |kind: &str, field: &str, value: CanonicalValue| {
+            CanonicalRecord::new(
+                META_VALUE_VERSION,
+                [(
+                    "value",
+                    CanonicalValue::record([
+                        ("kind", CanonicalValue::Text(kind.to_string())),
+                        (field, value),
+                    ]),
+                )],
+            )
+            .encode()
+        };
+        let cases = vec![
+            (
+                CanonicalRecord::new("octo-meta-value-v0", [("value", CanonicalValue::Int(1))])
+                    .encode(),
+                "unsupported meta value version `octo-meta-value-v0`",
+            ),
+            (
+                CanonicalRecord::new(META_VALUE_VERSION, [("other", CanonicalValue::Int(1))])
+                    .encode(),
+                "expected field `value`",
+            ),
+            (CanonicalValue::Int(1).encode(), "canonical decode error"),
+            (
+                CanonicalRecord::new(
+                    META_VALUE_VERSION,
+                    [(
+                        "value",
+                        CanonicalValue::record([(
+                            "kind",
+                            CanonicalValue::Text("nope".to_string()),
+                        )]),
+                    )],
+                )
+                .encode(),
+                "unknown value kind `nope`",
+            ),
+            (
+                field_list("int", "value", CanonicalValue::Bool(true)),
+                "field `value` must be an integer",
+            ),
+            (
+                field_list("str", "value", CanonicalValue::Int(1)),
+                "field `value` must be text",
+            ),
+            (
+                field_list("str", "values", CanonicalValue::List(Vec::new())),
+                "expected field `value` at index 1, found `values`",
+            ),
+            (
+                field_list("bool", "value", CanonicalValue::Int(1)),
+                "field `value` must be a bool",
+            ),
+            (
+                CanonicalRecord::new(
+                    META_VALUE_VERSION,
+                    [(
+                        "value",
+                        CanonicalValue::record([
+                            ("kind", CanonicalValue::Text("syntax".to_string())),
+                            ("syntax_kind", CanonicalValue::Text("bogus".to_string())),
+                            (
+                                "provenance",
+                                CanonicalValue::Text("definition_site".to_string()),
+                            ),
+                            ("expansion_id", CanonicalValue::Int(-1)),
+                            ("binders", CanonicalValue::List(Vec::new())),
+                            ("spans", CanonicalValue::List(Vec::new())),
+                        ]),
+                    )],
+                )
+                .encode(),
+                "unknown syntax kind `bogus`",
+            ),
+            (
+                CanonicalRecord::new(
+                    META_VALUE_VERSION,
+                    [(
+                        "value",
+                        CanonicalValue::record([
+                            ("kind", CanonicalValue::Text("syntax".to_string())),
+                            ("syntax_kind", CanonicalValue::Text("decl".to_string())),
+                            ("provenance", CanonicalValue::Text("call_site".to_string())),
+                            ("expansion_id", CanonicalValue::Int(2)),
+                            ("binders", CanonicalValue::List(Vec::new())),
+                            ("spans", CanonicalValue::List(Vec::new())),
+                        ]),
+                    )],
+                )
+                .encode(),
+                "non-expansion provenance must use expansion_id -1",
+            ),
+            (
+                CanonicalRecord::new(
+                    META_VALUE_VERSION,
+                    [(
+                        "value",
+                        CanonicalValue::record([
+                            ("kind", CanonicalValue::Text("syntax".to_string())),
+                            ("syntax_kind", CanonicalValue::Text("decl".to_string())),
+                            ("provenance", CanonicalValue::Text("expansion".to_string())),
+                            ("expansion_id", CanonicalValue::Int(-3)),
+                            ("binders", CanonicalValue::List(Vec::new())),
+                            ("spans", CanonicalValue::List(Vec::new())),
+                        ]),
+                    )],
+                )
+                .encode(),
+                "expansion provenance requires a non-negative expansion_id",
+            ),
+            (
+                CanonicalRecord::new(
+                    META_VALUE_VERSION,
+                    [(
+                        "value",
+                        CanonicalValue::record([
+                            ("kind", CanonicalValue::Text("syntax".to_string())),
+                            ("syntax_kind", CanonicalValue::Text("decl".to_string())),
+                            ("provenance", CanonicalValue::Text("expansion".to_string())),
+                            ("expansion_id", CanonicalValue::Int(0)),
+                            (
+                                "binders",
+                                CanonicalValue::List(vec![CanonicalValue::record([
+                                    ("name", CanonicalValue::Text("x".to_string())),
+                                    ("origin", CanonicalValue::Text("nowhere".to_string())),
+                                ])]),
+                            ),
+                            ("spans", CanonicalValue::List(Vec::new())),
+                        ]),
+                    )],
+                )
+                .encode(),
+                "unknown binder origin `nowhere`",
+            ),
+            (
+                CanonicalRecord::new(
+                    META_VALUE_VERSION,
+                    [(
+                        "value",
+                        CanonicalValue::record([
+                            ("kind", CanonicalValue::Text("syntax".to_string())),
+                            ("syntax_kind", CanonicalValue::Text("decl".to_string())),
+                            ("provenance", CanonicalValue::Text("expansion".to_string())),
+                            ("expansion_id", CanonicalValue::Int(0)),
+                            ("binders", CanonicalValue::List(Vec::new())),
+                            (
+                                "spans",
+                                CanonicalValue::List(vec![CanonicalValue::record([
+                                    ("source", CanonicalValue::Int(0)),
+                                    ("line", CanonicalValue::Int(-1)),
+                                    ("col", CanonicalValue::Int(0)),
+                                ])]),
+                            ),
+                        ]),
+                    )],
+                )
+                .encode(),
+                "span field `line` is out of range",
+            ),
+            (
+                format!("{}trail", base),
+                "trailing bytes after canonical record",
+            ),
+        ];
+        for (text, expected) in cases {
+            let error =
+                MetaValue::decode_canonical(&text).expect_err("malformed meta value is rejected");
+            let rendered = error.render();
+            assert!(rendered.contains(expected), "{text}: {rendered}");
+        }
     }
 
     #[test]

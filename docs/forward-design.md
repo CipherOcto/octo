@@ -3326,8 +3326,11 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    (`MetaExpr::Decl` over `ReflectionSchema` with a closed field set and
    private-declaration capability, missing-context errors, and deterministic
    eval stacks). D462 adds arity/type-checked pure builtins
-   (`MetaExpr::Builtin`: `len`, `abs`, `min`, `max`). Syntax values,
-   quote/splice, and cache validation remain pending.
+   (`MetaExpr::Builtin`: `len`, `abs`, `min`, `max`). D463 adds the typed
+   `MetaSyntax { kind, provenance, binders, spans }` value domain with
+   definition-site/call-site provenance and binders plus deterministic
+   `MetaHygiene` fresh-name counters. Quote/splice and cache validation remain
+   pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree
    delimiter syntax to lexer/parser and splice positions; emit canonical
    expansion manifest; add a corpus measurement note/protocol for tokens

@@ -48,6 +48,12 @@
   Int), and `min`/`max` (two Ints). Check arity before evaluating arguments;
   keep error variants/eval stacks deterministic and extend the builtin set
   only with a recorded C2.2 decision.
+- **Meta syntax hygiene is deterministic (D463):** `MetaSyntax` carries
+  `MetaSyntaxKind`, `MetaSyntaxProvenance` (`DefinitionSite`/`CallSite`/
+  `Expansion(n)`), `MetaSyntaxBinder` origins, and spans; `MetaHygiene`
+  provides monotonic counters and `__octo_<def|call>_<base>_<counter>` fresh
+  names. Keep syntax cell/node accounting stable and do not add quote/splice
+  or source syntax without a new C2.2 decision.
 - **Struct/enum methods and associated functions (D037, D040, D041):**
   top-level `def Type.method(self: Type | ref Type | mut ref Type, ...):` on
   user structs or enums only; a leading `self` with the receiver struct/enum

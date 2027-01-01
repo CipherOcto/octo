@@ -608,6 +608,17 @@ explicit `E0001` diagnostic and keeps user type names program-global
   checked overflow; and `min`/`max` over two `Int` operands. Arity, type, and
   overflow failures use deterministic `MetaError` variants with eval stacks;
   no source-visible meta syntax or compiler pipeline hook is added.
+- Typed meta syntax values (D463): `MetaSyntax { kind, provenance, binders,
+  spans }` carries closed `MetaSyntaxKind` values (`Decl`/`Field`/`Variant`/
+  `Method`/`Expr`/`Type`), `MetaSyntaxProvenance` distinguishing definition
+  site, call site, and numbered expansion, `MetaSyntaxBinder` origins
+  distinguishing definition-site and call-site binders, and source spans.
+  `MetaHygiene` provides deterministic monotonic counters, expansion
+  provenance, and valid generated identifier spellings
+  (`__octo_<def|call>_<base>_<counter>`) for future hygienic expansion; syntax
+  values participate in meta equality/budget cell+node accounting
+  (`2 + binders + spans` cells, `1 + binders + spans` nodes). Quote/splice and
+  source syntax remain deferred.
 - Structured data-parallel map (D115): builtin
   `parallel_map(worker, count) -> List[Int]`, where `parallel_map` is a
   reserved top-level name and the first argument must be an unqualified

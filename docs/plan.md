@@ -1283,7 +1283,9 @@ semantics, tests, and measurements.
      declaration-metadata queries (`MetaExpr::Decl` over `ReflectionSchema`
      with a closed field set and private-declaration capability), and D462
      adds arity/type-checked pure meta builtins (`len`, `abs`, `min`, `max`)
-     with checked arithmetic.
+     with checked arithmetic, and D463 adds typed meta syntax values
+     (`MetaSyntax` with kind/provenance/binders/spans) and deterministic
+     hygiene fresh-name counters.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

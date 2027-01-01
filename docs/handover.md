@@ -487,7 +487,9 @@ declaration-metadata queries (`MetaExpr::Decl` over `ReflectionSchema` with a
 closed field set, private-declaration capability, and deterministic
 missing-context errors), and D462 adds arity/type-checked pure meta
 builtins (`MetaExpr::Builtin`: `len`, `abs`, `min`, `max`) with checked
-arithmetic, with no language or semantic change.
+arithmetic, and D463 adds typed meta syntax values (`MetaSyntax` with
+kind/provenance/binders/spans) and deterministic `MetaHygiene` fresh-name
+counters, with no language or semantic change.
 
 The canonical pipeline is:
 
@@ -501,7 +503,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D462 suite):
+Measured on the current host (2027-01-01, current D463 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -521,7 +523,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 654 |
+| compiler unit tests | 655 |
 | UI cases | 205 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -552,6 +554,12 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   after inspecting diffs; add new snapshots as fixtures under `tests/ui/`.
   Contract checks add `check_ok`/`check_fail` blocks and `.trap.N` strings
   before arithmetic traps in emission order.
+- **Meta syntax hygiene is deterministic (D463):** `MetaSyntax` carries
+  kind/provenance/binders/spans with separate definition-site and call-site
+  binder origins; `MetaHygiene` counters are monotonic per instance and fresh
+  names use the valid `__octo_<def|call>_<base>_<counter>` spelling. Keep
+  syntax cell/node accounting (`2 + binders + spans` cells,
+  `1 + binders + spans` nodes) stable when adding quote/splice.
 - **Meta builtins are closed and arity-checked (D462):** `MetaExpr::Builtin`
   supports only `len` (Str byte length; List/Tuple/Record element count),
   `abs` (checked `Int`), and `min`/`max` (two `Int`s). Check arity before
@@ -3635,9 +3643,11 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D462 is the latest recorded slice (arity/type-checked pure C2.2 meta
-builtins `MetaExpr::Builtin`: `len`, `abs`, `min`, `max` with deterministic
-error stacks), following D461 (capability-gated C2.2 declaration-metadata
+D463 is the latest recorded slice (typed C2.2 meta syntax values
+`MetaSyntax { kind, provenance, binders, spans }` with definition/call-site
+origins and deterministic `MetaHygiene` fresh-name counters), following D462
+(arity/type-checked pure C2.2 meta builtins `MetaExpr::Builtin`: `len`, `abs`,
+`min`, `max` with deterministic error stacks), following D461 (capability-gated C2.2 declaration-metadata
 queries in the pure meta evaluator: `MetaExpr::Decl` over `ReflectionSchema`
 with a closed field set, private-declaration capability, missing-context
 errors, and deterministic eval stacks), following D460 (pure C2.2 `MetaExpr`/`MetaValue` meta-evaluator foundation with checked

@@ -12,8 +12,10 @@
 //! trees over scalar/list/tuple/record `MetaValue` values under bounded
 //! step, memory, output, and recursion budgets, and evaluates capability-gated
 //! declaration-metadata queries against a `ReflectionSchema` (D461) and
-//! arity/type-checked pure builtins (`len`, `abs`, `min`, `max`; D462); syntax
-//! values, quote/splice, and source syntax remain later C2.2 slices.
+//! arity/type-checked pure builtins (`len`, `abs`, `min`, `max`; D462), plus
+//! typed syntax values with provenance/binders/spans and deterministic
+//! hygiene counters (D463); quote/splice and source syntax remain later C2.2
+//! slices.
 
 use crate::ast::{self, TypeAnn, TypeAnnKind};
 use crate::diag::Span;
@@ -680,7 +682,87 @@ impl MetaError {
     }
 }
 
-/// A pure meta value over scalars, lists, tuples, and ordered records.
+/// Kind of a typed meta syntax value (D463).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MetaSyntaxKind {
+    Decl,
+    Field,
+    Variant,
+    Method,
+    Expr,
+    Type,
+}
+
+/// Origin of a meta syntax value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MetaSyntaxProvenance {
+    DefinitionSite,
+    CallSite,
+    Expansion(u64),
+}
+
+/// Binder origin for hygiene tracking.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MetaBinderOrigin {
+    DefinitionSite,
+    CallSite,
+}
+
+/// One binder carried by a meta syntax value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MetaSyntaxBinder {
+    pub name: String,
+    pub origin: MetaBinderOrigin,
+}
+
+/// Typed syntax value with provenance, binders, and source spans (D463).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MetaSyntax {
+    pub kind: MetaSyntaxKind,
+    pub provenance: MetaSyntaxProvenance,
+    pub binders: Vec<MetaSyntaxBinder>,
+    pub spans: Vec<Span>,
+}
+
+/// Deterministic fresh-name counters for hygienic meta expansion (D463).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MetaHygiene {
+    next_counter: u64,
+}
+
+impl Default for MetaHygiene {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MetaHygiene {
+    pub fn new() -> Self {
+        MetaHygiene { next_counter: 0 }
+    }
+
+    pub fn next_counter(&mut self) -> u64 {
+        let counter = self.next_counter;
+        self.next_counter = self.next_counter.saturating_add(1);
+        counter
+    }
+
+    pub fn provenance(&mut self) -> MetaSyntaxProvenance {
+        MetaSyntaxProvenance::Expansion(self.next_counter())
+    }
+
+    /// Deterministic identifier spelling valid for generated Octo names.
+    pub fn fresh_name(&mut self, base: &str, origin: MetaBinderOrigin) -> String {
+        let counter = self.next_counter();
+        let tag = match origin {
+            MetaBinderOrigin::DefinitionSite => "def",
+            MetaBinderOrigin::CallSite => "call",
+        };
+        format!("__octo_{tag}_{base}_{counter}")
+    }
+}
+
+/// A pure meta value over scalars, lists, tuples, records, and syntax values.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MetaValue {
     Int(i64),
@@ -689,6 +771,7 @@ pub enum MetaValue {
     List(Vec<MetaValue>),
     Tuple(Vec<MetaValue>),
     Record(Vec<(String, MetaValue)>),
+    Syntax(Box<MetaSyntax>),
 }
 
 impl MetaValue {
@@ -703,6 +786,9 @@ impl MetaValue {
             MetaValue::Record(fields) => fields.iter().fold(1u64, |total, (_, value)| {
                 total.saturating_add(value.cell_count())
             }),
+            MetaValue::Syntax(syntax) => 2u64
+                .saturating_add(syntax.binders.len() as u64)
+                .saturating_add(syntax.spans.len() as u64),
         }
     }
 
@@ -716,6 +802,9 @@ impl MetaValue {
             MetaValue::Record(fields) => fields.iter().fold(1u64, |total, (_, value)| {
                 total.saturating_add(value.node_count())
             }),
+            MetaValue::Syntax(syntax) => 1u64
+                .saturating_add(syntax.binders.len() as u64)
+                .saturating_add(syntax.spans.len() as u64),
         }
     }
 }
@@ -895,6 +984,7 @@ pub enum MetaExpr {
         builtin: MetaBuiltin,
         args: Vec<MetaExpr>,
     },
+    Syntax(Box<MetaSyntax>),
 }
 
 impl MetaExpr {
@@ -914,6 +1004,7 @@ impl MetaExpr {
             MetaExpr::RecordField { .. } => "record_field".to_string(),
             MetaExpr::Decl { .. } => "decl_query".to_string(),
             MetaExpr::Builtin { builtin, .. } => format!("builtin {}", builtin.as_str()),
+            MetaExpr::Syntax(_) => "syntax".to_string(),
         }
     }
 }
@@ -1108,6 +1199,7 @@ impl<'a> MetaEvaluator<'a> {
             }
             MetaExpr::Decl { name, kind, field } => self.eval_decl(name, *kind, *field),
             MetaExpr::Builtin { builtin, args } => self.eval_builtin(*builtin, args),
+            MetaExpr::Syntax(syntax) => Ok(MetaValue::Syntax(syntax.clone())),
         }
     }
 
@@ -1442,6 +1534,59 @@ mod tests {
         assert_eq!(
             first_schema.canonical_record().encode(),
             second_schema.canonical_record().encode()
+        );
+    }
+
+    #[test]
+    fn meta_syntax_values_carry_provenance_binders_spans_and_hygiene() {
+        let syntax = MetaSyntax {
+            kind: MetaSyntaxKind::Decl,
+            provenance: MetaSyntaxProvenance::DefinitionSite,
+            binders: vec![
+                MetaSyntaxBinder {
+                    name: "x".to_string(),
+                    origin: MetaBinderOrigin::DefinitionSite,
+                },
+                MetaSyntaxBinder {
+                    name: "y".to_string(),
+                    origin: MetaBinderOrigin::CallSite,
+                },
+            ],
+            spans: vec![Span::new(1, 1), Span::new(3, 5)],
+        };
+        let value = evaluate_meta(
+            &MetaExpr::Syntax(Box::new(syntax.clone())),
+            MetaLimits::default(),
+        )
+        .expect("syntax value evaluates");
+        assert_eq!(value, MetaValue::Syntax(Box::new(syntax.clone())));
+        assert_eq!(value.cell_count(), 6);
+        assert_eq!(value.node_count(), 5);
+        assert_ne!(
+            MetaSyntaxProvenance::DefinitionSite,
+            MetaSyntaxProvenance::CallSite
+        );
+        assert_ne!(
+            MetaSyntaxProvenance::CallSite,
+            MetaSyntaxProvenance::Expansion(0)
+        );
+        assert_ne!(MetaBinderOrigin::DefinitionSite, MetaBinderOrigin::CallSite);
+
+        let mut hygiene = MetaHygiene::new();
+        assert_eq!(hygiene.next_counter(), 0);
+        assert_eq!(
+            hygiene.fresh_name("tmp", MetaBinderOrigin::CallSite),
+            "__octo_call_tmp_1"
+        );
+        assert_eq!(
+            hygiene.fresh_name("tmp", MetaBinderOrigin::DefinitionSite),
+            "__octo_def_tmp_2"
+        );
+        assert_eq!(hygiene.provenance(), MetaSyntaxProvenance::Expansion(3));
+        let mut other = MetaHygiene::new();
+        assert_eq!(
+            other.fresh_name("tmp", MetaBinderOrigin::CallSite),
+            "__octo_call_tmp_0"
         );
     }
 

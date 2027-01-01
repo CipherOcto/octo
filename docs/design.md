@@ -735,6 +735,13 @@ explicit `E0001` diagnostic and keeps user type names program-global
   re-store. Stores validate manifests against the schema first, build
   failures are never cached, and failures render through
   `MetaCachedManifestError` (`Evaluation`/`Cache`).
+- Canonical reflection schemas (D482): `ReflectionSchema::encode_canonical`/
+  `decode_canonical` encode and strictly decode `octo-reflect-v1` records
+  (module, ordered declarations with kind/visibility/type params/params/
+  ret/ty/impl metadata/fields/variants/methods/attributes/spans) with empty
+  strings encoding absent optional fields, enum spellings, and re-encode
+  equality; failures render through `ReflectionSchemaDecodeError`
+  (`Canonical`/`Structure`).
 - Structured data-parallel map (D115): builtin
   `parallel_map(worker, count) -> List[Int]`, where `parallel_map` is a
   reserved top-level name and the first argument must be an unqualified

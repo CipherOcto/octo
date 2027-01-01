@@ -532,7 +532,9 @@ operators, and D479 adds canonical meta expression encoding/decoding
 meta evaluation caching (`octo-meta-eval-v1`) under the shared cache root
 with expression/schema/limit keys and miss-triggered re-evaluation, and D481
 adds keyed expansion-manifest build caching (`octo-meta-manifest-build-v1`)
-with module/schema/request/limit keys, with no language or semantic change.
+with module/schema/request/limit keys, and D482 adds canonical reflection
+schema encoding/decoding (`octo-reflect-v1`) with strict structure
+diagnostics, with no language or semantic change.
 
 The canonical pipeline is:
 
@@ -546,7 +548,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D481 suite):
+Measured on the current host (2027-01-01, current D482 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -566,7 +568,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 671 |
+| compiler unit tests | 672 |
 | UI cases | 205 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -675,6 +677,12 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   schema first, loads require exact key-field equality, canonical manifest
   decoding, and schema validation, treating misses/corruption/mismatches as
   rebuilds.
+- **Canonical reflection schemas encode absent optionals as empty strings
+  (D482):** `octo-reflect-v1` records store `module` and declaration/method
+  `ret`/`ty`/`impl_trait`/`impl_target` as text with `""` meaning `None`,
+  preserve fixed field order, and decode with enum-spelling, bool/span
+  validation, and re-encode equality returning
+  `ReflectionSchemaDecodeError`.
 - **Meta syntax hygiene is deterministic (D463):** `MetaSyntax` carries
   kind/provenance/binders/spans with separate definition-site and call-site
   binder origins; `MetaHygiene` counters are monotonic per instance and fresh
@@ -3772,9 +3780,11 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D481 is the latest recorded slice (keyed meta expansion manifest build
-caching under `octo-meta-manifest-build-v1` with module/schema/request/limit
-keys and validated cache hits that skip evaluation), following D480 (keyed
+D482 is the latest recorded slice (canonical reflection schema
+encoding/decoding under `octo-reflect-v1` with strict structure
+diagnostics), following D481 (keyed meta expansion manifest build caching
+under `octo-meta-manifest-build-v1` with module/schema/request/limit keys
+and validated cache hits that skip evaluation), following D480 (keyed
 meta evaluation caching under `octo-meta-eval-v1` with expression/schema/
 limit keys and miss-triggered re-evaluation), following D479 (canonical
 meta expression encoding/decoding

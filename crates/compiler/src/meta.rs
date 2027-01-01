@@ -174,6 +174,32 @@ impl ReflectionSchema {
     pub fn digest_hex(&self) -> String {
         self.canonical_record().digest_hex()
     }
+
+    /// Encode as canonical reflection schema text (D482).
+    pub fn encode_canonical(&self) -> String {
+        self.canonical_record().encode()
+    }
+
+    /// Strictly decode a canonical reflection schema, rejecting malformed or
+    /// non-canonical encodings (D482).
+    pub fn decode_canonical(text: &str) -> Result<Self, ReflectionSchemaDecodeError> {
+        let record =
+            CanonicalRecord::decode(text).map_err(ReflectionSchemaDecodeError::Canonical)?;
+        if record.version != REFLECTION_SCHEMA_VERSION {
+            return Err(schema_structure(format!(
+                "unsupported reflection schema version `{}`",
+                record.version
+            )));
+        }
+        let record_value = CanonicalValue::Record(record.fields);
+        let schema = decode_reflection_schema_canonical(&record_value)?;
+        if schema.canonical_record().encode() != text {
+            return Err(schema_structure(
+                "reflection schema encoding is not canonical",
+            ));
+        }
+        Ok(schema)
+    }
 }
 
 /// Build the reflection schema for a parsed program, ordered by source span.
@@ -1955,6 +1981,211 @@ fn decode_value_canonical(value: &CanonicalValue) -> Result<MetaValue, MetaValue
         }
         other => Err(value_structure(format!("unknown value kind `{other}`"))),
     }
+}
+
+/// Deterministic failure decoding a canonical reflection schema (D482).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReflectionSchemaDecodeError {
+    Canonical(CanonicalDecodeError),
+    Structure(String),
+}
+
+impl ReflectionSchemaDecodeError {
+    pub fn render(&self) -> String {
+        match self {
+            ReflectionSchemaDecodeError::Canonical(error) => error.render(),
+            ReflectionSchemaDecodeError::Structure(message) => {
+                format!("reflection schema decode error: {message}")
+            }
+        }
+    }
+}
+
+impl From<MetaValueDecodeError> for ReflectionSchemaDecodeError {
+    fn from(error: MetaValueDecodeError) -> Self {
+        match error {
+            MetaValueDecodeError::Canonical(error) => ReflectionSchemaDecodeError::Canonical(error),
+            MetaValueDecodeError::Structure(message) => {
+                ReflectionSchemaDecodeError::Structure(message)
+            }
+        }
+    }
+}
+
+fn schema_structure(message: impl Into<String>) -> ReflectionSchemaDecodeError {
+    ReflectionSchemaDecodeError::Structure(message.into())
+}
+
+fn schema_expect_bool(
+    value: &CanonicalValue,
+    field: &str,
+) -> Result<bool, ReflectionSchemaDecodeError> {
+    match value {
+        CanonicalValue::Bool(flag) => Ok(*flag),
+        _ => Err(schema_structure(format!("field `{field}` must be a bool"))),
+    }
+}
+
+fn schema_text_list(
+    value: &CanonicalValue,
+    field: &str,
+) -> Result<Vec<String>, ReflectionSchemaDecodeError> {
+    let mut items = Vec::new();
+    for item in value_expect_list(value, field)? {
+        items.push(value_expect_text(item, field)?);
+    }
+    Ok(items)
+}
+
+fn schema_optional_text(
+    value: &CanonicalValue,
+    field: &str,
+) -> Result<Option<String>, ReflectionSchemaDecodeError> {
+    let text = value_expect_text(value, field)?;
+    Ok(if text.is_empty() { None } else { Some(text) })
+}
+
+fn schema_params(
+    value: &CanonicalValue,
+    field: &str,
+) -> Result<Vec<(String, String)>, ReflectionSchemaDecodeError> {
+    let mut params = Vec::new();
+    for item in value_expect_list(value, field)? {
+        let parts = value_expect_fields(item, "parameter", &["name", "ty"])?;
+        params.push((
+            value_expect_text(&parts[0].1, "name")?,
+            value_expect_text(&parts[1].1, "ty")?,
+        ));
+    }
+    Ok(params)
+}
+
+fn schema_attrs(value: &CanonicalValue) -> Result<Vec<AttrInfo>, ReflectionSchemaDecodeError> {
+    let mut attributes = Vec::new();
+    for item in value_expect_list(value, "attributes")? {
+        let parts = value_expect_fields(item, "attribute", &["name", "args", "span"])?;
+        attributes.push(AttrInfo {
+            name: value_expect_text(&parts[0].1, "name")?,
+            args: schema_text_list(&parts[1].1, "args")?,
+            span: decode_value_span(&parts[2].1)?,
+        });
+    }
+    Ok(attributes)
+}
+
+fn schema_decl_kind(text: &str) -> Result<DeclKind, ReflectionSchemaDecodeError> {
+    match text {
+        "const" => Ok(DeclKind::Const),
+        "function" => Ok(DeclKind::Function),
+        "struct" => Ok(DeclKind::Struct),
+        "enum" => Ok(DeclKind::Enum),
+        "trait" => Ok(DeclKind::Trait),
+        "impl" => Ok(DeclKind::Impl),
+        "test" => Ok(DeclKind::Test),
+        other => Err(schema_structure(format!(
+            "unknown declaration kind `{other}`"
+        ))),
+    }
+}
+
+fn schema_decl_info(value: &CanonicalValue) -> Result<DeclInfo, ReflectionSchemaDecodeError> {
+    let fields = value_expect_fields(
+        value,
+        "declaration",
+        &[
+            "kind",
+            "name",
+            "visible",
+            "type_params",
+            "params",
+            "ret",
+            "ty",
+            "impl_trait",
+            "impl_target",
+            "fields",
+            "variants",
+            "methods",
+            "attributes",
+            "span",
+        ],
+    )?;
+    let mut decl_fields = Vec::new();
+    for item in value_expect_list(&fields[9].1, "fields")? {
+        let parts = value_expect_fields(
+            item,
+            "field",
+            &["name", "ty", "visible", "attributes", "span"],
+        )?;
+        decl_fields.push(FieldInfo {
+            name: value_expect_text(&parts[0].1, "name")?,
+            ty: value_expect_text(&parts[1].1, "ty")?,
+            visible: schema_expect_bool(&parts[2].1, "visible")?,
+            attributes: schema_attrs(&parts[3].1)?,
+            span: decode_value_span(&parts[4].1)?,
+        });
+    }
+    let mut variants = Vec::new();
+    for item in value_expect_list(&fields[10].1, "variants")? {
+        let parts =
+            value_expect_fields(item, "variant", &["name", "fields", "attributes", "span"])?;
+        variants.push(VariantInfo {
+            name: value_expect_text(&parts[0].1, "name")?,
+            fields: schema_text_list(&parts[1].1, "fields")?,
+            attributes: schema_attrs(&parts[2].1)?,
+            span: decode_value_span(&parts[3].1)?,
+        });
+    }
+    let mut methods = Vec::new();
+    for item in value_expect_list(&fields[11].1, "methods")? {
+        let parts = value_expect_fields(
+            item,
+            "method",
+            &["name", "type_params", "params", "ret", "attributes", "span"],
+        )?;
+        methods.push(MethodInfo {
+            name: value_expect_text(&parts[0].1, "name")?,
+            type_params: schema_text_list(&parts[1].1, "type_params")?,
+            params: schema_params(&parts[2].1, "params")?,
+            ret: schema_optional_text(&parts[3].1, "ret")?,
+            attributes: schema_attrs(&parts[4].1)?,
+            span: decode_value_span(&parts[5].1)?,
+        });
+    }
+    Ok(DeclInfo {
+        kind: schema_decl_kind(&value_expect_text(&fields[0].1, "kind")?)?,
+        name: value_expect_text(&fields[1].1, "name")?,
+        visible: schema_expect_bool(&fields[2].1, "visible")?,
+        type_params: schema_text_list(&fields[3].1, "type_params")?,
+        params: schema_params(&fields[4].1, "params")?,
+        ret: schema_optional_text(&fields[5].1, "ret")?,
+        ty: schema_optional_text(&fields[6].1, "ty")?,
+        impl_trait: schema_optional_text(&fields[7].1, "impl_trait")?,
+        impl_target: schema_optional_text(&fields[8].1, "impl_target")?,
+        fields: decl_fields,
+        variants,
+        methods,
+        attributes: schema_attrs(&fields[12].1)?,
+        span: decode_value_span(&fields[13].1)?,
+    })
+}
+
+fn decode_reflection_schema_canonical(
+    value: &CanonicalValue,
+) -> Result<ReflectionSchema, ReflectionSchemaDecodeError> {
+    let fields = value_expect_fields(
+        value,
+        "reflection schema record",
+        &["module", "declarations"],
+    )?;
+    let module = schema_optional_text(&fields[0].1, "module")?;
+    let mut declarations = Vec::new();
+    for item in value_expect_list(&fields[1].1, "declarations")? {
+        declarations.push(schema_decl_info(item)?);
+    }
+    Ok(ReflectionSchema {
+        module,
+        declarations,
+    })
 }
 
 impl MetaValue {
@@ -4773,6 +5004,94 @@ mod tests {
         assert!(!meta_eval_cache_file(&root, &bad_key).exists());
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reflection_schema_encodes_and_decodes_canonically() {
+        let schema = reflect_program(
+            &parse(
+                "module app\n\n@doc(\"point\")\npub struct Point[T]:\n    @range(0, 10)\n    pub x: Int\n    y: Bool\n\n@flags\npub enum Shape:\n    @unit\n    Dot\n    Line(Int, Int)\n\n@marker\npub trait Named:\n    def name(self: ref Self) -> Int:\n\nimpl Named for Point:\n    def Point.name(self: ref Point) -> Int:\n        return self.x\n\n@pure\nconst LIMIT: Int = 3\n\n@entry\npub def helper[T: Eq](value: T, count: Int) -> T:\n    return value\n\n@smoke\ntest \"main\":\n    assert LIMIT > 0\n",
+            ),
+            Some("app"),
+        );
+        let encoded = schema.encode_canonical();
+        assert_eq!(
+            ReflectionSchema::decode_canonical(&encoded).expect("schema decodes"),
+            schema
+        );
+        assert_eq!(schema.encode_canonical(), encoded);
+        assert_eq!(schema.digest_hex().len(), 32);
+
+        let empty = reflect_program(&parse("module app\n"), None);
+        let empty_encoded = empty.encode_canonical();
+        assert_eq!(
+            ReflectionSchema::decode_canonical(&empty_encoded).expect("empty schema decodes"),
+            empty
+        );
+
+        let fields = schema.canonical_record().fields.clone();
+        let wrong_version = CanonicalRecord::new("octo-reflect-v2", fields.clone()).encode();
+        let error = ReflectionSchema::decode_canonical(&wrong_version)
+            .expect_err("unsupported version rejected");
+        assert!(
+            error
+                .render()
+                .contains("unsupported reflection schema version `octo-reflect-v2`")
+        );
+
+        let mut swapped = fields.clone();
+        swapped.swap(0, 1);
+        let swapped_text = CanonicalRecord::new(REFLECTION_SCHEMA_VERSION, swapped).encode();
+        let error =
+            ReflectionSchema::decode_canonical(&swapped_text).expect_err("swapped fields rejected");
+        assert!(
+            error
+                .render()
+                .contains("expected field `module` at index 0")
+        );
+
+        let mut bad_kind = fields.clone();
+        if let CanonicalValue::List(items) = &mut bad_kind[1].1 {
+            if let CanonicalValue::Record(decl) = &mut items[0] {
+                decl[0].1 = CanonicalValue::Text("bogus".to_string());
+            }
+        }
+        let error = ReflectionSchema::decode_canonical(
+            &CanonicalRecord::new(REFLECTION_SCHEMA_VERSION, bad_kind).encode(),
+        )
+        .expect_err("unknown declaration kind rejected");
+        assert!(error.render().contains("unknown declaration kind `bogus`"));
+
+        let mut bad_visible = fields.clone();
+        if let CanonicalValue::List(items) = &mut bad_visible[1].1 {
+            if let CanonicalValue::Record(decl) = &mut items[0] {
+                decl[2].1 = CanonicalValue::Int(1);
+            }
+        }
+        let error = ReflectionSchema::decode_canonical(
+            &CanonicalRecord::new(REFLECTION_SCHEMA_VERSION, bad_visible).encode(),
+        )
+        .expect_err("non-bool visibility rejected");
+        assert!(error.render().contains("field `visible` must be a bool"));
+
+        let mut bad_span = fields.clone();
+        if let CanonicalValue::List(items) = &mut bad_span[1].1 {
+            if let CanonicalValue::Record(decl) = &mut items[0] {
+                if let CanonicalValue::Record(span) = &mut decl[13].1 {
+                    span[2].1 = CanonicalValue::Int(-1);
+                }
+            }
+        }
+        let error = ReflectionSchema::decode_canonical(
+            &CanonicalRecord::new(REFLECTION_SCHEMA_VERSION, bad_span).encode(),
+        )
+        .expect_err("negative span rejected");
+        assert!(error.render().contains("span field `col` is out of range"));
+
+        let truncated = &encoded[..encoded.len() - 2];
+        let error =
+            ReflectionSchema::decode_canonical(truncated).expect_err("truncated schema rejected");
+        assert!(error.render().contains("canonical decode error"));
     }
 
     #[test]

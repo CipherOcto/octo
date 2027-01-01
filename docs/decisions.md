@@ -23280,3 +23280,15 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 671 passing (new `meta_manifest_build_cache_keys_requests_and_treats_stale_entries_as_misses` covers store/load, corrupt/key/schema/limit misses and rebuilds, invalid-manifest store rejection, and non-cached budget failures, plus existing meta/schema tests).
 - **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` cached-manifest-builds paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D482 — Canonical reflection schema encoding and decoding — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add `ReflectionSchema::encode_canonical`/`decode_canonical` over fixed-order `octo-reflect-v1` records (module plus ordered declarations and their fields/variants/methods/attributes/spans).
+  - Encode absent optional text fields (`module`, declaration/method `ret`, declaration `ty`/`impl_trait`/`impl_target`) as empty strings and decode empty strings to `None`, preserving canonical re-encoding.
+  - Strictly decode with field-order, declaration-kind/enum-spelling, bool/span validation, and re-encode equality, rendering failures through `ReflectionSchemaDecodeError { Canonical, Structure }` while reusing the shared canonical value helpers.
+  - Keep schema codecs library-only: no source syntax, reflection cache, pipeline wiring, or compiler behavior change.
+- **Implementation:** `crates/compiler/src/meta.rs` adds `ReflectionSchemaDecodeError`, schema decode helpers, `ReflectionSchema` canonical methods, and unit tests; `crates/devtool/tests/devtool.rs` updates the compiler unit-test count.
+- **Tests:** compiler unit tests 672 passing (new `reflection_schema_encodes_and_decodes_canonically` covers full/empty schema round-trips, wrong version, swapped fields, unknown declaration kind, non-bool visibility, negative span columns, and truncation, plus existing reflection/meta tests).
+- **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, reflection schema caching, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` canonical-reflection-schemas paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

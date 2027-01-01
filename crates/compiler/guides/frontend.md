@@ -67,6 +67,11 @@
   (`octo-meta-manifest-build-v1`) keyed by module, schema digest, ordered
   request position/expression digests, and limits; stores validate against
   the schema, loads re-validate decoded manifests, and misses re-build.
+- **Canonical reflection schemas encode absent optionals as empty strings
+  (D482):** `ReflectionSchema::encode_canonical`/`decode_canonical` use
+  `octo-reflect-v1` records with fixed field order and empty-string absent
+  optionals; decoding validates declaration kinds, bools, spans, and
+  re-encode equality.
 - **Pure meta evaluator foundation (D460):** `meta.rs` owns
   `MetaExpr`/`MetaValue`/`MetaLimits`/`MetaError` and `evaluate_meta`.
   Evaluation is deterministic, uses checked 64-bit arithmetic and

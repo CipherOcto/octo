@@ -1329,7 +1329,9 @@ semantics, tests, and measurements.
      caching (`octo-meta-eval-v1`) under the shared cache root with
      expression/schema/limit keys and miss-triggered re-evaluation, and D481
      adds keyed expansion manifest build caching (`octo-meta-manifest-build-v1`)
-     under the shared cache root with module/schema/request/limit keys.
+     under the shared cache root with module/schema/request/limit keys, and
+     D482 adds canonical reflection schema encoding/decoding
+     (`octo-reflect-v1`) with strict structure diagnostics.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

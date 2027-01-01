@@ -99,7 +99,7 @@ fn counts_prints_derived_facts() {
     assert!(output.stderr.is_empty());
     let stdout = String::from_utf8_lossy(&output.stdout);
     for line in [
-        "compiler unit tests: 645",
+        "compiler unit tests: 649",
         "UI cases: 205",
         "run cases: 81",
         "oracle cases: 80",
@@ -396,11 +396,29 @@ order=base,mid,top,app
     assert_eq!(cycle.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&cycle.stderr).contains("import cycle detected: a -> b -> a"));
 
+    let reflect = dev()
+        .args(["reflect", "tests/ui/ir_const/input.octo"])
+        .output()
+        .expect("reflect starts");
+    assert_success_no_stderr(&reflect, "reflect");
+    let text = String::from_utf8_lossy(&reflect.stdout);
+    assert!(text.starts_with(
+        "schema: octo-reflect-v1\nmodule: <implicit>\ndeclarations: 5\ndigest: 6824ab0a0f94dda9ccb5884314f392b3\ncanonical: v:15:octo-reflect-v1;r:2:{f:6:module=s:0:;f:12:declarations=l:5:["
+    ));
+    assert!(text.ends_with("\n"));
+    let reflect_again = dev()
+        .args(["reflect", "tests/ui/ir_const/input.octo"])
+        .output()
+        .expect("reflect starts");
+    assert_eq!(reflect.stdout, reflect_again.stdout);
+
     for args in [
         vec!["map"],
         vec!["map", "a", "b"],
         vec!["show"],
         vec!["show", "a"],
+        vec!["reflect"],
+        vec!["reflect", "a", "b"],
         vec!["deps"],
     ] {
         let output = dev().args(&args).output().expect("dev starts");

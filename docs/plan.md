@@ -1271,7 +1271,11 @@ semantics, tests, and measurements.
      compile/three-way replay parity across seeds), and D458 adds
      declaration/field/variant attribute syntax `@name` and `@name(args)`
      parsed, formatted, and outlined/shown by `octo-dev` with explicit
-     resolver rejection until C2 expansion lands.
+     resolver rejection until C2 expansion lands, and D459 adds the closed
+     versioned C2.1 reflection schema (`octo-reflect-v1`) with
+     `DeclInfo`/`FieldInfo`/`VariantInfo`/`MethodInfo`/`AttrInfo`, canonical
+     `CanonicalRecord` encoding/digest over declaration metadata only, and the
+     repository-side `octo-dev reflect <file>` dump.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

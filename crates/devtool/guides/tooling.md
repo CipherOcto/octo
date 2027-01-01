@@ -30,7 +30,9 @@
   prints a deterministic single-file source outline without following imports
   (D113; usage errors exit 2, file/parse errors exit 1); `map <file>`
   prints a deterministic single-file module map without following imports,
-  `show <file> <name>` prints one declaration's detail, and `deps <file>`
+  `show <file> <name>` prints one declaration's detail, `reflect <file>`
+  prints the canonical `octo-reflect-v1` declaration-metadata schema dump with
+  its deterministic digest without following imports (D459), and `deps <file>`
   prints transitive imports in dependency order with repository-relative paths
   and fails on import cycles (D387); `callers <file> <name>` prints sorted
   single-file syntactic call sites for exact callable names, `Type.method`

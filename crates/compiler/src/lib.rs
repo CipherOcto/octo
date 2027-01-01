@@ -30,6 +30,7 @@ pub mod llvm_ir;
 mod llvm_version;
 pub mod lower;
 pub mod machine_ir;
+pub mod meta;
 pub mod mir;
 mod mono;
 pub mod obligation;

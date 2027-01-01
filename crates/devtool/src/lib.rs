@@ -14,7 +14,8 @@ use std::time::{Duration, Instant};
 
 use octo_compiler::ast::{self, BinOp, Expr, TypeAnn, TypeAnnKind, UnaryOp};
 use octo_compiler::{
-    StripChecksMode, compile_to_mir, emit_library_ll, emit_ll, emit_wasm_library_ll, lexer, parser,
+    StripChecksMode, compile_to_mir, emit_library_ll, emit_ll, emit_wasm_library_ll, lexer, meta,
+    parser,
 };
 
 /// Marker that opens the generated counts block in `docs/handover.md`.
@@ -622,6 +623,22 @@ pub fn show_file(root: &Path, target: &str, name: &str) -> Result<String, String
         }
     }
     Err(format!("no declaration named `{name}` in `{target}`"))
+}
+
+/// Deterministic reflection-schema dump for one parsed source file (D459).
+pub fn reflect_file(root: &Path, target: &str) -> Result<String, String> {
+    let (_, program) = read_parse_target(root, target)?;
+    let module = program.module.as_ref().map(|decl| decl.name.as_str());
+    let schema = meta::reflect_program(&program, module);
+    let record = schema.canonical_record();
+    Ok(format!(
+        "schema: {}\nmodule: {}\ndeclarations: {}\ndigest: {}\ncanonical: {}\n",
+        meta::REFLECTION_SCHEMA_VERSION,
+        module.unwrap_or("<implicit>"),
+        schema.declarations.len(),
+        record.digest_hex(),
+        record.encode(),
+    ))
 }
 
 fn normalize_import_path(path: &Path) -> PathBuf {

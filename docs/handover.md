@@ -475,7 +475,11 @@ to ten families with a `nested` generator covering nested enum-shaped
 `Option`/`Result`/`List` values and list rows, and D458 adds
 declaration/field/variant attribute syntax `@name`/`@name(args)` parsed,
 formatted, outlined/shown, and explicitly rejected at resolve time until C2
-expansion lands, with no semantic change.
+expansion lands, and D459 adds the closed versioned C2.1 reflection schema
+(`octo-reflect-v1`: `DeclInfo`/`FieldInfo`/`VariantInfo`/`MethodInfo`/
+`AttrInfo`, canonical `CanonicalRecord` encoding/digest over declaration
+metadata only, and `octo-dev reflect <file>`), with no language or semantic
+change.
 
 The canonical pipeline is:
 
@@ -489,7 +493,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D458 suite):
+Measured on the current host (2027-01-01, current D459 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -509,7 +513,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 645 |
+| compiler unit tests | 649 |
 | UI cases | 205 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -540,6 +544,13 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   after inspecting diffs; add new snapshots as fixtures under `tests/ui/`.
   Contract checks add `check_ok`/`check_fail` blocks and `.trap.N` strings
   before arithmetic traps in emission order.
+- **Reflection schema is declaration metadata only (D459):** `meta.rs` owns
+  the closed `octo-reflect-v1` schema encoded through `schema::CanonicalRecord`
+  with fixed field order; it records names, type spellings, visibility, spans,
+  and declared attributes, never function/test bodies, constant expressions,
+  or contract clauses. Declarations are ordered by source span. Keep
+  `octo-dev reflect` output deterministic and update the digest snapshot when
+  the schema version changes deliberately.
 - **Attributes are syntax-only until C2 (D458):** `@name`/`@name(args)` on
   top-level declarations, struct fields, or enum variants must be parsed by
   the lexer/parser, formatted, outlined/shown, and rejected with `E0001` by
@@ -3597,10 +3608,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D458 is the latest recorded slice (declaration/field/variant attribute
-syntax `@name`/`@name(args)` parsed, formatted, and outlined/shown by
-`octo-dev` with explicit resolver rejection until C2 expansion lands),
-following D457 (deterministic differential fuzzing
+D459 is the latest recorded slice (closed versioned C2.1 reflection schema
+`octo-reflect-v1` with `DeclInfo`/`FieldInfo`/`VariantInfo`/`MethodInfo`/
+`AttrInfo`, canonical `CanonicalRecord` encoding/digest over declaration
+metadata only, and `octo-dev reflect <file>`), following D458
+(declaration/field/variant attribute syntax `@name`/`@name(args)` parsed,
+formatted, and outlined/shown by `octo-dev` with explicit resolver rejection
+until C2 expansion lands), following D457 (deterministic differential fuzzing
 expanded from nine to ten families with a `nested` generator for nested
 enum-shaped `Option`/`Result`/`List` values and list rows: replay tokens,
 level minimization, and compile/three-way replay parity across seeds),

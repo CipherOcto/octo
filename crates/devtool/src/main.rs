@@ -7,7 +7,8 @@ use octo_dev::{
     audit, bench_compare, bench_save, callers_file, check_counts, deps_file, derive_facts,
     differential_file, differential_fuzz, differential_fuzz_range, differential_fuzz_replay,
     find_root, legality_evidence_file, legality_file, map_file, outline_file, pass_dump_bless_file,
-    pass_dump_file, plans_file, reaching_tests_file, refresh, show_file, write_counts, x86_64_file,
+    pass_dump_file, plans_file, reaching_tests_file, reflect_file, refresh, show_file,
+    write_counts, x86_64_file,
 };
 
 const HELP: &str = "\
@@ -20,6 +21,7 @@ Usage:
   octo-dev outline <file>        Print a deterministic source outline (declarations and signatures)
   octo-dev map <file>            Print a deterministic module map (imports and declarations)
   octo-dev show <file> <name>    Print deterministic details for one top-level declaration
+  octo-dev reflect <file>        Print the canonical C2.1 reflection schema dump for a source file
   octo-dev deps <file>           Print transitive imports in dependency order
   octo-dev callers <file> <name>  Print single-file syntactic call sites of a declaration
   octo-dev reaching-tests <file> <name>  Print declared tests that transitively call a declaration
@@ -54,6 +56,7 @@ fn main() -> ExitCode {
         "outline" => cmd_outline(&args[1..]),
         "map" => cmd_map(&args[1..]),
         "show" => cmd_show(&args[1..]),
+        "reflect" => cmd_reflect(&args[1..]),
         "deps" => cmd_deps(&args[1..]),
         "callers" => cmd_callers(&args[1..]),
         "reaching-tests" => cmd_reaching_tests(&args[1..]),
@@ -159,6 +162,30 @@ fn cmd_show(args: &[String]) -> ExitCode {
     match show_file(&root, &args[0], &args[1]) {
         Ok(shown) => {
             print!("{shown}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn cmd_reflect(args: &[String]) -> ExitCode {
+    if args.len() != 1 || args[0].starts_with('-') {
+        eprintln!("error: `reflect` expects exactly one source file");
+        return ExitCode::from(2);
+    }
+    let root = match find_root() {
+        Ok(root) => root,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::from(1);
+        }
+    };
+    match reflect_file(&root, &args[0]) {
+        Ok(report) => {
+            print!("{report}");
             ExitCode::SUCCESS
         }
         Err(error) => {

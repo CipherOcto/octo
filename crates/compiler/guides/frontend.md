@@ -21,6 +21,14 @@
   `octo-dev` outline/show render them; the resolver rejects every attribute
   with `E0001` until C2 expansion lands. Do not silently ignore attributes
   or attach them to unsupported targets.
+- **Reflection schema (D459):** `meta.rs` owns the closed
+  `octo-reflect-v1` schema (`DeclInfo`/`FieldInfo`/`VariantInfo`/`MethodInfo`/
+  `AttrInfo`) encoded through `schema::CanonicalRecord` with fixed field order
+  and source-span declaration ordering. Include declaration names, type
+  spellings, visibility, spans, and declared attributes only; exclude
+  function/test bodies, constant expressions, and contract clauses. Do not
+  change field order or version without a decision and updated digest
+  snapshots.
 - **Struct/enum methods and associated functions (D037, D040, D041):**
   top-level `def Type.method(self: Type | ref Type | mut ref Type, ...):` on
   user structs or enums only; a leading `self` with the receiver struct/enum

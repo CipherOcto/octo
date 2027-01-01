@@ -573,6 +573,17 @@ explicit `E0001` diagnostic and keeps user type names program-global
   are `E0010`, while annotation/value mismatches are `E0004`. Generic consts,
   collection/user-type constants, calls/control flow, and all higher
   meta-programming levels remain deferred.
+- Reflection schema (D459): C2.1 defines a closed versioned declaration
+  metadata schema (`octo-reflect-v1`) in `meta.rs` over top-level
+  declarations. `DeclInfo`, `FieldInfo`, `VariantInfo`, `MethodInfo`, and
+  `AttrInfo` carry declaration names, type spellings, visibility, spans, and
+  declared attributes only; function/test bodies, constant expressions, and
+  contract clauses are excluded. Declarations are ordered by source span and
+  encoded through `schema::CanonicalRecord` with fixed field order and a
+  deterministic digest; `octo-dev reflect <file>` prints the schema without
+  following imports or resolving names. Attributes remain rejected by the
+  resolver and no reflection syntax, derive expansion, or runtime behavior is
+  added.
 - Structured data-parallel map (D115): builtin
   `parallel_map(worker, count) -> List[Int]`, where `parallel_map` is a
   reserved top-level name and the first argument must be an unqualified

@@ -59,6 +59,13 @@
   `MetaExpr::Splice` requires a matching `MetaSyntaxKind` and returns
   `SpliceMismatch` with deterministic expected/actual kinds and eval stack.
   Expression positions and host expansion insertion require a new decision.
+- **Meta syntax hygiene renaming is deterministic (D466):**
+  `MetaExpr::Hygiene` requires a `Syntax` value, stamps provenance
+  `Expansion(n)` from the evaluator's per-evaluation `MetaHygiene` counter,
+  and renames each binder in order via `fresh_name` with its own origin while
+  preserving kind and spans. Counters reset per top-level evaluation and
+  separate expansions never share binder names; keep host expansion insertion
+  behind a new C2.2 decision.
 - **Struct/enum methods and associated functions (D037, D040, D041):**
   top-level `def Type.method(self: Type | ref Type | mut ref Type, ...):` on
   user structs or enums only; a leading `self` with the receiver struct/enum

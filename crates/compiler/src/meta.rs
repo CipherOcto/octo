@@ -14,7 +14,8 @@
 //! declaration-metadata queries against a `ReflectionSchema` (D461) and
 //! arity/type-checked pure builtins (`len`, `abs`, `min`, `max`; D462), plus
 //! typed syntax values with provenance/binders/spans and deterministic
-//! hygiene counters (D463) plus declaration-position splice validation (D465);
+//! hygiene counters (D463), declaration-position splice validation (D465),
+//! and deterministic hygienic binder renaming of syntax values (D466);
 //! quote/splice host expansion and source syntax remain later C2.2 slices.
 
 use crate::ast::{self, TypeAnn, TypeAnnKind};
@@ -1049,6 +1050,9 @@ pub enum MetaExpr {
         position: MetaSplicePosition,
         value: Box<MetaExpr>,
     },
+    Hygiene {
+        value: Box<MetaExpr>,
+    },
 }
 
 impl MetaExpr {
@@ -1070,6 +1074,7 @@ impl MetaExpr {
             MetaExpr::Builtin { builtin, .. } => format!("builtin {}", builtin.as_str()),
             MetaExpr::Syntax(_) => "syntax".to_string(),
             MetaExpr::Splice { position, .. } => format!("splice {}", position.as_str()),
+            MetaExpr::Hygiene { .. } => "hygiene".to_string(),
         }
     }
 }
@@ -1101,6 +1106,7 @@ pub fn evaluate_meta_with_context<'a>(
 struct MetaEvaluator<'a> {
     limits: MetaLimits,
     context: MetaContext<'a>,
+    hygiene: MetaHygiene,
     steps: u64,
     memory_cells: u64,
     depth: u64,
@@ -1112,6 +1118,7 @@ impl<'a> MetaEvaluator<'a> {
         MetaEvaluator {
             limits,
             context,
+            hygiene: MetaHygiene::new(),
             steps: 0,
             memory_cells: 0,
             depth: 0,
@@ -1280,6 +1287,27 @@ impl<'a> MetaEvaluator<'a> {
                     });
                 }
                 Ok(MetaValue::Syntax(syntax))
+            }
+            MetaExpr::Hygiene { value } => {
+                let evaluated = self.eval(value)?;
+                let MetaValue::Syntax(syntax) = evaluated else {
+                    return Err(self.type_error("hygiene requires a Syntax value"));
+                };
+                let expansion = self.hygiene.next_counter();
+                let binders = syntax
+                    .binders
+                    .iter()
+                    .map(|binder| MetaSyntaxBinder {
+                        name: self.hygiene.fresh_name(&binder.name, binder.origin),
+                        origin: binder.origin,
+                    })
+                    .collect();
+                Ok(MetaValue::Syntax(Box::new(MetaSyntax {
+                    kind: syntax.kind,
+                    provenance: MetaSyntaxProvenance::Expansion(expansion),
+                    binders,
+                    spans: syntax.spans.clone(),
+                })))
             }
         }
     }
@@ -1718,6 +1746,98 @@ mod tests {
             other.fresh_name("tmp", MetaBinderOrigin::CallSite),
             "__octo_call_tmp_0"
         );
+    }
+
+    #[test]
+    fn meta_hygiene_renames_syntax_binders_without_capture() {
+        let syntax = MetaSyntax {
+            kind: MetaSyntaxKind::Decl,
+            provenance: MetaSyntaxProvenance::DefinitionSite,
+            binders: vec![
+                MetaSyntaxBinder {
+                    name: "x".to_string(),
+                    origin: MetaBinderOrigin::DefinitionSite,
+                },
+                MetaSyntaxBinder {
+                    name: "x".to_string(),
+                    origin: MetaBinderOrigin::CallSite,
+                },
+            ],
+            spans: vec![Span::new(1, 2)],
+        };
+        let expr = MetaExpr::List(vec![
+            MetaExpr::Hygiene {
+                value: Box::new(MetaExpr::Syntax(Box::new(syntax.clone()))),
+            },
+            MetaExpr::Hygiene {
+                value: Box::new(MetaExpr::Syntax(Box::new(syntax.clone()))),
+            },
+        ]);
+        let first = evaluate_meta(&expr, MetaLimits::default()).expect("hygiene evaluates");
+        let second = evaluate_meta(&expr, MetaLimits::default()).expect("hygiene repeats");
+        assert_eq!(first, second);
+
+        let MetaValue::List(values) = first else {
+            panic!("expected list of syntax values");
+        };
+        let [MetaValue::Syntax(left), MetaValue::Syntax(right)] = values.as_slice() else {
+            panic!("expected two syntax values");
+        };
+        assert_eq!(left.provenance, MetaSyntaxProvenance::Expansion(0));
+        assert_eq!(right.provenance, MetaSyntaxProvenance::Expansion(3));
+        assert_eq!(left.kind, MetaSyntaxKind::Decl);
+        assert_eq!(left.spans, vec![Span::new(1, 2)]);
+        assert_eq!(
+            left.binders,
+            vec![
+                MetaSyntaxBinder {
+                    name: "__octo_def_x_1".to_string(),
+                    origin: MetaBinderOrigin::DefinitionSite,
+                },
+                MetaSyntaxBinder {
+                    name: "__octo_call_x_2".to_string(),
+                    origin: MetaBinderOrigin::CallSite,
+                },
+            ]
+        );
+        assert_eq!(
+            right.binders,
+            vec![
+                MetaSyntaxBinder {
+                    name: "__octo_def_x_4".to_string(),
+                    origin: MetaBinderOrigin::DefinitionSite,
+                },
+                MetaSyntaxBinder {
+                    name: "__octo_call_x_5".to_string(),
+                    origin: MetaBinderOrigin::CallSite,
+                },
+            ]
+        );
+        let all_names: Vec<&str> = left
+            .binders
+            .iter()
+            .chain(right.binders.iter())
+            .map(|binder| binder.name.as_str())
+            .collect();
+        assert_eq!(
+            all_names,
+            vec![
+                "__octo_def_x_1",
+                "__octo_call_x_2",
+                "__octo_def_x_4",
+                "__octo_call_x_5",
+            ]
+        );
+
+        let non_syntax = evaluate_meta(
+            &MetaExpr::Hygiene {
+                value: Box::new(MetaExpr::Int(1)),
+            },
+            MetaLimits::default(),
+        )
+        .unwrap_err();
+        assert!(matches!(non_syntax, MetaError::TypeMismatch { .. }));
+        assert!(non_syntax.render().contains("hygiene"));
     }
 
     #[test]

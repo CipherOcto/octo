@@ -627,6 +627,15 @@ explicit `E0001` diagnostic and keeps user type names program-global
   mismatched kinds produce `MetaError::SpliceMismatch` with expected/actual
   kinds and the eval stack; expression splice positions and host expansion
   insertion remain deferred.
+- Meta hygienic syntax renaming (D466): `MetaExpr::Hygiene { value }` requires
+  a `Syntax` value (non-syntax operands are deterministic type errors) and
+  returns a copy whose provenance is `Expansion(n)` from the evaluator's
+  deterministic hygiene counter and whose binders are renamed in order through
+  `MetaHygiene::fresh_name` using each binder's origin, while kind and spans
+  are preserved. Separate expansions of the same syntax value receive
+  distinct counters and therefore distinct binder names, avoiding capture;
+  repeat top-level evaluations reset counters and are identical. Host
+  expansion insertion and source syntax remain deferred.
 - Structured data-parallel map (D115): builtin
   `parallel_map(worker, count) -> List[Int]`, where `parallel_map` is a
   reserved top-level name and the first argument must be an unqualified

@@ -495,7 +495,10 @@ string-payload structs/enums, `List[Str]`, `Option[Str]`/`Result[Str, Int]`
 patterns, and string-bearing item rows, and D465 adds declaration-position
 meta splice validation (`MetaExpr::Splice` over `Decl`/`Field`/`Variant`/
 `Method` with matching-kind checks and deterministic `SpliceMismatch`
-errors), with no language or semantic change.
+errors), and D466 adds deterministic hygienic binder renaming of meta syntax
+values (`MetaExpr::Hygiene` with per-evaluation `MetaHygiene` counters,
+`Expansion(n)` provenance, and capture-free fresh binder names), with no
+language or semantic change.
 
 The canonical pipeline is:
 
@@ -509,7 +512,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D465 suite):
+Measured on the current host (2027-01-01, current D466 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -529,7 +532,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 656 |
+| compiler unit tests | 657 |
 | UI cases | 205 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -565,6 +568,13 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   a `Syntax` value whose `MetaSyntaxKind` matches; keep `SpliceMismatch`
   expected/actual kinds and eval stack deterministic. Do not add expression
   positions or host expansion insertion without a new C2.2 decision.
+- **Meta hygiene renaming consumes evaluator counters (D466):**
+  `MetaExpr::Hygiene` requires a `Syntax` value, stamps
+  `Expansion(next_counter())` as provenance and then calls `fresh_name` per
+  binder in order using each binder's origin; counters live on the evaluator
+  and reset per top-level evaluation, so sibling expansions get disjoint
+  binder names. Keep kind/spans preserved and do not add host insertion
+  without a new C2.2 decision.
 - **Meta syntax hygiene is deterministic (D463):** `MetaSyntax` carries
   kind/provenance/binders/spans with separate definition-site and call-site
   binder origins; `MetaHygiene` counters are monotonic per instance and fresh
@@ -3654,7 +3664,10 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D465 is the latest recorded slice (declaration-position C2.2 meta splice
+D466 is the latest recorded slice (deterministic hygienic binder renaming of
+C2.2 meta syntax values: `MetaExpr::Hygiene` with per-evaluation
+`MetaHygiene` counters, `Expansion(n)` provenance, and capture-free fresh
+binder names), following D465 (declaration-position C2.2 meta splice
 validation: `MetaExpr::Splice` over `Decl`/`Field`/`Variant`/`Method` with
 matching-kind checks and deterministic `SpliceMismatch` diagnostics),
 following D464 (deterministic differential fuzzing expanded from ten to eleven

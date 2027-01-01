@@ -1290,7 +1290,10 @@ semantics, tests, and measurements.
      owned string operations, string-payload aggregates, lists, and
      Option/Result patterns, and D465 adds declaration-position meta splice
      validation (`MetaExpr::Splice` over `Decl`/`Field`/`Variant`/`Method`
-     with matching-kind checks and deterministic `SpliceMismatch` errors).
+     with matching-kind checks and deterministic `SpliceMismatch` errors),
+     and D466 adds deterministic hygienic binder renaming of meta syntax values
+     (`MetaExpr::Hygiene` with per-evaluation `MetaHygiene` counters,
+     `Expansion(n)` provenance, and capture-free fresh binder names).
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

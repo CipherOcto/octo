@@ -23091,3 +23091,16 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 656 passing (new `meta_splice_accepts_only_matching_declaration_syntax_values` covers all four positions, mismatched kind rendering/stack, and non-syntax operand rejection, plus existing meta/reflection tests).
 - **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/host insertion, expression splice, caches, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` meta-splice paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D466 — Deterministic hygienic binder renaming for meta syntax values — 2027-01-01 — accepted
+
+- **Context:** Forward-design §14 C2.2 lists hygiene (shadowing/capture) and repeat determinism as meta evaluator exit criteria. D463 defined `MetaSyntax` values with binders and `MetaHygiene` counters but no expression applied hygiene to a syntax value, so syntax values could not be renamed for capture-free expansion.
+- **Decision:**
+  - Add `MetaExpr::Hygiene { value }` (evaluator stack label `hygiene`) to the pure evaluator.
+  - Evaluation requires a `Syntax` value; non-syntax operands return deterministic `TypeMismatch`. The evaluator carries a per-evaluation `MetaHygiene`; each hygiene step takes one expansion counter for provenance `Expansion(n)` and then renames every binder in order with `fresh_name(binder.name, binder.origin)`, preserving kind and spans.
+  - Separate hygiene steps in one evaluation (including sibling expansions of the same syntax value with identical binder names) receive disjoint counters and therefore capture-free distinct names; top-level evaluation resets counters so repeated evaluations are structurally identical.
+  - Keep hygiene primarily library-only; host expansion insertion, quote construction, and source syntax remain deferred.
+- **Implementation:** `crates/compiler/src/meta.rs` adds the `Hygiene` expression variant, evaluator hygiene state and arm, and unit tests; no other compiler or CLI surface changes.
+- **Tests:** compiler unit tests 657 passing (new `meta_hygiene_renames_syntax_binders_without_capture` covers provenance expansion ids, fresh binder spellings, disjoint sibling expansion names, repeat determinism, preserved kind/spans, and non-syntax rejection, plus existing meta/reflection tests).
+- **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote creation, host expansion insertion, expression splice, caches, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` meta-hygiene paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

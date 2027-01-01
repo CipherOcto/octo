@@ -42,6 +42,12 @@ pub const META_EXPANSION_MANIFEST_VERSION: &str = "octo-meta-manifest-v1";
 /// Subdirectory of the shared cache root holding expansion manifests (D473).
 pub const META_MANIFEST_CACHE_DIR: &str = "meta-manifests";
 
+/// Version string for keyed meta manifest build cache entries (D481).
+pub const META_MANIFEST_BUILD_VERSION: &str = "octo-meta-manifest-build-v1";
+
+/// Subdirectory of the shared cache root holding keyed manifest builds (D481).
+pub const META_MANIFEST_BUILD_CACHE_DIR: &str = "meta-manifest-builds";
+
 /// Version string for canonical meta value artifacts (D475).
 pub const META_VALUE_VERSION: &str = "octo-meta-value-v1";
 
@@ -2703,6 +2709,214 @@ pub fn build_meta_expansion_manifest(
     })
 }
 
+/// Failure of a cached meta manifest build: either evaluation or the cache
+/// layer (D481).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MetaCachedManifestError {
+    Evaluation(MetaError),
+    Cache(String),
+}
+
+impl MetaCachedManifestError {
+    pub fn render(&self) -> String {
+        match self {
+            MetaCachedManifestError::Evaluation(error) => error.render(),
+            MetaCachedManifestError::Cache(message) => {
+                format!("meta manifest build cache error: {message}")
+            }
+        }
+    }
+}
+
+impl From<MetaError> for MetaCachedManifestError {
+    fn from(error: MetaError) -> Self {
+        MetaCachedManifestError::Evaluation(error)
+    }
+}
+
+fn meta_manifest_build_request_fields(
+    module: Option<&str>,
+    schema: &ReflectionSchema,
+    requests: &[MetaSpliceRequest],
+    limits: MetaLimits,
+) -> Vec<(String, CanonicalValue)> {
+    let request_values = requests
+        .iter()
+        .map(|request| {
+            CanonicalValue::record([
+                (
+                    "position",
+                    CanonicalValue::Text(request.position.as_str().to_string()),
+                ),
+                (
+                    "expr_digest",
+                    CanonicalValue::Text(request.expr.digest_hex()),
+                ),
+            ])
+        })
+        .collect();
+    vec![
+        (
+            "module".to_string(),
+            CanonicalValue::Text(module.unwrap_or("").to_string()),
+        ),
+        (
+            "schema_digest".to_string(),
+            CanonicalValue::Text(schema.digest_hex()),
+        ),
+        ("requests".to_string(), CanonicalValue::List(request_values)),
+        (
+            "steps".to_string(),
+            CanonicalValue::Text(limits.steps.to_string()),
+        ),
+        (
+            "memory_cells".to_string(),
+            CanonicalValue::Text(limits.memory_cells.to_string()),
+        ),
+        (
+            "output_nodes".to_string(),
+            CanonicalValue::Text(limits.output_nodes.to_string()),
+        ),
+        (
+            "recursion_depth".to_string(),
+            CanonicalValue::Text(limits.recursion_depth.to_string()),
+        ),
+    ]
+}
+
+fn meta_manifest_build_key_digest(
+    module: Option<&str>,
+    schema: &ReflectionSchema,
+    requests: &[MetaSpliceRequest],
+    limits: MetaLimits,
+) -> String {
+    CanonicalRecord::new(
+        META_MANIFEST_BUILD_VERSION,
+        meta_manifest_build_request_fields(module, schema, requests, limits),
+    )
+    .digest_hex()
+}
+
+fn meta_manifest_build_cache_file(root: &Path, key: &str) -> PathBuf {
+    root.join(META_MANIFEST_BUILD_CACHE_DIR)
+        .join(format!("{key}.octo-build"))
+}
+
+/// Store a manifest build result under an explicit cache root keyed by the
+/// module, schema digest, request expression digests, and limits (D481).
+pub fn store_cached_meta_expansion_manifest_build_in(
+    root: &Path,
+    module: Option<&str>,
+    schema: &ReflectionSchema,
+    requests: &[MetaSpliceRequest],
+    limits: MetaLimits,
+    manifest: &MetaExpansionManifest,
+) -> Result<PathBuf, String> {
+    manifest
+        .validate_against(schema)
+        .map_err(|error| format!("invalid manifest: {}", error.render()))?;
+    let key = meta_manifest_build_key_digest(module, schema, requests, limits);
+    let path = meta_manifest_build_cache_file(root, &key);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("failed to create manifest build cache directory: {error}"))?;
+    }
+    let mut fields = meta_manifest_build_request_fields(module, schema, requests, limits);
+    fields.push((
+        "manifest".to_string(),
+        CanonicalValue::Text(manifest.canonical_record().encode()),
+    ));
+    let text = CanonicalRecord::new(META_MANIFEST_BUILD_VERSION, fields).encode();
+    std::fs::write(&path, text)
+        .map_err(|error| format!("failed to write manifest build cache entry: {error}"))?;
+    Ok(path)
+}
+
+/// Load a cached manifest build result from an explicit cache root; missing,
+/// corrupt, key-mismatched, or schema-stale entries are cache misses (D481).
+pub fn load_cached_meta_expansion_manifest_build_from(
+    root: &Path,
+    module: Option<&str>,
+    schema: &ReflectionSchema,
+    requests: &[MetaSpliceRequest],
+    limits: MetaLimits,
+) -> Result<Option<MetaExpansionManifest>, String> {
+    let key = meta_manifest_build_key_digest(module, schema, requests, limits);
+    let path = meta_manifest_build_cache_file(root, &key);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(format!(
+                "failed to read manifest build cache entry: {error}"
+            ));
+        }
+    };
+    let expected = meta_manifest_build_request_fields(module, schema, requests, limits);
+    let Ok(record) = CanonicalRecord::decode(&text) else {
+        return Ok(None);
+    };
+    if record.version != META_MANIFEST_BUILD_VERSION || record.fields.len() != expected.len() + 1 {
+        return Ok(None);
+    }
+    if record.fields[..expected.len()] != expected[..] {
+        return Ok(None);
+    }
+    if record.fields[expected.len()].0 != "manifest" {
+        return Ok(None);
+    }
+    let CanonicalValue::Text(manifest_text) = &record.fields[expected.len()].1 else {
+        return Ok(None);
+    };
+    let Ok(manifest) = MetaExpansionManifest::decode_canonical(manifest_text) else {
+        return Ok(None);
+    };
+    if CanonicalRecord::new(META_MANIFEST_BUILD_VERSION, record.fields).encode() != text {
+        return Ok(None);
+    }
+    if manifest.validate_against(schema).is_err() {
+        return Ok(None);
+    }
+    Ok(Some(manifest))
+}
+
+/// Build a meta expansion manifest through an explicit cache root, skipping
+/// evaluation on a valid keyed cache hit (D481).
+pub fn build_cached_meta_expansion_manifest_in(
+    root: &Path,
+    module: Option<&str>,
+    schema: &ReflectionSchema,
+    requests: &[MetaSpliceRequest],
+    limits: MetaLimits,
+) -> Result<MetaExpansionManifest, MetaCachedManifestError> {
+    if let Some(manifest) =
+        load_cached_meta_expansion_manifest_build_from(root, module, schema, requests, limits)
+            .map_err(MetaCachedManifestError::Cache)?
+    {
+        return Ok(manifest);
+    }
+    let manifest = build_meta_expansion_manifest(module, schema, requests, limits)?;
+    store_cached_meta_expansion_manifest_build_in(
+        root, module, schema, requests, limits, &manifest,
+    )
+    .map_err(MetaCachedManifestError::Cache)?;
+    Ok(manifest)
+}
+
+/// Build a meta expansion manifest through the shared cache root, falling back
+/// to uncached construction when caching is disabled (D481).
+pub fn build_cached_meta_expansion_manifest(
+    module: Option<&str>,
+    schema: &ReflectionSchema,
+    requests: &[MetaSpliceRequest],
+    limits: MetaLimits,
+) -> Result<MetaExpansionManifest, MetaCachedManifestError> {
+    let Some(root) = crate::driver::cache_root().map_err(MetaCachedManifestError::Cache)? else {
+        return build_meta_expansion_manifest(module, schema, requests, limits).map_err(Into::into);
+    };
+    build_cached_meta_expansion_manifest_in(&root, module, schema, requests, limits)
+}
+
 struct MetaEvaluator<'a> {
     limits: MetaLimits,
     context: MetaContext<'a>,
@@ -3761,6 +3975,183 @@ mod tests {
             .expect("empty manifest builds");
         assert!(empty.expansions.is_empty());
         assert_eq!(empty.schema_digest, schema.digest_hex());
+    }
+
+    #[test]
+    fn meta_manifest_build_cache_keys_requests_and_treats_stale_entries_as_misses() {
+        let root = std::env::temp_dir().join(format!(
+            "octo-d481-manifest-build-cache-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let schema = reflect_program(
+            &parse("module app\npub struct Point:\n    x: Int\n"),
+            Some("app"),
+        );
+        let other_schema = reflect_program(
+            &parse("module app\npub struct Point:\n    x: Int\n    y: Bool\n"),
+            Some("app"),
+        );
+        let requests = vec![MetaSpliceRequest {
+            position: MetaSplicePosition::Decl,
+            expr: MetaExpr::Syntax(Box::new(MetaSyntax {
+                kind: MetaSyntaxKind::Decl,
+                provenance: MetaSyntaxProvenance::Expansion(0),
+                binders: Vec::new(),
+                spans: vec![Span::new(1, 1)],
+            })),
+        }];
+        let limits = MetaLimits::default();
+        let expected = build_meta_expansion_manifest(Some("app"), &schema, &requests, limits)
+            .expect("manifest builds");
+        let key = meta_manifest_build_key_digest(Some("app"), &schema, &requests, limits);
+        let path = meta_manifest_build_cache_file(&root, &key);
+        assert!(!path.exists());
+
+        let first =
+            build_cached_meta_expansion_manifest_in(&root, Some("app"), &schema, &requests, limits)
+                .expect("cached build succeeds");
+        assert_eq!(first, expected);
+        assert!(path.exists());
+        assert_eq!(
+            load_cached_meta_expansion_manifest_build_from(
+                &root,
+                Some("app"),
+                &schema,
+                &requests,
+                limits
+            )
+            .expect("lookup succeeds"),
+            Some(expected.clone())
+        );
+
+        std::fs::write(&path, "garbage").expect("corrupt write");
+        assert_eq!(
+            load_cached_meta_expansion_manifest_build_from(
+                &root,
+                Some("app"),
+                &schema,
+                &requests,
+                limits
+            )
+            .expect("corrupt lookup succeeds"),
+            None
+        );
+        assert_eq!(
+            build_cached_meta_expansion_manifest_in(&root, Some("app"), &schema, &requests, limits)
+                .expect("corrupt entry re-builds"),
+            expected
+        );
+
+        let other_requests = vec![MetaSpliceRequest {
+            position: MetaSplicePosition::Field,
+            expr: MetaExpr::Syntax(Box::new(MetaSyntax {
+                kind: MetaSyntaxKind::Field,
+                provenance: MetaSyntaxProvenance::CallSite,
+                binders: Vec::new(),
+                spans: Vec::new(),
+            })),
+        }];
+        let other_key =
+            meta_manifest_build_key_digest(Some("app"), &schema, &other_requests, limits);
+        assert_ne!(key, other_key);
+        let other_path = meta_manifest_build_cache_file(&root, &other_key);
+        std::fs::copy(&path, &other_path).expect("stale build copied");
+        assert_eq!(
+            load_cached_meta_expansion_manifest_build_from(
+                &root,
+                Some("app"),
+                &schema,
+                &other_requests,
+                limits
+            )
+            .expect("key-mismatched lookup succeeds"),
+            None
+        );
+        let other_manifest = build_cached_meta_expansion_manifest_in(
+            &root,
+            Some("app"),
+            &schema,
+            &other_requests,
+            limits,
+        )
+        .expect("key-mismatched entry re-builds");
+        assert_eq!(
+            other_manifest.expansions[0].position,
+            MetaSplicePosition::Field
+        );
+
+        let other_schema_key =
+            meta_manifest_build_key_digest(Some("app"), &other_schema, &requests, limits);
+        assert_ne!(key, other_schema_key);
+        std::fs::copy(
+            &path,
+            meta_manifest_build_cache_file(&root, &other_schema_key),
+        )
+        .expect("schema-stale build copied");
+        assert_eq!(
+            load_cached_meta_expansion_manifest_build_from(
+                &root,
+                Some("app"),
+                &other_schema,
+                &requests,
+                limits
+            )
+            .expect("schema-stale lookup succeeds"),
+            None
+        );
+
+        let tighter = MetaLimits {
+            steps: 7,
+            ..MetaLimits::default()
+        };
+        let tighter_key = meta_manifest_build_key_digest(Some("app"), &schema, &requests, tighter);
+        assert_ne!(key, tighter_key);
+
+        let mut bad_manifest = expected.clone();
+        bad_manifest.expansions[0].position = MetaSplicePosition::Field;
+        let error = store_cached_meta_expansion_manifest_build_in(
+            &root,
+            Some("app"),
+            &schema,
+            &requests,
+            limits,
+            &bad_manifest,
+        )
+        .expect_err("invalid manifest rejected");
+        assert!(error.contains("invalid manifest: manifest expansion 0"));
+        assert_eq!(
+            load_cached_meta_expansion_manifest_build_from(
+                &root,
+                Some("app"),
+                &schema,
+                &requests,
+                limits
+            )
+            .expect("valid entry remains"),
+            Some(expected)
+        );
+
+        let budget = MetaLimits {
+            steps: 1,
+            ..MetaLimits::default()
+        };
+        let budget_key = meta_manifest_build_key_digest(Some("app"), &schema, &requests, budget);
+        let budget_path = meta_manifest_build_cache_file(&root, &budget_key);
+        let error =
+            build_cached_meta_expansion_manifest_in(&root, Some("app"), &schema, &requests, budget)
+                .expect_err("budget failure");
+        assert!(matches!(
+            error,
+            MetaCachedManifestError::Evaluation(MetaError::Limit {
+                limit: MetaLimit::Steps,
+                ..
+            })
+        ));
+        assert!(error.render().contains("exceeded steps"));
+        assert!(!budget_path.exists());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -725,6 +725,16 @@ explicit `E0001` diagnostic and keeps user type names program-global
   cached, explicit-root `evaluate_cached_meta_with_context_in` and
   store/load helpers are exposed for tests, and caching-disabled shared-root
   calls evaluate uncached.
+- Cached meta manifest builds (D481): `build_cached_meta_expansion_manifest`
+  and explicit-root `build_cached_meta_expansion_manifest_in` key
+  `octo-meta-manifest-build-v1` entries at
+  `<root>/meta-manifest-builds/<key>.octo-build` by module, schema digest,
+  ordered request position/expression digest pairs, and all four limits;
+  valid entries return the decoded canonical manifest without evaluation,
+  while missing/corrupt/key-mismatched/schema-stale entries re-build and
+  re-store. Stores validate manifests against the schema first, build
+  failures are never cached, and failures render through
+  `MetaCachedManifestError` (`Evaluation`/`Cache`).
 - Structured data-parallel map (D115): builtin
   `parallel_map(worker, count) -> List[Int]`, where `parallel_map` is a
   reserved top-level name and the first argument must be an unqualified

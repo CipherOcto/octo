@@ -23268,3 +23268,15 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 670 passing (new `meta_evaluation_cache_round_trips_and_treats_stale_entries_as_misses` covers store/load, corrupt/version/schema/limit mismatch misses and re-evaluation, and non-cached evaluation failures, plus existing meta/schema tests).
 - **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` cached-meta-evaluation paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D481 — Keyed meta expansion manifest build caching — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add `build_cached_meta_expansion_manifest` (shared cache root, uncached fallback when disabled) and explicit-root `build_cached_meta_expansion_manifest_in` over `<root>/meta-manifest-builds/<key>.octo-build` entries.
+  - Key entries by a canonical `octo-meta-manifest-build-v1` record digest over module, schema digest, ordered request `position`/expression-digest pairs, and all four limits; stored entries append the encoded canonical manifest text.
+  - Stores validate manifests against the schema before writing; loads verify exact key-field equality, strictly decode the canonical manifest, require re-encode equality, and re-validate against the schema, treating missing/corrupt/key-mismatched/schema-stale entries as rebuilds.
+  - Evaluation failures are never cached and return `MetaCachedManifestError::Evaluation`; cache IO errors return `MetaCachedManifestError::Cache`. Keep the feature library-only with no source syntax or compiler behavior change.
+- **Implementation:** `crates/compiler/src/meta.rs` adds `META_MANIFEST_BUILD_VERSION`/`META_MANIFEST_BUILD_CACHE_DIR`, `MetaCachedManifestError`, key/entry helpers, cached build entry points, and unit tests; `crates/devtool/tests/devtool.rs` updates the compiler unit-test count.
+- **Tests:** compiler unit tests 671 passing (new `meta_manifest_build_cache_keys_requests_and_treats_stale_entries_as_misses` covers store/load, corrupt/key/schema/limit misses and rebuilds, invalid-manifest store rejection, and non-cached budget failures, plus existing meta/schema tests).
+- **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` cached-manifest-builds paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

@@ -61,6 +61,12 @@
   expression digest, schema digest, `private_declarations`, and all limits;
   missing/corrupt/stale entries re-evaluate, failures are never cached, and
   disabled caching evaluates uncached.
+- **Meta manifest build cache keys requests and limits (D481):**
+  `build_cached_meta_expansion_manifest` uses
+  `<root>/meta-manifest-builds/<key>.octo-build` records
+  (`octo-meta-manifest-build-v1`) keyed by module, schema digest, ordered
+  request position/expression digests, and limits; stores validate against
+  the schema, loads re-validate decoded manifests, and misses re-build.
 - **Pure meta evaluator foundation (D460):** `meta.rs` owns
   `MetaExpr`/`MetaValue`/`MetaLimits`/`MetaError` and `evaluate_meta`.
   Evaluation is deterministic, uses checked 64-bit arithmetic and

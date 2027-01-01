@@ -4528,7 +4528,11 @@ stabilizes.
    option-over-result, result-over-option-and-list, deep option/result/list
    compositions, and affine list rows), keeping `octo-fuzz-v1` replay
    tokens, level minimization, and compile/three-way replay parity across
-   seeds.
+   seeds. D464 expands deterministic fuzzing from ten to eleven families by
+   adding the `strings` generator covering owned string concatenation/equality/
+   byte length, string-payload structs/enums, `List[Str]` loops,
+   `Option[Str]`/`Result[Str, Int]` patterns, and string-bearing item rows
+   across levels 0–3.
 4. **C10.4 benchmark and gate discipline.** Keep baseline harness timings in
    `docs/benchmarks.md`; add measured comparisons before any optimizer/profile
    claim; keep Clang 19/20/23 matrix marker and generated counts refreshed

@@ -1285,7 +1285,10 @@ semantics, tests, and measurements.
      adds arity/type-checked pure meta builtins (`len`, `abs`, `min`, `max`)
      with checked arithmetic, and D463 adds typed meta syntax values
      (`MetaSyntax` with kind/provenance/binders/spans) and deterministic
-     hygiene fresh-name counters.
+     hygiene fresh-name counters, and D464 expands deterministic differential
+     fuzzing from ten to eleven families with a `strings` generator covering
+     owned string operations, string-payload aggregates, lists, and
+     Option/Result patterns.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

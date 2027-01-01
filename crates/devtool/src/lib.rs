@@ -1801,10 +1801,11 @@ enum FuzzFamily {
     Aggregates,
     Parallel,
     Nested,
+    Strings,
 }
 
 impl FuzzFamily {
-    const ALL: [FuzzFamily; 10] = [
+    const ALL: [FuzzFamily; 11] = [
         FuzzFamily::Scalar,
         FuzzFamily::Structs,
         FuzzFamily::Enums,
@@ -1815,6 +1816,7 @@ impl FuzzFamily {
         FuzzFamily::Aggregates,
         FuzzFamily::Parallel,
         FuzzFamily::Nested,
+        FuzzFamily::Strings,
     ];
 
     fn name(self) -> &'static str {
@@ -1829,6 +1831,7 @@ impl FuzzFamily {
             FuzzFamily::Aggregates => "aggregates",
             FuzzFamily::Parallel => "parallel",
             FuzzFamily::Nested => "nested",
+            FuzzFamily::Strings => "strings",
         }
     }
 
@@ -1848,6 +1851,7 @@ impl FuzzFamily {
             FuzzFamily::Aggregates => 0x8888_8888_8888_8888,
             FuzzFamily::Parallel => 0x9999_9999_9999_9999,
             FuzzFamily::Nested => 0xaaaa_aaaa_aaaa_aaaa,
+            FuzzFamily::Strings => 0xbbbb_bbbb_bbbb_bbbb,
         }
     }
 }
@@ -1890,7 +1894,7 @@ impl FuzzCase {
             .map_err(|_| format!("invalid fuzz replay index `{}` in `{token}`", parts[2]))?;
         let family = FuzzFamily::parse(parts[3]).ok_or_else(|| {
             format!(
-                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel, nested)",
+                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel, nested, strings)",
                 parts[3]
             )
         })?;
@@ -2232,6 +2236,7 @@ fn generate_case_source(case: &FuzzCase) -> String {
         FuzzFamily::Aggregates => generate_aggregate_family(&mut rng, case.level),
         FuzzFamily::Parallel => generate_parallel_family(&mut rng, case.level),
         FuzzFamily::Nested => generate_nested_family(&mut rng, case.level),
+        FuzzFamily::Strings => generate_strings_family(&mut rng, case.level),
     }
 }
 
@@ -2525,6 +2530,58 @@ fn generate_nested_family(rng: &mut FuzzRng, level: u32) -> String {
         let _ = writeln!(
             out,
             "    names2: List[Str] = [\"q\" + \"q\"]\n    d1: Result[List[Str], Option[List[Int]]] = Ok(names2)\n    deep1: Option[Result[List[Str], Option[List[Int]]]] = Some(d1)\n    print(show_deep(deep1))\n    xs4: List[Int] = [x, y]\n    onums: Option[List[Int]] = Some(xs4)\n    d2: Result[List[Str], Option[List[Int]]] = Err(onums)\n    deep2: Option[Result[List[Str], Option[List[Int]]]] = Some(d2)\n    print(show_deep(deep2))\n    onone: Option[List[Int]] = None\n    d3: Result[List[Str], Option[List[Int]]] = Err(onone)\n    deep3: Option[Result[List[Str], Option[List[Int]]]] = Some(d3)\n    print(show_deep(deep3))\n    deep4: Option[Result[List[Str], Option[List[Int]]]] = None\n    print(show_deep(deep4))\n    row_ints: List[Int] = [x, y, x]\n    row1: Result[List[Int], Str] = Ok(row_ints)\n    row2: Result[List[Int], Str] = Err(\"r\" + \"s\")\n    rows1: List[Result[List[Int], Str]] = [row1, row2]\n    for i in 0..len(rows1):\n        print(show_row_ints(rows1[i].clone()))\n    os1: Option[Str] = Some(\"ab\" + \"c\")\n    orow1: Result[Option[Str], List[Int]] = Ok(os1)\n    os2: Option[Str] = None\n    orow2: Result[Option[Str], List[Int]] = Ok(os2)\n    row_nums: List[Int] = [x + y]\n    orow3: Result[Option[Str], List[Int]] = Err(row_nums)\n    rows2: List[Result[Option[Str], List[Int]]] = [orow1, orow2, orow3]\n    for i in 0..len(rows2):\n        print(show_res_opt_list(rows2[i].clone()))"
+        );
+    }
+    out
+}
+
+fn generate_strings_family(rng: &mut FuzzRng, level: u32) -> String {
+    let x = rng.below(9) + 1;
+    let y = rng.below(9) + 1;
+    let words = ["alpha", "beta", "gamma", "delta"];
+    let colors = ["red", "blue", "green"];
+    let word = words[rng.below(4) as usize];
+    let other = words[rng.below(4) as usize];
+    let color = colors[rng.below(3) as usize];
+    let mut out = String::new();
+    out.push_str(
+        "def join_len(a: Str, b: Str) -> Int:\n    joined = a + b\n    return len(joined)\n\ndef same_text(a: Str, b: Str) -> Bool:\n    return a == b\n",
+    );
+    if level >= 1 {
+        out.push_str(
+            "\nstruct Label:\n    text: Str\n    count: Int\n\nenum Tone:\n    Word(Str)\n    Num(Int)\n\ndef make_label(s: Str, n: Int) -> Label:\n    return Label(s, n)\n\ndef label_score(l: Label) -> Int:\n    return len(l.text) + l.count\n\ndef tone_score(t: Tone) -> Int:\n    match t:\n        case Tone.Word(s):\n            return len(s)\n        case Tone.Num(v):\n            return v\n",
+        );
+    }
+    if level >= 2 {
+        out.push_str(
+            "\ndef sum_lengths(xs: ref List[Str]) -> Int:\n    total = 0\n    for i in 0..len(xs):\n        total = total + len(xs[i].clone())\n    return total\n\ndef option_text(o: Option[Str]) -> Int:\n    match o:\n        case Some(s):\n            return len(s)\n        case None:\n            return -1\n\ndef result_text(r: Result[Str, Int]) -> Int:\n    match r:\n        case Ok(s):\n            return len(s)\n        case Err(v):\n            return v\n",
+        );
+    }
+    if level >= 3 {
+        out.push_str(
+            "\nstruct Item:\n    name: Str\n    count: Int\n\ndef item_summary(items: ref List[Item]) -> Int:\n    total = 0\n    for i in 0..len(items):\n        total = total + len(items[i].name.clone()) + items[i].count\n    return total\n",
+        );
+    }
+    let _ = writeln!(
+        out,
+        "def main():\n    x: Int = {x}\n    y: Int = {y}\n    s1 = \"{word}\" + \"{other}\"\n    s2 = \"{word}\" + \"{other}\"\n    print(len(s1.clone()))\n    print(join_len(s1.clone(), \"!\" + \"{color}\"))\n    print(same_text(s1.clone(), s2.clone()))\n    print(same_text(s1.clone(), \"nope\" + \"x\"))\n    print(x + y)"
+    );
+    if level >= 1 {
+        let _ = writeln!(
+            out,
+            "    l1 = make_label(\"{word}\" + \"{other}\", x)\n    print(label_score(l1.clone()))\n    t1 = Tone.Word(\"{color}\" + \"!\")\n    print(tone_score(t1.clone()))\n    t2 = Tone.Num(y)\n    print(tone_score(t2))"
+        );
+    }
+    if level >= 2 {
+        let _ = writeln!(
+            out,
+            "    words: List[Str] = [\"ab\" + \"c\", \"{word}\" + \"{other}\"]\n    print(sum_lengths(words))\n    o1: Option[Str] = Some(\"{color}\" + \"s\")\n    print(option_text(o1))\n    o2: Option[Str] = None\n    print(option_text(o2))\n    r1: Result[Str, Int] = Ok(\"{other}\" + \"t\")\n    print(result_text(r1))\n    r2: Result[Str, Int] = Err(x + y)\n    print(result_text(r2))"
+        );
+    }
+    if level >= 3 {
+        let _ = writeln!(
+            out,
+            "    items: List[Item] = [Item(\"{word}\" + \"1\", x), Item(\"{other}\" + \"2\", y)]\n    print(item_summary(items))\n    names: List[Str] = [\"a\" + \"{color}\", \"b\" + \"{other}\"]\n    for i in 0..len(names):\n        print(len(names[i].clone()))\n    eq1 = \"{word}\" + \"{other}\"\n    eq2 = \"{word}\" + \"{other}\"\n    print(same_text(eq1, eq2))"
         );
     }
     out

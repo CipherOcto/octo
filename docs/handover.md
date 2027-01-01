@@ -489,7 +489,10 @@ missing-context errors), and D462 adds arity/type-checked pure meta
 builtins (`MetaExpr::Builtin`: `len`, `abs`, `min`, `max`) with checked
 arithmetic, and D463 adds typed meta syntax values (`MetaSyntax` with
 kind/provenance/binders/spans) and deterministic `MetaHygiene` fresh-name
-counters, with no language or semantic change.
+counters, and D464 expands deterministic differential fuzzing from ten to
+eleven families with a `strings` generator covering owned string operations,
+string-payload structs/enums, `List[Str]`, `Option[Str]`/`Result[Str, Int]`
+patterns, and string-bearing item rows, with no language or semantic change.
 
 The canonical pipeline is:
 
@@ -503,7 +506,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D463 suite):
+Measured on the current host (2027-01-01, current D464 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -3381,10 +3384,10 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   cached symbolic reads for the list base, including summary constant writes
   passed through `apply_constant_list_write`. Parameter-backed nested list
   element conflict shapes remain conservative `unknown`.
-- **Differential-fuzz families (D405/D450/D451/D457):** `FuzzFamily::ALL`
-  now has ten deterministic families (`scalar`, `structs`, `enums`,
+- **Differential-fuzz families (D405/D450/D451/D457/D464):** `FuzzFamily::ALL`
+  now has eleven deterministic families (`scalar`, `structs`, `enums`,
   `generics`, `contracts`, `traits`, `patterns`, `aggregates`, `parallel`,
-  `nested`); keep
+  `nested`, `strings`); keep
   generators valid for
   every level and seed, keep `octo-fuzz-v1` token parsing and the expanded
   family error list in sync, and keep level-0..3 source growth valid for the
@@ -3643,7 +3646,11 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D463 is the latest recorded slice (typed C2.2 meta syntax values
+D464 is the latest recorded slice (deterministic differential fuzzing
+expanded from ten to eleven families with a `strings` generator for owned
+string concatenation/equality/byte length, string-payload structs/enums,
+`List[Str]` loops, `Option[Str]`/`Result[Str, Int]` patterns, and
+string-bearing item rows), following D463 (typed C2.2 meta syntax values
 `MetaSyntax { kind, provenance, binders, spans }` with definition/call-site
 origins and deterministic `MetaHygiene` fresh-name counters), following D462
 (arity/type-checked pure C2.2 meta builtins `MetaExpr::Builtin`: `len`, `abs`,

@@ -917,6 +917,7 @@ fn differential_fuzz_covers_traits_and_patterns_families() {
         "octo-fuzz-v1:43:0:aggregates:3",
         "octo-fuzz-v1:47:0:parallel:3",
         "octo-fuzz-v1:53:0:nested:3",
+        "octo-fuzz-v1:59:0:strings:3",
     ] {
         let first = dev()
             .args(["differential-fuzz", "--replay", token])

@@ -78,6 +78,32 @@ canonical home rather than duplicating them across guides:
 | Backends, ABI, runtime | `crates/compiler/guides/backends.md` | LLVM text IR, owned x86-64, wasm32, C/Rust ABI, runtime, caches, profiles, Clang toolchain |
 | Tooling and workflow | `crates/devtool/guides/tooling.md` | formatter, manifest, `octo-dev` audit/counts/map/show/deps/bench/fuzz, token/workflow rules |
 
+## Session workflow rules
+
+These rules come from the session efficiency survey and apply to every agent
+session in this repository:
+
+- Batch independent reads/searches/edits into one response; consolidate
+  exploratory `sed`/`grep`/`ls`/`cat` probes rather than issuing one command
+  per probe. Search commands are cheap to run but each round-trip costs model
+  latency.
+- Iterate with focused tests (`cargo test -p ... <filter>`,
+  `cargo test -q -p octo-compiler meta::tests`,
+  `cargo test -q -p octo-dev --test devtool`), then run the full workspace
+  suite and Clang matrix once per slice before commit. Do not rerun the full
+  suite after every edit.
+- Launch long runs (`cargo test --workspace`, `./scripts/ci.sh ...`) in the
+  background, do independent read-only or doc work while they run, and read
+  the result when needed. Do not spin with repeated short `task_output` polls
+  when a completion notification will resume the turn. Never modify tracked
+  files while tests or the Clang matrix run against the working tree.
+- Prefer dedicated `read`/`edit`/`write`/`grep`/`glob` tools for edits and
+  targeted lookups, and `scratch/patch_*.py` scripts with exact unique-match
+  assertions for multi-site source/doc edits.
+- Use `octo-dev counts --write`/`refresh` (never hand-edit counts), and keep
+  generated artifacts such as `tests/wasm/expected.ll` untouched unless the
+  slice changes their inputs.
+
 ## Core architecture invariants
 
 - **Python-ish, not Python-compatible.** No `.py` execution mode, no dynamic

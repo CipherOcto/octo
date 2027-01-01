@@ -528,8 +528,10 @@ miss handling, and D478 expands deterministic differential fuzzing from
 fourteen to fifteen families with an `operators` generator covering custom
 binary/unary/comparison operator methods, compound assignments, and reverse
 operators, and D479 adds canonical meta expression encoding/decoding
-(`octo-meta-expr-v1`) with strict structure diagnostics, with no language or
-semantic change.
+(`octo-meta-expr-v1`) with strict structure diagnostics, and D480 adds keyed
+meta evaluation caching (`octo-meta-eval-v1`) under the shared cache root
+with expression/schema/limit keys and miss-triggered re-evaluation, with no
+language or semantic change.
 
 The canonical pipeline is:
 
@@ -543,7 +545,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D479 suite):
+Measured on the current host (2027-01-01, current D480 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -563,7 +565,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 669 |
+| compiler unit tests | 670 |
 | UI cases | 205 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -657,6 +659,13 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   with the D475 syntax record; `decode_canonical` validates field order,
   enum spellings, nested syntax kinds, and re-encode equality, returning
   `MetaExprDecodeError`.
+- **Meta evaluation cache keys include schema and limits (D480):**
+  `octo-meta-eval-v1` entries under `<root>/meta-evals/<key>.octo-eval`
+  embed key fields (`expr_digest`, `schema_digest`, `private_declarations`,
+  all four limits) plus the D475 meta value; loads verify exact key-field
+  equality, decode the value, and require re-encode equality, treating
+  missing/corrupt/stale entries as misses. Evaluation failures are never
+  cached.
 - **Meta syntax hygiene is deterministic (D463):** `MetaSyntax` carries
   kind/provenance/binders/spans with separate definition-site and call-site
   binder origins; `MetaHygiene` counters are monotonic per instance and fresh
@@ -3754,9 +3763,11 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D479 is the latest recorded slice (canonical meta expression
-encoding/decoding under `octo-meta-expr-v1` with digest-keyed cache
-material and strict structure diagnostics), following D478 (deterministic
+D480 is the latest recorded slice (keyed meta evaluation caching under
+`octo-meta-eval-v1` with expression/schema/limit keys and miss-triggered
+re-evaluation), following D479 (canonical meta expression encoding/decoding
+under `octo-meta-expr-v1` with digest-keyed cache material and strict
+structure diagnostics), following D478 (deterministic
 differential fuzzing expanded from fourteen to fifteen families with an
 `operators` generator covering custom binary/unary/comparison operator
 methods, compound assignments, and reverse operators), following D477

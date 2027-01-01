@@ -715,6 +715,16 @@ explicit `E0001` diagnostic and keeps user type names program-global
   tuple indices, and re-encode equality; `digest_hex` derives deterministic
   cache-key material and failures render through `MetaExprDecodeError`
   (`Canonical`/`Structure`).
+- Cached meta evaluation (D480): `evaluate_cached_meta`/
+  `evaluate_cached_meta_with_context` read and write
+  `<root>/meta-evals/<key>.octo-eval` records (`octo-meta-eval-v1`) keyed by
+  the canonical expression digest, schema digest, `private_declarations`
+  capability, and all four limits; stored canonical meta values are decoded
+  strictly, and missing/corrupt/stale/mismatched entries are cache misses
+  followed by fresh evaluation and storage. Evaluation failures are never
+  cached, explicit-root `evaluate_cached_meta_with_context_in` and
+  store/load helpers are exposed for tests, and caching-disabled shared-root
+  calls evaluate uncached.
 - Structured data-parallel map (D115): builtin
   `parallel_map(worker, count) -> List[Int]`, where `parallel_map` is a
   reserved top-level name and the first argument must be an unqualified

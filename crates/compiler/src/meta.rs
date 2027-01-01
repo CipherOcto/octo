@@ -48,6 +48,12 @@ pub const META_VALUE_VERSION: &str = "octo-meta-value-v1";
 /// Version string for canonical meta expression artifacts (D479).
 pub const META_EXPR_VERSION: &str = "octo-meta-expr-v1";
 
+/// Version string for cached meta evaluation records (D480).
+pub const META_EVAL_VERSION: &str = "octo-meta-eval-v1";
+
+/// Subdirectory of the shared cache root holding cached meta evaluations (D480).
+pub const META_EVAL_CACHE_DIR: &str = "meta-evals";
+
 /// Subdirectory of the shared cache root holding canonical meta values (D477).
 pub const META_VALUE_CACHE_DIR: &str = "meta-values";
 
@@ -1346,6 +1352,196 @@ pub fn load_cached_meta_value(digest: &str) -> Result<Option<MetaValue>, String>
         return Ok(None);
     };
     load_meta_value_from(&root, digest)
+}
+
+/// Failure of a cached meta evaluation: either the evaluation itself or the
+/// cache layer (D480).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MetaCachedEvalError {
+    Evaluation(MetaError),
+    Cache(String),
+}
+
+impl MetaCachedEvalError {
+    pub fn render(&self) -> String {
+        match self {
+            MetaCachedEvalError::Evaluation(error) => error.render(),
+            MetaCachedEvalError::Cache(message) => {
+                format!("meta evaluation cache error: {message}")
+            }
+        }
+    }
+}
+
+impl From<MetaError> for MetaCachedEvalError {
+    fn from(error: MetaError) -> Self {
+        MetaCachedEvalError::Evaluation(error)
+    }
+}
+
+fn meta_eval_request_fields(
+    expr: &MetaExpr,
+    context: &MetaContext<'_>,
+    limits: MetaLimits,
+) -> Vec<(String, CanonicalValue)> {
+    vec![
+        (
+            "expr_digest".to_string(),
+            CanonicalValue::Text(expr.digest_hex()),
+        ),
+        (
+            "schema_digest".to_string(),
+            CanonicalValue::Text(
+                context
+                    .schema
+                    .map(|schema| schema.digest_hex())
+                    .unwrap_or_default(),
+            ),
+        ),
+        (
+            "private_declarations".to_string(),
+            CanonicalValue::Bool(context.capabilities.private_declarations),
+        ),
+        (
+            "steps".to_string(),
+            CanonicalValue::Text(limits.steps.to_string()),
+        ),
+        (
+            "memory_cells".to_string(),
+            CanonicalValue::Text(limits.memory_cells.to_string()),
+        ),
+        (
+            "output_nodes".to_string(),
+            CanonicalValue::Text(limits.output_nodes.to_string()),
+        ),
+        (
+            "recursion_depth".to_string(),
+            CanonicalValue::Text(limits.recursion_depth.to_string()),
+        ),
+    ]
+}
+
+fn meta_eval_key_digest(expr: &MetaExpr, context: &MetaContext<'_>, limits: MetaLimits) -> String {
+    CanonicalRecord::new(
+        META_EVAL_VERSION,
+        meta_eval_request_fields(expr, context, limits),
+    )
+    .digest_hex()
+}
+
+fn meta_eval_cache_file(root: &Path, key: &str) -> PathBuf {
+    root.join(META_EVAL_CACHE_DIR)
+        .join(format!("{key}.octo-eval"))
+}
+
+fn decode_meta_eval_entry(text: &str, expected: &[(String, CanonicalValue)]) -> Option<MetaValue> {
+    let record = CanonicalRecord::decode(text).ok()?;
+    if record.version != META_EVAL_VERSION {
+        return None;
+    }
+    if record.fields.len() != expected.len() + 1 {
+        return None;
+    }
+    if record.fields[..expected.len()] != expected[..] {
+        return None;
+    }
+    if record.fields[expected.len()].0 != "value" {
+        return None;
+    }
+    let value = decode_value_canonical(&record.fields[expected.len()].1).ok()?;
+    if CanonicalRecord::new(META_EVAL_VERSION, record.fields).encode() != text {
+        return None;
+    }
+    Some(value)
+}
+
+/// Store a meta evaluation result under an explicit cache root keyed by the
+/// expression digest, schema digest, capability flag, and limits (D480).
+pub fn store_meta_evaluation_in(
+    root: &Path,
+    expr: &MetaExpr,
+    context: &MetaContext<'_>,
+    limits: MetaLimits,
+    value: &MetaValue,
+) -> Result<PathBuf, String> {
+    let key = meta_eval_key_digest(expr, context, limits);
+    let path = meta_eval_cache_file(root, &key);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| {
+            format!("failed to create meta evaluation cache directory: {error}")
+        })?;
+    }
+    let mut fields = meta_eval_request_fields(expr, context, limits);
+    fields.push(("value".to_string(), meta_value_canonical(value)));
+    let text = CanonicalRecord::new(META_EVAL_VERSION, fields).encode();
+    std::fs::write(&path, text)
+        .map_err(|error| format!("failed to write meta evaluation cache entry: {error}"))?;
+    Ok(path)
+}
+
+/// Load a cached meta evaluation result from an explicit cache root; missing,
+/// corrupt, stale, or mismatched entries are cache misses (D480).
+pub fn load_meta_evaluation_from(
+    root: &Path,
+    expr: &MetaExpr,
+    context: &MetaContext<'_>,
+    limits: MetaLimits,
+) -> Result<Option<MetaValue>, String> {
+    let key = meta_eval_key_digest(expr, context, limits);
+    let path = meta_eval_cache_file(root, &key);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(format!(
+                "failed to read meta evaluation cache entry: {error}"
+            ));
+        }
+    };
+    let expected = meta_eval_request_fields(expr, context, limits);
+    Ok(decode_meta_eval_entry(&text, &expected))
+}
+
+/// Evaluate a pure meta expression, reading and writing a keyed cache entry
+/// under an explicit cache root (D480).
+pub fn evaluate_cached_meta_with_context_in(
+    root: &Path,
+    expr: &MetaExpr,
+    context: &MetaContext<'_>,
+    limits: MetaLimits,
+) -> Result<MetaValue, MetaCachedEvalError> {
+    if let Some(value) = load_meta_evaluation_from(root, expr, context, limits)
+        .map_err(MetaCachedEvalError::Cache)?
+    {
+        return Ok(value);
+    }
+    let value = evaluate_meta_with_context(expr, context, limits)?;
+    store_meta_evaluation_in(root, expr, context, limits, &value)
+        .map_err(MetaCachedEvalError::Cache)?;
+    Ok(value)
+}
+
+/// Evaluate a pure meta expression through the shared cache root, falling back
+/// to uncached evaluation when caching is disabled (D480).
+pub fn evaluate_cached_meta_with_context(
+    expr: &MetaExpr,
+    context: &MetaContext<'_>,
+    limits: MetaLimits,
+) -> Result<MetaValue, MetaCachedEvalError> {
+    let Some(root) = crate::driver::cache_root().map_err(MetaCachedEvalError::Cache)? else {
+        return evaluate_meta_with_context(expr, context, limits).map_err(Into::into);
+    };
+    evaluate_cached_meta_with_context_in(&root, expr, context, limits)
+}
+
+/// Evaluate a pure meta expression with default context through the shared
+/// cache root (D480).
+pub fn evaluate_cached_meta(
+    expr: &MetaExpr,
+    limits: MetaLimits,
+) -> Result<MetaValue, MetaCachedEvalError> {
+    let context = MetaContext::default();
+    evaluate_cached_meta_with_context(expr, &context, limits)
 }
 
 fn expansion_value(expansion: &MetaExpansion) -> CanonicalValue {
@@ -4069,6 +4265,123 @@ mod tests {
         let error =
             MetaExpr::decode_canonical(truncated).expect_err("truncated expression rejected");
         assert!(error.render().contains("canonical decode error"));
+    }
+
+    #[test]
+    fn meta_evaluation_cache_round_trips_and_treats_stale_entries_as_misses() {
+        let root =
+            std::env::temp_dir().join(format!("octo-d480-meta-eval-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let schema = reflect_program(
+            &parse("module app\npub struct Point:\n    x: Int\n"),
+            Some("app"),
+        );
+        let other_schema = reflect_program(
+            &parse("module app\npub struct Point:\n    x: Int\n    y: Bool\n"),
+            Some("app"),
+        );
+        let context = MetaContext {
+            schema: Some(&schema),
+            capabilities: MetaCapabilities::default(),
+        };
+        let expr = MetaExpr::If {
+            cond: Box::new(MetaExpr::Decl {
+                name: "Point".to_string(),
+                kind: Some(DeclKind::Struct),
+                field: MetaDeclField::Exists,
+            }),
+            then_branch: Box::new(MetaExpr::Str("yes".to_string())),
+            else_branch: Box::new(MetaExpr::Str("no".to_string())),
+        };
+        let limits = MetaLimits::default();
+        let key = meta_eval_key_digest(&expr, &context, limits);
+        let path = meta_eval_cache_file(&root, &key);
+        assert!(!path.exists());
+
+        let first = evaluate_cached_meta_with_context_in(&root, &expr, &context, limits)
+            .expect("cached evaluation succeeds");
+        assert_eq!(first, MetaValue::Str("yes".to_string()));
+        assert!(path.exists());
+        assert!(path.ends_with(format!("{key}.octo-eval")));
+        let stored = std::fs::read_to_string(&path).expect("cache entry reads");
+        assert!(stored.contains("octo-meta-eval-v1"));
+        assert_eq!(
+            load_meta_evaluation_from(&root, &expr, &context, limits)
+                .expect("cached lookup succeeds"),
+            Some(first.clone())
+        );
+
+        std::fs::write(&path, "garbage").expect("corrupt write");
+        assert_eq!(
+            load_meta_evaluation_from(&root, &expr, &context, limits)
+                .expect("corrupt lookup succeeds"),
+            None
+        );
+        assert_eq!(
+            evaluate_cached_meta_with_context_in(&root, &expr, &context, limits)
+                .expect("corrupt entry re-evaluates"),
+            first
+        );
+
+        let other_context = MetaContext {
+            schema: Some(&other_schema),
+            capabilities: MetaCapabilities::default(),
+        };
+        let other_key = meta_eval_key_digest(&expr, &other_context, limits);
+        assert_ne!(key, other_key);
+        let other_path = meta_eval_cache_file(&root, &other_key);
+        std::fs::copy(&path, &other_path).expect("stale entry copied");
+        assert_eq!(
+            load_meta_evaluation_from(&root, &expr, &other_context, limits)
+                .expect("stale lookup succeeds"),
+            None
+        );
+        assert_eq!(
+            evaluate_cached_meta_with_context_in(&root, &expr, &other_context, limits)
+                .expect("stale entry re-evaluates"),
+            first
+        );
+
+        let tighter = MetaLimits {
+            steps: 100,
+            ..MetaLimits::default()
+        };
+        assert_eq!(
+            load_meta_evaluation_from(&root, &expr, &context, tighter)
+                .expect("limit-mismatched lookup succeeds"),
+            None
+        );
+        let wrong_version =
+            stored.replacen("v:17:octo-meta-eval-v1;", "v:17:octo-meta-eval-v2;", 1);
+        assert_ne!(wrong_version, stored);
+        std::fs::write(&path, wrong_version).expect("wrong version write");
+        assert_eq!(
+            load_meta_evaluation_from(&root, &expr, &context, limits)
+                .expect("wrong-version lookup succeeds"),
+            None
+        );
+        assert_eq!(
+            evaluate_cached_meta_with_context_in(&root, &expr, &context, limits)
+                .expect("wrong-version entry re-evaluates"),
+            first
+        );
+
+        let bad_expr = MetaExpr::Binary {
+            op: MetaBinaryOp::Div,
+            lhs: Box::new(MetaExpr::Int(1)),
+            rhs: Box::new(MetaExpr::Int(0)),
+        };
+        let error = evaluate_cached_meta_with_context_in(&root, &bad_expr, &context, limits)
+            .expect_err("division by zero fails");
+        assert!(matches!(
+            error,
+            MetaCachedEvalError::Evaluation(MetaError::DivisionByZero { .. })
+        ));
+        assert!(error.render().contains("division by zero"));
+        let bad_key = meta_eval_key_digest(&bad_expr, &context, limits);
+        assert!(!meta_eval_cache_file(&root, &bad_key).exists());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

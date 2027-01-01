@@ -23256,3 +23256,15 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 669 passing (new `meta_expressions_encode_and_decode_canonically` covers every expression variant, deterministic digests, wrong version, swapped field order, unknown expression kind/splice position/declaration kind, non-record syntax values, and truncation, plus existing meta/schema tests).
 - **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, evaluation result caching, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` canonical-meta-expression paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D480 — Keyed meta evaluation caching — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add `evaluate_cached_meta`/`evaluate_cached_meta_with_context` (shared cache root, uncached fallback when disabled) and explicit-root `evaluate_cached_meta_with_context_in` over `<root>/meta-evals/<key>.octo-eval` records.
+  - Key entries by a canonical `octo-meta-eval-v1` request record digest over the canonical expression digest, schema digest (empty when absent), `private_declarations`, and all four limits; stored records append the nested canonical meta value.
+  - Treat missing, corrupt, wrong-version, stale, or key-mismatched entries as cache misses by checking exact key-field equality, strict meta value decoding, and re-encode equality; evaluation failures are never stored and return `MetaCachedEvalError::Evaluation`.
+  - Keep caching library-only: no source syntax, pipeline wiring, or compiler behavior change.
+- **Implementation:** `crates/compiler/src/meta.rs` adds `META_EVAL_VERSION`/`META_EVAL_CACHE_DIR`, `MetaCachedEvalError`, key/record/cache helpers, cached evaluation entry points, and unit tests; `crates/devtool/tests/devtool.rs` updates the compiler unit-test count.
+- **Tests:** compiler unit tests 670 passing (new `meta_evaluation_cache_round_trips_and_treats_stale_entries_as_misses` covers store/load, corrupt/version/schema/limit mismatch misses and re-evaluation, and non-cached evaluation failures, plus existing meta/schema tests).
+- **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` cached-meta-evaluation paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

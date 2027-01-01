@@ -55,6 +55,12 @@
   variant records with embedded D475 syntax values and decimal-text tuple
   indices; `digest_hex` keys cache material, and decoding validates field
   order, enum spellings, nested syntax kinds, and re-encode equality.
+- **Meta evaluation cache keys include schema and limits (D480):**
+  `evaluate_cached_meta`/`evaluate_cached_meta_with_context` use
+  `<root>/meta-evals/<key>.octo-eval` records (`octo-meta-eval-v1`) keyed by
+  expression digest, schema digest, `private_declarations`, and all limits;
+  missing/corrupt/stale entries re-evaluate, failures are never cached, and
+  disabled caching evaluates uncached.
 - **Pure meta evaluator foundation (D460):** `meta.rs` owns
   `MetaExpr`/`MetaValue`/`MetaLimits`/`MetaError` and `evaluate_meta`.
   Evaluation is deterministic, uses checked 64-bit arithmetic and

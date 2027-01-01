@@ -1325,7 +1325,9 @@ semantics, tests, and measurements.
      binary/unary/comparison operator methods, compound assignments, and
      reverse operators, and D479 adds canonical meta expression
      encoding/decoding (`octo-meta-expr-v1`) with strict structure
-     diagnostics for cache-key material.
+     diagnostics for cache-key material, and D480 adds keyed meta evaluation
+     caching (`octo-meta-eval-v1`) under the shared cache root with
+     expression/schema/limit keys and miss-triggered re-evaluation.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

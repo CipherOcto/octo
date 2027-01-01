@@ -1236,7 +1236,11 @@ semantics, tests, and measurements.
      syntax, pipeline, or backend change, and D449 adds the shared
      `CaptureMode { Shared, Mutable, Move }` lattice with strongest-wins `join`
      and `capture_mode(defs, ty, is_mut, by_value)` over the same helpers with
-     unit tests and no syntax, pipeline, or backend change.
+     unit tests and no syntax, pipeline, or backend change, and D450 expands
+     deterministic differential fuzzing from seven to eight families with an
+     `aggregates` generator covering nested copy/affine structs, tuples,
+     vectors, enums, methods, patterns, `Option`/`Result`, and list iteration
+     under replay-token and three-way parity coverage.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

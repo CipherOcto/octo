@@ -1773,10 +1773,11 @@ enum FuzzFamily {
     Contracts,
     Traits,
     Patterns,
+    Aggregates,
 }
 
 impl FuzzFamily {
-    const ALL: [FuzzFamily; 7] = [
+    const ALL: [FuzzFamily; 8] = [
         FuzzFamily::Scalar,
         FuzzFamily::Structs,
         FuzzFamily::Enums,
@@ -1784,6 +1785,7 @@ impl FuzzFamily {
         FuzzFamily::Contracts,
         FuzzFamily::Traits,
         FuzzFamily::Patterns,
+        FuzzFamily::Aggregates,
     ];
 
     fn name(self) -> &'static str {
@@ -1795,6 +1797,7 @@ impl FuzzFamily {
             FuzzFamily::Contracts => "contracts",
             FuzzFamily::Traits => "traits",
             FuzzFamily::Patterns => "patterns",
+            FuzzFamily::Aggregates => "aggregates",
         }
     }
 
@@ -1811,6 +1814,7 @@ impl FuzzFamily {
             FuzzFamily::Contracts => 0x5555_5555_5555_5555,
             FuzzFamily::Traits => 0x6666_6666_6666_6666,
             FuzzFamily::Patterns => 0x7777_7777_7777_7777,
+            FuzzFamily::Aggregates => 0x8888_8888_8888_8888,
         }
     }
 }
@@ -1853,7 +1857,7 @@ impl FuzzCase {
             .map_err(|_| format!("invalid fuzz replay index `{}` in `{token}`", parts[2]))?;
         let family = FuzzFamily::parse(parts[3]).ok_or_else(|| {
             format!(
-                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns)",
+                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates)",
                 parts[3]
             )
         })?;
@@ -2192,6 +2196,7 @@ fn generate_case_source(case: &FuzzCase) -> String {
         FuzzFamily::Contracts => generate_contract_family(&mut rng, case.level),
         FuzzFamily::Traits => generate_trait_family(&mut rng, case.level),
         FuzzFamily::Patterns => generate_pattern_family(&mut rng, case.level),
+        FuzzFamily::Aggregates => generate_aggregate_family(&mut rng, case.level),
     }
 }
 
@@ -2314,6 +2319,60 @@ fn generate_enum_family(rng: &mut FuzzRng, level: u32) -> String {
         let _ = writeln!(
             out,
             "    nested_hit: Option[(Int, Bool)] = Some(({x}, {field_bool}))\n    nested_miss: Option[(Int, Bool)] = None\n    print(nested_opt(nested_hit))\n    print(nested_opt(nested_miss))"
+        );
+    }
+    out
+}
+
+fn generate_aggregate_family(rng: &mut FuzzRng, level: u32) -> String {
+    let x = rng.below(9) + 1;
+    let y = rng.below(9) + 1;
+    let c0 = rng.below(9) + 1;
+    let c1 = rng.below(9) + 1;
+    let flag = fuzz_bool_expr(rng, &["x", "y"], 1);
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "struct Inner:\n    tag: Int\n    on: Bool\n\ndef Inner.score(self: ref Inner) -> Int:\n    if self.on:\n        return self.tag + 1\n    return self.tag\n"
+    );
+    if level >= 1 {
+        let _ = writeln!(
+            out,
+            "struct Outer:\n    inner: Inner\n    pair: (Int, Bool)\n    lanes: Vector[Int, 4]\n    name: Str\n\ndef Outer.total(self: ref Outer) -> Int:\n    inner: Inner = self.inner\n    lanes: Vector[Int, 4] = self.lanes\n    return inner.score() + self.pair.0 + lanes.reduce_add() + len(self.name)\n\ndef inspect(o: ref Outer) -> Int:\n    inner: Inner = o.inner\n    lanes: Vector[Int, 4] = o.lanes\n    return inner.score() + o.pair.0 + lanes.reduce_add() + len(o.name)\n"
+        );
+    }
+    if level >= 2 {
+        let _ = writeln!(
+            out,
+            "enum Shape:\n    Empty\n    Dot(Inner)\n    Rect(Int, Int, Bool)\n    Tagged((Int, Bool), Str)\n\ndef shape_score(s: ref Shape) -> Int:\n    match s.clone():\n        case Shape.Empty:\n            return 0\n        case Shape.Dot(inner):\n            return inner.score()\n        case Shape.Rect(w, h, fill):\n            if fill:\n                return w * h + 1\n            return w * h\n        case Shape.Tagged(p, name):\n            return p.0 + len(name)\n"
+        );
+    }
+    if level >= 3 {
+        let _ = writeln!(
+            out,
+            "def opt_inner(o: Option[Inner]) -> Int:\n    match o:\n        case Some(v):\n            return v.score()\n        case None:\n            return -1\n\ndef res_shape(r: Result[Inner, Shape]) -> Int:\n    match r:\n        case Ok(v):\n            return v.score()\n        case Err(s):\n            return shape_score(s)\n"
+        );
+    }
+    let _ = writeln!(
+        out,
+        "def main():\n    x: Int = {x}\n    y: Int = {y}\n    flag: Bool = {flag}\n    inner: Inner = Inner(x, flag)\n    print(inner.score())\n    print(inner.tag + y)"
+    );
+    if level >= 1 {
+        let _ = writeln!(
+            out,
+            "    outer: Outer = Outer(inner, (x + y, flag), [x, y, {c0}, {c1}], \"nm\" + \"\")\n    print(outer.total())\n    print(inspect(outer))"
+        );
+    }
+    if level >= 2 {
+        let _ = writeln!(
+            out,
+            "    rect: Shape = Shape.Rect(x, y, flag)\n    print(shape_score(rect))\n    tagged: Shape = Shape.Tagged((x, flag), \"ab\" + \"\")\n    print(shape_score(tagged))\n    empty: Shape = Shape.Empty\n    print(shape_score(empty))\n    dot: Shape = Shape.Dot(Inner(y, not flag))\n    print(shape_score(dot))"
+        );
+    }
+    if level >= 3 {
+        let _ = writeln!(
+            out,
+            "    hit: Option[Inner] = Some(Inner(x + y, False))\n    miss: Option[Inner] = None\n    print(opt_inner(hit))\n    print(opt_inner(miss))\n    ok_val: Result[Inner, Shape] = Ok(Inner(y, True))\n    err_val: Result[Inner, Shape] = Err(Shape.Tagged((y, False), \"qr\" + \"\"))\n    print(res_shape(ok_val))\n    print(res_shape(err_val))\n    items: List[Inner] = [Inner(x, flag), Inner(y, not flag), Inner(x + y, True)]\n    for i in 0..len(items):\n        row: Inner = items[i]\n        print(row.score())"
         );
     }
     out
@@ -4114,6 +4173,7 @@ mod tests {
         }
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:traits:3").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:patterns:2").is_ok());
+        assert!(FuzzCase::parse("octo-fuzz-v1:1:0:aggregates:3").is_ok());
         let error = FuzzCase::parse("octo-fuzz-v1:1:0:nope:2").unwrap_err();
         assert!(error.contains("traits, patterns"), "{error}");
     }

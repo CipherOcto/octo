@@ -438,7 +438,11 @@ for future structured regions and closures and no syntax/pipeline/backend
 change, and D449 adds the shared `CaptureMode { Shared, Mutable, Move }`
 lattice (`join` ordered `Shared < Mutable < Move`) and
 `capture_mode(defs, ty, is_mut, by_value)` over the same classification with
-unit tests and no syntax/pipeline/backend change.
+unit tests and no syntax/pipeline/backend change, and D450 expands
+deterministic differential fuzzing from seven to eight families with an
+`aggregates` generator (nested copy/affine structs, tuples, vectors, user
+enums, methods, patterns, `Option`/`Result`, list iteration) under
+`octo-fuzz-v1` replay-token and compile/three-way parity coverage.
 
 The canonical pipeline is:
 
@@ -452,7 +456,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-31, current D449 suite):
+Measured on the current host (2026-12-31, current D450 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -3292,13 +3296,17 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   cached symbolic reads for the list base, including summary constant writes
   passed through `apply_constant_list_write`. Parameter-backed nested list
   element conflict shapes remain conservative `unknown`.
-- **Differential-fuzz families (D405):** `FuzzFamily::ALL` now has seven
+- **Differential-fuzz families (D405/D450):** `FuzzFamily::ALL` now has eight
   deterministic families (`scalar`, `structs`, `enums`, `generics`,
-  `contracts`, `traits`, `patterns`); keep generators valid for every level
-  and seed, keep `octo-fuzz-v1` token parsing and the expanded family error
-  list in sync, and keep level-0..3 source growth valid for the level-scoped
-  work assertion. New generators must compile under `compile_to_mir` across
-  deterministic seeds before CLI replay coverage is added.
+  `contracts`, `traits`, `patterns`, `aggregates`); keep generators valid for
+  every level and seed, keep `octo-fuzz-v1` token parsing and the expanded
+  family error list in sync, and keep level-0..3 source growth valid for the
+  level-scoped work assertion. New generators must compile under
+  `compile_to_mir` across deterministic seeds before CLI replay coverage is
+  added. The `aggregates` generator (D450) uses `ref` methods/parameters only
+  on bound variables, binds copied `ref` fields locally before calling methods,
+  and covers nested copy/affine structs, tuples, vectors, affine user enums,
+  patterns, `Option`/`Result`, and list iteration.
 - **Wide scalar struct C-ABI pitfalls (D416):** standalone and list-element
   scalar structs may have any non-empty `Int`/`Bool` field count, while
   `Option`/`Result` payloads and `List[Option[...]]`/`List[Result[...]]`
@@ -3467,11 +3475,17 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D449 is the latest recorded slice (shared `CaptureMode { Shared, Mutable,
-Move }` capture lattice with strongest-wins `join` ordered `Shared < Mutable <
-Move` and `capture_mode(defs, ty, is_mut, by_value)` over the D448
-shareability helpers in `crates/compiler/src/share.rs`, with unit tests and no
-syntax, pipeline, or backend change), following D448 (centralized
+D450 is the latest recorded slice (deterministic differential fuzzing expands
+from seven to eight families with the `aggregates` generator for nested
+copy/affine structs, tuples, fixed vectors, affine-payload user enums,
+methods, patterns, `Option`/`Result`, and list iteration, with
+`octo-fuzz-v1` replay-token, minimization, and compile/three-way parity
+coverage and no compiler semantics change), following D449 (shared
+`CaptureMode { Shared, Mutable, Move }` capture lattice with strongest-wins
+`join` ordered `Shared < Mutable < Move` and `capture_mode(defs, ty, is_mut,
+by_value)` over the D448 shareability helpers in `crates/compiler/src/share.rs`,
+with unit tests and no syntax, pipeline, or backend change), following D448
+(centralized
 `crates/compiler/src/share.rs` shareability/capture classification for future
 structured parallel regions and closures: `ShareClass { Share, Move,
 ExclusiveChunk }`, `share_class(defs, ty)`, and `is_shareable(defs, is_ref,

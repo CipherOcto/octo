@@ -3337,8 +3337,11 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    `Expansion(n)` provenance and fresh binder names without cross-expansion
    capture). D467 adds the versioned canonical expansion manifest
    (`octo-meta-manifest-v1`) over ordered declaration-position splice results
-   with schema digest and content digest. Quote/splice host expansion, manifest
-   storage, and cache validation remain pending.
+   with schema digest and content digest. D469 adds deterministic manifest
+   validation against a reflection schema (`validate_against` with
+   `SchemaDigestMismatch`/`PositionMismatch` diagnostics, schema digest checked
+   before ordered position/kind checks). Quote/splice host expansion, manifest
+   storage, and cache wiring remain pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree
    delimiter syntax to lexer/parser and splice positions; emit canonical
    expansion manifest; add a corpus measurement note/protocol for tokens

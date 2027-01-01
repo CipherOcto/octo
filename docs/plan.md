@@ -1299,7 +1299,9 @@ semantics, tests, and measurements.
      results with schema and content digests), and D468 expands deterministic
      differential fuzzing from eleven to twelve families with a `tuples`
      generator covering structural tuple returns, indexing, destructuring,
-     nested tuples, match patterns, tuple lists, and option tuples.
+     nested tuples, match patterns, tuple lists, and option tuples, and D469
+     adds deterministic meta expansion manifest validation against reflection
+     schemas (`SchemaDigestMismatch`/`PositionMismatch` diagnostics).
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

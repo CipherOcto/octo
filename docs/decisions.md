@@ -23127,3 +23127,15 @@ Solution implemented in the driver/compiler:
 - **Tests:** devtool unit test `fuzz_families_generate_compiling_programs_across_seeds` compiles all twelve families across seeds 0–5 and levels 0–3; devtool integration test `differential_fuzz_covers_traits_and_patterns_families` replays `octo-fuzz-v1:59:0:tuples:3` deterministically with matched=1 failed=0.
 - **Non-goals kept:** no compiler semantics, IR, backend, ABI, CLI, or snapshot changes beyond the new devtool family; no new replay token version or family ordering changes; no reference-repository code copied.
 - **Canonical docs:** `docs/forward-design.md` §14 C10.3, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/devtool/guides/tooling.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D469 — Deterministic meta expansion manifest validation against reflection schemas — 2027-01-01 — accepted
+
+- **Context:** Forward-design §14 C2.2 requires cache validation for meta expansion using existing controls; D467 defined the canonical manifest with schema content digest and D465 positioned splice validation, but a cached manifest could not be checked against a current reflection schema without re-expanding.
+- **Decision:**
+  - Add `MetaManifestError { SchemaDigestMismatch { manifest, schema }, PositionMismatch { index, position, expected, actual } }` with deterministic `render`.
+  - Add `MetaExpansionManifest::validate_against(&ReflectionSchema)`: compare `schema_digest` with `schema.digest_hex()` first, then check each expansion in manifest order for `expansion.syntax.kind == expansion.position.expected_kind()`, reporting the first mismatch with its index, position, expected, and actual kinds.
+  - Keep validation pure and side-effect-free (no re-evaluation of splice/hygiene expressions, no storage writes); manifest persistence and cache wiring remain deferred.
+- **Implementation:** `crates/compiler/src/meta.rs` adds `MetaManifestError`, `validate_against`, rendering, and unit tests; no other compiler or CLI surface changes.
+- **Tests:** compiler unit tests 659 passing (new `meta_expansion_manifest_validates_against_reflection_schema` covers valid manifest acceptance, schema-digest mismatch fields/render, ordered position/kind mismatch index/fields/render, and schema-digest precedence over position errors, plus existing meta/reflection tests).
+- **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote creation, host expansion insertion, expression splice, manifest persistence, cache wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` meta-manifest-validation paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

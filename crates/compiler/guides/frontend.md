@@ -72,6 +72,12 @@
   `expansion_id`, ordered `binders`, ordered `spans`) under
   `octo-meta-manifest-v1`; keep field order and provenance/binder/span
   encoding stable because content digests key future cache entries.
+- **Meta manifest validation is deterministic (D469):**
+  `MetaExpansionManifest::validate_against` checks the manifest schema digest
+  first (`SchemaDigestMismatch { manifest, schema }`) and then each ordered
+  expansion's position/kind pair (`PositionMismatch { index, position,
+  expected, actual }`); keep diagnostic fields and rendering stable and do not
+  wire manifest storage/cache without a new C2.2 decision.
 - **Struct/enum methods and associated functions (D037, D040, D041):**
   top-level `def Type.method(self: Type | ref Type | mut ref Type, ...):` on
   user structs or enums only; a leading `self` with the receiver struct/enum

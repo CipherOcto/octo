@@ -504,7 +504,10 @@ splice results with schema and content digests), and D468 expands
 deterministic differential fuzzing from eleven to twelve families with a
 `tuples` generator covering tuple returns/indexing/destructuring, nested
 tuples, tuple fields, tuple match patterns, tuple list rows, and
-`Option[(Int, Int)]` patterns, with no language or semantic change.
+`Option[(Int, Int)]` patterns, and D469 adds deterministic meta expansion
+manifest validation against reflection schemas
+(`SchemaDigestMismatch`/`PositionMismatch` diagnostics, schema digest checked
+before ordered position/kind checks), with no language or semantic change.
 
 The canonical pipeline is:
 
@@ -518,7 +521,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D468 suite):
+Measured on the current host (2027-01-01, current D469 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -538,7 +541,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 658 |
+| compiler unit tests | 659 |
 | UI cases | 205 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -587,6 +590,12 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   non-expansion provenance, ordered `binders`, ordered `spans`) under
   `octo-meta-manifest-v1`; keep field order and encodings stable because
   `digest_hex` is the intended cache-key material.
+- **Meta manifest validation checks digest then positions (D469):**
+  `MetaExpansionManifest::validate_against` compares the manifest schema
+  digest with `ReflectionSchema::digest_hex` first, then checks each expansion
+  in order for a matching position/kind pair; keep error fields and rendering
+  (`manifest schema digest mismatch: ...`; `manifest expansion N at ...`)
+  stable and do not add storage/cache wiring without a new C2.2 decision.
 - **Meta syntax hygiene is deterministic (D463):** `MetaSyntax` carries
   kind/provenance/binders/spans with separate definition-site and call-site
   binder origins; `MetaHygiene` counters are monotonic per instance and fresh
@@ -3676,8 +3685,11 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D468 is the latest recorded slice (deterministic differential fuzzing expanded
-from eleven to twelve families with a `tuples` generator for structural tuple
+D469 is the latest recorded slice (deterministic meta expansion manifest
+validation against reflection schemas: `validate_against` with
+`SchemaDigestMismatch`/`PositionMismatch` diagnostics), following D468
+(deterministic differential fuzzing expanded from eleven to twelve families
+with a `tuples` generator for structural tuple
 returns/indexing/destructuring, nested tuples, tuple fields, tuple match
 patterns, `List[(Int, Int)]` rows, and `Option[(Int, Int)]` patterns),
 following D467 (versioned canonical C2.2 meta expansion manifest:

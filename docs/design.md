@@ -644,6 +644,14 @@ explicit `E0001` diagnostic and keeps user type names program-global
   `digest_hex` for deterministic cache-key material. Order, provenance ids,
   binder order/origins, and spans all affect the digest; manifest storage,
   validation against cached artifacts, and host insertion remain deferred.
+- Meta manifest validation (D469): `MetaExpansionManifest::validate_against`
+  checks a cached manifest against a `ReflectionSchema` without re-evaluating
+  expansions: a schema-digest mismatch yields
+  `MetaManifestError::SchemaDigestMismatch { manifest, schema }`, and the first
+  entry whose `MetaSyntaxKind` differs from its position's expected kind yields
+  `MetaManifestError::PositionMismatch { index, position, expected, actual }`;
+  both errors render deterministically, and schema-digest validation runs
+  before position checks. Manifest storage and host insertion remain deferred.
 - Structured data-parallel map (D115): builtin
   `parallel_map(worker, count) -> List[Int]`, where `parallel_map` is a
   reserved top-level name and the first argument must be an unqualified

@@ -15,9 +15,10 @@
 //! arity/type-checked pure builtins (`len`, `abs`, `min`, `max`; D462), plus
 //! typed syntax values with provenance/binders/spans and deterministic
 //! hygiene counters (D463), declaration-position splice validation (D465),
-//! deterministic hygienic binder renaming of syntax values (D466), and
-//! canonical expansion manifests with content digests (D467); quote/splice
-//! host expansion insertion and source syntax remain later C2.2 slices.
+//! deterministic hygienic binder renaming of syntax values (D466), canonical
+//! expansion manifests with content digests (D467), and deterministic manifest
+//! validation against reflection schemas (D469); quote/splice host expansion
+//! insertion and source syntax remain later C2.2 slices.
 
 use crate::ast::{self, TypeAnn, TypeAnnKind};
 use crate::diag::Span;
@@ -866,6 +867,66 @@ impl MetaExpansionManifest {
 
     pub fn digest_hex(&self) -> String {
         self.canonical_record().digest_hex()
+    }
+
+    /// Validate a cached manifest against a reflection schema without
+    /// re-evaluating expansions (D469).
+    pub fn validate_against(&self, schema: &ReflectionSchema) -> Result<(), MetaManifestError> {
+        let actual = schema.digest_hex();
+        if self.schema_digest != actual {
+            return Err(MetaManifestError::SchemaDigestMismatch {
+                manifest: self.schema_digest.clone(),
+                schema: actual,
+            });
+        }
+        for (index, expansion) in self.expansions.iter().enumerate() {
+            let expected = expansion.position.expected_kind();
+            if expansion.syntax.kind != expected {
+                return Err(MetaManifestError::PositionMismatch {
+                    index,
+                    position: expansion.position,
+                    expected,
+                    actual: expansion.syntax.kind,
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Deterministic manifest validation diagnostics (D469).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MetaManifestError {
+    SchemaDigestMismatch {
+        manifest: String,
+        schema: String,
+    },
+    PositionMismatch {
+        index: usize,
+        position: MetaSplicePosition,
+        expected: MetaSyntaxKind,
+        actual: MetaSyntaxKind,
+    },
+}
+
+impl MetaManifestError {
+    pub fn render(&self) -> String {
+        match self {
+            MetaManifestError::SchemaDigestMismatch { manifest, schema } => {
+                format!("manifest schema digest mismatch: manifest {manifest}, schema {schema}")
+            }
+            MetaManifestError::PositionMismatch {
+                index,
+                position,
+                expected,
+                actual,
+            } => format!(
+                "manifest expansion {index} at `{}` expects {} syntax, got {}",
+                position.as_str(),
+                expected.as_str(),
+                actual.as_str()
+            ),
+        }
     }
 }
 
@@ -1913,6 +1974,81 @@ mod tests {
         let mut swapped_order = repeat.clone();
         swapped_order.expansions.swap(0, 1);
         assert_ne!(manifest.digest_hex(), swapped_order.digest_hex());
+    }
+
+    #[test]
+    fn meta_expansion_manifest_validates_against_reflection_schema() {
+        let schema = reflect_program(
+            &parse("module app\npub struct Point:\n    x: Int\n"),
+            Some("app"),
+        );
+        let manifest = MetaExpansionManifest {
+            module: Some("app".to_string()),
+            schema_digest: schema.digest_hex(),
+            expansions: vec![
+                MetaExpansion {
+                    position: MetaSplicePosition::Decl,
+                    syntax: MetaSyntax {
+                        kind: MetaSyntaxKind::Decl,
+                        provenance: MetaSyntaxProvenance::DefinitionSite,
+                        binders: Vec::new(),
+                        spans: Vec::new(),
+                    },
+                },
+                MetaExpansion {
+                    position: MetaSplicePosition::Field,
+                    syntax: MetaSyntax {
+                        kind: MetaSyntaxKind::Field,
+                        provenance: MetaSyntaxProvenance::Expansion(1),
+                        binders: Vec::new(),
+                        spans: vec![Span::new(1, 1)],
+                    },
+                },
+            ],
+        };
+        assert_eq!(manifest.validate_against(&schema), Ok(()));
+
+        let mut wrong_digest = manifest.clone();
+        wrong_digest.schema_digest = "ffffffffffffffffffffffffffffffff".to_string();
+        let error = wrong_digest
+            .validate_against(&schema)
+            .expect_err("wrong schema digest rejected");
+        assert_eq!(
+            error,
+            MetaManifestError::SchemaDigestMismatch {
+                manifest: "ffffffffffffffffffffffffffffffff".to_string(),
+                schema: schema.digest_hex(),
+            }
+        );
+        assert!(error.render().contains("manifest schema digest mismatch"));
+        assert!(error.render().contains(&schema.digest_hex()));
+
+        let mut wrong_position = manifest.clone();
+        wrong_position.expansions[1].position = MetaSplicePosition::Method;
+        let error = wrong_position
+            .validate_against(&schema)
+            .expect_err("position/kind mismatch rejected");
+        assert_eq!(
+            error,
+            MetaManifestError::PositionMismatch {
+                index: 1,
+                position: MetaSplicePosition::Method,
+                expected: MetaSyntaxKind::Method,
+                actual: MetaSyntaxKind::Field,
+            }
+        );
+        assert!(
+            error
+                .render()
+                .contains("manifest expansion 1 at `method` expects method syntax, got field")
+        );
+
+        let mut both = wrong_position.clone();
+        both.schema_digest = "00000000000000000000000000000000".to_string();
+        assert!(matches!(
+            both.validate_against(&schema),
+            Err(MetaManifestError::SchemaDigestMismatch { .. })
+        ));
     }
 
     #[test]

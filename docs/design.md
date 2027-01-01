@@ -584,6 +584,15 @@ explicit `E0001` diagnostic and keeps user type names program-global
   following imports or resolving names. Attributes remain rejected by the
   resolver and no reflection syntax, derive expansion, or runtime behavior is
   added.
+- Pure meta evaluator foundation (D460): `meta.rs` defines deterministic
+  `MetaExpr`/`MetaValue` trees, `MetaLimits` (`steps`, `memory_cells`,
+  `output_nodes`, `recursion_depth`), `MetaError`, and `evaluate_meta` over
+  `Int`/`Bool`/`Str`/list/tuple/record values. Evaluation uses checked 64-bit
+  arithmetic, checked division/remainder, short-circuit `and`/`or`, branching,
+  list/tuple indexing, record field access, structural equality, and scalar
+  ordering; failures report the cause or limit name with the deterministic
+  evaluation stack. Syntax values, declaration-metadata queries, quote/splice,
+  caches, and source syntax remain deferred to later C2.2 decisions.
 - Structured data-parallel map (D115): builtin
   `parallel_map(worker, count) -> List[Int]`, where `parallel_map` is a
   reserved top-level name and the first argument must be an unqualified

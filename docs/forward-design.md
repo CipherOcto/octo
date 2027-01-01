@@ -3317,6 +3317,13 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    If a native meta execution mode is ever added, require a differential
    interpreter/native mode that rejects mismatched outcomes (Blood
    `BLOOD_COMPTIME_DIFF` pattern); pure interpretation remains the default.
+   D460 adds the pure evaluator foundation only: `MetaExpr`/`MetaValue`
+   over scalar/list/tuple/record values with checked arithmetic,
+   short-circuit booleans, branching, indexing/field access, structural
+   equality, and deterministic `steps`/`memory_cells`/`output_nodes`/
+   `recursion_depth` budgets whose errors include the limit name and eval
+   stack; syntax values, metadata queries, quote/splice, and cache validation
+   remain pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree
    delimiter syntax to lexer/parser and splice positions; emit canonical
    expansion manifest; add a corpus measurement note/protocol for tokens

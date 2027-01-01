@@ -1275,7 +1275,11 @@ semantics, tests, and measurements.
      versioned C2.1 reflection schema (`octo-reflect-v1`) with
      `DeclInfo`/`FieldInfo`/`VariantInfo`/`MethodInfo`/`AttrInfo`, canonical
      `CanonicalRecord` encoding/digest over declaration metadata only, and the
-     repository-side `octo-dev reflect <file>` dump.
+     repository-side `octo-dev reflect <file>` dump, and D460 adds the pure
+     `MetaExpr`/`MetaValue` meta-evaluator foundation with checked scalar/
+     string arithmetic and comparisons, structural equality, short-circuit
+     booleans, branching, list/tuple indexing, record fields, and deterministic
+     step/memory/output/recursion budgets.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

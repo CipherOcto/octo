@@ -29,6 +29,14 @@
   function/test bodies, constant expressions, and contract clauses. Do not
   change field order or version without a decision and updated digest
   snapshots.
+- **Pure meta evaluator foundation (D460):** `meta.rs` owns
+  `MetaExpr`/`MetaValue`/`MetaLimits`/`MetaError` and `evaluate_meta`.
+  Evaluation is deterministic, uses checked 64-bit arithmetic and
+  short-circuit booleans, and enforces `steps`, `memory_cells`, `output_nodes`,
+  and `recursion_depth` budgets whose errors name the limit/cause and include
+  the deterministic eval stack. Syntax values, declaration-metadata queries,
+  quote/splice, and caches are separate C2.2 decisions; do not add source
+  syntax or compiler pipeline hooks without one.
 - **Struct/enum methods and associated functions (D037, D040, D041):**
   top-level `def Type.method(self: Type | ref Type | mut ref Type, ...):` on
   user structs or enums only; a leading `self` with the receiver struct/enum

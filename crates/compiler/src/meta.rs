@@ -1,14 +1,24 @@
-//! Compile-time reflection schema for declarations (C2.1, D459).
+//! Compile-time reflection schema (D459) and pure meta evaluator foundation
+//! (D460).
 //!
-//! This module owns the closed, versioned declaration-metadata schema used by
-//! future derive expansion and expansion manifests. It records declaration
-//! names, type spellings, visibility, spans, and declared attributes only;
-//! function/test bodies, constant expressions, and contract clauses are never
-//! included. Canonical encoding goes through `schema::CanonicalRecord`.
+//! The reflection schema owns the closed, versioned declaration-metadata
+//! schema used by future derive expansion and expansion manifests. It records
+//! declaration names, type spellings, visibility, spans, and declared
+//! attributes only; function/test bodies, constant expressions, and contract
+//! clauses are never included. Canonical encoding goes through
+//! `schema::CanonicalRecord`.
+//!
+//! The pure meta evaluator foundation interprets deterministic `MetaExpr`
+//! trees over scalar/list/tuple/record `MetaValue` values under bounded
+//! step, memory, output, and recursion budgets; syntax values, metadata
+//! queries, quote/splice, and source syntax remain later C2.2 slices.
 
 use crate::ast::{self, TypeAnn, TypeAnnKind};
 use crate::diag::Span;
 use crate::schema::{CanonicalRecord, CanonicalValue};
+
+/// Version string for the deterministic pure meta evaluator (D460).
+pub const META_EVALUATOR_VERSION: &str = "octo-meta-v1";
 
 /// Version string for the reflection schema record.
 pub const REFLECTION_SCHEMA_VERSION: &str = "octo-reflect-v1";
@@ -534,6 +544,549 @@ fn decl_value(decl: &DeclInfo) -> CanonicalValue {
     ])
 }
 
+/// Deterministic budget for one pure meta evaluation (D460).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MetaLimits {
+    pub steps: u64,
+    pub memory_cells: u64,
+    pub output_nodes: u64,
+    pub recursion_depth: u64,
+}
+
+impl Default for MetaLimits {
+    fn default() -> Self {
+        MetaLimits {
+            steps: 100_000,
+            memory_cells: 100_000,
+            output_nodes: 100_000,
+            recursion_depth: 128,
+        }
+    }
+}
+
+/// Which deterministic evaluator budget was exceeded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MetaLimit {
+    Steps,
+    MemoryCells,
+    OutputNodes,
+    RecursionDepth,
+}
+
+impl MetaLimit {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MetaLimit::Steps => "steps",
+            MetaLimit::MemoryCells => "memory_cells",
+            MetaLimit::OutputNodes => "output_nodes",
+            MetaLimit::RecursionDepth => "recursion_depth",
+        }
+    }
+}
+
+/// A deterministic pure meta evaluation failure.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MetaError {
+    Limit {
+        limit: MetaLimit,
+        stack: Vec<String>,
+    },
+    TypeMismatch {
+        message: String,
+        stack: Vec<String>,
+    },
+    ArithmeticOverflow {
+        stack: Vec<String>,
+    },
+    DivisionByZero {
+        stack: Vec<String>,
+    },
+    IndexOutOfBounds {
+        index: i64,
+        len: usize,
+        stack: Vec<String>,
+    },
+    UnknownField {
+        field: String,
+        stack: Vec<String>,
+    },
+}
+
+impl MetaError {
+    pub fn stack(&self) -> &[String] {
+        match self {
+            MetaError::Limit { stack, .. }
+            | MetaError::TypeMismatch { stack, .. }
+            | MetaError::ArithmeticOverflow { stack }
+            | MetaError::DivisionByZero { stack }
+            | MetaError::IndexOutOfBounds { stack, .. }
+            | MetaError::UnknownField { stack, .. } => stack,
+        }
+    }
+
+    /// Render the error with its limit or cause and deterministic eval stack.
+    pub fn render(&self) -> String {
+        let stack = self.stack();
+        let rendered_stack = if stack.is_empty() {
+            "<root>".to_string()
+        } else {
+            stack.join(" -> ")
+        };
+        match self {
+            MetaError::Limit { limit, .. } => format!(
+                "meta evaluation exceeded {} limit (stack: {rendered_stack})",
+                limit.as_str()
+            ),
+            MetaError::TypeMismatch { message, .. } => {
+                format!("meta evaluation type error: {message} (stack: {rendered_stack})")
+            }
+            MetaError::ArithmeticOverflow { .. } => {
+                format!("meta evaluation arithmetic overflow (stack: {rendered_stack})")
+            }
+            MetaError::DivisionByZero { .. } => {
+                format!("meta evaluation division by zero (stack: {rendered_stack})")
+            }
+            MetaError::IndexOutOfBounds { index, len, .. } => format!(
+                "meta evaluation index {index} out of bounds for length {len} (stack: {rendered_stack})"
+            ),
+            MetaError::UnknownField { field, .. } => {
+                format!("meta evaluation unknown record field `{field}` (stack: {rendered_stack})")
+            }
+        }
+    }
+}
+
+/// A pure meta value over scalars, lists, tuples, and ordered records.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MetaValue {
+    Int(i64),
+    Bool(bool),
+    Str(String),
+    List(Vec<MetaValue>),
+    Tuple(Vec<MetaValue>),
+    Record(Vec<(String, MetaValue)>),
+}
+
+impl MetaValue {
+    /// Deterministic cell accounting used by `MetaLimits::memory_cells`.
+    pub fn cell_count(&self) -> u64 {
+        match self {
+            MetaValue::Int(_) | MetaValue::Bool(_) => 1,
+            MetaValue::Str(value) => 1 + value.chars().count() as u64,
+            MetaValue::List(items) | MetaValue::Tuple(items) => items
+                .iter()
+                .fold(1u64, |total, item| total.saturating_add(item.cell_count())),
+            MetaValue::Record(fields) => fields.iter().fold(1u64, |total, (_, value)| {
+                total.saturating_add(value.cell_count())
+            }),
+        }
+    }
+
+    /// Deterministic node accounting used by `MetaLimits::output_nodes`.
+    pub fn node_count(&self) -> u64 {
+        match self {
+            MetaValue::Int(_) | MetaValue::Bool(_) | MetaValue::Str(_) => 1,
+            MetaValue::List(items) | MetaValue::Tuple(items) => items
+                .iter()
+                .fold(1u64, |total, item| total.saturating_add(item.node_count())),
+            MetaValue::Record(fields) => fields.iter().fold(1u64, |total, (_, value)| {
+                total.saturating_add(value.node_count())
+            }),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MetaUnaryOp {
+    Neg,
+    Not,
+}
+
+impl MetaUnaryOp {
+    pub fn symbol(self) -> &'static str {
+        match self {
+            MetaUnaryOp::Neg => "-",
+            MetaUnaryOp::Not => "not",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MetaBinaryOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Mod,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    And,
+    Or,
+}
+
+impl MetaBinaryOp {
+    pub fn symbol(self) -> &'static str {
+        match self {
+            MetaBinaryOp::Add => "+",
+            MetaBinaryOp::Sub => "-",
+            MetaBinaryOp::Mul => "*",
+            MetaBinaryOp::Div => "/",
+            MetaBinaryOp::Mod => "%",
+            MetaBinaryOp::Eq => "==",
+            MetaBinaryOp::Ne => "!=",
+            MetaBinaryOp::Lt => "<",
+            MetaBinaryOp::Le => "<=",
+            MetaBinaryOp::Gt => ">",
+            MetaBinaryOp::Ge => ">=",
+            MetaBinaryOp::And => "and",
+            MetaBinaryOp::Or => "or",
+        }
+    }
+}
+
+/// Pure evaluator expression tree (D460 foundation; syntax values and
+/// declaration-metadata queries are added by later C2.2 slices).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MetaExpr {
+    Int(i64),
+    Bool(bool),
+    Str(String),
+    List(Vec<MetaExpr>),
+    Tuple(Vec<MetaExpr>),
+    Record(Vec<(String, MetaExpr)>),
+    Unary {
+        op: MetaUnaryOp,
+        expr: Box<MetaExpr>,
+    },
+    Binary {
+        op: MetaBinaryOp,
+        lhs: Box<MetaExpr>,
+        rhs: Box<MetaExpr>,
+    },
+    If {
+        cond: Box<MetaExpr>,
+        then_branch: Box<MetaExpr>,
+        else_branch: Box<MetaExpr>,
+    },
+    ListIndex {
+        base: Box<MetaExpr>,
+        index: Box<MetaExpr>,
+    },
+    TupleIndex {
+        base: Box<MetaExpr>,
+        index: usize,
+    },
+    RecordField {
+        base: Box<MetaExpr>,
+        field: String,
+    },
+}
+
+impl MetaExpr {
+    fn label(&self) -> String {
+        match self {
+            MetaExpr::Int(_) => "int".to_string(),
+            MetaExpr::Bool(_) => "bool".to_string(),
+            MetaExpr::Str(_) => "str".to_string(),
+            MetaExpr::List(_) => "list".to_string(),
+            MetaExpr::Tuple(_) => "tuple".to_string(),
+            MetaExpr::Record(_) => "record".to_string(),
+            MetaExpr::Unary { op, .. } => format!("unary {}", op.symbol()),
+            MetaExpr::Binary { op, .. } => format!("binary {}", op.symbol()),
+            MetaExpr::If { .. } => "if".to_string(),
+            MetaExpr::ListIndex { .. } => "list_index".to_string(),
+            MetaExpr::TupleIndex { .. } => "tuple_index".to_string(),
+            MetaExpr::RecordField { .. } => "record_field".to_string(),
+        }
+    }
+}
+
+/// Evaluate a pure meta expression under deterministic budgets.
+pub fn evaluate_meta(expr: &MetaExpr, limits: MetaLimits) -> Result<MetaValue, MetaError> {
+    let mut evaluator = MetaEvaluator::new(limits);
+    let value = evaluator.eval(expr)?;
+    if value.node_count() > limits.output_nodes {
+        return Err(MetaError::Limit {
+            limit: MetaLimit::OutputNodes,
+            stack: vec!["<output>".to_string()],
+        });
+    }
+    Ok(value)
+}
+
+struct MetaEvaluator {
+    limits: MetaLimits,
+    steps: u64,
+    memory_cells: u64,
+    depth: u64,
+    stack: Vec<String>,
+}
+
+impl MetaEvaluator {
+    fn new(limits: MetaLimits) -> Self {
+        MetaEvaluator {
+            limits,
+            steps: 0,
+            memory_cells: 0,
+            depth: 0,
+            stack: Vec::new(),
+        }
+    }
+
+    fn limit_error(&self, limit: MetaLimit) -> MetaError {
+        MetaError::Limit {
+            limit,
+            stack: self.stack.clone(),
+        }
+    }
+
+    fn type_error(&self, message: impl Into<String>) -> MetaError {
+        MetaError::TypeMismatch {
+            message: message.into(),
+            stack: self.stack.clone(),
+        }
+    }
+
+    fn eval(&mut self, expr: &MetaExpr) -> Result<MetaValue, MetaError> {
+        self.stack.push(expr.label());
+        self.steps = self.steps.saturating_add(1);
+        if self.steps > self.limits.steps {
+            return Err(self.limit_error(MetaLimit::Steps));
+        }
+        self.depth = self.depth.saturating_add(1);
+        if self.depth > self.limits.recursion_depth {
+            return Err(self.limit_error(MetaLimit::RecursionDepth));
+        }
+        let inner = self.eval_inner(expr);
+        let result = match inner {
+            Ok(value) => {
+                self.memory_cells = self.memory_cells.saturating_add(value.cell_count());
+                if self.memory_cells > self.limits.memory_cells {
+                    Err(self.limit_error(MetaLimit::MemoryCells))
+                } else {
+                    Ok(value)
+                }
+            }
+            Err(error) => Err(error),
+        };
+        self.stack.pop();
+        self.depth = self.depth.saturating_sub(1);
+        result
+    }
+
+    fn eval_inner(&mut self, expr: &MetaExpr) -> Result<MetaValue, MetaError> {
+        match expr {
+            MetaExpr::Int(value) => Ok(MetaValue::Int(*value)),
+            MetaExpr::Bool(value) => Ok(MetaValue::Bool(*value)),
+            MetaExpr::Str(value) => Ok(MetaValue::Str(value.clone())),
+            MetaExpr::List(exprs) => {
+                let mut values = Vec::with_capacity(exprs.len());
+                for item in exprs {
+                    values.push(self.eval(item)?);
+                }
+                Ok(MetaValue::List(values))
+            }
+            MetaExpr::Tuple(exprs) => {
+                let mut values = Vec::with_capacity(exprs.len());
+                for item in exprs {
+                    values.push(self.eval(item)?);
+                }
+                Ok(MetaValue::Tuple(values))
+            }
+            MetaExpr::Record(exprs) => {
+                let mut fields = Vec::with_capacity(exprs.len());
+                for (name, item) in exprs {
+                    fields.push((name.clone(), self.eval(item)?));
+                }
+                Ok(MetaValue::Record(fields))
+            }
+            MetaExpr::Unary { op, expr } => {
+                let value = self.eval(expr)?;
+                match (op, value) {
+                    (MetaUnaryOp::Neg, MetaValue::Int(value)) => value
+                        .checked_neg()
+                        .map(MetaValue::Int)
+                        .ok_or_else(|| MetaError::ArithmeticOverflow {
+                            stack: self.stack.clone(),
+                        }),
+                    (MetaUnaryOp::Not, MetaValue::Bool(value)) => Ok(MetaValue::Bool(!value)),
+                    _ => Err(self.type_error("unary operator operand type mismatch")),
+                }
+            }
+            MetaExpr::Binary { op, lhs, rhs } => self.eval_binary(*op, lhs, rhs),
+            MetaExpr::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => match self.eval(cond)? {
+                MetaValue::Bool(true) => self.eval(then_branch),
+                MetaValue::Bool(false) => self.eval(else_branch),
+                _ => Err(self.type_error("`if` condition must be Bool")),
+            },
+            MetaExpr::ListIndex { base, index } => {
+                let base = self.eval(base)?;
+                let MetaValue::List(items) = base else {
+                    return Err(self.type_error("list index requires a List base"));
+                };
+                let index_value = self.eval(index)?;
+                let MetaValue::Int(index_value) = index_value else {
+                    return Err(self.type_error("list index must be Int"));
+                };
+                let Ok(index_usize) = usize::try_from(index_value) else {
+                    return Err(MetaError::IndexOutOfBounds {
+                        index: index_value,
+                        len: items.len(),
+                        stack: self.stack.clone(),
+                    });
+                };
+                items
+                    .get(index_usize)
+                    .cloned()
+                    .ok_or_else(|| MetaError::IndexOutOfBounds {
+                        index: index_value,
+                        len: items.len(),
+                        stack: self.stack.clone(),
+                    })
+            }
+            MetaExpr::TupleIndex { base, index } => {
+                let base = self.eval(base)?;
+                let MetaValue::Tuple(items) = base else {
+                    return Err(self.type_error("tuple index requires a Tuple base"));
+                };
+                items
+                    .get(*index)
+                    .cloned()
+                    .ok_or_else(|| MetaError::IndexOutOfBounds {
+                        index: i64::try_from(*index).unwrap_or(i64::MAX),
+                        len: items.len(),
+                        stack: self.stack.clone(),
+                    })
+            }
+            MetaExpr::RecordField { base, field } => {
+                let base = self.eval(base)?;
+                let MetaValue::Record(fields) = base else {
+                    return Err(self.type_error("record field access requires a Record base"));
+                };
+                fields
+                    .into_iter()
+                    .find(|(name, _)| name == field)
+                    .map(|(_, value)| value)
+                    .ok_or_else(|| MetaError::UnknownField {
+                        field: field.clone(),
+                        stack: self.stack.clone(),
+                    })
+            }
+        }
+    }
+
+    fn eval_binary(
+        &mut self,
+        op: MetaBinaryOp,
+        lhs: &MetaExpr,
+        rhs: &MetaExpr,
+    ) -> Result<MetaValue, MetaError> {
+        if matches!(op, MetaBinaryOp::And | MetaBinaryOp::Or) {
+            let left = self.eval(lhs)?;
+            let MetaValue::Bool(left) = left else {
+                return Err(self.type_error("boolean operator requires Bool operands"));
+            };
+            if matches!(
+                (op, left),
+                (MetaBinaryOp::And, false) | (MetaBinaryOp::Or, true)
+            ) {
+                return Ok(MetaValue::Bool(left));
+            }
+            let right = self.eval(rhs)?;
+            let MetaValue::Bool(right) = right else {
+                return Err(self.type_error("boolean operator requires Bool operands"));
+            };
+            return Ok(MetaValue::Bool(right));
+        }
+        let left = self.eval(lhs)?;
+        let right = self.eval(rhs)?;
+        match op {
+            MetaBinaryOp::Add => match (left, right) {
+                (MetaValue::Int(a), MetaValue::Int(b)) => a
+                    .checked_add(b)
+                    .map(MetaValue::Int)
+                    .ok_or_else(|| MetaError::ArithmeticOverflow {
+                        stack: self.stack.clone(),
+                    }),
+                (MetaValue::Str(a), MetaValue::Str(b)) => Ok(MetaValue::Str(format!("{a}{b}"))),
+                _ => Err(self.type_error("`+` requires two Int or two Str operands")),
+            },
+            MetaBinaryOp::Sub | MetaBinaryOp::Mul | MetaBinaryOp::Div | MetaBinaryOp::Mod => {
+                let (MetaValue::Int(a), MetaValue::Int(b)) = (left, right) else {
+                    if matches!(op, MetaBinaryOp::Sub | MetaBinaryOp::Mul) {
+                        return Err(self.type_error("arithmetic operator requires Int operands"));
+                    }
+                    return Err(self.type_error("division operator requires Int operands"));
+                };
+                let result = match op {
+                    MetaBinaryOp::Sub => a.checked_sub(b),
+                    MetaBinaryOp::Mul => a.checked_mul(b),
+                    MetaBinaryOp::Div => {
+                        if b == 0 {
+                            return Err(MetaError::DivisionByZero {
+                                stack: self.stack.clone(),
+                            });
+                        }
+                        a.checked_div(b)
+                    }
+                    MetaBinaryOp::Mod => {
+                        if b == 0 {
+                            return Err(MetaError::DivisionByZero {
+                                stack: self.stack.clone(),
+                            });
+                        }
+                        a.checked_rem(b)
+                    }
+                    _ => unreachable!(),
+                };
+                result
+                    .map(MetaValue::Int)
+                    .ok_or_else(|| MetaError::ArithmeticOverflow {
+                        stack: self.stack.clone(),
+                    })
+            }
+            MetaBinaryOp::Eq | MetaBinaryOp::Ne => {
+                if std::mem::discriminant(&left) != std::mem::discriminant(&right) {
+                    return Err(self.type_error("equality operands must have the same type"));
+                }
+                let equal = left == right;
+                Ok(MetaValue::Bool(if matches!(op, MetaBinaryOp::Eq) {
+                    equal
+                } else {
+                    !equal
+                }))
+            }
+            MetaBinaryOp::Lt | MetaBinaryOp::Le | MetaBinaryOp::Gt | MetaBinaryOp::Ge => {
+                let ordering = match (&left, &right) {
+                    (MetaValue::Int(a), MetaValue::Int(b)) => a.cmp(b),
+                    (MetaValue::Str(a), MetaValue::Str(b)) => a.cmp(b),
+                    _ => {
+                        return Err(self
+                            .type_error("ordering operators require two Int or two Str operands"));
+                    }
+                };
+                let answer = match op {
+                    MetaBinaryOp::Lt => ordering.is_lt(),
+                    MetaBinaryOp::Le => ordering.is_le(),
+                    MetaBinaryOp::Gt => ordering.is_gt(),
+                    MetaBinaryOp::Ge => ordering.is_ge(),
+                    _ => unreachable!(),
+                };
+                Ok(MetaValue::Bool(answer))
+            }
+            MetaBinaryOp::And | MetaBinaryOp::Or => unreachable!(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -662,6 +1215,240 @@ mod tests {
             first_schema.canonical_record().encode(),
             second_schema.canonical_record().encode()
         );
+    }
+
+    #[test]
+    fn evaluates_meta_values_operators_control_flow_and_accessors() {
+        let expression = MetaExpr::Record(vec![
+            (
+                "sum".to_string(),
+                MetaExpr::Binary {
+                    op: MetaBinaryOp::Add,
+                    lhs: Box::new(MetaExpr::Int(40)),
+                    rhs: Box::new(MetaExpr::Int(2)),
+                },
+            ),
+            (
+                "label".to_string(),
+                MetaExpr::Binary {
+                    op: MetaBinaryOp::Add,
+                    lhs: Box::new(MetaExpr::Str("o".to_string())),
+                    rhs: Box::new(MetaExpr::Str("k".to_string())),
+                },
+            ),
+            (
+                "picked".to_string(),
+                MetaExpr::If {
+                    cond: Box::new(MetaExpr::Binary {
+                        op: MetaBinaryOp::Gt,
+                        lhs: Box::new(MetaExpr::Int(3)),
+                        rhs: Box::new(MetaExpr::Int(2)),
+                    }),
+                    then_branch: Box::new(MetaExpr::ListIndex {
+                        base: Box::new(MetaExpr::List(vec![MetaExpr::Int(7), MetaExpr::Int(9)])),
+                        index: Box::new(MetaExpr::Int(1)),
+                    }),
+                    else_branch: Box::new(MetaExpr::Int(0)),
+                },
+            ),
+            (
+                "tuple".to_string(),
+                MetaExpr::TupleIndex {
+                    base: Box::new(MetaExpr::Tuple(vec![
+                        MetaExpr::Bool(false),
+                        MetaExpr::Bool(true),
+                    ])),
+                    index: 1,
+                },
+            ),
+        ]);
+        let value = evaluate_meta(&expression, MetaLimits::default()).expect("evaluates");
+        let MetaValue::Record(fields) = value else {
+            panic!("expected record");
+        };
+        assert_eq!(
+            fields,
+            vec![
+                ("sum".to_string(), MetaValue::Int(42)),
+                ("label".to_string(), MetaValue::Str("ok".to_string())),
+                ("picked".to_string(), MetaValue::Int(9)),
+                ("tuple".to_string(), MetaValue::Bool(true)),
+            ]
+        );
+
+        let field = evaluate_meta(
+            &MetaExpr::RecordField {
+                base: Box::new(expression),
+                field: "sum".to_string(),
+            },
+            MetaLimits::default(),
+        )
+        .expect("field access");
+        assert_eq!(field, MetaValue::Int(42));
+
+        let short_circuit = MetaExpr::Binary {
+            op: MetaBinaryOp::Or,
+            lhs: Box::new(MetaExpr::Bool(true)),
+            rhs: Box::new(MetaExpr::Binary {
+                op: MetaBinaryOp::Div,
+                lhs: Box::new(MetaExpr::Int(1)),
+                rhs: Box::new(MetaExpr::Int(0)),
+            }),
+        };
+        assert_eq!(
+            evaluate_meta(&short_circuit, MetaLimits::default()).unwrap(),
+            MetaValue::Bool(true)
+        );
+        assert_eq!(MetaValue::Str("abc".to_string()).cell_count(), 4);
+        assert_eq!(MetaValue::Int(1).node_count(), 1);
+        assert_eq!(
+            MetaValue::Tuple(vec![MetaValue::Int(1), MetaValue::Int(2)]).node_count(),
+            3
+        );
+    }
+
+    #[test]
+    fn meta_limits_name_the_limit_and_eval_stack() {
+        let steps = evaluate_meta(
+            &MetaExpr::List(vec![MetaExpr::Int(1), MetaExpr::Int(2)]),
+            MetaLimits {
+                steps: 1,
+                ..MetaLimits::default()
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(
+            steps,
+            MetaError::Limit {
+                limit: MetaLimit::Steps,
+                ..
+            }
+        ));
+        assert!(steps.render().contains("exceeded steps limit"));
+        assert!(steps.render().contains("list"));
+
+        let memory = evaluate_meta(
+            &MetaExpr::Str("abcd".to_string()),
+            MetaLimits {
+                memory_cells: 3,
+                ..MetaLimits::default()
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(
+            memory,
+            MetaError::Limit {
+                limit: MetaLimit::MemoryCells,
+                ..
+            }
+        ));
+        assert!(memory.render().contains("exceeded memory_cells limit"));
+
+        let output = evaluate_meta(
+            &MetaExpr::Tuple(vec![MetaExpr::Int(1), MetaExpr::Bool(true)]),
+            MetaLimits {
+                output_nodes: 2,
+                ..MetaLimits::default()
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(
+            output,
+            MetaError::Limit {
+                limit: MetaLimit::OutputNodes,
+                ..
+            }
+        ));
+        assert!(output.render().contains("exceeded output_nodes limit"));
+
+        let mut nested = MetaExpr::Int(1);
+        for _ in 0..5 {
+            nested = MetaExpr::Unary {
+                op: MetaUnaryOp::Neg,
+                expr: Box::new(nested),
+            };
+        }
+        let depth = evaluate_meta(
+            &nested,
+            MetaLimits {
+                recursion_depth: 3,
+                ..MetaLimits::default()
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(
+            depth,
+            MetaError::Limit {
+                limit: MetaLimit::RecursionDepth,
+                ..
+            }
+        ));
+        assert!(depth.render().contains("unary -"));
+    }
+
+    #[test]
+    fn meta_errors_cover_overflow_division_types_bounds_and_fields() {
+        let overflow = evaluate_meta(
+            &MetaExpr::Binary {
+                op: MetaBinaryOp::Add,
+                lhs: Box::new(MetaExpr::Int(i64::MAX)),
+                rhs: Box::new(MetaExpr::Int(1)),
+            },
+            MetaLimits::default(),
+        )
+        .unwrap_err();
+        assert!(matches!(overflow, MetaError::ArithmeticOverflow { .. }));
+        assert!(overflow.render().contains("arithmetic overflow"));
+
+        let divide = evaluate_meta(
+            &MetaExpr::Binary {
+                op: MetaBinaryOp::Div,
+                lhs: Box::new(MetaExpr::Int(1)),
+                rhs: Box::new(MetaExpr::Int(0)),
+            },
+            MetaLimits::default(),
+        )
+        .unwrap_err();
+        assert!(matches!(divide, MetaError::DivisionByZero { .. }));
+
+        let mismatch = evaluate_meta(
+            &MetaExpr::Binary {
+                op: MetaBinaryOp::Add,
+                lhs: Box::new(MetaExpr::Int(1)),
+                rhs: Box::new(MetaExpr::Bool(true)),
+            },
+            MetaLimits::default(),
+        )
+        .unwrap_err();
+        assert!(matches!(mismatch, MetaError::TypeMismatch { .. }));
+        assert!(mismatch.render().contains("type error"));
+
+        let bounds = evaluate_meta(
+            &MetaExpr::ListIndex {
+                base: Box::new(MetaExpr::List(vec![MetaExpr::Int(1)])),
+                index: Box::new(MetaExpr::Int(2)),
+            },
+            MetaLimits::default(),
+        )
+        .unwrap_err();
+        assert!(matches!(
+            bounds,
+            MetaError::IndexOutOfBounds {
+                index: 2,
+                len: 1,
+                ..
+            }
+        ));
+
+        let field = evaluate_meta(
+            &MetaExpr::RecordField {
+                base: Box::new(MetaExpr::Record(vec![("a".to_string(), MetaExpr::Int(1))])),
+                field: "missing".to_string(),
+            },
+            MetaLimits::default(),
+        )
+        .unwrap_err();
+        assert!(matches!(field, MetaError::UnknownField { .. }));
     }
 
     #[test]

@@ -920,6 +920,7 @@ fn differential_fuzz_covers_traits_and_patterns_families() {
         "octo-fuzz-v1:59:0:strings:3",
         "octo-fuzz-v1:59:0:tuples:3",
         "octo-fuzz-v1:59:0:vectors:3",
+        "octo-fuzz-v1:59:0:loops:3",
     ] {
         let first = dev()
             .args(["differential-fuzz", "--replay", token])

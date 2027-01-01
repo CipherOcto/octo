@@ -1804,10 +1804,11 @@ enum FuzzFamily {
     Strings,
     Tuples,
     Vectors,
+    Loops,
 }
 
 impl FuzzFamily {
-    const ALL: [FuzzFamily; 13] = [
+    const ALL: [FuzzFamily; 14] = [
         FuzzFamily::Scalar,
         FuzzFamily::Structs,
         FuzzFamily::Enums,
@@ -1821,6 +1822,7 @@ impl FuzzFamily {
         FuzzFamily::Strings,
         FuzzFamily::Tuples,
         FuzzFamily::Vectors,
+        FuzzFamily::Loops,
     ];
 
     fn name(self) -> &'static str {
@@ -1838,6 +1840,7 @@ impl FuzzFamily {
             FuzzFamily::Strings => "strings",
             FuzzFamily::Tuples => "tuples",
             FuzzFamily::Vectors => "vectors",
+            FuzzFamily::Loops => "loops",
         }
     }
 
@@ -1860,6 +1863,7 @@ impl FuzzFamily {
             FuzzFamily::Strings => 0xbbbb_bbbb_bbbb_bbbb,
             FuzzFamily::Tuples => 0xcccc_cccc_cccc_cccc,
             FuzzFamily::Vectors => 0xdddd_dddd_dddd_dddd,
+            FuzzFamily::Loops => 0xeeee_eeee_eeee_eeee,
         }
     }
 }
@@ -1902,7 +1906,7 @@ impl FuzzCase {
             .map_err(|_| format!("invalid fuzz replay index `{}` in `{token}`", parts[2]))?;
         let family = FuzzFamily::parse(parts[3]).ok_or_else(|| {
             format!(
-                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel, nested, strings, tuples, vectors)",
+                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel, nested, strings, tuples, vectors, loops)",
                 parts[3]
             )
         })?;
@@ -2247,6 +2251,7 @@ fn generate_case_source(case: &FuzzCase) -> String {
         FuzzFamily::Strings => generate_strings_family(&mut rng, case.level),
         FuzzFamily::Tuples => generate_tuple_family(&mut rng, case.level),
         FuzzFamily::Vectors => generate_vector_family(&mut rng, case.level),
+        FuzzFamily::Loops => generate_loops_family(&mut rng, case.level),
     }
 }
 
@@ -2687,6 +2692,54 @@ fn generate_vector_family(rng: &mut FuzzRng, level: u32) -> String {
         let _ = writeln!(
             out,
             "    c: Vector[Int, 4] = [x, x, y, y]\n    rows: List[Vector[Int, 4]] = [a, b, c]\n    print(vector_list_sum(rows))\n    print(mask_weight(m))\n    bools: Vector[Bool, 4] = [True, False, True, False]\n    print(mask_weight(bools))"
+        );
+    }
+    out
+}
+
+fn generate_loops_family(rng: &mut FuzzRng, level: u32) -> String {
+    let x = rng.below(9) + 1;
+    let y = rng.below(9) + 1;
+    let n = rng.below(4) + 3;
+    let mut out = String::new();
+    out.push_str(
+        "def sum_while(n: Int) -> Int:\n    requires n >= 0\n    total = 0\n    i = 0\n    while i < n:\n        invariant i <= n\n        total = total + i\n        i = i + 1\n    return total\n\ndef sum_odds(n: Int) -> Int:\n    total = 0\n    i = 0\n    while i < n:\n        i = i + 1\n        if i % 2 == 0:\n            continue\n        total = total + i\n    return total\n",
+    );
+    if level >= 1 {
+        out.push_str(
+            "\ndef first_above(xs: ref List[Int], limit: Int) -> Int:\n    found = -1\n    for i in 0..len(xs):\n        if xs[i] > limit:\n            found = xs[i]\n            break\n    return found\n\ndef nested_sum(n: Int, m: Int) -> Int:\n    total = 0\n    i = 0\n    while i < n:\n        j = 0\n        while j < m:\n            total = total + i * m + j\n            j = j + 1\n        i = i + 1\n    return total\n",
+        );
+    }
+    if level >= 2 {
+        out.push_str(
+            "\nstruct Acc:\n    total: Int\n\ndef Acc.add_until(self: mut ref Acc, limit: Int):\n    i = 0\n    while i < limit:\n        self.total = self.total + i\n        i = i + 1\n\ndef count_down(n: Int) -> Int:\n    steps = 0\n    while n > 0:\n        n = n - 1\n        steps = steps + 1\n    return steps\n",
+        );
+    }
+    if level >= 3 {
+        out.push_str(
+            "\ndef nested_break(n: Int) -> Int:\n    total = 0\n    i = 0\n    while i < n:\n        j = 0\n        while j < n:\n            if i + j > n:\n                break\n            total = total + 1\n            j = j + 1\n        i = i + 1\n    return total\n\ndef sum_until_zero(xs: ref List[Int]) -> Int:\n    total = 0\n    for i in 0..len(xs):\n        v = xs[i]\n        if v == 0:\n            break\n        total = total + v\n    return total\n",
+        );
+    }
+    let _ = writeln!(
+        out,
+        "def main():\n    x: Int = {x}\n    y: Int = {y}\n    n: Int = {n}\n    print(sum_while(n))\n    print(sum_while(0))\n    print(sum_odds(n))\n    print(x + y)"
+    );
+    if level >= 1 {
+        let _ = writeln!(
+            out,
+            "    xs: List[Int] = [x, y, x + y, x * 2]\n    print(first_above(xs, x))\n    print(first_above(xs, x + y + 100))\n    print(nested_sum(3, 4))"
+        );
+    }
+    if level >= 2 {
+        let _ = writeln!(
+            out,
+            "    acc = Acc(0)\n    acc.add_until(n)\n    print(acc.total)\n    print(count_down(n))"
+        );
+    }
+    if level >= 3 {
+        let _ = writeln!(
+            out,
+            "    print(nested_break(4))\n    zeros: List[Int] = [x, y, 0, x + y]\n    print(sum_until_zero(zeros))"
         );
     }
     out
@@ -4494,6 +4547,7 @@ mod tests {
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:strings:3").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:tuples:3").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:vectors:3").is_ok());
+        assert!(FuzzCase::parse("octo-fuzz-v1:1:0:loops:3").is_ok());
         let error = FuzzCase::parse("octo-fuzz-v1:1:0:nope:2").unwrap_err();
         assert!(error.contains("traits, patterns"), "{error}");
     }

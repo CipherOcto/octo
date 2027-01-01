@@ -516,7 +516,11 @@ writes/swaps, comparisons, struct/enum vector fields, splat, and vector lists,
 and D472 adds strict canonical record/value decoding with deterministic offset
 diagnostics for cache-artifact validation, and D473 adds canonical meta
 expansion manifest decoding and schema-validated file-backed manifest caching
-under the shared cache root, with no language or semantic change.
+under the shared cache root, and D474 expands deterministic differential
+fuzzing from thirteen to fourteen families with a `loops` generator covering
+contract-annotated while loops, break/continue, nested loops, for range/list
+loops, method loop mutation, and early exits, with no language or semantic
+change.
 
 The canonical pipeline is:
 
@@ -530,7 +534,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D473 suite):
+Measured on the current host (2027-01-01, current D474 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -3451,10 +3455,11 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   cached symbolic reads for the list base, including summary constant writes
   passed through `apply_constant_list_write`. Parameter-backed nested list
   element conflict shapes remain conservative `unknown`.
-- **Differential-fuzz families (D405/D450/D451/D457/D464/D468/D471):**
-  `FuzzFamily::ALL` now has thirteen deterministic families (`scalar`,
+- **Differential-fuzz families (D405/D450/D451/D457/D464/D468/D471/D474):**
+  `FuzzFamily::ALL` now has fourteen deterministic families (`scalar`,
   `structs`, `enums`, `generics`, `contracts`, `traits`, `patterns`,
-  `aggregates`, `parallel`, `nested`, `strings`, `tuples`, `vectors`); keep
+  `aggregates`, `parallel`, `nested`, `strings`, `tuples`, `vectors`, `loops`);
+  keep
   generators valid for
   every level and seed, keep `octo-fuzz-v1` token parsing and the expanded
   family error list in sync, and keep level-0..3 source growth valid for the
@@ -3713,10 +3718,14 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D473 is the latest recorded slice (canonical meta expansion manifest decoding
-and schema-validated file-backed manifest caching under the shared cache
-root), following D472 (strict canonical record/value decoding with
-deterministic offset diagnostics for cache-artifact validation), following D471
+D474 is the latest recorded slice (deterministic differential fuzzing expanded
+from thirteen to fourteen families with a `loops` generator for
+contract-annotated while loops, break/continue, nested loops, for range/list
+loops, method loop mutation, and early exits), following D473 (canonical meta
+expansion manifest decoding and schema-validated file-backed manifest caching
+under the shared cache root), following D472 (strict canonical record/value
+decoding with deterministic offset diagnostics for cache-artifact validation),
+following D471
 (deterministic differential fuzzing expanded from twelve to thirteen families
 with a `vectors` generator for fixed-width
 vector creation/indexing/length/reductions/elementwise arithmetic/min-max/

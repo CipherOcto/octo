@@ -1311,7 +1311,10 @@ semantics, tests, and measurements.
      canonical record/value decoding with deterministic offset diagnostics for
      cache-artifact validation, and D473 adds canonical meta expansion manifest
      decoding and schema-validated file-backed manifest caching under the
-     shared cache root.
+     shared cache root, and D474 expands deterministic differential fuzzing
+     from thirteen to fourteen families with a `loops` generator covering
+     contract-annotated while loops, break/continue, nested loops, for
+     range/list loops, method loop mutation, and early exits.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

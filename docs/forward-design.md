@@ -4560,7 +4560,11 @@ stabilizes.
    creation/indexing/length/reductions/negation/elementwise arithmetic and
    min/max/reverse, mutable lane writes/swaps, vector comparisons, struct and
    enum vector fields, splat, and `List[Vector[Int, 4]]` loops across levels
-   0–3.
+   0–3. D474 expands deterministic fuzzing from thirteen to fourteen families
+   by adding the `loops` generator covering contract-annotated `while` loops
+   with invariants, `continue`/`break` inside loops, nested loops, `for` range
+   and list loops, `mut ref` method loop mutation, and early-exit list scans
+   across levels 0–3.
 4. **C10.4 benchmark and gate discipline.** Keep baseline harness timings in
    `docs/benchmarks.md`; add measured comparisons before any optimizer/profile
    claim; keep Clang 19/20/23 matrix marker and generated counts refreshed

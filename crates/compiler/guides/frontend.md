@@ -94,7 +94,8 @@
 - **Meta builtins are closed and arity-checked (D462):** `MetaExpr::Builtin`
   supports `len` (Str byte length; List/Tuple/Record count), `abs` (checked
   Int), `min`/`max` (two Ints), `to_str` (Int decimal, Bool `true`/`false`,
-  Str pass-through), and `contains` (two Str byte substring search). Check
+  Str pass-through), `contains` (two Str byte substring search), and
+  `starts_with`/`ends_with` (two Str byte prefix/suffix matching). Check
   arity before evaluating arguments; keep error variants/eval stacks
   deterministic and extend the builtin set only with a recorded C2.2 decision.
 - **Meta syntax hygiene is deterministic (D463):** `MetaSyntax` carries

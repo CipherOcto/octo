@@ -751,6 +751,11 @@ explicit `E0001` diagnostic and keeps user type names program-global
   the shared cache root through
   `OCTO_CACHE`/`OCTO_CACHE_DIR`/`XDG_CACHE_HOME`/`HOME` and return `None`
   when caching is disabled.
+- Meta string predicate builtins (D484): `starts_with` and `ends_with`
+  perform byte prefix/suffix matching over two `Str` operands and return
+  `Bool`, keeping arity checked before arguments and deterministic
+  `ArityMismatch`/`TypeMismatch` diagnostics; the `octo-meta-expr-v1`
+  decoder accepts both builtin spellings.
 - Structured data-parallel map (D115): builtin
   `parallel_map(worker, count) -> List[Int]`, where `parallel_map` is a
   reserved top-level name and the first argument must be an unqualified

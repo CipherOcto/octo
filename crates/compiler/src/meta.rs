@@ -2419,6 +2419,8 @@ pub enum MetaBuiltin {
     Max,
     ToStr,
     Contains,
+    StartsWith,
+    EndsWith,
 }
 
 impl MetaBuiltin {
@@ -2430,13 +2432,19 @@ impl MetaBuiltin {
             MetaBuiltin::Max => "max",
             MetaBuiltin::ToStr => "to_str",
             MetaBuiltin::Contains => "contains",
+            MetaBuiltin::StartsWith => "starts_with",
+            MetaBuiltin::EndsWith => "ends_with",
         }
     }
 
     pub fn arity(self) -> usize {
         match self {
             MetaBuiltin::Len | MetaBuiltin::Abs | MetaBuiltin::ToStr => 1,
-            MetaBuiltin::Min | MetaBuiltin::Max | MetaBuiltin::Contains => 2,
+            MetaBuiltin::Min
+            | MetaBuiltin::Max
+            | MetaBuiltin::Contains
+            | MetaBuiltin::StartsWith
+            | MetaBuiltin::EndsWith => 2,
         }
     }
 }
@@ -2713,6 +2721,8 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "max" => Ok(MetaBuiltin::Max),
         "to_str" => Ok(MetaBuiltin::ToStr),
         "contains" => Ok(MetaBuiltin::Contains),
+        "starts_with" => Ok(MetaBuiltin::StartsWith),
+        "ends_with" => Ok(MetaBuiltin::EndsWith),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
     }
 }
@@ -3504,6 +3514,18 @@ impl<'a> MetaEvaluator<'a> {
                 }
                 _ => Err(self.type_error("`contains` requires two Str operands")),
             },
+            MetaBuiltin::StartsWith => match (&values[0], &values[1]) {
+                (MetaValue::Str(text), MetaValue::Str(prefix)) => {
+                    Ok(MetaValue::Bool(text.starts_with(prefix.as_str())))
+                }
+                _ => Err(self.type_error("`starts_with` requires two Str operands")),
+            },
+            MetaBuiltin::EndsWith => match (&values[0], &values[1]) {
+                (MetaValue::Str(text), MetaValue::Str(suffix)) => {
+                    Ok(MetaValue::Bool(text.ends_with(suffix.as_str())))
+                }
+                _ => Err(self.type_error("`ends_with` requires two Str operands")),
+            },
         }
     }
 
@@ -3884,6 +3906,79 @@ mod tests {
         assert!(matches!(
             call(MetaBuiltin::Contains, vec![MetaExpr::Str("a".to_string())]).unwrap_err(),
             MetaError::ArityMismatch { .. }
+        ));
+    }
+
+    #[test]
+    fn meta_string_predicate_builtins_match_prefixes_and_suffixes() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let text = |value: &str| MetaExpr::Str(value.to_string());
+        assert_eq!(
+            call(MetaBuiltin::StartsWith, vec![text("harness"), text("har")])
+                .expect("prefix matches"),
+            MetaValue::Bool(true)
+        );
+        assert_eq!(
+            call(MetaBuiltin::StartsWith, vec![text("harness"), text("ness")]).expect("non-prefix"),
+            MetaValue::Bool(false)
+        );
+        assert_eq!(
+            call(MetaBuiltin::StartsWith, vec![text("harness"), text("")])
+                .expect("empty prefix matches"),
+            MetaValue::Bool(true)
+        );
+        assert_eq!(
+            call(MetaBuiltin::EndsWith, vec![text("harness"), text("ness")])
+                .expect("suffix matches"),
+            MetaValue::Bool(true)
+        );
+        assert_eq!(
+            call(MetaBuiltin::EndsWith, vec![text("harness"), text("har")]).expect("non-suffix"),
+            MetaValue::Bool(false)
+        );
+        assert_eq!(
+            call(MetaBuiltin::EndsWith, vec![text("harness"), text("")])
+                .expect("empty suffix matches"),
+            MetaValue::Bool(true)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::StartsWith,
+                vec![text("caf\u{e9}"), text("caf")]
+            )
+            .expect("utf8 prefix"),
+            MetaValue::Bool(true)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::EndsWith,
+                vec![text("caf\u{e9}"), text("\u{e9}")]
+            )
+            .expect("utf8 suffix"),
+            MetaValue::Bool(true)
+        );
+        let error = call(MetaBuiltin::StartsWith, vec![text("a"), MetaExpr::Int(1)]).unwrap_err();
+        assert!(matches!(error, MetaError::TypeMismatch { .. }));
+        assert!(error.render().contains("starts_with"));
+        let error = call(MetaBuiltin::EndsWith, vec![text("a")]).unwrap_err();
+        assert!(matches!(
+            error,
+            MetaError::ArityMismatch {
+                builtin,
+                expected: 2,
+                actual: 1,
+                ..
+            } if builtin == "ends_with"
+        ));
+        assert!(matches!(
+            call(
+                MetaBuiltin::StartsWith,
+                vec![MetaExpr::List(Vec::new()), text("a")]
+            )
+            .unwrap_err(),
+            MetaError::TypeMismatch { .. }
         ));
     }
 
@@ -4844,6 +4939,20 @@ mod tests {
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::Len,
                 args: vec![MetaExpr::List(Vec::new())],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::StartsWith,
+                args: vec![
+                    MetaExpr::Str("harness".to_string()),
+                    MetaExpr::Str("har".to_string()),
+                ],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::EndsWith,
+                args: vec![
+                    MetaExpr::Str("harness".to_string()),
+                    MetaExpr::Str("ness".to_string()),
+                ],
             },
             MetaExpr::Syntax(Box::new(syntax.clone())),
             MetaExpr::Splice {

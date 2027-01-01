@@ -1333,7 +1333,8 @@ semantics, tests, and measurements.
      D482 adds canonical reflection schema encoding/decoding
      (`octo-reflect-v1`) with strict structure diagnostics, and D483 adds
      digest-keyed reflection schema caching under the shared cache root with
-     miss handling.
+     miss handling, and D484 adds `starts_with`/`ends_with` meta string
+     predicate builtins.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

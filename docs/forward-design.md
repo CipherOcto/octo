@@ -3365,6 +3365,7 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    schema encoding/decoding (`octo-reflect-v1`) with strict structure
    diagnostics. D483 adds file-backed canonical reflection schema caching
    under the shared cache root with digest-keyed entries and miss handling.
+   D484 adds `starts_with`/`ends_with` string predicate builtins.
    Quote/splice host expansion and compiler pipeline cache wiring remain
    pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree

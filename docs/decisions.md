@@ -23304,3 +23304,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 673 passing (new `reflection_schema_cache_stores_loads_and_rejects_corrupt_or_mismatched_entries` covers store/load, missing/invalid digests, corrupt files, digest mismatches, and non-canonical optional rejection, plus existing reflection/meta tests).
 - **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` cached-reflection-schemas paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D484 — Meta string predicate builtins — 2027-01-01 — accepted
+
+- **Decision:**
+  - Extend `MetaBuiltin` with `StartsWith` (`starts_with`, arity 2) and `EndsWith` (`ends_with`, arity 2), keeping arity checked before argument evaluation and deterministic `ArityMismatch`/`TypeMismatch` diagnostics with eval stacks.
+  - Define both over two `Str` operands as byte prefix/suffix matching returning `Bool`, including empty and UTF-8 boundaries; other operand types are deterministic type errors.
+  - Extend canonical `octo-meta-expr-v1` builtin decoding with both spellings and keep results as ordinary `MetaValue` booleans participating in existing memory/output budgets; no source syntax or pipeline hooks are added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds the builtin variants, arity/type evaluation, canonical expression decode entries, and unit tests; `crates/devtool/tests/devtool.rs` updates the compiler unit-test count.
+- **Tests:** compiler unit tests 674 passing (new `meta_string_predicate_builtins_match_prefixes_and_suffixes` covers matching/non-matching/empty/UTF-8 prefixes and suffixes plus arity/type rejections and rendering, with canonical expression round-trip coverage extended to both builtins).
+- **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` meta-string-predicate-builtins paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

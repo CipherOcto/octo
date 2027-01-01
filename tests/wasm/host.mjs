@@ -5745,6 +5745,867 @@ for (const [which, expected, active] of [
   e.octo_free(out);
 }
 
+// D452: nested affine enum-shaped sides over direct Str/Option[Str] payloads.
+function d452ReadStr(words, index) {
+  const len = words[index + 1];
+  if (len === 0) return "";
+  return decoder.decode(new Uint8Array(e.memory.buffer, words[index], len));
+}
+function d452EchoCheck(label, name, input, words, show, expected, tagFn, tags, lenIndex, expectedLen) {
+  const out = e.octo_alloc(BigInt(words * 8));
+  e[name](out, ...input.map((value) => BigInt(value)));
+  const row = readCWordsRow(out, words);
+  const tagText = tagFn(row);
+  check(
+    show(row) === expected && tagText === tags && row[lenIndex] === expectedLen,
+    `${label} ${tagText},${show(row)},${row[lenIndex]}`,
+  );
+  console.log(`wasm_${label}=${tagText},${show(row)},${row[lenIndex]}`);
+  const freeIndex = show.freeWord ? show.freeWord(row) : (words === 6 ? 4 : 3);
+  if (freeIndex >= 0) freeActive(row[freeIndex]);
+  e.octo_free(out);
+}
+function d452ReadFixedRows(out, words) {
+  const list = readCList(out);
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    const base = list.ptr + index * words * 8;
+    rows.push(
+      Array.from({ length: words }, (_, word) =>
+        Number(dv().getBigInt64(base + word * 8, true)),
+      ),
+    );
+  }
+  return { ...list, rows };
+}
+function d452AllocFixedRows(rows, words) {
+  const ptr = e.octo_alloc(BigInt(rows.length * words * 8));
+  rows.forEach((row, index) => {
+    row.forEach((value, word) => {
+      dv().setBigInt64(ptr + index * words * 8 + word * 8, BigInt(value), true);
+    });
+  });
+  return ptr;
+}
+function d452RowsEchoCheck(label, name, inputRows, words, show, expected, tagFn, tags, active, ptrIndex) {
+  const out = e.octo_alloc(16n);
+  const ptr = d452AllocFixedRows(inputRows, words);
+  e[name](out, ptr, BigInt(inputRows.length));
+  const result = d452ReadFixedRows(out, words);
+  const text = result.rows.map(show).join(";");
+  const tagText = result.rows.map(tagFn).join(";");
+  check(text === expected && tagText === tags, `${label} ${tagText},${text}`);
+  console.log(`wasm_${label}=${text}`);
+  for (const index of active) freeActive(result.rows[index][ptrIndex]);
+  freeActive(result.ptr);
+  e.octo_free(out);
+}
+function d452RowsMakeCheck(label, name, which, words, show, expected, tagFn, tags, active, ptrIndex) {
+  const out = e.octo_alloc(16n);
+  e[name](out, BigInt(which));
+  const result = d452ReadFixedRows(out, words);
+  const text = result.rows.map(show).join(";");
+  const tagText = result.rows.map(tagFn).join(";");
+  check(text === expected && tagText === tags, `${label} ${tagText},${text}`);
+  if (which !== 1) console.log(`wasm_${label}=${text}`);
+  if (which === 1) {
+    check(result.len === 0, `${label} len ${result.len}`);
+    console.log(`wasm_${label}_len=${result.len}`);
+    if (result.ptr !== 0) e.octo_free(result.ptr);
+  } else {
+    for (const index of active) freeActive(result.rows[index][ptrIndex]);
+    freeActive(result.ptr);
+  }
+  e.octo_free(out);
+}
+
+// Option[Option[Result[Str, Str]]] (5 words): outer opt, inner opt, res tag,
+// ptr, len.
+function d452ShowOpt2StrRes(w) {
+  if (w[0] !== 0) return "none";
+  if (w[1] !== 0) return "some:none";
+  if (w[2] === 0) return `some:some:ok:${d452ReadStr(w, 3)}`;
+  if (w[2] === 1) return `some:some:err:${d452ReadStr(w, 3)}`;
+  return `some:some:rawres:${w[2]}`;
+}
+const d452Opt2StrResTags = (w) => `${w[0]}:${w[1]}:${w[2]}`;
+const aEchoHi = allocString("hi");
+d452EchoCheck(
+  "opt2strres_echo_some_ok",
+  "wasm_opt2strres_echo",
+  [0, 0, 0, aEchoHi.ptr, aEchoHi.len],
+  5,
+  d452ShowOpt2StrRes,
+  "some:some:ok:hi",
+  d452Opt2StrResTags,
+  "0:0:0",
+  4,
+  2,
+);
+const aEchoRaw = allocString("q");
+d452EchoCheck(
+  "opt2strres_echo_raw_res_tag",
+  "wasm_opt2strres_echo",
+  [0, 0, 5, aEchoRaw.ptr, aEchoRaw.len],
+  5,
+  d452ShowOpt2StrRes,
+  "some:some:err:q",
+  d452Opt2StrResTags,
+  "0:0:1",
+  4,
+  1,
+);
+const aEchoOops = allocString("oops");
+d452EchoCheck(
+  "opt2strres_echo_some_err",
+  "wasm_opt2strres_echo",
+  [0, 0, 1, aEchoOops.ptr, aEchoOops.len],
+  5,
+  d452ShowOpt2StrRes,
+  "some:some:err:oops",
+  d452Opt2StrResTags,
+  "0:0:1",
+  4,
+  4,
+);
+d452EchoCheck(
+  "opt2strres_echo_inner_none",
+  "wasm_opt2strres_echo",
+  [0, 4, 0, 11, 13],
+  5,
+  d452ShowOpt2StrRes,
+  "some:none",
+  d452Opt2StrResTags,
+  "0:1:0",
+  4,
+  0,
+);
+d452EchoCheck(
+  "opt2strres_echo_none",
+  "wasm_opt2strres_echo",
+  [3, 0, 0, 11, 13],
+  5,
+  d452ShowOpt2StrRes,
+  "none",
+  d452Opt2StrResTags,
+  "1:0:0",
+  4,
+  0,
+);
+for (const [which, expected, tags, len] of [
+  [0, "some:some:ok:made!", "0:0:0", 5],
+  [1, "some:some:err:bad?", "0:0:1", 4],
+  [2, "some:none", "0:1:0", 0],
+  [3, "none", "1:0:0", 0],
+  [4, "some:some:ok:", "0:0:0", 0],
+]) {
+  d452EchoCheck(
+    `opt2strres_make${which}`,
+    "wasm_opt2strres_make",
+    [which],
+    5,
+    d452ShowOpt2StrRes,
+    expected,
+    d452Opt2StrResTags,
+    tags,
+    4,
+    len,
+  );
+}
+const aWrapX = allocString("x");
+d452EchoCheck(
+  "opt2strres_wrap_ok",
+  "wasm_opt2strres_wrap",
+  [0, 0, 0, aWrapX.ptr, aWrapX.len],
+  5,
+  d452ShowOpt2StrRes,
+  "some:some:err:<x>",
+  d452Opt2StrResTags,
+  "0:0:1",
+  4,
+  3,
+);
+const aWrapY = allocString("y");
+d452EchoCheck(
+  "opt2strres_wrap_err",
+  "wasm_opt2strres_wrap",
+  [0, 0, 1, aWrapY.ptr, aWrapY.len],
+  5,
+  d452ShowOpt2StrRes,
+  "some:some:ok:y?",
+  d452Opt2StrResTags,
+  "0:0:0",
+  4,
+  2,
+);
+d452EchoCheck(
+  "opt2strres_wrap_inner_none",
+  "wasm_opt2strres_wrap",
+  [0, 1, 0, 11, 13],
+  5,
+  d452ShowOpt2StrRes,
+  "some:none",
+  d452Opt2StrResTags,
+  "0:1:0",
+  4,
+  0,
+);
+d452EchoCheck(
+  "opt2strres_wrap_none",
+  "wasm_opt2strres_wrap",
+  [1, 0, 0, 11, 13],
+  5,
+  d452ShowOpt2StrRes,
+  "none",
+  d452Opt2StrResTags,
+  "1:0:0",
+  4,
+  0,
+);
+const aRowsOops = allocString("oops");
+const aRowsZ = allocString("z");
+const aRowsRaw = allocString("w");
+d452RowsEchoCheck(
+  "opt2strres_rows_echo",
+  "wasm_opt2strres_rows_echo",
+  [
+    [0, 0, 0, aRowsOops.ptr, aRowsOops.len],
+    [0, 0, 5, aRowsRaw.ptr, aRowsRaw.len],
+    [0, 4, 0, 11, 13],
+    [3, 0, 0, 11, 13],
+  ],
+  5,
+  d452ShowOpt2StrRes,
+  "some:some:ok:oops;some:some:err:w;some:none;none",
+  d452Opt2StrResTags,
+  "0:0:0;0:0:1;0:1:0;1:0:0",
+  [0, 1],
+  3,
+);
+d452RowsEchoCheck(
+  "opt2strres_rows_echo_err",
+  "wasm_opt2strres_rows_echo",
+  [[0, 0, 1, aRowsZ.ptr, aRowsZ.len]],
+  5,
+  d452ShowOpt2StrRes,
+  "some:some:err:z",
+  d452Opt2StrResTags,
+  "0:0:1",
+  [0],
+  3,
+);
+for (const [which, expected, tags, active] of [
+  [
+    0,
+    "some:some:ok:ab;some:some:err:cd;some:none;none",
+    "0:0:0;0:0:1;0:1:0;1:0:0",
+    [0, 1],
+  ],
+  [1, "", "", []],
+  [2, "none", "1:0:0", []],
+]) {
+  d452RowsMakeCheck(
+    `opt2strres_rows_make${which}`,
+    "wasm_opt2strres_rows_make",
+    which,
+    5,
+    d452ShowOpt2StrRes,
+    expected,
+    d452Opt2StrResTags,
+    tags,
+    active,
+    3,
+  );
+}
+
+// Option[Option[Result[Int, Str]]] (5 words): opt, opt, res tag, word0, word1.
+function d452ShowOpt2MixedRes(w) {
+  if (w[0] !== 0) return "none";
+  if (w[1] !== 0) return "some:none";
+  if (w[2] === 0) return `some:some:ok:${w[3]}`;
+  if (w[2] === 1) return `some:some:err:${d452ReadStr(w, 3)}`;
+  return `some:some:rawres:${w[2]}`;
+}
+d452ShowOpt2MixedRes.freeWord = (w) => (w[0] === 0 && w[2] === 1 ? 3 : -1);
+const d452Opt2MixedTags = (w) => `${w[0]}:${w[1]}:${w[2]}`;
+d452EchoCheck(
+  "opt2mixedres_echo_ok",
+  "wasm_opt2mixedres_echo",
+  [0, 0, 0, 42, 77],
+  5,
+  d452ShowOpt2MixedRes,
+  "some:some:ok:42",
+  d452Opt2MixedTags,
+  "0:0:0",
+  4,
+  0,
+);
+const bEchoS = allocString("oops");
+d452EchoCheck(
+  "opt2mixedres_echo_err",
+  "wasm_opt2mixedres_echo",
+  [0, 0, 1, bEchoS.ptr, bEchoS.len],
+  5,
+  d452ShowOpt2MixedRes,
+  "some:some:err:oops",
+  d452Opt2MixedTags,
+  "0:0:1",
+  4,
+  4,
+);
+const bEchoRaw = allocString("q");
+d452EchoCheck(
+  "opt2mixedres_echo_raw_res_tag",
+  "wasm_opt2mixedres_echo",
+  [0, 0, 9, bEchoRaw.ptr, bEchoRaw.len],
+  5,
+  d452ShowOpt2MixedRes,
+  "some:some:err:q",
+  d452Opt2MixedTags,
+  "0:0:1",
+  4,
+  1,
+);
+d452EchoCheck(
+  "opt2mixedres_echo_inner_none",
+  "wasm_opt2mixedres_echo",
+  [0, 6, 0, 11, 13],
+  5,
+  d452ShowOpt2MixedRes,
+  "some:none",
+  d452Opt2MixedTags,
+  "0:1:0",
+  4,
+  0,
+);
+d452EchoCheck(
+  "opt2mixedres_echo_none",
+  "wasm_opt2mixedres_echo",
+  [3, 0, 0, 11, 13],
+  5,
+  d452ShowOpt2MixedRes,
+  "none",
+  d452Opt2MixedTags,
+  "1:0:0",
+  4,
+  0,
+);
+for (const [which, expected, tags, len] of [
+  [0, "some:some:ok:42", "0:0:0", 0],
+  [1, "some:some:err:bad?", "0:0:1", 4],
+  [2, "some:none", "0:1:0", 0],
+  [3, "some:some:ok:-7", "0:0:0", 0],
+  [4, "none", "1:0:0", 0],
+]) {
+  d452EchoCheck(
+    `opt2mixedres_make${which}`,
+    "wasm_opt2mixedres_make",
+    [which],
+    5,
+    d452ShowOpt2MixedRes,
+    expected,
+    d452Opt2MixedTags,
+    tags,
+    4,
+    len,
+  );
+}
+d452EchoCheck(
+  "opt2mixedres_wrap_pos",
+  "wasm_opt2mixedres_wrap",
+  [0, 0, 0, 5, 9],
+  5,
+  d452ShowOpt2MixedRes,
+  "some:some:err:pos",
+  d452Opt2MixedTags,
+  "0:0:1",
+  4,
+  3,
+);
+d452EchoCheck(
+  "opt2mixedres_wrap_neg",
+  "wasm_opt2mixedres_wrap",
+  [0, 0, 0, 0, 9],
+  5,
+  d452ShowOpt2MixedRes,
+  "some:some:err:neg",
+  d452Opt2MixedTags,
+  "0:0:1",
+  4,
+  3,
+);
+const bWrapS = allocString("z");
+d452EchoCheck(
+  "opt2mixedres_wrap_err",
+  "wasm_opt2mixedres_wrap",
+  [0, 0, 1, bWrapS.ptr, bWrapS.len],
+  5,
+  d452ShowOpt2MixedRes,
+  "some:some:ok:7",
+  d452Opt2MixedTags,
+  "0:0:0",
+  4,
+  0,
+);
+d452EchoCheck(
+  "opt2mixedres_wrap_inner_none",
+  "wasm_opt2mixedres_wrap",
+  [0, 1, 0, 0, 0],
+  5,
+  d452ShowOpt2MixedRes,
+  "some:none",
+  d452Opt2MixedTags,
+  "0:1:0",
+  4,
+  0,
+);
+d452EchoCheck(
+  "opt2mixedres_wrap_none",
+  "wasm_opt2mixedres_wrap",
+  [1, 0, 0, 0, 0],
+  5,
+  d452ShowOpt2MixedRes,
+  "none",
+  d452Opt2MixedTags,
+  "1:0:0",
+  4,
+  0,
+);
+const bRowsOops = allocString("oops");
+d452RowsEchoCheck(
+  "opt2mixedres_rows_echo",
+  "wasm_opt2mixedres_rows_echo",
+  [
+    [0, 0, 0, 11, 0],
+    [0, 0, 1, bRowsOops.ptr, bRowsOops.len],
+    [0, 4, 0, 11, 13],
+    [3, 0, 0, 11, 13],
+  ],
+  5,
+  d452ShowOpt2MixedRes,
+  "some:some:ok:11;some:some:err:oops;some:none;none",
+  d452Opt2MixedTags,
+  "0:0:0;0:0:1;0:1:0;1:0:0",
+  [1],
+  3,
+);
+for (const [which, expected, tags, active] of [
+  [
+    0,
+    "some:some:ok:11;some:some:err:ef;some:none;none",
+    "0:0:0;0:0:1;0:1:0;1:0:0",
+    [1],
+  ],
+  [1, "", "", []],
+  [2, "none", "1:0:0", []],
+]) {
+  d452RowsMakeCheck(
+    `opt2mixedres_rows_make${which}`,
+    "wasm_opt2mixedres_rows_make",
+    which,
+    5,
+    d452ShowOpt2MixedRes,
+    expected,
+    d452Opt2MixedTags,
+    tags,
+    active,
+    3,
+  );
+}
+
+// Option[Option[Result[Option[Str], Str]]] (6 words): opt, opt, res tag,
+// option tag, ptr, len.
+function d452ShowOpt2OptStrRes(w) {
+  if (w[0] !== 0) return "none";
+  if (w[1] !== 0) return "some:none";
+  if (w[2] === 0) {
+    if (w[3] === 0) return `some:some:ok:some:${d452ReadStr(w, 4)}`;
+    if (w[3] === 1) return "some:some:ok:none";
+    return `some:some:ok:rawopt:${w[3]}`;
+  }
+  if (w[2] === 1) {
+    if (w[3] === 0) return `some:some:err:${d452ReadStr(w, 4)}`;
+    return `some:some:err:rawopt:${w[3]}`;
+  }
+  return `some:some:rawres:${w[2]}`;
+}
+const d452Opt2OptStrTags = (w) => `${w[0]}:${w[1]}:${w[2]}:${w[3]}`;
+const cEchoHi = allocString("hi");
+d452EchoCheck(
+  "opt2optstrres_echo_ok_some",
+  "wasm_opt2optstrres_echo",
+  [0, 0, 0, 0, cEchoHi.ptr, cEchoHi.len],
+  6,
+  d452ShowOpt2OptStrRes,
+  "some:some:ok:some:hi",
+  d452Opt2OptStrTags,
+  "0:0:0:0",
+  5,
+  2,
+);
+d452EchoCheck(
+  "opt2optstrres_echo_ok_none",
+  "wasm_opt2optstrres_echo",
+  [0, 0, 0, 5, 11, 13],
+  6,
+  d452ShowOpt2OptStrRes,
+  "some:some:ok:none",
+  d452Opt2OptStrTags,
+  "0:0:0:1",
+  5,
+  0,
+);
+const cEchoOops = allocString("oops");
+d452EchoCheck(
+  "opt2optstrres_echo_err_plain",
+  "wasm_opt2optstrres_echo",
+  [0, 0, 1, 7, cEchoOops.ptr, cEchoOops.len],
+  6,
+  d452ShowOpt2OptStrRes,
+  "some:some:err:oops",
+  d452Opt2OptStrTags,
+  "0:0:1:0",
+  5,
+  4,
+);
+d452EchoCheck(
+  "opt2optstrres_echo_inner_none",
+  "wasm_opt2optstrres_echo",
+  [0, 4, 0, 0, 11, 13],
+  6,
+  d452ShowOpt2OptStrRes,
+  "some:none",
+  d452Opt2OptStrTags,
+  "0:1:0:0",
+  5,
+  0,
+);
+d452EchoCheck(
+  "opt2optstrres_echo_none",
+  "wasm_opt2optstrres_echo",
+  [3, 0, 0, 0, 11, 13],
+  6,
+  d452ShowOpt2OptStrRes,
+  "none",
+  d452Opt2OptStrTags,
+  "1:0:0:0",
+  5,
+  0,
+);
+for (const [which, expected, tags, len] of [
+  [0, "some:some:ok:some:made!", "0:0:0:0", 5],
+  [1, "some:some:ok:none", "0:0:0:1", 0],
+  [2, "some:some:err:bad?", "0:0:1:0", 4],
+  [3, "some:none", "0:1:0:0", 0],
+  [4, "none", "1:0:0:0", 0],
+  [5, "some:some:ok:some:", "0:0:0:0", 0],
+]) {
+  d452EchoCheck(
+    `opt2optstrres_make${which}`,
+    "wasm_opt2optstrres_make",
+    [which],
+    6,
+    d452ShowOpt2OptStrRes,
+    expected,
+    d452Opt2OptStrTags,
+    tags,
+    5,
+    len,
+  );
+}
+const cWrapX = allocString("x");
+d452EchoCheck(
+  "opt2optstrres_wrap_ok_some",
+  "wasm_opt2optstrres_wrap",
+  [0, 0, 0, 0, cWrapX.ptr, cWrapX.len],
+  6,
+  d452ShowOpt2OptStrRes,
+  "some:some:err:<x>",
+  d452Opt2OptStrTags,
+  "0:0:1:0",
+  5,
+  3,
+);
+d452EchoCheck(
+  "opt2optstrres_wrap_ok_none",
+  "wasm_opt2optstrres_wrap",
+  [0, 0, 0, 1, 0, 0],
+  6,
+  d452ShowOpt2OptStrRes,
+  "some:some:err:none",
+  d452Opt2OptStrTags,
+  "0:0:1:0",
+  5,
+  4,
+);
+const cWrapY = allocString("y");
+d452EchoCheck(
+  "opt2optstrres_wrap_err_plain",
+  "wasm_opt2optstrres_wrap",
+  [0, 0, 1, 0, cWrapY.ptr, cWrapY.len],
+  6,
+  d452ShowOpt2OptStrRes,
+  "some:some:ok:some:y?",
+  d452Opt2OptStrTags,
+  "0:0:0:0",
+  5,
+  2,
+);
+d452EchoCheck(
+  "opt2optstrres_wrap_inner_none",
+  "wasm_opt2optstrres_wrap",
+  [0, 1, 0, 0, 0, 0],
+  6,
+  d452ShowOpt2OptStrRes,
+  "some:none",
+  d452Opt2OptStrTags,
+  "0:1:0:0",
+  5,
+  0,
+);
+d452EchoCheck(
+  "opt2optstrres_wrap_none",
+  "wasm_opt2optstrres_wrap",
+  [1, 0, 0, 0, 0, 0],
+  6,
+  d452ShowOpt2OptStrRes,
+  "none",
+  d452Opt2OptStrTags,
+  "1:0:0:0",
+  5,
+  0,
+);
+const cRowsOops = allocString("oops");
+const cRowsZ = allocString("z");
+d452RowsEchoCheck(
+  "opt2optstrres_rows_echo",
+  "wasm_opt2optstrres_rows_echo",
+  [
+    [0, 0, 0, 0, cRowsOops.ptr, cRowsOops.len],
+    [0, 0, 0, 1, 11, 13],
+    [0, 0, 1, 7, cRowsZ.ptr, cRowsZ.len],
+    [0, 5, 0, 0, 11, 13],
+    [3, 0, 0, 0, 11, 13],
+  ],
+  6,
+  d452ShowOpt2OptStrRes,
+  "some:some:ok:some:oops;some:some:ok:none;some:some:err:z;some:none;none",
+  d452Opt2OptStrTags,
+  "0:0:0:0;0:0:0:1;0:0:1:0;0:1:0:0;1:0:0:0",
+  [0, 2],
+  4,
+);
+for (const [which, expected, tags, active] of [
+  [
+    0,
+    "some:some:ok:some:ab;some:some:ok:none;some:some:err:cd;some:none;none",
+    "0:0:0:0;0:0:0:1;0:0:1:0;0:1:0:0;1:0:0:0",
+    [0, 2],
+  ],
+  [1, "", "", []],
+  [2, "none", "1:0:0:0", []],
+]) {
+  d452RowsMakeCheck(
+    `opt2optstrres_rows_make${which}`,
+    "wasm_opt2optstrres_rows_make",
+    which,
+    6,
+    d452ShowOpt2OptStrRes,
+    expected,
+    d452Opt2OptStrTags,
+    tags,
+    active,
+    4,
+  );
+}
+
+// Option[Result[Result[Int, Str], Result[Int, Str]]] (5 words): opt, res tag,
+// inner result tag, word0, word1.
+function d452ShowOptRes2MixedRes(w) {
+  if (w[0] !== 0) return "none";
+  if (w[1] > 1) return `some:rawres:${w[1]}`;
+  const outer = w[1] === 0 ? "ok" : "err";
+  if (w[2] === 0) return `some:${outer}:ok:${w[3]}`;
+  if (w[2] === 1) return `some:${outer}:err:${d452ReadStr(w, 3)}`;
+  return `some:${outer}:rawres:${w[2]}`;
+}
+d452ShowOptRes2MixedRes.freeWord = (w) => (w[0] === 0 && w[2] === 1 ? 3 : -1);
+const d452OptRes2MixedTags = (w) => `${w[0]}:${w[1]}:${w[2]}`;
+d452EchoCheck(
+  "optres2mixedres_echo_ok_ok",
+  "wasm_optres2mixedres_echo",
+  [0, 0, 0, 7, 9],
+  5,
+  d452ShowOptRes2MixedRes,
+  "some:ok:ok:7",
+  d452OptRes2MixedTags,
+  "0:0:0",
+  4,
+  0,
+);
+const dEchoS = allocString("xy");
+d452EchoCheck(
+  "optres2mixedres_echo_ok_err",
+  "wasm_optres2mixedres_echo",
+  [0, 0, 1, dEchoS.ptr, dEchoS.len],
+  5,
+  d452ShowOptRes2MixedRes,
+  "some:ok:err:xy",
+  d452OptRes2MixedTags,
+  "0:0:1",
+  4,
+  2,
+);
+d452EchoCheck(
+  "optres2mixedres_echo_raw_outer",
+  "wasm_optres2mixedres_echo",
+  [0, 5, 0, 11, 99],
+  5,
+  d452ShowOptRes2MixedRes,
+  "some:err:ok:11",
+  d452OptRes2MixedTags,
+  "0:1:0",
+  4,
+  0,
+);
+d452EchoCheck(
+  "optres2mixedres_echo_none",
+  "wasm_optres2mixedres_echo",
+  [3, 5, 9, 11, 13],
+  5,
+  d452ShowOptRes2MixedRes,
+  "none",
+  d452OptRes2MixedTags,
+  "1:0:0",
+  4,
+  0,
+);
+for (const [which, expected, tags, len] of [
+  [0, "some:ok:ok:7", "0:0:0", 0],
+  [1, "some:ok:err:ab", "0:0:1", 2],
+  [2, "some:err:ok:9", "0:1:0", 0],
+  [3, "some:err:err:cd", "0:1:1", 2],
+  [4, "none", "1:0:0", 0],
+]) {
+  d452EchoCheck(
+    `optres2mixedres_make${which}`,
+    "wasm_optres2mixedres_make",
+    [which],
+    5,
+    d452ShowOptRes2MixedRes,
+    expected,
+    d452OptRes2MixedTags,
+    tags,
+    4,
+    len,
+  );
+}
+d452EchoCheck(
+  "optres2mixedres_wrap_ok_ok",
+  "wasm_optres2mixedres_wrap",
+  [0, 0, 0, 5, 9],
+  5,
+  d452ShowOptRes2MixedRes,
+  "some:err:ok:6",
+  d452OptRes2MixedTags,
+  "0:1:0",
+  4,
+  0,
+);
+const dWrapX = allocString("x");
+d452EchoCheck(
+  "optres2mixedres_wrap_ok_err",
+  "wasm_optres2mixedres_wrap",
+  [0, 0, 1, dWrapX.ptr, dWrapX.len],
+  5,
+  d452ShowOptRes2MixedRes,
+  "some:err:err:<x>",
+  d452OptRes2MixedTags,
+  "0:1:1",
+  4,
+  3,
+);
+d452EchoCheck(
+  "optres2mixedres_wrap_err_ok",
+  "wasm_optres2mixedres_wrap",
+  [0, 1, 0, 5, 9],
+  5,
+  d452ShowOptRes2MixedRes,
+  "some:ok:ok:7",
+  d452OptRes2MixedTags,
+  "0:0:0",
+  4,
+  0,
+);
+const dWrapY = allocString("y");
+d452EchoCheck(
+  "optres2mixedres_wrap_err_err",
+  "wasm_optres2mixedres_wrap",
+  [0, 1, 1, dWrapY.ptr, dWrapY.len],
+  5,
+  d452ShowOptRes2MixedRes,
+  "some:ok:err:y?",
+  d452OptRes2MixedTags,
+  "0:0:1",
+  4,
+  2,
+);
+d452EchoCheck(
+  "optres2mixedres_wrap_none",
+  "wasm_optres2mixedres_wrap",
+  [1, 0, 0, 0, 0],
+  5,
+  d452ShowOptRes2MixedRes,
+  "none",
+  d452OptRes2MixedTags,
+  "1:0:0",
+  4,
+  0,
+);
+const dRowsOops = allocString("oops");
+const dRowsZ = allocString("z");
+d452RowsEchoCheck(
+  "optres2mixedres_rows_echo",
+  "wasm_optres2mixedres_rows_echo",
+  [
+    [0, 0, 0, 3, 0],
+    [0, 0, 1, dRowsOops.ptr, dRowsOops.len],
+    [0, 1, 0, 4, 0],
+    [0, 1, 1, dRowsZ.ptr, dRowsZ.len],
+    [3, 0, 0, 0, 0],
+  ],
+  5,
+  d452ShowOptRes2MixedRes,
+  "some:ok:ok:3;some:ok:err:oops;some:err:ok:4;some:err:err:z;none",
+  d452OptRes2MixedTags,
+  "0:0:0;0:0:1;0:1:0;0:1:1;1:0:0",
+  [1, 3],
+  3,
+);
+for (const [which, expected, tags, active] of [
+  [
+    0,
+    "some:ok:ok:3;some:ok:err:ef;some:err:ok:4;some:err:err:gh;none",
+    "0:0:0;0:0:1;0:1:0;0:1:1;1:0:0",
+    [1, 3],
+  ],
+  [1, "", "", []],
+  [2, "none", "1:0:0", []],
+]) {
+  d452RowsMakeCheck(
+    `optres2mixedres_rows_make${which}`,
+    "wasm_optres2mixedres_rows_make",
+    which,
+    5,
+    d452ShowOptRes2MixedRes,
+    expected,
+    d452OptRes2MixedTags,
+    tags,
+    active,
+    3,
+  );
+}
+
 const vecSum = e.wasm_vec4_sum(1n, 2n, 3n, 4n);
 check(vecSum === 10n, `vec4 sum ${vecSum}`);
 console.log(`wasm_vec4_sum=${vecSum}`);

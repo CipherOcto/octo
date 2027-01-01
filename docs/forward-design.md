@@ -4093,7 +4093,15 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    scalar-payload user enum variant fields (including `Option`/`Result`
    payloads and list rows over those shapes) with embedded `1 + max_fields`
    leaf widths, enum-aware normalization, and scalar aggregate conversion
-   across LLVM/owned/wasm.
+   across LLVM/owned/wasm.; D452 extends those
+   nested enum-shaped compositions to direct `Str` and `Option[Str]` sides
+   such as `Option[Option[Result[Str, Str]]]`,
+   `Option[Option[Result[Int, Str]]]`,
+   `Option[Option[Result[Option[Str], Str]]]`,
+   `Option[Result[Option[Str], Int]]`, and
+   `Option[Result[Result[Int, Str], Result[Int, Str]]]`, including list rows,
+   with canonical nested `Str`/`Option[Str]` row layouts and recursive
+   widths across LLVM/owned/wasm.
 2. **C9.2 widen parameter/return budgets across backends.** Add SysV stack
    argument/return handling through shared `FnAbi` descriptors in LLVM and
    owned wrappers/calls, keep wasm flattening consistent, and remove
@@ -4359,7 +4367,11 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    `wasm_scalar_enum_embed_*` exports for scalar-payload user enums as scalar
    user struct fields, scalar structural tuple elements, and scalar-payload
    user enum variant fields (standalone, `Option`/`Result` payloads and list
-   rows) with host checks and refreshed snapshots.
+   rows) with host checks and refreshed snapshots; D452 adds 20
+   `wasm_opt2strres_*`, `wasm_opt2mixedres_*`, `wasm_opt2optstrres_*`, and
+   `wasm_optres2mixedres_*` exports (echo/make/wrap/rows_echo/rows_make for
+   nested enum-shaped `Option`/`Result` compositions over direct
+   `Str`/`Option[Str]` sides) with host checks and refreshed snapshots.
 
 ### C10 — Tooling, context interfaces, verification, benchmarks, and rollout
 

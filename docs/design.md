@@ -1408,7 +1408,13 @@ explicit `E0001` diagnostic and keeps user type names program-global
     `Result[Option[Str], Str]`/`Result[Str, Option[Str]]` (D372/D373), and
     `Option[Result[Option[Str], Option[Str]]]`/
     `Option[Result[Option[Str], Str]]`/`Option[Result[Str, Option[Str]]]`
-    (D374) at any element or nested leaf position (D323/D325/D368–D374),
+    (D374), and nested enum-shaped `Option`/`Result` compositions over
+    direct `Str`/`Option[Str]` sides such as
+    `Option[Option[Result[Str, Str]]]`, `Option[Option[Result[Int, Str]]]`,
+    `Option[Option[Result[Option[Str], Str]]]`,
+    `Option[Result[Option[Str], Int]]`, and
+    `Option[Result[Result[Int, Str], Result[Int, Str]]]` (D452)
+    at any element or nested leaf position (D323/D325/D368–D374, D452),
     `Option[List[...]]` elements (D326), and
     recursively nested lists over those elements (D036/D095/D097, C ABI only)
     maps to `%T.CList = { ptr, i64 }`, emitted only when used.
@@ -1522,7 +1528,15 @@ explicit `E0001` diagnostic and keeps user type names program-global
     `Option[Option[Vector[Int, 4]]]`,
     `Result[Option[Vector[Bool, 1]], (Int, Bool)]`,
     `Option[Result[Vector[Int, 4], Vector[Bool, 2]]]`, and
-    `Result[Option[Vector[Int, 4]], (Int, Str)]`, including list rows), and standalone mixed scalar/`Str` `Result`
+    `Result[Option[Vector[Int, 4]], (Int, Str)]`; D452 extends those nested
+    compositions to direct `Str` and `Option[Str]` sides such as
+    `Option[Option[Result[Str, Str]]]`, `Option[Option[Result[Int, Str]]]`,
+    `Option[Option[Result[Option[Str], Str]]]`,
+    `Option[Result[Option[Str], Int]]`, and
+    `Option[Result[Result[Int, Str], Result[Int, Str]]]`, keeping each
+    nested `Str`-bearing `Result` on its dedicated `%T.CResultStr`/
+    `%T.CResultMixed`/`%T.CResultOptionStr` canonical row and normalizing
+    nested option tags and inactive words), and standalone mixed scalar/`Str` `Result`
     values (D359: `Result[Int|Bool, Str]` and `Result[Str, Int|Bool]` as
     24-byte `%T.CResultMixed` aggregates with normalized tags and zeroed
     inactive payload words), and those mixed scalar/`Str` `Result` values as
@@ -1554,7 +1568,11 @@ explicit `E0001` diagnostic and keeps user type names program-global
     `Option[Option[Vector[Int, 4]]]`,
     `Result[Option[Vector[Bool, 1]], (Int, Bool)]`,
     `Option[Result[Vector[Int, 4], Vector[Bool, 2]]]`, and
-    `Result[Option[Vector[Int, 4]], (Int, Str)]`), and
+    `Result[Option[Vector[Int, 4]], (Int, Str)]`; D452 extends those nested
+    compositions to direct `Str` and `Option[Str]` sides (for example
+    `Option[Option[Result[Str, Str]]]` and
+    `Option[Option[Result[Option[Str], Str]]]`) with canonical nested `Str`
+    rows and option-tag normalization), and
     C-ABI list rows of those built-in enum-shaped `Option`/`Result` payloads
     (D362: `List[Option[Result[...]]]`, `List[Result[Option[...], ...]]`,
     `List[Result[Result[...], ...]]`, and combinations with user-enum
@@ -1994,13 +2012,22 @@ explicit `E0001` diagnostic and keeps user type names program-global
     delegates to the D372/D373 conversion; native SysV passes and returns
     40-byte values through `byval`/hidden `sret`, and wasm32 uses a 40-byte
     sret out buffer plus flattened outer/result/option tags, 32-bit pointer
-    with padding, and length. `Result` over mixed-result payloads,
+    with padding, and length. D452 extends the nested enum-shaped
+    compositions to direct `Str` and `Option[Str]` sides:
+    `Option[Option[Result[Str, Str]]]` and `Option[Option[Result[Int, Str]]]`
+    (5-word/40-byte rows), `Option[Option[Result[Option[Str], Str]]]`
+    (6-word/48-byte rows), `Option[Result[Option[Str], Int]]`,
+    `Option[Result[Result[Int, Str], Result[Int, Str]]]` (5-word rows), and
+    the corresponding `List[...]` rows (including
+    `List[Result[Int, Option[Str]]]` and
+    `List[Result[Option[Int], Option[Str]]]`); a nested `Result` with a
+    direct `Str` side is admitted only when it classifies as `StrResult`,
+    `MixedStrResult`, or `OptionStrResult`, and deeper `Option`-over-`Str`
+    sides stay rejected. `Result` over other mixed-result payloads,
     `Result[Option[Str], Option[List[...]]]`, deeper option nesting inside
-    `Result`, `Option[Option[Result[...]]]`,
-    `Option[Result[Option[Option[Str]], Str]]`,
-    `Option[Result[Option[Str], Int]]`,
+    `Result`, `Option[Result[Option[Option[Str]], Str]]`,
     `Option[Result[Option[Str], Option[List[...]]]]`,
-    `List[Result[Str, List[Int]]]`, `List[Result[Int, Option[Str]]]`, and
+    `List[Result[Str, List[Int]]]`, and
     other mixed payloads (`Str`/list, `Str`/struct) remain rejected;
     internal `Result` layout is unchanged.
   - Standalone and list-element scalar structural tuples
@@ -2400,9 +2427,8 @@ explicit `E0001` diagnostic and keeps user type names program-global
   `List[Option[Result[...]]]` rows, standalone `Option[Result[Str, Str]]`
   values (D367), their `List[Option[Result[Str, Str]]]` rows (such as
   `Result[Option[Result[...]], ...]`), `Result[Option[Str], Option[List[...]]]`,
-  deeper option nesting inside `Result` (D372/D373), `Option[Option[Result[...]]]`,
-  `Option[Result[Option[Option[Str]], Str]]`,
-  `Option[Result[Option[Str], Int]]`, and
+  deeper option nesting inside `Result` (D372/D373),
+  `Option[Result[Option[Option[Str]], Str]]`, and
   `Option[Result[Option[Str], Option[List[...]]]]` (D374), other non-scalar
   `Result` payloads (such as `Str`/list or `Str`/struct),
   nested scalar option chains deeper than depth sixty-three
@@ -3046,6 +3072,8 @@ path in trap strings) and snapshotted exactly.
   user-enum values from D347, affine-payload user-enum `Option`/`Result`
   values and list rows from D429, nested enum-shaped `Option`/`Result`
   compositions over plain scalars and scalar/affine user enums from D432,
+  nested enum-shaped `Option`/`Result` compositions over direct
+  `Str`/`Option[Str]` sides from D452,
   nested enum-shaped `Option`/`Result` compositions over scalar/affine user
   structs, structural tuples, and fixed-width scalar vectors from D433/D434,
   scalar user structs with nested scalar user struct, scalar structural tuple,
@@ -3092,7 +3120,12 @@ path in trap strings) and snapshotted exactly.
   `Option[Result[Option[Str], Option[Str]]]`,
   `Option[Result[Option[Str], Str]]`, and
   `Option[Result[Str, Option[Str]]]` values and their C-ABI list rows from
-  D374, aggregates, affine nested options deeper than depth sixty-three, nested
+  D374, `Option[Option[Result[Str, Str]]]`,
+  `Option[Option[Result[Int, Str]]]`,
+  `Option[Option[Result[Option[Str], Str]]]`,
+  `Option[Result[Option[Str], Int]]`, and
+  `Option[Result[Result[Int, Str], Result[Int, Str]]]` values and their
+  C-ABI list rows from D452, aggregates, affine nested options deeper than depth sixty-three, nested
   options beyond depth sixty-three, or owned
   `Str` returns on the native Rust ABI) are
   deferred

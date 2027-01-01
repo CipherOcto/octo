@@ -1403,6 +1403,7 @@ fn cabi_enum_payload_type_tag(ty: &Ty, defs: TypeDefs<'_>) -> String {
     match ty {
         Ty::Int => "Int".to_string(),
         Ty::Bool => "Bool".to_string(),
+        Ty::Str => "Str".to_string(),
         Ty::Vector(_, lanes) if is_c_abi_scalar_vector_type(ty) => format!("Vector_{lanes}"),
         Ty::Enum(name) => name.clone(),
         Ty::Struct(name) => format!("Struct_{name}"),
@@ -1667,6 +1668,7 @@ fn cabi_scalar_user_enum_llvm(ty: &Ty, defs: TypeDefs<'_>) -> String {
 /// `Result[Int|Bool, Int|Bool]` uses `%T.CResult`.
 fn cabi_enum_payload_llvm(ty: &Ty, defs: TypeDefs<'_>) -> String {
     match ty {
+        Ty::Str => "%T.CStr".to_string(),
         Ty::Vector(..) if is_c_abi_scalar_vector_type(ty) => cabi_scalar_vector_llvm(ty),
         Ty::Option(_) if is_c_abi_vector_option_type(ty) => cabi_vector_option_llvm_name(ty),
         Ty::Result(_, _) if is_c_abi_vector_result_type(ty) => cabi_vector_result_llvm_name(ty),
@@ -1684,8 +1686,21 @@ fn cabi_enum_payload_llvm(ty: &Ty, defs: TypeDefs<'_>) -> String {
         }
         Ty::Option(_) if is_c_abi_struct_option_type(ty) => cabi_struct_option_llvm_name(ty, defs),
         Ty::Option(_) if is_c_abi_tuple_option_type(ty) => cabi_tuple_option_llvm_name(ty, defs),
+        Ty::Option(_) if is_c_abi_str_option_type(ty) => "%T.COptionStr".to_string(),
+        Ty::Option(_) if is_c_abi_mixed_result_option_type(ty) => {
+            "%T.COptionMixedResult".to_string()
+        }
+        Ty::Option(_) if is_c_abi_str_result_option_type(ty) => "%T.COptionStrResult".to_string(),
+        Ty::Option(_) if is_c_abi_option_str_result_option_type(ty) => {
+            "%T.COptionOptionStrResult".to_string()
+        }
         Ty::Option(_) if is_c_abi_enum_option_type(ty) => cabi_enum_option_llvm_name(ty, defs),
         Ty::Result(_, _) if is_c_abi_scalar_result_type(ty) => "%T.CResult".to_string(),
+        Ty::Result(_, _) if is_c_abi_str_result_type(ty) => "%T.CResultStr".to_string(),
+        Ty::Result(_, _) if is_c_abi_mixed_str_result_type(ty) => "%T.CResultMixed".to_string(),
+        Ty::Result(_, _) if is_c_abi_option_str_result_type(ty) => {
+            "%T.CResultOptionStr".to_string()
+        }
         Ty::Result(_, _) if is_c_abi_struct_result_type(ty) => {
             cabi_struct_result_llvm_name(ty, defs)
         }
@@ -2268,6 +2283,7 @@ fn cabi_affine_user_enum_llvm(ty: &Ty, defs: TypeDefs<'_>) -> String {
 /// short-side payload is never cloned or consumed.
 fn enum_payload_side_contains_affine(ty: &Ty, defs: TypeDefs<'_>) -> bool {
     match ty {
+        Ty::Str => true,
         Ty::Enum(_) => is_c_abi_affine_user_enum_type(ty, defs),
         Ty::Struct(_) => is_c_abi_affine_struct_type(ty, defs),
         Ty::Tuple(_) => is_c_abi_affine_tuple_type(ty, defs),
@@ -9009,6 +9025,28 @@ impl Codegen<'_> {
     /// composition.
     fn emit_cabi_enum_shape_from_octo(&mut self, ty: &Ty, value: &str) -> String {
         match ty {
+            Ty::Str => self.emit_cabi_cstr_from_octo(value),
+            Ty::Option(_) if is_c_abi_str_option_type(ty) => {
+                self.emit_cabi_str_option_from_octo(ty, value)
+            }
+            Ty::Option(_) if is_c_abi_mixed_result_option_type(ty) => {
+                self.emit_cabi_mixed_result_option_from_octo(ty, value)
+            }
+            Ty::Option(_) if is_c_abi_str_result_option_type(ty) => {
+                self.emit_cabi_str_result_option_from_octo(ty, value)
+            }
+            Ty::Option(_) if is_c_abi_option_str_result_option_type(ty) => {
+                self.emit_cabi_option_str_result_option_from_octo(ty, value)
+            }
+            Ty::Result(_, _) if is_c_abi_str_result_type(ty) => {
+                self.emit_cabi_str_result_from_octo(ty, value)
+            }
+            Ty::Result(_, _) if is_c_abi_mixed_str_result_type(ty) => {
+                self.emit_cabi_mixed_str_result_from_octo(ty, value)
+            }
+            Ty::Result(_, _) if is_c_abi_option_str_result_type(ty) => {
+                self.emit_cabi_option_str_result_from_octo(ty, value)
+            }
             Ty::Vector(..) if is_c_abi_scalar_vector_type(ty) => {
                 self.emit_cabi_scalar_vector_from_octo(ty, value)
             }
@@ -9078,6 +9116,34 @@ impl Codegen<'_> {
                 ));
                 vec![extended, String::from("0")]
             }
+            Ty::Str => {
+                let cstr = self.emit_cabi_cstr_from_octo(value);
+                self.emit_cabi_cstr_words(&cstr)
+            }
+            Ty::Option(_) if is_c_abi_str_option_type(ty) => {
+                let converted = self.emit_cabi_str_option_from_octo(ty, value);
+                self.emit_cabi_coption_str_words(&converted)
+            }
+            Ty::Option(_) if is_c_abi_mixed_result_option_type(ty) => {
+                let converted = self.emit_cabi_mixed_result_option_from_octo(ty, value);
+                self.emit_cabi_option_mixed_result_words(&converted)
+            }
+            Ty::Option(_) if is_c_abi_str_result_option_type(ty) => {
+                let converted = self.emit_cabi_str_result_option_from_octo(ty, value);
+                self.emit_cabi_option_str_result_words(&converted)
+            }
+            Ty::Option(_) if is_c_abi_option_str_result_option_type(ty) => {
+                let converted = self.emit_cabi_option_str_result_option_from_octo(ty, value);
+                self.emit_cabi_option_option_str_result_words(&converted)
+            }
+            Ty::Result(_, _) if is_c_abi_str_result_type(ty) => {
+                let converted = self.emit_cabi_str_result_from_octo(ty, value);
+                self.emit_cabi_result_str_words(&converted)
+            }
+            Ty::Result(_, _) if is_c_abi_option_str_result_type(ty) => {
+                let converted = self.emit_cabi_option_str_result_from_octo(ty, value);
+                self.emit_cabi_result_option_str_words(&converted)
+            }
             Ty::Option(_) if is_c_abi_nested_scalar_option_type(ty) => {
                 let converted = self.emit_cabi_enum_shape_from_octo(ty, value);
                 self.emit_cabi_nested_scalar_option_fields(ty, &converted)
@@ -9131,6 +9197,66 @@ impl Codegen<'_> {
                 ));
                 normalized
             }
+            Ty::Str => {
+                let ptr = self.new_temp();
+                self.ins(Instruction::inttoptr(
+                    ptr.clone(),
+                    Value::from(words[0].clone()),
+                    Type::Ptr,
+                ));
+                let s0 = self.new_temp();
+                self.ins(Instruction::insert_value(
+                    s0.clone(),
+                    Type::named("%T.Str"),
+                    Value::from("undef"),
+                    Type::Ptr,
+                    Value::from(ptr),
+                    0,
+                ));
+                let s1 = self.new_temp();
+                self.ins(Instruction::insert_value(
+                    s1.clone(),
+                    Type::named("%T.Str"),
+                    Value::from(s0),
+                    Type::I64,
+                    Value::from(words[1].clone()),
+                    1,
+                ));
+                let s2 = self.new_temp();
+                self.ins(Instruction::insert_value(
+                    s2.clone(),
+                    Type::named("%T.Str"),
+                    Value::from(s1),
+                    Type::I1,
+                    Value::from("true"),
+                    2,
+                ));
+                s2
+            }
+            Ty::Option(_) if is_c_abi_str_option_type(ty) => {
+                let built = self.emit_coption_str_from_words(words);
+                self.emit_octo_str_option_from_cabi(ty, &built)
+            }
+            Ty::Option(_) if is_c_abi_mixed_result_option_type(ty) => {
+                let built = self.emit_option_mixed_result_from_words(words);
+                self.emit_octo_mixed_result_option_from_cabi(ty, &built)
+            }
+            Ty::Option(_) if is_c_abi_str_result_option_type(ty) => {
+                let built = self.emit_option_str_result_from_words(words);
+                self.emit_octo_str_result_option_from_cabi(ty, &built)
+            }
+            Ty::Option(_) if is_c_abi_option_str_result_option_type(ty) => {
+                let built = self.emit_option_option_str_result_from_words(words);
+                self.emit_octo_option_str_result_option_from_cabi(ty, &built)
+            }
+            Ty::Result(_, _) if is_c_abi_str_result_type(ty) => {
+                let built = self.emit_result_str_from_words(words);
+                self.emit_octo_str_result_from_cabi(ty, &built)
+            }
+            Ty::Result(_, _) if is_c_abi_option_str_result_type(ty) => {
+                let built = self.emit_result_option_str_from_words(words);
+                self.emit_octo_option_str_result_from_cabi(ty, &built)
+            }
             Ty::Option(_) if is_c_abi_nested_scalar_option_type(ty) => {
                 let built = self.emit_build_cabi_nested_scalar_option(ty, words);
                 self.emit_octo_enum_shape_from_cabi(ty, &built)
@@ -9167,6 +9293,71 @@ impl Codegen<'_> {
     /// scalar option chain, or nested enum-shaped `Option`/`Result`.
     fn emit_octo_enum_shape_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
         match ty {
+            Ty::Str => {
+                let ptr = self.new_temp();
+                self.ins(Instruction::extract_value(
+                    ptr.clone(),
+                    Type::named("%T.CStr"),
+                    Value::from(value),
+                    0,
+                ));
+                let len = self.new_temp();
+                self.ins(Instruction::extract_value(
+                    len.clone(),
+                    Type::named("%T.CStr"),
+                    Value::from(value),
+                    1,
+                ));
+                let s0 = self.new_temp();
+                self.ins(Instruction::insert_value(
+                    s0.clone(),
+                    Type::named("%T.Str"),
+                    Value::from("undef"),
+                    Type::Ptr,
+                    Value::from(ptr),
+                    0,
+                ));
+                let s1 = self.new_temp();
+                self.ins(Instruction::insert_value(
+                    s1.clone(),
+                    Type::named("%T.Str"),
+                    Value::from(s0),
+                    Type::I64,
+                    Value::from(len),
+                    1,
+                ));
+                let s2 = self.new_temp();
+                self.ins(Instruction::insert_value(
+                    s2.clone(),
+                    Type::named("%T.Str"),
+                    Value::from(s1),
+                    Type::I1,
+                    Value::from("true"),
+                    2,
+                ));
+                s2
+            }
+            Ty::Option(_) if is_c_abi_str_option_type(ty) => {
+                self.emit_octo_str_option_from_cabi(ty, value)
+            }
+            Ty::Option(_) if is_c_abi_mixed_result_option_type(ty) => {
+                self.emit_octo_mixed_result_option_from_cabi(ty, value)
+            }
+            Ty::Option(_) if is_c_abi_str_result_option_type(ty) => {
+                self.emit_octo_str_result_option_from_cabi(ty, value)
+            }
+            Ty::Option(_) if is_c_abi_option_str_result_option_type(ty) => {
+                self.emit_octo_option_str_result_option_from_cabi(ty, value)
+            }
+            Ty::Result(_, _) if is_c_abi_str_result_type(ty) => {
+                self.emit_octo_str_result_from_cabi(ty, value)
+            }
+            Ty::Result(_, _) if is_c_abi_mixed_str_result_type(ty) => {
+                self.emit_octo_mixed_str_result_from_cabi(ty, value)
+            }
+            Ty::Result(_, _) if is_c_abi_option_str_result_type(ty) => {
+                self.emit_octo_option_str_result_from_cabi(ty, value)
+            }
             Ty::Vector(..) if is_c_abi_scalar_vector_type(ty) => {
                 self.emit_octo_scalar_vector_from_cabi(ty, value)
             }
@@ -10122,6 +10313,444 @@ impl Codegen<'_> {
             2,
         ));
         s2
+    }
+
+    /// Convert an internal `%T.Str` value to a `%T.CStr { ptr, i64 }` row
+    /// (D452), transferring an owned buffer or cloning a borrowed literal
+    /// through `octo_str_clone` so nested affine `Str` payload sides keep
+    /// the same ownership rule as standalone strings.
+    fn emit_cabi_cstr_from_octo(&mut self, value: &str) -> String {
+        let ptr = self.new_temp();
+        self.ins(Instruction::extract_value(
+            ptr.clone(),
+            Type::named("%T.Str"),
+            Value::from(value),
+            0,
+        ));
+        let len = self.new_temp();
+        self.ins(Instruction::extract_value(
+            len.clone(),
+            Type::named("%T.Str"),
+            Value::from(value),
+            1,
+        ));
+        let owned = self.new_temp();
+        self.ins(Instruction::extract_value(
+            owned.clone(),
+            Type::named("%T.Str"),
+            Value::from(value),
+            2,
+        ));
+        let owned_label = self.new_label("cabi_cstr_owned");
+        let clone_label = self.new_label("cabi_cstr_clone");
+        let merge_label = self.new_label("cabi_cstr_merge");
+        self.ins(Instruction::cond_br(
+            Value::from(owned),
+            owned_label.clone(),
+            clone_label.clone(),
+        ));
+        self.begin_block(&owned_label);
+        self.ins(Instruction::br(merge_label.clone()));
+        self.begin_block(&clone_label);
+        let cloned = self.new_temp();
+        self.ins(Instruction::call(
+            Some(cloned.clone()),
+            RetType::plain(Type::Ptr),
+            Value::global("@octo_str_clone"),
+            vec![
+                ir::CallArg::new(Type::Ptr, Value::from(ptr.clone())),
+                ir::CallArg::new(Type::I64, Value::from(len.clone())),
+            ],
+        ));
+        self.ins(Instruction::br(merge_label.clone()));
+        self.begin_block(&merge_label);
+        let out_ptr = self.new_temp();
+        self.ins(Instruction::phi(
+            out_ptr.clone(),
+            Type::Ptr,
+            vec![
+                (Value::from(ptr.clone()), owned_label.clone()),
+                (Value::from(cloned.clone()), clone_label.clone()),
+            ],
+        ));
+        let c0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c0.clone(),
+            Type::named("%T.CStr"),
+            Value::from("undef"),
+            Type::Ptr,
+            Value::from(out_ptr),
+            0,
+        ));
+        let c1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c1.clone(),
+            Type::named("%T.CStr"),
+            Value::from(c0),
+            Type::I64,
+            Value::from(len),
+            1,
+        ));
+        c1
+    }
+
+    /// Flatten a `%T.CStr { ptr, i64 }` row into a pointer word `(ptrtoint)`
+    /// plus its length word (D452).
+    fn emit_cabi_cstr_words(&mut self, cstr: &str) -> Vec<String> {
+        let ptr = self.new_temp();
+        self.ins(Instruction::extract_value(
+            ptr.clone(),
+            Type::named("%T.CStr"),
+            Value::from(cstr),
+            0,
+        ));
+        let len = self.new_temp();
+        self.ins(Instruction::extract_value(
+            len.clone(),
+            Type::named("%T.CStr"),
+            Value::from(cstr),
+            1,
+        ));
+        let ptr_word = self.new_temp();
+        self.ins(Instruction::ptrtoint(
+            ptr_word.clone(),
+            Value::from(ptr),
+            Type::I64,
+        ));
+        vec![ptr_word, len]
+    }
+
+    /// Build a `%T.CStr { ptr, i64 }` row from its flat pointer and length
+    /// words (D452).
+    fn emit_cstr_from_words(&mut self, words: &[String]) -> String {
+        let ptr = self.new_temp();
+        self.ins(Instruction::inttoptr(
+            ptr.clone(),
+            Value::from(words[0].clone()),
+            Type::Ptr,
+        ));
+        let c0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c0.clone(),
+            Type::named("%T.CStr"),
+            Value::from("undef"),
+            Type::Ptr,
+            Value::from(ptr),
+            0,
+        ));
+        let c1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c1.clone(),
+            Type::named("%T.CStr"),
+            Value::from(c0),
+            Type::I64,
+            Value::from(words[1].clone()),
+            1,
+        ));
+        c1
+    }
+
+    /// Flatten a `%T.COptionStr { i64, %T.CStr }` row into `[tag, ptr, len]`
+    /// words (D452).
+    fn emit_cabi_coption_str_words(&mut self, value: &str) -> Vec<String> {
+        let tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            tag.clone(),
+            Type::named("%T.COptionStr"),
+            Value::from(value),
+            0,
+        ));
+        let cstr = self.new_temp();
+        self.ins(Instruction::extract_value(
+            cstr.clone(),
+            Type::named("%T.COptionStr"),
+            Value::from(value),
+            1,
+        ));
+        let mut words = vec![tag];
+        words.extend(self.emit_cabi_cstr_words(&cstr));
+        words
+    }
+
+    /// Build a `%T.COptionStr { i64, %T.CStr }` row from `[tag, ptr, len]`
+    /// words (D452).
+    fn emit_coption_str_from_words(&mut self, words: &[String]) -> String {
+        let cstr = self.emit_cstr_from_words(&words[1..3]);
+        let c0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c0.clone(),
+            Type::named("%T.COptionStr"),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(words[0].clone()),
+            0,
+        ));
+        let c1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c1.clone(),
+            Type::named("%T.COptionStr"),
+            Value::from(c0),
+            Type::named("%T.CStr"),
+            Value::from(cstr),
+            1,
+        ));
+        c1
+    }
+
+    /// Flatten a `%T.CResultStr { i64, %T.CStr }` row into
+    /// `[tag, ptr, len]` words (D452).
+    fn emit_cabi_result_str_words(&mut self, value: &str) -> Vec<String> {
+        let tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            tag.clone(),
+            Type::named("%T.CResultStr"),
+            Value::from(value),
+            0,
+        ));
+        let cstr = self.new_temp();
+        self.ins(Instruction::extract_value(
+            cstr.clone(),
+            Type::named("%T.CResultStr"),
+            Value::from(value),
+            1,
+        ));
+        let mut words = vec![tag];
+        words.extend(self.emit_cabi_cstr_words(&cstr));
+        words
+    }
+
+    /// Build a `%T.CResultStr { i64, %T.CStr }` row from `[tag, ptr, len]`
+    /// words (D452).
+    fn emit_result_str_from_words(&mut self, words: &[String]) -> String {
+        let cstr = self.emit_cstr_from_words(&words[1..3]);
+        let c0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c0.clone(),
+            Type::named("%T.CResultStr"),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(words[0].clone()),
+            0,
+        ));
+        let c1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c1.clone(),
+            Type::named("%T.CResultStr"),
+            Value::from(c0),
+            Type::named("%T.CStr"),
+            Value::from(cstr),
+            1,
+        ));
+        c1
+    }
+
+    /// Flatten a `%T.CResultOptionStr { i64, %T.COptionStr }` row into
+    /// `[tag, opt_tag, ptr, len]` words (D452).
+    fn emit_cabi_result_option_str_words(&mut self, value: &str) -> Vec<String> {
+        let tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            tag.clone(),
+            Type::named("%T.CResultOptionStr"),
+            Value::from(value),
+            0,
+        ));
+        let opt = self.new_temp();
+        self.ins(Instruction::extract_value(
+            opt.clone(),
+            Type::named("%T.CResultOptionStr"),
+            Value::from(value),
+            1,
+        ));
+        let mut words = vec![tag];
+        words.extend(self.emit_cabi_coption_str_words(&opt));
+        words
+    }
+
+    /// Build a `%T.CResultOptionStr { i64, %T.COptionStr }` row from
+    /// `[tag, opt_tag, ptr, len]` words (D452).
+    fn emit_result_option_str_from_words(&mut self, words: &[String]) -> String {
+        let opt = self.emit_coption_str_from_words(&words[1..4]);
+        let c0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c0.clone(),
+            Type::named("%T.CResultOptionStr"),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(words[0].clone()),
+            0,
+        ));
+        let c1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c1.clone(),
+            Type::named("%T.CResultOptionStr"),
+            Value::from(c0),
+            Type::named("%T.COptionStr"),
+            Value::from(opt),
+            1,
+        ));
+        c1
+    }
+
+    /// Flatten an outer-option `%T.COptionStrResult { i64, %T.CResultStr }`
+    /// row into `[tag, res_tag, ptr, len]` words (D452).
+    fn emit_cabi_option_str_result_words(&mut self, value: &str) -> Vec<String> {
+        let tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            tag.clone(),
+            Type::named("%T.COptionStrResult"),
+            Value::from(value),
+            0,
+        ));
+        let inner = self.new_temp();
+        self.ins(Instruction::extract_value(
+            inner.clone(),
+            Type::named("%T.COptionStrResult"),
+            Value::from(value),
+            1,
+        ));
+        let mut words = vec![tag];
+        words.extend(self.emit_cabi_result_str_words(&inner));
+        words
+    }
+
+    /// Build an outer-option `%T.COptionStrResult { i64, %T.CResultStr }` row
+    /// from `[tag, res_tag, ptr, len]` words (D452).
+    fn emit_option_str_result_from_words(&mut self, words: &[String]) -> String {
+        let inner = self.emit_result_str_from_words(&words[1..4]);
+        let c0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c0.clone(),
+            Type::named("%T.COptionStrResult"),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(words[0].clone()),
+            0,
+        ));
+        let c1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c1.clone(),
+            Type::named("%T.COptionStrResult"),
+            Value::from(c0),
+            Type::named("%T.CResultStr"),
+            Value::from(inner),
+            1,
+        ));
+        c1
+    }
+
+    /// Flatten a `%T.COptionMixedResult { i64, %T.CResultMixed }` row into
+    /// four words (D452).
+    fn emit_cabi_option_mixed_result_words(&mut self, value: &str) -> Vec<String> {
+        let tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            tag.clone(),
+            Type::named("%T.COptionMixedResult"),
+            Value::from(value),
+            0,
+        ));
+        let inner = self.new_temp();
+        self.ins(Instruction::extract_value(
+            inner.clone(),
+            Type::named("%T.COptionMixedResult"),
+            Value::from(value),
+            1,
+        ));
+        let mut words = vec![tag];
+        for index in 0..3 {
+            let word = self.new_temp();
+            self.ins(Instruction::extract_value(
+                word.clone(),
+                Type::named("%T.CResultMixed"),
+                Value::from(inner.clone()),
+                index,
+            ));
+            words.push(word);
+        }
+        words
+    }
+
+    /// Build a `%T.COptionMixedResult { i64, %T.CResultMixed }` row from four
+    /// words (D452).
+    fn emit_option_mixed_result_from_words(&mut self, words: &[String]) -> String {
+        let mut inner = String::from("undef");
+        for index in 0..3usize {
+            let next = self.new_temp();
+            self.ins(Instruction::insert_value(
+                next.clone(),
+                Type::named("%T.CResultMixed"),
+                Value::from(inner),
+                Type::I64,
+                Value::from(words[1 + index].clone()),
+                index as u32,
+            ));
+            inner = next;
+        }
+        let c0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c0.clone(),
+            Type::named("%T.COptionMixedResult"),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(words[0].clone()),
+            0,
+        ));
+        let c1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c1.clone(),
+            Type::named("%T.COptionMixedResult"),
+            Value::from(c0),
+            Type::named("%T.CResultMixed"),
+            Value::from(inner),
+            1,
+        ));
+        c1
+    }
+
+    /// Flatten a `%T.COptionOptionStrResult { i64, %T.CResultOptionStr }` row
+    /// into `[tag, res_tag, opt_tag, ptr, len]` words (D452).
+    fn emit_cabi_option_option_str_result_words(&mut self, value: &str) -> Vec<String> {
+        let tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            tag.clone(),
+            Type::named("%T.COptionOptionStrResult"),
+            Value::from(value),
+            0,
+        ));
+        let inner = self.new_temp();
+        self.ins(Instruction::extract_value(
+            inner.clone(),
+            Type::named("%T.COptionOptionStrResult"),
+            Value::from(value),
+            1,
+        ));
+        let mut words = vec![tag];
+        words.extend(self.emit_cabi_result_option_str_words(&inner));
+        words
+    }
+
+    /// Build a `%T.COptionOptionStrResult { i64, %T.CResultOptionStr }` row
+    /// from `[tag, res_tag, opt_tag, ptr, len]` words (D452).
+    fn emit_option_option_str_result_from_words(&mut self, words: &[String]) -> String {
+        let inner = self.emit_result_option_str_from_words(&words[1..5]);
+        let c0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c0.clone(),
+            Type::named("%T.COptionOptionStrResult"),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(words[0].clone()),
+            0,
+        ));
+        let c1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c1.clone(),
+            Type::named("%T.COptionOptionStrResult"),
+            Value::from(c0),
+            Type::named("%T.CResultOptionStr"),
+            Value::from(inner),
+            1,
+        ));
+        c1
     }
 
     /// Convert an internal `%T.Str` value to a canonical `%T.COptionStr`

@@ -445,7 +445,12 @@ enums, methods, patterns, `Option`/`Result`, list iteration) under
 `octo-fuzz-v1` replay-token and compile/three-way parity coverage, and D451
 expands deterministic differential fuzzing from eight to nine families with a
 `parallel` generator for `parallel_map`/context-worker execution under
-`octo-fuzz-v1` replay-token and three-way parity coverage.
+`octo-fuzz-v1` replay-token and three-way parity coverage, and D452 admits
+nested enum-shaped `Option`/`Result` C-ABI compositions over direct
+`Str`/`Option[Str]` payload sides (standalone values and list rows) with
+canonical nested `Str`/`Option[Str]` row layouts, owned/LLVM parity, and 20
+`wasm_opt2strres_*`/`wasm_opt2mixedres_*`/`wasm_opt2optstrres_*`/
+`wasm_optres2mixedres_*` exports.
 
 The canonical pipeline is:
 
@@ -459,7 +464,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-31, current D451 suite):
+Measured on the current host (2026-12-31, current D452 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -479,13 +484,13 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 634 |
+| compiler unit tests | 635 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
 | trace cases | 48 |
 | prove cases | 240 |
-| wasm C exports | 652 |
+| wasm C exports | 672 |
 <!-- octo-dev counts end -->
 
 Self-contained verification commands:
@@ -3314,6 +3319,23 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   (D451) keeps worker output print-free so scheduling order never affects
   stdout, prints results in index loops, and covers plain/context workers,
   helper loops, empty counts, and accumulated totals.
+- **Nested enum-shaped `Str`/`Option[Str]` side pitfalls (D452):** keep
+  `OptionStrResult`/`OptionStrResultOption` class arms before generic
+  enum-shaped `EnumOption`/`EnumResult` arms in `abi.rs`, `machine_ir.rs`,
+  and owned `x86_64.rs`; a nested `Result` with a direct `Str` side is
+  admissible as a composite side only when it classifies as `StrResult`,
+  `MixedStrResult`, or `OptionStrResult`, otherwise generated rows have no
+  canonical layout. Owned `emit_enum_side_from_c`/`emit_enum_side_to_c`
+  special-case `OptionStrResult` sides with canonical
+  `{res_tag, opt_tag, ptr, len}` rows, option-tag normalization, ownership
+  transfer/clone, and trailing zeroing; wasm rows are 5 words (40 bytes)
+  for `Option[Option[Result[Str, Str]]]`/
+  `Option[Option[Result[Int, Str]]]`/
+  `Option[Result[Result[Int, Str], Result[Int, Str]]]` with tag order
+  `{outer opt, inner opt, res}` (or `{opt, outer res, inner res}`) and 6
+  words (48 bytes) for `Option[Option[Result[Option[Str], Str]]]` with tag
+  order `{opt, opt, res, opt}`. Host checks must free only active `Str`
+  pointer words, never scalar `Ok` payload words.
 - **Wide scalar struct C-ABI pitfalls (D416):** standalone and list-element
   scalar structs may have any non-empty `Int`/`Bool` field count, while
   `Option`/`Result` payloads and `List[Option[...]]`/`List[Result[...]]`
@@ -3482,7 +3504,10 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D451 is the latest recorded slice (deterministic differential fuzzing expands
+D452 is the latest recorded slice (nested enum-shaped `Option`/`Result`
+C-ABI compositions over direct `Str`/`Option[Str]` payload sides: canonical
+nested `Str`/`Option[Str]` rows, recursive widths, owned/LLVM parity, and
+wasm fixtures), following D451 (deterministic differential fuzzing expands
 from eight to nine families with the `parallel` generator for
 `parallel_map`/context-worker execution, deterministic result printing, empty
 counts, and accumulated totals under `octo-fuzz-v1` replay-token,

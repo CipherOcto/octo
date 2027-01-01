@@ -517,7 +517,7 @@ fn c_abi_user_enum_payload_ty(program: &mir::Program, ty: &Ty) -> bool {
 /// built-in scalar `Option`/`Result` payloads use their two-word row (D419).
 fn c_abi_enum_payload_c_qwords(program: &mir::Program, ty: &Ty) -> usize {
     match ty {
-        Ty::Int | Ty::Bool => 2,
+        Ty::Int | Ty::Bool | Ty::Str => 2,
         Ty::Enum(_) if c_abi_affine_user_enum_ty(program, ty) => {
             c_abi_affine_user_enum_c_qwords(program, ty)
         }
@@ -914,6 +914,7 @@ fn c_abi_tuple_payload_has_affine(program: &mir::Program, ty: &Ty) -> bool {
 fn c_abi_enum_payload_has_affine(program: &mir::Program, ty: &Ty) -> bool {
     fn side_contains_affine(program: &mir::Program, ty: &Ty) -> bool {
         match ty {
+            Ty::Str => true,
             Ty::Enum(_) => c_abi_affine_user_enum_ty(program, ty),
             Ty::Struct(_) => c_abi_affine_struct_ty(program, ty),
             Ty::Tuple(_) => c_abi_affine_tuple_ty(ty, program.defs()),
@@ -957,6 +958,11 @@ fn c_abi_scalar_enum_payload_ty(program: &mir::Program, ty: &Ty) -> bool {
 /// (D327).
 fn c_abi_enum_option_ty(program: &mir::Program, ty: &Ty) -> bool {
     !is_c_abi_pure_scalar_option_chain(ty)
+        && !c_abi_str_option_ty(ty)
+        && !c_abi_nested_str_option_ty(ty)
+        && !c_abi_mixed_result_option_ty(ty)
+        && !c_abi_str_result_option_ty(ty)
+        && !c_abi_option_str_result_option_ty(ty)
         && matches!(ty, Ty::Option(inner)
             if !c_abi_struct_payload_ty(program, inner)
                 && !c_abi_tuple_payload_ty(inner)
@@ -972,6 +978,9 @@ fn c_abi_enum_result_ty(program: &mir::Program, ty: &Ty) -> bool {
         && !c_abi_struct_result_ty(program, ty)
         && !c_abi_tuple_result_ty(ty)
         && !c_abi_vector_result_ty(ty)
+        && !c_abi_str_result_ty(ty)
+        && !c_abi_mixed_str_result_ty(ty)
+        && !c_abi_option_str_result_ty(ty)
         && matches!(ty, Ty::Result(ok, err)
             if c_abi_scalar_enum_payload_ty(program, ok)
                 && c_abi_scalar_enum_payload_ty(program, err))
@@ -17978,6 +17987,20 @@ impl<'a> Emitter<'a> {
                     );
                 }
             }
+            Ty::Str => {
+                let _ = writeln!(self.out, "  mov r10, qword ptr {}", mem(src, src_off));
+                let _ = writeln!(self.out, "  mov r11, qword ptr {}", mem(src, src_off + 8));
+                let _ = writeln!(self.out, "  mov qword ptr {}, r10", mem(dst, dst_off));
+                let _ = writeln!(self.out, "  mov qword ptr {}, r11", mem(dst, dst_off + 8));
+                let _ = writeln!(self.out, "  mov qword ptr {}, 1", mem(dst, dst_off + 16));
+                for word in 3..pad_words {
+                    let _ = writeln!(
+                        self.out,
+                        "  mov qword ptr {}, 0",
+                        mem(dst, dst_off + word * 8)
+                    );
+                }
+            }
             Ty::Enum(_) => {
                 if c_abi_affine_user_enum_ty(self.program, side_ty) {
                     let info = enum_info_ty(self.program, side_ty).expect("validated");
@@ -18038,6 +18061,86 @@ impl<'a> Emitter<'a> {
                         "  mov qword ptr {}, 0",
                         mem(dst, dst_off + word * 8)
                     );
+                }
+                let _ = writeln!(self.out, "{done}:");
+            }
+            Ty::Result(..) if c_abi_option_str_result_ty(side_ty) => {
+                let ok_is_option = c_abi_option_str_result_ok_is_option(side_ty);
+                let err_is_option = c_abi_option_str_result_err_is_option(side_ty);
+                let err_label = self.label(&format!("{prefix}_res_side_err"));
+                let done = self.label(&format!("{prefix}_res_side_done"));
+                let ok_none = self.label(&format!("{prefix}_res_ok_none"));
+                let err_none = self.label(&format!("{prefix}_res_err_none"));
+                let _ = writeln!(self.out, "  mov r8, qword ptr {}", mem(src, src_off));
+                let _ = writeln!(self.out, "  test r8, r8");
+                let _ = writeln!(self.out, "  setne r9b");
+                let _ = writeln!(self.out, "  movzx r9d, r9b");
+                let _ = writeln!(self.out, "  mov qword ptr {}, r9", mem(dst, dst_off));
+                let _ = writeln!(self.out, "  test r9, r9");
+                let _ = writeln!(self.out, "  jne {err_label}");
+                if ok_is_option {
+                    let _ = writeln!(self.out, "  mov r10, qword ptr {}", mem(src, src_off + 8));
+                    let _ = writeln!(self.out, "  test r10, r10");
+                    let _ = writeln!(self.out, "  setne r10b");
+                    let _ = writeln!(self.out, "  movzx r10d, r10b");
+                    let _ = writeln!(self.out, "  mov qword ptr {}, r10", mem(dst, dst_off + 8));
+                    let _ = writeln!(self.out, "  test r10, r10");
+                    let _ = writeln!(self.out, "  jne {ok_none}");
+                    let _ = writeln!(self.out, "  mov r10, qword ptr {}", mem(src, src_off + 16));
+                    let _ = writeln!(self.out, "  mov qword ptr {}, r10", mem(dst, dst_off + 16));
+                    let _ = writeln!(self.out, "  mov r11, qword ptr {}", mem(src, src_off + 24));
+                    let _ = writeln!(self.out, "  mov qword ptr {}, r11", mem(dst, dst_off + 24));
+                    let _ = writeln!(self.out, "  mov qword ptr {}, 1", mem(dst, dst_off + 32));
+                    let _ = writeln!(self.out, "  jmp {done}");
+                    let _ = writeln!(self.out, "{ok_none}:");
+                    for word in 2..5 {
+                        let _ = writeln!(
+                            self.out,
+                            "  mov qword ptr {}, 0",
+                            mem(dst, dst_off + word * 8)
+                        );
+                    }
+                    let _ = writeln!(self.out, "  jmp {done}");
+                } else {
+                    let _ = writeln!(self.out, "  mov r10, qword ptr {}", mem(src, src_off + 16));
+                    let _ = writeln!(self.out, "  mov qword ptr {}, r10", mem(dst, dst_off + 8));
+                    let _ = writeln!(self.out, "  mov r11, qword ptr {}", mem(src, src_off + 24));
+                    let _ = writeln!(self.out, "  mov qword ptr {}, r11", mem(dst, dst_off + 16));
+                    let _ = writeln!(self.out, "  mov qword ptr {}, 1", mem(dst, dst_off + 24));
+                    let _ = writeln!(self.out, "  mov qword ptr {}, 0", mem(dst, dst_off + 32));
+                    let _ = writeln!(self.out, "  jmp {done}");
+                }
+                let _ = writeln!(self.out, "{err_label}:");
+                if err_is_option {
+                    let _ = writeln!(self.out, "  mov r10, qword ptr {}", mem(src, src_off + 8));
+                    let _ = writeln!(self.out, "  test r10, r10");
+                    let _ = writeln!(self.out, "  setne r10b");
+                    let _ = writeln!(self.out, "  movzx r10d, r10b");
+                    let _ = writeln!(self.out, "  mov qword ptr {}, r10", mem(dst, dst_off + 8));
+                    let _ = writeln!(self.out, "  test r10, r10");
+                    let _ = writeln!(self.out, "  jne {err_none}");
+                    let _ = writeln!(self.out, "  mov r10, qword ptr {}", mem(src, src_off + 16));
+                    let _ = writeln!(self.out, "  mov qword ptr {}, r10", mem(dst, dst_off + 16));
+                    let _ = writeln!(self.out, "  mov r11, qword ptr {}", mem(src, src_off + 24));
+                    let _ = writeln!(self.out, "  mov qword ptr {}, r11", mem(dst, dst_off + 24));
+                    let _ = writeln!(self.out, "  mov qword ptr {}, 1", mem(dst, dst_off + 32));
+                    let _ = writeln!(self.out, "  jmp {done}");
+                    let _ = writeln!(self.out, "{err_none}:");
+                    for word in 2..5 {
+                        let _ = writeln!(
+                            self.out,
+                            "  mov qword ptr {}, 0",
+                            mem(dst, dst_off + word * 8)
+                        );
+                    }
+                    let _ = writeln!(self.out, "  jmp {done}");
+                } else {
+                    let _ = writeln!(self.out, "  mov r10, qword ptr {}", mem(src, src_off + 16));
+                    let _ = writeln!(self.out, "  mov qword ptr {}, r10", mem(dst, dst_off + 8));
+                    let _ = writeln!(self.out, "  mov r11, qword ptr {}", mem(src, src_off + 24));
+                    let _ = writeln!(self.out, "  mov qword ptr {}, r11", mem(dst, dst_off + 16));
+                    let _ = writeln!(self.out, "  mov qword ptr {}, 1", mem(dst, dst_off + 24));
+                    let _ = writeln!(self.out, "  mov qword ptr {}, 0", mem(dst, dst_off + 32));
                 }
                 let _ = writeln!(self.out, "{done}:");
             }
@@ -18158,6 +18261,38 @@ impl<'a> Emitter<'a> {
                     );
                 }
             }
+            Ty::Str => {
+                let owned_label = self.label(&format!("{prefix}_str_side_owned"));
+                let ready_label = self.label(&format!("{prefix}_str_side_ready"));
+                let saved_src = self.enum_temp_slot(depth, 0);
+                let saved_dst = self.enum_temp_slot(depth, 1);
+                let _ = writeln!(self.out, "  cmp qword ptr {}, 0", mem(src, src_off + 16));
+                let _ = writeln!(self.out, "  jne {owned_label}");
+                let _ = writeln!(self.out, "  mov qword ptr {saved_src}, {src}");
+                let _ = writeln!(self.out, "  mov qword ptr {saved_dst}, {dst}");
+                let _ = writeln!(self.out, "  mov rdi, qword ptr {}", mem(src, src_off));
+                let _ = writeln!(self.out, "  mov rsi, qword ptr {}", mem(src, src_off + 8));
+                let _ = writeln!(self.out, "  call octo_str_clone@PLT");
+                let _ = writeln!(self.out, "  mov {src}, qword ptr {saved_src}");
+                let _ = writeln!(self.out, "  mov {dst}, qword ptr {saved_dst}");
+                let _ = writeln!(self.out, "  mov qword ptr {}, rax", mem(dst, dst_off));
+                let _ = writeln!(self.out, "  mov r10, qword ptr {}", mem(src, src_off + 8));
+                let _ = writeln!(self.out, "  mov qword ptr {}, r10", mem(dst, dst_off + 8));
+                let _ = writeln!(self.out, "  jmp {ready_label}");
+                let _ = writeln!(self.out, "{owned_label}:");
+                let _ = writeln!(self.out, "  mov r10, qword ptr {}", mem(src, src_off));
+                let _ = writeln!(self.out, "  mov r11, qword ptr {}", mem(src, src_off + 8));
+                let _ = writeln!(self.out, "  mov qword ptr {}, r10", mem(dst, dst_off));
+                let _ = writeln!(self.out, "  mov qword ptr {}, r11", mem(dst, dst_off + 8));
+                let _ = writeln!(self.out, "{ready_label}:");
+                for word in 2..pad_words {
+                    let _ = writeln!(
+                        self.out,
+                        "  mov qword ptr {}, 0",
+                        mem(dst, dst_off + word * 8)
+                    );
+                }
+            }
             Ty::Enum(_) => {
                 if c_abi_affine_user_enum_ty(self.program, side_ty) {
                     let c_words = c_abi_affine_user_enum_c_qwords(self.program, side_ty);
@@ -18234,6 +18369,149 @@ impl<'a> Emitter<'a> {
                     );
                 }
                 let _ = writeln!(self.out, "{done}:");
+            }
+            Ty::Result(..) if c_abi_option_str_result_ty(side_ty) => {
+                let ok_is_option = c_abi_option_str_result_ok_is_option(side_ty);
+                let err_is_option = c_abi_option_str_result_err_is_option(side_ty);
+                let err_label = self.label(&format!("{prefix}_res_side_err"));
+                let done = self.label(&format!("{prefix}_res_side_done"));
+                let ok_none = self.label(&format!("{prefix}_res_ok_none"));
+                let err_none = self.label(&format!("{prefix}_res_err_none"));
+                let saved_src = self.enum_temp_slot(depth, 0);
+                let saved_dst = self.enum_temp_slot(depth, 1);
+                let _ = writeln!(self.out, "  mov r8, qword ptr {}", mem(src, src_off));
+                let _ = writeln!(self.out, "  test r8, r8");
+                let _ = writeln!(self.out, "  setne r9b");
+                let _ = writeln!(self.out, "  movzx r9d, r9b");
+                let _ = writeln!(self.out, "  mov qword ptr {}, r9", mem(dst, dst_off));
+                let _ = writeln!(self.out, "  test r9, r9");
+                let _ = writeln!(self.out, "  jne {err_label}");
+                if ok_is_option {
+                    let _ = writeln!(self.out, "  mov r10, qword ptr {}", mem(src, src_off + 8));
+                    let _ = writeln!(self.out, "  test r10, r10");
+                    let _ = writeln!(self.out, "  setne r10b");
+                    let _ = writeln!(self.out, "  movzx r10d, r10b");
+                    let _ = writeln!(self.out, "  mov qword ptr {}, r10", mem(dst, dst_off + 8));
+                    let _ = writeln!(self.out, "  test r10, r10");
+                    let _ = writeln!(self.out, "  jne {ok_none}");
+                    let _ = writeln!(self.out, "  cmp qword ptr {}, 0", mem(src, src_off + 32));
+                    let clone = self.label(&format!("{prefix}_res_ok_clone"));
+                    let ready = self.label(&format!("{prefix}_res_ok_ready"));
+                    let _ = writeln!(self.out, "  je {clone}");
+                    let _ = writeln!(self.out, "  mov r10, qword ptr {}", mem(src, src_off + 16));
+                    let _ = writeln!(self.out, "  mov qword ptr {}, r10", mem(dst, dst_off + 16));
+                    let _ = writeln!(self.out, "  mov r11, qword ptr {}", mem(src, src_off + 24));
+                    let _ = writeln!(self.out, "  mov qword ptr {}, r11", mem(dst, dst_off + 24));
+                    let _ = writeln!(self.out, "  jmp {ready}");
+                    let _ = writeln!(self.out, "{clone}:");
+                    let _ = writeln!(self.out, "  mov qword ptr {saved_src}, {src}");
+                    let _ = writeln!(self.out, "  mov qword ptr {saved_dst}, {dst}");
+                    let _ = writeln!(self.out, "  mov rdi, qword ptr {}", mem(src, src_off + 16));
+                    let _ = writeln!(self.out, "  mov rsi, qword ptr {}", mem(src, src_off + 24));
+                    let _ = writeln!(self.out, "  call octo_str_clone@PLT");
+                    let _ = writeln!(self.out, "  mov {src}, qword ptr {saved_src}");
+                    let _ = writeln!(self.out, "  mov {dst}, qword ptr {saved_dst}");
+                    let _ = writeln!(self.out, "  mov qword ptr {}, rax", mem(dst, dst_off + 16));
+                    let _ = writeln!(self.out, "  mov r10, qword ptr {}", mem(src, src_off + 24));
+                    let _ = writeln!(self.out, "  mov qword ptr {}, r10", mem(dst, dst_off + 24));
+                    let _ = writeln!(self.out, "{ready}:");
+                    let _ = writeln!(self.out, "  jmp {done}");
+                    let _ = writeln!(self.out, "{ok_none}:");
+                    let _ = writeln!(self.out, "  mov qword ptr {}, 0", mem(dst, dst_off + 16));
+                    let _ = writeln!(self.out, "  mov qword ptr {}, 0", mem(dst, dst_off + 24));
+                    let _ = writeln!(self.out, "  jmp {done}");
+                } else {
+                    let _ = writeln!(self.out, "  mov qword ptr {}, 0", mem(dst, dst_off + 8));
+                    let _ = writeln!(self.out, "  cmp qword ptr {}, 0", mem(src, src_off + 24));
+                    let clone = self.label(&format!("{prefix}_res_ok_clone"));
+                    let ready = self.label(&format!("{prefix}_res_ok_ready"));
+                    let _ = writeln!(self.out, "  je {clone}");
+                    let _ = writeln!(self.out, "  mov r10, qword ptr {}", mem(src, src_off + 8));
+                    let _ = writeln!(self.out, "  mov qword ptr {}, r10", mem(dst, dst_off + 16));
+                    let _ = writeln!(self.out, "  mov r11, qword ptr {}", mem(src, src_off + 16));
+                    let _ = writeln!(self.out, "  mov qword ptr {}, r11", mem(dst, dst_off + 24));
+                    let _ = writeln!(self.out, "  jmp {ready}");
+                    let _ = writeln!(self.out, "{clone}:");
+                    let _ = writeln!(self.out, "  mov qword ptr {saved_src}, {src}");
+                    let _ = writeln!(self.out, "  mov qword ptr {saved_dst}, {dst}");
+                    let _ = writeln!(self.out, "  mov rdi, qword ptr {}", mem(src, src_off + 8));
+                    let _ = writeln!(self.out, "  mov rsi, qword ptr {}", mem(src, src_off + 16));
+                    let _ = writeln!(self.out, "  call octo_str_clone@PLT");
+                    let _ = writeln!(self.out, "  mov {src}, qword ptr {saved_src}");
+                    let _ = writeln!(self.out, "  mov {dst}, qword ptr {saved_dst}");
+                    let _ = writeln!(self.out, "  mov qword ptr {}, rax", mem(dst, dst_off + 16));
+                    let _ = writeln!(self.out, "  mov r10, qword ptr {}", mem(src, src_off + 16));
+                    let _ = writeln!(self.out, "  mov qword ptr {}, r10", mem(dst, dst_off + 24));
+                    let _ = writeln!(self.out, "{ready}:");
+                    let _ = writeln!(self.out, "  jmp {done}");
+                }
+                let _ = writeln!(self.out, "{err_label}:");
+                if err_is_option {
+                    let _ = writeln!(self.out, "  mov r10, qword ptr {}", mem(src, src_off + 8));
+                    let _ = writeln!(self.out, "  test r10, r10");
+                    let _ = writeln!(self.out, "  setne r10b");
+                    let _ = writeln!(self.out, "  movzx r10d, r10b");
+                    let _ = writeln!(self.out, "  mov qword ptr {}, r10", mem(dst, dst_off + 8));
+                    let _ = writeln!(self.out, "  test r10, r10");
+                    let _ = writeln!(self.out, "  jne {err_none}");
+                    let _ = writeln!(self.out, "  cmp qword ptr {}, 0", mem(src, src_off + 32));
+                    let clone = self.label(&format!("{prefix}_res_err_clone"));
+                    let ready = self.label(&format!("{prefix}_res_err_ready"));
+                    let _ = writeln!(self.out, "  je {clone}");
+                    let _ = writeln!(self.out, "  mov r10, qword ptr {}", mem(src, src_off + 16));
+                    let _ = writeln!(self.out, "  mov qword ptr {}, r10", mem(dst, dst_off + 16));
+                    let _ = writeln!(self.out, "  mov r11, qword ptr {}", mem(src, src_off + 24));
+                    let _ = writeln!(self.out, "  mov qword ptr {}, r11", mem(dst, dst_off + 24));
+                    let _ = writeln!(self.out, "  jmp {ready}");
+                    let _ = writeln!(self.out, "{clone}:");
+                    let _ = writeln!(self.out, "  mov qword ptr {saved_src}, {src}");
+                    let _ = writeln!(self.out, "  mov qword ptr {saved_dst}, {dst}");
+                    let _ = writeln!(self.out, "  mov rdi, qword ptr {}", mem(src, src_off + 16));
+                    let _ = writeln!(self.out, "  mov rsi, qword ptr {}", mem(src, src_off + 24));
+                    let _ = writeln!(self.out, "  call octo_str_clone@PLT");
+                    let _ = writeln!(self.out, "  mov {src}, qword ptr {saved_src}");
+                    let _ = writeln!(self.out, "  mov {dst}, qword ptr {saved_dst}");
+                    let _ = writeln!(self.out, "  mov qword ptr {}, rax", mem(dst, dst_off + 16));
+                    let _ = writeln!(self.out, "  mov r10, qword ptr {}", mem(src, src_off + 24));
+                    let _ = writeln!(self.out, "  mov qword ptr {}, r10", mem(dst, dst_off + 24));
+                    let _ = writeln!(self.out, "{ready}:");
+                    let _ = writeln!(self.out, "  jmp {done}");
+                    let _ = writeln!(self.out, "{err_none}:");
+                    let _ = writeln!(self.out, "  mov qword ptr {}, 0", mem(dst, dst_off + 16));
+                    let _ = writeln!(self.out, "  mov qword ptr {}, 0", mem(dst, dst_off + 24));
+                    let _ = writeln!(self.out, "  jmp {done}");
+                } else {
+                    let _ = writeln!(self.out, "  mov qword ptr {}, 0", mem(dst, dst_off + 8));
+                    let _ = writeln!(self.out, "  cmp qword ptr {}, 0", mem(src, src_off + 24));
+                    let clone = self.label(&format!("{prefix}_res_err_clone"));
+                    let ready = self.label(&format!("{prefix}_res_err_ready"));
+                    let _ = writeln!(self.out, "  je {clone}");
+                    let _ = writeln!(self.out, "  mov r10, qword ptr {}", mem(src, src_off + 8));
+                    let _ = writeln!(self.out, "  mov qword ptr {}, r10", mem(dst, dst_off + 16));
+                    let _ = writeln!(self.out, "  mov r11, qword ptr {}", mem(src, src_off + 16));
+                    let _ = writeln!(self.out, "  mov qword ptr {}, r11", mem(dst, dst_off + 24));
+                    let _ = writeln!(self.out, "  jmp {ready}");
+                    let _ = writeln!(self.out, "{clone}:");
+                    let _ = writeln!(self.out, "  mov qword ptr {saved_src}, {src}");
+                    let _ = writeln!(self.out, "  mov qword ptr {saved_dst}, {dst}");
+                    let _ = writeln!(self.out, "  mov rdi, qword ptr {}", mem(src, src_off + 8));
+                    let _ = writeln!(self.out, "  mov rsi, qword ptr {}", mem(src, src_off + 16));
+                    let _ = writeln!(self.out, "  call octo_str_clone@PLT");
+                    let _ = writeln!(self.out, "  mov {src}, qword ptr {saved_src}");
+                    let _ = writeln!(self.out, "  mov {dst}, qword ptr {saved_dst}");
+                    let _ = writeln!(self.out, "  mov qword ptr {}, rax", mem(dst, dst_off + 16));
+                    let _ = writeln!(self.out, "  mov r10, qword ptr {}", mem(src, src_off + 16));
+                    let _ = writeln!(self.out, "  mov qword ptr {}, r10", mem(dst, dst_off + 24));
+                    let _ = writeln!(self.out, "{ready}:");
+                }
+                let _ = writeln!(self.out, "{done}:");
+                for word in 4..pad_words {
+                    let _ = writeln!(
+                        self.out,
+                        "  mov qword ptr {}, 0",
+                        mem(dst, dst_off + word * 8)
+                    );
+                }
             }
             Ty::Result(ok, err) => {
                 let err_label = self.label(&format!("{prefix}_res_side_err"));

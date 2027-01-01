@@ -569,9 +569,8 @@ fn is_c_abi_safe_enum_option_side(ty: &Type) -> bool {
         Type::Int | Type::Bool => {
             depth == 1 || matches!(ty, Type::Option(_)) && is_c_abi_nested_scalar_option(ty)
         }
-        Type::Result(ok, err) => {
-            is_c_abi_safe_enum_composite_side(ok) && is_c_abi_safe_enum_composite_side(err)
-        }
+        Type::Str => depth == 1,
+        Type::Result(ok, err) => is_c_abi_safe_enum_result_composition(current, ok, err),
         Type::Enum { .. } => true,
         Type::Struct { .. } if is_c_abi_struct_payload(current) => true,
         Type::Tuple(_) if is_c_abi_tuple_payload(current) => true,
@@ -586,16 +585,31 @@ fn is_c_abi_safe_enum_option_side(ty: &Type) -> bool {
 /// or recursively nested scalar `Result`s over those.
 fn is_c_abi_safe_enum_composite_side(ty: &Type) -> bool {
     match ty {
-        Type::Int | Type::Bool | Type::Enum { .. } => true,
+        Type::Int | Type::Bool | Type::Str | Type::Enum { .. } => true,
         Type::Struct { .. } if is_c_abi_struct_payload(ty) => true,
         Type::Tuple(_) if is_c_abi_tuple_payload(ty) => true,
         Type::Vector { .. } if is_c_abi_scalar_vector(ty) => true,
         Type::Option(_) => is_c_abi_safe_enum_option_side(ty),
-        Type::Result(ok, err) => {
-            is_c_abi_safe_enum_composite_side(ok) && is_c_abi_safe_enum_composite_side(err)
-        }
+        Type::Result(ok, err) => is_c_abi_safe_enum_result_composition(ty, ok, err),
         _ => false,
     }
+}
+
+/// True for a nested `Result` composition used as a composite side (D425,
+/// D452): both sides must be safe composite sides, and a plain `Str` side is
+/// only admitted when the `Result` itself is one of the dedicated
+/// `StrResult`/`MixedStrResult`/`OptionStrResult` classes so its C row keeps
+/// that class's canonical layout and named type.
+fn is_c_abi_safe_enum_result_composition(ty: &Type, ok: &Type, err: &Type) -> bool {
+    if (*ok == Type::Str || *err == Type::Str)
+        && !matches!(
+            c_abi_class(ty),
+            AbiClass::StrResult | AbiClass::MixedStrResult | AbiClass::OptionStrResult
+        )
+    {
+        return false;
+    }
+    is_c_abi_safe_enum_composite_side(ok) && is_c_abi_safe_enum_composite_side(err)
 }
 
 fn is_c_abi_pure_scalar_option_chain(ty: &Type) -> bool {
@@ -616,9 +630,7 @@ fn is_c_abi_scalar_enum_payload(ty: &Type) -> bool {
         Type::Tuple(_) if is_c_abi_tuple_payload(ty) => true,
         Type::Vector { .. } if is_c_abi_scalar_vector(ty) => true,
         Type::Option(_) => is_c_abi_safe_enum_option_side(ty),
-        Type::Result(ok, err) => {
-            is_c_abi_safe_enum_composite_side(ok) && is_c_abi_safe_enum_composite_side(err)
-        }
+        Type::Result(ok, err) => is_c_abi_safe_enum_result_composition(ty, ok, err),
         _ => false,
     }
 }
@@ -679,6 +691,7 @@ fn is_c_abi_scalar_user_enum_list_payload(ty: &Type) -> bool {
 fn is_c_abi_affine_user_enum_payload(ty: &Type) -> bool {
     fn side_contains_affine_enum(ty: &Type) -> bool {
         match ty {
+            Type::Str => true,
             Type::Enum { .. } => is_c_abi_affine_user_enum(ty),
             Type::Struct { .. } => is_c_abi_affine_struct(ty),
             Type::Tuple(_) => is_c_abi_affine_tuple(ty),
@@ -878,10 +891,10 @@ fn c_abi_class(ty: &Type) -> AbiClass {
                 AbiClass::StructResult
             } else if is_c_abi_scalar_vector_payload(ok) && is_c_abi_scalar_vector_payload(err) {
                 AbiClass::VectorResult
-            } else if is_c_abi_scalar_enum_payload(ok) && is_c_abi_scalar_enum_payload(err) {
-                AbiClass::EnumResult
             } else if is_c_abi_option_str_result(ty) {
                 AbiClass::OptionStrResult
+            } else if is_c_abi_scalar_enum_payload(ok) && is_c_abi_scalar_enum_payload(err) {
+                AbiClass::EnumResult
             } else {
                 AbiClass::Unsupported
             }

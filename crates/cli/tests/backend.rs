@@ -38605,3 +38605,573 @@ rows
 "##;
     assert_eq!(stdout(&llvm_run), expected);
 }
+
+#[test]
+fn owned_library_exports_nested_affine_enum_side_compositions_and_lists() {
+    let temp = TempDir::new("library-nested-affine-enum-sides");
+    let source = temp.path().join("owned_nested_affine_enum.octo");
+    fs::write(&source, r#"export "C" def up_str_echo(x: Option[Option[Result[Str, Str]]]) -> Option[Option[Result[Str, Str]]]:
+    return x
+
+export "C" def up_str_make(which: Int) -> Option[Option[Result[Str, Str]]]:
+    if which == 0:
+        return Some(Some(Ok("ok" + "0")))
+    if which == 1:
+        e: Result[Str, Str] = Err("bad" + "1")
+        return Some(Some(e))
+    if which == 2:
+        inner: Option[Result[Str, Str]] = None
+        return Some(inner)
+    return None
+
+export "C" def up_str_code(x: Option[Option[Result[Str, Str]]]) -> Int:
+    match x:
+        case Some(a):
+            match a:
+                case Some(b):
+                    match b:
+                        case Ok(s):
+                            return 10 + len(s)
+                        case Err(e):
+                            return 20 + len(e)
+                case None:
+                    return 2
+        case None:
+            return 1
+
+export "C" def up_str_rows_echo(xs: List[Option[Option[Result[Str, Str]]]]) -> List[Option[Option[Result[Str, Str]]]]:
+    return xs
+
+export "C" def up_str_rows_make() -> List[Option[Option[Result[Str, Str]]]]:
+    empty: Option[Result[Str, Str]] = None
+    rows: List[Option[Option[Result[Str, Str]]]] = [Some(Some(Ok("a" + "b"))), Some(Some(Err("c" + "d"))), Some(empty), None]
+    return rows
+
+export "C" def up_mixed_echo(x: Option[Option[Result[Int, Str]]]) -> Option[Option[Result[Int, Str]]]:
+    return x
+
+export "C" def up_mixed_make(which: Int) -> Option[Option[Result[Int, Str]]]:
+    if which == 0:
+        return Some(Some(Ok(7)))
+    if which == 1:
+        e: Result[Int, Str] = Err("miss" + "!")
+        return Some(Some(e))
+    if which == 2:
+        inner: Option[Result[Int, Str]] = None
+        return Some(inner)
+    return None
+
+export "C" def up_mixed_code(x: Option[Option[Result[Int, Str]]]) -> Int:
+    match x:
+        case Some(a):
+            match a:
+                case Some(b):
+                    match b:
+                        case Ok(n):
+                            return n
+                        case Err(e):
+                            return 100 + len(e)
+                case None:
+                    return 2
+        case None:
+            return 1
+
+export "C" def up_opt_echo(x: Option[Option[Result[Option[Str], Str]]]) -> Option[Option[Result[Option[Str], Str]]]:
+    return x
+
+export "C" def up_opt_make(which: Int) -> Option[Option[Result[Option[Str], Str]]]:
+    if which == 0:
+        return Some(Some(Ok(Some("hey" + "!"))))
+    if which == 1:
+        o: Option[Str] = None
+        r: Result[Option[Str], Str] = Ok(o)
+        return Some(Some(r))
+    if which == 2:
+        return Some(Some(Err("nope" + "?")))
+    return None
+
+export "C" def up_opt_code(x: Option[Option[Result[Option[Str], Str]]]) -> Int:
+    match x:
+        case Some(a):
+            match a:
+                case Some(b):
+                    match b:
+                        case Ok(v):
+                            match v:
+                                case Some(s):
+                                    return 50 + len(s)
+                                case None:
+                                    return 3
+                        case Err(e):
+                            return 200 + len(e)
+                case None:
+                    return 2
+        case None:
+            return 1
+"#)
+        .expect("write nested affine enum side library fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let owned_archive = temp.path().join("libnestedaffown.a");
+    let llvm_archive = temp.path().join("libnestedaffllvm.a");
+    for (backend, archive) in [(Some("owned"), &owned_archive), (None, &llvm_archive)] {
+        let build = octo(backend)
+            .args([
+                "build",
+                source_str,
+                "--library",
+                "-o",
+                archive.to_str().unwrap(),
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "library build failed: {}",
+            stderr(&build)
+        );
+    }
+    let runtime = host_runtime(&temp);
+    assert!(runtime.exists());
+    let host_source = temp.path().join("host.rs");
+    fs::write(&host_source, r#"#[repr(C)]
+#[derive(Clone, Copy)]
+struct W5 { w: [i64; 5] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct W6 { w: [i64; 6] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct W5List { ptr: *mut W5, len: i64 }
+unsafe extern "C" {
+    fn octo_alloc(size: i64) -> *mut u8;
+    fn octo_free(ptr: *mut u8);
+    fn octo_runtime_finish();
+    fn up_str_echo(x: W5) -> W5;
+    fn up_str_make(which: i64) -> W5;
+    fn up_str_code(x: W5) -> i64;
+    fn up_str_rows_echo(xs: W5List) -> W5List;
+    fn up_str_rows_make() -> W5List;
+    fn up_mixed_echo(x: W5) -> W5;
+    fn up_mixed_make(which: i64) -> W5;
+    fn up_mixed_code(x: W5) -> i64;
+    fn up_opt_echo(x: W6) -> W6;
+    fn up_opt_make(which: i64) -> W6;
+    fn up_opt_code(x: W6) -> i64;
+}
+fn own(bytes: &[u8]) -> (i64, i64) {
+    let ptr = unsafe { octo_alloc(bytes.len() as i64) };
+    if !bytes.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len()) };
+    }
+    (ptr as i64, bytes.len() as i64)
+}
+fn take(ptr: i64, len: i64) -> String {
+    let bytes = if len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(ptr as *const u8, len as usize) }.to_vec()
+    };
+    unsafe { octo_free(ptr as *mut u8) };
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+fn str_row(inner: i64, tag: i64, bytes: &[u8]) -> W5 {
+    let (ptr, len) = own(bytes);
+    W5 { w: [0, inner, tag, ptr, len] }
+}
+fn str_rows(rows: &[W5]) -> W5List {
+    let ptr = unsafe { octo_alloc((rows.len() * 40) as i64) } as *mut W5;
+    for (index, row) in rows.iter().enumerate() {
+        unsafe { ptr.add(index).write(*row) };
+    }
+    W5List { ptr, len: rows.len() as i64 }
+}
+fn show_str(w: &W5) -> String {
+    if w.w[0] != 0 { return "none".to_string(); }
+    if w.w[1] != 0 { return "some-none".to_string(); }
+    format!("{}:{}", if w.w[2] == 0 { "ok" } else { "err" }, take(w.w[3], w.w[4]))
+}
+fn show_mixed(w: &W5) -> String {
+    if w.w[0] != 0 { return "none".to_string(); }
+    if w.w[1] != 0 { return "some-none".to_string(); }
+    if w.w[2] == 0 { format!("ok:{}", w.w[3]) } else { format!("err:{}", take(w.w[3], w.w[4])) }
+}
+fn show_opt(w: &W6) -> String {
+    if w.w[0] != 0 { return "none".to_string(); }
+    if w.w[1] != 0 { return "some-none".to_string(); }
+    if w.w[2] == 0 {
+        if w.w[3] == 0 { format!("ok-some:{}", take(w.w[4], w.w[5])) } else { "ok-none".to_string() }
+    } else {
+        format!("err:{}", take(w.w[4], w.w[5]))
+    }
+}
+fn take_str_rows(list: W5List) -> String {
+    let rows: Vec<W5> = if list.len == 0 { Vec::new() } else { unsafe { std::slice::from_raw_parts(list.ptr, list.len as usize) }.to_vec() };
+    if !list.ptr.is_null() { unsafe { octo_free(list.ptr as *mut u8) }; }
+    rows.iter().map(show_str).collect::<Vec<_>>().join(";")
+}
+fn main() {
+    unsafe {
+    println!("str_echo_ok={}", show_str(&up_str_echo(str_row(0, 0, b"abc"))));
+    println!("str_echo_err={}", show_str(&up_str_echo(str_row(0, 1, b"bad"))));
+    println!("str_echo_some_none={}", show_str(&up_str_echo(W5 { w: [0, 1, 0, 0, 0] })));
+    println!("str_echo_none={}", show_str(&up_str_echo(W5 { w: [1, 0, 0, 0, 0] })));
+    for which in 0..4 {
+        println!("str_m{which}={}", show_str(&up_str_make(which)));
+        println!("str_c{which}={}", up_str_code(up_str_make(which)));
+    }
+    println!("str_rows_make={}", take_str_rows(up_str_rows_make()));
+    let rows = str_rows(&[str_row(0, 0, b"ab"), str_row(0, 1, b"cd"), W5 { w: [0, 1, 0, 0, 0] }, W5 { w: [1, 0, 0, 0, 0] }]);
+    println!("str_rows_echo={}", take_str_rows(up_str_rows_echo(rows)));
+    println!("mixed_echo_ok={}", show_mixed(&up_mixed_echo(W5 { w: [0, 0, 0, 7, 0] })));
+    println!("mixed_echo_err={}", show_mixed(&up_mixed_echo(str_row(0, 1, b"miss!"))));
+    println!("mixed_echo_some_none={}", show_mixed(&up_mixed_echo(W5 { w: [0, 1, 0, 0, 0] })));
+    println!("mixed_echo_none={}", show_mixed(&up_mixed_echo(W5 { w: [1, 0, 0, 0, 0] })));
+    for which in 0..4 {
+        println!("mixed_m{which}={}", show_mixed(&up_mixed_make(which)));
+        println!("mixed_c{which}={}", up_mixed_code(up_mixed_make(which)));
+    }
+    let (hp, hl) = own(b"hey!");
+    println!("opt_echo_ok_some={}", show_opt(&up_opt_echo(W6 { w: [0, 0, 0, 0, hp, hl] })));
+    println!("opt_echo_ok_none={}", show_opt(&up_opt_echo(W6 { w: [0, 0, 0, 1, 0, 0] })));
+    let (np, nl) = own(b"nope?");
+    println!("opt_echo_err={}", show_opt(&up_opt_echo(W6 { w: [0, 0, 1, 0, np, nl] })));
+    println!("opt_echo_some_none={}", show_opt(&up_opt_echo(W6 { w: [0, 1, 0, 0, 0, 0] })));
+    println!("opt_echo_none={}", show_opt(&up_opt_echo(W6 { w: [1, 0, 0, 0, 0, 0] })));
+    for which in 0..4 {
+        println!("opt_m{which}={}", show_opt(&up_opt_make(which)));
+        println!("opt_c{which}={}", up_opt_code(up_opt_make(which)));
+    }
+    octo_runtime_finish();
+    }
+}
+"#)
+        .expect("write nested affine enum side host fixture");
+    let owned_host = compile_host_exe(&host_source, &temp, "static=nestedaffown", "host-owned");
+    let llvm_host = compile_host_exe(&host_source, &temp, "static=nestedaffllvm", "host-llvm");
+    let owned_ran = Command::new(&owned_host).output().expect("owned host runs");
+    let llvm_ran = Command::new(&llvm_host).output().expect("llvm host runs");
+    assert_eq!(
+        owned_ran.status.code(),
+        Some(0),
+        "owned stderr: {}",
+        stderr(&owned_ran)
+    );
+    assert_eq!(stderr(&owned_ran), "");
+    assert_eq!(
+        llvm_ran.status.code(),
+        Some(0),
+        "llvm stderr: {}",
+        stderr(&llvm_ran)
+    );
+    assert_eq!(stderr(&llvm_ran), "");
+    assert_eq!(
+        stdout(&owned_ran),
+        stdout(&llvm_ran),
+        "owned and LLVM library host outputs differ"
+    );
+    let expected = concat!(
+        "str_echo_ok=ok:abc\n",
+        "str_echo_err=err:bad\n",
+        "str_echo_some_none=some-none\n",
+        "str_echo_none=none\n",
+        "str_m0=ok:ok0\n",
+        "str_c0=13\n",
+        "str_m1=err:bad1\n",
+        "str_c1=24\n",
+        "str_m2=some-none\n",
+        "str_c2=2\n",
+        "str_m3=none\n",
+        "str_c3=1\n",
+        "str_rows_make=ok:ab;err:cd;some-none;none\n",
+        "str_rows_echo=ok:ab;err:cd;some-none;none\n",
+        "mixed_echo_ok=ok:7\n",
+        "mixed_echo_err=err:miss!\n",
+        "mixed_echo_some_none=some-none\n",
+        "mixed_echo_none=none\n",
+        "mixed_m0=ok:7\n",
+        "mixed_c0=7\n",
+        "mixed_m1=err:miss!\n",
+        "mixed_c1=105\n",
+        "mixed_m2=some-none\n",
+        "mixed_c2=2\n",
+        "mixed_m3=none\n",
+        "mixed_c3=1\n",
+        "opt_echo_ok_some=ok-some:hey!\n",
+        "opt_echo_ok_none=ok-none\n",
+        "opt_echo_err=err:nope?\n",
+        "opt_echo_some_none=some-none\n",
+        "opt_echo_none=none\n",
+        "opt_m0=ok-some:hey!\n",
+        "opt_c0=54\n",
+        "opt_m1=ok-none\n",
+        "opt_c1=3\n",
+        "opt_m2=err:nope?\n",
+        "opt_c2=205\n",
+        "opt_m3=none\n",
+        "opt_c3=1\n",
+    );
+    assert_eq!(stdout(&owned_ran), expected);
+    assert_eq!(stdout(&llvm_ran), expected);
+}
+
+#[test]
+fn owned_extern_c_nested_affine_enum_side_compositions_match_llvm() {
+    let temp = TempDir::new("extern-nested-affine-enum-sides");
+    let bridge_source = temp.path().join("bridge.rs");
+    fs::write(&bridge_source, r#"#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct W5 { pub w: [i64; 5] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct W6 { pub w: [i64; 6] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct W5List { pub ptr: *mut W5, pub len: i64 }
+unsafe extern "C" {
+    fn octo_alloc(size: i64) -> *mut u8;
+    fn octo_free(ptr: *mut u8);
+}
+fn own(bytes: &[u8]) -> (i64, i64) {
+    let ptr = unsafe { octo_alloc(bytes.len() as i64) };
+    if !bytes.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len()) };
+    }
+    (ptr as i64, bytes.len() as i64)
+}
+fn take(ptr: i64, len: i64) -> i64 {
+    if len != 0 {
+        unsafe { std::slice::from_raw_parts(ptr as *const u8, len as usize) };
+    }
+    unsafe { octo_free(ptr as *mut u8) };
+    len
+}
+fn str_row(inner: i64, tag: i64, bytes: &[u8]) -> W5 {
+    let (ptr, len) = own(bytes);
+    W5 { w: [0, inner, tag, ptr, len] }
+}
+fn str_rows(rows: &[W5]) -> W5List {
+    let ptr = unsafe { octo_alloc((rows.len() * 40) as i64) } as *mut W5;
+    for (index, row) in rows.iter().enumerate() {
+        unsafe { ptr.add(index).write(*row) };
+    }
+    W5List { ptr, len: rows.len() as i64 }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_up_str_make(which: i64) -> W5 {
+    match which {
+        0 => str_row(0, 0, b"ok0"),
+        1 => str_row(0, 1, b"bad1"),
+        2 => W5 { w: [0, 1, 0, 0, 0] },
+        _ => W5 { w: [1, 0, 0, 0, 0] },
+    }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_up_str_echo(x: W5) -> W5 { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_up_str_code(x: W5) -> i64 {
+    if x.w[0] != 0 { return 1; }
+    if x.w[1] != 0 { return 2; }
+    if x.w[2] == 0 { 10 + take(x.w[3], x.w[4]) } else { 20 + take(x.w[3], x.w[4]) }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_up_str_rows_make() -> W5List {
+    str_rows(&[str_row(0, 0, b"ab"), str_row(0, 1, b"cd"), W5 { w: [0, 1, 0, 0, 0] }, W5 { w: [1, 0, 0, 0, 0] }])
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_up_str_rows_echo(xs: W5List) -> W5List { xs }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_up_mixed_make(which: i64) -> W5 {
+    match which {
+        0 => W5 { w: [0, 0, 0, 7, 0] },
+        1 => str_row(0, 1, b"miss!"),
+        2 => W5 { w: [0, 1, 0, 0, 0] },
+        _ => W5 { w: [1, 0, 0, 0, 0] },
+    }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_up_mixed_echo(x: W5) -> W5 { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_up_mixed_code(x: W5) -> i64 {
+    if x.w[0] != 0 { return 1; }
+    if x.w[1] != 0 { return 2; }
+    if x.w[2] == 0 { x.w[3] } else { 100 + take(x.w[3], x.w[4]) }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_up_opt_make(which: i64) -> W6 {
+    match which {
+        0 => { let (ptr, len) = own(b"hey!"); W6 { w: [0, 0, 0, 0, ptr, len] } }
+        1 => W6 { w: [0, 0, 0, 1, 0, 0] },
+        2 => { let (ptr, len) = own(b"nope?"); W6 { w: [0, 0, 1, 0, ptr, len] } }
+        _ => W6 { w: [1, 0, 0, 0, 0, 0] },
+    }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_up_opt_echo(x: W6) -> W6 { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_up_opt_code(x: W6) -> i64 {
+    if x.w[0] != 0 { return 1; }
+    if x.w[1] != 0 { return 2; }
+    if x.w[2] == 0 {
+        if x.w[3] == 0 { 50 + take(x.w[4], x.w[5]) } else { 3 }
+    } else {
+        200 + take(x.w[4], x.w[5])
+    }
+}
+"#)
+        .expect("write nested affine enum side bridge fixture");
+    let bridge = temp.path().join("libnestedaffbridge.so");
+    compile_bridge_cdylib(&bridge_source, &bridge);
+    let source = temp.path().join("nested_affine_enum.octo");
+    fs::write(&source, r#"extern "C":
+    def rs_up_str_make(which: Int) -> Option[Option[Result[Str, Str]]]
+    def rs_up_str_echo(x: Option[Option[Result[Str, Str]]]) -> Option[Option[Result[Str, Str]]]
+    def rs_up_str_code(x: Option[Option[Result[Str, Str]]]) -> Int
+    def rs_up_str_rows_make() -> List[Option[Option[Result[Str, Str]]]]
+    def rs_up_str_rows_echo(xs: List[Option[Option[Result[Str, Str]]]]) -> List[Option[Option[Result[Str, Str]]]]
+    def rs_up_mixed_make(which: Int) -> Option[Option[Result[Int, Str]]]
+    def rs_up_mixed_echo(x: Option[Option[Result[Int, Str]]]) -> Option[Option[Result[Int, Str]]]
+    def rs_up_mixed_code(x: Option[Option[Result[Int, Str]]]) -> Int
+    def rs_up_opt_make(which: Int) -> Option[Option[Result[Option[Str], Str]]]
+    def rs_up_opt_echo(x: Option[Option[Result[Option[Str], Str]]]) -> Option[Option[Result[Option[Str], Str]]]
+    def rs_up_opt_code(x: Option[Option[Result[Option[Str], Str]]]) -> Int
+
+def show_str(x: Option[Option[Result[Str, Str]]]):
+    match x:
+        case Some(a):
+            match a:
+                case Some(b):
+                    match b:
+                        case Ok(s):
+                            print("ok:" + s)
+                        case Err(e):
+                            print("err:" + e)
+                case None:
+                    print("some-none")
+        case None:
+            print("none")
+
+def show_str_rows(rows: List[Option[Option[Result[Str, Str]]]]):
+    for i in 0..len(rows):
+        r: Option[Option[Result[Str, Str]]] = rows[i].clone()
+        show_str(r)
+
+def show_mixed(x: Option[Option[Result[Int, Str]]]):
+    match x:
+        case Some(a):
+            match a:
+                case Some(b):
+                    match b:
+                        case Ok(n):
+                            print(n)
+                        case Err(e):
+                            print("err:" + e)
+                case None:
+                    print("some-none")
+        case None:
+            print("none")
+
+def show_opt(x: Option[Option[Result[Option[Str], Str]]]):
+    match x:
+        case Some(a):
+            match a:
+                case Some(b):
+                    match b:
+                        case Ok(v):
+                            match v:
+                                case Some(s):
+                                    print("ok-some:" + s)
+                                case None:
+                                    print("ok-none")
+                        case Err(e):
+                            print("err:" + e)
+                case None:
+                    print("some-none")
+        case None:
+            print("none")
+
+def main():
+    for k in 0..4:
+        show_str(rs_up_str_make(k))
+        show_str(rs_up_str_echo(rs_up_str_make(k)))
+        print(rs_up_str_code(rs_up_str_make(k)))
+    show_str_rows(rs_up_str_rows_make())
+    empty: Option[Result[Str, Str]] = None
+    rows: List[Option[Option[Result[Str, Str]]]] = [Some(Some(Ok("a" + "b"))), Some(Some(Err("c" + "d"))), Some(empty), None]
+    show_str_rows(rs_up_str_rows_echo(rows))
+    for k in 0..4:
+        show_mixed(rs_up_mixed_make(k))
+        show_mixed(rs_up_mixed_echo(rs_up_mixed_make(k)))
+        print(rs_up_mixed_code(rs_up_mixed_make(k)))
+    for k in 0..4:
+        show_opt(rs_up_opt_make(k))
+        show_opt(rs_up_opt_echo(rs_up_opt_make(k)))
+        print(rs_up_opt_code(rs_up_opt_make(k)))
+"#)
+        .expect("write nested affine enum side extern fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let bridge_str = bridge.to_str().expect("utf-8 path");
+    let llvm_run = octo(None)
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("llvm run starts");
+    let owned_run = octo(Some("owned"))
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("owned run starts");
+    assert_eq!(
+        owned_run.status.code(),
+        llvm_run.status.code(),
+        "exit mismatch; owned stderr: {}",
+        stderr(&owned_run)
+    );
+    assert_eq!(stdout(&owned_run), stdout(&llvm_run), "stdout mismatch");
+    assert_eq!(stderr(&owned_run), stderr(&llvm_run), "stderr mismatch");
+    let expected = concat!(
+        "ok:ok0\n",
+        "ok:ok0\n",
+        "13\n",
+        "err:bad1\n",
+        "err:bad1\n",
+        "24\n",
+        "some-none\n",
+        "some-none\n",
+        "2\n",
+        "none\n",
+        "none\n",
+        "1\n",
+        "ok:ab\n",
+        "err:cd\n",
+        "some-none\n",
+        "none\n",
+        "ok:ab\n",
+        "err:cd\n",
+        "some-none\n",
+        "none\n",
+        "7\n",
+        "7\n",
+        "7\n",
+        "err:miss!\n",
+        "err:miss!\n",
+        "105\n",
+        "some-none\n",
+        "some-none\n",
+        "2\n",
+        "none\n",
+        "none\n",
+        "1\n",
+        "ok-some:hey!\n",
+        "ok-some:hey!\n",
+        "54\n",
+        "ok-none\n",
+        "ok-none\n",
+        "3\n",
+        "err:nope?\n",
+        "err:nope?\n",
+        "205\n",
+        "none\n",
+        "none\n",
+        "1\n",
+    );
+    assert_eq!(stdout(&owned_run), expected);
+    assert_eq!(stdout(&llvm_run), expected);
+}

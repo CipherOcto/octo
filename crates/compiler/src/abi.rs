@@ -361,12 +361,12 @@ pub(crate) fn c_abi_class(ty: &Ty) -> CAbiClass {
                 && is_c_abi_scalar_vector_payload_type(err)
             {
                 CAbiClass::VectorResult
+            } else if c_abi_option_str_result_shape(ty).is_some() {
+                CAbiClass::OptionStrResult
             } else if is_c_abi_scalar_enum_payload_type(ok)
                 && is_c_abi_scalar_enum_payload_type(err)
             {
                 CAbiClass::EnumResult
-            } else if c_abi_option_str_result_shape(ty).is_some() {
-                CAbiClass::OptionStrResult
             } else {
                 CAbiClass::Unsupported
             }
@@ -885,9 +885,8 @@ pub(crate) fn is_c_abi_safe_enum_option_side(ty: &Ty) -> bool {
     }
     match current {
         Ty::Int | Ty::Bool => depth == 1 || c_abi_nested_scalar_option_depth(ty).is_some(),
-        Ty::Result(ok, err) => {
-            is_c_abi_safe_enum_composite_side(ok) && is_c_abi_safe_enum_composite_side(err)
-        }
+        Ty::Str => depth == 1,
+        Ty::Result(ok, err) => is_c_abi_safe_enum_result_composition(current, ok, err),
         Ty::Enum(_) | Ty::Struct(_) => true,
         Ty::Tuple(_) if is_c_abi_tuple_type(current) => true,
         Ty::Vector(..) if is_c_abi_scalar_vector_type(current) => true,
@@ -902,15 +901,30 @@ pub(crate) fn is_c_abi_safe_enum_option_side(ty: &Ty) -> bool {
 /// over those.
 pub(crate) fn is_c_abi_safe_enum_composite_side(ty: &Ty) -> bool {
     match ty {
-        Ty::Int | Ty::Bool | Ty::Enum(_) | Ty::Struct(_) => true,
+        Ty::Int | Ty::Bool | Ty::Str | Ty::Enum(_) | Ty::Struct(_) => true,
         Ty::Tuple(_) if is_c_abi_tuple_type(ty) => true,
         Ty::Vector(..) if is_c_abi_scalar_vector_type(ty) => true,
         Ty::Option(_) => is_c_abi_safe_enum_option_side(ty),
-        Ty::Result(ok, err) => {
-            is_c_abi_safe_enum_composite_side(ok) && is_c_abi_safe_enum_composite_side(err)
-        }
+        Ty::Result(ok, err) => is_c_abi_safe_enum_result_composition(ty, ok, err),
         _ => false,
     }
+}
+
+/// True for a nested `Result` composition used as a composite side (D425,
+/// D452): both sides must be safe composite sides, and a plain `Str` side is
+/// only admitted when the `Result` itself is one of the dedicated
+/// `StrResult`/`MixedStrResult`/`OptionStrResult` classes so its C row keeps
+/// that class's canonical layout and named type.
+fn is_c_abi_safe_enum_result_composition(ty: &Ty, ok: &Ty, err: &Ty) -> bool {
+    if (*ok == Ty::Str || *err == Ty::Str)
+        && !matches!(
+            c_abi_class(ty),
+            CAbiClass::StrResult | CAbiClass::MixedStrResult | CAbiClass::OptionStrResult
+        )
+    {
+        return false;
+    }
+    is_c_abi_safe_enum_composite_side(ok) && is_c_abi_safe_enum_composite_side(err)
 }
 
 /// True when `ty` is a non-empty `Option` chain whose innermost payload is a
@@ -944,9 +958,7 @@ fn is_c_abi_scalar_enum_payload_type(ty: &Ty) -> bool {
         Ty::Tuple(_) if is_c_abi_tuple_type(ty) => true,
         Ty::Vector(..) if is_c_abi_scalar_vector_type(ty) => true,
         Ty::Option(_) => is_c_abi_safe_enum_option_side(ty),
-        Ty::Result(ok, err) => {
-            is_c_abi_safe_enum_composite_side(ok) && is_c_abi_safe_enum_composite_side(err)
-        }
+        Ty::Result(ok, err) => is_c_abi_safe_enum_result_composition(ty, ok, err),
         _ => false,
     }
 }
@@ -1331,7 +1343,7 @@ pub(crate) fn is_c_abi_user_enum_list_payload_type(ty: &Ty, defs: TypeDefs<'_>) 
 /// for non-scalar `Result`).
 pub(crate) fn c_abi_enum_payload_c_words(ty: &Ty, defs: TypeDefs<'_>) -> Option<usize> {
     match ty {
-        Ty::Int | Ty::Bool => Some(2),
+        Ty::Int | Ty::Bool | Ty::Str => Some(2),
         Ty::Enum(_) if is_c_abi_affine_user_enum_type(ty, defs) => {
             c_abi_affine_user_enum_c_words(ty, defs)
         }
@@ -2295,11 +2307,31 @@ mod tests {
             c_abi_class(&option(list(result(Ty::Str, Ty::Str)))),
             CAbiClass::ListOption
         );
+        // D452: Str-bearing nested Result sides compose inside enum-shaped
+        // Option rows once each inner Result keeps a dedicated Str class.
+        let nested_mixed_res = option(result(result(Ty::Int, Ty::Str), result(Ty::Int, Ty::Str)));
+        assert_eq!(c_abi_class(&nested_mixed_res), CAbiClass::EnumOption);
+        assert_eq!(c_abi_enum_option_c_words(&nested_mixed_res, defs), Some(5));
+        let opt2_str_res = option(option(result(Ty::Str, Ty::Str)));
+        assert_eq!(c_abi_class(&opt2_str_res), CAbiClass::EnumOption);
+        assert_eq!(c_abi_enum_option_c_words(&opt2_str_res, defs), Some(5));
+        let opt2_mixed_res = option(option(result(Ty::Int, Ty::Str)));
+        assert_eq!(c_abi_class(&opt2_mixed_res), CAbiClass::EnumOption);
+        assert_eq!(c_abi_enum_option_c_words(&opt2_mixed_res, defs), Some(5));
+        let opt2_optstr_res = option(option(result(option(Ty::Str), Ty::Str)));
+        assert_eq!(c_abi_class(&opt2_optstr_res), CAbiClass::EnumOption);
+        assert_eq!(c_abi_enum_option_c_words(&opt2_optstr_res, defs), Some(6));
+        // Unsupported deeper option-Str sides and non-class Str results stay
+        // rejected inside nested compositions.
         assert_eq!(
-            c_abi_class(&option(result(
-                result(Ty::Int, Ty::Str),
-                result(Ty::Int, Ty::Str)
-            ))),
+            c_abi_class(&option(result(option(option(Ty::Str)), Ty::Str))),
+            CAbiClass::Unsupported
+        );
+        assert_eq!(
+            c_abi_class(&option(option(result(
+                Ty::Vector(Box::new(Ty::Int), 4),
+                Ty::Str
+            )))),
             CAbiClass::Unsupported
         );
         assert_eq!(

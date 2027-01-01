@@ -1240,7 +1240,10 @@ semantics, tests, and measurements.
      deterministic differential fuzzing from seven to eight families with an
      `aggregates` generator covering nested copy/affine structs, tuples,
      vectors, enums, methods, patterns, `Option`/`Result`, and list iteration
-     under replay-token and three-way parity coverage.
+     under replay-token and three-way parity coverage, and D451 expands
+     deterministic fuzzing from eight to nine families with a `parallel`
+     generator for `parallel_map`/context-worker execution under replay-token
+     and three-way parity coverage.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

@@ -1774,10 +1774,11 @@ enum FuzzFamily {
     Traits,
     Patterns,
     Aggregates,
+    Parallel,
 }
 
 impl FuzzFamily {
-    const ALL: [FuzzFamily; 8] = [
+    const ALL: [FuzzFamily; 9] = [
         FuzzFamily::Scalar,
         FuzzFamily::Structs,
         FuzzFamily::Enums,
@@ -1786,6 +1787,7 @@ impl FuzzFamily {
         FuzzFamily::Traits,
         FuzzFamily::Patterns,
         FuzzFamily::Aggregates,
+        FuzzFamily::Parallel,
     ];
 
     fn name(self) -> &'static str {
@@ -1798,6 +1800,7 @@ impl FuzzFamily {
             FuzzFamily::Traits => "traits",
             FuzzFamily::Patterns => "patterns",
             FuzzFamily::Aggregates => "aggregates",
+            FuzzFamily::Parallel => "parallel",
         }
     }
 
@@ -1815,6 +1818,7 @@ impl FuzzFamily {
             FuzzFamily::Traits => 0x6666_6666_6666_6666,
             FuzzFamily::Patterns => 0x7777_7777_7777_7777,
             FuzzFamily::Aggregates => 0x8888_8888_8888_8888,
+            FuzzFamily::Parallel => 0x9999_9999_9999_9999,
         }
     }
 }
@@ -1857,7 +1861,7 @@ impl FuzzCase {
             .map_err(|_| format!("invalid fuzz replay index `{}` in `{token}`", parts[2]))?;
         let family = FuzzFamily::parse(parts[3]).ok_or_else(|| {
             format!(
-                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates)",
+                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel)",
                 parts[3]
             )
         })?;
@@ -2197,6 +2201,7 @@ fn generate_case_source(case: &FuzzCase) -> String {
         FuzzFamily::Traits => generate_trait_family(&mut rng, case.level),
         FuzzFamily::Patterns => generate_pattern_family(&mut rng, case.level),
         FuzzFamily::Aggregates => generate_aggregate_family(&mut rng, case.level),
+        FuzzFamily::Parallel => generate_parallel_family(&mut rng, case.level),
     }
 }
 
@@ -2403,6 +2408,46 @@ fn generate_generic_family(rng: &mut FuzzRng, level: u32) -> String {
         let _ = writeln!(
             out,
             "    swapped = swap_pair({x}, {field_bool})\n    print(swapped.0)\n    print(swapped.1)\n    nested: Box[Box[Int]] = Box(Box({x} + {y}))\n    print(nested.value.value)\n    ms: Maybe[Str] = Maybe.Some(\"q\" + \"\")\n    print(maybe_or(ms, \"f\" + \"\"))"
+        );
+    }
+    out
+}
+
+fn generate_parallel_family(rng: &mut FuzzRng, level: u32) -> String {
+    let x = rng.below(9) + 1;
+    let y = rng.below(9) + 1;
+    let n = rng.below(3) + 2;
+    let ctx = rng.below(9) + 1;
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "def worker(i: Int) -> Int:\n    return i * i + {x}\n\ndef weighted(i: Int, c: Int) -> Int:\n    return i * c + {y}\n"
+    );
+    if level >= 1 {
+        out.push_str(
+            "def twice_map(i: Int, c: Int) -> Int:\n    total = 0\n    for j in 0..c:\n        if j % 2 == 0:\n            total = total + i + j\n    return total\n\n",
+        );
+    }
+    let _ = writeln!(
+        out,
+        "def main():\n    n: Int = {n}\n    values: List[Int] = parallel_map(worker, n)\n    print(len(values))\n    for i in 0..len(values):\n        print(values[i])"
+    );
+    if level >= 1 {
+        let _ = writeln!(
+            out,
+            "    ctx: Int = {ctx}\n    scaled: List[Int] = parallel_map(weighted, n, ctx)\n    print(len(scaled))\n    for i in 0..len(scaled):\n        print(scaled[i])"
+        );
+    }
+    if level >= 2 {
+        let _ = writeln!(
+            out,
+            "    chained: List[Int] = parallel_map(twice_map, n, ctx)\n    print(len(chained))\n    for i in 0..len(chained):\n        print(chained[i])"
+        );
+    }
+    if level >= 3 {
+        let _ = writeln!(
+            out,
+            "    empty: List[Int] = parallel_map(worker, 0)\n    print(len(empty))\n    total = 0\n    for i in 0..len(values):\n        total = total + values[i]\n    for i in 0..len(scaled):\n        total = total + scaled[i]\n    print(total)"
         );
     }
     out
@@ -4174,6 +4219,7 @@ mod tests {
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:traits:3").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:patterns:2").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:aggregates:3").is_ok());
+        assert!(FuzzCase::parse("octo-fuzz-v1:1:0:parallel:3").is_ok());
         let error = FuzzCase::parse("octo-fuzz-v1:1:0:nope:2").unwrap_err();
         assert!(error.contains("traits, patterns"), "{error}");
     }

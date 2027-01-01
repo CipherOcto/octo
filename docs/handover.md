@@ -442,7 +442,10 @@ unit tests and no syntax/pipeline/backend change, and D450 expands
 deterministic differential fuzzing from seven to eight families with an
 `aggregates` generator (nested copy/affine structs, tuples, vectors, user
 enums, methods, patterns, `Option`/`Result`, list iteration) under
-`octo-fuzz-v1` replay-token and compile/three-way parity coverage.
+`octo-fuzz-v1` replay-token and compile/three-way parity coverage, and D451
+expands deterministic differential fuzzing from eight to nine families with a
+`parallel` generator for `parallel_map`/context-worker execution under
+`octo-fuzz-v1` replay-token and three-way parity coverage.
 
 The canonical pipeline is:
 
@@ -456,7 +459,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-31, current D450 suite):
+Measured on the current host (2026-12-31, current D451 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -3296,9 +3299,10 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   cached symbolic reads for the list base, including summary constant writes
   passed through `apply_constant_list_write`. Parameter-backed nested list
   element conflict shapes remain conservative `unknown`.
-- **Differential-fuzz families (D405/D450):** `FuzzFamily::ALL` now has eight
-  deterministic families (`scalar`, `structs`, `enums`, `generics`,
-  `contracts`, `traits`, `patterns`, `aggregates`); keep generators valid for
+- **Differential-fuzz families (D405/D450/D451):** `FuzzFamily::ALL` now has
+  nine deterministic families (`scalar`, `structs`, `enums`, `generics`,
+  `contracts`, `traits`, `patterns`, `aggregates`, `parallel`); keep
+  generators valid for
   every level and seed, keep `octo-fuzz-v1` token parsing and the expanded
   family error list in sync, and keep level-0..3 source growth valid for the
   level-scoped work assertion. New generators must compile under
@@ -3306,7 +3310,10 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   added. The `aggregates` generator (D450) uses `ref` methods/parameters only
   on bound variables, binds copied `ref` fields locally before calling methods,
   and covers nested copy/affine structs, tuples, vectors, affine user enums,
-  patterns, `Option`/`Result`, and list iteration.
+  patterns, `Option`/`Result`, and list iteration; the `parallel` generator
+  (D451) keeps worker output print-free so scheduling order never affects
+  stdout, prints results in index loops, and covers plain/context workers,
+  helper loops, empty counts, and accumulated totals.
 - **Wide scalar struct C-ABI pitfalls (D416):** standalone and list-element
   scalar structs may have any non-empty `Int`/`Bool` field count, while
   `Option`/`Result` payloads and `List[Option[...]]`/`List[Result[...]]`
@@ -3475,12 +3482,17 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D450 is the latest recorded slice (deterministic differential fuzzing expands
-from seven to eight families with the `aggregates` generator for nested
-copy/affine structs, tuples, fixed vectors, affine-payload user enums,
-methods, patterns, `Option`/`Result`, and list iteration, with
-`octo-fuzz-v1` replay-token, minimization, and compile/three-way parity
-coverage and no compiler semantics change), following D449 (shared
+D451 is the latest recorded slice (deterministic differential fuzzing expands
+from eight to nine families with the `parallel` generator for
+`parallel_map`/context-worker execution, deterministic result printing, empty
+counts, and accumulated totals under `octo-fuzz-v1` replay-token,
+minimization, and compile/three-way parity coverage with no compiler semantics
+change), following D450 (deterministic differential fuzzing expands from
+seven to eight families with the `aggregates` generator for nested copy/affine
+structs, tuples, fixed vectors, affine-payload user enums, methods, patterns,
+`Option`/`Result`, and list iteration, with `octo-fuzz-v1` replay-token,
+minimization, and compile/three-way parity coverage and no compiler semantics
+change), following D449 (shared
 `CaptureMode { Shared, Mutable, Move }` capture lattice with strongest-wins
 `join` ordered `Shared < Mutable < Move` and `capture_mode(defs, ty, is_mut,
 by_value)` over the D448 shareability helpers in `crates/compiler/src/share.rs`,

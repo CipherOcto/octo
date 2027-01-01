@@ -4439,7 +4439,10 @@ stabilizes.
    nested copy/affine structs, tuples, fixed vectors, user enums with affine
    tuple/string payloads, methods, patterns, `Option`/`Result`, and list
    iteration, keeping `octo-fuzz-v1` replay tokens, level minimization, and
-   compile/three-way replay parity across seeds.
+   compile/three-way replay parity across seeds. D451 expands deterministic
+   fuzzing from eight to nine families by adding the `parallel` generator for
+   `parallel_map` and context-worker execution with deterministic result
+   printing, empty counts, and accumulated results across seeds.
 4. **C10.4 benchmark and gate discipline.** Keep baseline harness timings in
    `docs/benchmarks.md`; add measured comparisons before any optimizer/profile
    claim; keep Clang 19/20/23 matrix marker and generated counts refreshed

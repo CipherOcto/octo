@@ -22869,3 +22869,15 @@ Solution implemented in the driver/compiler:
 - **Tests:** devtool unit tests cover token acceptance, deterministic/level-scoped generation, and `compile_to_mir` across all families, levels, and seeds; differential replay verifies interpreter/LLVM/owned parity for the aggregates family across seeds and levels, including `octo-fuzz-v1:43:0:aggregates:3` in CLI integration.
 - **Non-goals kept:** no compiler language/ABI changes, no new fuzz families beyond `aggregates`, no token format/version change, no CLI flag change.
 - **Canonical docs:** `docs/forward-design.md` §14 C10.3, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/devtool/guides/tooling.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D451 — Deterministic differential fuzz family for parallel_map execution — 2026-12-31 — accepted
+
+- **Context:** Forward-design §14 C10.3 lists concurrency-safe subsets among the deterministic fuzz coverage areas. D450 expanded the seven D405 families to eight, but no family exercised `parallel_map` or context-worker execution under replay tokens and three-way interpreter/LLVM/owned parity.
+- **Decision:**
+  - Add a deterministic `FuzzFamily::Parallel` (`parallel`) generator with salt `0x9999_9999_9999_9999`, expanding `FuzzFamily::ALL` from eight to nine families; keep `octo-fuzz-v1` replay tokens, level-scoped source growth (levels 0–3), and the expanded family error list format.
+  - Level 0 generates a pure index worker and prints `parallel_map(worker, n)` results in an index loop; level 1 adds a `(Int, Int) -> Int` context worker; level 2 adds a helper with a loop/conditional worker; level 3 adds an empty-count map and accumulates both result lists. Generated worker functions print nothing so native thread scheduling order never affects stdout.
+  - Extend the devtool replay integration test with `octo-fuzz-v1:47:0:parallel:3` and token parsing coverage for the `parallel` family. No compiler semantics, IR, ABI, or CLI surface changes.
+- **Implementation:** `crates/devtool/src/lib.rs` adds the `Parallel` family variant, salt/name/parse/generation dispatch, and `generate_parallel_family`; `crates/devtool/tests/devtool.rs` extends the replay family test.
+- **Tests:** devtool unit tests cover token acceptance, deterministic/level-scoped generation, and `compile_to_mir` across all families, levels, and seeds; differential replay verifies interpreter/LLVM/owned parity for the `parallel` family across seeds and levels, including `octo-fuzz-v1:47:0:parallel:3` in CLI integration.
+- **Non-goals kept:** no compiler language/ABI changes, no worker prints or scheduling-dependent output, no new fuzz family beyond `parallel`, no token format/version change, no CLI flag change.
+- **Canonical docs:** `docs/forward-design.md` §14 C10.3, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/devtool/guides/tooling.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

@@ -4586,7 +4586,11 @@ stabilizes.
    fifteen families by adding the `operators` generator covering custom
    `op_add`/`op_sub`/`op_mul`/`op_neg`/`op_eq` operator methods,
    `op_iadd`/`op_isub` compound assignments, `op_radd`/`op_rsub` reverse
-   operators, and a second owner struct across levels 0–3.
+   operators, and a second owner struct across levels 0–3. D485 expands
+   deterministic fuzzing from fifteen to sixteen families by adding the
+   `refs` generator covering `ref`/`mut ref` function and method parameters,
+   chained mutating calls, counter swaps, and list element writes/swaps
+   across levels 0–3.
 4. **C10.4 benchmark and gate discipline.** Keep baseline harness timings in
    `docs/benchmarks.md`; add measured comparisons before any optimizer/profile
    claim; keep Clang 19/20/23 matrix marker and generated counts refreshed

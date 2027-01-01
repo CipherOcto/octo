@@ -536,8 +536,11 @@ with module/schema/request/limit keys, and D482 adds canonical reflection
 schema encoding/decoding (`octo-reflect-v1`) with strict structure
 diagnostics, and D483 adds file-backed canonical reflection schema caching
 under the shared cache root with digest-keyed entries and miss handling,
-and D484 adds `starts_with`/`ends_with` meta string predicate builtins,
-with no language or semantic change.
+and D484 adds `starts_with`/`ends_with` meta string predicate builtins, and
+D485 expands deterministic differential fuzzing from fifteen to sixteen
+families with a `refs` generator covering `ref`/`mut ref` functions/methods,
+counter swaps, and list element writes/swaps, with no language or semantic
+change.
 
 The canonical pipeline is:
 
@@ -551,7 +554,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D484 suite):
+Measured on the current host (2027-01-01, current D485 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -3524,11 +3527,11 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   passed through `apply_constant_list_write`. Parameter-backed nested list
   element conflict shapes remain conservative `unknown`.
 - **Differential-fuzz families
-  (D405/D450/D451/D457/D464/D468/D471/D474/D478):**
-  `FuzzFamily::ALL` now has fifteen deterministic families (`scalar`,
+  (D405/D450/D451/D457/D464/D468/D471/D474/D478/D485):**
+  `FuzzFamily::ALL` now has sixteen deterministic families (`scalar`,
   `structs`, `enums`, `generics`, `contracts`, `traits`, `patterns`,
   `aggregates`, `parallel`, `nested`, `strings`, `tuples`, `vectors`, `loops`,
-  `operators`);
+  `operators`, `refs`);
   keep
   generators valid for
   every level and seed, keep `octo-fuzz-v1` token parsing and the expanded
@@ -3550,7 +3553,10 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   `operators` generator (D478) covers custom
   `op_add`/`op_sub`/`op_mul`/`op_neg`/`op_eq` operator methods,
   `op_iadd`/`op_isub` compound assignments, `op_radd`/`op_rsub` reverse
-  operators, and a second `Offset` owner struct with small operands.
+  operators, and a second `Offset` owner struct with small operands; the
+  `refs` generator (D485) covers `ref`/`mut ref` functions and methods,
+  chained mutating calls, counter swaps, and list element writes/swaps with
+  small operands.
 - **Nested enum-shaped `Str`/`Option[Str]` side pitfalls (D452):** keep
   `OptionStrResult`/`OptionStrResultOption` class arms before generic
   enum-shaped `EnumOption`/`EnumResult` arms in `abi.rs`, `machine_ir.rs`,
@@ -3792,9 +3798,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D484 is the latest recorded slice (`starts_with`/`ends_with` meta string
-predicate builtins with arity/type checks and canonical expression decoding),
-following D483 (file-backed canonical reflection schema caching under the
+D485 is the latest recorded slice (deterministic differential fuzzing
+expanded from fifteen to sixteen families with a `refs` generator covering
+`ref`/`mut ref` functions and methods, chained mutating calls, counter
+swaps, and list element writes/swaps), following D484
+(`starts_with`/`ends_with` meta string predicate builtins with arity/type
+checks and canonical expression decoding), following D483 (file-backed
+canonical reflection schema caching under the
 shared cache root with digest-keyed
 `reflection-schemas/<digest>.octo-reflect` entries and miss handling),
 following D482 (canonical reflection schema encoding/decoding under

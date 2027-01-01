@@ -1806,10 +1806,11 @@ enum FuzzFamily {
     Vectors,
     Loops,
     Operators,
+    Refs,
 }
 
 impl FuzzFamily {
-    const ALL: [FuzzFamily; 15] = [
+    const ALL: [FuzzFamily; 16] = [
         FuzzFamily::Scalar,
         FuzzFamily::Structs,
         FuzzFamily::Enums,
@@ -1825,6 +1826,7 @@ impl FuzzFamily {
         FuzzFamily::Vectors,
         FuzzFamily::Loops,
         FuzzFamily::Operators,
+        FuzzFamily::Refs,
     ];
 
     fn name(self) -> &'static str {
@@ -1844,6 +1846,7 @@ impl FuzzFamily {
             FuzzFamily::Vectors => "vectors",
             FuzzFamily::Loops => "loops",
             FuzzFamily::Operators => "operators",
+            FuzzFamily::Refs => "refs",
         }
     }
 
@@ -1868,6 +1871,7 @@ impl FuzzFamily {
             FuzzFamily::Vectors => 0xdddd_dddd_dddd_dddd,
             FuzzFamily::Loops => 0xeeee_eeee_eeee_eeee,
             FuzzFamily::Operators => 0xffff_ffff_ffff_ffff,
+            FuzzFamily::Refs => 0xabcd_abcd_abcd_abcd,
         }
     }
 }
@@ -1910,7 +1914,7 @@ impl FuzzCase {
             .map_err(|_| format!("invalid fuzz replay index `{}` in `{token}`", parts[2]))?;
         let family = FuzzFamily::parse(parts[3]).ok_or_else(|| {
             format!(
-                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel, nested, strings, tuples, vectors, loops, operators)",
+                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel, nested, strings, tuples, vectors, loops, operators, refs)",
                 parts[3]
             )
         })?;
@@ -2257,6 +2261,7 @@ fn generate_case_source(case: &FuzzCase) -> String {
         FuzzFamily::Vectors => generate_vector_family(&mut rng, case.level),
         FuzzFamily::Loops => generate_loops_family(&mut rng, case.level),
         FuzzFamily::Operators => generate_operator_family(&mut rng, case.level),
+        FuzzFamily::Refs => generate_refs_family(&mut rng, case.level),
     }
 }
 
@@ -2794,6 +2799,52 @@ fn generate_operator_family(rng: &mut FuzzRng, level: u32) -> String {
         let _ = writeln!(
             out,
             "    print({a} + p)\n    print({b} - q)\n    o1 = Offset({x})\n    o2 = Offset({y})\n    o3 = o1 + o2\n    print(o3.dx)\n    o1 += o2\n    print(o1.dx)"
+        );
+    }
+    out
+}
+
+fn generate_refs_family(rng: &mut FuzzRng, level: u32) -> String {
+    let x = rng.below(7) + 1;
+    let y = rng.below(7) + 1;
+    let a = rng.below(5) + 1;
+    let b = rng.below(5) + 1;
+    let mut out = String::new();
+    out.push_str(
+        "struct Counter:\n    value: Int\n\ndef bump(c: mut ref Counter, delta: Int) -> None:\n    c.value = c.value + delta\n\ndef combined(a: ref Counter, b: ref Counter) -> Int:\n    return a.value + b.value\n",
+    );
+    if level >= 1 {
+        out.push_str(
+            "\ndef Counter.advance(self: mut ref Counter, by: Int) -> None:\n    self.value = self.value + by\n\ndef Counter.read(self: ref Counter) -> Int:\n    return self.value\n",
+        );
+    }
+    if level >= 2 {
+        out.push_str(
+            "\ndef bump_twice(c: mut ref Counter, first: Int, second: Int) -> None:\n    bump(c, first)\n    bump(c, second)\n\ndef swap_counters(a: mut ref Counter, b: mut ref Counter) -> None:\n    tmp = a.value\n    a.value = b.value\n    b.value = tmp\n",
+        );
+    }
+    if level >= 3 {
+        out.push_str(
+            "\ndef set_slot(xs: mut ref List[Int], i: Int, v: Int) -> None:\n    xs[i] = v\n\ndef swap_slots(xs: mut ref List[Int], i: Int, j: Int) -> None:\n    xs[i], xs[j] = xs[j], xs[i]\n\ndef sum_slots(xs: ref List[Int]) -> Int:\n    total = 0\n    for i in 0..len(xs):\n        total = total + xs[i]\n    return total\n",
+        );
+    }
+    let _ = writeln!(
+        out,
+        "def main():\n    x: Int = {x}\n    y: Int = {y}\n    a: Int = {a}\n    b: Int = {b}\n    p = Counter(x)\n    q = Counter(y)\n    bump(p, a)\n    print(p.value)\n    print(combined(p, q))"
+    );
+    if level >= 1 {
+        let _ = writeln!(out, "    p.advance(b)\n    print(p.read())");
+    }
+    if level >= 2 {
+        let _ = writeln!(
+            out,
+            "    bump_twice(q, a, b)\n    print(q.value)\n    swap_counters(p, q)\n    print(p.value)\n    print(q.value)"
+        );
+    }
+    if level >= 3 {
+        let _ = writeln!(
+            out,
+            "    xs: List[Int] = [x, y, a, b]\n    set_slot(xs, 1, x + b)\n    swap_slots(xs, 0, 2)\n    print(xs[0])\n    print(xs[1])\n    print(xs[2])\n    print(sum_slots(xs))"
         );
     }
     out
@@ -4603,6 +4654,7 @@ mod tests {
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:vectors:3").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:loops:3").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:operators:3").is_ok());
+        assert!(FuzzCase::parse("octo-fuzz-v1:1:0:refs:3").is_ok());
         let error = FuzzCase::parse("octo-fuzz-v1:1:0:nope:2").unwrap_err();
         assert!(error.contains("traits, patterns"), "{error}");
     }

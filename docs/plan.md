@@ -1334,7 +1334,10 @@ semantics, tests, and measurements.
      (`octo-reflect-v1`) with strict structure diagnostics, and D483 adds
      digest-keyed reflection schema caching under the shared cache root with
      miss handling, and D484 adds `starts_with`/`ends_with` meta string
-     predicate builtins.
+     predicate builtins, and D485 expands deterministic differential fuzzing
+     from fifteen to sixteen families with a `refs` generator covering
+     `ref`/`mut ref` functions/methods, counter swaps, and list element
+     writes/swaps.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

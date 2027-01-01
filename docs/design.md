@@ -742,6 +742,15 @@ explicit `E0001` diagnostic and keeps user type names program-global
   strings encoding absent optional fields, enum spellings, and re-encode
   equality; failures render through `ReflectionSchemaDecodeError`
   (`Canonical`/`Structure`).
+- Cached reflection schemas (D483): `store_reflection_schema_in` validates
+  round-trip canonical encoding and writes
+  `<root>/reflection-schemas/<digest>.octo-reflect`;
+  `load_reflection_schema_from` rejects malformed digest arguments and treats
+  missing, corrupt, or digest-mismatched entries as cache misses.
+  `store_cached_reflection_schema`/`load_cached_reflection_schema` resolve
+  the shared cache root through
+  `OCTO_CACHE`/`OCTO_CACHE_DIR`/`XDG_CACHE_HOME`/`HOME` and return `None`
+  when caching is disabled.
 - Structured data-parallel map (D115): builtin
   `parallel_map(worker, count) -> List[Int]`, where `parallel_map` is a
   reserved top-level name and the first argument must be an unqualified

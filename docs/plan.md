@@ -1331,7 +1331,9 @@ semantics, tests, and measurements.
      adds keyed expansion manifest build caching (`octo-meta-manifest-build-v1`)
      under the shared cache root with module/schema/request/limit keys, and
      D482 adds canonical reflection schema encoding/decoding
-     (`octo-reflect-v1`) with strict structure diagnostics.
+     (`octo-reflect-v1`) with strict structure diagnostics, and D483 adds
+     digest-keyed reflection schema caching under the shared cache root with
+     miss handling.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

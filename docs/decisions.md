@@ -23292,3 +23292,15 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 672 passing (new `reflection_schema_encodes_and_decodes_canonically` covers full/empty schema round-trips, wrong version, swapped fields, unknown declaration kind, non-bool visibility, negative span columns, and truncation, plus existing reflection/meta tests).
 - **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, reflection schema caching, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` canonical-reflection-schemas paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D483 — Reflection schema cache artifacts — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add `store_reflection_schema_in`/`load_reflection_schema_from` over `<root>/reflection-schemas/<digest>.octo-reflect` entries keyed by `ReflectionSchema::digest_hex`.
+  - Stores require the encoded `octo-reflect-v1` text to decode back to an equal schema (rejecting non-canonical optional-field spellings) before writing; loads reject malformed digest arguments and treat missing, corrupt, or digest-mismatched entries as cache misses.
+  - Resolve the shared cache root through `driver::cache_root()` in `store_cached_reflection_schema`/`load_cached_reflection_schema`, returning `None` when caching is disabled.
+  - Keep schema caching library-only: no source syntax, pipeline wiring, or compiler behavior change.
+- **Implementation:** `crates/compiler/src/meta.rs` adds `REFLECTION_SCHEMA_CACHE_DIR`, explicit-root and shared-root schema cache helpers, and unit tests; `crates/devtool/tests/devtool.rs` updates the compiler unit-test count.
+- **Tests:** compiler unit tests 673 passing (new `reflection_schema_cache_stores_loads_and_rejects_corrupt_or_mismatched_entries` covers store/load, missing/invalid digests, corrupt files, digest mismatches, and non-canonical optional rejection, plus existing reflection/meta tests).
+- **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` cached-reflection-schemas paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

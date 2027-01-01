@@ -3363,8 +3363,10 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    (`octo-meta-manifest-build-v1` entries under `meta-manifest-builds/`)
    skipping evaluation on validated hits. D482 adds canonical reflection
    schema encoding/decoding (`octo-reflect-v1`) with strict structure
-   diagnostics. Quote/splice host expansion and compiler pipeline cache
-   wiring remain pending.
+   diagnostics. D483 adds file-backed canonical reflection schema caching
+   under the shared cache root with digest-keyed entries and miss handling.
+   Quote/splice host expansion and compiler pipeline cache wiring remain
+   pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree
    delimiter syntax to lexer/parser and splice positions; emit canonical
    expansion manifest; add a corpus measurement note/protocol for tokens

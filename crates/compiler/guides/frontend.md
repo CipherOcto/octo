@@ -72,6 +72,11 @@
   `octo-reflect-v1` records with fixed field order and empty-string absent
   optionals; decoding validates declaration kinds, bools, spans, and
   re-encode equality.
+- **Reflection schema cache entries validate canonical round-trips (D483):**
+  `store_reflection_schema_in` rejects non-round-tripping optional spellings
+  and writes `<root>/reflection-schemas/<digest>.octo-reflect`;
+  `load_reflection_schema_from` rejects malformed digests and treats
+  missing/corrupt/digest-mismatched files as `None`.
 - **Pure meta evaluator foundation (D460):** `meta.rs` owns
   `MetaExpr`/`MetaValue`/`MetaLimits`/`MetaError` and `evaluate_meta`.
   Evaluation is deterministic, uses checked 64-bit arithmetic and

@@ -60,6 +60,9 @@ pub const META_EVAL_VERSION: &str = "octo-meta-eval-v1";
 /// Subdirectory of the shared cache root holding cached meta evaluations (D480).
 pub const META_EVAL_CACHE_DIR: &str = "meta-evals";
 
+/// Subdirectory of the shared cache root holding reflection schemas (D483).
+pub const REFLECTION_SCHEMA_CACHE_DIR: &str = "reflection-schemas";
+
 /// Subdirectory of the shared cache root holding canonical meta values (D477).
 pub const META_VALUE_CACHE_DIR: &str = "meta-values";
 
@@ -1384,6 +1387,86 @@ pub fn load_cached_meta_value(digest: &str) -> Result<Option<MetaValue>, String>
         return Ok(None);
     };
     load_meta_value_from(&root, digest)
+}
+
+fn reflection_schema_cache_file(root: &Path, digest: &str) -> PathBuf {
+    root.join(REFLECTION_SCHEMA_CACHE_DIR)
+        .join(format!("{digest}.octo-reflect"))
+}
+
+/// Validate and store a reflection schema under an explicit cache root (D483).
+pub fn store_reflection_schema_in(
+    root: &Path,
+    schema: &ReflectionSchema,
+) -> Result<PathBuf, String> {
+    let text = schema.encode_canonical();
+    match ReflectionSchema::decode_canonical(&text) {
+        Ok(decoded) if decoded == *schema => {}
+        Ok(_) => {
+            return Err(
+                "invalid reflection schema: encoding does not round-trip canonically".to_string(),
+            );
+        }
+        Err(error) => return Err(format!("invalid reflection schema: {}", error.render())),
+    }
+    let digest = schema.digest_hex();
+    let path = reflection_schema_cache_file(root, &digest);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| {
+            format!("failed to create reflection schema cache directory: {error}")
+        })?;
+    }
+    std::fs::write(&path, text)
+        .map_err(|error| format!("failed to write reflection schema cache entry: {error}"))?;
+    Ok(path)
+}
+
+/// Load a cached reflection schema from an explicit cache root; missing,
+/// corrupt, or digest-mismatched entries are cache misses (D483).
+pub fn load_reflection_schema_from(
+    root: &Path,
+    digest: &str,
+) -> Result<Option<ReflectionSchema>, String> {
+    if !valid_cache_digest(digest) {
+        return Err(format!("invalid reflection schema cache digest `{digest}`"));
+    }
+    let path = reflection_schema_cache_file(root, digest);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(format!(
+                "failed to read reflection schema cache entry: {error}"
+            ));
+        }
+    };
+    let Ok(schema) = ReflectionSchema::decode_canonical(&text) else {
+        return Ok(None);
+    };
+    if schema.digest_hex() != digest {
+        return Ok(None);
+    }
+    Ok(Some(schema))
+}
+
+/// Store a reflection schema under the shared cache root; returns `None` when
+/// caching is disabled (D483).
+pub fn store_cached_reflection_schema(
+    schema: &ReflectionSchema,
+) -> Result<Option<PathBuf>, String> {
+    let Some(root) = crate::driver::cache_root()? else {
+        return Ok(None);
+    };
+    store_reflection_schema_in(&root, schema).map(Some)
+}
+
+/// Load a reflection schema from the shared cache root; returns `None` when
+/// caching is disabled or the entry is missing/corrupt/stale (D483).
+pub fn load_cached_reflection_schema(digest: &str) -> Result<Option<ReflectionSchema>, String> {
+    let Some(root) = crate::driver::cache_root()? else {
+        return Ok(None);
+    };
+    load_reflection_schema_from(&root, digest)
 }
 
 /// Failure of a cached meta evaluation: either the evaluation itself or the
@@ -5002,6 +5085,62 @@ mod tests {
         assert!(error.render().contains("division by zero"));
         let bad_key = meta_eval_key_digest(&bad_expr, &context, limits);
         assert!(!meta_eval_cache_file(&root, &bad_key).exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reflection_schema_cache_stores_loads_and_rejects_corrupt_or_mismatched_entries() {
+        let root = std::env::temp_dir().join(format!(
+            "octo-d483-reflection-schema-cache-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let schema = reflect_program(
+            &parse("module app\npub struct Point:\n    x: Int\n    y: Bool\n"),
+            Some("app"),
+        );
+        let digest = schema.digest_hex();
+        let path = store_reflection_schema_in(&root, &schema).expect("schema stores");
+        assert!(path.ends_with(format!("{digest}.octo-reflect")));
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("cache file reads"),
+            schema.encode_canonical()
+        );
+        assert_eq!(
+            load_reflection_schema_from(&root, &digest).expect("lookup succeeds"),
+            Some(schema.clone())
+        );
+        assert_eq!(
+            load_reflection_schema_from(&root, "00000000000000000000000000000000")
+                .expect("missing lookup succeeds"),
+            None
+        );
+        let error = load_reflection_schema_from(&root, "not-a-digest")
+            .expect_err("invalid digest rejected");
+        assert!(error.contains("invalid reflection schema cache digest"));
+
+        std::fs::write(&path, "garbage").expect("corrupt write");
+        assert_eq!(
+            load_reflection_schema_from(&root, &digest).expect("corrupt lookup succeeds"),
+            None
+        );
+
+        let other_digest = "11111111111111111111111111111111";
+        let wrong_path = reflection_schema_cache_file(&root, other_digest);
+        std::fs::write(&wrong_path, schema.encode_canonical()).expect("mismatched digest write");
+        assert_eq!(
+            load_reflection_schema_from(&root, other_digest)
+                .expect("digest-mismatched lookup succeeds"),
+            None
+        );
+
+        let mut bad_schema = schema.clone();
+        bad_schema.module = Some(String::new());
+        let error = store_reflection_schema_in(&root, &bad_schema)
+            .expect_err("non-canonical optional rejected");
+        assert!(error.contains("invalid reflection schema"));
+        assert!(!reflection_schema_cache_file(&root, &bad_schema.digest_hex()).exists());
 
         let _ = std::fs::remove_dir_all(&root);
     }

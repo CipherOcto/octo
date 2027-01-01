@@ -2569,7 +2569,14 @@ source(s) + imports/prelude
   a deterministic generic fixed-point dataflow module (`dataflow.rs`) with
   forward/backward direction, seed and whole-graph boundary states,
   per-node/per-edge transfer functions preserving duplicate-edge indices, and
-  a `Lattice` join trait. D377 also extracts shared type-layout and `FnAbi`
+  a `Lattice` join trait. D454 adds a `MustSet` meet-semilattice whose join
+  is intersection over an implicit universal set, a reusable
+  `dominators(successors, entry)` query (entry dominates only itself,
+  unreachable nodes empty, out-of-range successors/entry ignored), and a
+  monotone `iterate(initial, transfer)` fixed-point helper; `Cfg::dominators`,
+  the machine-IR verifier dominators, and the borrow checker's
+  while/for/for-list loop fixed points all use the shared framework with
+  unchanged results, diagnostics, and output. D377 also extracts shared type-layout and `FnAbi`
   descriptors from the owned backend into `layout.rs` (qword payload/struct/
   tuple/enum layouts, list shapes/strides, affine predicates, return
   direct-vs-sret classification) and adds a bounded deterministic obligation

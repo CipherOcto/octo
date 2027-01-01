@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::{self, Write as _};
 
 use crate::abi::MAX_NESTED_OPTION_CHAIN_DEPTH;
+use crate::dataflow;
 use crate::diag::Span;
 use crate::trap::TrapKind;
 
@@ -1726,54 +1727,35 @@ fn verify_function(
         }
     }
 
-    // Dominators over reachable blocks from entry.
+    // Dominators over reachable blocks from entry (D454 shared solver).
     let reachable = reachable_blocks(function, &indices);
-    let mut preds: BTreeMap<BlockId, BTreeSet<BlockId>> = BTreeMap::new();
-    for block in &function.blocks {
+    let successors: Vec<Vec<usize>> = function
+        .blocks
+        .iter()
+        .map(|block| {
+            block
+                .terminator
+                .successors()
+                .into_iter()
+                .filter_map(|succ| indices.get(&succ).copied())
+                .collect()
+        })
+        .collect();
+    let entry_index = indices
+        .get(&function.entry)
+        .copied()
+        .unwrap_or(function.blocks.len());
+    let dom_by_index = dataflow::dominators(&successors, entry_index);
+    let mut dom: BTreeMap<BlockId, BTreeSet<BlockId>> = BTreeMap::new();
+    for (index, block) in function.blocks.iter().enumerate() {
         if !reachable.contains(&block.id) {
             continue;
         }
-        for succ in block.terminator.successors() {
-            if reachable.contains(&succ) {
-                preds.entry(succ).or_default().insert(block.id);
-            }
-        }
-    }
-    let all: BTreeSet<BlockId> = reachable.iter().copied().collect();
-    let mut dom: BTreeMap<BlockId, BTreeSet<BlockId>> = BTreeMap::new();
-    for id in &reachable {
-        dom.insert(*id, all.clone());
-    }
-    if reachable.contains(&function.entry) {
-        dom.get_mut(&function.entry).unwrap().clear();
-        dom.get_mut(&function.entry).unwrap().insert(function.entry);
-    }
-    loop {
-        let mut changed = false;
-        for id in reachable.iter().copied() {
-            if id == function.entry {
-                continue;
-            }
-            let mut new_set: Option<BTreeSet<BlockId>> = None;
-            if let Some(ps) = preds.get(&id) {
-                for p in ps {
-                    let Some(pd) = dom.get(p) else { continue };
-                    new_set = Some(match new_set {
-                        None => pd.clone(),
-                        Some(acc) => acc.intersection(pd).copied().collect(),
-                    });
-                }
-            }
-            let mut new_set = new_set.unwrap_or_default();
-            new_set.insert(id);
-            if dom.get(&id) != Some(&new_set) {
-                dom.insert(id, new_set);
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
-        }
+        let set = dom_by_index[index]
+            .iter()
+            .map(|id| function.blocks[*id].id)
+            .collect();
+        dom.insert(block.id, set);
     }
 
     // Check terminator targets and structure.

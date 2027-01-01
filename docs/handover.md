@@ -457,7 +457,12 @@ sides with generic `EnumOption`/`EnumResult` rows (`Option[Result[Option[Option[
 `Result[Option[Option[Str]], Option[Option[Str]]]`,
 `Option[Option[Result[Option[Option[Option[Str]]], Int]]]`, `Result[Shape, Str]`,
 `Result[Rec, Str]`, and `Result[Vector[Int, 4], Str]`), owned/LLVM
-differential fixtures, five `wasm_d453_*` exports, and refreshed snapshots.
+differential fixtures, five `wasm_d453_*` exports, and refreshed snapshots,
+and D454 adds the shared `MustSet` meet-semilattice, reusable
+`dominators(successors, entry)` solver, and monotone `iterate(initial, transfer)`
+helper to `dataflow.rs`, migrating `Cfg::dominators`, the machine-IR verifier
+dominators, and the three borrow-checker loop fixed points onto the shared
+framework with unit tests and no behavior change.
 
 The canonical pipeline is:
 
@@ -471,7 +476,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-31, current D453 suite):
+Measured on the current host (2026-12-31, current D454 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -491,7 +496,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 636 |
+| compiler unit tests | 639 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -3532,7 +3537,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D453 is the latest recorded slice (nested enum-shaped `Option`/`Result`
+D454 is the latest recorded slice (C5.1 dataflow completion: shared
+`MustSet` meet-semilattice, reusable `dominators(successors, entry)`, monotone
+`iterate(initial, transfer)`, migration of `Cfg::dominators`, the machine-IR
+verifier dominators, and the three borrow-checker loop fixed points onto the
+shared framework with unit tests and no behavior change), following D453
+(nested enum-shaped `Option`/`Result`
 C-ABI compositions extended to direct `Str` sides in generic `Result` pairs
 and depth-two-through-sixty-three affine `Str` option-chain sides: generic
 `EnumOption`/`EnumResult` rows, owned/LLVM parity, five `wasm_d453_*`

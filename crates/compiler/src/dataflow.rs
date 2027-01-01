@@ -177,6 +177,116 @@ pub fn solve<S: Lattice>(
     }
 }
 
+/// A must-analysis lattice whose join is set intersection over an implicit
+/// universal set (D454). States start at the universal set and shrink toward
+/// a fixed point, so the dual order makes this a finite-height join semilattice
+/// for [`solve`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MustSet<T> {
+    values: BTreeSet<T>,
+}
+
+impl<T: Ord + Clone> MustSet<T> {
+    /// The universal set over `universe`.
+    pub fn full(universe: impl IntoIterator<Item = T>) -> Self {
+        Self {
+            values: universe.into_iter().collect(),
+        }
+    }
+
+    /// A state holding exactly `values`.
+    pub fn from_set(values: BTreeSet<T>) -> Self {
+        Self { values }
+    }
+
+    pub fn contains(&self, value: &T) -> bool {
+        self.values.contains(value)
+    }
+
+    pub fn insert(&mut self, value: T) {
+        self.values.insert(value);
+    }
+
+    pub fn values(&self) -> &BTreeSet<T> {
+        &self.values
+    }
+
+    pub fn into_values(self) -> BTreeSet<T> {
+        self.values
+    }
+}
+
+impl<T: Ord + Clone> Lattice for MustSet<T> {
+    fn join_from(&mut self, other: &Self) -> bool {
+        let before = self.values.len();
+        self.values.retain(|value| other.values.contains(value));
+        self.values.len() != before
+    }
+}
+
+/// Dominator sets over reachable nodes from `entry` (D454).
+///
+/// Indexed by node id; unreachable nodes get empty sets, the entry dominates
+/// only itself, and out-of-range successors or entry are ignored. Each node's
+/// state is the intersection of its predecessors' states plus the node itself,
+/// solved as a forward must-analysis over [`MustSet`].
+pub fn dominators(successors: &[Vec<usize>], entry: usize) -> Vec<BTreeSet<usize>> {
+    let n = successors.len();
+    let mut result = vec![BTreeSet::new(); n];
+    if n == 0 || entry >= n {
+        return result;
+    }
+    let mut reachable = vec![false; n];
+    let mut queue = VecDeque::new();
+    reachable[entry] = true;
+    queue.push_back(entry);
+    while let Some(node) = queue.pop_front() {
+        for &target in &successors[node] {
+            if target < n && !reachable[target] {
+                reachable[target] = true;
+                queue.push_back(target);
+            }
+        }
+    }
+    let full = MustSet::full(0..n);
+    let solution = solve(
+        successors,
+        Direction::Forward,
+        &[(entry, MustSet::from_set(BTreeSet::from([entry])))],
+        Some(&full),
+        |node, input| {
+            let mut out = input.clone();
+            out.insert(node);
+            out
+        },
+        |_from, _to, _edge, _state| {},
+    );
+    for (id, is_reachable) in reachable.into_iter().enumerate() {
+        if is_reachable {
+            if let Some(state) = &solution.out_states[id] {
+                result[id] = state.values().clone();
+            }
+        }
+    }
+    result
+}
+
+/// Iterate a monotone transfer to a fixed point (D454).
+///
+/// `transfer` maps the current state to the next candidate; each round joins
+/// that candidate into the accumulated state and stops when the join adds
+/// nothing. The transfer must be monotone with respect to `Lattice::join_from`
+/// so the finite-height lattice converges.
+pub fn iterate<S: Lattice>(initial: S, mut transfer: impl FnMut(&S) -> S) -> S {
+    let mut state = initial;
+    loop {
+        let next = transfer(&state);
+        if !state.join_from(&next) {
+            return state;
+        }
+    }
+}
+
 impl<T: Ord + Clone> Lattice for BTreeSet<T> {
     fn join_from(&mut self, other: &Self) -> bool {
         let before = self.len();
@@ -271,6 +381,52 @@ mod tests {
         assert!(!live_in[2].contains(&1));
         // Every block was seeded, including unreachable ones.
         assert!(solution.out_states.iter().all(Option::is_some));
+    }
+
+    #[test]
+    fn must_set_join_is_intersection() {
+        let mut state = MustSet::full(0..4);
+        assert!(!state.join_from(&MustSet::from_set(set([0, 1, 2, 3]))));
+        assert!(state.join_from(&MustSet::from_set(set([0, 1]))));
+        assert!(state.contains(&1));
+        assert!(!state.contains(&2));
+        assert_eq!(state.into_values(), set([0, 1]));
+    }
+
+    #[test]
+    fn dominators_match_diamond_loop_and_unreachable() {
+        // 0 -> {1, 2}, 1 -> 3, 2 -> 3, 3 -> 1 (loop), plus unreachable 4 -> 5.
+        let successors = vec![vec![1, 2], vec![3], vec![3], vec![1], vec![5], vec![]];
+        let dom = dominators(&successors, 0);
+        assert_eq!(dom[0], set([0]));
+        assert_eq!(dom[1], set([0, 1]));
+        assert_eq!(dom[2], set([0, 2]));
+        assert_eq!(dom[3], set([0, 3]));
+        assert_eq!(dom[4], set([]));
+        assert_eq!(dom[5], set([]));
+        // Out-of-range entry yields all-empty sets; out-of-range successors are ignored.
+        assert!(dominators(&successors, 9).iter().all(BTreeSet::is_empty));
+        let sparse = vec![vec![1, 7], vec![]];
+        let sparse_dom = dominators(&sparse, 0);
+        assert_eq!(sparse_dom[0], set([0]));
+        assert_eq!(sparse_dom[1], set([0, 1]));
+    }
+
+    #[test]
+    fn iterate_reaches_monotone_fixed_point() {
+        let mut calls = 0;
+        let fixed = iterate(set([0]), |state| {
+            calls += 1;
+            let mut next = state.clone();
+            if let Some(last) = next.iter().next_back().copied()
+                && last < 3
+            {
+                next.insert(last + 1);
+            }
+            next
+        });
+        assert_eq!(fixed, set([0, 1, 2, 3]));
+        assert_eq!(calls, 4);
     }
 
     #[test]

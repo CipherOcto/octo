@@ -22905,3 +22905,55 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 636 passing (classification widths, depth-64 exclusion, acceptance/rejection, resolver fixtures); CLI owned-vs-LLVM differential test `owned_library_exports_d453_str_side_compositions_and_lists` covers four nested `Str`-side composition families, `Str` + scalar enum/affine struct/vector `Result` families, list rows, ownership transfer, and runtime-finish leak checks; wasm32 fixtures add 5 `wasm_d453_a_*`/`wasm_d453_b_*`/`wasm_d453_c_*` exports with host checks and refreshed `expected.ll`/`expected.stdout`; updated help text refreshes `tests/ui/generic_adt_abi` and `tests/ui/vector_abi` expected stderr.
 - **Non-goals kept:** no layout change for already-admitted families, no `Str`/list or `Option[List[...]]` composite sides, no depth-64 `Option^d(Str)`, no interface/cache changes, no CLI flags, and no reference-repository code copied.
 - **Canonical docs:** `docs/design.md` C-ABI supported types/layouts/non-goals, `docs/forward-design.md` §14 C9.1/C9.5, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/backends.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D454 — C5.1 dataflow completion: meet-semilattice, shared dominator solver, and borrow-loop iteration — 2026-12-31 — accepted
+
+- **Context:** D377 introduced the graph-agnostic `dataflow::solve` framework
+  and migrated CFG liveness and move/drop-state analyses, but `Cfg::dominators`
+  still ran a hand-rolled `BTreeSet` intersection fixed point, the machine-IR
+  verifier duplicated that dominator loop, and `borrow.rs` repeated a
+  hand-written monotone state-iteration loop in `check_while`,
+  `check_loop_body`, and `check_for_list`. Forward-design §14 C5.1 tracks
+  shared dataflow facts and borrow/path transfer functions as a prerequisite
+  for C3.1/C5.2/C6.2/C7.2.
+- **Decision:**
+  - Add `MustSet<T>` to `dataflow.rs`: a finite-height dual join semilattice
+    whose `join_from` is set intersection over an implicit universe, used by
+    must-analyses that start at the universal set and shrink to a fixed point.
+  - Add `dataflow::dominators(successors, entry)`: dominator sets over
+    reachable nodes computed as a forward must-analysis over `solve`; the entry
+    dominates only itself, unreachable nodes have empty sets, and
+    out-of-range successors/entry are ignored.
+  - Add `dataflow::iterate(initial, transfer)`: monotone state fixed point
+    outside a CFG graph, joining each transfer candidate into the accumulated
+    state until it adds nothing.
+  - Migrate `Cfg::dominators` and the machine-IR verifier's dominator
+    computation onto `dataflow::dominators` (mapping machine-IR block ids to
+    block indices), removing every hand-rolled dominator loop and keeping
+    results identical.
+  - Implement `Lattice` for the borrow checker's `State` (`moved` OR,
+    `imm`/`mutb` max) and replace the three structured loop fixed points with
+    `dataflow::iterate`, preserving transfer call counts, iteration order, and
+    diagnostics.
+- **Implementation:** `crates/compiler/src/dataflow.rs` adds `MustSet`,
+  `dominators`, `iterate`, and unit tests; `cfg.rs::dominators` delegates to
+  the shared solver; `machine_ir.rs` imports `dataflow` and builds
+  index-based successor lists for the verifier dominators; `borrow.rs` derives
+  `PartialEq`/`Eq` for `State`, implements `Lattice`, removes `states_equal`,
+  and uses `dataflow::iterate` in the `while`/`for`/`for-list` loops.
+- **Tests:** compiler unit tests 639 passing (new `must_set_join_is_intersection`,
+  `dominators_match_diamond_loop_and_unreachable`, and
+  `iterate_reaches_monotone_fixed_point` tests plus all existing CFG,
+  machine-IR, borrow, proof-lite, optimizer, legality, and CLI suites); full
+  workspace suite and Clang matrix are recorded in `docs/ci-matrix.md` after
+  this slice's gate run.
+- **Non-goals kept:** no change to CFG block/terminator/edge shape,
+  liveness/move-state/dominator results, borrow diagnostics, proof-lite, MIR,
+  interpreter, LLVM/owned output, interface/cache, or CLI; no new syntax or
+  dependencies; borrow analysis remains a structured-HIR traversal using the
+  shared lattice and iteration rather than a CFG consumer.
+- **Canonical docs:** `docs/design.md` CFG paragraph,
+  `docs/forward-design.md` §14 C5.1, `docs/plan.md` history,
+  `docs/handover.md` current state, measured-suite line, and immediate next
+  slice, `crates/compiler/guides/ownership-dataflow.md` working invariant,
+  `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

@@ -1251,7 +1251,11 @@ semantics, tests, and measurements.
      `Str` sides in generic `Result` pairs and depth-two-through-sixty-three
      affine `Str` option chain sides with generic `EnumOption`/`EnumResult`
      rows, owned/LLVM parity, five additional wasm exports, and refreshed
-     snapshots.
+     snapshots, and D454 adds the shared `MustSet` meet-semilattice,
+     reusable `dominators(successors, entry)` solver, and monotone `iterate`
+     helper to `dataflow.rs`, migrating `Cfg::dominators`, the machine-IR
+     verifier dominators, and the three borrow-checker loop fixed points onto
+     the shared framework with unit tests and no behavior change.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

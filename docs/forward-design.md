@@ -3524,6 +3524,13 @@ available.
    only after parity tests. Add CFG unit tests for discovered discrepancies;
    no change to default IR/interpreter output. This chunk is a prerequisite
    for C3.1/C5.2/C6.2/C7.2 and lands before new ownership-heavy syntax.
+   Implemented in D454 (partial): `dataflow.rs` adds the `MustSet`
+   meet-semilattice, `dominators(successors, entry)`, and
+   `iterate(initial, transfer)`; `Cfg::dominators`, the machine-IR verifier
+   dominators, and the borrow checker's while/for/for-list fixed points use
+   those shared helpers with unchanged results and diagnostics. Remaining
+   C5.1 work is migrating a borrow/proof-lite consumer onto CFG block/edge
+   facts with differential parity.
 2. **C5.2 non-escaping second-class closures.** Proposed surface: typed
    closure expression syntax containing parameter names/types, return type,
    and a block/expression body (spelling fixed by decision); capture set is

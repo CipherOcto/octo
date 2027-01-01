@@ -6,6 +6,7 @@
 //! are analyzed to a fixed point. Borrows are call-scoped, except that
 //! `for x in xs` keeps `xs` immutably borrowed for the loop body.
 
+use crate::dataflow::{self, Lattice};
 use crate::diag::{Code, Diagnostic, Span};
 use crate::hir::{
     self, BinOp, Callee, Expr, ExprKind, Function, FunctionId, LocalKind, Stmt, Ty, TypeDefs,
@@ -34,7 +35,7 @@ pub fn check(program: &hir::Program) -> Result<(), Vec<Diagnostic>> {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct State {
     moved: Vec<bool>,
     imm: Vec<u32>,
@@ -60,8 +61,28 @@ fn merge(a: &State, b: &State) -> State {
     }
 }
 
-fn states_equal(a: &State, b: &State) -> bool {
-    a.moved == b.moved && a.imm == b.imm && a.mutb == b.mutb
+impl Lattice for State {
+    fn join_from(&mut self, other: &Self) -> bool {
+        let mut changed = false;
+        for index in 0..self.moved.len() {
+            let moved = self.moved[index] || other.moved[index];
+            if moved != self.moved[index] {
+                self.moved[index] = moved;
+                changed = true;
+            }
+            let imm = self.imm[index].max(other.imm[index]);
+            if imm != self.imm[index] {
+                self.imm[index] = imm;
+                changed = true;
+            }
+            let mutb = self.mutb[index].max(other.mutb[index]);
+            if mutb != self.mutb[index] {
+                self.mutb[index] = mutb;
+                changed = true;
+            }
+        }
+        changed
+    }
 }
 
 struct Outcome {
@@ -880,27 +901,23 @@ impl Checker<'_> {
     ) -> Outcome {
         let saved_emit = self.emit;
         self.emit = false;
-        let mut entry = state.clone();
-        loop {
+        let entry = dataflow::iterate(state.clone(), |entry| {
             let mut cstate = entry.clone();
             for invariant in invariants {
                 self.check_expr(&invariant.expr, &mut cstate, false);
             }
             self.check_expr(cond, &mut cstate, false);
             let body_out = self.stmts_outcome(body, cstate.clone());
-            let mut next = merge(&entry, &cstate);
+            let mut next = entry.clone();
+            next.join_from(&cstate);
             if let Some(s) = &body_out.normal {
-                next = merge(&next, s);
+                next.join_from(s);
             }
             for s in &body_out.continues {
-                next = merge(&next, s);
+                next.join_from(s);
             }
-            if states_equal(&next, &entry) {
-                entry = next;
-                break;
-            }
-            entry = next;
-        }
+            next
+        });
         self.emit = saved_emit;
         let mut cstate = entry.clone();
         for invariant in invariants {
@@ -929,8 +946,7 @@ impl Checker<'_> {
     ) -> Outcome {
         let saved_emit = self.emit;
         self.emit = false;
-        let mut entry = state.clone();
-        loop {
+        let entry = dataflow::iterate(state.clone(), |entry| {
             let mut iter_state = entry.clone();
             for invariant in invariants {
                 self.check_expr(&invariant.expr, &mut iter_state, false);
@@ -938,17 +954,13 @@ impl Checker<'_> {
             let body_out = self.stmts_outcome(body, iter_state);
             let mut next = entry.clone();
             if let Some(s) = &body_out.normal {
-                next = merge(&next, s);
+                next.join_from(s);
             }
             for s in &body_out.continues {
-                next = merge(&next, s);
+                next.join_from(s);
             }
-            if states_equal(&next, &entry) {
-                entry = next;
-                break;
-            }
-            entry = next;
-        }
+            next
+        });
         self.emit = saved_emit;
         let mut iter_state = entry.clone();
         for invariant in invariants {
@@ -986,8 +998,7 @@ impl Checker<'_> {
         }
         let saved_emit = self.emit;
         self.emit = false;
-        let mut entry = state.clone();
-        loop {
+        let entry = dataflow::iterate(state.clone(), |entry| {
             let mut iter_state = entry.clone();
             for invariant in invariants {
                 self.check_expr(&invariant.expr, &mut iter_state, false);
@@ -995,17 +1006,13 @@ impl Checker<'_> {
             let body_out = self.stmts_outcome(body, iter_state);
             let mut next = entry.clone();
             if let Some(s) = &body_out.normal {
-                next = merge(&next, s);
+                next.join_from(s);
             }
             for s in &body_out.continues {
-                next = merge(&next, s);
+                next.join_from(s);
             }
-            if states_equal(&next, &entry) {
-                entry = next;
-                break;
-            }
-            entry = next;
-        }
+            next
+        });
         self.emit = saved_emit;
         let mut iter_state = entry.clone();
         for invariant in invariants {

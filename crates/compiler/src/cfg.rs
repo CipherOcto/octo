@@ -263,55 +263,15 @@ impl Cfg {
     }
 
     /// Dominator sets over reachable blocks (D209). The entry dominates only
-    /// itself; unreachable blocks have empty sets. Deterministic fixed point
-    /// over block ids.
+    /// itself; unreachable blocks have empty sets. Solved as a forward
+    /// must-analysis over the shared dataflow framework (D454).
     pub fn dominators(&self) -> Vec<BTreeSet<BlockId>> {
-        let reachable: BTreeSet<BlockId> = self.reachable().into_iter().collect();
-        let preds = self.predecessors();
-        let mut dom: Vec<BTreeSet<BlockId>> = self
+        let successors: Vec<Vec<BlockId>> = self
             .blocks
             .iter()
-            .enumerate()
-            .map(|(id, _)| {
-                if id == self.entry {
-                    BTreeSet::from([id])
-                } else if reachable.contains(&id) {
-                    reachable.clone()
-                } else {
-                    BTreeSet::new()
-                }
-            })
+            .map(|block| block.terminator.successors())
             .collect();
-        let mut changed = true;
-        while changed {
-            changed = false;
-            for id in 0..self.blocks.len() {
-                if id == self.entry || !reachable.contains(&id) {
-                    continue;
-                }
-                let reachable_preds: Vec<BlockId> = preds[id]
-                    .iter()
-                    .copied()
-                    .filter(|pred| reachable.contains(pred))
-                    .collect();
-                let mut next = if reachable_preds.is_empty() {
-                    BTreeSet::new()
-                } else {
-                    let mut iter = reachable_preds.iter();
-                    let mut acc = dom[*iter.next().expect("non-empty predecessors")].clone();
-                    for pred in iter {
-                        acc = acc.intersection(&dom[*pred]).copied().collect();
-                    }
-                    acc
-                };
-                next.insert(id);
-                if next != dom[id] {
-                    dom[id] = next;
-                    changed = true;
-                }
-            }
-        }
-        dom
+        dataflow::dominators(&successors, self.entry)
     }
 
     /// Immediate dominator per block (D209): `None` for the entry and

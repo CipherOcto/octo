@@ -187,6 +187,15 @@
   permitted for unreachable statements after a terminator. Do not migrate
   codegen/interpreter/dataflow consumers onto it without a new recorded
   decision and tests.
+- **Shared dataflow (D454):** `dataflow.rs` owns `solve` (forward/backward
+  graph solver with per-node/per-edge transfer), `MustSet` (meet-semilattice
+  whose join is intersection), `dominators(successors, entry)` (entry dominates
+  only itself, unreachable nodes empty, out-of-range ignored), and `iterate`
+  (monotone state fixed point). CFG liveness/move states, `Cfg::dominators`,
+  machine-IR verifier dominators, and borrow-checker while/for/for-list fixed
+  points all use these helpers; do not add new hand-rolled fixed-point loops.
+  Remaining C5.1 work is migrating borrow/proof-lite consumers onto CFG
+  block/edge facts with differential parity.
 - **One interpreter, no second semantics.** The trace interpreter consumes the
   same typed HIR and enforces the same overflow, bounds, and contract checks.
   Native execution is the source of truth; the interpreter exists for

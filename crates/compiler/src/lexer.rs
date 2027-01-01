@@ -78,6 +78,7 @@ pub enum TokenKind {
     Arrow,
     DotDot,
     Pipe,
+    At,
     // Layout
     Newline,
     Indent,
@@ -152,6 +153,7 @@ impl TokenKind {
             TokenKind::Arrow => "`->`".to_string(),
             TokenKind::DotDot => "`..`".to_string(),
             TokenKind::Pipe => "`|`".to_string(),
+            TokenKind::At => "`@`".to_string(),
             TokenKind::Newline => "newline".to_string(),
             TokenKind::Indent => "indent".to_string(),
             TokenKind::Dedent => "dedent".to_string(),
@@ -379,6 +381,13 @@ fn lex_content(
             '|' => {
                 tokens.push(Token {
                     kind: TokenKind::Pipe,
+                    span: span_at(line_no, col_offset, i, source_id),
+                });
+                i += 1;
+            }
+            '@' => {
+                tokens.push(Token {
+                    kind: TokenKind::At,
                     span: span_at(line_no, col_offset, i, source_id),
                 });
                 i += 1;

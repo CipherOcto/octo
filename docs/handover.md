@@ -472,7 +472,10 @@ nested enum-shaped `Option`/`Result` C-ABI rows (two-word list payloads,
 recursive list-side conversions, owned/LLVM parity, and 14 `wasm_d456_*`
 exports), and D457 expands deterministic differential fuzzing from nine
 to ten families with a `nested` generator covering nested enum-shaped
-`Option`/`Result`/`List` values and list rows.
+`Option`/`Result`/`List` values and list rows, and D458 adds
+declaration/field/variant attribute syntax `@name`/`@name(args)` parsed,
+formatted, outlined/shown, and explicitly rejected at resolve time until C2
+expansion lands, with no semantic change.
 
 The canonical pipeline is:
 
@@ -486,7 +489,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D457 suite):
+Measured on the current host (2027-01-01, current D458 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -506,8 +509,8 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 642 |
-| UI cases | 204 |
+| compiler unit tests | 645 |
+| UI cases | 205 |
 | run cases | 81 |
 | oracle cases | 80 |
 | trace cases | 48 |
@@ -537,6 +540,12 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   after inspecting diffs; add new snapshots as fixtures under `tests/ui/`.
   Contract checks add `check_ok`/`check_fail` blocks and `.trap.N` strings
   before arithmetic traps in emission order.
+- **Attributes are syntax-only until C2 (D458):** `@name`/`@name(args)` on
+  top-level declarations, struct fields, or enum variants must be parsed by
+  the lexer/parser, formatted, outlined/shown, and rejected with `E0001` by
+  the resolver; do not silently ignore them or attach them to `module`,
+  `import`, or `extern`. Reflection schema and derive expansion require their
+  own recorded decision.
 - **Octo branding (D205):** use `octo`/`octo-*`/`octo_*`/`.octo`/`octo.toml`
   naming everywhere; do not reintroduce legacy naming or add compatibility
   aliases without a new recorded decision.
@@ -3588,7 +3597,10 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D457 is the latest recorded slice (deterministic differential fuzzing
+D458 is the latest recorded slice (declaration/field/variant attribute
+syntax `@name`/`@name(args)` parsed, formatted, and outlined/shown by
+`octo-dev` with explicit resolver rejection until C2 expansion lands),
+following D457 (deterministic differential fuzzing
 expanded from nine to ten families with a `nested` generator for nested
 enum-shaped `Option`/`Result`/`List` values and list rows: replay tokens,
 level minimization, and compile/three-way replay parity across seeds),

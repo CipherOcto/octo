@@ -1,0 +1,32 @@
+@derive(Eq, Show)
+@doc("point")
+pub struct Point:
+    @range(0, 10)
+    pub x: Int
+    y: Int
+
+@flags
+enum Color:
+    @deprecated("old")
+    Red
+    Blue
+
+@marker
+trait Named:
+    def name(self: ref Self) -> Int:
+
+@impl_marker
+impl Named for Point:
+    def Point.name(self: ref Point) -> Int:
+        return self.x
+
+@pure
+const LIMIT: Int = 3
+
+@entry
+def main():
+    return
+
+@smoke
+test "main":
+    assert LIMIT > 0

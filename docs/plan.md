@@ -1268,7 +1268,10 @@ semantics, tests, and measurements.
      deterministic differential fuzzing from nine to ten families with a
      `nested` generator for nested enum-shaped `Option`/`Result`/`List`
      values and list rows (replay tokens, level minimization, and
-     compile/three-way replay parity across seeds).
+     compile/three-way replay parity across seeds), and D458 adds
+     declaration/field/variant attribute syntax `@name` and `@name(args)`
+     parsed, formatted, and outlined/shown by `octo-dev` with explicit
+     resolver rejection until C2 expansion lands.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

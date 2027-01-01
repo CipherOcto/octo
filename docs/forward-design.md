@@ -3302,7 +3302,11 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    schema types; implement derive collection and sealed expansion with node/
    recursion budgets; resolve/typecheck generated declarations normally; add
    `octo-dev` expansion manifest dump (repository-only, no public `octo` flag)
-   and dual-span diagnostics (call site + quoted origin).
+   and dual-span diagnostics (call site + quoted origin). D458 records the
+   attribute syntax step only: `@name`/`@name(args)` parses, formats, and is
+   outlined/shown on top-level declarations, struct fields, and enum variants
+   while the resolver rejects every attribute with `E0001`; reflection schema
+   and derive expansion remain pending in this step.
 2. **C2.2 evaluator + quote/splice:** implement `meta.rs` pure evaluator and
    `Syntax` construction/splice, deterministic counters, capability checks for
    declaration metadata visibility, deep-clone/drop semantics for meta values

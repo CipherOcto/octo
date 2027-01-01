@@ -488,6 +488,7 @@ pub fn show_file(root: &Path, target: &str, name: &str) -> Result<String, String
                 decl.span.line,
                 decl.span.col
             ));
+            push_show_attributes(&mut out, &decl.attributes);
             out.push_str(&format!("value={}\n", outline_expr_prec(&decl.value, 0)));
             return Ok(out);
         }
@@ -503,7 +504,9 @@ pub fn show_file(root: &Path, target: &str, name: &str) -> Result<String, String
                 decl.span.line,
                 decl.span.col
             ));
+            push_show_attributes(&mut out, &decl.attributes);
             for field in &decl.fields {
+                push_show_attributes(&mut out, &field.attributes);
                 out.push_str(&format!(
                     "field {}: {} visible={}\n",
                     field.name,
@@ -525,7 +528,9 @@ pub fn show_file(root: &Path, target: &str, name: &str) -> Result<String, String
                 decl.span.line,
                 decl.span.col
             ));
+            push_show_attributes(&mut out, &decl.attributes);
             for variant in &decl.variants {
+                push_show_attributes(&mut out, &variant.attributes);
                 if variant.fields.is_empty() {
                     out.push_str(&format!("variant {}\n", variant.name));
                 } else {
@@ -550,6 +555,7 @@ pub fn show_file(root: &Path, target: &str, name: &str) -> Result<String, String
                 decl.span.line,
                 decl.span.col
             ));
+            push_show_attributes(&mut out, &decl.attributes);
             for method in &decl.methods {
                 let params: Vec<String> = method
                     .params
@@ -590,6 +596,7 @@ pub fn show_file(root: &Path, target: &str, name: &str) -> Result<String, String
                 decl.span.line,
                 decl.span.col
             ));
+            push_show_attributes(&mut out, &decl.attributes);
             for clause in &decl.requires {
                 out.push_str(&format!(
                     "requires={}\n",
@@ -609,6 +616,7 @@ pub fn show_file(root: &Path, target: &str, name: &str) -> Result<String, String
                 "kind=test name={} span={}:{}:{}\n",
                 decl.name, decl.span.source, decl.span.line, decl.span.col
             ));
+            push_show_attributes(&mut out, &decl.attributes);
             out.push_str(&format!("body_statements={}\n", decl.body.len()));
             return Ok(out);
         }
@@ -2880,6 +2888,27 @@ fn outline_type_params(params: &[ast::TypeParam]) -> String {
     format!("[{}]", rendered.join(", "))
 }
 
+fn outline_attribute(attribute: &ast::Attribute) -> String {
+    if attribute.args.is_empty() {
+        format!("@{}", attribute.name)
+    } else {
+        let args: Vec<&str> = attribute.args.iter().map(|arg| arg.text.as_str()).collect();
+        format!("@{}({})", attribute.name, args.join(", "))
+    }
+}
+
+fn push_outline_attributes(out: &mut String, attributes: &[ast::Attribute], indent: &str) {
+    for attribute in attributes {
+        out.push_str(&format!("{indent}{}\n", outline_attribute(attribute)));
+    }
+}
+
+fn push_show_attributes(out: &mut String, attributes: &[ast::Attribute]) {
+    for attribute in attributes {
+        out.push_str(&format!("attribute={}\n", outline_attribute(attribute)));
+    }
+}
+
 fn render_outline(target: &str, program: &ast::Program) -> String {
     let mut out = String::new();
     out.push_str(&format!("file: {target}\n"));
@@ -2913,6 +2942,7 @@ fn render_outline(target: &str, program: &ast::Program) -> String {
     if !program.constants.is_empty() {
         out.push_str("constants:\n");
         for constant in &program.constants {
+            push_outline_attributes(&mut out, &constant.attributes, "  ");
             let visibility = if constant.visible { "pub " } else { "" };
             out.push_str(&format!(
                 "  {visibility}const {}: {} = {}\n",
@@ -2925,6 +2955,7 @@ fn render_outline(target: &str, program: &ast::Program) -> String {
     if !program.structs.is_empty() {
         out.push_str("structs:\n");
         for decl in &program.structs {
+            push_outline_attributes(&mut out, &decl.attributes, "  ");
             let visibility = if decl.visible { "pub " } else { "" };
             out.push_str(&format!(
                 "  {visibility}struct {}{}:\n",
@@ -2932,6 +2963,7 @@ fn render_outline(target: &str, program: &ast::Program) -> String {
                 outline_type_params(&decl.type_params)
             ));
             for field in &decl.fields {
+                push_outline_attributes(&mut out, &field.attributes, "    ");
                 let visibility = if field.visible { "pub " } else { "" };
                 out.push_str(&format!(
                     "    {visibility}{}: {}\n",
@@ -2944,6 +2976,7 @@ fn render_outline(target: &str, program: &ast::Program) -> String {
     if !program.enums.is_empty() {
         out.push_str("enums:\n");
         for decl in &program.enums {
+            push_outline_attributes(&mut out, &decl.attributes, "  ");
             let visibility = if decl.visible { "pub " } else { "" };
             out.push_str(&format!(
                 "  {visibility}enum {}{}:\n",
@@ -2951,6 +2984,7 @@ fn render_outline(target: &str, program: &ast::Program) -> String {
                 outline_type_params(&decl.type_params)
             ));
             for variant in &decl.variants {
+                push_outline_attributes(&mut out, &variant.attributes, "    ");
                 if variant.fields.is_empty() {
                     out.push_str(&format!("    {}\n", variant.name));
                 } else {
@@ -2963,6 +2997,7 @@ fn render_outline(target: &str, program: &ast::Program) -> String {
     if !program.traits.is_empty() {
         out.push_str("traits:\n");
         for decl in &program.traits {
+            push_outline_attributes(&mut out, &decl.attributes, "  ");
             let visibility = if decl.visible { "pub " } else { "" };
             out.push_str(&format!("  {visibility}trait {}:\n", decl.name));
             for method in &decl.methods {
@@ -2989,6 +3024,7 @@ fn render_outline(target: &str, program: &ast::Program) -> String {
     if !program.impls.is_empty() {
         out.push_str("impls:\n");
         for decl in &program.impls {
+            push_outline_attributes(&mut out, &decl.attributes, "  ");
             out.push_str(&format!(
                 "  impl {} for {}{}:\n",
                 decl.trait_name,
@@ -2996,6 +3032,7 @@ fn render_outline(target: &str, program: &ast::Program) -> String {
                 outline_type_params(&decl.type_params)
             ));
             for method in &decl.methods {
+                push_outline_attributes(&mut out, &method.attributes, "    ");
                 let params: Vec<String> = method
                     .params
                     .iter()
@@ -3019,6 +3056,7 @@ fn render_outline(target: &str, program: &ast::Program) -> String {
     if !program.functions.is_empty() {
         out.push_str("functions:\n");
         for function in &program.functions {
+            push_outline_attributes(&mut out, &function.attributes, "  ");
             let mut line = String::from("  ");
             if function.visible {
                 line.push_str("pub ");
@@ -3045,6 +3083,7 @@ fn render_outline(target: &str, program: &ast::Program) -> String {
     if !program.tests.is_empty() {
         out.push_str("tests:\n");
         for test in &program.tests {
+            push_outline_attributes(&mut out, &test.attributes, "  ");
             out.push_str(&format!("  {}\n", quote_outline_string(&test.name)));
         }
     }

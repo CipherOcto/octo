@@ -17,11 +17,28 @@ pub struct Program {
     pub tests: Vec<TestDecl>,
 }
 
+/// A declaration, field, or variant attribute `@name` / `@name(args)` (D458).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Attribute {
+    pub name: String,
+    pub name_span: Span,
+    pub args: Vec<AttributeArg>,
+    pub span: Span,
+}
+
+/// One canonical attribute argument token text (D458).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AttributeArg {
+    pub text: String,
+    pub span: Span,
+}
+
 /// A top-level pure compile-time constant (D113).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConstDecl {
     pub name: String,
     pub name_span: Span,
+    pub attributes: Vec<Attribute>,
     /// Declared with `pub` (visible to importing modules, D109/D113).
     pub visible: bool,
     pub ty: TypeAnn,
@@ -86,6 +103,7 @@ pub struct Clause {
 pub struct TestDecl {
     pub name: String,
     pub name_span: Span,
+    pub attributes: Vec<Attribute>,
     pub body: Vec<Stmt>,
     pub span: Span,
 }
@@ -98,6 +116,7 @@ pub struct StructDecl {
     pub visible: bool,
     /// Optional generic type parameter list (`struct Name[T]:`, D126).
     pub type_params: Vec<TypeParam>,
+    pub attributes: Vec<Attribute>,
     pub fields: Vec<FieldDecl>,
     pub span: Span,
 }
@@ -106,6 +125,7 @@ pub struct StructDecl {
 pub struct FieldDecl {
     pub name: String,
     pub name_span: Span,
+    pub attributes: Vec<Attribute>,
     /// Declared with `pub`: accessible/constructible outside the declaring
     /// module (D133). Unmarked fields are module-private.
     pub visible: bool,
@@ -120,6 +140,7 @@ pub struct EnumDecl {
     pub visible: bool,
     /// Optional generic type parameter list (`enum Name[T]:`, D126).
     pub type_params: Vec<TypeParam>,
+    pub attributes: Vec<Attribute>,
     pub variants: Vec<VariantDecl>,
     pub span: Span,
 }
@@ -128,6 +149,7 @@ pub struct EnumDecl {
 pub struct VariantDecl {
     pub name: String,
     pub name_span: Span,
+    pub attributes: Vec<Attribute>,
     pub fields: Vec<TypeAnn>,
     pub span: Span,
 }
@@ -142,6 +164,7 @@ pub struct Function {
     pub visible: bool,
     /// `Some("Type")` for `def Type.method(...)` declarations (D037).
     pub method_of: Option<String>,
+    pub attributes: Vec<Attribute>,
     /// Optional generic type parameter list (`def id[T](...)`, D111).
     pub type_params: Vec<TypeParam>,
     pub params: Vec<Param>,
@@ -179,6 +202,7 @@ pub struct TraitDecl {
     pub name: String,
     pub name_span: Span,
     pub visible: bool,
+    pub attributes: Vec<Attribute>,
     pub methods: Vec<TraitMethodDecl>,
     pub span: Span,
 }
@@ -202,6 +226,7 @@ pub struct ImplDecl {
     pub type_span: Span,
     /// Generic parameters of a generic impl target (`impl[T] Trait for Type[T]`).
     pub type_params: Vec<TypeParam>,
+    pub attributes: Vec<Attribute>,
     /// Target type arguments; always the impl parameter names in order.
     pub target_args: Vec<String>,
     pub methods: Vec<Function>,

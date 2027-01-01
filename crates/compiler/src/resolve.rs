@@ -989,6 +989,54 @@ fn collect_module_exports(
 
 /// Resolve names and check types across one or more modules, returning a
 /// typed HIR program or every diagnostic found, sorted by source location.
+fn reject_attributes(attributes: &[ast::Attribute], diags: &mut Vec<Diagnostic>) {
+    for attribute in attributes {
+        diags.push(
+            Diagnostic::new(
+                Code::Syntax,
+                attribute.span,
+                format!("attribute `@{}` is not supported yet", attribute.name),
+            )
+            .with_hint(
+                "C2 attribute/derive expansion has not landed; remove the attribute and write the declaration explicitly",
+            ),
+        );
+    }
+}
+
+fn reject_declared_attributes(program: &Program, diags: &mut Vec<Diagnostic>) {
+    for constant in &program.constants {
+        reject_attributes(&constant.attributes, diags);
+    }
+    for decl in &program.structs {
+        reject_attributes(&decl.attributes, diags);
+        for field in &decl.fields {
+            reject_attributes(&field.attributes, diags);
+        }
+    }
+    for decl in &program.enums {
+        reject_attributes(&decl.attributes, diags);
+        for variant in &decl.variants {
+            reject_attributes(&variant.attributes, diags);
+        }
+    }
+    for decl in &program.traits {
+        reject_attributes(&decl.attributes, diags);
+    }
+    for decl in &program.impls {
+        reject_attributes(&decl.attributes, diags);
+        for method in &decl.methods {
+            reject_attributes(&method.attributes, diags);
+        }
+    }
+    for function in &program.functions {
+        reject_attributes(&function.attributes, diags);
+    }
+    for test in &program.tests {
+        reject_attributes(&test.attributes, diags);
+    }
+}
+
 pub fn resolve_modules(
     modules: &[ModuleInput],
     sources: &[String],
@@ -1012,6 +1060,10 @@ pub fn resolve_modules(
             "program has no modules",
         ));
         return Err(diags);
+    }
+
+    for module in modules {
+        reject_declared_attributes(&module.program, &mut diags);
     }
 
     let reserved: HashSet<&str> = [

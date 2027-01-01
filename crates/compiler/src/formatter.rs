@@ -234,6 +234,7 @@ fn token_text(kind: &TokenKind) -> String {
         TokenKind::Arrow => "->".to_string(),
         TokenKind::DotDot => "..".to_string(),
         TokenKind::Pipe => "|".to_string(),
+        TokenKind::At => "@".to_string(),
         TokenKind::Newline | TokenKind::Indent | TokenKind::Dedent | TokenKind::Eof => {
             String::new()
         }
@@ -486,6 +487,16 @@ mod tests {
         let formatted = format_source(input).expect("valid generic trait source formats");
         assert_eq!(formatted, expected);
         assert_eq!(format_source(&formatted).unwrap(), formatted);
+    }
+
+    #[test]
+    fn formats_attributes_on_declarations_fields_and_variants() {
+        let input = "@derive( Eq , Show )\n@doc( \"point\" )\npub struct Point:\n  @range(0,10)\n  pub x:Int\n  y:Int\n\n@flags\nenum E:\n  @deprecated(\"old\")\n  A\n\n@pure\nconst N:Int=1\n\n@entry\ndef main():\n  return\n";
+        let expected = "@derive(Eq, Show)\n@doc(\"point\")\npub struct Point:\n    @range(0, 10)\n    pub x: Int\n    y: Int\n\n@flags\nenum E:\n    @deprecated(\"old\")\n    A\n\n@pure\nconst N: Int = 1\n\n@entry\ndef main():\n    return\n";
+        let formatted = format_source(input).expect("valid attribute source formats");
+        assert_eq!(formatted, expected);
+        assert_eq!(format_source(&formatted).unwrap(), formatted);
+        assert_eq!(kinds(input), kinds(&formatted));
     }
 
     #[test]

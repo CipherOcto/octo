@@ -41,10 +41,11 @@
 //! The parser stops at the first syntax error (`E0001`).
 
 use crate::ast::{
-    BinOp, Call, Clause, ConstDecl, DestructurePattern, EnumDecl, ExportSpec, Expr, ExternBlock,
-    ExternFunction, FieldDecl, Function, ImplDecl, ImportDecl, ImportTarget, MatchArm, ModuleDecl,
-    Param, Pattern, Program, Stmt, StructDecl, TestDecl, TraitDecl, TraitMethodDecl, TypeAnn,
-    TypeAnnKind, TypeParam, TypeParamBound, UnaryOp, VariantDecl,
+    Attribute, AttributeArg, BinOp, Call, Clause, ConstDecl, DestructurePattern, EnumDecl,
+    ExportSpec, Expr, ExternBlock, ExternFunction, FieldDecl, Function, ImplDecl, ImportDecl,
+    ImportTarget, MatchArm, ModuleDecl, Param, Pattern, Program, Stmt, StructDecl, TestDecl,
+    TraitDecl, TraitMethodDecl, TypeAnn, TypeAnnKind, TypeParam, TypeParamBound, UnaryOp,
+    VariantDecl,
 };
 use crate::diag::{Code, Diagnostic, Span};
 use crate::lexer::{Token, TokenKind};
@@ -130,8 +131,13 @@ impl<'a> Parser<'a> {
         self.skip_newlines();
         let mut seen_item = false;
         while !self.at(&TokenKind::Eof) {
+            let attributes = self.parse_attributes()?;
+            let has_attributes = !attributes.is_empty();
             match &self.peek().kind {
                 TokenKind::Module if !seen_item => {
+                    if has_attributes {
+                        return Err(self.attribute_target_error("`module`"));
+                    }
                     program.module = Some(self.parse_module()?);
                 }
                 TokenKind::Module => {
@@ -148,29 +154,37 @@ impl<'a> Parser<'a> {
                         TokenKind::Def => {
                             let mut function = self.parse_function()?;
                             function.visible = true;
+                            function.attributes = attributes;
                             program.functions.push(function);
                         }
                         TokenKind::Struct => {
                             let mut decl = self.parse_struct()?;
                             decl.visible = true;
+                            decl.attributes = attributes;
                             program.structs.push(decl);
                         }
                         TokenKind::Enum => {
                             let mut decl = self.parse_enum()?;
                             decl.visible = true;
+                            decl.attributes = attributes;
                             program.enums.push(decl);
                         }
                         TokenKind::Trait => {
                             let mut decl = self.parse_trait()?;
                             decl.visible = true;
+                            decl.attributes = attributes;
                             program.traits.push(decl);
                         }
                         TokenKind::Const => {
                             let mut decl = self.parse_const()?;
                             decl.visible = true;
+                            decl.attributes = attributes;
                             program.constants.push(decl);
                         }
                         TokenKind::Import => {
+                            if has_attributes {
+                                return Err(self.attribute_target_error("`import`"));
+                            }
                             let mut import = self.parse_import()?;
                             import.visible = true;
                             program.imports.push(import);
@@ -186,17 +200,62 @@ impl<'a> Parser<'a> {
                         }
                     }
                 }
-                TokenKind::Import => program.imports.push(self.parse_import()?),
-                TokenKind::Extern => program.externs.push(self.parse_extern()?),
-                TokenKind::Export => program.functions.push(self.parse_export_function()?),
-                TokenKind::Def => program.functions.push(self.parse_function()?),
-                TokenKind::Struct => program.structs.push(self.parse_struct()?),
-                TokenKind::Enum => program.enums.push(self.parse_enum()?),
-                TokenKind::Trait => program.traits.push(self.parse_trait()?),
-                TokenKind::Impl => program.impls.push(self.parse_impl()?),
-                TokenKind::Const => program.constants.push(self.parse_const()?),
-                TokenKind::Test => program.tests.push(self.parse_test()?),
+                TokenKind::Import => {
+                    if has_attributes {
+                        return Err(self.attribute_target_error("`import`"));
+                    }
+                    program.imports.push(self.parse_import()?);
+                }
+                TokenKind::Extern => {
+                    if has_attributes {
+                        return Err(self.attribute_target_error("`extern`"));
+                    }
+                    program.externs.push(self.parse_extern()?);
+                }
+                TokenKind::Export => {
+                    let mut function = self.parse_export_function()?;
+                    function.attributes = attributes;
+                    program.functions.push(function);
+                }
+                TokenKind::Def => {
+                    let mut function = self.parse_function()?;
+                    function.attributes = attributes;
+                    program.functions.push(function);
+                }
+                TokenKind::Struct => {
+                    let mut decl = self.parse_struct()?;
+                    decl.attributes = attributes;
+                    program.structs.push(decl);
+                }
+                TokenKind::Enum => {
+                    let mut decl = self.parse_enum()?;
+                    decl.attributes = attributes;
+                    program.enums.push(decl);
+                }
+                TokenKind::Trait => {
+                    let mut decl = self.parse_trait()?;
+                    decl.attributes = attributes;
+                    program.traits.push(decl);
+                }
+                TokenKind::Impl => {
+                    let mut decl = self.parse_impl()?;
+                    decl.attributes = attributes;
+                    program.impls.push(decl);
+                }
+                TokenKind::Const => {
+                    let mut decl = self.parse_const()?;
+                    decl.attributes = attributes;
+                    program.constants.push(decl);
+                }
+                TokenKind::Test => {
+                    let mut decl = self.parse_test()?;
+                    decl.attributes = attributes;
+                    program.tests.push(decl);
+                }
                 _ => {
+                    if has_attributes {
+                        return Err(self.attribute_target_error("a declaration"));
+                    }
                     return Err(self
                         .unexpected(
                             "`module`, `import`, `extern`, `export`, `pub`, `def`, `struct`, `enum`, `trait`, `impl`, `const`, or `test`",
@@ -210,6 +269,95 @@ impl<'a> Parser<'a> {
             self.skip_newlines();
         }
         Ok(program)
+    }
+
+    fn attribute_target_error(&self, target: &str) -> Diagnostic {
+        Diagnostic::new(
+            Code::Syntax,
+            self.peek().span,
+            format!("attribute cannot be attached to {target}"),
+        )
+        .with_hint(
+            "attributes are allowed on top-level declarations, struct fields, and enum variants",
+        )
+    }
+
+    fn parse_attributes(&mut self) -> Result<Vec<Attribute>, Diagnostic> {
+        let mut attributes = Vec::new();
+        while self.at(&TokenKind::At) {
+            let span = self.bump().span;
+            let (name, name_span) = self
+                .expect_ident("attribute name after `@`")
+                .map_err(|d| d.with_hint("write `@name` or `@name(arg, ...)` on its own line"))?;
+            let mut args = Vec::new();
+            if self.at(&TokenKind::LParen) {
+                self.bump();
+                if !self.at(&TokenKind::RParen) {
+                    loop {
+                        let arg_span = self.peek().span;
+                        let text = match &self.peek().kind {
+                            TokenKind::Ident(value) => {
+                                let value = value.clone();
+                                self.bump();
+                                value
+                            }
+                            TokenKind::Int(value) => {
+                                let value = value.to_string();
+                                self.bump();
+                                value
+                            }
+                            TokenKind::Str(value) => {
+                                let value = quote_attribute_string(value);
+                                self.bump();
+                                value
+                            }
+                            TokenKind::True => {
+                                self.bump();
+                                "True".to_string()
+                            }
+                            TokenKind::False => {
+                                self.bump();
+                                "False".to_string()
+                            }
+                            _ => {
+                                return Err(self
+                                    .unexpected(
+                                        "an attribute argument (identifier, integer, string, or Bool)",
+                                    )
+                                    .with_hint("write arguments as `@name(A, B)`"));
+                            }
+                        };
+                        args.push(AttributeArg {
+                            text,
+                            span: arg_span,
+                        });
+                        if self.at(&TokenKind::Comma) {
+                            self.bump();
+                            if self.at(&TokenKind::RParen) {
+                                return Err(self
+                                    .unexpected("another attribute argument after `,`")
+                                    .with_hint("remove the trailing comma"));
+                            }
+                            continue;
+                        }
+                        break;
+                    }
+                }
+                self.expect_kind(TokenKind::RParen, "`)` after attribute arguments")
+                    .map_err(|d| d.with_hint("write arguments as `@name(A, B)`"))?;
+            }
+            self.expect_kind(TokenKind::Newline, "newline after attribute")
+                .map_err(|d| {
+                    d.with_hint("put each attribute on its own line above the declaration")
+                })?;
+            attributes.push(Attribute {
+                name,
+                name_span,
+                args,
+                span,
+            });
+        }
+        Ok(attributes)
     }
 
     fn parse_module(&mut self) -> Result<ModuleDecl, Diagnostic> {
@@ -356,6 +504,7 @@ impl<'a> Parser<'a> {
             name,
             name_span,
             visible: false,
+            attributes: Vec::new(),
             methods,
             span,
         })
@@ -521,6 +670,7 @@ impl<'a> Parser<'a> {
             type_name,
             type_span,
             type_params,
+            attributes: Vec::new(),
             target_args,
             methods,
             span,
@@ -544,6 +694,7 @@ impl<'a> Parser<'a> {
             name,
             name_span,
             visible: false,
+            attributes: Vec::new(),
             ty,
             value,
             span,
@@ -568,6 +719,7 @@ impl<'a> Parser<'a> {
         Ok(TestDecl {
             name,
             name_span,
+            attributes: Vec::new(),
             body,
             span,
         })
@@ -599,6 +751,7 @@ impl<'a> Parser<'a> {
             if self.at(&TokenKind::Eof) {
                 return Err(self.unexpected("dedent to end the struct"));
             }
+            let attributes = self.parse_attributes()?;
             let visible = if self.at(&TokenKind::Pub) {
                 self.bump();
                 true
@@ -615,6 +768,7 @@ impl<'a> Parser<'a> {
             fields.push(FieldDecl {
                 name: field_name,
                 name_span: field_span,
+                attributes,
                 visible,
                 ty,
             });
@@ -632,6 +786,7 @@ impl<'a> Parser<'a> {
             name_span,
             visible: false,
             type_params,
+            attributes: Vec::new(),
             fields,
             span,
         })
@@ -663,6 +818,7 @@ impl<'a> Parser<'a> {
             if self.at(&TokenKind::Eof) {
                 return Err(self.unexpected("dedent to end the enum"));
             }
+            let attributes = self.parse_attributes()?;
             let (variant_name, variant_span) = self
                 .expect_ident("variant name")
                 .map_err(|d| d.with_hint("variants are written `Name` or `Name(Type, ...)`"))?;
@@ -689,6 +845,7 @@ impl<'a> Parser<'a> {
             variants.push(VariantDecl {
                 name: variant_name,
                 name_span: variant_span,
+                attributes,
                 fields,
                 span: variant_span,
             });
@@ -706,6 +863,7 @@ impl<'a> Parser<'a> {
             name_span,
             visible: false,
             type_params,
+            attributes: Vec::new(),
             variants,
             span,
         })
@@ -936,6 +1094,7 @@ impl<'a> Parser<'a> {
             name_span,
             visible: false,
             method_of,
+            attributes: Vec::new(),
             type_params,
             params,
             ret,
@@ -3211,6 +3370,87 @@ mod tests {
             "{diag:?}"
         );
     }
+
+    #[test]
+    fn parses_attributes_on_declarations_fields_and_variants() {
+        let program = parse_str(
+            "@derive(Eq, Show)\n@doc(\"point\")\npub struct Point:\n    @range(0, 10)\n    pub x: Int\n    y: Int\n\n@flags\nenum Color:\n    @deprecated(\"old\")\n    Red\n    Blue\n\n@pure\nconst LIMIT: Int = 3\n\n@entry\ndef main():\n    return\n\n@smoke\ntest \"main\":\n    assert True\n",
+        )
+        .unwrap();
+        let point = &program.structs[0];
+        assert!(point.visible);
+        assert_eq!(point.attributes.len(), 2);
+        assert_eq!(point.attributes[0].name, "derive");
+        let derive_args: Vec<&str> = point.attributes[0]
+            .args
+            .iter()
+            .map(|arg| arg.text.as_str())
+            .collect();
+        assert_eq!(derive_args, vec!["Eq", "Show"]);
+        assert_eq!(point.attributes[1].name, "doc");
+        assert_eq!(point.attributes[1].args[0].text, "\"point\"");
+        assert_eq!(point.fields[0].attributes[0].name, "range");
+        let range_args: Vec<&str> = point.fields[0].attributes[0]
+            .args
+            .iter()
+            .map(|arg| arg.text.as_str())
+            .collect();
+        assert_eq!(range_args, vec!["0", "10"]);
+        assert!(point.fields[1].attributes.is_empty());
+        assert_eq!(program.enums[0].attributes[0].name, "flags");
+        assert_eq!(
+            program.enums[0].variants[0].attributes[0].name,
+            "deprecated"
+        );
+        assert_eq!(program.constants[0].attributes[0].name, "pure");
+        assert_eq!(program.functions[0].attributes[0].name, "entry");
+        assert_eq!(program.tests[0].attributes[0].name, "smoke");
+
+        let probe = parse_str("@flag(True, False, id7)\ndef main():\n    return\n").unwrap();
+        let args: Vec<&str> = probe.functions[0].attributes[0]
+            .args
+            .iter()
+            .map(|arg| arg.text.as_str())
+            .collect();
+        assert_eq!(args, vec!["True", "False", "id7"]);
+    }
+
+    #[test]
+    fn rejects_invalid_attribute_syntax() {
+        let cases = [
+            (
+                "@tag(1,)\ndef main():\n    return\n",
+                "another attribute argument",
+            ),
+            (
+                "@tag(a b)\ndef main():\n    return\n",
+                "`)` after attribute arguments",
+            ),
+            ("@1\ndef main():\n    return\n", "attribute name after `@`"),
+            ("@tag def main():\n    return\n", "newline after attribute"),
+            (
+                "@tag\nmodule app\n\ndef main():\n    return\n",
+                "cannot be attached to `module`",
+            ),
+            (
+                "@tag\nimport prelude\n\ndef main():\n    return\n",
+                "cannot be attached to `import`",
+            ),
+            (
+                "@tag\nextern \"C\":\n    def f() -> Int\n",
+                "cannot be attached to `extern`",
+            ),
+        ];
+        for (source, needle) in cases {
+            let error = parse_str(source).unwrap_err();
+            assert_eq!(error.code, Code::Syntax, "{source:?}");
+            assert!(
+                error.message.contains(needle),
+                "expected {needle:?} in {:?}",
+                error.message
+            );
+        }
+    }
 }
 
 /// Structural expression equality ignoring spans, used by the swap parser.
@@ -3268,4 +3508,21 @@ fn expr_same(a: &Expr, b: &Expr) -> bool {
         ) => expr_same(bx, by) && expr_same(ix, iy),
         _ => false,
     }
+}
+
+fn quote_attribute_string(value: &str) -> String {
+    let mut out = String::from("\"");
+    for ch in value.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            '\0' => out.push_str("\\0"),
+            _ => out.push(ch),
+        }
+    }
+    out.push('"');
+    out
 }

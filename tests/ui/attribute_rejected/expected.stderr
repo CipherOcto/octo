@@ -1,0 +1,30 @@
+error[E0001]: attribute `@derive` is not supported yet
+  --> tests/ui/attribute_rejected/input.octo:1:1
+  help: C2 attribute/derive expansion has not landed; remove the attribute and write the declaration explicitly
+error[E0001]: attribute `@doc` is not supported yet
+  --> tests/ui/attribute_rejected/input.octo:2:1
+  help: C2 attribute/derive expansion has not landed; remove the attribute and write the declaration explicitly
+error[E0001]: attribute `@range` is not supported yet
+  --> tests/ui/attribute_rejected/input.octo:4:5
+  help: C2 attribute/derive expansion has not landed; remove the attribute and write the declaration explicitly
+error[E0001]: attribute `@flags` is not supported yet
+  --> tests/ui/attribute_rejected/input.octo:8:1
+  help: C2 attribute/derive expansion has not landed; remove the attribute and write the declaration explicitly
+error[E0001]: attribute `@deprecated` is not supported yet
+  --> tests/ui/attribute_rejected/input.octo:10:5
+  help: C2 attribute/derive expansion has not landed; remove the attribute and write the declaration explicitly
+error[E0001]: attribute `@marker` is not supported yet
+  --> tests/ui/attribute_rejected/input.octo:14:1
+  help: C2 attribute/derive expansion has not landed; remove the attribute and write the declaration explicitly
+error[E0001]: attribute `@impl_marker` is not supported yet
+  --> tests/ui/attribute_rejected/input.octo:18:1
+  help: C2 attribute/derive expansion has not landed; remove the attribute and write the declaration explicitly
+error[E0001]: attribute `@pure` is not supported yet
+  --> tests/ui/attribute_rejected/input.octo:23:1
+  help: C2 attribute/derive expansion has not landed; remove the attribute and write the declaration explicitly
+error[E0001]: attribute `@entry` is not supported yet
+  --> tests/ui/attribute_rejected/input.octo:26:1
+  help: C2 attribute/derive expansion has not landed; remove the attribute and write the declaration explicitly
+error[E0001]: attribute `@smoke` is not supported yet
+  --> tests/ui/attribute_rejected/input.octo:30:1
+  help: C2 attribute/derive expansion has not landed; remove the attribute and write the declaration explicitly

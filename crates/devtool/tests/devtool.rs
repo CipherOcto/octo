@@ -99,8 +99,8 @@ fn counts_prints_derived_facts() {
     assert!(output.stderr.is_empty());
     let stdout = String::from_utf8_lossy(&output.stdout);
     for line in [
-        "compiler unit tests: 642",
-        "UI cases: 204",
+        "compiler unit tests: 645",
+        "UI cases: 205",
         "run cases: 81",
         "oracle cases: 80",
         "trace cases: 48",
@@ -221,6 +221,70 @@ functions:
   pub def bump[T](x: T) -> T
 ";
     assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
+}
+
+#[test]
+fn outline_and_show_render_attributes() {
+    let output = dev()
+        .args(["outline", "tests/ui/attribute_rejected/input.octo"])
+        .output()
+        .expect("outline starts");
+    assert_success_no_stderr(&output, "outline");
+    let expected = "\
+file: tests/ui/attribute_rejected/input.octo
+module: <implicit>
+constants:
+  @pure
+  const LIMIT: Int = 3
+structs:
+  @derive(Eq, Show)
+  @doc(\"point\")
+  pub struct Point:
+    @range(0, 10)
+    pub x: Int
+    y: Int
+enums:
+  @flags
+  enum Color:
+    @deprecated(\"old\")
+    Red
+    Blue
+traits:
+  @marker
+  trait Named:
+    def name(self: ref Self) -> Int
+impls:
+  @impl_marker
+  impl Named for Point:
+    def Point.name(self: ref Point) -> Int
+functions:
+  @entry
+  def main()
+tests:
+  @smoke
+  \"main\"
+";
+    assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
+
+    let show = dev()
+        .args(["show", "tests/ui/attribute_rejected/input.octo", "Point"])
+        .output()
+        .expect("show starts");
+    assert_success_no_stderr(&show, "show");
+    assert_eq!(
+        String::from_utf8_lossy(&show.stdout),
+        "kind=struct name=Point visibility=pub type_params= span=0:3:5\nattribute=@derive(Eq, Show)\nattribute=@doc(\"point\")\nattribute=@range(0, 10)\nfield x: Int visible=pub\nfield y: Int visible=private\n"
+    );
+
+    let show = dev()
+        .args(["show", "tests/ui/attribute_rejected/input.octo", "Color"])
+        .output()
+        .expect("show starts");
+    assert_success_no_stderr(&show, "show");
+    assert_eq!(
+        String::from_utf8_lossy(&show.stdout),
+        "kind=enum name=Color visibility=private type_params= span=0:9:1\nattribute=@flags\nattribute=@deprecated(\"old\")\nvariant Red\nvariant Blue\n"
+    );
 }
 
 #[test]

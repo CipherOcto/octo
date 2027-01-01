@@ -54,6 +54,11 @@
   provides monotonic counters and `__octo_<def|call>_<base>_<counter>` fresh
   names. Keep syntax cell/node accounting stable and do not add quote/splice
   or source syntax without a new C2.2 decision.
+- **Meta splice positions are declaration-only (D465):**
+  `MetaSplicePosition` covers `Decl`/`Field`/`Variant`/`Method`;
+  `MetaExpr::Splice` requires a matching `MetaSyntaxKind` and returns
+  `SpliceMismatch` with deterministic expected/actual kinds and eval stack.
+  Expression positions and host expansion insertion require a new decision.
 - **Struct/enum methods and associated functions (D037, D040, D041):**
   top-level `def Type.method(self: Type | ref Type | mut ref Type, ...):` on
   user structs or enums only; a leading `self` with the receiver struct/enum

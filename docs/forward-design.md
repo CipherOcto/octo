@@ -3329,7 +3329,10 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    (`MetaExpr::Builtin`: `len`, `abs`, `min`, `max`). D463 adds the typed
    `MetaSyntax { kind, provenance, binders, spans }` value domain with
    definition-site/call-site provenance and binders plus deterministic
-   `MetaHygiene` fresh-name counters. Quote/splice and cache validation remain
+   `MetaHygiene` fresh-name counters. D465 adds declaration-position splice
+   validation (`MetaExpr::Splice`: `Decl`/`Field`/`Variant`/`Method` positions
+   checking matching `MetaSyntaxKind`, with deterministic `SpliceMismatch`
+   diagnostics). Quote/splice host expansion and cache validation remain
    pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree
    delimiter syntax to lexer/parser and splice positions; emit canonical

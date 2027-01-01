@@ -492,7 +492,10 @@ kind/provenance/binders/spans) and deterministic `MetaHygiene` fresh-name
 counters, and D464 expands deterministic differential fuzzing from ten to
 eleven families with a `strings` generator covering owned string operations,
 string-payload structs/enums, `List[Str]`, `Option[Str]`/`Result[Str, Int]`
-patterns, and string-bearing item rows, with no language or semantic change.
+patterns, and string-bearing item rows, and D465 adds declaration-position
+meta splice validation (`MetaExpr::Splice` over `Decl`/`Field`/`Variant`/
+`Method` with matching-kind checks and deterministic `SpliceMismatch`
+errors), with no language or semantic change.
 
 The canonical pipeline is:
 
@@ -506,7 +509,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D464 suite):
+Measured on the current host (2027-01-01, current D465 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -526,7 +529,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 655 |
+| compiler unit tests | 656 |
 | UI cases | 205 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -557,6 +560,11 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   after inspecting diffs; add new snapshots as fixtures under `tests/ui/`.
   Contract checks add `check_ok`/`check_fail` blocks and `.trap.N` strings
   before arithmetic traps in emission order.
+- **Meta splice positions are declaration-only (D465):** `MetaSplicePosition`
+  closes to `Decl`/`Field`/`Variant`/`Method`, and `MetaExpr::Splice` requires
+  a `Syntax` value whose `MetaSyntaxKind` matches; keep `SpliceMismatch`
+  expected/actual kinds and eval stack deterministic. Do not add expression
+  positions or host expansion insertion without a new C2.2 decision.
 - **Meta syntax hygiene is deterministic (D463):** `MetaSyntax` carries
   kind/provenance/binders/spans with separate definition-site and call-site
   binder origins; `MetaHygiene` counters are monotonic per instance and fresh
@@ -3646,11 +3654,14 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D464 is the latest recorded slice (deterministic differential fuzzing
-expanded from ten to eleven families with a `strings` generator for owned
-string concatenation/equality/byte length, string-payload structs/enums,
-`List[Str]` loops, `Option[Str]`/`Result[Str, Int]` patterns, and
-string-bearing item rows), following D463 (typed C2.2 meta syntax values
+D465 is the latest recorded slice (declaration-position C2.2 meta splice
+validation: `MetaExpr::Splice` over `Decl`/`Field`/`Variant`/`Method` with
+matching-kind checks and deterministic `SpliceMismatch` diagnostics),
+following D464 (deterministic differential fuzzing expanded from ten to eleven
+families with a `strings` generator for owned string
+concatenation/equality/byte length, string-payload structs/enums, `List[Str]`
+loops, `Option[Str]`/`Result[Str, Int]` patterns, and string-bearing item
+rows), following D463 (typed C2.2 meta syntax values
 `MetaSyntax { kind, provenance, binders, spans }` with definition/call-site
 origins and deterministic `MetaHygiene` fresh-name counters), following D462
 (arity/type-checked pure C2.2 meta builtins `MetaExpr::Builtin`: `len`, `abs`,

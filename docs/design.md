@@ -619,6 +619,14 @@ explicit `E0001` diagnostic and keeps user type names program-global
   values participate in meta equality/budget cell+node accounting
   (`2 + binders + spans` cells, `1 + binders + spans` nodes). Quote/splice and
   source syntax remain deferred.
+- Meta splice validation (D465): `MetaSplicePosition` closes the splice
+  positions to declaration positions (`Decl`/`Field`/`Variant`/`Method`), and
+  `MetaExpr::Splice { position, value }` accepts only a `Syntax` value whose
+  `MetaSyntaxKind` matches the position's expected kind, returning the syntax
+  value unchanged. Non-syntax operands are deterministic type errors and
+  mismatched kinds produce `MetaError::SpliceMismatch` with expected/actual
+  kinds and the eval stack; expression splice positions and host expansion
+  insertion remain deferred.
 - Structured data-parallel map (D115): builtin
   `parallel_map(worker, count) -> List[Int]`, where `parallel_map` is a
   reserved top-level name and the first argument must be an unqualified

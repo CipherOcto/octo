@@ -14,8 +14,8 @@
 //! declaration-metadata queries against a `ReflectionSchema` (D461) and
 //! arity/type-checked pure builtins (`len`, `abs`, `min`, `max`; D462), plus
 //! typed syntax values with provenance/binders/spans and deterministic
-//! hygiene counters (D463); quote/splice and source syntax remain later C2.2
-//! slices.
+//! hygiene counters (D463) plus declaration-position splice validation (D465);
+//! quote/splice host expansion and source syntax remain later C2.2 slices.
 
 use crate::ast::{self, TypeAnn, TypeAnnKind};
 use crate::diag::Span;
@@ -623,6 +623,12 @@ pub enum MetaError {
         actual: usize,
         stack: Vec<String>,
     },
+    SpliceMismatch {
+        position: MetaSplicePosition,
+        expected: MetaSyntaxKind,
+        actual: MetaSyntaxKind,
+        stack: Vec<String>,
+    },
 }
 
 impl MetaError {
@@ -635,7 +641,8 @@ impl MetaError {
             | MetaError::IndexOutOfBounds { stack, .. }
             | MetaError::UnknownField { stack, .. }
             | MetaError::MissingContext { stack }
-            | MetaError::ArityMismatch { stack, .. } => stack,
+            | MetaError::ArityMismatch { stack, .. }
+            | MetaError::SpliceMismatch { stack, .. } => stack,
         }
     }
 
@@ -678,6 +685,17 @@ impl MetaError {
             } => format!(
                 "meta call `{builtin}` expects {expected} argument(s), got {actual} (stack: {rendered_stack})"
             ),
+            MetaError::SpliceMismatch {
+                position,
+                expected,
+                actual,
+                ..
+            } => format!(
+                "meta splice at `{}` expects {} syntax, got {} (stack: {rendered_stack})",
+                position.as_str(),
+                expected.as_str(),
+                actual.as_str()
+            ),
         }
     }
 }
@@ -691,6 +709,48 @@ pub enum MetaSyntaxKind {
     Method,
     Expr,
     Type,
+}
+
+impl MetaSyntaxKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MetaSyntaxKind::Decl => "decl",
+            MetaSyntaxKind::Field => "field",
+            MetaSyntaxKind::Variant => "variant",
+            MetaSyntaxKind::Method => "method",
+            MetaSyntaxKind::Expr => "expr",
+            MetaSyntaxKind::Type => "type",
+        }
+    }
+}
+
+/// Closed set of declaration positions allowed for meta splice values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MetaSplicePosition {
+    Decl,
+    Field,
+    Variant,
+    Method,
+}
+
+impl MetaSplicePosition {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MetaSplicePosition::Decl => "decl",
+            MetaSplicePosition::Field => "field",
+            MetaSplicePosition::Variant => "variant",
+            MetaSplicePosition::Method => "method",
+        }
+    }
+
+    pub fn expected_kind(self) -> MetaSyntaxKind {
+        match self {
+            MetaSplicePosition::Decl => MetaSyntaxKind::Decl,
+            MetaSplicePosition::Field => MetaSyntaxKind::Field,
+            MetaSplicePosition::Variant => MetaSyntaxKind::Variant,
+            MetaSplicePosition::Method => MetaSyntaxKind::Method,
+        }
+    }
 }
 
 /// Origin of a meta syntax value.
@@ -985,6 +1045,10 @@ pub enum MetaExpr {
         args: Vec<MetaExpr>,
     },
     Syntax(Box<MetaSyntax>),
+    Splice {
+        position: MetaSplicePosition,
+        value: Box<MetaExpr>,
+    },
 }
 
 impl MetaExpr {
@@ -1005,6 +1069,7 @@ impl MetaExpr {
             MetaExpr::Decl { .. } => "decl_query".to_string(),
             MetaExpr::Builtin { builtin, .. } => format!("builtin {}", builtin.as_str()),
             MetaExpr::Syntax(_) => "syntax".to_string(),
+            MetaExpr::Splice { position, .. } => format!("splice {}", position.as_str()),
         }
     }
 }
@@ -1200,6 +1265,22 @@ impl<'a> MetaEvaluator<'a> {
             MetaExpr::Decl { name, kind, field } => self.eval_decl(name, *kind, *field),
             MetaExpr::Builtin { builtin, args } => self.eval_builtin(*builtin, args),
             MetaExpr::Syntax(syntax) => Ok(MetaValue::Syntax(syntax.clone())),
+            MetaExpr::Splice { position, value } => {
+                let evaluated = self.eval(value)?;
+                let MetaValue::Syntax(syntax) = evaluated else {
+                    return Err(self.type_error("splice value must be a Syntax value"));
+                };
+                let expected = position.expected_kind();
+                if syntax.kind != expected {
+                    return Err(MetaError::SpliceMismatch {
+                        position: *position,
+                        expected,
+                        actual: syntax.kind,
+                        stack: self.stack.clone(),
+                    });
+                }
+                Ok(MetaValue::Syntax(syntax))
+            }
         }
     }
 
@@ -1535,6 +1616,55 @@ mod tests {
             first_schema.canonical_record().encode(),
             second_schema.canonical_record().encode()
         );
+    }
+
+    #[test]
+    fn meta_splice_accepts_only_matching_declaration_syntax_values() {
+        let make = |kind| MetaSyntax {
+            kind,
+            provenance: MetaSyntaxProvenance::CallSite,
+            binders: Vec::new(),
+            spans: vec![Span::new(2, 3)],
+        };
+        for (position, kind) in [
+            (MetaSplicePosition::Decl, MetaSyntaxKind::Decl),
+            (MetaSplicePosition::Field, MetaSyntaxKind::Field),
+            (MetaSplicePosition::Variant, MetaSyntaxKind::Variant),
+            (MetaSplicePosition::Method, MetaSyntaxKind::Method),
+        ] {
+            let syntax = make(kind);
+            let value = evaluate_meta(
+                &MetaExpr::Splice {
+                    position,
+                    value: Box::new(MetaExpr::Syntax(Box::new(syntax.clone()))),
+                },
+                MetaLimits::default(),
+            )
+            .expect("matching splice accepted");
+            assert_eq!(value, MetaValue::Syntax(Box::new(syntax)));
+        }
+        let mismatch = evaluate_meta(
+            &MetaExpr::Splice {
+                position: MetaSplicePosition::Field,
+                value: Box::new(MetaExpr::Syntax(Box::new(make(MetaSyntaxKind::Decl)))),
+            },
+            MetaLimits::default(),
+        )
+        .unwrap_err();
+        assert!(matches!(mismatch, MetaError::SpliceMismatch { .. }));
+        assert!(mismatch.render().contains("splice at `field`"));
+        assert!(mismatch.render().contains("expects field syntax, got decl"));
+        assert!(mismatch.render().contains("splice field"));
+
+        let non_syntax = evaluate_meta(
+            &MetaExpr::Splice {
+                position: MetaSplicePosition::Decl,
+                value: Box::new(MetaExpr::Int(1)),
+            },
+            MetaLimits::default(),
+        )
+        .unwrap_err();
+        assert!(matches!(non_syntax, MetaError::TypeMismatch { .. }));
     }
 
     #[test]

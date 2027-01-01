@@ -1288,7 +1288,9 @@ semantics, tests, and measurements.
      hygiene fresh-name counters, and D464 expands deterministic differential
      fuzzing from ten to eleven families with a `strings` generator covering
      owned string operations, string-payload aggregates, lists, and
-     Option/Result patterns.
+     Option/Result patterns, and D465 adds declaration-position meta splice
+     validation (`MetaExpr::Splice` over `Decl`/`Field`/`Variant`/`Method`
+     with matching-kind checks and deterministic `SpliceMismatch` errors).
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

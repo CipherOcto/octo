@@ -23078,3 +23078,16 @@ Solution implemented in the driver/compiler:
 - **Tests:** devtool unit test `fuzz_families_generate_compiling_programs_across_seeds` compiles all eleven families across seeds 0–5 and levels 0–3; devtool integration test `differential_fuzz_covers_traits_and_patterns_families` replays `octo-fuzz-v1:59:0:strings:3` deterministically with matched=1 failed=0.
 - **Non-goals kept:** no compiler semantics, IR, backend, ABI, CLI, or snapshot changes beyond the new devtool family; no new replay token version or family ordering changes; no reference-repository code copied.
 - **Canonical docs:** `docs/forward-design.md` §14 C10.3, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/devtool/guides/tooling.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D465 — Declaration-position meta splice validation over typed syntax values — 2027-01-01 — accepted
+
+- **Context:** Forward-design §14 C2.2 requires splice to insert only at declaration positions (with expression splicing deferred to a separate decision) over the typed `Syntax` domain. D463 added `MetaSyntax` values with kind/provenance/binders/spans, but no splice validation or diagnostic existed.
+- **Decision:**
+  - Add `MetaSplicePosition { Decl, Field, Variant, Method }` with `as_str` and `expected_kind`, and `MetaSyntaxKind::as_str`; expression positions are impossible by construction.
+  - Add `MetaExpr::Splice { position, value }`: evaluate the value, require a `Syntax` value (else deterministic `TypeMismatch`), require `syntax.kind == position.expected_kind()`, and return the syntax value unchanged with evaluator stack label `splice <position>`.
+  - Add `MetaError::SpliceMismatch { position, expected, actual, stack }` rendering the position, expected/actual syntax kinds, and eval stack; keep splice as a single evaluator entry plus child evaluation under existing budgets.
+  - Defer quote creation, host expansion insertion, expression splice positions, explicit capture, source syntax, and pipeline hooks.
+- **Implementation:** `crates/compiler/src/meta.rs` adds splice position/kind string helpers, the `Splice` expression variant, validation, `SpliceMismatch`, and unit tests; no other compiler or CLI surface changes.
+- **Tests:** compiler unit tests 656 passing (new `meta_splice_accepts_only_matching_declaration_syntax_values` covers all four positions, mismatched kind rendering/stack, and non-syntax operand rejection, plus existing meta/reflection tests).
+- **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/host insertion, expression splice, caches, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` meta-splice paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

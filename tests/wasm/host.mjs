@@ -7632,6 +7632,400 @@ d455RowsMakeCheck(
   "0:0;1;0:1",
   d455FreeA,
 );
+function d456ShowA(w) {
+  if (w[0] === 0) return `ok:[${d455ReadInts(w[1], w[2]).join(",")}]`;
+  if (w[0] === 1) return `err:${d455Decode(w[1], w[2])}`;
+  return `rawres:${w[0]}`;
+}
+function d456FreeA(w) {
+  if (w[0] === 0 || w[0] === 1) freeActive(w[1]);
+}
+const d456ATag = (w) => (w[0] === 0 ? "0" : w[0] === 1 ? "1" : `raw:${w[0]}`);
+function d456ShowB(w) {
+  if (w[0] === 0) {
+    const strs = d455ReadStrList(w[1], w[2])
+      .map((text) => `"${text}"`)
+      .join(",");
+    return `ok:[${strs}]`;
+  }
+  if (w[0] === 1) return `err:[${d455ReadInts(w[1], w[2]).join(",")}]`;
+  return `rawres:${w[0]}`;
+}
+function d456FreeB(w) {
+  if (w[0] === 0) d455FreeStrList(w[1], w[2]);
+  else if (w[0] === 1) freeActive(w[1]);
+}
+const d456BTag = (w) => (w[0] === 0 ? "0" : w[0] === 1 ? "1" : `raw:${w[0]}`);
+function d456CTag(w) {
+  if (w[0] !== 0) return w[0] === 1 ? "1" : `raw:${w[0]}`;
+  if (w[1] === 0) return "0:0";
+  if (w[1] === 1) return "0:1";
+  return `0:raw:${w[1]}`;
+}
+function d456ShowC(w) {
+  if (w[0] !== 0) return w[0] === 1 ? "none" : `rawopt:${w[0]}`;
+  if (w[1] === 0) return `some:ok:[${d455ReadInts(w[2], w[3]).join(",")}]`;
+  if (w[1] === 1) return `some:err:${d455Decode(w[2], w[3])}`;
+  return `some:rawres:${w[1]}`;
+}
+function d456FreeC(w) {
+  if (w[0] === 0 && (w[1] === 0 || w[1] === 1)) freeActive(w[2]);
+}
+function d456DTag(w) {
+  if (w[0] !== 0) return w[0] === 1 ? "1" : `raw:${w[0]}`;
+  if (w[1] === 0) return "0:0";
+  if (w[1] === 1) return "0:1";
+  return `0:raw:${w[1]}`;
+}
+function d456ShowD(w) {
+  if (w[0] === 0) {
+    if (w[1] === 0) return `ok:some:${d455Decode(w[2], w[3])}`;
+    if (w[1] === 1) return "ok:none";
+    return `ok:rawopt:${w[1]}`;
+  }
+  if (w[0] === 1) return `err:[${d455ReadInts(w[1], w[2]).join(",")}]`;
+  return `rawres:${w[0]}`;
+}
+function d456FreeD(w) {
+  if (w[0] === 0 && w[1] === 0) freeActive(w[2]);
+  if (w[0] === 1) freeActive(w[1]);
+}
+function d456ETag(w) {
+  if (w[0] !== 0) return w[0] === 1 ? "1" : `raw:${w[0]}`;
+  if (w[1] === 0) return "0:0";
+  if (w[1] === 1) {
+    if (w[2] === 0) return "0:1:0";
+    if (w[2] === 1) return "0:1:1";
+    return `0:1:raw:${w[2]}`;
+  }
+  return `0:raw:${w[1]}`;
+}
+function d456ShowE(w) {
+  if (w[0] !== 0) return w[0] === 1 ? "none" : `rawopt:${w[0]}`;
+  if (w[1] === 0) {
+    const strs = d455ReadStrList(w[2], w[3])
+      .map((text) => `"${text}"`)
+      .join(",");
+    return `some:ok:[${strs}]`;
+  }
+  if (w[1] === 1) {
+    if (w[2] === 0) return `some:err:some:[${d455ReadInts(w[3], w[4]).join(",")}]`;
+    if (w[2] === 1) return "some:err:none";
+    return `some:err:rawopt:${w[2]}`;
+  }
+  return `some:rawres:${w[1]}`;
+}
+function d456FreeE(w) {
+  if (w[0] === 0 && w[1] === 0) d455FreeStrList(w[2], w[3]);
+  if (w[0] === 0 && w[1] === 1 && w[2] === 0) freeActive(w[3]);
+}
+
+const d456AInts = d455AllocInts([1, 2, 3]);
+d455EchoCheck(
+  "d456_a_echo_ok",
+  "wasm_d456_a_echo",
+  [0, d456AInts.ptr, d456AInts.len],
+  3,
+  d456ShowA,
+  d456ATag,
+  "ok:[1,2,3]",
+  "0",
+  d456FreeA,
+);
+const d456AStr = allocString("abc");
+d455EchoCheck(
+  "d456_a_echo_err",
+  "wasm_d456_a_echo",
+  [1, d456AStr.ptr, d456AStr.len],
+  3,
+  d456ShowA,
+  d456ATag,
+  "err:abc",
+  "1",
+  d456FreeA,
+);
+for (const [which, expectedShow, expectedTags] of [
+  [0, "ok:[1,2,3]", "0"],
+  [1, "err:abc", "1"],
+]) {
+  d455MakeCheck(
+    `d456_a_make${which}`,
+    "wasm_d456_a_make",
+    which,
+    3,
+    d456ShowA,
+    d456ATag,
+    expectedShow,
+    expectedTags,
+    d456FreeA,
+  );
+}
+
+const d456BStrList = allocStrList(["ab", "cde"]);
+d455EchoCheck(
+  "d456_b_echo_ok",
+  "wasm_d456_b_echo",
+  [0, d456BStrList.ptr, d456BStrList.len],
+  3,
+  d456ShowB,
+  d456BTag,
+  'ok:["ab","cde"]',
+  "0",
+  d456FreeB,
+);
+const d456BInts = d455AllocInts([7, 8]);
+d455EchoCheck(
+  "d456_b_echo_err",
+  "wasm_d456_b_echo",
+  [1, d456BInts.ptr, d456BInts.len],
+  3,
+  d456ShowB,
+  d456BTag,
+  "err:[7,8]",
+  "1",
+  d456FreeB,
+);
+for (const [which, expectedShow, expectedTags] of [
+  [0, 'ok:["ab","cde"]', "0"],
+  [1, "err:[7,8]", "1"],
+]) {
+  d455MakeCheck(
+    `d456_b_make${which}`,
+    "wasm_d456_b_make",
+    which,
+    3,
+    d456ShowB,
+    d456BTag,
+    expectedShow,
+    expectedTags,
+    d456FreeB,
+  );
+}
+
+const d456CInts = d455AllocInts([3, 4]);
+d455EchoCheck(
+  "d456_c_echo_ok",
+  "wasm_d456_c_echo",
+  [0, 0, d456CInts.ptr, d456CInts.len],
+  4,
+  d456ShowC,
+  d456CTag,
+  "some:ok:[3,4]",
+  "0:0",
+  d456FreeC,
+);
+const d456CStr = allocString("zz");
+d455EchoCheck(
+  "d456_c_echo_err",
+  "wasm_d456_c_echo",
+  [0, 1, d456CStr.ptr, d456CStr.len],
+  4,
+  d456ShowC,
+  d456CTag,
+  "some:err:zz",
+  "0:1",
+  d456FreeC,
+);
+d455EchoCheck(
+  "d456_c_echo_none",
+  "wasm_d456_c_echo",
+  [1, 0, 0, 0],
+  4,
+  d456ShowC,
+  d456CTag,
+  "none",
+  "1",
+  d456FreeC,
+);
+for (const [which, expectedShow, expectedTags] of [
+  [0, "some:ok:[3,4]", "0:0"],
+  [1, "some:err:zz", "0:1"],
+  [2, "none", "1"],
+]) {
+  d455MakeCheck(
+    `d456_c_make${which}`,
+    "wasm_d456_c_make",
+    which,
+    4,
+    d456ShowC,
+    d456CTag,
+    expectedShow,
+    expectedTags,
+    d456FreeC,
+  );
+}
+
+const d456DStr = allocString("hi!");
+d455EchoCheck(
+  "d456_d_echo_ok_some",
+  "wasm_d456_d_echo",
+  [0, 0, d456DStr.ptr, d456DStr.len],
+  4,
+  d456ShowD,
+  d456DTag,
+  "ok:some:hi!",
+  "0:0",
+  d456FreeD,
+);
+d455EchoCheck(
+  "d456_d_echo_ok_none",
+  "wasm_d456_d_echo",
+  [0, 1, 0, 0],
+  4,
+  d456ShowD,
+  d456DTag,
+  "ok:none",
+  "0:1",
+  d456FreeD,
+);
+const d456DInts = d455AllocInts([9, 1]);
+d455EchoCheck(
+  "d456_d_echo_err",
+  "wasm_d456_d_echo",
+  [1, d456DInts.ptr, d456DInts.len, 0],
+  4,
+  d456ShowD,
+  d456DTag,
+  "err:[9,1]",
+  "1",
+  d456FreeD,
+);
+for (const [which, expectedShow, expectedTags] of [
+  [0, "ok:some:hi!", "0:0"],
+  [1, "ok:none", "0:1"],
+  [2, "err:[9,1]", "1"],
+]) {
+  d455MakeCheck(
+    `d456_d_make${which}`,
+    "wasm_d456_d_make",
+    which,
+    4,
+    d456ShowD,
+    d456DTag,
+    expectedShow,
+    expectedTags,
+    d456FreeD,
+  );
+}
+
+const d456EStrList = allocStrList(["qq"]);
+d455EchoCheck(
+  "d456_e_echo_ok",
+  "wasm_d456_e_echo",
+  [0, 0, d456EStrList.ptr, d456EStrList.len, 0],
+  5,
+  d456ShowE,
+  d456ETag,
+  'some:ok:["qq"]',
+  "0:0",
+  d456FreeE,
+);
+const d456EInts = d455AllocInts([5, 6]);
+d455EchoCheck(
+  "d456_e_echo_err_some",
+  "wasm_d456_e_echo",
+  [0, 1, 0, d456EInts.ptr, d456EInts.len],
+  5,
+  d456ShowE,
+  d456ETag,
+  "some:err:some:[5,6]",
+  "0:1:0",
+  d456FreeE,
+);
+d455EchoCheck(
+  "d456_e_echo_err_none",
+  "wasm_d456_e_echo",
+  [0, 1, 1, 0, 0],
+  5,
+  d456ShowE,
+  d456ETag,
+  "some:err:none",
+  "0:1:1",
+  d456FreeE,
+);
+d455EchoCheck(
+  "d456_e_echo_none",
+  "wasm_d456_e_echo",
+  [1, 0, 0, 0, 0],
+  5,
+  d456ShowE,
+  d456ETag,
+  "none",
+  "1",
+  d456FreeE,
+);
+for (const [which, expectedShow, expectedTags] of [
+  [0, 'some:ok:["qq"]', "0:0"],
+  [1, "some:err:some:[5,6]", "0:1:0"],
+  [2, "some:err:none", "0:1:1"],
+  [3, "none", "1"],
+]) {
+  d455MakeCheck(
+    `d456_e_make${which}`,
+    "wasm_d456_e_make",
+    which,
+    5,
+    d456ShowE,
+    d456ETag,
+    expectedShow,
+    expectedTags,
+    d456FreeE,
+  );
+}
+
+const d456FInts = d455AllocInts([7, 8]);
+const d456FStr = allocString("qrs");
+d455RowsEchoCheck(
+  "d456_f_rows_echo",
+  "wasm_d456_f_echo",
+  [
+    [0, d456FInts.ptr, d456FInts.len],
+    [1, d456FStr.ptr, d456FStr.len],
+  ],
+  3,
+  d456ShowA,
+  d456ATag,
+  "ok:[7,8];err:qrs",
+  "0;1",
+  d456FreeA,
+);
+d455RowsMakeCheck(
+  "d456_f_rows_make",
+  "wasm_d456_f_make",
+  3,
+  d456ShowA,
+  d456ATag,
+  "ok:[7,8];err:qrs",
+  "0;1",
+  d456FreeA,
+);
+const d456GStr = allocString("abc");
+const d456GInts = d455AllocInts([4, 5]);
+d455RowsEchoCheck(
+  "d456_g_rows_echo",
+  "wasm_d456_g_echo",
+  [
+    [0, 0, d456GStr.ptr, d456GStr.len],
+    [1, d456GInts.ptr, d456GInts.len, 0],
+    [0, 1, 0, 0],
+  ],
+  4,
+  d456ShowD,
+  d456DTag,
+  "ok:some:abc;err:[4,5];ok:none",
+  "0:0;1;0:1",
+  d456FreeD,
+);
+d455RowsMakeCheck(
+  "d456_g_rows_make",
+  "wasm_d456_g_make",
+  4,
+  d456ShowD,
+  d456DTag,
+  "ok:some:abc;err:[4,5];ok:none",
+  "0:0;1;0:1",
+  d456FreeD,
+);
 const vecSum = e.wasm_vec4_sum(1n, 2n, 3n, 4n);
 check(vecSum === 10n, `vec4 sum ${vecSum}`);
 console.log(`wasm_vec4_sum=${vecSum}`);

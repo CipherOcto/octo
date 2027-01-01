@@ -466,7 +466,11 @@ framework with unit tests and no behavior change, and D455 admits
 `Option[List[T]]` composite sides over C-ABI-safe list elements in nested
 enum-shaped `Option`/`Result` C-ABI rows (two-word list payloads, recursive
 affine-side and `%T.CList` emission, active-side LLVM enum conversion, owned
-list-depth threading, owned/LLVM parity, and 18 `wasm_d455_*` exports).
+list-depth threading, owned/LLVM parity, and 18 `wasm_d455_*` exports), and
+D456 admits bare `List[T]` composite sides over C-ABI-safe list elements in
+nested enum-shaped `Option`/`Result` C-ABI rows (two-word list payloads,
+recursive list-side conversions, owned/LLVM parity, and 14 `wasm_d456_*`
+exports).
 
 The canonical pipeline is:
 
@@ -480,7 +484,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D455 suite):
+Measured on the current host (2027-01-01, current D456 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -500,13 +504,13 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 641 |
+| compiler unit tests | 642 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
 | trace cases | 48 |
 | prove cases | 240 |
-| wasm C exports | 695 |
+| wasm C exports | 709 |
 <!-- octo-dev counts end -->
 
 Self-contained verification commands:
@@ -3373,12 +3377,15 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   `Option[Option[Result[Option[Option[Option[Str]]], Int]]]` is
   `{opt, opt, res, opt, opt, opt, ptr, len}` for `Ok` and
   `{opt, opt, res, val, 0, 0, 0, 0}` for `Err`.
-- **`Option[List[T]]` enum-side pitfalls (D455):** an `Option[List[T]]`
-  side is admitted only over C-ABI-safe list elements; bare `List[...]` is
-  not a top-level enum-shaped `Result` side (`Result[List[Int], Str]` and
-  bare-list `Result` sides stay `E0009`). Keep `Ty::List` out of
-  `is_c_abi_safe_enum_composite_side` in `abi.rs`/`machine_ir.rs` and out of
-  `c_abi_scalar_enum_payload_ty` in `x86_64.rs`, while
+- **`Option[List[T]]` and bare `List[T]` enum-side pitfalls (D455/D456):**
+  list composite sides are admitted only over C-ABI-safe list elements;
+  D456 extends admission from `Option[List[T]]` to bare `List[T]` sides in
+  `is_c_abi_safe_enum_composite_side` and
+  `is_c_abi_scalar_enum_payload_type` (`abi.rs`),
+  `is_c_abi_scalar_enum_payload`/`is_c_abi_scalar_enum_list_payload`
+  (`machine_ir.rs`), and `c_abi_scalar_enum_payload_ty` (`x86_64.rs`), with
+  `Result[List[Int], Str]` and `Result[List[Str], List[Int]]` at three
+  words, while list sides over C-ABI-unsafe element types stay `E0009`.
   `is_c_abi_safe_enum_option_side` admits `Option[List[T]]` with a
   two-word payload width (`c_abi_enum_payload_c_words`/`_qwords`),
   `cabi_enum_payload_type_tag` naming `List_<elem>`, and recursive
@@ -3398,6 +3405,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   `{opt,res,opt,opt,ptr,len}` for `Ok(Some(Some))` and
   `{opt,res,opt,ptr,len,0}` for `Err(Some)`; host checks must free active
   list buffers, each active `Str` pointer, and list-row buffers exactly once.
+  D456 wasm rows: 3-word `Result[List[Int], Str]` and
+  `Result[List[Str], List[Int]]` are `{res,ptr,len}`, 4-word
+  `Option[Result[List[Int], Str]]` is `{opt,res,ptr,len}`, 4-word
+  `Result[Option[Str], List[Int]]` is `{res,opt,ptr,len}` for `Ok(Some)`
+  and `{res,ptr,len,0}` for `Err(list)`, and 5-word
+  `Option[Result[List[Str], Option[List[Int]]]]` is `{opt,res,ptr,len,0}`
+  for `Ok` and `{opt,res,opt,ptr,len}` for `Err`.
 - **Wide scalar struct C-ABI pitfalls (D416):** standalone and list-element
   scalar structs may have any non-empty `Int`/`Bool` field count, while
   `Option`/`Result` payloads and `List[Option[...]]`/`List[Result[...]]`
@@ -3566,9 +3580,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D455 is the latest recorded slice (nested enum-shaped `Option`/`Result`
-C-ABI compositions extended to `Option[List[T]]` composite sides over
-C-ABI-safe list elements: two-word list payloads, recursive affine-side and
+D456 is the latest recorded slice (nested enum-shaped `Option`/`Result`
+C-ABI compositions extended to bare `List[T]` composite sides over
+C-ABI-safe list elements: two-word list payloads, recursive list-side
+conversions, owned/LLVM parity, 14 `wasm_d456_*` exports, and refreshed
+snapshots), following D455 (nested enum-shaped `Option`/`Result` C-ABI
+compositions extended to `Option[List[T]]` composite sides over C-ABI-safe
+list elements: two-word list payloads, recursive affine-side and
 `%T.CList` emission, active-side LLVM enum conversion, owned list-depth
 threading, owned/LLVM parity, 18 `wasm_d455_*` exports, and refreshed
 snapshots), following D454 (C5.1 dataflow completion: shared `MustSet`

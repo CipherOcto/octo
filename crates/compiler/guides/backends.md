@@ -508,9 +508,8 @@
     elements inside nested enum-shaped `Option`/`Result` rows, with a
     two-word list payload (`c_abi_enum_payload_c_words`/`_qwords` width 2),
     recursive `c_abi_uses_list`/affine-side detection, and
-    `cabi_enum_payload_type_tag` naming `List_<elem>`; bare `List[...]` is
-    not admitted as a top-level `Result` side (`Result[List[Int], Str]` stays
-    rejected). LLVM C-to-internal enum conversion branches on affine-containing
+    `cabi_enum_payload_type_tag` naming `List_<elem>`. LLVM C-to-internal
+    enum conversion branches on affine-containing
     sides and converts only the active side with zeroed inactive payloads;
     list↔enum helpers delegate to `emit_clist_from_words` plus
     `emit_octo_list_from_cabi`. Owned export wrappers initialize
@@ -519,6 +518,15 @@
     direct-`Str` row widening becomes affine-side row widening. Wasm32 keeps
     flattened two-word list payloads with padded strides; 18 `wasm_d455_*`
     exports cover echo/make and list rows with refreshed snapshots.
+  - D456 extends composite sides from `Option[List[T]]` to bare `List[T]`
+    over C-ABI-safe list elements (`Result[List[Int], Str]` and
+    `Result[List[Str], List[Int]]` at 3 words,
+    `Option[Result[List[Int], Str]]` and `Result[Option[Str], List[Int]]` at
+    4 words, `Option[Result[List[Str], Option[List[Int]]]]` at 5 words) by
+    adding `Ty::List`/`Type::List` arms to the composite-side and scalar-enum
+    payload predicates with the same two-word `{ptr, len}` payload and
+    existing list↔enum conversions; 14 `wasm_d456_*` exports cover echo/make
+    and list rows with refreshed snapshots.
   - D453 lifts the D452 class restriction on nested `Str`-bearing `Result`
     compositions: any pair of safe composite sides forms a generic
     `EnumResult` (including direct `Str` sides and depth-two-through-

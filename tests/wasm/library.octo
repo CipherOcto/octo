@@ -1664,6 +1664,89 @@ export "C" def wasm_d455_g_make() -> List[Result[Option[List[Int]], Str]]:
     rows: List[Result[Option[List[Int]], Str]] = [r1, r2, r3]
     return rows
 
+export "C" def wasm_d456_a_echo(x: Result[List[Int], Str]) -> Result[List[Int], Str]:
+    return x
+
+export "C" def wasm_d456_a_make(which: Int) -> Result[List[Int], Str]:
+    if which == 0:
+        xs: List[Int] = [1, 2, 3]
+        return Ok(xs)
+    return Err("ab" + "c")
+
+export "C" def wasm_d456_b_echo(x: Result[List[Str], List[Int]]) -> Result[List[Str], List[Int]]:
+    return x
+
+export "C" def wasm_d456_b_make(which: Int) -> Result[List[Str], List[Int]]:
+    if which == 0:
+        xs: List[Str] = ["a" + "b", "c" + "de"]
+        return Ok(xs)
+    ys: List[Int] = [7, 8]
+    return Err(ys)
+
+export "C" def wasm_d456_c_echo(x: Option[Result[List[Int], Str]]) -> Option[Result[List[Int], Str]]:
+    return x
+
+export "C" def wasm_d456_c_make(which: Int) -> Option[Result[List[Int], Str]]:
+    if which == 0:
+        xs: List[Int] = [3, 4]
+        r: Result[List[Int], Str] = Ok(xs)
+        return Some(r)
+    if which == 1:
+        r: Result[List[Int], Str] = Err("z" + "z")
+        return Some(r)
+    return None
+
+export "C" def wasm_d456_d_echo(x: Result[Option[Str], List[Int]]) -> Result[Option[Str], List[Int]]:
+    return x
+
+export "C" def wasm_d456_d_make(which: Int) -> Result[Option[Str], List[Int]]:
+    if which == 0:
+        return Ok(Some("hi" + "!"))
+    if which == 1:
+        return Ok(None)
+    xs: List[Int] = [9, 1]
+    return Err(xs)
+
+export "C" def wasm_d456_e_echo(x: Option[Result[List[Str], Option[List[Int]]]]) -> Option[Result[List[Str], Option[List[Int]]]]:
+    return x
+
+export "C" def wasm_d456_e_make(which: Int) -> Option[Result[List[Str], Option[List[Int]]]]:
+    if which == 0:
+        xs: List[Str] = ["q" + "q"]
+        r: Result[List[Str], Option[List[Int]]] = Ok(xs)
+        return Some(r)
+    if which == 1:
+        ys: List[Int] = [5, 6]
+        r: Result[List[Str], Option[List[Int]]] = Err(Some(ys))
+        return Some(r)
+    if which == 2:
+        r: Result[List[Str], Option[List[Int]]] = Err(None)
+        return Some(r)
+    return None
+
+export "C" def wasm_d456_f_echo(xs: List[Result[List[Int], Str]]) -> List[Result[List[Int], Str]]:
+    return xs
+
+export "C" def wasm_d456_f_make() -> List[Result[List[Int], Str]]:
+    xs: List[Int] = [7, 8]
+    r1: Result[List[Int], Str] = Ok(xs)
+    r2: Result[List[Int], Str] = Err("q" + "rs")
+    rows: List[Result[List[Int], Str]] = [r1, r2]
+    return rows
+
+export "C" def wasm_d456_g_echo(xs: List[Result[Option[Str], List[Int]]]) -> List[Result[Option[Str], List[Int]]]:
+    return xs
+
+export "C" def wasm_d456_g_make() -> List[Result[Option[Str], List[Int]]]:
+    s: Option[Str] = Some("a" + "bc")
+    n: Option[Str] = None
+    ys: List[Int] = [4, 5]
+    r1: Result[Option[Str], List[Int]] = Ok(s)
+    r2: Result[Option[Str], List[Int]] = Err(ys)
+    r3: Result[Option[Str], List[Int]] = Ok(n)
+    rows: List[Result[Option[Str], List[Int]]] = [r1, r2, r3]
+    return rows
+
 export "C" def wasm_vec4_sum(x: Vector[Int, 4]) -> Int:
     return x.lane(0) + x.lane(1) + x.lane(2) + x.lane(3)
 

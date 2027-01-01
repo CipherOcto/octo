@@ -581,16 +581,17 @@ fn is_c_abi_safe_enum_option_side(ty: &Type) -> bool {
     }
 }
 
-/// True for a nested enum-shaped composite side (D425, D432, D433): plain
-/// `Int`/`Bool`, a user enum or user struct (profile-validated by the
-/// resolver), a scalar or affine structural tuple, safe option compositions,
-/// or recursively nested scalar `Result`s over those.
+/// True for a nested enum-shaped composite side (D425, D432, D433, D456):
+/// plain `Int`/`Bool`, a user enum or user struct (profile-validated by the
+/// resolver), a scalar or affine structural tuple, a C-ABI-safe C list, safe
+/// option compositions, or recursively nested scalar `Result`s over those.
 fn is_c_abi_safe_enum_composite_side(ty: &Type) -> bool {
     match ty {
         Type::Int | Type::Bool | Type::Str | Type::Enum { .. } => true,
         Type::Struct { .. } if is_c_abi_struct_payload(ty) => true,
         Type::Tuple(_) if is_c_abi_tuple_payload(ty) => true,
         Type::Vector { .. } if is_c_abi_scalar_vector(ty) => true,
+        Type::List(inner) if is_c_abi_list_elem(inner) => true,
         Type::Option(_) => is_c_abi_safe_enum_option_side(ty),
         Type::Result(ok, err) => is_c_abi_safe_enum_result_composition(ty, ok, err),
         _ => false,
@@ -623,6 +624,7 @@ fn is_c_abi_scalar_enum_payload(ty: &Type) -> bool {
         Type::Enum { .. } => is_c_abi_scalar_user_enum_payload(ty) || is_c_abi_affine_user_enum(ty),
         Type::Tuple(_) if is_c_abi_tuple_payload(ty) => true,
         Type::Vector { .. } if is_c_abi_scalar_vector(ty) => true,
+        Type::List(inner) if is_c_abi_list_elem(inner) => true,
         Type::Option(_) => is_c_abi_safe_enum_option_side(ty),
         Type::Result(ok, err) => is_c_abi_safe_enum_result_composition(ty, ok, err),
         _ => false,
@@ -642,6 +644,7 @@ fn is_c_abi_scalar_enum_list_payload(ty: &Type) -> bool {
         }
         Type::Tuple(_) if is_c_abi_tuple_payload(ty) => true,
         Type::Vector { .. } if is_c_abi_scalar_vector(ty) => true,
+        Type::List(inner) if is_c_abi_list_elem(inner) => true,
         Type::Option(_) => is_c_abi_safe_enum_option_side(ty),
         Type::Result(ok, err) => {
             is_c_abi_safe_enum_composite_side(ok) && is_c_abi_safe_enum_composite_side(err)
@@ -4075,7 +4078,10 @@ mod tests {
         assert_eq!(sig.params[0].abi_class, AbiClass::EnumResult);
         for bad_ty in [Type::Result(
             Box::new(Type::List(Box::new(Type::Int))),
-            Box::new(scalar_struct.clone()),
+            Box::new(Type::Vector {
+                elem: VectorElem::Int,
+                lanes: 17,
+            }),
         )] {
             let bad = Function {
                 symbol: "octo_fn_bad_mixed_struct".to_string(),
@@ -5481,6 +5487,24 @@ mod tests {
             Box::new(Type::Option(Box::new(list_str))),
         );
         let list_result_f = Type::List(Box::new(result_b));
+        let bare_result_a = Type::Result(
+            Box::new(Type::List(Box::new(Type::Int))),
+            Box::new(Type::Str),
+        );
+        let bare_result_b = Type::Result(
+            Box::new(Type::List(Box::new(Type::Str))),
+            Box::new(Type::List(Box::new(Type::Int))),
+        );
+        let bare_opt_result = Type::Option(Box::new(bare_result_a.clone()));
+        let bare_result_opt_list = Type::Result(
+            Box::new(Type::Option(Box::new(Type::Str))),
+            Box::new(Type::List(Box::new(Type::Int))),
+        );
+        let bare_opt_result_mixed = Type::Option(Box::new(Type::Result(
+            Box::new(Type::List(Box::new(Type::Str))),
+            Box::new(Type::Option(Box::new(Type::List(Box::new(Type::Int))))),
+        )));
+        let bare_rows_f = Type::List(Box::new(bare_result_a.clone()));
         for (ty, class) in [
             (result_a_for_class(), AbiClass::EnumResult),
             (
@@ -5495,6 +5519,12 @@ mod tests {
             (opt_opt_list, AbiClass::EnumOption),
             (result_sym, AbiClass::EnumResult),
             (list_result_f, AbiClass::List),
+            (bare_result_a, AbiClass::EnumResult),
+            (bare_result_b, AbiClass::EnumResult),
+            (bare_opt_result, AbiClass::EnumOption),
+            (bare_result_opt_list, AbiClass::EnumResult),
+            (bare_opt_result_mixed, AbiClass::EnumOption),
+            (bare_rows_f, AbiClass::List),
         ] {
             let function = Function {
                 symbol: "octo_fn_list_side".to_string(),
@@ -5516,11 +5546,19 @@ mod tests {
             assert_eq!(sig.ret_ownership, AbiOwnership::CallerOwned);
         }
         for bad in [
-            Type::Result(Box::new(list_int.clone()), Box::new(Type::Int)),
-            Type::Result(Box::new(opt_list_int.clone()), Box::new(list_int)),
+            Type::Result(
+                Box::new(Type::List(Box::new(Type::Int))),
+                Box::new(Type::Vector {
+                    elem: VectorElem::Int,
+                    lanes: 17,
+                }),
+            ),
             Type::Option(Box::new(Type::Result(
                 Box::new(Type::Str),
-                Box::new(Type::List(Box::new(Type::Int))),
+                Box::new(Type::List(Box::new(Type::Vector {
+                    elem: VectorElem::Int,
+                    lanes: 17,
+                }))),
             ))),
         ] {
             let function = Function {
@@ -5933,7 +5971,10 @@ mod tests {
                 VReg(0),
                 Type::Result(
                     Box::new(Type::Str),
-                    Box::new(Type::List(Box::new(Type::Int))),
+                    Box::new(Type::List(Box::new(Type::Vector {
+                        elem: VectorElem::Int,
+                        lanes: 17,
+                    }))),
                 ),
             )],
             ret_ty: Type::Unit,

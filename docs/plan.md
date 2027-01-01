@@ -1260,7 +1260,11 @@ semantics, tests, and measurements.
      nested enum-shaped `Option`/`Result` C-ABI rows (with two-word list
      payloads, recursive affine-side/list emission, active-side LLVM enum
      conversion, owned list-depth threading, owned/LLVM differential fixtures,
-     18 `wasm_d455_*` exports, and refreshed snapshots).
+     18 `wasm_d455_*` exports, and refreshed snapshots), and D456 admits
+     bare `List[T]` composite sides over C-ABI-safe list elements in nested
+     enum-shaped `Option`/`Result` C-ABI rows (two-word list payloads,
+     recursive list-side conversions, owned/LLVM differential fixtures,
+     14 `wasm_d456_*` exports, and refreshed snapshots).
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

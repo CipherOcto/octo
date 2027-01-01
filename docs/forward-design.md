@@ -4124,8 +4124,12 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    `Result[Option[Str], Option[List[Int]]]`, and
    `Result[Option[List[Str]], Option[List[Str]]]`, including list rows, with
    two-word list payloads, recursive affine-side/list emission, active-side
-   LLVM enum conversion, and owned list-depth threading; bare `List[...]`
-   sides remain rejected.
+   LLVM enum conversion, and owned list-depth threading; D456 extends list
+   composite sides to bare `List[T]` over C-ABI-safe list elements such as
+   `Result[List[Int], Str]`, `Result[List[Str], List[Int]]`,
+   `Option[Result[List[Int], Str]]`, `Result[Option[Str], List[Int]]`, and
+   `Option[Result[List[Str], Option[List[Int]]]]`, including list rows, with
+   two-word list payloads and owned/LLVM/wasm parity.
 2. **C9.2 widen parameter/return budgets across backends.** Add SysV stack
    argument/return handling through shared `FnAbi` descriptors in LLVM and
    owned wrappers/calls, keep wasm flattening consistent, and remove
@@ -4407,7 +4411,13 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    `Option[Result[Option[Option[Str]], Option[List[Int]]]]`,
    `Result[Shape, Option[List[Int]]]`, `Option[Option[List[Int]]]`, and
    `Result[Option[List[Str]], Option[List[Str]]]`, plus list-row echo/make
-   for the mixed `Result` shapes) with host checks and refreshed snapshots.
+   for the mixed `Result` shapes) with host checks and refreshed snapshots;
+   D456 adds 14 `wasm_d456_*` exports (echo/make for
+   `Result[List[Int], Str]`, `Result[List[Str], List[Int]]`,
+   `Option[Result[List[Int], Str]]`, `Result[Option[Str], List[Int]]`,
+   `Option[Result[List[Str], Option[List[Int]]]]`, plus list-row echo/make
+   for the first and fourth shapes) with host checks and refreshed
+   snapshots.
 
 ### C10 — Tooling, context interfaces, verification, benchmarks, and rollout
 

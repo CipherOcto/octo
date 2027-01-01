@@ -902,16 +902,17 @@ pub(crate) fn is_c_abi_safe_enum_option_side(ty: &Ty) -> bool {
     }
 }
 
-/// True for a nested enum-shaped composite side (D425, D432, D433, D434):
-/// plain `Int`/`Bool`, a user enum or user struct (profile-validated by the
-/// resolver), a scalar or affine structural tuple, a fixed-width scalar
-/// vector, safe option compositions, or recursively nested scalar `Result`s
-/// over those.
+/// True for a nested enum-shaped composite side (D425, D432, D433, D434,
+/// D456): plain `Int`/`Bool`, a user enum or user struct (profile-validated
+/// by the resolver), a scalar or affine structural tuple, a fixed-width
+/// scalar vector, a C-ABI-safe C list, safe option compositions, or
+/// recursively nested scalar `Result`s over those.
 pub(crate) fn is_c_abi_safe_enum_composite_side(ty: &Ty) -> bool {
     match ty {
         Ty::Int | Ty::Bool | Ty::Str | Ty::Enum(_) | Ty::Struct(_) => true,
         Ty::Tuple(_) if is_c_abi_tuple_type(ty) => true,
         Ty::Vector(..) if is_c_abi_scalar_vector_type(ty) => true,
+        Ty::List(inner) if is_c_abi_list_element_type(inner) => true,
         Ty::Option(_) => is_c_abi_safe_enum_option_side(ty),
         Ty::Result(ok, err) => is_c_abi_safe_enum_result_composition(ty, ok, err),
         _ => false,
@@ -946,17 +947,19 @@ pub(crate) fn is_c_abi_pure_scalar_option_chain(ty: &Ty) -> bool {
 /// enum (syntactically; the resolver validates the scalar-payload profile),
 /// a scalar `Option[Int|Bool]` (`%T.COption`), a scalar
 /// `Result[Int|Bool, Int|Bool]` (`%T.CResult`), a plain `Int`/`Bool` side of
-/// a mixed enum-shaped `Result` (D424), or a nested safe enum-shaped
-/// `Option`/`Result` composition over nested scalar option chains and plain
-/// scalars (D425). Enum-shaped aggregates share the `{ i64 tag, i64 payload }`
-/// profile and can be nested inside a standalone enum-shaped `Option`/`Result`
-/// (D361, D425); plain `Int`/`Bool` sides use the normalized two-word side
-/// row `{value, 0}` when mixed with an enum-shaped `Result` side (D424).
+/// a mixed enum-shaped `Result` (D424), a C-ABI-safe C list side (D456), or a
+/// nested safe enum-shaped `Option`/`Result` composition over nested scalar
+/// option chains and plain scalars (D425). Enum-shaped aggregates share the
+/// `{ i64 tag, i64 payload }` profile and can be nested inside a standalone
+/// enum-shaped `Option`/`Result` (D361, D425); plain `Int`/`Bool` sides use
+/// the normalized two-word side row `{value, 0}` when mixed with an
+/// enum-shaped `Result` side (D424).
 fn is_c_abi_scalar_enum_payload_type(ty: &Ty) -> bool {
     match ty {
         Ty::Int | Ty::Bool | Ty::Enum(_) | Ty::Struct(_) => true,
         Ty::Tuple(_) if is_c_abi_tuple_type(ty) => true,
         Ty::Vector(..) if is_c_abi_scalar_vector_type(ty) => true,
+        Ty::List(inner) if is_c_abi_list_element_type(inner) => true,
         Ty::Option(_) => is_c_abi_safe_enum_option_side(ty),
         Ty::Result(ok, err) => is_c_abi_safe_enum_result_composition(ty, ok, err),
         _ => false,
@@ -2330,10 +2333,14 @@ mod tests {
         let opt2_res_vec_str = option(option(result(Ty::Vector(Box::new(Ty::Int), 4), Ty::Str)));
         assert_eq!(c_abi_class(&opt2_res_vec_str), CAbiClass::EnumOption);
         assert_eq!(c_abi_enum_option_c_words(&opt2_res_vec_str, defs), Some(7));
-        // List-bearing sides stay rejected inside nested compositions.
+        // D456: bare List sides compose inside nested compositions.
         assert_eq!(
             c_abi_class(&option(result(Ty::Str, Ty::List(Box::new(Ty::Int))))),
-            CAbiClass::Unsupported
+            CAbiClass::EnumOption
+        );
+        assert_eq!(
+            c_abi_class(&option(result(Ty::List(Box::new(Ty::Int)), Ty::Str))),
+            CAbiClass::EnumOption
         );
         assert_eq!(
             c_abi_class(&list(result(Ty::Int, Ty::Str))),
@@ -2768,10 +2775,50 @@ mod tests {
             c_abi_class(&result(option(shape.clone()), opt_list_int.clone())),
             CAbiClass::EnumResult
         );
-        // Bare List sides remain unsupported outside Option[List] composition.
+        // D456: bare List[T] sides compose with enum-shaped payload sides
+        // over C-ABI-safe list elements, including nested Option/Result and
+        // list rows.
+        let list_int = list(Ty::Int);
+        let list_str = list(Ty::Str);
         assert_eq!(
-            c_abi_class(&result(list(Ty::Int), Ty::Int)),
-            CAbiClass::Unsupported
+            c_abi_class(&result(list_int.clone(), Ty::Str)),
+            CAbiClass::EnumResult
+        );
+        assert_eq!(
+            c_abi_enum_result_c_words(&result(list_int.clone(), Ty::Str), defs),
+            Some(3)
+        );
+        assert_eq!(
+            c_abi_class(&result(list_str.clone(), list_int.clone())),
+            CAbiClass::EnumResult
+        );
+        assert_eq!(
+            c_abi_class(&option(result(list_int.clone(), Ty::Str))),
+            CAbiClass::EnumOption
+        );
+        assert_eq!(
+            c_abi_enum_option_c_words(&option(result(list_int.clone(), Ty::Str)), defs),
+            Some(4)
+        );
+        assert_eq!(
+            c_abi_class(&result(option(Ty::Str), list_int.clone())),
+            CAbiClass::EnumResult
+        );
+        assert_eq!(
+            c_abi_enum_result_c_words(&result(option(Ty::Str), list_int.clone()), defs),
+            Some(4)
+        );
+        assert_eq!(
+            c_abi_class(&option(result(list_str.clone(), option(list_int.clone())))),
+            CAbiClass::EnumOption
+        );
+        assert_eq!(
+            c_abi_enum_option_c_words(&option(result(list_str, option(list_int))), defs),
+            Some(5)
+        );
+        assert_eq!(
+            c_abi_class(&list(result(list(Ty::Int), Ty::Str))),
+            CAbiClass::List
         );
         assert_eq!(
             c_abi_class(&option(option(option(option(option(Ty::Int)))))),
@@ -2807,6 +2854,14 @@ mod tests {
         );
         assert_eq!(
             c_abi_class(&list(result(depth64.clone(), Ty::Int))),
+            CAbiClass::Unsupported
+        );
+        assert_eq!(
+            c_abi_class(&result(list(depth64.clone()), Ty::Int)),
+            CAbiClass::Unsupported
+        );
+        assert_eq!(
+            c_abi_class(&option(result(list(depth64.clone()), Ty::Str))),
             CAbiClass::Unsupported
         );
         let mut deep_str_depth64 = Ty::Str;
@@ -3202,8 +3257,8 @@ mod tests {
             option(list(list(deep_str_option.clone()))),
             option(Ty::None),
             deep_str_option.clone(),
-            list(result(Ty::Str, list(Ty::Int))),
-            result(list(Ty::Int), list(Ty::Int)),
+            result(Ty::Str, list(deep_str_option.clone())),
+            result(list(deep_str_option.clone()), Ty::Int),
             Ty::Struct("User".to_string()),
             Ty::Enum("Choice".to_string()),
             list(Ty::Tuple(vec![Ty::Int, Ty::None])),
@@ -4479,7 +4534,11 @@ mod tests {
             "{rec_opt_list:?}"
         );
         assert!(is_c_abi_type(&rec_opt_list), "{rec_opt_list:?}");
-        for bad in [result(list(rec.clone()), Ty::Int)] {
+        let mut deep = Ty::Int;
+        for _ in 0..64 {
+            deep = option(deep);
+        }
+        for bad in [result(list(deep), Ty::Int)] {
             assert_eq!(c_abi_class(&bad), CAbiClass::Unsupported, "{bad:?}");
             assert!(!is_c_abi_type(&bad), "{bad:?}");
         }
@@ -4523,7 +4582,7 @@ mod tests {
             assert!(is_c_abi_type(&list_ty), "{list_ty:?}");
         }
         for bad in [
-            result(option(list(Ty::Int)), list(Ty::Str)),
+            result(list(Ty::Int), option(option(Ty::Tuple(vec![Ty::Int])))),
             option(option(Ty::Tuple(vec![Ty::Int]))),
         ] {
             assert_eq!(c_abi_class(&bad), CAbiClass::Unsupported, "{bad:?}");

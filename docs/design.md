@@ -1423,9 +1423,13 @@ explicit `E0001` diagnostic and keeps user type names program-global
     sides over C-ABI-safe list elements such as
     `Result[Option[List[Int]], Str]`, `Option[Result[Option[List[Int]], Str]]`,
     `Result[Option[Str], Option[List[Int]]]`, and
-    `Result[Option[List[Str]], Option[List[Str]]]` (D455)
+    `Result[Option[List[Str]], Option[List[Str]]]` (D455), plus
+    bare `List[T]` composite sides over C-ABI-safe list elements such
+    as `Result[List[Int], Str]`, `Result[List[Str], List[Int]]`,
+    `Option[Result[List[Int], Str]]`, `Result[Option[Str], List[Int]]`,
+    and `Option[Result[List[Str], Option[List[Int]]]]` (D456)
     at any element or nested leaf position
-    (D323/D325/D368–D374, D452, D453, D455),
+    (D323/D325/D368–D374, D452, D453, D455, D456),
     `Option[List[...]]` elements (D326), and
     recursively nested lists over those elements (D036/D095/D097, C ABI only)
     maps to `%T.CList = { ptr, i64 }`, emitted only when used.
@@ -1555,7 +1559,13 @@ explicit `E0001` diagnostic and keeps user type names program-global
     `Option[Result[Option[List[Int]], Str]]`,
     `Result[Option[Str], Option[List[Int]]]`, and
     `Result[Option[List[Str]], Option[List[Str]]]`, including `List[...]`
-    rows, with recursive affine-side detection and `%T.CList` emission), and
+    rows, with recursive affine-side detection and `%T.CList` emission;
+    D456 admits bare `List[T]` composite sides over C-ABI-safe list
+    elements such as `Result[List[Int], Str]`,
+    `Result[List[Str], List[Int]]`, `Option[Result[List[Int], Str]]`,
+    `Result[Option[Str], List[Int]]`, and
+    `Option[Result[List[Str], Option[List[Int]]]]` with the same
+    two-word C-list payload semantics), and
     standalone mixed scalar/`Str` `Result`
     values (D359: `Result[Int|Bool, Str]` and `Result[Str, Int|Bool]` as
     24-byte `%T.CResultMixed` aggregates with normalized tags and zeroed
@@ -2066,14 +2076,18 @@ explicit `E0001` diagnostic and keeps user type names program-global
     `Option[Option[List[Int]]]`, and 4-word
     `Result[Option[List[Str]], Option[List[Str]]]`, with corresponding
     `List[...]` rows whose list elements use the same two-word `{ptr, len}`
-    payload and stride. Dedicated `StrResult`/`MixedStrResult`/
-    `OptionStrResult` classes keep precedence, and `Option`-over-`Str` chains
-    deeper than depth sixty-three stay rejected. Bare `List[...]` sides (not
-    under `Option[...]`) remain rejected, for example
-    `Result[List[Int], Str]` and `Result[Option[List[Int]], List[Int]]`;
-    `Result` over other mixed-result payloads, `List[Result[Str, List[Int]]]`,
-    and other `Str`/list payload pairs remain rejected; internal `Result`
-    layout is unchanged.
+    payload and stride. D456 extends list composite sides to bare `List[T]`
+    over C-ABI-safe list elements: 3-word `Result[List[Int], Str]` and
+    `Result[List[Str], List[Int]]` (one tag plus two payload words), 4-word
+    `Option[Result[List[Int], Str]]` and `Result[Option[Str], List[Int]]`,
+    and 5-word `Option[Result[List[Str], Option[List[Int]]]]`, with
+    corresponding `List[...]` rows using the same two-word `{ptr, len}`
+    payload. Dedicated `StrResult`/`MixedStrResult`/`OptionStrResult` classes
+    keep precedence, and `Option`-over-`Str` chains deeper than depth
+    sixty-three stay rejected. List sides over C-ABI-unsafe element types
+    (such as `Result[List[Vector[Int, 17]], Str]`), `Result` over other
+    unsupported payload pairs, and option chains deeper than depth
+    sixty-three remain rejected; internal `Result` layout is unchanged.
   - Standalone and list-element scalar structural tuples
     (D349/D350/D417/D423/D445/D446/D447, C ABI only) admit any arity of at
     least two elements that are each `Bool`, `Int`, a nested scalar structural
@@ -2470,9 +2484,10 @@ explicit `E0001` diagnostic and keeps user type names program-global
   `Option[Result[Str, Int|Bool]]` values (D366), their
   `List[Option[Result[...]]]` rows, standalone `Option[Result[Str, Str]]`
   values (D367), their `List[Option[Result[Str, Str]]]` rows (such as
-  `Result[Option[Result[...]], ...]`), bare `List[...]` `Result` sides (not
-  under `Option[...]`, such as `Result[Option[Str], List[Int]]`,
-  `Result[List[Int], Str]`, and `List[Result[Str, List[Int]]]`),
+  `Result[Option[Result[...]], ...]`), list `Result` sides over
+  C-ABI-unsafe element types (not admitted by D456, such as
+  `Result[List[Vector[Int, 17]], Str]` and
+  `List[Result[Str, List[Vector[Int, 17]]]]`),
   option chains deeper than depth sixty-three inside `Result` (D372/D373),
   nested scalar option chains deeper than depth sixty-three
   (including as list elements), affine direct nested `Str` options deeper
@@ -3129,6 +3144,8 @@ path in trap strings) and snapshotted exactly.
   option-chain sides from D453,
   nested enum-shaped `Option`/`Result` compositions over `Option[List[T]]`
   composite sides over C-ABI-safe list elements from D455,
+  nested enum-shaped `Option`/`Result` compositions over bare `List[T]`
+  composite sides over C-ABI-safe list elements from D456,
   nested enum-shaped `Option`/`Result` compositions over scalar/affine user
   structs, structural tuples, and fixed-width scalar vectors from D433/D434,
   scalar user structs with nested scalar user struct, scalar structural tuple,
@@ -3190,6 +3207,10 @@ path in trap strings) and snapshotted exactly.
   `Result[Option[Str], Option[List[Int]]]`, `Option[Option[List[Int]]]`, and
   `Result[Option[List[Str]], Option[List[Str]]]` values and their C-ABI list
   rows from D455,
+  `Result[List[Int], Str]`, `Result[List[Str], List[Int]]`,
+  `Option[Result[List[Int], Str]]`, `Result[Option[Str], List[Int]]`, and
+  `Option[Result[List[Str], Option[List[Int]]]]` values and their C-ABI list
+  rows from D456,
   aggregates, affine nested options deeper than depth sixty-three, nested
   options beyond depth sixty-three, or owned
   `Str` returns on the native Rust ABI) are

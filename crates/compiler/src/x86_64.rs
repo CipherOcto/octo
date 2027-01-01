@@ -949,6 +949,7 @@ fn c_abi_scalar_enum_payload_ty(program: &mir::Program, ty: &Ty) -> bool {
         || c_abi_struct_payload_ty(program, ty)
         || c_abi_tuple_ty(ty)
         || c_abi_scalar_vector_ty(ty)
+        || c_abi_list_ty(program, ty)
         || match ty {
             Ty::Option(_) => is_c_abi_safe_enum_option_side(ty),
             Ty::Result(ok, err) => {

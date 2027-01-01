@@ -522,7 +522,9 @@ contract-annotated while loops, break/continue, nested loops, for range/list
 loops, method loop mutation, and early exits, and D475 adds canonical meta
 value encoding/decoding (`octo-meta-value-v1`) with strict structure
 diagnostics, and D476 adds arity/type-checked meta string builtins (`to_str`,
-`contains`), with no language or semantic change.
+`contains`), and D477 adds file-backed canonical meta value caching under the
+shared cache root with digest-keyed `meta-values/*.octo-value` entries and
+miss handling, with no language or semantic change.
 
 The canonical pipeline is:
 
@@ -536,7 +538,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D476 suite):
+Measured on the current host (2027-01-01, current D477 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -556,7 +558,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 667 |
+| compiler unit tests | 668 |
 | UI cases | 205 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -636,6 +638,12 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   provenance/binder/span conventions with manifests; `decode_canonical`
   validates fields, enum spellings, provenance/expansion-id pairing, span
   ranges, and re-encode equality, returning `MetaValueDecodeError`.
+- **Canonical meta value cache entries validate by re-digest (D477):**
+  `store_meta_value_in` writes `<root>/meta-values/<digest>.octo-value` with
+  canonical `octo-meta-value-v1` text; `load_meta_value_from` treats missing,
+  corrupt, or digest-mismatched entries as `None` and rejects malformed digest
+  arguments. Resolve roots through the shared cache helper
+  (`OCTO_CACHE`/`OCTO_CACHE_DIR`/`XDG_CACHE_HOME`/`HOME`).
 - **Meta syntax hygiene is deterministic (D463):** `MetaSyntax` carries
   kind/provenance/binders/spans with separate definition-site and call-site
   binder origins; `MetaHygiene` counters are monotonic per instance and fresh
@@ -3727,10 +3735,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D476 is the latest recorded slice (arity/type-checked meta string builtins
-`to_str` and `contains`), following D475 (canonical meta value
-encoding/decoding under `octo-meta-value-v1` with strict structure
-diagnostics), following D474
+D477 is the latest recorded slice (file-backed canonical meta value caching
+under the shared cache root with digest-keyed `meta-values/*.octo-value`
+entries and miss handling for missing/corrupt/digest-mismatched files),
+following D476 (arity/type-checked meta string builtins `to_str` and
+`contains`), following D475 (canonical meta value encoding/decoding under
+`octo-meta-value-v1` with strict structure diagnostics), following D474
 (deterministic differential fuzzing expanded from thirteen to fourteen families
 with a `loops` generator for contract-annotated while loops, break/continue,
 nested loops, for range/list loops, method loop mutation, and early exits),

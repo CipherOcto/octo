@@ -45,6 +45,11 @@
   record field order, and share syntax provenance/binder/span encodings with
   manifests; keep strict field validation and re-encode equality when adding
   value variants.
+- **Canonical meta values cache by content digest (D477):**
+  `MetaValue::digest_hex` keys `<root>/meta-values/<digest>.octo-value`
+  entries; stores write canonical `octo-meta-value-v1` text, loads treat
+  missing/corrupt/digest-mismatched files as `None`, malformed digest
+  arguments error, and shared-root helpers use the driver cache root helper.
 - **Pure meta evaluator foundation (D460):** `meta.rs` owns
   `MetaExpr`/`MetaValue`/`MetaLimits`/`MetaError` and `evaluate_meta`.
   Evaluation is deterministic, uses checked 64-bit arithmetic and

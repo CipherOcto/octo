@@ -697,6 +697,15 @@ explicit `E0001` diagnostic and keeps user type names program-global
   (`Canonical`/`Structure`) rendering. Decoding validates field names/order,
   value types, enum spellings, provenance/expansion-id pairing, span ranges,
   and re-encode equality, enabling canonical meta value caching.
+- Canonical meta value cache (D477): `MetaValue::digest_hex` derives a
+  content digest from the canonical meta value record, and
+  `store_meta_value_in`/`load_meta_value_from` store and load
+  `<root>/meta-values/<digest>.octo-value` entries. Loads treat missing,
+  corrupt, or digest-mismatched entries as cache misses and reject malformed
+  digest arguments; `store_cached_meta_value`/`load_cached_meta_value`
+  resolve the shared cache root through
+  `OCTO_CACHE`/`OCTO_CACHE_DIR`/`XDG_CACHE_HOME`/`HOME` and return `None`
+  when caching is disabled.
 - Structured data-parallel map (D115): builtin
   `parallel_map(worker, count) -> List[Int]`, where `parallel_map` is a
   reserved top-level name and the first argument must be an unqualified

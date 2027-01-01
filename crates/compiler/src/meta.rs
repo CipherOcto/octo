@@ -45,6 +45,9 @@ pub const META_MANIFEST_CACHE_DIR: &str = "meta-manifests";
 /// Version string for canonical meta value artifacts (D475).
 pub const META_VALUE_VERSION: &str = "octo-meta-value-v1";
 
+/// Subdirectory of the shared cache root holding canonical meta values (D477).
+pub const META_VALUE_CACHE_DIR: &str = "meta-values";
+
 /// Top-level declaration kind recorded in the reflection schema.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DeclKind {
@@ -1284,6 +1287,64 @@ pub fn load_cached_meta_expansion_manifest(
     load_meta_expansion_manifest_from(&root, schema, digest)
 }
 
+fn meta_value_cache_file(root: &Path, digest: &str) -> PathBuf {
+    root.join(META_VALUE_CACHE_DIR)
+        .join(format!("{digest}.octo-value"))
+}
+
+/// Store a canonical meta value under an explicit cache root (D477).
+pub fn store_meta_value_in(root: &Path, value: &MetaValue) -> Result<PathBuf, String> {
+    let digest = value.digest_hex();
+    let path = meta_value_cache_file(root, &digest);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("failed to create meta value cache directory: {error}"))?;
+    }
+    let text = value.canonical_record().encode();
+    std::fs::write(&path, text)
+        .map_err(|error| format!("failed to write meta value cache entry: {error}"))?;
+    Ok(path)
+}
+
+/// Load a cached meta value from an explicit cache root; missing, corrupt, or
+/// digest-mismatched entries are cache misses (D477).
+pub fn load_meta_value_from(root: &Path, digest: &str) -> Result<Option<MetaValue>, String> {
+    if !valid_cache_digest(digest) {
+        return Err(format!("invalid meta value cache digest `{digest}`"));
+    }
+    let path = meta_value_cache_file(root, digest);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("failed to read meta value cache entry: {error}")),
+    };
+    let Ok(value) = MetaValue::decode_canonical(&text) else {
+        return Ok(None);
+    };
+    if value.digest_hex() != digest {
+        return Ok(None);
+    }
+    Ok(Some(value))
+}
+
+/// Store a canonical meta value under the shared cache root; returns `None`
+/// when caching is disabled (D477).
+pub fn store_cached_meta_value(value: &MetaValue) -> Result<Option<PathBuf>, String> {
+    let Some(root) = crate::driver::cache_root()? else {
+        return Ok(None);
+    };
+    store_meta_value_in(&root, value).map(Some)
+}
+
+/// Load a cached meta value from the shared cache root; returns `None` when
+/// caching is disabled or the entry is missing/corrupt/stale (D477).
+pub fn load_cached_meta_value(digest: &str) -> Result<Option<MetaValue>, String> {
+    let Some(root) = crate::driver::cache_root()? else {
+        return Ok(None);
+    };
+    load_meta_value_from(&root, digest)
+}
+
 fn expansion_value(expansion: &MetaExpansion) -> CanonicalValue {
     let syntax = &expansion.syntax;
     let (provenance, expansion_id) = match syntax.provenance {
@@ -1700,6 +1761,11 @@ impl MetaValue {
     /// Encode as canonical meta value text (D475).
     pub fn encode_canonical(&self) -> String {
         self.canonical_record().encode()
+    }
+
+    /// Deterministic content digest for cache-key material (D477).
+    pub fn digest_hex(&self) -> String {
+        self.canonical_record().digest_hex()
     }
 
     /// Strictly decode a canonical meta value, rejecting malformed or
@@ -3324,6 +3390,59 @@ mod tests {
             .expect_err("invalid manifest rejected");
         assert!(error.contains("invalid manifest: manifest expansion 0"));
         assert!(!manifest_cache_file(&root, &bad_digest).exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn meta_value_cache_stores_loads_and_rejects_corrupt_or_mismatched_entries() {
+        let root =
+            std::env::temp_dir().join(format!("octo-d477-meta-value-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let value = MetaValue::Record(vec![
+            ("name".to_string(), MetaValue::Str("point".to_string())),
+            ("count".to_string(), MetaValue::Int(-3)),
+            (
+                "items".to_string(),
+                MetaValue::List(vec![
+                    MetaValue::Bool(true),
+                    MetaValue::Tuple(vec![MetaValue::Int(4)]),
+                ]),
+            ),
+        ]);
+        let digest = value.digest_hex();
+        let path = store_meta_value_in(&root, &value).expect("value stores");
+        assert!(path.ends_with(format!("{digest}.octo-value")));
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("cache file reads"),
+            value.encode_canonical()
+        );
+        assert_eq!(
+            load_meta_value_from(&root, &digest).expect("lookup succeeds"),
+            Some(value.clone())
+        );
+        assert_eq!(
+            load_meta_value_from(&root, "00000000000000000000000000000000")
+                .expect("missing lookup succeeds"),
+            None
+        );
+        let error =
+            load_meta_value_from(&root, "not-a-digest").expect_err("invalid digest rejected");
+        assert!(error.contains("invalid meta value cache digest"));
+
+        std::fs::write(&path, "garbage").expect("corrupt write");
+        assert_eq!(
+            load_meta_value_from(&root, &digest).expect("corrupt lookup succeeds"),
+            None
+        );
+
+        let other_digest = "11111111111111111111111111111111";
+        let wrong_path = meta_value_cache_file(&root, other_digest);
+        std::fs::write(&wrong_path, value.encode_canonical()).expect("mismatched digest write");
+        assert_eq!(
+            load_meta_value_from(&root, other_digest).expect("digest-mismatched lookup succeeds"),
+            None
+        );
 
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -1317,7 +1317,9 @@ semantics, tests, and measurements.
      range/list loops, method loop mutation, and early exits, and D475 adds
      canonical meta value encoding/decoding (`octo-meta-value-v1`) with strict
      structure diagnostics for meta-value caches, and D476 adds arity/type
-     checked meta string builtins (`to_str`, `contains`).
+     checked meta string builtins (`to_str`, `contains`), and D477 adds
+     canonical meta value caching under the shared cache root with digest-keyed
+     `meta-values/*.octo-value` entries and miss handling.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

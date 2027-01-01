@@ -23220,3 +23220,15 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 667 passing (new `meta_string_builtins_convert_and_search_deterministically` covers Int/Bool/Str conversion, type and arity rejections, found/missing/empty/UTF-8 substring search, and eval-stack rendering, plus existing meta/schema tests).
 - **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline cache wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` meta-string-builtins paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D477 — Canonical meta value cache artifacts — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add `MetaValue::digest_hex` over `canonical_record().digest_hex()` so canonical meta values have deterministic content-addressed keys.
+  - Store canonical `<root>/meta-values/<digest>.octo-value` entries through `store_meta_value_in` and load them through `load_meta_value_from`: malformed digest arguments error, while missing, corrupt, or digest-mismatched entries are cache misses via strict decoding and re-digest equality.
+  - Resolve the shared cache root through `driver::cache_root()` (`OCTO_CACHE`/`OCTO_CACHE_DIR`/`XDG_CACHE_HOME`/`HOME`) in `store_cached_meta_value`/`load_cached_meta_value`, returning `None` when caching is disabled.
+  - Keep caching library-only: no source syntax, pipeline wiring, or compiler behavior change.
+- **Implementation:** `crates/compiler/src/meta.rs` adds `META_VALUE_CACHE_DIR`, `MetaValue::digest_hex`, the explicit-root and shared-root cache helpers, and unit tests; `crates/devtool/tests/devtool.rs` updates the compiler unit-test count.
+- **Tests:** compiler unit tests 668 passing (new `meta_value_cache_stores_loads_and_rejects_corrupt_or_mismatched_entries` covers store/load, missing/invalid digests, corrupt files, and digest mismatches, plus existing meta/schema tests).
+- **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline cache wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` meta-value-cache paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

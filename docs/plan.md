@@ -1264,7 +1264,11 @@ semantics, tests, and measurements.
      bare `List[T]` composite sides over C-ABI-safe list elements in nested
      enum-shaped `Option`/`Result` C-ABI rows (two-word list payloads,
      recursive list-side conversions, owned/LLVM differential fixtures,
-     14 `wasm_d456_*` exports, and refreshed snapshots).
+     14 `wasm_d456_*` exports, and refreshed snapshots), and D457 expands
+     deterministic differential fuzzing from nine to ten families with a
+     `nested` generator for nested enum-shaped `Option`/`Result`/`List`
+     values and list rows (replay tokens, level minimization, and
+     compile/three-way replay parity across seeds).
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

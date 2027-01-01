@@ -4500,7 +4500,14 @@ stabilizes.
    compile/three-way replay parity across seeds. D451 expands deterministic
    fuzzing from eight to nine families by adding the `parallel` generator for
    `parallel_map` and context-worker execution with deterministic result
-   printing, empty counts, and accumulated results across seeds.
+   printing, empty counts, and accumulated results across seeds. D457
+   expands deterministic fuzzing from nine to ten families by adding the
+   `nested` generator for nested enum-shaped `Option`/`Result`/`List`
+   values and list rows (option-over-lists, result-of-lists,
+   option-over-result, result-over-option-and-list, deep option/result/list
+   compositions, and affine list rows), keeping `octo-fuzz-v1` replay
+   tokens, level minimization, and compile/three-way replay parity across
+   seeds.
 4. **C10.4 benchmark and gate discipline.** Keep baseline harness timings in
    `docs/benchmarks.md`; add measured comparisons before any optimizer/profile
    claim; keep Clang 19/20/23 matrix marker and generated counts refreshed

@@ -1775,10 +1775,11 @@ enum FuzzFamily {
     Patterns,
     Aggregates,
     Parallel,
+    Nested,
 }
 
 impl FuzzFamily {
-    const ALL: [FuzzFamily; 9] = [
+    const ALL: [FuzzFamily; 10] = [
         FuzzFamily::Scalar,
         FuzzFamily::Structs,
         FuzzFamily::Enums,
@@ -1788,6 +1789,7 @@ impl FuzzFamily {
         FuzzFamily::Patterns,
         FuzzFamily::Aggregates,
         FuzzFamily::Parallel,
+        FuzzFamily::Nested,
     ];
 
     fn name(self) -> &'static str {
@@ -1801,6 +1803,7 @@ impl FuzzFamily {
             FuzzFamily::Patterns => "patterns",
             FuzzFamily::Aggregates => "aggregates",
             FuzzFamily::Parallel => "parallel",
+            FuzzFamily::Nested => "nested",
         }
     }
 
@@ -1819,6 +1822,7 @@ impl FuzzFamily {
             FuzzFamily::Patterns => 0x7777_7777_7777_7777,
             FuzzFamily::Aggregates => 0x8888_8888_8888_8888,
             FuzzFamily::Parallel => 0x9999_9999_9999_9999,
+            FuzzFamily::Nested => 0xaaaa_aaaa_aaaa_aaaa,
         }
     }
 }
@@ -1861,7 +1865,7 @@ impl FuzzCase {
             .map_err(|_| format!("invalid fuzz replay index `{}` in `{token}`", parts[2]))?;
         let family = FuzzFamily::parse(parts[3]).ok_or_else(|| {
             format!(
-                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel)",
+                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel, nested)",
                 parts[3]
             )
         })?;
@@ -2202,6 +2206,7 @@ fn generate_case_source(case: &FuzzCase) -> String {
         FuzzFamily::Patterns => generate_pattern_family(&mut rng, case.level),
         FuzzFamily::Aggregates => generate_aggregate_family(&mut rng, case.level),
         FuzzFamily::Parallel => generate_parallel_family(&mut rng, case.level),
+        FuzzFamily::Nested => generate_nested_family(&mut rng, case.level),
     }
 }
 
@@ -2448,6 +2453,53 @@ fn generate_parallel_family(rng: &mut FuzzRng, level: u32) -> String {
         let _ = writeln!(
             out,
             "    empty: List[Int] = parallel_map(worker, 0)\n    print(len(empty))\n    total = 0\n    for i in 0..len(values):\n        total = total + values[i]\n    for i in 0..len(scaled):\n        total = total + scaled[i]\n    print(total)"
+        );
+    }
+    out
+}
+
+fn generate_nested_family(rng: &mut FuzzRng, level: u32) -> String {
+    let x = rng.below(9) + 1;
+    let y = rng.below(9) + 1;
+    let mut out = String::new();
+    out.push_str(
+        "def show_opt_str(o: Option[Str]) -> Int:\n    match o:\n        case Some(s):\n            return len(s)\n        case None:\n            return -1\n\ndef show_res_int_str(r: Result[Int, Str]) -> Int:\n    match r:\n        case Ok(v):\n            return v + 1\n        case Err(s):\n            return 0 - len(s)\n",
+    );
+    if level >= 1 {
+        out.push_str(
+            "\ndef show_opt_ints(o: Option[List[Int]]) -> Int:\n    match o:\n        case Some(xs):\n            return len(xs) + xs[0]\n        case None:\n            return -3\n\ndef show_res_lists(r: Result[List[Str], List[Int]]) -> Int:\n    match r:\n        case Ok(names):\n            total = 0\n            for i in 0..len(names):\n                total = total + len(names[i].clone())\n            return total\n        case Err(nums):\n            total2 = 0\n            for i in 0..len(nums):\n                total2 = total2 + nums[i]\n            return total2\n",
+        );
+    }
+    if level >= 2 {
+        out.push_str(
+            "\ndef show_opt_res(o: Option[Result[List[Int], Str]]) -> Int:\n    match o:\n        case Some(r):\n            match r:\n                case Ok(xs):\n                    return len(xs) + 10\n                case Err(s):\n                    return 0 - len(s)\n        case None:\n            return -7\n\ndef show_res_opt_list(r: Result[Option[Str], List[Int]]) -> Int:\n    match r:\n        case Ok(o):\n            match o:\n                case Some(s):\n                    return len(s)\n                case None:\n                    return 0\n        case Err(xs):\n            return len(xs)\n",
+        );
+    }
+    if level >= 3 {
+        out.push_str(
+            "\ndef show_deep(o: Option[Result[List[Str], Option[List[Int]]]]) -> Int:\n    match o:\n        case Some(r):\n            match r:\n                case Ok(names):\n                    total = 0\n                    for i in 0..len(names):\n                        total = total + len(names[i].clone())\n                    return total\n                case Err(opt_nums):\n                    match opt_nums:\n                        case Some(nums):\n                            return len(nums) + 20\n                        case None:\n                            return 20\n        case None:\n            return -9\n\ndef show_row_ints(r: Result[List[Int], Str]) -> Int:\n    match r:\n        case Ok(xs):\n            return len(xs)\n        case Err(s):\n            return len(s)\n",
+        );
+    }
+    let _ = writeln!(
+        out,
+        "def main():\n    x: Int = {x}\n    y: Int = {y}\n    o1: Option[Str] = Some(\"a\" + \"b\")\n    print(show_opt_str(o1))\n    o2: Option[Str] = None\n    print(show_opt_str(o2))\n    r1: Result[Int, Str] = Ok(x)\n    print(show_res_int_str(r1))\n    r2: Result[Int, Str] = Err(\"e\" + \"r\")\n    print(show_res_int_str(r2))\n    xs: List[Int] = [x, y, x + y]\n    print(len(xs))\n    for i in 0..len(xs):\n        print(xs[i])"
+    );
+    if level >= 1 {
+        let _ = writeln!(
+            out,
+            "    ints1: List[Int] = [x, y]\n    ol1: Option[List[Int]] = Some(ints1)\n    print(show_opt_ints(ol1))\n    ol2: Option[List[Int]] = None\n    print(show_opt_ints(ol2))\n    names: List[Str] = [\"ab\" + \"c\", \"d\" + \"ef\"]\n    rl1: Result[List[Str], List[Int]] = Ok(names)\n    print(show_res_lists(rl1))\n    nums: List[Int] = [x, y, x + y]\n    rl2: Result[List[Str], List[Int]] = Err(nums)\n    print(show_res_lists(rl2))"
+        );
+    }
+    if level >= 2 {
+        let _ = writeln!(
+            out,
+            "    xs2: List[Int] = [x, y]\n    r_in: Result[List[Int], Str] = Ok(xs2)\n    or1: Option[Result[List[Int], Str]] = Some(r_in)\n    print(show_opt_res(or1))\n    r_bad: Result[List[Int], Str] = Err(\"z\" + \"z\")\n    or2: Option[Result[List[Int], Str]] = Some(r_bad)\n    print(show_opt_res(or2))\n    or3: Option[Result[List[Int], Str]] = None\n    print(show_opt_res(or3))\n    hs: Option[Str] = Some(\"hi\" + \"!\")\n    rol1: Result[Option[Str], List[Int]] = Ok(hs)\n    print(show_res_opt_list(rol1))\n    n1: Option[Str] = None\n    rol2: Result[Option[Str], List[Int]] = Ok(n1)\n    print(show_res_opt_list(rol2))\n    xs3: List[Int] = [x, y]\n    rol3: Result[Option[Str], List[Int]] = Err(xs3)\n    print(show_res_opt_list(rol3))"
+        );
+    }
+    if level >= 3 {
+        let _ = writeln!(
+            out,
+            "    names2: List[Str] = [\"q\" + \"q\"]\n    d1: Result[List[Str], Option[List[Int]]] = Ok(names2)\n    deep1: Option[Result[List[Str], Option[List[Int]]]] = Some(d1)\n    print(show_deep(deep1))\n    xs4: List[Int] = [x, y]\n    onums: Option[List[Int]] = Some(xs4)\n    d2: Result[List[Str], Option[List[Int]]] = Err(onums)\n    deep2: Option[Result[List[Str], Option[List[Int]]]] = Some(d2)\n    print(show_deep(deep2))\n    onone: Option[List[Int]] = None\n    d3: Result[List[Str], Option[List[Int]]] = Err(onone)\n    deep3: Option[Result[List[Str], Option[List[Int]]]] = Some(d3)\n    print(show_deep(deep3))\n    deep4: Option[Result[List[Str], Option[List[Int]]]] = None\n    print(show_deep(deep4))\n    row_ints: List[Int] = [x, y, x]\n    row1: Result[List[Int], Str] = Ok(row_ints)\n    row2: Result[List[Int], Str] = Err(\"r\" + \"s\")\n    rows1: List[Result[List[Int], Str]] = [row1, row2]\n    for i in 0..len(rows1):\n        print(show_row_ints(rows1[i].clone()))\n    os1: Option[Str] = Some(\"ab\" + \"c\")\n    orow1: Result[Option[Str], List[Int]] = Ok(os1)\n    os2: Option[Str] = None\n    orow2: Result[Option[Str], List[Int]] = Ok(os2)\n    row_nums: List[Int] = [x + y]\n    orow3: Result[Option[Str], List[Int]] = Err(row_nums)\n    rows2: List[Result[Option[Str], List[Int]]] = [orow1, orow2, orow3]\n    for i in 0..len(rows2):\n        print(show_res_opt_list(rows2[i].clone()))"
         );
     }
     out
@@ -4220,6 +4272,7 @@ mod tests {
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:patterns:2").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:aggregates:3").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:parallel:3").is_ok());
+        assert!(FuzzCase::parse("octo-fuzz-v1:1:0:nested:3").is_ok());
         let error = FuzzCase::parse("octo-fuzz-v1:1:0:nope:2").unwrap_err();
         assert!(error.contains("traits, patterns"), "{error}");
     }

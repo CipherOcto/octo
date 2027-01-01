@@ -470,7 +470,9 @@ list-depth threading, owned/LLVM parity, and 18 `wasm_d455_*` exports), and
 D456 admits bare `List[T]` composite sides over C-ABI-safe list elements in
 nested enum-shaped `Option`/`Result` C-ABI rows (two-word list payloads,
 recursive list-side conversions, owned/LLVM parity, and 14 `wasm_d456_*`
-exports).
+exports), and D457 expands deterministic differential fuzzing from nine
+to ten families with a `nested` generator covering nested enum-shaped
+`Option`/`Result`/`List` values and list rows.
 
 The canonical pipeline is:
 
@@ -484,7 +486,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D456 suite):
+Measured on the current host (2027-01-01, current D457 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -3324,9 +3326,10 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   cached symbolic reads for the list base, including summary constant writes
   passed through `apply_constant_list_write`. Parameter-backed nested list
   element conflict shapes remain conservative `unknown`.
-- **Differential-fuzz families (D405/D450/D451):** `FuzzFamily::ALL` now has
-  nine deterministic families (`scalar`, `structs`, `enums`, `generics`,
-  `contracts`, `traits`, `patterns`, `aggregates`, `parallel`); keep
+- **Differential-fuzz families (D405/D450/D451/D457):** `FuzzFamily::ALL`
+  now has ten deterministic families (`scalar`, `structs`, `enums`,
+  `generics`, `contracts`, `traits`, `patterns`, `aggregates`, `parallel`,
+  `nested`); keep
   generators valid for
   every level and seed, keep `octo-fuzz-v1` token parsing and the expanded
   family error list in sync, and keep level-0..3 source growth valid for the
@@ -3338,7 +3341,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   patterns, `Option`/`Result`, and list iteration; the `parallel` generator
   (D451) keeps worker output print-free so scheduling order never affects
   stdout, prints results in index loops, and covers plain/context workers,
-  helper loops, empty counts, and accumulated totals.
+  helper loops, empty counts, and accumulated totals; the `nested`
+  generator (D457) covers `Option[Str]`/`Result[Int, Str]`,
+  `Option[List[Int]]`, `Result[List[Str], List[Int]]`,
+  `Option[Result[List[Int], Str]]`, `Result[Option[Str], List[Int]]`,
+  `Option[Result[List[Str], Option[List[Int]]]]`, and list rows over the
+  result shapes, binding affine list/result clones before consumption.
 - **Nested enum-shaped `Str`/`Option[Str]` side pitfalls (D452):** keep
   `OptionStrResult`/`OptionStrResultOption` class arms before generic
   enum-shaped `EnumOption`/`EnumResult` arms in `abi.rs`, `machine_ir.rs`,
@@ -3580,11 +3588,15 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D456 is the latest recorded slice (nested enum-shaped `Option`/`Result`
-C-ABI compositions extended to bare `List[T]` composite sides over
-C-ABI-safe list elements: two-word list payloads, recursive list-side
-conversions, owned/LLVM parity, 14 `wasm_d456_*` exports, and refreshed
-snapshots), following D455 (nested enum-shaped `Option`/`Result` C-ABI
+D457 is the latest recorded slice (deterministic differential fuzzing
+expanded from nine to ten families with a `nested` generator for nested
+enum-shaped `Option`/`Result`/`List` values and list rows: replay tokens,
+level minimization, and compile/three-way replay parity across seeds),
+following D456 (nested enum-shaped `Option`/`Result` C-ABI compositions
+extended to bare `List[T]` composite sides over C-ABI-safe list elements:
+two-word list payloads, recursive list-side conversions, owned/LLVM
+parity, 14 `wasm_d456_*` exports, and refreshed snapshots), following
+D455 (nested enum-shaped `Option`/`Result` C-ABI
 compositions extended to `Option[List[T]]` composite sides over C-ABI-safe
 list elements: two-word list payloads, recursive affine-side and
 `%T.CList` emission, active-side LLVM enum conversion, owned list-depth

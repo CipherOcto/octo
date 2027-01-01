@@ -1279,7 +1279,9 @@ semantics, tests, and measurements.
      `MetaExpr`/`MetaValue` meta-evaluator foundation with checked scalar/
      string arithmetic and comparisons, structural equality, short-circuit
      booleans, branching, list/tuple indexing, record fields, and deterministic
-     step/memory/output/recursion budgets.
+     step/memory/output/recursion budgets, and D461 adds capability-gated
+     declaration-metadata queries (`MetaExpr::Decl` over `ReflectionSchema`
+     with a closed field set and private-declaration capability).
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

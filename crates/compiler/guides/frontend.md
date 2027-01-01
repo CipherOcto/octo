@@ -37,6 +37,12 @@
   the deterministic eval stack. Syntax values, declaration-metadata queries,
   quote/splice, and caches are separate C2.2 decisions; do not add source
   syntax or compiler pipeline hooks without one.
+- **Meta metadata queries are capability-gated (D461):**
+  `evaluate_meta_with_context` takes `MetaContext` with an optional
+  `ReflectionSchema` and `MetaCapabilities { private_declarations }`;
+  `MetaExpr::Decl` queries the closed `MetaDeclField` set with optional
+  `DeclKind`. Hide private declarations unless the capability is enabled and
+  return `MissingContext` when no schema is supplied.
 - **Struct/enum methods and associated functions (D037, D040, D041):**
   top-level `def Type.method(self: Type | ref Type | mut ref Type, ...):` on
   user structs or enums only; a leading `self` with the receiver struct/enum

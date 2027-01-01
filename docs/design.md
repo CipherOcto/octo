@@ -593,6 +593,15 @@ explicit `E0001` diagnostic and keeps user type names program-global
   ordering; failures report the cause or limit name with the deterministic
   evaluation stack. Syntax values, declaration-metadata queries, quote/splice,
   caches, and source syntax remain deferred to later C2.2 decisions.
+- Meta declaration-metadata queries (D461): `evaluate_meta_with_context`
+  accepts a `MetaContext` carrying an optional `ReflectionSchema` and
+  `MetaCapabilities { private_declarations }`. `MetaExpr::Decl { name, kind,
+  field }` queries the closed metadata fields `exists`, `kind`, `visible`,
+  `field_count`, `variant_count`, `method_count`, `attribute_count`, and
+  `attribute_names`, filtered by optional `DeclKind`. Private declarations are
+  treated as absent unless the private-declarations capability is enabled, and
+  querying without a schema context is a deterministic `MetaError`. No source
+  syntax, resolver acceptance, or compiler pipeline hook is added.
 - Structured data-parallel map (D115): builtin
   `parallel_map(worker, count) -> List[Int]`, where `parallel_map` is a
   reserved top-level name and the first argument must be an unqualified

@@ -10,8 +10,9 @@
 //!
 //! The pure meta evaluator foundation interprets deterministic `MetaExpr`
 //! trees over scalar/list/tuple/record `MetaValue` values under bounded
-//! step, memory, output, and recursion budgets; syntax values, metadata
-//! queries, quote/splice, and source syntax remain later C2.2 slices.
+//! step, memory, output, and recursion budgets, and evaluates capability-gated
+//! declaration-metadata queries against a `ReflectionSchema` (D461); syntax
+//! values, quote/splice, and source syntax remain later C2.2 slices.
 
 use crate::ast::{self, TypeAnn, TypeAnnKind};
 use crate::diag::Span;
@@ -610,6 +611,9 @@ pub enum MetaError {
         field: String,
         stack: Vec<String>,
     },
+    MissingContext {
+        stack: Vec<String>,
+    },
 }
 
 impl MetaError {
@@ -620,7 +624,8 @@ impl MetaError {
             | MetaError::ArithmeticOverflow { stack }
             | MetaError::DivisionByZero { stack }
             | MetaError::IndexOutOfBounds { stack, .. }
-            | MetaError::UnknownField { stack, .. } => stack,
+            | MetaError::UnknownField { stack, .. }
+            | MetaError::MissingContext { stack } => stack,
         }
     }
 
@@ -652,6 +657,9 @@ impl MetaError {
             MetaError::UnknownField { field, .. } => {
                 format!("meta evaluation unknown record field `{field}` (stack: {rendered_stack})")
             }
+            MetaError::MissingContext { .. } => format!(
+                "meta declaration query requires a reflection schema context (stack: {rendered_stack})"
+            ),
         }
     }
 }
@@ -748,8 +756,59 @@ impl MetaBinaryOp {
     }
 }
 
-/// Pure evaluator expression tree (D460 foundation; syntax values and
-/// declaration-metadata queries are added by later C2.2 slices).
+/// Declaration-metadata query capabilities for the pure meta evaluator.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MetaCapabilities {
+    /// Allow metadata queries to observe non-`pub` declarations.
+    pub private_declarations: bool,
+}
+
+/// Evaluation context supplying the reflection schema and capabilities.
+#[derive(Clone, Copy, Debug)]
+pub struct MetaContext<'a> {
+    pub schema: Option<&'a ReflectionSchema>,
+    pub capabilities: MetaCapabilities,
+}
+
+impl Default for MetaContext<'_> {
+    fn default() -> Self {
+        MetaContext {
+            schema: None,
+            capabilities: MetaCapabilities::default(),
+        }
+    }
+}
+
+/// Closed set of declaration-metadata query fields.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MetaDeclField {
+    Exists,
+    Kind,
+    Visible,
+    FieldCount,
+    VariantCount,
+    MethodCount,
+    AttributeCount,
+    AttributeNames,
+}
+
+impl MetaDeclField {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MetaDeclField::Exists => "exists",
+            MetaDeclField::Kind => "kind",
+            MetaDeclField::Visible => "visible",
+            MetaDeclField::FieldCount => "field_count",
+            MetaDeclField::VariantCount => "variant_count",
+            MetaDeclField::MethodCount => "method_count",
+            MetaDeclField::AttributeCount => "attribute_count",
+            MetaDeclField::AttributeNames => "attribute_names",
+        }
+    }
+}
+
+/// Pure evaluator expression tree (D460/D461; syntax values and quote/splice
+/// are added by later C2.2 slices).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MetaExpr {
     Int(i64),
@@ -784,6 +843,11 @@ pub enum MetaExpr {
         base: Box<MetaExpr>,
         field: String,
     },
+    Decl {
+        name: String,
+        kind: Option<DeclKind>,
+        field: MetaDeclField,
+    },
 }
 
 impl MetaExpr {
@@ -801,13 +865,25 @@ impl MetaExpr {
             MetaExpr::ListIndex { .. } => "list_index".to_string(),
             MetaExpr::TupleIndex { .. } => "tuple_index".to_string(),
             MetaExpr::RecordField { .. } => "record_field".to_string(),
+            MetaExpr::Decl { .. } => "decl_query".to_string(),
         }
     }
 }
 
 /// Evaluate a pure meta expression under deterministic budgets.
 pub fn evaluate_meta(expr: &MetaExpr, limits: MetaLimits) -> Result<MetaValue, MetaError> {
-    let mut evaluator = MetaEvaluator::new(limits);
+    let context = MetaContext::default();
+    evaluate_meta_with_context(expr, &context, limits)
+}
+
+/// Evaluate a pure meta expression with a reflection schema context and
+/// declaration-metadata query capabilities.
+pub fn evaluate_meta_with_context<'a>(
+    expr: &MetaExpr,
+    context: &MetaContext<'a>,
+    limits: MetaLimits,
+) -> Result<MetaValue, MetaError> {
+    let mut evaluator = MetaEvaluator::new(limits, *context);
     let value = evaluator.eval(expr)?;
     if value.node_count() > limits.output_nodes {
         return Err(MetaError::Limit {
@@ -818,18 +894,20 @@ pub fn evaluate_meta(expr: &MetaExpr, limits: MetaLimits) -> Result<MetaValue, M
     Ok(value)
 }
 
-struct MetaEvaluator {
+struct MetaEvaluator<'a> {
     limits: MetaLimits,
+    context: MetaContext<'a>,
     steps: u64,
     memory_cells: u64,
     depth: u64,
     stack: Vec<String>,
 }
 
-impl MetaEvaluator {
-    fn new(limits: MetaLimits) -> Self {
+impl<'a> MetaEvaluator<'a> {
+    fn new(limits: MetaLimits, context: MetaContext<'a>) -> Self {
         MetaEvaluator {
             limits,
+            context,
             steps: 0,
             memory_cells: 0,
             depth: 0,
@@ -980,7 +1058,55 @@ impl MetaEvaluator {
                         stack: self.stack.clone(),
                     })
             }
+            MetaExpr::Decl { name, kind, field } => self.eval_decl(name, *kind, *field),
         }
+    }
+
+    fn eval_decl(
+        &self,
+        name: &str,
+        kind: Option<DeclKind>,
+        field: MetaDeclField,
+    ) -> Result<MetaValue, MetaError> {
+        let Some(schema) = self.context.schema else {
+            return Err(MetaError::MissingContext {
+                stack: self.stack.clone(),
+            });
+        };
+        let declaration = schema
+            .declarations
+            .iter()
+            .find(|decl| decl.name == name && kind.map_or(true, |kind| decl.kind == kind))
+            .filter(|decl| decl.visible || self.context.capabilities.private_declarations);
+        let value = match (declaration, field) {
+            (None, MetaDeclField::Exists) => MetaValue::Bool(false),
+            (None, MetaDeclField::AttributeNames) => MetaValue::List(Vec::new()),
+            (None, MetaDeclField::Kind) => MetaValue::Str(String::new()),
+            (None, MetaDeclField::Visible) => MetaValue::Bool(false),
+            (None, _) => MetaValue::Int(0),
+            (Some(_), MetaDeclField::Exists) => MetaValue::Bool(true),
+            (Some(decl), MetaDeclField::Kind) => MetaValue::Str(decl.kind.as_str().to_string()),
+            (Some(decl), MetaDeclField::Visible) => MetaValue::Bool(decl.visible),
+            (Some(decl), MetaDeclField::FieldCount) => {
+                MetaValue::Int(i64::try_from(decl.fields.len()).unwrap_or(i64::MAX))
+            }
+            (Some(decl), MetaDeclField::VariantCount) => {
+                MetaValue::Int(i64::try_from(decl.variants.len()).unwrap_or(i64::MAX))
+            }
+            (Some(decl), MetaDeclField::MethodCount) => {
+                MetaValue::Int(i64::try_from(decl.methods.len()).unwrap_or(i64::MAX))
+            }
+            (Some(decl), MetaDeclField::AttributeCount) => {
+                MetaValue::Int(i64::try_from(decl.attributes.len()).unwrap_or(i64::MAX))
+            }
+            (Some(decl), MetaDeclField::AttributeNames) => MetaValue::List(
+                decl.attributes
+                    .iter()
+                    .map(|attribute| MetaValue::Str(attribute.name.clone()))
+                    .collect(),
+            ),
+        };
+        Ok(value)
     }
 
     fn eval_binary(
@@ -1215,6 +1341,121 @@ mod tests {
             first_schema.canonical_record().encode(),
             second_schema.canonical_record().encode()
         );
+    }
+
+    #[test]
+    fn meta_declaration_queries_respect_schema_and_visibility_capability() {
+        let program = parse(
+            "module app\n\n@doc(\"point\")\npub struct Point:\n    pub x: Int\n    y: Bool\n\n@hidden\nstruct Secret:\n    value: Int\n\n@shape\npub enum Shape:\n    Dot\n    Line(Int, Int)\n\n@traited\npub trait Named:\n    def name(self: ref Self) -> Int:\n\n@entry\ndef helper(x: Int) -> Int:\n    return x\n",
+        );
+        let schema = reflect_program(&program, program.module.as_ref().map(|m| m.name.as_str()));
+        let context = MetaContext {
+            schema: Some(&schema),
+            capabilities: MetaCapabilities::default(),
+        };
+        let query = |name: &str, kind: Option<DeclKind>, field: MetaDeclField| MetaExpr::Decl {
+            name: name.to_string(),
+            kind,
+            field,
+        };
+        let eval = |name: &str, kind: Option<DeclKind>, field: MetaDeclField| {
+            evaluate_meta_with_context(&query(name, kind, field), &context, MetaLimits::default())
+                .expect("query evaluates")
+        };
+        assert_eq!(
+            eval("Point", Some(DeclKind::Struct), MetaDeclField::Exists),
+            MetaValue::Bool(true)
+        );
+        assert_eq!(
+            eval("Point", None, MetaDeclField::Kind),
+            MetaValue::Str("struct".to_string())
+        );
+        assert_eq!(
+            eval("Point", Some(DeclKind::Struct), MetaDeclField::Visible),
+            MetaValue::Bool(true)
+        );
+        assert_eq!(
+            eval("Point", Some(DeclKind::Struct), MetaDeclField::FieldCount),
+            MetaValue::Int(2)
+        );
+        assert_eq!(
+            eval("Point", None, MetaDeclField::AttributeCount),
+            MetaValue::Int(1)
+        );
+        assert_eq!(
+            eval("Point", None, MetaDeclField::AttributeNames),
+            MetaValue::List(vec![MetaValue::Str("doc".to_string())])
+        );
+        assert_eq!(
+            eval("Point", Some(DeclKind::Function), MetaDeclField::Exists),
+            MetaValue::Bool(false)
+        );
+        assert_eq!(
+            eval("Shape", Some(DeclKind::Enum), MetaDeclField::VariantCount),
+            MetaValue::Int(2)
+        );
+        assert_eq!(
+            eval("Named", Some(DeclKind::Trait), MetaDeclField::MethodCount),
+            MetaValue::Int(1)
+        );
+        assert_eq!(
+            eval("Secret", None, MetaDeclField::Exists),
+            MetaValue::Bool(false)
+        );
+        assert_eq!(
+            eval("Secret", None, MetaDeclField::FieldCount),
+            MetaValue::Int(0)
+        );
+        assert_eq!(
+            eval("Secret", None, MetaDeclField::AttributeNames),
+            MetaValue::List(Vec::new())
+        );
+        assert_eq!(
+            eval("Nope", None, MetaDeclField::Exists),
+            MetaValue::Bool(false)
+        );
+
+        let private_context = MetaContext {
+            schema: Some(&schema),
+            capabilities: MetaCapabilities {
+                private_declarations: true,
+            },
+        };
+        let private_eval = |name: &str, field: MetaDeclField| {
+            evaluate_meta_with_context(
+                &query(name, None, field),
+                &private_context,
+                MetaLimits::default(),
+            )
+            .expect("private query evaluates")
+        };
+        assert_eq!(
+            private_eval("Secret", MetaDeclField::Exists),
+            MetaValue::Bool(true)
+        );
+        assert_eq!(
+            private_eval("Secret", MetaDeclField::Visible),
+            MetaValue::Bool(false)
+        );
+        assert_eq!(
+            private_eval("Secret", MetaDeclField::FieldCount),
+            MetaValue::Int(1)
+        );
+        assert_eq!(
+            private_eval("Secret", MetaDeclField::AttributeNames),
+            MetaValue::List(vec![MetaValue::Str("hidden".to_string())])
+        );
+
+        let no_schema = MetaContext::default();
+        let error = evaluate_meta_with_context(
+            &query("Point", None, MetaDeclField::Exists),
+            &no_schema,
+            MetaLimits::default(),
+        )
+        .unwrap_err();
+        assert!(matches!(error, MetaError::MissingContext { .. }));
+        assert!(error.render().contains("reflection schema context"));
+        assert!(error.render().contains("decl_query"));
     }
 
     #[test]

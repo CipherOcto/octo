@@ -3357,7 +3357,14 @@ rules).
    `E0006` ownership/borrow diagnostics. Model scoped regions after Blood's
    concrete contract: lexical scope/join with linear task handles, `all`-like
    join-on-first-failure and `race`-like cancel-and-join, and explicit timeout
-   cancellation tokens. Interpreter executes deterministically in index order
+   cancellation tokens. Implemented in D448 (shared helpers only):
+   `crates/compiler/src/share.rs` adds `ShareClass { Share, Move,
+   ExclusiveChunk }`, `share_class(defs, ty)`, and `is_shareable(defs,
+   is_ref, ty)` over `TypeDefs::is_copy` with unit tests (copy values `Share`,
+   affine/owned values `Move`, immutable `ref` captures shareable, `None` and
+   mutable captures not shareable; `ExclusiveChunk` reserved for region
+   partition analysis); the structured region HIR/MIR form remains for later
+   C3.1 slices. Interpreter executes deterministically in index order
    with virtual-time waits where applicable; native lowers to bounded existing
    worker pool; wasm rejects until C3.4 explicitly enables threads. Trap policy
    aborts the region deterministically with no detached workers.
@@ -4081,7 +4088,6 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    payloads and list rows over those shapes) with embedded `1 + max_fields`
    leaf widths, enum-aware normalization, and scalar aggregate conversion
    across LLVM/owned/wasm.
-2. **C9.2 widen parameter/return budgets across backends.**
 2. **C9.2 widen parameter/return budgets across backends.** Add SysV stack
    argument/return handling through shared `FnAbi` descriptors in LLVM and
    owned wrappers/calls, keep wasm flattening consistent, and remove

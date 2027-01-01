@@ -43,6 +43,7 @@ pub mod query;
 pub mod resolve;
 pub mod rust_crate;
 pub mod schema;
+pub mod share;
 pub mod target;
 pub mod trap;
 pub mod x86_64;

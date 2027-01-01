@@ -195,3 +195,13 @@
   `ref T`/`mut ref T` are function-parameter-only in the initial borrow model;
   no escaping references, no surface lifetime syntax, no GC. Deterministic
   drop at scope exit.
+- **Shareability/capture classification (D448):** `share.rs` owns the centralized
+  `ShareClass { Share, Move, ExclusiveChunk }`, `share_class(defs, ty)`, and
+  `is_shareable(defs, is_ref, ty)` helpers over `TypeDefs::is_copy` for future
+  structured parallel regions and closures. Copy value types are `Share`;
+  `Str`, `List`, affine/non-copy aggregates, unresolved generics/params,
+  missing definitions, and `None` are `Move`; immutable `ref` captures are
+  shareable for any value type; `ExclusiveChunk` is reserved for region
+  partition analysis and mutable captures are not shareable through
+  `is_shareable`. Do not duplicate capture rules elsewhere; region/closures
+  syntax remains later C3.1/C5.2 work.

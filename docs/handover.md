@@ -430,7 +430,12 @@ struct, scalar structural tuple, and fixed-width scalar vector positions
 enum-aware tag/`Bool` normalization and inactive-word zeroing through
 structure-aware scalar aggregate staging, profile-aware predicates and
 resolver acceptance with updated hints, LLVM/owned differential fixtures)
-with 21 `wasm_scalar_enum_embed_*` exports.
+with 21 `wasm_scalar_enum_embed_*` exports, and D448 adds the centralized
+`crates/compiler/src/share.rs` shareability/capture classification
+(`ShareClass { Share, Move, ExclusiveChunk }`, `share_class(defs, ty)`, and
+`is_shareable(defs, is_ref, ty)` over `TypeDefs::is_copy`) with unit tests
+for future structured regions and closures and no syntax/pipeline/backend
+change.
 
 The canonical pipeline is:
 
@@ -444,7 +449,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-31, current D447 suite):
+Measured on the current host (2026-12-31, current D448 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -464,7 +469,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 630 |
+| compiler unit tests | 632 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -3459,14 +3464,19 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D447 is the latest recorded slice (scalar-payload user enums as scalar user
-struct fields, scalar structural tuple elements, and scalar user enum variant
-fields in C-ABI positions: embedded `1 + max_fields` leaf-word widths
-distinct from padded standalone rows, enum-aware `Bool`/tag normalization
-through structure-aware scalar aggregate staging, profile-aware field/element
-predicates and resolver acceptance with updated hints, LLVM/owned backend
-differential fixtures, and 21 new `wasm_scalar_enum_embed_*` exports with
-host checks and refreshed snapshots), following D446 (scalar user structs as elements of scalar
+D448 is the latest recorded slice (centralized `crates/compiler/src/share.rs`
+shareability/capture classification for future structured parallel regions and
+closures: `ShareClass { Share, Move, ExclusiveChunk }`, `share_class(defs,
+ty)`, and `is_shareable(defs, is_ref, ty)` over `TypeDefs::is_copy` with unit
+tests and no syntax, pipeline, or backend change), following D447
+(scalar-payload user enums as scalar user struct fields, scalar structural
+tuple elements, and scalar user enum variant fields in C-ABI positions:
+embedded `1 + max_fields` leaf-word widths distinct from padded standalone
+rows, enum-aware `Bool`/tag normalization through structure-aware scalar
+aggregate staging, profile-aware field/element predicates and resolver
+acceptance with updated hints, LLVM/owned backend differential fixtures, and
+21 new `wasm_scalar_enum_embed_*` exports with host checks and refreshed
+snapshots), following D446 (scalar user structs as elements of scalar
 structural tuples in C-ABI positions: flattened D435 struct leaf counts in
 `%T.CTuple<N>` row widths, struct C-row conversion and collector recursion,
 `Bool` leaf normalization, profile-aware scalar-versus-affine tuple checks and

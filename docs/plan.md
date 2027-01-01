@@ -1230,7 +1230,10 @@ semantics, tests, and measurements.
      with embedded `1 + max_fields` leaf widths distinct from padded
      standalone rows, enum-aware `Bool`/tag normalization, recursive scalar
      aggregate conversion, LLVM/owned differential fixtures, and wasm
-     fixtures.
+     fixtures, and D448 adds centralized `share` module shareability/capture
+     helpers (`ShareClass`, `share_class`, `is_shareable`) over `TypeDefs`
+     with unit tests for future structured regions and closures, with no
+     syntax, pipeline, or backend change.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

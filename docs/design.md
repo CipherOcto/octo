@@ -609,6 +609,18 @@ explicit `E0001` diagnostic and keeps user type names program-global
   and output/abort writes are synchronized so worker allocations, drops, and
   print lines are safe across threads. Language-level atomics, shared mutable
   state, and thread handles remain absent.
+- Shareability/capture classification (D448): `crates/compiler/src/share.rs`
+  centralizes the shared capture rules for future structured regions (C3.1)
+  and second-class closures (C5.2) over `TypeDefs`. `ShareClass` has `Share`,
+  `Move`, and `ExclusiveChunk`; `share_class(defs, ty)` returns `Share` for
+  copy value types (`Int`, `Bool`, vectors, and copy aggregates) and `Move`
+  for `Str`, `List`, affine/non-copy aggregates, unresolved generics/params,
+  missing definitions, and the return-only `None`. `is_shareable(defs,
+  is_ref, ty)` is false for `None`, true for an immutable `ref` capture of any
+  value type, and otherwise true only for `Share`; mutable captures require an
+  explicit disjoint indexed chunk (the reserved `ExclusiveChunk` class) and
+  are not admitted by this predicate. No syntax, pipeline, or backend
+  behavior changes.
 - Affine values move by default on assignment, passing by value, return,
   aggregate construction, and `match`. Reuse after a move is `E0006` with a
   suggested fix (`.clone()` or pass a reference). Reading an affine field or

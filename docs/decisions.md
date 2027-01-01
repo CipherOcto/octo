@@ -23041,3 +23041,16 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 653 passing (new `meta_declaration_queries_respect_schema_and_visibility_capability` covers public/private/missing declarations, kind filtering, field/variant/method/attribute counts, attribute names, private capability behavior, and missing-context rendering, plus existing meta and reflection tests).
 - **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, syntax/provenance values, quote/splice, caches, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` meta-queries paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D462 — Pure meta builtins with deterministic arity and type checks — 2027-01-01 — accepted
+
+- **Context:** Forward-design §14 C2.2 specifies a pure meta evaluator with only pure builtins. D460/D461 added values, budgets, and capability-gated declaration queries, but expressions could not call deterministic builtins.
+- **Decision:**
+  - Add `MetaBuiltin { Len, Abs, Min, Max }` with `as_str`/`arity`, `MetaExpr::Builtin { builtin, args }`, and `evaluate_meta` support (stack label `builtin <name>`).
+  - Check arity before evaluating arguments and report `MetaError::ArityMismatch { builtin, expected, actual, stack }` with deterministic rendering.
+  - Define `len` over `Str` (byte length, matching language `len`), `List`, `Tuple`, and `Record` (element/field count), `abs` over `Int` with checked overflow, and `min`/`max` over two `Int` operands; reject other operand types with `TypeMismatch`.
+  - Keep the builtin set closed and library-only; syntax values, quote/splice, source syntax, and pipeline hooks remain later C2.2 decisions.
+- **Implementation:** `crates/compiler/src/meta.rs` adds `MetaBuiltin`, the `Builtin` expression variant, arity/type evaluation, `ArityMismatch`, and unit tests; no other compiler or CLI surface changes.
+- **Tests:** compiler unit tests 654 passing (new `meta_builtins_apply_arity_types_and_checked_arithmetic` covers byte-length `len` with multibyte text, list/record counts, `abs`/`min`/`max`, arity mismatch rendering, type mismatch, and `i64::MIN` overflow, plus existing meta/reflection tests).
+- **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, syntax/provenance values, quote/splice, caches, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` pure-meta-builtins paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

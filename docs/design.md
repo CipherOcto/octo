@@ -602,6 +602,12 @@ explicit `E0001` diagnostic and keeps user type names program-global
   treated as absent unless the private-declarations capability is enabled, and
   querying without a schema context is a deterministic `MetaError`. No source
   syntax, resolver acceptance, or compiler pipeline hook is added.
+- Pure meta builtins (D462): `MetaExpr::Builtin` calls a closed builtin set
+  with deterministic arity checking before argument evaluation: `len` over
+  `Str` (byte length), `List`, `Tuple`, or `Record`; `abs` over `Int` with
+  checked overflow; and `min`/`max` over two `Int` operands. Arity, type, and
+  overflow failures use deterministic `MetaError` variants with eval stacks;
+  no source-visible meta syntax or compiler pipeline hook is added.
 - Structured data-parallel map (D115): builtin
   `parallel_map(worker, count) -> List[Int]`, where `parallel_map` is a
   reserved top-level name and the first argument must be an unqualified

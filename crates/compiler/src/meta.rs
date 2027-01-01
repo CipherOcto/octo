@@ -11,7 +11,8 @@
 //! The pure meta evaluator foundation interprets deterministic `MetaExpr`
 //! trees over scalar/list/tuple/record `MetaValue` values under bounded
 //! step, memory, output, and recursion budgets, and evaluates capability-gated
-//! declaration-metadata queries against a `ReflectionSchema` (D461); syntax
+//! declaration-metadata queries against a `ReflectionSchema` (D461) and
+//! arity/type-checked pure builtins (`len`, `abs`, `min`, `max`; D462); syntax
 //! values, quote/splice, and source syntax remain later C2.2 slices.
 
 use crate::ast::{self, TypeAnn, TypeAnnKind};
@@ -614,6 +615,12 @@ pub enum MetaError {
     MissingContext {
         stack: Vec<String>,
     },
+    ArityMismatch {
+        builtin: String,
+        expected: usize,
+        actual: usize,
+        stack: Vec<String>,
+    },
 }
 
 impl MetaError {
@@ -625,7 +632,8 @@ impl MetaError {
             | MetaError::DivisionByZero { stack }
             | MetaError::IndexOutOfBounds { stack, .. }
             | MetaError::UnknownField { stack, .. }
-            | MetaError::MissingContext { stack } => stack,
+            | MetaError::MissingContext { stack }
+            | MetaError::ArityMismatch { stack, .. } => stack,
         }
     }
 
@@ -659,6 +667,14 @@ impl MetaError {
             }
             MetaError::MissingContext { .. } => format!(
                 "meta declaration query requires a reflection schema context (stack: {rendered_stack})"
+            ),
+            MetaError::ArityMismatch {
+                builtin,
+                expected,
+                actual,
+                ..
+            } => format!(
+                "meta call `{builtin}` expects {expected} argument(s), got {actual} (stack: {rendered_stack})"
             ),
         }
     }
@@ -807,8 +823,35 @@ impl MetaDeclField {
     }
 }
 
-/// Pure evaluator expression tree (D460/D461; syntax values and quote/splice
-/// are added by later C2.2 slices).
+/// Closed set of pure builtins available to meta expressions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MetaBuiltin {
+    Len,
+    Abs,
+    Min,
+    Max,
+}
+
+impl MetaBuiltin {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MetaBuiltin::Len => "len",
+            MetaBuiltin::Abs => "abs",
+            MetaBuiltin::Min => "min",
+            MetaBuiltin::Max => "max",
+        }
+    }
+
+    pub fn arity(self) -> usize {
+        match self {
+            MetaBuiltin::Len | MetaBuiltin::Abs => 1,
+            MetaBuiltin::Min | MetaBuiltin::Max => 2,
+        }
+    }
+}
+
+/// Pure evaluator expression tree (D460/D461/D462; syntax values and
+/// quote/splice are added by later C2.2 slices).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MetaExpr {
     Int(i64),
@@ -848,6 +891,10 @@ pub enum MetaExpr {
         kind: Option<DeclKind>,
         field: MetaDeclField,
     },
+    Builtin {
+        builtin: MetaBuiltin,
+        args: Vec<MetaExpr>,
+    },
 }
 
 impl MetaExpr {
@@ -866,6 +913,7 @@ impl MetaExpr {
             MetaExpr::TupleIndex { .. } => "tuple_index".to_string(),
             MetaExpr::RecordField { .. } => "record_field".to_string(),
             MetaExpr::Decl { .. } => "decl_query".to_string(),
+            MetaExpr::Builtin { builtin, .. } => format!("builtin {}", builtin.as_str()),
         }
     }
 }
@@ -1059,6 +1107,60 @@ impl<'a> MetaEvaluator<'a> {
                     })
             }
             MetaExpr::Decl { name, kind, field } => self.eval_decl(name, *kind, *field),
+            MetaExpr::Builtin { builtin, args } => self.eval_builtin(*builtin, args),
+        }
+    }
+
+    fn eval_builtin(
+        &mut self,
+        builtin: MetaBuiltin,
+        args: &[MetaExpr],
+    ) -> Result<MetaValue, MetaError> {
+        let expected = builtin.arity();
+        if args.len() != expected {
+            return Err(MetaError::ArityMismatch {
+                builtin: builtin.as_str().to_string(),
+                expected,
+                actual: args.len(),
+                stack: self.stack.clone(),
+            });
+        }
+        let mut values = Vec::with_capacity(args.len());
+        for arg in args {
+            values.push(self.eval(arg)?);
+        }
+        match builtin {
+            MetaBuiltin::Len => match &values[0] {
+                MetaValue::Str(value) => Ok(MetaValue::Int(
+                    i64::try_from(value.len()).unwrap_or(i64::MAX),
+                )),
+                MetaValue::List(items) | MetaValue::Tuple(items) => Ok(MetaValue::Int(
+                    i64::try_from(items.len()).unwrap_or(i64::MAX),
+                )),
+                MetaValue::Record(fields) => Ok(MetaValue::Int(
+                    i64::try_from(fields.len()).unwrap_or(i64::MAX),
+                )),
+                _ => Err(self.type_error("`len` requires Str, List, Tuple, or Record")),
+            },
+            MetaBuiltin::Abs => match values[0] {
+                MetaValue::Int(value) => value.checked_abs().map(MetaValue::Int).ok_or_else(|| {
+                    MetaError::ArithmeticOverflow {
+                        stack: self.stack.clone(),
+                    }
+                }),
+                _ => Err(self.type_error("`abs` requires Int")),
+            },
+            MetaBuiltin::Min | MetaBuiltin::Max => match (&values[0], &values[1]) {
+                (MetaValue::Int(left), MetaValue::Int(right)) => {
+                    let value = if matches!(builtin, MetaBuiltin::Min) {
+                        *left.min(right)
+                    } else {
+                        *left.max(right)
+                    };
+                    Ok(MetaValue::Int(value))
+                }
+                _ => Err(self.type_error("`min` and `max` require two Int operands")),
+            },
         }
     }
 
@@ -1341,6 +1443,99 @@ mod tests {
             first_schema.canonical_record().encode(),
             second_schema.canonical_record().encode()
         );
+    }
+
+    #[test]
+    fn meta_builtins_apply_arity_types_and_checked_arithmetic() {
+        let len_str = evaluate_meta(
+            &MetaExpr::Builtin {
+                builtin: MetaBuiltin::Len,
+                args: vec![MetaExpr::Str("h\u{e9}llo".to_string())],
+            },
+            MetaLimits::default(),
+        )
+        .unwrap();
+        assert_eq!(len_str, MetaValue::Int(6));
+        let len_list = evaluate_meta(
+            &MetaExpr::Builtin {
+                builtin: MetaBuiltin::Len,
+                args: vec![MetaExpr::List(vec![MetaExpr::Int(1), MetaExpr::Int(2)])],
+            },
+            MetaLimits::default(),
+        )
+        .unwrap();
+        assert_eq!(len_list, MetaValue::Int(2));
+        let len_record = evaluate_meta(
+            &MetaExpr::Builtin {
+                builtin: MetaBuiltin::Len,
+                args: vec![MetaExpr::Record(vec![
+                    ("a".to_string(), MetaExpr::Int(1)),
+                    ("b".to_string(), MetaExpr::Bool(true)),
+                ])],
+            },
+            MetaLimits::default(),
+        )
+        .unwrap();
+        assert_eq!(len_record, MetaValue::Int(2));
+        let abs = evaluate_meta(
+            &MetaExpr::Builtin {
+                builtin: MetaBuiltin::Abs,
+                args: vec![MetaExpr::Int(-7)],
+            },
+            MetaLimits::default(),
+        )
+        .unwrap();
+        assert_eq!(abs, MetaValue::Int(7));
+        let min = evaluate_meta(
+            &MetaExpr::Builtin {
+                builtin: MetaBuiltin::Min,
+                args: vec![MetaExpr::Int(4), MetaExpr::Int(-2)],
+            },
+            MetaLimits::default(),
+        )
+        .unwrap();
+        assert_eq!(min, MetaValue::Int(-2));
+        let max = evaluate_meta(
+            &MetaExpr::Builtin {
+                builtin: MetaBuiltin::Max,
+                args: vec![MetaExpr::Int(4), MetaExpr::Int(-2)],
+            },
+            MetaLimits::default(),
+        )
+        .unwrap();
+        assert_eq!(max, MetaValue::Int(4));
+
+        let arity = evaluate_meta(
+            &MetaExpr::Builtin {
+                builtin: MetaBuiltin::Min,
+                args: vec![MetaExpr::Int(1)],
+            },
+            MetaLimits::default(),
+        )
+        .unwrap_err();
+        assert!(matches!(arity, MetaError::ArityMismatch { .. }));
+        assert!(arity.render().contains("`min` expects 2"));
+        assert!(arity.render().contains("builtin min"));
+
+        let mismatch = evaluate_meta(
+            &MetaExpr::Builtin {
+                builtin: MetaBuiltin::Len,
+                args: vec![MetaExpr::Int(1)],
+            },
+            MetaLimits::default(),
+        )
+        .unwrap_err();
+        assert!(matches!(mismatch, MetaError::TypeMismatch { .. }));
+
+        let overflow = evaluate_meta(
+            &MetaExpr::Builtin {
+                builtin: MetaBuiltin::Abs,
+                args: vec![MetaExpr::Int(i64::MIN)],
+            },
+            MetaLimits::default(),
+        )
+        .unwrap_err();
+        assert!(matches!(overflow, MetaError::ArithmeticOverflow { .. }));
     }
 
     #[test]

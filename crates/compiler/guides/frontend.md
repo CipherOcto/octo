@@ -43,6 +43,11 @@
   `MetaExpr::Decl` queries the closed `MetaDeclField` set with optional
   `DeclKind`. Hide private declarations unless the capability is enabled and
   return `MissingContext` when no schema is supplied.
+- **Meta builtins are closed and arity-checked (D462):** `MetaExpr::Builtin`
+  supports `len` (Str byte length; List/Tuple/Record count), `abs` (checked
+  Int), and `min`/`max` (two Ints). Check arity before evaluating arguments;
+  keep error variants/eval stacks deterministic and extend the builtin set
+  only with a recorded C2.2 decision.
 - **Struct/enum methods and associated functions (D037, D040, D041):**
   top-level `def Type.method(self: Type | ref Type | mut ref Type, ...):` on
   user structs or enums only; a leading `self` with the receiver struct/enum

@@ -1281,7 +1281,9 @@ semantics, tests, and measurements.
      booleans, branching, list/tuple indexing, record fields, and deterministic
      step/memory/output/recursion budgets, and D461 adds capability-gated
      declaration-metadata queries (`MetaExpr::Decl` over `ReflectionSchema`
-     with a closed field set and private-declaration capability).
+     with a closed field set and private-declaration capability), and D462
+     adds arity/type-checked pure meta builtins (`len`, `abs`, `min`, `max`)
+     with checked arithmetic.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

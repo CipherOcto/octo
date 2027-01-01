@@ -2961,7 +2961,10 @@ changes them.
    words, tag/`Bool` normalization, and zeroed inactive words across
    LLVM/owned/wasm; D445 admits fixed-width scalar vectors as elements of
    scalar structural tuples with lane-count row widths, vector C-row helpers,
-   and `Bool` lane normalization across LLVM/owned/wasm.
+   and `Bool` lane normalization across LLVM/owned/wasm; D446 admits scalar
+   user structs as elements of scalar structural tuples with flattened struct
+   leaf widths, struct C-row conversion, and `Bool` leaf normalization across
+   LLVM/owned/wasm.
    D393
    removes the six-GP
    parameter limit for the existing classified C shapes through the shared
@@ -4064,7 +4067,11 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    admits fixed-width scalar vectors as elements of scalar structural tuples
    (standalone values, list elements, and `Option`/`Result` payloads and rows
    over those payloads) with lane-count row widths, vector C-row helpers, and
-   `Bool` lane normalization across LLVM/owned/wasm.
+   `Bool` lane normalization across LLVM/owned/wasm; D446 admits scalar user
+   structs as elements of scalar structural tuples (standalone values, list
+   elements, and `Option`/`Result` payloads and rows over those payloads) with
+   flattened struct leaf widths, struct C-row conversion, and `Bool` leaf
+   normalization across LLVM/owned/wasm.
 2. **C9.2 widen parameter/return budgets across backends.** Add SysV stack
    argument/return handling through shared `FnAbi` descriptors in LLVM and
    owned wrappers/calls, keep wasm flattening consistent, and remove
@@ -4323,7 +4330,10 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    tuple elements with host checks and refreshed snapshots; D445 adds 14
    `wasm_scalar_tuple_vec_*` exports for fixed-width scalar vectors as
    elements of scalar structural tuples (standalone, `Option`/`Result`
-   payloads and list rows) with host checks and refreshed snapshots.
+   payloads and list rows) with host checks and refreshed snapshots; D446 adds
+   14 `wasm_scalar_tuple_struct_*` exports for scalar user structs as elements
+   of scalar structural tuples (standalone, `Option`/`Result` payloads and
+   list rows) with host checks and refreshed snapshots.
 
 ### C10 — Tooling, context interfaces, verification, benchmarks, and rollout
 

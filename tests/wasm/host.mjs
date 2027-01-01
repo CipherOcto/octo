@@ -11970,3 +11970,138 @@ try {
 }
 check(trapped, "overflow did not trap with RuntimeError");
 console.log("wasm_overflow=trap");
+
+// D446: scalar user structs as elements of scalar structural tuples in
+// C-ABI positions (standalone, Option/Result payloads and list rows).
+function showWAsTsT3At(base) {
+  const w = readCWordsRow(base, 3);
+  return `t3(${w[0]},${w[1]};${w[2]})`;
+}
+function showWAsTsT5At(base) {
+  const w = readCWordsRow(base, 5);
+  return `t5(${w[0]},${w[1]};vec:${w[2]},${w[3]};${w[4]})`;
+}
+function showWAsTsOptAt(base) {
+  const w = readCWordsRow(base, 4);
+  if (w[0] === 0) return `some[${showWAsTsT3At(base + 8)}]`;
+  return "none";
+}
+function showWAsTsResAt(base) {
+  const w = readCWordsRow(base, 6);
+  if (w[0] === 0) return `ok[${showWAsTsT3At(base + 8)}]`;
+  return `err[${showWAsTsT5At(base + 8)}]`;
+}
+function showWAsTsRows(list) {
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    rows.push(showWAsTsT3At(list.ptr + index * 24));
+  }
+  return `${list.len}:${rows.join(";")}`;
+}
+const tsOut = e.octo_alloc(64n);
+e.wasm_scalar_tuple_struct_t3_make(tsOut);
+{
+  const got = showWAsTsT3At(tsOut);
+  check(got === "t3(4,1;9)", `scalar tuple struct t3 make ${got}`);
+  console.log(`wasm_scalar_tuple_struct_t3_make=${got}`);
+}
+e.wasm_scalar_tuple_struct_t3_echo(tsOut, 7n, 0n, 11n);
+{
+  const got = showWAsTsT3At(tsOut);
+  check(got === "t3(7,0;11)", `scalar tuple struct t3 echo ${got}`);
+  console.log(`wasm_scalar_tuple_struct_t3_echo=${got}`);
+}
+{
+  const got = Number(e.wasm_scalar_tuple_struct_t3_desc(4n, 1n, 9n));
+  check(got === 13, `scalar tuple struct t3 desc ${got}`);
+  console.log(`wasm_scalar_tuple_struct_t3_desc=${got}`);
+}
+e.wasm_scalar_tuple_struct_t5_make(tsOut);
+{
+  const got = showWAsTsT5At(tsOut);
+  check(got === "t5(2,0;vec:1,1;1)", `scalar tuple struct t5 make ${got}`);
+  console.log(`wasm_scalar_tuple_struct_t5_make=${got}`);
+}
+e.wasm_scalar_tuple_struct_t5_echo(tsOut, 6n, 1n, 0n, 1n, 0n);
+{
+  const got = showWAsTsT5At(tsOut);
+  check(got === "t5(6,1;vec:0,1;0)", `scalar tuple struct t5 echo ${got}`);
+  console.log(`wasm_scalar_tuple_struct_t5_echo=${got}`);
+}
+{
+  const got = Number(e.wasm_scalar_tuple_struct_t5_desc(6n, 1n, 0n, 1n, 1n));
+  check(got === 8, `scalar tuple struct t5 desc ${got}`);
+  console.log(`wasm_scalar_tuple_struct_t5_desc=${got}`);
+}
+e.wasm_scalar_tuple_struct_opt_some(tsOut);
+{
+  const got = showWAsTsOptAt(tsOut);
+  check(got === "some[t3(3,1;7)]", `scalar tuple struct opt some ${got}`);
+  console.log(`wasm_scalar_tuple_struct_opt_some=${got}`);
+}
+e.wasm_scalar_tuple_struct_opt_none(tsOut);
+{
+  const got = showWAsTsOptAt(tsOut);
+  check(got === "none", `scalar tuple struct opt none ${got}`);
+  console.log(`wasm_scalar_tuple_struct_opt_none=${got}`);
+}
+e.wasm_scalar_tuple_struct_opt_echo(tsOut, 0n, 5n, 1n, 6n);
+{
+  const got = showWAsTsOptAt(tsOut);
+  check(got === "some[t3(5,1;6)]", `scalar tuple struct opt echo some ${got}`);
+  console.log(`wasm_scalar_tuple_struct_opt_echo_some=${got}`);
+}
+e.wasm_scalar_tuple_struct_opt_echo(tsOut, 1n, 0n, 0n, 0n);
+{
+  const got = showWAsTsOptAt(tsOut);
+  check(got === "none", `scalar tuple struct opt echo none ${got}`);
+  console.log(`wasm_scalar_tuple_struct_opt_echo_none=${got}`);
+}
+e.wasm_scalar_tuple_struct_res_ok(tsOut);
+{
+  const got = showWAsTsResAt(tsOut);
+  check(got === "ok[t3(5,0;8)]", `scalar tuple struct res ok ${got}`);
+  console.log(`wasm_scalar_tuple_struct_res_ok=${got}`);
+}
+e.wasm_scalar_tuple_struct_res_err(tsOut);
+{
+  const got = showWAsTsResAt(tsOut);
+  check(got === "err[t5(1,1;vec:0,1;0)]", `scalar tuple struct res err ${got}`);
+  console.log(`wasm_scalar_tuple_struct_res_err=${got}`);
+}
+e.wasm_scalar_tuple_struct_res_echo(tsOut, 0n, 2n, 0n, 4n, 0n, 0n);
+{
+  const got = showWAsTsResAt(tsOut);
+  check(got === "ok[t3(2,0;4)]", `scalar tuple struct res echo ok ${got}`);
+  console.log(`wasm_scalar_tuple_struct_res_echo_ok=${got}`);
+}
+e.wasm_scalar_tuple_struct_res_echo(tsOut, 1n, 3n, 1n, 1n, 0n, 1n);
+{
+  const got = showWAsTsResAt(tsOut);
+  check(got === "err[t5(3,1;vec:1,0;1)]", `scalar tuple struct res echo err ${got}`);
+  console.log(`wasm_scalar_tuple_struct_res_echo_err=${got}`);
+}
+e.wasm_scalar_tuple_struct_rows_make(tsOut);
+{
+  const list = readCList(tsOut);
+  const got = showWAsTsRows(list);
+  check(got === "2:t3(1,1;11);t3(2,0;12)", `scalar tuple struct rows make ${got}`);
+  console.log(`wasm_scalar_tuple_struct_rows_make=${got}`);
+  if (list.ptr) e.octo_free(list.ptr);
+}
+{
+  const rows = allocQwordRows(
+    [
+      [2, 0, 17],
+      [0, 9, 19],
+    ],
+    3,
+  );
+  e.wasm_scalar_tuple_struct_rows_echo(tsOut, rows.ptr, BigInt(rows.len));
+  const list = readCList(tsOut);
+  const got = showWAsTsRows(list);
+  check(got === "2:t3(2,0;17);t3(0,1;19)", `scalar tuple struct rows echo ${got}`);
+  console.log(`wasm_scalar_tuple_struct_rows_echo=${got}`);
+  if (list.ptr) e.octo_free(list.ptr);
+}
+e.octo_free(tsOut);

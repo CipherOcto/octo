@@ -39,11 +39,11 @@ use crate::abi::{
     is_c_abi_option_str_result_type, is_c_abi_option_type, is_c_abi_result_type,
     is_c_abi_scalar_option_bool_leaf, is_c_abi_scalar_option_type, is_c_abi_scalar_result_type,
     is_c_abi_scalar_struct_type, is_c_abi_scalar_tuple_payload_type, is_c_abi_scalar_tuple_type,
-    is_c_abi_scalar_user_enum_type, is_c_abi_scalar_vector_type, is_c_abi_str_option_type,
-    is_c_abi_str_result_option_type, is_c_abi_str_result_type, is_c_abi_struct_option_type,
-    is_c_abi_struct_result_type, is_c_abi_tuple_option_type, is_c_abi_tuple_result_type,
-    is_c_abi_tuple_type, is_c_abi_vector_option_type, is_c_abi_vector_result_type,
-    sysv_call_layout,
+    is_c_abi_scalar_tuple_type_with_defs, is_c_abi_scalar_user_enum_type,
+    is_c_abi_scalar_vector_type, is_c_abi_str_option_type, is_c_abi_str_result_option_type,
+    is_c_abi_str_result_type, is_c_abi_struct_option_type, is_c_abi_struct_result_type,
+    is_c_abi_tuple_option_type, is_c_abi_tuple_result_type, is_c_abi_tuple_type,
+    is_c_abi_vector_option_type, is_c_abi_vector_result_type, sysv_call_layout,
 };
 use crate::diag::Span;
 use crate::hir::{self, BinOp, Callee, FunctionId, LocalId, LocalKind, Ty, TypeDefs, UnaryOp};
@@ -1405,12 +1405,12 @@ fn cabi_enum_payload_type_tag(ty: &Ty, defs: TypeDefs<'_>) -> String {
         Ty::Vector(_, lanes) if is_c_abi_scalar_vector_type(ty) => format!("Vector_{lanes}"),
         Ty::Enum(name) => name.clone(),
         Ty::Struct(name) => format!("Struct_{name}"),
-        Ty::Tuple(_) if is_c_abi_affine_tuple_type(ty) => {
+        Ty::Tuple(_) if is_c_abi_affine_tuple_type(ty, defs) => {
             let words = crate::abi::c_abi_tuple_c_words(ty, defs).expect("affine tuple words");
             format!("ATuple_{words}")
         }
         Ty::Tuple(_) => {
-            format!("Tuple_{}", crate::abi::c_abi_scalar_tuple_arity(ty))
+            format!("Tuple_{}", crate::abi::c_abi_scalar_tuple_arity(ty, defs))
         }
         Ty::Option(inner) if matches!(inner.as_ref(), Ty::Int | Ty::Bool) => "Option".to_string(),
         Ty::Option(inner) => format!("Option_{}", cabi_enum_payload_type_tag(inner, defs)),
@@ -1463,14 +1463,14 @@ fn cabi_enum_result_llvm_name(ty: &Ty, defs: TypeDefs<'_>) -> String {
 /// scalar-leaf count.
 fn cabi_tuple_payload_type_tag(ty: &Ty, defs: TypeDefs<'_>) -> String {
     match ty {
-        Ty::Tuple(_) if is_c_abi_affine_tuple_type(ty) => {
+        Ty::Tuple(_) if is_c_abi_affine_tuple_type(ty, defs) => {
             format!(
                 "A{}",
                 crate::abi::c_abi_tuple_c_words(ty, defs).expect("affine tuple words")
             )
         }
         Ty::Tuple(_) if is_c_abi_scalar_tuple_payload_type(ty) => {
-            crate::abi::c_abi_scalar_tuple_arity(ty).to_string()
+            crate::abi::c_abi_scalar_tuple_arity(ty, defs).to_string()
         }
         _ => unreachable!("tuple payload expected"),
     }
@@ -1675,8 +1675,8 @@ fn cabi_enum_payload_llvm(ty: &Ty, defs: TypeDefs<'_>) -> String {
         Ty::Enum(_) => cabi_scalar_user_enum_llvm(ty, defs),
         Ty::Struct(_) if is_c_abi_affine_struct_type(ty, defs) => cabi_affine_struct_llvm(ty),
         Ty::Struct(_) => cabi_scalar_struct_llvm(ty),
-        Ty::Tuple(_) if is_c_abi_affine_tuple_type(ty) => cabi_affine_tuple_llvm(ty, defs),
-        Ty::Tuple(_) => cabi_scalar_tuple_llvm(ty),
+        Ty::Tuple(_) if is_c_abi_affine_tuple_type(ty, defs) => cabi_affine_tuple_llvm(ty, defs),
+        Ty::Tuple(_) => cabi_scalar_tuple_llvm(ty, defs),
         Ty::Option(_) if is_c_abi_scalar_option_type(ty) => "%T.COption".to_string(),
         Ty::Option(_) if is_c_abi_nested_scalar_option_type(ty) => {
             cabi_nested_scalar_option_llvm(ty)
@@ -1699,10 +1699,13 @@ fn cabi_enum_payload_llvm(ty: &Ty, defs: TypeDefs<'_>) -> String {
 /// Named C-ABI row type for a scalar structural tuple (D417, D423):
 /// `%T.CTuple<N> = { i64, ... }` with one word per flattened scalar leaf and
 /// `Bool` leaves normalized to 0/1.
-fn cabi_scalar_tuple_llvm(ty: &Ty) -> String {
+fn cabi_scalar_tuple_llvm(ty: &Ty, defs: TypeDefs<'_>) -> String {
     match ty {
-        Ty::Tuple(_) if is_c_abi_scalar_tuple_type(ty) => {
-            format!("%T.CTuple{}", crate::abi::c_abi_scalar_tuple_arity(ty))
+        Ty::Tuple(_) if is_c_abi_scalar_tuple_type_with_defs(ty, defs) => {
+            format!(
+                "%T.CTuple{}",
+                crate::abi::c_abi_scalar_tuple_arity(ty, defs)
+            )
         }
         _ => unreachable!("C ABI scalar tuple conversion requires a scalar tuple type"),
     }
@@ -1713,7 +1716,7 @@ fn cabi_scalar_tuple_llvm(ty: &Ty) -> String {
 /// word, `Str` `{ptr, len}` two words) and `Bool` leaves normalized to 0/1.
 fn cabi_affine_tuple_llvm(ty: &Ty, defs: TypeDefs<'_>) -> String {
     match ty {
-        Ty::Tuple(_) if is_c_abi_affine_tuple_type(ty) => {
+        Ty::Tuple(_) if is_c_abi_affine_tuple_type(ty, defs) => {
             let words = crate::abi::c_abi_tuple_c_words(ty, defs).expect("affine tuple words");
             format!("%T.CTupleAffine{words}")
         }
@@ -1761,14 +1764,14 @@ fn cabi_large_value_llvm(ty: &Ty, defs: TypeDefs<'_>) -> Option<String> {
         Some(cabi_affine_user_enum_llvm(ty, defs))
     } else if is_c_abi_affine_struct_type(ty, defs) {
         Some(cabi_affine_struct_llvm(ty))
-    } else if is_c_abi_affine_tuple_type(ty) {
+    } else if is_c_abi_affine_tuple_type(ty, defs) {
         Some(cabi_affine_tuple_llvm(ty, defs))
     } else if is_c_abi_scalar_vector_type(ty) && crate::abi::c_abi_scalar_vector_is_memory(ty) {
         Some(cabi_scalar_vector_llvm(ty))
-    } else if is_c_abi_scalar_tuple_type(ty)
-        && c_abi_scalar_tuple_is_memory(c_abi_scalar_tuple_arity(ty))
+    } else if is_c_abi_scalar_tuple_type_with_defs(ty, defs)
+        && c_abi_scalar_tuple_is_memory(c_abi_scalar_tuple_arity(ty, defs))
     {
-        Some(cabi_scalar_tuple_llvm(ty))
+        Some(cabi_scalar_tuple_llvm(ty, defs))
     } else if c_abi_scalar_struct_type_is_memory(ty, defs) {
         Some(cabi_scalar_struct_llvm(ty))
     } else if is_c_abi_scalar_user_enum_type(ty, defs)
@@ -1791,9 +1794,11 @@ fn c_abi_llvm_arg_passing(ty: &Ty, defs: TypeDefs<'_>) -> CAbiArgPassing {
         Ty::Vector(..) if is_c_abi_scalar_vector_type(ty) => {
             crate::abi::c_abi_scalar_vector_passing(ty)
         }
-        Ty::Tuple(_) if is_c_abi_affine_tuple_type(ty) => c_abi_affine_tuple_passing(ty, defs),
+        Ty::Tuple(_) if is_c_abi_affine_tuple_type(ty, defs) => {
+            c_abi_affine_tuple_passing(ty, defs)
+        }
         Ty::Tuple(_) if is_c_abi_scalar_tuple_type(ty) => {
-            c_abi_scalar_tuple_passing(c_abi_scalar_tuple_arity(ty))
+            c_abi_scalar_tuple_passing(c_abi_scalar_tuple_arity(ty, defs))
         }
         Ty::Enum(_) if is_c_abi_scalar_user_enum_type(ty, defs) => {
             let fields = c_abi_scalar_user_enum_max_fields(ty, defs).expect("validated enum");
@@ -1831,10 +1836,10 @@ fn c_abi_llvm_param_ty(ty: &Ty, defs: TypeDefs<'_>) -> Type {
         } else {
             cabi_scalar_user_enum_llvm(ty, defs)
         }),
-        Ty::Tuple(_) => Type::named(if is_c_abi_affine_tuple_type(ty) {
+        Ty::Tuple(_) => Type::named(if is_c_abi_affine_tuple_type(ty, defs) {
             cabi_affine_tuple_llvm(ty, defs)
         } else {
-            cabi_scalar_tuple_llvm(ty)
+            cabi_scalar_tuple_llvm(ty, defs)
         }),
         Ty::Struct(_) => Type::named(if is_c_abi_affine_struct_type(ty, defs) {
             cabi_affine_struct_llvm(ty)
@@ -1885,10 +1890,10 @@ fn extern_ret_type(ty: &Ty, defs: TypeDefs<'_>) -> RetType {
         } else {
             cabi_scalar_user_enum_llvm(ty, defs)
         })),
-        Ty::Tuple(_) => RetType::plain(Type::named(if is_c_abi_affine_tuple_type(ty) {
+        Ty::Tuple(_) => RetType::plain(Type::named(if is_c_abi_affine_tuple_type(ty, defs) {
             cabi_affine_tuple_llvm(ty, defs)
         } else {
-            cabi_scalar_tuple_llvm(ty)
+            cabi_scalar_tuple_llvm(ty, defs)
         })),
         Ty::Struct(_) => RetType::plain(Type::named(if is_c_abi_affine_struct_type(ty, defs) {
             cabi_affine_struct_llvm(ty)
@@ -1922,10 +1927,10 @@ fn extern_params(abi: &str, ty: &Ty, defs: TypeDefs<'_>) -> Vec<Param> {
                 },
             ))],
             Ty::Tuple(_) => vec![Param::unnamed(Type::named(
-                if is_c_abi_affine_tuple_type(ty) {
+                if is_c_abi_affine_tuple_type(ty, defs) {
                     cabi_affine_tuple_llvm(ty, defs)
                 } else {
-                    cabi_scalar_tuple_llvm(ty)
+                    cabi_scalar_tuple_llvm(ty, defs)
                 },
             ))],
             Ty::Struct(_) => vec![Param::unnamed(Type::named(
@@ -2215,7 +2220,7 @@ fn collect_scalar_user_enum_uses(
                 }
             }
         }
-        Ty::Tuple(elems) if is_c_abi_affine_tuple_type(ty) => {
+        Ty::Tuple(elems) if is_c_abi_affine_tuple_type(ty, defs) => {
             for elem in elems {
                 collect_scalar_user_enum_uses(elem, defs, legacy, wide);
             }
@@ -2256,7 +2261,7 @@ fn enum_payload_side_contains_affine(ty: &Ty, defs: TypeDefs<'_>) -> bool {
     match ty {
         Ty::Enum(_) => is_c_abi_affine_user_enum_type(ty, defs),
         Ty::Struct(_) => is_c_abi_affine_struct_type(ty, defs),
-        Ty::Tuple(_) => is_c_abi_affine_tuple_type(ty),
+        Ty::Tuple(_) => is_c_abi_affine_tuple_type(ty, defs),
         Ty::Option(inner) => enum_payload_side_contains_affine(inner, defs),
         Ty::Result(ok, err) => {
             enum_payload_side_contains_affine(ok, defs)
@@ -2314,7 +2319,7 @@ fn collect_affine_user_enum_uses(
                 }
             }
         }
-        Ty::Tuple(elems) if is_c_abi_affine_tuple_type(ty) => {
+        Ty::Tuple(elems) if is_c_abi_affine_tuple_type(ty, defs) => {
             for elem in elems {
                 collect_affine_user_enum_uses(elem, defs, legacy, wide);
             }
@@ -2595,7 +2600,10 @@ fn collect_c_abi_scalar_structs(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<S
                 }
             }
         }
-        Ty::Tuple(elems) if is_c_abi_affine_tuple_type(ty) => {
+        Ty::Tuple(elems)
+            if is_c_abi_affine_tuple_type(ty, defs)
+                || is_c_abi_scalar_tuple_type_with_defs(ty, defs) =>
+        {
             for elem in elems {
                 collect_c_abi_scalar_structs(elem, defs, set);
             }
@@ -2639,7 +2647,7 @@ fn collect_c_abi_affine_structs(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<S
                 }
             }
         }
-        Ty::Tuple(elems) if is_c_abi_affine_tuple_type(ty) => {
+        Ty::Tuple(elems) if is_c_abi_affine_tuple_type(ty, defs) => {
             for elem in elems {
                 collect_c_abi_affine_structs(elem, defs, set);
             }
@@ -2657,8 +2665,8 @@ fn collect_c_abi_affine_structs(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<S
 /// type (D417, D423).
 fn collect_c_abi_scalar_tuples(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<usize>) {
     match ty {
-        Ty::Tuple(_) if is_c_abi_scalar_tuple_type(ty) => {
-            set.insert(crate::abi::c_abi_scalar_tuple_arity(ty));
+        Ty::Tuple(_) if is_c_abi_scalar_tuple_type_with_defs(ty, defs) => {
+            set.insert(crate::abi::c_abi_scalar_tuple_arity(ty, defs));
         }
         Ty::Struct(name) if is_c_abi_scalar_struct_type(ty, defs) => {
             if let Some(def) = defs.struct_def(name) {
@@ -2686,7 +2694,7 @@ fn collect_c_abi_scalar_tuples(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<us
                 }
             }
         }
-        Ty::Tuple(elems) if is_c_abi_affine_tuple_type(ty) => {
+        Ty::Tuple(elems) if is_c_abi_affine_tuple_type(ty, defs) => {
             for elem in elems {
                 collect_c_abi_scalar_tuples(elem, defs, set);
             }
@@ -2704,7 +2712,7 @@ fn collect_c_abi_scalar_tuples(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<us
 /// C-ABI type (D428, D441).
 fn collect_c_abi_affine_tuples(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<usize>) {
     match ty {
-        Ty::Tuple(elems) if is_c_abi_affine_tuple_type(ty) => {
+        Ty::Tuple(elems) if is_c_abi_affine_tuple_type(ty, defs) => {
             set.insert(crate::abi::c_abi_tuple_c_words(ty, defs).expect("affine tuple words"));
             for elem in elems {
                 collect_c_abi_affine_tuples(elem, defs, set);
@@ -2770,7 +2778,10 @@ fn collect_c_abi_scalar_vectors(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<u
                 }
             }
         }
-        Ty::Tuple(elems) if is_c_abi_affine_tuple_type(ty) || is_c_abi_scalar_tuple_type(ty) => {
+        Ty::Tuple(elems)
+            if is_c_abi_affine_tuple_type(ty, defs)
+                || is_c_abi_scalar_tuple_type_with_defs(ty, defs) =>
+        {
             for elem in elems {
                 collect_c_abi_scalar_vectors(elem, defs, set);
             }
@@ -4226,7 +4237,7 @@ impl Codegen<'_> {
     /// flattened C-ABI `%T.CTuple<N> { i64, ... }` row, zero-extending `Bool`
     /// leaves through nested tuples.
     fn emit_cabi_scalar_tuple_from_octo(&mut self, ty: &Ty, value: &str) -> String {
-        let cabi = cabi_scalar_tuple_llvm(ty);
+        let cabi = cabi_scalar_tuple_llvm(ty, self.defs);
         let fields = self.emit_cabi_scalar_tuple_fields(ty, value);
         self.emit_build_cabi_flat_row(&cabi, &fields)
     }
@@ -4235,8 +4246,8 @@ impl Codegen<'_> {
     /// structural tuple (D349, D417, D423), normalizing non-zero `Bool` leaves
     /// to `true` while rebuilding nested tuple structs.
     fn emit_octo_scalar_tuple_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
-        let cabi = cabi_scalar_tuple_llvm(ty);
-        let arity = crate::abi::c_abi_scalar_tuple_arity(ty);
+        let cabi = cabi_scalar_tuple_llvm(ty, self.defs);
+        let arity = crate::abi::c_abi_scalar_tuple_arity(ty, self.defs);
         let mut words = Vec::with_capacity(arity);
         for index in 0..arity {
             words.push(self.emit_extract_cabi_flat_word(&cabi, value, index));
@@ -4283,6 +4294,23 @@ impl Codegen<'_> {
                 Ty::Tuple(_) => {
                     let nested = self.emit_octo_scalar_tuple_from_words(elem, words, offset);
                     (Type::from(llvm_ty(elem)), nested)
+                }
+                Ty::Struct(_) => {
+                    let leaves = c_abi_scalar_struct_leaf_count(elem, self.defs)
+                        .expect("validated scalar struct tuple element");
+                    let row_words = cabi_scalar_struct_row_words(elem, self.defs)
+                        .expect("validated scalar struct tuple element");
+                    let mut row: Vec<String> = words[*offset..*offset + leaves].to_vec();
+                    *offset += leaves;
+                    while row.len() < row_words {
+                        row.push(String::from("0"));
+                    }
+                    let cabi = cabi_scalar_struct_llvm(elem);
+                    let built = self.emit_build_cabi_flat_row(&cabi, &row);
+                    (
+                        Type::from(llvm_ty(elem)),
+                        self.emit_octo_scalar_struct_from_cabi(elem, &built),
+                    )
                 }
                 Ty::Vector(..) => {
                     let lanes = crate::abi::c_abi_scalar_vector_lanes(elem);
@@ -4411,7 +4439,7 @@ impl Codegen<'_> {
                     fields.push(word);
                     fields.push(len);
                 }
-                Ty::Tuple(_) if is_c_abi_affine_tuple_type(elem) => {
+                Ty::Tuple(_) if is_c_abi_affine_tuple_type(elem, self.defs) => {
                     fields.extend(self.emit_cabi_affine_tuple_fields(elem, &raw))
                 }
                 field_ty if is_c_abi_affine_struct_type(field_ty, self.defs) => {
@@ -4549,7 +4577,7 @@ impl Codegen<'_> {
                     ));
                     (Type::named("%T.Str"), s2)
                 }
-                Ty::Tuple(_) if is_c_abi_affine_tuple_type(elem) => {
+                Ty::Tuple(_) if is_c_abi_affine_tuple_type(elem, self.defs) => {
                     let nested = self.emit_octo_affine_tuple_from_words(elem, words, offset);
                     (Type::from(llvm_ty(elem)), nested)
                 }
@@ -4723,8 +4751,8 @@ impl Codegen<'_> {
             }
             Ty::Tuple(_) => {
                 let converted = self.emit_cabi_scalar_tuple_from_octo(field_ty, value);
-                let cabi = cabi_scalar_tuple_llvm(field_ty);
-                let arity = crate::abi::c_abi_scalar_tuple_arity(field_ty);
+                let cabi = cabi_scalar_tuple_llvm(field_ty, self.defs);
+                let arity = crate::abi::c_abi_scalar_tuple_arity(field_ty, self.defs);
                 (0..arity)
                     .map(|index| self.emit_extract_cabi_flat_word(&cabi, &converted, index))
                     .collect()
@@ -4777,7 +4805,7 @@ impl Codegen<'_> {
                 self.emit_octo_scalar_struct_from_cabi(field_ty, &built)
             }
             Ty::Tuple(_) => {
-                let arity = crate::abi::c_abi_scalar_tuple_arity(field_ty);
+                let arity = crate::abi::c_abi_scalar_tuple_arity(field_ty, self.defs);
                 let mut offset = 0usize;
                 self.emit_octo_scalar_tuple_from_words(field_ty, &words[..arity], &mut offset)
             }
@@ -4970,7 +4998,7 @@ impl Codegen<'_> {
                     words.push(word);
                     words.push(len);
                 }
-                field_ty if is_c_abi_affine_tuple_type(field_ty) => {
+                field_ty if is_c_abi_affine_tuple_type(field_ty, self.defs) => {
                     let converted = self.emit_cabi_affine_tuple_from_octo(field_ty, &extracted);
                     let cabi_tuple = cabi_affine_tuple_llvm(field_ty, self.defs);
                     let tuple_words = crate::abi::c_abi_tuple_c_words(field_ty, self.defs)
@@ -5155,7 +5183,7 @@ impl Codegen<'_> {
                     ));
                     word += 2;
                 }
-                field_ty if is_c_abi_affine_tuple_type(field_ty) => {
+                field_ty if is_c_abi_affine_tuple_type(field_ty, self.defs) => {
                     let tuple_words = crate::abi::c_abi_tuple_c_words(field_ty, self.defs)
                         .expect("validated affine tuple field");
                     let words: Vec<String> = (0..tuple_words)
@@ -5614,7 +5642,7 @@ impl Codegen<'_> {
                 ));
                 words.push(word);
                 words.push(len);
-            } else if is_c_abi_affine_tuple_type(field_ty) {
+            } else if is_c_abi_affine_tuple_type(field_ty, self.defs) {
                 let converted = self.emit_cabi_affine_tuple_from_octo(field_ty, &field);
                 let cabi_tuple = cabi_affine_tuple_llvm(field_ty, self.defs);
                 let tuple_words = crate::abi::c_abi_tuple_c_words(field_ty, self.defs)
@@ -5867,7 +5895,7 @@ impl Codegen<'_> {
                         2,
                     ));
                     (Type::named("%T.Str"), s2)
-                } else if is_c_abi_affine_tuple_type(field_ty) {
+                } else if is_c_abi_affine_tuple_type(field_ty, self.defs) {
                     let tuple_words = crate::abi::c_abi_tuple_c_words(field_ty, self.defs)
                         .expect("validated affine tuple field");
                     let raw_words: Vec<String> = (0..tuple_words)
@@ -6065,8 +6093,8 @@ impl Codegen<'_> {
         let is_result = is_c_abi_result_type(inner_ty);
         let is_scalar_user_enum = is_c_abi_scalar_user_enum_type(inner_ty, self.defs);
         let is_affine_user_enum = is_c_abi_affine_user_enum_type(inner_ty, self.defs);
-        let is_scalar_tuple = is_c_abi_scalar_tuple_type(inner_ty);
-        let is_affine_tuple = is_c_abi_affine_tuple_type(inner_ty);
+        let is_scalar_tuple = is_c_abi_scalar_tuple_type_with_defs(inner_ty, self.defs);
+        let is_affine_tuple = is_c_abi_affine_tuple_type(inner_ty, self.defs);
         let is_scalar_struct = is_c_abi_scalar_struct_type(inner_ty, self.defs);
         let is_affine_struct = is_c_abi_affine_struct_type(inner_ty, self.defs);
         let is_scalar_vector = is_c_abi_scalar_vector_type(inner_ty);
@@ -6129,7 +6157,7 @@ impl Codegen<'_> {
         } else if is_affine_user_enum {
             cabi_affine_user_enum_llvm(inner_ty, self.defs)
         } else if is_scalar_tuple {
-            cabi_scalar_tuple_llvm(inner_ty)
+            cabi_scalar_tuple_llvm(inner_ty, self.defs)
         } else if is_affine_tuple {
             cabi_affine_tuple_llvm(inner_ty, self.defs)
         } else if is_scalar_struct {
@@ -6437,8 +6465,8 @@ impl Codegen<'_> {
         let is_result = is_c_abi_result_type(inner_ty);
         let is_scalar_user_enum = is_c_abi_scalar_user_enum_type(inner_ty, self.defs);
         let is_affine_user_enum = is_c_abi_affine_user_enum_type(inner_ty, self.defs);
-        let is_scalar_tuple = is_c_abi_scalar_tuple_type(inner_ty);
-        let is_affine_tuple = is_c_abi_affine_tuple_type(inner_ty);
+        let is_scalar_tuple = is_c_abi_scalar_tuple_type_with_defs(inner_ty, self.defs);
+        let is_affine_tuple = is_c_abi_affine_tuple_type(inner_ty, self.defs);
         let is_scalar_struct = is_c_abi_scalar_struct_type(inner_ty, self.defs);
         let is_affine_struct = is_c_abi_affine_struct_type(inner_ty, self.defs);
         let is_scalar_vector = is_c_abi_scalar_vector_type(inner_ty);
@@ -6501,7 +6529,7 @@ impl Codegen<'_> {
         } else if is_affine_user_enum {
             cabi_affine_user_enum_llvm(inner_ty, self.defs)
         } else if is_scalar_tuple {
-            cabi_scalar_tuple_llvm(inner_ty)
+            cabi_scalar_tuple_llvm(inner_ty, self.defs)
         } else if is_affine_tuple {
             cabi_affine_tuple_llvm(inner_ty, self.defs)
         } else if is_scalar_struct {
@@ -7525,7 +7553,7 @@ impl Codegen<'_> {
             unreachable!("C ABI scalar tuple conversion requires a tuple type");
         };
         let ll = llvm_ty(ty);
-        let mut fields = Vec::with_capacity(crate::abi::c_abi_scalar_tuple_arity(ty));
+        let mut fields = Vec::with_capacity(crate::abi::c_abi_scalar_tuple_arity(ty, self.defs));
         for (index, elem) in elems.iter().enumerate() {
             let raw = self.new_temp();
             self.ins(Instruction::extract_value(
@@ -7547,6 +7575,15 @@ impl Codegen<'_> {
                 }
                 Ty::Int => fields.push(raw),
                 Ty::Tuple(_) => fields.extend(self.emit_cabi_scalar_tuple_fields(elem, &raw)),
+                Ty::Struct(_) => {
+                    let converted = self.emit_cabi_scalar_struct_from_octo(elem, &raw);
+                    let cabi = cabi_scalar_struct_llvm(elem);
+                    let leaves = c_abi_scalar_struct_leaf_count(elem, self.defs)
+                        .expect("validated scalar struct tuple element");
+                    for leaf in 0..leaves {
+                        fields.push(self.emit_extract_cabi_flat_word(&cabi, &converted, leaf));
+                    }
+                }
                 Ty::Vector(..) => {
                     let converted = self.emit_cabi_scalar_vector_from_octo(elem, &raw);
                     let cabi = cabi_scalar_vector_llvm(elem);
@@ -8067,7 +8104,7 @@ impl Codegen<'_> {
     /// (D428): scalar tuples use their flattened scalar leaves; affine tuples
     /// expand `Str` leaves into `(ptr, len)` pairs with borrow cloning.
     fn emit_cabi_tuple_fields(&mut self, ty: &Ty, value: &str) -> Vec<String> {
-        if is_c_abi_affine_tuple_type(ty) {
+        if is_c_abi_affine_tuple_type(ty, self.defs) {
             self.emit_cabi_affine_tuple_fields(ty, value)
         } else {
             self.emit_cabi_scalar_tuple_fields(ty, value)
@@ -8082,7 +8119,7 @@ impl Codegen<'_> {
         words: &[String],
         offset: &mut usize,
     ) -> String {
-        if is_c_abi_affine_tuple_type(ty) {
+        if is_c_abi_affine_tuple_type(ty, self.defs) {
             self.emit_octo_affine_tuple_from_words(ty, words, offset)
         } else {
             self.emit_octo_scalar_tuple_from_words(ty, words, offset)
@@ -8133,7 +8170,7 @@ impl Codegen<'_> {
             Value::from(tag),
             Value::from("0"),
         ));
-        if is_c_abi_affine_tuple_type(inner_ty) {
+        if is_c_abi_affine_tuple_type(inner_ty, self.defs) {
             let payload_words =
                 crate::abi::c_abi_tuple_c_words(inner_ty, self.defs).expect("affine tuple words");
             let some_label = self.new_label("cabi_opttuple_affine_some");
@@ -8176,7 +8213,7 @@ impl Codegen<'_> {
             ));
             return row;
         }
-        let arity = crate::abi::c_abi_scalar_tuple_arity(inner_ty);
+        let arity = crate::abi::c_abi_scalar_tuple_arity(inner_ty, self.defs);
         let flat =
             crate::abi::c_abi_tuple_option_c_words(ty, self.defs).expect("tuple option") != 3;
         let fields = self.emit_cabi_scalar_tuple_fields(inner_ty, &tuple);
@@ -8264,7 +8301,7 @@ impl Codegen<'_> {
             Value::from("0"),
             Value::from("1"),
         ));
-        let inner_tuple = if is_c_abi_affine_tuple_type(inner_ty) {
+        let inner_tuple = if is_c_abi_affine_tuple_type(inner_ty, self.defs) {
             let payload_words =
                 crate::abi::c_abi_tuple_c_words(inner_ty, self.defs).expect("affine tuple words");
             let mut fields = Vec::with_capacity(payload_words);
@@ -8274,7 +8311,7 @@ impl Codegen<'_> {
             let mut offset = 0usize;
             self.emit_octo_affine_tuple_from_words(inner_ty, &fields, &mut offset)
         } else {
-            let arity = crate::abi::c_abi_scalar_tuple_arity(inner_ty);
+            let arity = crate::abi::c_abi_scalar_tuple_arity(inner_ty, self.defs);
             let flat =
                 crate::abi::c_abi_tuple_option_c_words(ty, self.defs).expect("tuple option") != 3;
             let raw_tuple = if flat {
@@ -8390,7 +8427,9 @@ impl Codegen<'_> {
         let err_words =
             crate::abi::c_abi_tuple_payload_c_words(err_ty, self.defs).expect("tuple payload");
         let max_words = ok_words.max(err_words);
-        if is_c_abi_affine_tuple_type(ok_ty) || is_c_abi_affine_tuple_type(err_ty) {
+        if is_c_abi_affine_tuple_type(ok_ty, self.defs)
+            || is_c_abi_affine_tuple_type(err_ty, self.defs)
+        {
             let ok_label = self.new_label("cabi_restuple_affine_ok");
             let err_label = self.new_label("cabi_restuple_affine_err");
             let merge_label = self.new_label("cabi_restuple_affine_merge");
@@ -8423,7 +8462,7 @@ impl Codegen<'_> {
             ));
             return row;
         }
-        let ok_arity = crate::abi::c_abi_scalar_tuple_arity(ok_ty);
+        let ok_arity = crate::abi::c_abi_scalar_tuple_arity(ok_ty, self.defs);
         let flat =
             crate::abi::c_abi_tuple_result_c_words(ty, self.defs).expect("tuple result") != 3;
         let ok_fields = self.emit_cabi_scalar_tuple_fields(ok_ty, &ok_tuple);
@@ -8525,8 +8564,8 @@ impl Codegen<'_> {
         let err_words =
             crate::abi::c_abi_tuple_payload_c_words(err_ty, self.defs).expect("tuple payload");
         let max_words = ok_words.max(err_words);
-        let (ok_tuple, err_tuple) = if is_c_abi_affine_tuple_type(ok_ty)
-            || is_c_abi_affine_tuple_type(err_ty)
+        let (ok_tuple, err_tuple) = if is_c_abi_affine_tuple_type(ok_ty, self.defs)
+            || is_c_abi_affine_tuple_type(err_ty, self.defs)
         {
             let mut ok_fields = Vec::with_capacity(ok_words);
             let mut err_fields = Vec::with_capacity(err_words);
@@ -8545,8 +8584,8 @@ impl Codegen<'_> {
             let err_tuple = self.emit_octo_tuple_from_words(err_ty, &err_fields, &mut err_offset);
             (ok_tuple, err_tuple)
         } else {
-            let ok_arity = crate::abi::c_abi_scalar_tuple_arity(ok_ty);
-            let err_arity = crate::abi::c_abi_scalar_tuple_arity(err_ty);
+            let ok_arity = crate::abi::c_abi_scalar_tuple_arity(ok_ty, self.defs);
+            let err_arity = crate::abi::c_abi_scalar_tuple_arity(err_ty, self.defs);
             let flat =
                 crate::abi::c_abi_tuple_result_c_words(ty, self.defs).expect("tuple result") != 3;
             let (ok_row, err_row) = if flat {
@@ -8940,7 +8979,7 @@ impl Codegen<'_> {
                 self.emit_cabi_affine_struct_from_octo(ty, value)
             }
             Ty::Struct(_) => self.emit_cabi_scalar_struct_from_octo(ty, value),
-            Ty::Tuple(_) if is_c_abi_affine_tuple_type(ty) => {
+            Ty::Tuple(_) if is_c_abi_affine_tuple_type(ty, self.defs) => {
                 self.emit_cabi_affine_tuple_from_octo(ty, value)
             }
             Ty::Tuple(_) => self.emit_cabi_scalar_tuple_from_octo(ty, value),
@@ -9098,7 +9137,7 @@ impl Codegen<'_> {
                 self.emit_octo_affine_struct_from_cabi(ty, value)
             }
             Ty::Struct(_) => self.emit_octo_scalar_struct_from_cabi(ty, value),
-            Ty::Tuple(_) if is_c_abi_affine_tuple_type(ty) => {
+            Ty::Tuple(_) if is_c_abi_affine_tuple_type(ty, self.defs) => {
                 self.emit_octo_affine_tuple_from_cabi(ty, value)
             }
             Ty::Tuple(_) => self.emit_octo_scalar_tuple_from_cabi(ty, value),
@@ -12844,10 +12883,10 @@ impl Codegen<'_> {
                     self.defs,
                 ))),
                 Ty::Tuple(_) => {
-                    let cabi = if is_c_abi_affine_tuple_type(&function.ret_ty) {
+                    let cabi = if is_c_abi_affine_tuple_type(&function.ret_ty, self.defs) {
                         cabi_affine_tuple_llvm(&function.ret_ty, self.defs)
                     } else {
-                        cabi_scalar_tuple_llvm(&function.ret_ty)
+                        cabi_scalar_tuple_llvm(&function.ret_ty, self.defs)
                     };
                     RetType::plain(Type::named(cabi))
                 }
@@ -13027,11 +13066,11 @@ impl Codegen<'_> {
                 }
                 Ty::Tuple(_) => {
                     let tuple_ll = llvm_ty(ty);
-                    let is_affine = is_c_abi_affine_tuple_type(ty);
+                    let is_affine = is_c_abi_affine_tuple_type(ty, self.defs);
                     let cabi = if is_affine {
                         cabi_affine_tuple_llvm(ty, self.defs)
                     } else {
-                        cabi_scalar_tuple_llvm(ty)
+                        cabi_scalar_tuple_llvm(ty, self.defs)
                     };
                     let raw = if byval[index] {
                         let loaded = self.new_temp();
@@ -13337,7 +13376,7 @@ impl Codegen<'_> {
                     Value::global(format!("@{}", function.symbol)),
                     call_args,
                 ));
-                let is_affine = is_c_abi_affine_tuple_type(&function.ret_ty);
+                let is_affine = is_c_abi_affine_tuple_type(&function.ret_ty, self.defs);
                 let converted = if is_affine {
                     self.emit_cabi_affine_tuple_from_octo(&function.ret_ty, &result)
                 } else {
@@ -13346,7 +13385,7 @@ impl Codegen<'_> {
                 let cabi = if is_affine {
                     cabi_affine_tuple_llvm(&function.ret_ty, self.defs)
                 } else {
-                    cabi_scalar_tuple_llvm(&function.ret_ty)
+                    cabi_scalar_tuple_llvm(&function.ret_ty, self.defs)
                 };
                 if native_large_ret {
                     self.ins(Instruction::store(
@@ -16512,7 +16551,7 @@ impl Codegen<'_> {
                             }
                         }
                         Ty::Tuple(_) => {
-                            let is_affine = is_c_abi_affine_tuple_type(param_ty);
+                            let is_affine = is_c_abi_affine_tuple_type(param_ty, self.defs);
                             let converted = if is_affine {
                                 self.emit_cabi_affine_tuple_from_octo(param_ty, &value.value)
                             } else {
@@ -16521,7 +16560,7 @@ impl Codegen<'_> {
                             let cabi = if is_affine {
                                 cabi_affine_tuple_llvm(param_ty, self.defs)
                             } else {
-                                cabi_scalar_tuple_llvm(param_ty)
+                                cabi_scalar_tuple_llvm(param_ty, self.defs)
                             };
                             if byval[index] {
                                 let slot = self.next_cabi_slot();
@@ -16796,11 +16835,11 @@ impl Codegen<'_> {
                         Some(Val { ty: ret_ty, value })
                     }
                     Ty::Tuple(_) => {
-                        let is_affine = is_c_abi_affine_tuple_type(&ret_ty);
+                        let is_affine = is_c_abi_affine_tuple_type(&ret_ty, self.defs);
                         let cabi = if is_affine {
                             cabi_affine_tuple_llvm(&ret_ty, self.defs)
                         } else {
-                            cabi_scalar_tuple_llvm(&ret_ty)
+                            cabi_scalar_tuple_llvm(&ret_ty, self.defs)
                         };
                         let raw = if let Some(slot) = &sret_slot {
                             self.ins(Instruction::call(
@@ -20638,5 +20677,42 @@ def main():
         assert!(wasm_library.contains("%T.CVector_2 = type { i64, i64 }"));
         assert!(wasm_library.contains("declare %T.CTuple3 @host_tv(%T.CTuple3)"));
         assert!(wasm_library.contains("define %T.CTuple3 @echo_tv(%T.CTuple3 %arg0)"));
+    }
+
+    #[test]
+    fn emits_c_abi_scalar_tuple_structs() {
+        let program = crate::compile_to_mir(
+            "struct Leaf:\n    a: Int\n    b: Bool\n\nstruct Wrap:\n    p: Leaf\n    v: Vector[Bool, 2]\n\nextern \"C\":\n    def host_ts(x: (Leaf, Int)) -> (Leaf, Int)\n    def host_ts_nested(x: (Wrap, Bool)) -> (Wrap, Bool)\n    def host_ts_opt(x: Option[(Leaf, Int)]) -> Option[(Leaf, Int)]\n    def host_ts_res(x: Result[(Leaf, Int), (Wrap, Bool)]) -> Result[(Leaf, Int), (Wrap, Bool)]\n    def host_ts_rows(xs: List[(Leaf, Int)]) -> List[(Leaf, Int)]\n\nexport \"C\" def echo_ts(x: (Leaf, Int)) -> (Leaf, Int):\n    return x\n\nexport \"C\" def make_ts() -> (Leaf, Int):\n    return (Leaf(1, True), 2)\n\nexport \"C\" def echo_ts_nested(x: (Wrap, Bool)) -> (Wrap, Bool):\n    return x\n\nexport \"C\" def echo_ts_opt(x: Option[(Leaf, Int)]) -> Option[(Leaf, Int)]:\n    return x\n\nexport \"C\" def echo_ts_res(x: Result[(Leaf, Int), (Wrap, Bool)]) -> Result[(Leaf, Int), (Wrap, Bool)]:\n    return x\n\nexport \"C\" def echo_ts_rows(xs: List[(Leaf, Int)]) -> List[(Leaf, Int)]:\n    return xs\n\ndef main():\n    y: (Leaf, Int) = host_ts((Leaf(1, True), 2))\n    print(y.1)\n",
+            "test.octo",
+        )
+        .expect("compile scalar tuple struct C ABI fixture");
+        let library = emit_library(&program);
+        assert!(library.contains("%T.CStruct_Leaf = type { i64, i64 }"));
+        assert!(library.contains("%T.CStruct_Wrap = type { i64, i64, i64, i64 }"));
+        assert!(library.contains("%T.CTuple3 = type { i64, i64, i64 }"));
+        assert!(library.contains("%T.CTuple5 = type { i64, i64, i64, i64, i64 }"));
+        assert!(library.contains("%T.CVector_2 = type { i64, i64 }"));
+        assert!(library.contains("%T.COptionTuple_3 = type { i64, i64, i64, i64 }"));
+        assert!(library.contains("%T.CResultTuple_3_5 = type { i64, i64, i64, i64, i64, i64 }"));
+        assert!(library.contains("declare void @host_ts(ptr sret(%T.CTuple3)"));
+        assert!(library.contains("byval(%T.CTuple3)"));
+        assert!(library.contains("declare void @host_ts_nested(ptr sret(%T.CTuple5)"));
+        assert!(library.contains("byval(%T.CTuple5)"));
+        assert!(library.contains("declare void @host_ts_opt(ptr sret(%T.COptionTuple_3)"));
+        assert!(library.contains("declare void @host_ts_res(ptr sret(%T.CResultTuple_3_5)"));
+        assert!(library.contains("declare %T.CList @host_ts_rows(%T.CList)"));
+        assert!(library.contains("define %T.CList @echo_ts_rows(%T.CList %arg0)"));
+        assert!(library.contains("extractvalue %T.S_Leaf"));
+        assert!(library.contains("insertvalue %T.S_Leaf"));
+        assert!(library.contains("icmp ne i64"));
+        assert!(library.contains("zext i1"));
+        let executable = emit(&program);
+        assert!(executable.contains("%T.CTuple3 = type { i64, i64, i64 }"));
+        assert!(executable.contains("call void @host_ts(ptr sret(%T.CTuple3)"));
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(wasm_library.contains("%T.CTuple3 = type { i64, i64, i64 }"));
+        assert!(wasm_library.contains("%T.CStruct_Leaf = type { i64, i64 }"));
+        assert!(wasm_library.contains("declare %T.CTuple3 @host_ts(%T.CTuple3)"));
+        assert!(wasm_library.contains("define %T.CTuple3 @echo_ts(%T.CTuple3 %arg0)"));
     }
 }

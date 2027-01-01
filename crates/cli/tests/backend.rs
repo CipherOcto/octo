@@ -37632,3 +37632,407 @@ rows
 "##;
     assert_eq!(stdout(&llvm_run), expected);
 }
+
+#[test]
+fn owned_library_exports_scalar_tuple_structs() {
+    let temp = TempDir::new("library-scalar-tuple-struct");
+    let source = temp.path().join("owned_scalar_tuple_struct.octo");
+    fs::write(
+        &source,
+        r##"struct Leaf:
+    a: Int
+    b: Bool
+
+struct Wrap:
+    p: Leaf
+    v: Vector[Bool, 2]
+
+export "C" def ts_echo(x: (Leaf, Int)) -> (Leaf, Int):
+    return x
+
+export "C" def ts_make() -> (Leaf, Int):
+    return (Leaf(4, True), 6)
+
+export "C" def ts_desc(x: (Leaf, Int)) -> Int:
+    return x.0.a + x.1
+
+export "C" def ts_nested_echo(x: (Wrap, Bool)) -> (Wrap, Bool):
+    return x
+
+export "C" def ts_nested_make() -> (Wrap, Bool):
+    return (Wrap(Leaf(2, False), [True, True]), True)
+
+export "C" def ts_opt_echo(x: Option[(Leaf, Int)]) -> Option[(Leaf, Int)]:
+    return x
+
+export "C" def ts_opt_some() -> Option[(Leaf, Int)]:
+    return Some((Leaf(7, True), 8))
+
+export "C" def ts_opt_none() -> Option[(Leaf, Int)]:
+    o: Option[(Leaf, Int)] = None
+    return o
+
+export "C" def ts_res_echo(x: Result[(Leaf, Int), (Wrap, Bool)]) -> Result[(Leaf, Int), (Wrap, Bool)]:
+    return x
+
+export "C" def ts_res_ok() -> Result[(Leaf, Int), (Wrap, Bool)]:
+    return Ok((Leaf(3, False), 5))
+
+export "C" def ts_res_err() -> Result[(Leaf, Int), (Wrap, Bool)]:
+    return Err((Wrap(Leaf(9, True), [False, True]), True))
+
+export "C" def ts_rows_echo(xs: List[(Leaf, Int)]) -> List[(Leaf, Int)]:
+    return xs
+
+export "C" def ts_rows_make() -> List[(Leaf, Int)]:
+    return [(Leaf(1, True), 11), (Leaf(2, False), 12)]
+"##,
+    )
+    .expect("write scalar tuple struct library fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let owned_archive = temp.path().join("libscalartsown.a");
+    let llvm_archive = temp.path().join("libscalartsllvm.a");
+    for (backend, archive) in [(Some("owned"), &owned_archive), (None, &llvm_archive)] {
+        let build = octo(backend)
+            .args([
+                "build",
+                source_str,
+                "--library",
+                "-o",
+                archive.to_str().unwrap(),
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "library build failed: {}",
+            stderr(&build)
+        );
+    }
+    let runtime = temp.path().join("libocto_runtime_host.a");
+    let runtime_build = octo(None)
+        .args(["runtime", "--host", "-o"])
+        .arg(&runtime)
+        .output()
+        .expect("octo runtime starts");
+    assert!(
+        runtime_build.status.success(),
+        "host runtime write failed: {}",
+        stderr(&runtime_build)
+    );
+    let host_source = temp.path().join("host.rs");
+    fs::write(
+        &host_source,
+        r##"#[repr(C)]
+#[derive(Clone, Copy)]
+struct T3 { w: [i64; 3] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct T5 { w: [i64; 5] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct OptT3 { w: [i64; 4] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ResT6 { w: [i64; 6] }
+#[repr(C)]
+struct CList { ptr: *mut u8, len: i64 }
+unsafe extern "C" {
+    fn ts_echo(x: T3) -> T3;
+    fn ts_make() -> T3;
+    fn ts_desc(x: T3) -> i64;
+    fn ts_nested_echo(x: T5) -> T5;
+    fn ts_nested_make() -> T5;
+    fn ts_opt_echo(x: OptT3) -> OptT3;
+    fn ts_opt_some() -> OptT3;
+    fn ts_opt_none() -> OptT3;
+    fn ts_res_echo(x: ResT6) -> ResT6;
+    fn ts_res_ok() -> ResT6;
+    fn ts_res_err() -> ResT6;
+    fn ts_rows_echo(xs: CList) -> CList;
+    fn ts_rows_make() -> CList;
+    fn octo_alloc(size: i64) -> *mut u8;
+    fn octo_free(ptr: *mut u8);
+    fn octo_runtime_finish();
+}
+fn show(w: &[i64]) -> String {
+    w.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(",")
+}
+fn show_rows(ptr: *mut u8, len: i64) -> String {
+    let mut rows = Vec::new();
+    for i in 0..len as usize {
+        let row = unsafe { std::slice::from_raw_parts(ptr.add(i * 24) as *const i64, 3) };
+        rows.push(show(row));
+    }
+    format!("{len}:{}", rows.join(";"))
+}
+fn main() {
+    println!("ts_make={}", show(&unsafe { ts_make() }.w));
+    println!("ts_echo={}", show(&unsafe { ts_echo(T3 { w: [1, 0, 2] }) }.w));
+    println!("ts_desc={}", unsafe { ts_desc(T3 { w: [3, 1, 4] }) });
+    println!("ts_nested_make={}", show(&unsafe { ts_nested_make() }.w));
+    println!("ts_nested_echo={}", show(&unsafe { ts_nested_echo(T5 { w: [2, 0, 1, 0, 1] }) }.w));
+    println!("ts_opt_some={}", show(&unsafe { ts_opt_some() }.w));
+    println!("ts_opt_none={}", show(&unsafe { ts_opt_none() }.w));
+    println!("ts_opt_echo_some={}", show(&unsafe { ts_opt_echo(OptT3 { w: [0, 7, 1, 8] }) }.w));
+    println!("ts_opt_echo_none={}", show(&unsafe { ts_opt_echo(OptT3 { w: [1, 7, 1, 8] }) }.w));
+    println!("ts_res_ok={}", show(&unsafe { ts_res_ok() }.w));
+    println!("ts_res_err={}", show(&unsafe { ts_res_err() }.w));
+    println!("ts_res_echo_ok={}", show(&unsafe { ts_res_echo(ResT6 { w: [0, 4, 1, 5, 0, 0] }) }.w));
+    println!("ts_res_echo_err={}", show(&unsafe { ts_res_echo(ResT6 { w: [1, 6, 0, 7, 9, 1] }) }.w));
+    let rm = unsafe { ts_rows_make() };
+    println!("ts_rows_make={}", show_rows(rm.ptr, rm.len));
+    unsafe { octo_free(rm.ptr) };
+    let ptr = unsafe { octo_alloc(24 * 2) };
+    let r0: [i64; 3] = [2, 0, 17];
+    let r1: [i64; 3] = [0, 6, 19];
+    unsafe {
+        std::ptr::copy_nonoverlapping(r0.as_ptr() as *const u8, ptr, 24);
+        std::ptr::copy_nonoverlapping(r1.as_ptr() as *const u8, ptr.add(24), 24);
+    }
+    let re = unsafe { ts_rows_echo(CList { ptr, len: 2 }) };
+    println!("ts_rows_echo={}", show_rows(re.ptr, re.len));
+    unsafe { octo_free(re.ptr) };
+    unsafe { octo_runtime_finish() };
+}
+"##,
+    )
+    .expect("write scalar tuple struct host fixture");
+    let owned_host = compile_host_exe(&host_source, &temp, "static=scalartsown", "host-owned");
+    let llvm_host = compile_host_exe(&host_source, &temp, "static=scalartsllvm", "host-llvm");
+    let owned_ran = Command::new(&owned_host).output().expect("owned host runs");
+    let llvm_ran = Command::new(&llvm_host).output().expect("llvm host runs");
+    assert_eq!(
+        owned_ran.status.code(),
+        Some(0),
+        "owned stderr: {}",
+        stderr(&owned_ran)
+    );
+    assert_eq!(stderr(&owned_ran), "");
+    assert_eq!(
+        llvm_ran.status.code(),
+        Some(0),
+        "llvm stderr: {}",
+        stderr(&llvm_ran)
+    );
+    assert_eq!(stderr(&llvm_ran), "");
+    assert_eq!(
+        stdout(&owned_ran),
+        stdout(&llvm_ran),
+        "owned and LLVM library host outputs differ"
+    );
+    let expected = r##"ts_make=4,1,6
+ts_echo=1,0,2
+ts_desc=7
+ts_nested_make=2,0,1,1,1
+ts_nested_echo=2,0,1,0,1
+ts_opt_some=0,7,1,8
+ts_opt_none=1,0,0,0
+ts_opt_echo_some=0,7,1,8
+ts_opt_echo_none=1,0,0,0
+ts_res_ok=0,3,0,5,0,0
+ts_res_err=1,9,1,0,1,1
+ts_res_echo_ok=0,4,1,5,0,0
+ts_res_echo_err=1,6,0,1,1,1
+ts_rows_make=2:1,1,11;2,0,12
+ts_rows_echo=2:2,0,17;0,1,19
+"##;
+    assert_eq!(stdout(&owned_ran), expected);
+    assert_eq!(stdout(&llvm_ran), expected);
+}
+
+#[test]
+fn owned_extern_c_scalar_tuple_structs_match_llvm() {
+    let temp = TempDir::new("extern-scalar-tuple-struct");
+    let bridge_source = temp.path().join("bridge.rs");
+    fs::write(
+        &bridge_source,
+        r##"#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct T3 { pub w: [i64; 3] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct T5 { pub w: [i64; 5] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct OptT3 { pub w: [i64; 4] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ResT6 { pub w: [i64; 6] }
+#[repr(C)]
+pub struct CList { pub ptr: *mut u8, pub len: i64 }
+unsafe extern "C" {
+    fn octo_alloc(size: i64) -> *mut u8;
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_ts_echo(x: T3) -> T3 { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_ts_make() -> T3 { T3 { w: [4, 1, 6] } }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_ts_nested_echo(x: T5) -> T5 { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_ts_opt_echo(x: OptT3) -> OptT3 { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_ts_res_echo(x: ResT6) -> ResT6 { x }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_ts_rows_echo(xs: CList) -> CList { xs }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_ts_rows_make() -> CList {
+    let ptr = unsafe { octo_alloc(48) };
+    let a: [i64; 3] = [2, 1, 7];
+    let b: [i64; 3] = [0, 0, 9];
+    unsafe {
+        std::ptr::copy_nonoverlapping(a.as_ptr() as *const u8, ptr, 24);
+        std::ptr::copy_nonoverlapping(b.as_ptr() as *const u8, ptr.add(24), 24);
+    }
+    CList { ptr, len: 2 }
+}
+"##,
+    )
+    .expect("write scalar tuple struct bridge fixture");
+    let bridge = temp.path().join("libscalartsbridge.so");
+    compile_bridge_cdylib(&bridge_source, &bridge);
+    let source = temp.path().join("extern_scalar_tuple_struct.octo");
+    fs::write(
+        &source,
+        r##"struct Leaf:
+    a: Int
+    b: Bool
+
+struct Wrap:
+    p: Leaf
+    v: Vector[Bool, 2]
+
+extern "C":
+    def rs_ts_echo(x: (Leaf, Int)) -> (Leaf, Int)
+    def rs_ts_make() -> (Leaf, Int)
+    def rs_ts_nested_echo(x: (Wrap, Bool)) -> (Wrap, Bool)
+    def rs_ts_opt_echo(x: Option[(Leaf, Int)]) -> Option[(Leaf, Int)]
+    def rs_ts_res_echo(x: Result[(Leaf, Int), (Wrap, Bool)]) -> Result[(Leaf, Int), (Wrap, Bool)]
+    def rs_ts_rows_echo(xs: List[(Leaf, Int)]) -> List[(Leaf, Int)]
+    def rs_ts_rows_make() -> List[(Leaf, Int)]
+
+def bit(b: Bool) -> Int:
+    if b:
+        return 1
+    return 0
+
+def show3(t: (Leaf, Int)):
+    print("t3")
+    print(t.0.a)
+    print(bit(t.0.b))
+    print(t.1)
+
+def show5(t: (Wrap, Bool)):
+    print("t5")
+    print(t.0.p.a)
+    print(bit(t.0.p.b))
+    print(bit(t.0.v[0]))
+    print(bit(t.0.v[1]))
+    print(bit(t.1))
+
+def show_opt(o: Option[(Leaf, Int)]):
+    match o:
+        case Some(t):
+            print("some")
+            show3(t)
+        case None:
+            print("none")
+
+def show_res(r: Result[(Leaf, Int), (Wrap, Bool)]):
+    match r:
+        case Ok(t):
+            print("ok")
+            show3(t)
+        case Err(e):
+            print("err")
+            show5(e)
+
+def show_rows(xs: List[(Leaf, Int)]):
+    print("rows")
+    print(len(xs))
+    for i in 0..len(xs):
+        row: (Leaf, Int) = xs[i].clone()
+        print(row.0.a)
+        print(bit(row.0.b))
+        print(row.1)
+
+def main():
+    show3(rs_ts_echo((Leaf(1, True), 3)))
+    show3(rs_ts_make())
+    show5(rs_ts_nested_echo((Wrap(Leaf(2, False), [True, False]), True)))
+    show_opt(rs_ts_opt_echo(Some((Leaf(5, True), 7))))
+    show_opt(rs_ts_opt_echo(None))
+    show_res(rs_ts_res_echo(Ok((Leaf(8, False), 10))))
+    show_res(rs_ts_res_echo(Err((Wrap(Leaf(3, True), [False, True]), False))))
+    show_rows(rs_ts_rows_echo([(Leaf(1, True), 13)]))
+    show_rows(rs_ts_rows_make())
+"##,
+    )
+    .expect("write scalar tuple struct extern fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let bridge_str = bridge.to_str().expect("utf-8 path");
+    let llvm_run = octo(None)
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("llvm run starts");
+    let owned_run = octo(Some("owned"))
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("owned run starts");
+    assert_eq!(
+        owned_run.status.code(),
+        llvm_run.status.code(),
+        "exit mismatch; owned stderr: {}",
+        stderr(&owned_run)
+    );
+    assert_eq!(stdout(&owned_run), stdout(&llvm_run), "stdout mismatch");
+    assert_eq!(stderr(&owned_run), stderr(&llvm_run), "stderr mismatch");
+    let expected = r##"t3
+1
+1
+3
+t3
+4
+1
+6
+t5
+2
+0
+1
+0
+1
+some
+t3
+5
+1
+7
+none
+ok
+t3
+8
+0
+10
+err
+t5
+3
+1
+0
+1
+0
+rows
+1
+1
+1
+13
+rows
+2
+2
+1
+7
+0
+0
+9
+"##;
+    assert_eq!(stdout(&llvm_run), expected);
+}

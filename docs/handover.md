@@ -416,7 +416,13 @@ across standalone, list-element, and `Option`/`Result` payload/row C-ABI
 positions (lane-count `%T.CTuple<N>` row widths, vector C-row conversion,
 `Bool` lane normalization, recursive collector use, resolver acceptance and
 updated hints, LLVM/owned differential fixtures) with 14
-`wasm_scalar_tuple_vec_*` exports.
+`wasm_scalar_tuple_vec_*` exports, and D446 admits scalar user structs as
+elements of scalar structural tuples across standalone, list-element, and
+`Option`/`Result` payload/row C-ABI positions (flattened D435 struct leaf
+counts in `%T.CTuple<N>` row widths, struct C-row conversion, `Bool` leaf
+normalization, recursive collector and profile predicates, resolver acceptance
+and updated hints, LLVM/owned differential fixtures) with 14
+`wasm_scalar_tuple_struct_*` exports.
 
 The canonical pipeline is:
 
@@ -430,7 +436,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-31, current D445 suite):
+Measured on the current host (2026-12-31, current D446 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -450,13 +456,13 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 620 |
+| compiler unit tests | 625 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
 | trace cases | 48 |
 | prove cases | 240 |
-| wasm C exports | 617 |
+| wasm C exports | 631 |
 <!-- octo-dev counts end -->
 
 Self-contained verification commands:
@@ -2310,6 +2316,24 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   dedicated top-level struct/tuple option/result paths keep handling those
   outer shapes. C list strides are 40/32/48 bytes for 5/4/6-word rows
   against matching internal layout strides.
+- **Scalar structural tuple scalar-user-struct pitfalls (D446):**
+  scalar structural tuple elements may now be `Int`, `Bool`, a nested scalar
+  structural tuple, a fixed-width scalar vector, or a scalar user struct
+  satisfying the D435 profile. `is_c_abi_scalar_tuple_type` is deliberately
+  syntactic (accepting `Ty::Struct(_)`), so any decision between scalar and
+  affine tuple profiles must use `is_c_abi_scalar_tuple_type_with_defs` or a
+  profile-aware affine check; using the syntactic predicate first
+  misclassifies `(Aff, Int)` as scalar (and panics `c_abi_scalar_tuple_arity`
+  when a struct leaf count is `None`). `is_c_abi_affine_tuple_type` now takes
+  `TypeDefs<'_>` and requires a real recursive `Str` leaf, so `(Leaf, Int)`
+  with scalar struct `Leaf` is scalar while `(Aff, Int)` stays affine; all
+  LLVM/owned/resolver sites thread `defs`/`self.defs`/`program.defs()`.
+  `c_abi_scalar_tuple_arity` and `c_abi_scalar_tuple_bool_leaves` take
+  `TypeDefs<'_>`; `c_abi_class` stays syntactic (tests needing the exact
+  scalar/affine tuple class use the test-only `c_abi_class_with_defs`).
+  Affine predicate recursion shares a `HashSet<String>` visited set through
+  struct/enum fields and tuple-element checks or by-value recursive types
+  overflow the stack.
 - **Scalar structural tuple vector element pitfalls (D445):**
   scalar structural tuple elements may be `Int`, `Bool`, a nested scalar
   structural tuple, or a fixed-width scalar vector `Vector[Int|Bool, N]` with
@@ -2908,7 +2932,10 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   arguments), and scalar structural tuples with fixed-width scalar vector
   elements (D445: 3/4/5-word `%T.CTuple<N>` values, 4/5-word
   `Option`/`Result` rows, and 24-byte C list strides with flattened
-  out-pointer-plus-row-word arguments), use
+  out-pointer-plus-row-word arguments), and scalar user struct elements in
+  scalar structural tuples (D446: 3-word `(Leaf, Int)` values, 5-word
+  `(Wrap, Bool)` values, 4/6-word `Option`/`Result` rows, and 24-byte C list
+  strides with flattened out-pointer-plus-row-word arguments), use
   the same 24-byte or widened out buffer convention and
   flattened `(tag, inner tag, payload)` JS arguments, normalizing outer/inner
   tags and `Bool` payloads and zeroing inactive `None` inner words in both
@@ -3391,7 +3418,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D445 is the latest recorded slice (fixed-width scalar vectors as scalar
+D446 is the latest recorded slice (scalar user structs as elements of scalar
+structural tuples in C-ABI positions: flattened D435 struct leaf counts in
+`%T.CTuple<N>` row widths, struct C-row conversion and collector recursion,
+`Bool` leaf normalization, profile-aware scalar-versus-affine tuple checks and
+resolver acceptance with updated hints, LLVM/owned backend differential
+fixtures, and 14 new `wasm_scalar_tuple_struct_*` exports with host checks and
+refreshed snapshots), following D445 (fixed-width scalar vectors as scalar
 structural tuple elements in C-ABI positions: lane-count `%T.CTuple<N>` row
 widths, vector C-row conversion and collector recursion, `Bool` lane
 normalization, resolver acceptance and updated hints, LLVM/owned backend

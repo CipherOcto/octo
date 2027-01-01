@@ -2890,6 +2890,14 @@ enum WAsChoice:
     Blank
     Pick(WAsFlag, Str)
 
+struct WAsTsLeaf:
+    a: Int
+    b: Bool
+
+struct WAsTsWrap:
+    p: WAsTsLeaf
+    v: Vector[Bool, 2]
+
 def was_flag_sum(f: WAsFlag) -> Int:
     match f:
         case WAsFlag.Off:
@@ -2980,4 +2988,53 @@ export "C" def wasm_scalar_tuple_vec_rows_make() -> List[(Vector[Int, 2], Int)]:
     return [([1, 2], 3), ([4, 5], 6)]
 
 export "C" def wasm_scalar_tuple_vec_rows_echo(xs: List[(Vector[Int, 2], Int)]) -> List[(Vector[Int, 2], Int)]:
+    return xs
+
+export "C" def wasm_scalar_tuple_struct_t3_make() -> (WAsTsLeaf, Int):
+    return (WAsTsLeaf(4, True), 9)
+
+export "C" def wasm_scalar_tuple_struct_t3_echo(x: (WAsTsLeaf, Int)) -> (WAsTsLeaf, Int):
+    return x
+
+export "C" def wasm_scalar_tuple_struct_t3_desc(x: (WAsTsLeaf, Int)) -> Int:
+    if x.0.b:
+        return x.0.a + x.1
+    return x.0.a
+
+export "C" def wasm_scalar_tuple_struct_t5_make() -> (WAsTsWrap, Bool):
+    return (WAsTsWrap(WAsTsLeaf(2, False), [True, True]), True)
+
+export "C" def wasm_scalar_tuple_struct_t5_echo(x: (WAsTsWrap, Bool)) -> (WAsTsWrap, Bool):
+    return x
+
+export "C" def wasm_scalar_tuple_struct_t5_desc(x: (WAsTsWrap, Bool)) -> Int:
+    if x.1:
+        if x.0.p.b:
+            return x.0.p.a + 2
+        return x.0.p.a + 1
+    return x.0.p.a
+
+export "C" def wasm_scalar_tuple_struct_opt_some() -> Option[(WAsTsLeaf, Int)]:
+    return Some((WAsTsLeaf(3, True), 7))
+
+export "C" def wasm_scalar_tuple_struct_opt_none() -> Option[(WAsTsLeaf, Int)]:
+    o: Option[(WAsTsLeaf, Int)] = None
+    return o
+
+export "C" def wasm_scalar_tuple_struct_opt_echo(x: Option[(WAsTsLeaf, Int)]) -> Option[(WAsTsLeaf, Int)]:
+    return x
+
+export "C" def wasm_scalar_tuple_struct_res_ok() -> Result[(WAsTsLeaf, Int), (WAsTsWrap, Bool)]:
+    return Ok((WAsTsLeaf(5, False), 8))
+
+export "C" def wasm_scalar_tuple_struct_res_err() -> Result[(WAsTsLeaf, Int), (WAsTsWrap, Bool)]:
+    return Err((WAsTsWrap(WAsTsLeaf(1, True), [False, True]), False))
+
+export "C" def wasm_scalar_tuple_struct_res_echo(x: Result[(WAsTsLeaf, Int), (WAsTsWrap, Bool)]) -> Result[(WAsTsLeaf, Int), (WAsTsWrap, Bool)]:
+    return x
+
+export "C" def wasm_scalar_tuple_struct_rows_make() -> List[(WAsTsLeaf, Int)]:
+    return [(WAsTsLeaf(1, True), 11), (WAsTsLeaf(2, False), 12)]
+
+export "C" def wasm_scalar_tuple_struct_rows_echo(xs: List[(WAsTsLeaf, Int)]) -> List[(WAsTsLeaf, Int)]:
     return xs

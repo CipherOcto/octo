@@ -1366,8 +1366,8 @@ explicit `E0001` diagnostic and keeps user type names program-global
     planner.
   - `List[T]` over `Int`, `Bool`, `Str`, fixed-width scalar vectors
     `Vector[Int|Bool, N]` (`1..=16`, D415), scalar structural tuples with
-    at least two `Int`/`Bool` or fixed-width scalar vector elements
-    (D349/D350/D417/D445), scalar-payload `Option`/`Result`
+    at least two `Int`/`Bool`, fixed-width scalar vector, or scalar user
+    struct elements (D349/D350/D417/D445/D446), scalar-payload `Option`/`Result`
     (D321), scalar-payload user enums with `Int`/`Bool`, nested scalar user
     struct, scalar structural tuple, or fixed-width scalar vector fields per
     variant flattened to one C word per scalar leaf (D343/D418/D436),
@@ -1424,9 +1424,10 @@ explicit `E0001` diagnostic and keeps user type names program-global
     nested scalar tuples (D420/D423), standalone
     fixed-width scalar vectors and their list
     rows (D415), vector-payload `Option`/`Result` values and their list rows
-    over scalar vectors (D421), and scalar structural tuples with `Int`/`Bool`
-    or fixed-width scalar vector elements (at least two elements) as
-    standalone values or list elements (D349/D350, D417, D445; two-element
+    over scalar vectors (D421), and scalar structural tuples with `Int`/`Bool`,
+    fixed-width scalar vector, or scalar user struct elements (at least two
+    elements) as standalone values or list elements (D349/D350, D417, D445,
+    D446; two-element
     tuples keep the legacy standalone `Option`/`Result`
     payloads (D351) and D352 rows while wider tuples use widened D420 rows),
     standalone and list-element scalar
@@ -1984,12 +1985,14 @@ explicit `E0001` diagnostic and keeps user type names program-global
     other mixed payloads (`Str`/list, `Str`/struct) remain rejected;
     internal `Result` layout is unchanged.
   - Standalone and list-element scalar structural tuples
-    (D349/D350/D417/D423/D445, C ABI only) admit any arity of at least two
-    elements that are each `Bool`, `Int`, a nested scalar structural tuple of
-    the same profile, or a fixed-width scalar vector `Vector[Int|Bool, N]`
-    with `1 <= N <= 16` (D445; recursively flattened by D423/D445 to one C
-    word per scalar leaf or vector lane; every level needs at least two
-    fields) as extern/export parameters and
+    (D349/D350/D417/D423/D445/D446, C ABI only) admit any arity of at least
+    two elements that are each `Bool`, `Int`, a nested scalar structural tuple
+    of the same profile, a fixed-width scalar vector `Vector[Int|Bool, N]`
+    with `1 <= N <= 16`, or a scalar user struct satisfying the D435 profile
+    (non-empty fields each `Int`, `Bool`, nested scalar user struct, scalar
+    structural tuple, or fixed-width scalar vector) (D445/D446; recursively
+    flattened by D423/D445/D446 to one C word per scalar leaf or vector lane;
+    every level needs at least two fields) as extern/export parameters and
     returns and as C-ABI list elements (`List[T]`, recursively nested lists,
     and `Option[List[...]]` compositions). D351 additionally accepts standalone
     `Option`/`Result` payloads of exactly two-element scalar tuples
@@ -2018,11 +2021,18 @@ explicit `E0001` diagnostic and keeps user type names program-global
     both directions (`zext i1` outward, non-zero-to-true inward at standalone
     and list conversion sites); nested tuples are flattened in depth-first
     field order on the C side and rebuilt recursively into their internal
-    nested LLVM structs on the octo side, and fixed-width scalar vector
-    elements convert through the D415 scalar-vector C-row helpers with a
-    scalar vector element contributing its lane count to the tuple arity and
-    each `Bool` lane to `Bool` normalization; list rows use the same `N`-word
-    stride on both sides.
+    nested LLVM structs on the octo side, fixed-width scalar vector elements
+    convert through the D415 scalar-vector C-row helpers with a scalar vector
+    element contributing its lane count to the tuple arity and each `Bool`
+    lane to `Bool` normalization, and scalar user struct elements (D446)
+    convert through the scalar-user-struct C-row helpers with a struct element
+    contributing its flattened D435 leaf count to the tuple arity and each
+    struct `Bool` leaf to `Bool` normalization; list rows use the same
+    `N`-word stride on both sides. Affine structural tuples keep their own
+    profile: a tuple is affine only when a recursive `Str` leaf exists through
+    a nested tuple, affine user struct, or affine-payload user enum, so
+    `(Leaf, Int)` with scalar struct `Leaf` is a scalar tuple while
+    `(Aff, Int)` with affine struct `Aff` remains affine (D443/D446).
     Native SysV placement is owned by the shared `abi.rs` planner:
     tuples with two flattened scalar leaves pass and return two GP words
     directly (without `byval`/`sret` when both words fit the remaining GP
@@ -3024,6 +3034,7 @@ path in trap strings) and snapshotted exactly.
   user enum and `Str` elements from D443,
   affine structural tuples with scalar-payload user enum elements from D444,
   scalar structural tuples with fixed-width scalar vector elements from D445,
+  scalar structural tuples with scalar user struct elements from D446,
   standalone mixed scalar/`Str` `Result` values
   from D359, their C-ABI list rows from D360, standalone enum-shaped
   `Option`/`Result` values over built-in scalar `Option`/`Result` payloads

@@ -29,7 +29,7 @@ use crate::abi::{
     is_c_abi_scalar_option_bool_leaf as c_abi_nested_scalar_option_bool_leaf,
     is_c_abi_scalar_option_type as c_abi_scalar_option_ty,
     is_c_abi_scalar_result_type as c_abi_scalar_result_ty,
-    is_c_abi_scalar_tuple_type as c_abi_scalar_tuple_ty,
+    is_c_abi_scalar_tuple_type_with_defs as c_abi_scalar_tuple_ty,
     is_c_abi_scalar_vector_type as c_abi_scalar_vector_ty,
     is_c_abi_str_option_type as c_abi_str_option_ty,
     is_c_abi_str_result_option_type as c_abi_str_result_option_ty,
@@ -668,7 +668,7 @@ fn c_abi_affine_user_enum_ty(program: &mir::Program, ty: &Ty) -> bool {
                     || c_abi_affine_struct_ty(program, field)
                     || c_abi_affine_user_enum_ty(program, field)
                     || c_abi_scalar_user_enum_ty(program, field)
-                    || (c_abi_affine_tuple_ty(field)
+                    || (c_abi_affine_tuple_ty(field, program.defs())
                         && c_abi_tuple_c_qwords(program, field).is_some())
             })
         })
@@ -677,7 +677,7 @@ fn c_abi_affine_user_enum_ty(program: &mir::Program, ty: &Ty) -> bool {
                 *field == Ty::Str
                     || c_abi_affine_struct_ty(program, field)
                     || c_abi_affine_user_enum_ty(program, field)
-                    || c_abi_affine_tuple_ty(field)
+                    || c_abi_affine_tuple_ty(field, program.defs())
             })
         })
 }
@@ -892,8 +892,8 @@ fn c_abi_struct_result_legacy_side(program: &mir::Program, ty: &Ty) -> (usize, b
 
 /// Bool normalization flags for the flattened scalar leaves of a scalar
 /// structural tuple (D420, D423); one flag per C word, in flattening order.
-fn c_abi_scalar_tuple_elem_bools(ty: &Ty) -> Vec<bool> {
-    c_abi_scalar_tuple_bool_leaves(ty)
+fn c_abi_scalar_tuple_elem_bools(program: &mir::Program, ty: &Ty) -> Vec<bool> {
+    c_abi_scalar_tuple_bool_leaves(ty, program.defs())
 }
 
 /// True for a scalar or affine user struct admissible as an `Option`/`Result`
@@ -945,10 +945,12 @@ fn c_abi_struct_payload_has_affine(program: &mir::Program, ty: &Ty) -> bool {
 
 /// True when an `Option`/`Result` tuple payload row involves at least one
 /// affine structural tuple (D428).
-fn c_abi_tuple_payload_has_affine(ty: &Ty) -> bool {
+fn c_abi_tuple_payload_has_affine(program: &mir::Program, ty: &Ty) -> bool {
     match ty {
-        Ty::Option(inner) => c_abi_affine_tuple_ty(inner),
-        Ty::Result(ok, err) => c_abi_affine_tuple_ty(ok) || c_abi_affine_tuple_ty(err),
+        Ty::Option(inner) => c_abi_affine_tuple_ty(inner, program.defs()),
+        Ty::Result(ok, err) => {
+            c_abi_affine_tuple_ty(ok, program.defs()) || c_abi_affine_tuple_ty(err, program.defs())
+        }
         _ => false,
     }
 }
@@ -960,7 +962,7 @@ fn c_abi_enum_payload_has_affine(program: &mir::Program, ty: &Ty) -> bool {
         match ty {
             Ty::Enum(_) => c_abi_affine_user_enum_ty(program, ty),
             Ty::Struct(_) => c_abi_affine_struct_ty(program, ty),
-            Ty::Tuple(_) => c_abi_affine_tuple_ty(ty),
+            Ty::Tuple(_) => c_abi_affine_tuple_ty(ty, program.defs()),
             Ty::Option(inner) => side_contains_affine(program, inner),
             Ty::Result(ok, err) => {
                 side_contains_affine(program, ok) || side_contains_affine(program, err)
@@ -1023,8 +1025,8 @@ fn c_abi_enum_result_ty(program: &mir::Program, ty: &Ty) -> bool {
 
 /// Bool normalization flags for the two flattened leaves of a legacy
 /// two-element scalar tuple `Option`/`Result` payload type (D351, D423).
-fn c_abi_scalar_tuple_bools(ty: &Ty) -> (bool, bool) {
-    let leaves = c_abi_scalar_tuple_bool_leaves(ty);
+fn c_abi_scalar_tuple_bools(program: &mir::Program, ty: &Ty) -> (bool, bool) {
+    let leaves = c_abi_scalar_tuple_bool_leaves(ty, program.defs());
     assert_eq!(leaves.len(), 2, "legacy scalar tuple payload must be flat");
     (leaves[0], leaves[1])
 }
@@ -1036,7 +1038,7 @@ fn c_abi_scalar_struct_field_ty(program: &mir::Program, ty: &Ty) -> bool {
     match ty {
         Ty::Int | Ty::Bool => true,
         Ty::Struct(_) => c_abi_scalar_struct_ty(program, ty),
-        ty if c_abi_scalar_tuple_ty(ty) => true,
+        ty if c_abi_scalar_tuple_ty(ty, program.defs()) => true,
         ty if c_abi_scalar_vector_ty(ty) => true,
         _ => false,
     }
@@ -1065,7 +1067,9 @@ fn c_abi_scalar_struct_field_leaf_count(program: &mir::Program, ty: &Ty) -> usiz
     match ty {
         Ty::Int | Ty::Bool => 1,
         Ty::Struct(_) => c_abi_scalar_struct_leaf_count(program, ty),
-        ty if c_abi_scalar_tuple_ty(ty) => c_abi_scalar_tuple_arity(ty),
+        ty if c_abi_scalar_tuple_ty(ty, program.defs()) => {
+            c_abi_scalar_tuple_arity(ty, program.defs())
+        }
         ty if c_abi_scalar_vector_ty(ty) => crate::abi::c_abi_scalar_vector_lanes(ty),
         _ => unreachable!("validated scalar struct field"),
     }
@@ -1112,8 +1116,8 @@ fn c_abi_scalar_struct_field_leaf_bools(program: &mir::Program, ty: &Ty, out: &m
         Ty::Int => out.push(false),
         Ty::Bool => out.push(true),
         Ty::Struct(_) => out.extend(c_abi_scalar_struct_leaf_bools(program, ty)),
-        ty if c_abi_scalar_tuple_ty(ty) => {
-            out.extend(c_abi_scalar_tuple_bool_leaves(ty));
+        ty if c_abi_scalar_tuple_ty(ty, program.defs()) => {
+            out.extend(c_abi_scalar_tuple_bool_leaves(ty, program.defs()));
         }
         ty if c_abi_scalar_vector_ty(ty) => {
             let lanes = crate::abi::c_abi_scalar_vector_lanes(ty);
@@ -1183,14 +1187,14 @@ fn c_abi_affine_struct_ty(program: &mir::Program, ty: &Ty) -> bool {
                 || c_abi_affine_struct_ty(program, &field.ty)
                 || c_abi_affine_user_enum_ty(program, &field.ty)
                 || c_abi_scalar_user_enum_ty(program, &field.ty)
-                || (c_abi_affine_tuple_ty(&field.ty)
+                || (c_abi_affine_tuple_ty(&field.ty, program.defs())
                     && c_abi_tuple_c_qwords(program, &field.ty).is_some())
         })
         && def.fields.iter().any(|field| {
             field.ty == Ty::Str
                 || c_abi_affine_struct_ty(program, &field.ty)
                 || c_abi_affine_user_enum_ty(program, &field.ty)
-                || c_abi_affine_tuple_ty(&field.ty)
+                || c_abi_affine_tuple_ty(&field.ty, program.defs())
         })
 }
 
@@ -1311,15 +1315,15 @@ fn c_abi_scalar_user_enum_list_wide(program: &mir::Program, ty: &Ty) -> bool {
 /// (D350, D417); C rows are `%T.CTuple<N>` with one qword per element and
 /// internal rows use the same `N`-qword stride, with `Bool` fields
 /// normalized to 0/1.
-fn c_abi_scalar_tuple_list_ty(ty: &Ty) -> bool {
-    matches!(ty, Ty::List(inner) if c_abi_scalar_tuple_ty(inner))
+fn c_abi_scalar_tuple_list_ty(program: &mir::Program, ty: &Ty) -> bool {
+    matches!(ty, Ty::List(inner) if c_abi_scalar_tuple_ty(inner, program.defs()))
 }
 
 /// C-ABI lists whose immediate element is an affine structural tuple
 /// (D428): C rows flatten `Int`/`Bool` to one word and `Str` to `{ptr, len}`,
 /// while internal rows use the tuple layout with three-qword owned strings.
-fn c_abi_affine_tuple_list_ty(ty: &Ty) -> bool {
-    matches!(ty, Ty::List(inner) if c_abi_affine_tuple_ty(inner))
+fn c_abi_affine_tuple_list_ty(program: &mir::Program, ty: &Ty) -> bool {
+    matches!(ty, Ty::List(inner) if c_abi_affine_tuple_ty(inner, program.defs()))
 }
 
 /// C-ABI lists whose immediate element is a fixed-width scalar vector (D415);
@@ -1566,7 +1570,7 @@ fn c_abi_large_ty(program: &mir::Program, ty: &Ty) -> bool {
         || c_abi_enum_result_ty(program, ty)
         || c_abi_affine_user_enum_ty(program, ty)
         || c_abi_affine_struct_ty(program, ty)
-        || c_abi_affine_tuple_ty(ty)
+        || c_abi_affine_tuple_ty(ty, program.defs())
 }
 
 /// Classify one owned C-ABI argument for the shared SysV placement planner
@@ -1587,12 +1591,12 @@ fn c_abi_param_passing(program: &mir::Program, ty: &Ty) -> Option<CAbiArgPassing
         ty if c_abi_affine_user_enum_ty(program, ty) => Some(CAbiArgPassing::Memory(
             c_abi_affine_user_enum_c_qwords(program, ty) * 8,
         )),
-        ty if c_abi_affine_tuple_ty(ty) => Some(CAbiArgPassing::Memory(
+        ty if c_abi_affine_tuple_ty(ty, program.defs()) => Some(CAbiArgPassing::Memory(
             c_abi_tuple_c_qwords(program, ty).unwrap_or(3) * 8,
         )),
-        ty if c_abi_scalar_tuple_ty(ty) => {
-            Some(c_abi_scalar_tuple_passing(c_abi_scalar_tuple_arity(ty)))
-        }
+        ty if c_abi_scalar_tuple_ty(ty, program.defs()) => Some(c_abi_scalar_tuple_passing(
+            c_abi_scalar_tuple_arity(ty, program.defs()),
+        )),
         ty if c_abi_scalar_struct_ty(program, ty) => Some(c_abi_scalar_struct_passing(
             c_abi_scalar_struct_leaf_count(program, ty),
         )),
@@ -1638,7 +1642,8 @@ fn c_abi_param_passing(program: &mir::Program, ty: &Ty) -> Option<CAbiArgPassing
 fn c_abi_memory_ret_ty(program: &mir::Program, ty: &Ty) -> bool {
     c_abi_large_ty(program, ty)
         || c_abi_scalar_struct_wide(program, ty)
-        || (c_abi_scalar_tuple_ty(ty) && c_abi_scalar_tuple_is_memory(c_abi_scalar_tuple_arity(ty)))
+        || (c_abi_scalar_tuple_ty(ty, program.defs())
+            && c_abi_scalar_tuple_is_memory(c_abi_scalar_tuple_arity(ty, program.defs())))
         || (c_abi_scalar_vector_ty(ty) && crate::abi::c_abi_scalar_vector_is_memory(ty))
         || c_abi_scalar_user_enum_wide(program, ty)
 }
@@ -1649,7 +1654,7 @@ fn c_abi_export_ret_ok(program: &mir::Program, ty: &Ty) -> bool {
         || c_abi_scalar_option_ty(ty)
         || c_abi_scalar_result_ty(ty)
         || c_abi_scalar_user_enum_ty(program, ty)
-        || c_abi_scalar_tuple_ty(ty)
+        || c_abi_scalar_tuple_ty(ty, program.defs())
         || c_abi_scalar_struct_ty(program, ty)
         || c_abi_affine_struct_ty(program, ty)
         || c_abi_scalar_vector_ty(ty)
@@ -1757,7 +1762,7 @@ fn extern_signature_ok(program: &mir::Program, ext: &mir::ExternFunction) -> boo
         || c_abi_scalar_option_ty(&ext.ret_ty)
         || c_abi_scalar_result_ty(&ext.ret_ty)
         || c_abi_scalar_user_enum_ty(program, &ext.ret_ty)
-        || c_abi_scalar_tuple_ty(&ext.ret_ty)
+        || c_abi_scalar_tuple_ty(&ext.ret_ty, program.defs())
         || c_abi_scalar_struct_ty(program, &ext.ret_ty)
         || c_abi_affine_struct_ty(program, &ext.ret_ty)
         || c_abi_scalar_vector_ty(&ext.ret_ty)
@@ -2299,7 +2304,7 @@ fn validate_rvalue(
                                 || c_abi_enum_option_ty(program, param_ty)
                                 || c_abi_enum_result_ty(program, param_ty)
                                 || c_abi_scalar_user_enum_ty(program, param_ty)
-                                || c_abi_scalar_tuple_ty(param_ty)
+                                || c_abi_scalar_tuple_ty(param_ty, program.defs())
                                 || c_abi_scalar_struct_ty(program, param_ty)
                                 || c_abi_scalar_vector_ty(param_ty)
                             {
@@ -2318,7 +2323,9 @@ fn validate_rvalue(
                                     }
                                     CallArg::Owned(owned @ OwnedVal::Local(local))
                                         if c_abi_struct_payload_has_affine(program, param_ty)
-                                            || c_abi_tuple_payload_has_affine(param_ty)
+                                            || c_abi_tuple_payload_has_affine(
+                                                program, param_ty,
+                                            )
                                             || c_abi_enum_payload_has_affine(program, param_ty) =>
                                     {
                                         let owned_ty =
@@ -3714,7 +3721,7 @@ fn type_scratch_qwords(
         *max = (*max).max(c_abi_tuple_option_qwords(program, ty));
     } else if c_abi_tuple_result_ty(ty) {
         *max = (*max).max(c_abi_tuple_result_qwords(program, ty));
-    } else if c_abi_affine_tuple_ty(ty) {
+    } else if c_abi_affine_tuple_ty(ty, program.defs()) {
         *max = (*max).max(c_abi_tuple_c_qwords(program, ty).unwrap_or(0));
     } else if c_abi_vector_option_ty(ty) {
         *max = (*max).max(c_abi_vector_option_qwords(program, ty));
@@ -8781,8 +8788,8 @@ impl<'a> Emitter<'a> {
                     || c_abi_option_list_elems_ty(self.program, param_ty)
                     || c_abi_nested_scalar_option_list_ty(param_ty)
                     || c_abi_user_enum_list_ty(param_ty)
-                    || c_abi_scalar_tuple_list_ty(param_ty)
-                    || c_abi_affine_tuple_list_ty(param_ty)
+                    || c_abi_scalar_tuple_list_ty(self.program, param_ty)
+                    || c_abi_affine_tuple_list_ty(self.program, param_ty)
                     || c_abi_scalar_vector_list_ty(param_ty)
                     || c_abi_scalar_struct_list_ty(self.program, param_ty)
                     || c_abi_tuple_option_list_ty(param_ty)
@@ -9026,7 +9033,7 @@ impl<'a> Emitter<'a> {
                             Self::local_slot(*local, 3)
                         );
                     }
-                    ty if c_abi_affine_tuple_ty(ty) => {
+                    ty if c_abi_affine_tuple_ty(ty, self.program.defs()) => {
                         let CallArg::Owned(OwnedVal::Local(local)) = arg else {
                             unreachable!("validated")
                         };
@@ -9050,11 +9057,11 @@ impl<'a> Emitter<'a> {
                             Self::local_slot(*local, 3)
                         );
                     }
-                    ty if c_abi_scalar_tuple_ty(ty) => {
+                    ty if c_abi_scalar_tuple_ty(ty, self.program.defs()) => {
                         let CallArg::Value(operand) = arg else {
                             unreachable!("validated")
                         };
-                        let bools = c_abi_scalar_tuple_elem_bools(ty);
+                        let bools = c_abi_scalar_tuple_elem_bools(self.program, ty);
                         self.emit_copy_value_to_block(function, ty, operand, block, 0);
                         for (index, is_bool) in bools.iter().enumerate() {
                             if *is_bool {
@@ -9090,7 +9097,7 @@ impl<'a> Emitter<'a> {
                         );
                     }
                     ty if c_abi_tuple_option_ty(ty) => {
-                        if c_abi_tuple_payload_has_affine(ty) {
+                        if c_abi_tuple_payload_has_affine(self.program, ty) {
                             let CallArg::Owned(OwnedVal::Local(local)) = arg else {
                                 unreachable!("validated")
                             };
@@ -9124,7 +9131,7 @@ impl<'a> Emitter<'a> {
                             let Ty::Option(inner) = ty else {
                                 unreachable!("validated")
                             };
-                            let (bool0, bool1) = c_abi_scalar_tuple_bools(inner);
+                            let (bool0, bool1) = c_abi_scalar_tuple_bools(self.program, inner);
                             let none = self.label("extern_opttuple_none");
                             let ready = self.label("extern_opttuple_ready");
                             let field2 = self.scratch_slot(block, 2);
@@ -9146,7 +9153,7 @@ impl<'a> Emitter<'a> {
                         }
                     }
                     ty if c_abi_tuple_result_ty(ty) => {
-                        if c_abi_tuple_payload_has_affine(ty) {
+                        if c_abi_tuple_payload_has_affine(self.program, ty) {
                             let CallArg::Owned(OwnedVal::Local(local)) = arg else {
                                 unreachable!("validated")
                             };
@@ -9180,8 +9187,8 @@ impl<'a> Emitter<'a> {
                             let Ty::Result(ok, err) = ty else {
                                 unreachable!("validated")
                             };
-                            let (ok0, ok1) = c_abi_scalar_tuple_bools(ok);
-                            let (err0, err1) = c_abi_scalar_tuple_bools(err);
+                            let (ok0, ok1) = c_abi_scalar_tuple_bools(self.program, ok);
+                            let (err0, err1) = c_abi_scalar_tuple_bools(self.program, err);
                             let err_label = self.label("extern_restuple_err");
                             let ready = self.label("extern_restuple_ready");
                             let field2 = self.scratch_slot(block, 2);
@@ -10285,8 +10292,8 @@ impl<'a> Emitter<'a> {
                     || c_abi_option_list_elems_ty(self.program, ty)
                     || c_abi_nested_scalar_option_list_ty(ty)
                     || c_abi_user_enum_list_ty(ty)
-                    || c_abi_scalar_tuple_list_ty(ty)
-                    || c_abi_affine_tuple_list_ty(ty)
+                    || c_abi_scalar_tuple_list_ty(self.program, ty)
+                    || c_abi_affine_tuple_list_ty(self.program, ty)
                     || c_abi_scalar_vector_list_ty(ty)
                     || c_abi_scalar_struct_list_ty(self.program, ty)
                     || c_abi_tuple_option_list_ty(ty)
@@ -10459,7 +10466,7 @@ impl<'a> Emitter<'a> {
                     }
                 }
             }
-            ty if c_abi_affine_tuple_ty(ty) => {
+            ty if c_abi_affine_tuple_ty(ty, self.program.defs()) => {
                 // The C function returns its flattened C tuple row through the
                 // hidden sret pointer into scratch block 0. Copy that row to
                 // block 1 first so expanding `Str` leaves into the wider
@@ -10484,9 +10491,9 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(self.out, "  lea rdx, {dst}");
                 self.emit_c_affine_tuple_row(ty, "r8", "rdx");
             }
-            ty if c_abi_scalar_tuple_ty(ty) => {
-                let bools = c_abi_scalar_tuple_elem_bools(ty);
-                if c_abi_scalar_tuple_is_memory(c_abi_scalar_tuple_arity(ty)) {
+            ty if c_abi_scalar_tuple_ty(ty, self.program.defs()) => {
+                let bools = c_abi_scalar_tuple_elem_bools(self.program, ty);
+                if c_abi_scalar_tuple_is_memory(c_abi_scalar_tuple_arity(ty, self.program.defs())) {
                     // Wide tuple returns arrive in scratch block 0 through the
                     // hidden `sret` pointer; normalize active Bool leaves.
                     for (index, is_bool) in bools.iter().enumerate() {
@@ -10517,7 +10524,7 @@ impl<'a> Emitter<'a> {
                 }
             }
             ty if c_abi_tuple_option_ty(ty) => {
-                if c_abi_tuple_payload_has_affine(ty) {
+                if c_abi_tuple_payload_has_affine(self.program, ty) {
                     let c_words = c_abi_tuple_option_qwords(self.program, ty);
                     for word in 0..c_words {
                         let _ = writeln!(
@@ -10545,7 +10552,7 @@ impl<'a> Emitter<'a> {
                     let Ty::Option(inner) = ty else {
                         unreachable!("validated")
                     };
-                    let (bool0, bool1) = c_abi_scalar_tuple_bools(inner);
+                    let (bool0, bool1) = c_abi_scalar_tuple_bools(self.program, inner);
                     let tag = self.scratch_slot(0, 0);
                     let field0 = self.scratch_slot(0, 1);
                     let field1 = self.scratch_slot(0, 2);
@@ -10568,7 +10575,7 @@ impl<'a> Emitter<'a> {
                 }
             }
             ty if c_abi_tuple_result_ty(ty) => {
-                if c_abi_tuple_payload_has_affine(ty) {
+                if c_abi_tuple_payload_has_affine(self.program, ty) {
                     let c_words = c_abi_tuple_result_qwords(self.program, ty);
                     for word in 0..c_words {
                         let _ = writeln!(
@@ -10596,8 +10603,8 @@ impl<'a> Emitter<'a> {
                     let Ty::Result(ok, err) = ty else {
                         unreachable!("validated")
                     };
-                    let (ok0, ok1) = c_abi_scalar_tuple_bools(ok);
-                    let (err0, err1) = c_abi_scalar_tuple_bools(err);
+                    let (ok0, ok1) = c_abi_scalar_tuple_bools(self.program, ok);
+                    let (err0, err1) = c_abi_scalar_tuple_bools(self.program, err);
                     let tag = self.scratch_slot(0, 0);
                     let field0 = self.scratch_slot(0, 1);
                     let field1 = self.scratch_slot(0, 2);
@@ -13962,7 +13969,7 @@ impl<'a> Emitter<'a> {
             unreachable!("validated tuple option")
         };
         let inner_ty = inner.as_ref();
-        let bools = c_abi_scalar_tuple_elem_bools(inner_ty);
+        let bools = c_abi_scalar_tuple_elem_bools(self.program, inner_ty);
         let none = self.label(&format!("{prefix}_opttuple_none"));
         let done = self.label(&format!("{prefix}_opttuple_done"));
         let _ = writeln!(self.out, "  mov rdx, {dst}");
@@ -13997,8 +14004,8 @@ impl<'a> Emitter<'a> {
         };
         let ok_ty = ok.as_ref();
         let err_ty = err.as_ref();
-        let ok_bools = c_abi_scalar_tuple_elem_bools(ok_ty);
-        let err_bools = c_abi_scalar_tuple_elem_bools(err_ty);
+        let ok_bools = c_abi_scalar_tuple_elem_bools(self.program, ok_ty);
+        let err_bools = c_abi_scalar_tuple_elem_bools(self.program, err_ty);
         let max_words = ok_bools.len().max(err_bools.len());
         let err_label = self.label(&format!("{prefix}_restuple_err"));
         let done = self.label(&format!("{prefix}_restuple_done"));
@@ -14550,7 +14557,7 @@ impl<'a> Emitter<'a> {
     /// tuple rows (D350, D417, D423), normalizing non-zero `Bool` leaves to
     /// 0/1 across nested scalar tuples.
     fn emit_c_scalar_tuple_list_row(&mut self, elem_ty: &Ty, src_ptr: &str, dst_ptr: &str) {
-        let bools = c_abi_scalar_tuple_elem_bools(elem_ty);
+        let bools = c_abi_scalar_tuple_elem_bools(self.program, elem_ty);
         let stride = c_abi_scalar_tuple_c_words(bools.len()) * 8;
         let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
         let _ = writeln!(self.out, "  mov rcx, rax");
@@ -14576,7 +14583,7 @@ impl<'a> Emitter<'a> {
     /// (D350, D417, D423), masking `Bool` leaves to 0/1 across nested scalar
     /// tuples.
     fn emit_internal_scalar_tuple_list_row(&mut self, elem_ty: &Ty, src_ptr: &str, dst_ptr: &str) {
-        let bools = c_abi_scalar_tuple_elem_bools(elem_ty);
+        let bools = c_abi_scalar_tuple_elem_bools(self.program, elem_ty);
         let stride = c_abi_scalar_tuple_c_words(bools.len()) * 8;
         let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
         let _ = writeln!(self.out, "  mov rcx, rax");
@@ -16705,7 +16712,7 @@ impl<'a> Emitter<'a> {
                     let _ = writeln!(self.out, "  mov qword ptr [{dst} + {}], 1", int_byte + 16);
                     c_off += 2;
                 }
-                field_ty if c_abi_affine_tuple_ty(field_ty) => {
+                field_ty if c_abi_affine_tuple_ty(field_ty, self.program.defs()) => {
                     let tuple_words = c_abi_tuple_c_qwords(self.program, field_ty)
                         .expect("validated affine tuple");
                     self.emit_c_affine_tuple_row_at(field_ty, src, c_byte, dst, int_byte);
@@ -16871,7 +16878,7 @@ impl<'a> Emitter<'a> {
                     let _ = writeln!(self.out, "{ready}:");
                     c_off += 2;
                 }
-                field_ty if c_abi_affine_tuple_ty(field_ty) => {
+                field_ty if c_abi_affine_tuple_ty(field_ty, self.program.defs()) => {
                     let tuple_words = c_abi_tuple_c_qwords(self.program, field_ty)
                         .expect("validated affine tuple");
                     self.emit_internal_affine_tuple_row_padded_at(
@@ -17367,7 +17374,7 @@ impl<'a> Emitter<'a> {
                     let _ = writeln!(self.out, "  mov qword ptr [{dst} + {}], 1", int_byte + 16);
                     c_off += 2;
                 }
-                Ty::Tuple(_) if c_abi_affine_tuple_ty(&field_ty) => {
+                Ty::Tuple(_) if c_abi_affine_tuple_ty(&field_ty, self.program.defs()) => {
                     self.emit_c_affine_tuple_row_at(&field_ty, src, c_byte, dst, int_byte);
                     c_off += c_abi_tuple_c_qwords(self.program, &field_ty)
                         .expect("validated affine tuple");
@@ -17506,7 +17513,7 @@ impl<'a> Emitter<'a> {
                     let _ = writeln!(self.out, "{ready}:");
                     c_off += 2;
                 }
-                Ty::Tuple(_) if c_abi_affine_tuple_ty(&field_ty) => {
+                Ty::Tuple(_) if c_abi_affine_tuple_ty(&field_ty, self.program.defs()) => {
                     let nested_words = c_abi_tuple_c_qwords(self.program, &field_ty)
                         .expect("validated affine tuple");
                     self.emit_internal_affine_tuple_row_padded_at(
@@ -17606,11 +17613,11 @@ impl<'a> Emitter<'a> {
         dst: &str,
         dst_off: usize,
     ) {
-        if c_abi_affine_tuple_ty(side_ty) {
+        if c_abi_affine_tuple_ty(side_ty, self.program.defs()) {
             self.emit_c_affine_tuple_row_at(side_ty, src, src_off, dst, dst_off);
             return;
         }
-        let bools = c_abi_scalar_tuple_elem_bools(side_ty);
+        let bools = c_abi_scalar_tuple_elem_bools(self.program, side_ty);
         for (index, is_bool) in bools.iter().enumerate() {
             let _ = writeln!(
                 self.out,
@@ -17646,13 +17653,13 @@ impl<'a> Emitter<'a> {
         saved_src: &str,
         saved_dst: &str,
     ) {
-        if c_abi_affine_tuple_ty(side_ty) {
+        if c_abi_affine_tuple_ty(side_ty, self.program.defs()) {
             self.emit_internal_affine_tuple_row_padded_at(
                 side_ty, prefix, src, src_off, dst, dst_off, saved_src, saved_dst, pad_words,
             );
             return;
         }
-        let bools = c_abi_scalar_tuple_elem_bools(side_ty);
+        let bools = c_abi_scalar_tuple_elem_bools(self.program, side_ty);
         for (index, is_bool) in bools.iter().enumerate() {
             let _ = writeln!(
                 self.out,
@@ -17688,7 +17695,7 @@ impl<'a> Emitter<'a> {
             unreachable!("validated tuple option")
         };
         let inner_ty = inner.as_ref();
-        if !c_abi_affine_tuple_ty(inner_ty) {
+        if !c_abi_affine_tuple_ty(inner_ty, self.program.defs()) {
             self.emit_tuple_option_row(elem_ty, src, dst, prefix);
             return;
         }
@@ -17721,7 +17728,9 @@ impl<'a> Emitter<'a> {
         };
         let ok_ty = ok.as_ref();
         let err_ty = err.as_ref();
-        if !c_abi_affine_tuple_ty(ok_ty) && !c_abi_affine_tuple_ty(err_ty) {
+        if !c_abi_affine_tuple_ty(ok_ty, self.program.defs())
+            && !c_abi_affine_tuple_ty(err_ty, self.program.defs())
+        {
             self.emit_tuple_result_row(elem_ty, src, dst, prefix);
             return;
         }
@@ -17767,7 +17776,7 @@ impl<'a> Emitter<'a> {
             unreachable!("validated tuple option")
         };
         let inner_ty = inner.as_ref();
-        if !c_abi_affine_tuple_ty(inner_ty) {
+        if !c_abi_affine_tuple_ty(inner_ty, self.program.defs()) {
             self.emit_tuple_option_row(elem_ty, src, dst, prefix);
             return;
         }
@@ -17810,7 +17819,9 @@ impl<'a> Emitter<'a> {
         };
         let ok_ty = ok.as_ref();
         let err_ty = err.as_ref();
-        if !c_abi_affine_tuple_ty(ok_ty) && !c_abi_affine_tuple_ty(err_ty) {
+        if !c_abi_affine_tuple_ty(ok_ty, self.program.defs())
+            && !c_abi_affine_tuple_ty(err_ty, self.program.defs())
+        {
             self.emit_tuple_result_row(elem_ty, src, dst, prefix);
             return;
         }
@@ -18603,7 +18614,7 @@ impl<'a> Emitter<'a> {
                     let _ = writeln!(self.out, "  mov qword ptr [{dst} + {}], 1", int_byte + 16);
                     word += 2;
                 }
-                field_ty if c_abi_affine_tuple_ty(field_ty) => {
+                field_ty if c_abi_affine_tuple_ty(field_ty, self.program.defs()) => {
                     let tuple_words = c_abi_tuple_c_qwords(self.program, field_ty)
                         .expect("validated affine tuple");
                     self.emit_c_affine_tuple_row_at(field_ty, src, c_byte, dst, int_byte);
@@ -18825,7 +18836,7 @@ impl<'a> Emitter<'a> {
                     let _ = writeln!(self.out, "{ready_label}:");
                     word += 2;
                 }
-                field_ty if c_abi_affine_tuple_ty(field_ty) => {
+                field_ty if c_abi_affine_tuple_ty(field_ty, self.program.defs()) => {
                     let tuple_words = c_abi_tuple_c_qwords(self.program, field_ty)
                         .expect("validated affine tuple");
                     self.emit_internal_affine_tuple_row_padded_at(
@@ -19413,8 +19424,8 @@ impl<'a> Emitter<'a> {
             let _ = writeln!(self.out, "  imul rdi, rdi, {stride}");
         } else if c_abi_scalar_struct_list_ty(self.program, list_ty)
             || c_abi_affine_struct_list_ty(self.program, list_ty)
-            || c_abi_scalar_tuple_list_ty(list_ty)
-            || c_abi_affine_tuple_list_ty(list_ty)
+            || c_abi_scalar_tuple_list_ty(self.program, list_ty)
+            || c_abi_affine_tuple_list_ty(self.program, list_ty)
         {
             let stride = list_elem_stride_bytes(self.program, list_ty).expect("validated");
             let _ = writeln!(self.out, "  imul rdi, rdi, {stride}");
@@ -19475,9 +19486,9 @@ impl<'a> Emitter<'a> {
             self.emit_c_affine_user_enum_list_row(&elem_ty, prefix, &src_ptr, &dst_ptr);
         } else if c_abi_user_enum_list_ty(list_ty) {
             self.emit_c_user_enum_list_row(&elem_ty, prefix, &src_ptr, &dst_ptr);
-        } else if c_abi_scalar_tuple_list_ty(list_ty) {
+        } else if c_abi_scalar_tuple_list_ty(self.program, list_ty) {
             self.emit_c_scalar_tuple_list_row(&elem_ty, &src_ptr, &dst_ptr);
-        } else if c_abi_affine_tuple_list_ty(list_ty) {
+        } else if c_abi_affine_tuple_list_ty(self.program, list_ty) {
             self.emit_c_affine_tuple_list_row(&elem_ty, &src_ptr, &dst_ptr);
         } else if c_abi_scalar_vector_list_ty(list_ty) {
             self.emit_c_scalar_vector_list_row(&elem_ty, &src_ptr, &dst_ptr);
@@ -19490,7 +19501,7 @@ impl<'a> Emitter<'a> {
         } else if c_abi_nested_scalar_option_list_ty(list_ty) {
             self.emit_nested_scalar_option_list_row(&elem_ty, prefix, &src_ptr, &dst_ptr);
         } else if c_abi_tuple_option_list_ty(list_ty) || c_abi_tuple_result_list_ty(list_ty) {
-            if c_abi_tuple_payload_has_affine(&elem_ty) {
+            if c_abi_tuple_payload_has_affine(self.program, &elem_ty) {
                 self.emit_c_affine_tuple_enum_list_row(&elem_ty, prefix, &src_ptr, &dst_ptr);
             } else {
                 self.emit_tuple_enum_list_row(&elem_ty, prefix, &src_ptr, &dst_ptr);
@@ -19655,13 +19666,15 @@ impl<'a> Emitter<'a> {
             let stride = c_abi_affine_struct_c_qwords(self.program, &elem_ty) * 8;
             let _ = writeln!(self.out, "  imul rdi, rdi, {stride}");
             let _ = writeln!(self.out, "  call octo_alloc@PLT");
-        } else if c_abi_affine_tuple_list_ty(list_ty) {
+        } else if c_abi_affine_tuple_list_ty(self.program, list_ty) {
             let stride =
                 c_abi_tuple_c_qwords(self.program, &elem_ty).expect("validated affine tuple") * 8;
             let _ = writeln!(self.out, "  imul rdi, rdi, {stride}");
             let _ = writeln!(self.out, "  call octo_alloc@PLT");
-        } else if c_abi_scalar_tuple_list_ty(list_ty) {
-            let stride = c_abi_scalar_tuple_c_words(c_abi_scalar_tuple_arity(&elem_ty)) * 8;
+        } else if c_abi_scalar_tuple_list_ty(self.program, list_ty) {
+            let stride =
+                c_abi_scalar_tuple_c_words(c_abi_scalar_tuple_arity(&elem_ty, self.program.defs()))
+                    * 8;
             let _ = writeln!(self.out, "  imul rdi, rdi, {stride}");
             let _ = writeln!(self.out, "  call octo_alloc@PLT");
         } else if c_abi_scalar_user_enum_list_wide(self.program, list_ty) {
@@ -19720,9 +19733,9 @@ impl<'a> Emitter<'a> {
             );
         } else if c_abi_user_enum_list_ty(list_ty) {
             self.emit_internal_user_enum_list_row(&elem_ty, prefix, &src_ptr, &dst_ptr);
-        } else if c_abi_scalar_tuple_list_ty(list_ty) {
+        } else if c_abi_scalar_tuple_list_ty(self.program, list_ty) {
             self.emit_internal_scalar_tuple_list_row(&elem_ty, &src_ptr, &dst_ptr);
-        } else if c_abi_affine_tuple_list_ty(list_ty) {
+        } else if c_abi_affine_tuple_list_ty(self.program, list_ty) {
             self.emit_internal_affine_tuple_list_row(
                 &elem_ty, prefix, &src_ptr, &dst_ptr, base, depth,
             );
@@ -19741,7 +19754,7 @@ impl<'a> Emitter<'a> {
         } else if c_abi_nested_scalar_option_list_ty(list_ty) {
             self.emit_nested_scalar_option_list_row(&elem_ty, prefix, &src_ptr, &dst_ptr);
         } else if c_abi_tuple_option_list_ty(list_ty) || c_abi_tuple_result_list_ty(list_ty) {
-            if c_abi_tuple_payload_has_affine(&elem_ty) {
+            if c_abi_tuple_payload_has_affine(self.program, &elem_ty) {
                 self.emit_internal_affine_tuple_enum_list_row(
                     &elem_ty, prefix, &src_ptr, &dst_ptr, base, depth,
                 );
@@ -19871,7 +19884,7 @@ impl<'a> Emitter<'a> {
         let _ = writeln!(self.out, "  movzx r9d, r9b");
         match elem_ty {
             Ty::Option(inner) => {
-                let (bool0, bool1) = c_abi_scalar_tuple_bools(inner);
+                let (bool0, bool1) = c_abi_scalar_tuple_bools(self.program, inner);
                 let some = self.label(&format!("{prefix}_tupenum_some"));
                 let _ = writeln!(self.out, "  test r9, r9");
                 let _ = writeln!(self.out, "  je {some}");
@@ -19892,8 +19905,8 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(self.out, "  jmp {store}");
             }
             Ty::Result(ok, err) => {
-                let (ok0, ok1) = c_abi_scalar_tuple_bools(ok);
-                let (err0, err1) = c_abi_scalar_tuple_bools(err);
+                let (ok0, ok1) = c_abi_scalar_tuple_bools(self.program, ok);
+                let (err0, err1) = c_abi_scalar_tuple_bools(self.program, err);
                 let err_label = self.label(&format!("{prefix}_tupenum_err"));
                 let _ = writeln!(self.out, "  test r9, r9");
                 let _ = writeln!(self.out, "  jne {err_label}");
@@ -19956,7 +19969,7 @@ impl<'a> Emitter<'a> {
                 || c_abi_scalar_option_ty(ty)
                 || c_abi_scalar_result_ty(ty)
                 || c_abi_scalar_user_enum_ty(program, ty)
-                || c_abi_scalar_tuple_ty(ty)
+                || c_abi_scalar_tuple_ty(ty, self.program.defs())
                 || c_abi_scalar_vector_ty(ty)
                 || c_abi_scalar_struct_ty(program, ty)
                 || c_abi_large_ty(program, ty)
@@ -19966,8 +19979,8 @@ impl<'a> Emitter<'a> {
             .filter(|local| needs_block(&local.ty))
             .count();
         let internal_sret = c_abi_list_ty(program, &function.ret_ty)
-            || c_abi_scalar_tuple_ty(&function.ret_ty)
-            || c_abi_affine_tuple_ty(&function.ret_ty)
+            || c_abi_scalar_tuple_ty(&function.ret_ty, self.program.defs())
+            || c_abi_affine_tuple_ty(&function.ret_ty, self.program.defs())
             || c_abi_scalar_vector_ty(&function.ret_ty)
             || struct_uses_sret(program, &function.ret_ty)
             || enum_uses_sret(program, &function.ret_ty);
@@ -20013,12 +20026,15 @@ impl<'a> Emitter<'a> {
             struct_layout(program, name)
                 .map(|layout| layout.qwords)
                 .unwrap_or(0)
-        } else if c_abi_affine_tuple_ty(&function.ret_ty) {
+        } else if c_abi_affine_tuple_ty(&function.ret_ty, self.program.defs()) {
             tuple_qwords(program, &function.ret_ty).unwrap_or(0)
-        } else if c_abi_scalar_tuple_ty(&function.ret_ty)
-            && c_abi_scalar_tuple_is_memory(c_abi_scalar_tuple_arity(&function.ret_ty))
+        } else if c_abi_scalar_tuple_ty(&function.ret_ty, self.program.defs())
+            && c_abi_scalar_tuple_is_memory(c_abi_scalar_tuple_arity(
+                &function.ret_ty,
+                program.defs(),
+            ))
         {
-            c_abi_scalar_tuple_arity(&function.ret_ty)
+            c_abi_scalar_tuple_arity(&function.ret_ty, program.defs())
         } else if c_abi_scalar_user_enum_wide(program, &function.ret_ty) {
             c_abi_scalar_user_enum_c_qwords(program, &function.ret_ty)
         } else if c_abi_scalar_vector_ty(&function.ret_ty) {
@@ -20046,10 +20062,11 @@ impl<'a> Emitter<'a> {
                     block_qwords = block_qwords.max(layout.qwords);
                 }
             }
-            if c_abi_scalar_tuple_ty(&local.ty) {
-                block_qwords = block_qwords.max(c_abi_scalar_tuple_arity(&local.ty));
+            if c_abi_scalar_tuple_ty(&local.ty, self.program.defs()) {
+                block_qwords =
+                    block_qwords.max(c_abi_scalar_tuple_arity(&local.ty, program.defs()));
             }
-            if c_abi_affine_tuple_ty(&local.ty) {
+            if c_abi_affine_tuple_ty(&local.ty, self.program.defs()) {
                 let internal = tuple_qwords(program, &local.ty).unwrap_or(0);
                 let c_words = c_abi_tuple_c_qwords(program, &local.ty).unwrap_or(0);
                 block_qwords = block_qwords.max(internal.max(c_words));
@@ -20168,8 +20185,8 @@ impl<'a> Emitter<'a> {
                         || c_abi_option_list_elems_ty(self.program, ty)
                         || c_abi_nested_scalar_option_list_ty(ty)
                         || c_abi_user_enum_list_ty(ty)
-                        || c_abi_scalar_tuple_list_ty(ty)
-                        || c_abi_affine_tuple_list_ty(ty)
+                        || c_abi_scalar_tuple_list_ty(self.program, ty)
+                        || c_abi_affine_tuple_list_ty(self.program, ty)
                         || c_abi_scalar_vector_list_ty(ty)
                         || c_abi_scalar_struct_list_ty(program, ty)
                         || c_abi_tuple_option_list_ty(ty)
@@ -20350,7 +20367,7 @@ impl<'a> Emitter<'a> {
                     let _ = writeln!(self.out, "  mov qword ptr {field1}, rdx");
                 }
                 ty if c_abi_tuple_option_ty(ty) => {
-                    if c_abi_tuple_payload_has_affine(ty) {
+                    if c_abi_tuple_payload_has_affine(self.program, ty) {
                         let _ = writeln!(self.out, "  lea rdi, [rbp + {stack_off}]");
                         let addr = Self::wrapper_slot(block_off);
                         let _ = writeln!(self.out, "  lea rsi, {addr}");
@@ -20364,7 +20381,7 @@ impl<'a> Emitter<'a> {
                         let Ty::Option(inner) = ty else {
                             unreachable!("validated")
                         };
-                        let (bool0, bool1) = c_abi_scalar_tuple_bools(inner);
+                        let (bool0, bool1) = c_abi_scalar_tuple_bools(self.program, inner);
                         let none = self.label("export_opttuple_none");
                         let ready = self.label("export_opttuple_ready");
                         let tag_off = stack_off;
@@ -20393,7 +20410,7 @@ impl<'a> Emitter<'a> {
                     }
                 }
                 ty if c_abi_tuple_result_ty(ty) => {
-                    if c_abi_tuple_payload_has_affine(ty) {
+                    if c_abi_tuple_payload_has_affine(self.program, ty) {
                         let _ = writeln!(self.out, "  lea rdi, [rbp + {stack_off}]");
                         let addr = Self::wrapper_slot(block_off);
                         let _ = writeln!(self.out, "  lea rsi, {addr}");
@@ -20407,8 +20424,8 @@ impl<'a> Emitter<'a> {
                         let Ty::Result(ok, err) = ty else {
                             unreachable!("validated")
                         };
-                        let (ok0, ok1) = c_abi_scalar_tuple_bools(ok);
-                        let (err0, err1) = c_abi_scalar_tuple_bools(err);
+                        let (ok0, ok1) = c_abi_scalar_tuple_bools(self.program, ok);
+                        let (err0, err1) = c_abi_scalar_tuple_bools(self.program, err);
                         let err_label = self.label("export_restuple_err");
                         let ready = self.label("export_restuple_ready");
                         let tag_off = stack_off;
@@ -20482,9 +20499,12 @@ impl<'a> Emitter<'a> {
                         }
                     }
                 }
-                ty if c_abi_scalar_tuple_ty(ty) => {
-                    let bools = c_abi_scalar_tuple_elem_bools(ty);
-                    if c_abi_scalar_tuple_is_memory(c_abi_scalar_tuple_arity(ty)) {
+                ty if c_abi_scalar_tuple_ty(ty, self.program.defs()) => {
+                    let bools = c_abi_scalar_tuple_elem_bools(self.program, ty);
+                    if c_abi_scalar_tuple_is_memory(c_abi_scalar_tuple_arity(
+                        ty,
+                        self.program.defs(),
+                    )) {
                         for (i, is_bool) in bools.iter().enumerate() {
                             let src = format!("qword ptr [rbp + {}]", stack_off + i * 8);
                             self.emit_x86_copy_qword_norm(&src, &field_slots[i], *is_bool);
@@ -21172,7 +21192,7 @@ impl<'a> Emitter<'a> {
                     let _ = writeln!(self.out, "  lea rdx, {addr}");
                     self.emit_c_affine_struct_row(ty, "r8", "rdx");
                 }
-                ty if c_abi_affine_tuple_ty(ty) => {
+                ty if c_abi_affine_tuple_ty(ty, self.program.defs()) => {
                     // SysV passes the flattened affine tuple C row on the
                     // caller stack; expand it into the internal owned tuple
                     // layout staged in this argument's block.
@@ -21326,9 +21346,12 @@ impl<'a> Emitter<'a> {
             // five-qword buffer below the wrapper slots.
             if enum_uses_sret(program, &function.ret_ty)
                 || struct_uses_sret(program, &function.ret_ty)
-                || c_abi_affine_tuple_ty(&function.ret_ty)
-                || (c_abi_scalar_tuple_ty(&function.ret_ty)
-                    && c_abi_scalar_tuple_is_memory(c_abi_scalar_tuple_arity(&function.ret_ty)))
+                || c_abi_affine_tuple_ty(&function.ret_ty, self.program.defs())
+                || (c_abi_scalar_tuple_ty(&function.ret_ty, self.program.defs())
+                    && c_abi_scalar_tuple_is_memory(c_abi_scalar_tuple_arity(
+                        &function.ret_ty,
+                        program.defs(),
+                    )))
                 || c_abi_scalar_vector_ty(&function.ret_ty)
             {
                 let _ = writeln!(
@@ -21378,8 +21401,8 @@ impl<'a> Emitter<'a> {
                     || c_abi_option_list_elems_ty(self.program, ty)
                     || c_abi_nested_scalar_option_list_ty(ty)
                     || c_abi_user_enum_list_ty(ty)
-                    || c_abi_scalar_tuple_list_ty(ty)
-                    || c_abi_affine_tuple_list_ty(ty)
+                    || c_abi_scalar_tuple_list_ty(self.program, ty)
+                    || c_abi_affine_tuple_list_ty(self.program, ty)
                     || c_abi_scalar_vector_list_ty(ty)
                     || c_abi_scalar_struct_list_ty(self.program, ty)
                     || c_abi_tuple_option_list_ty(ty)
@@ -21644,7 +21667,7 @@ impl<'a> Emitter<'a> {
                     }
                 }
             }
-            ty if c_abi_affine_tuple_ty(ty) => {
+            ty if c_abi_affine_tuple_ty(ty, self.program.defs()) => {
                 // Internal affine tuples return through the reserved wide
                 // buffer in internal tuple layout; convert to the C row and
                 // store it through the caller's hidden `sret` pointer.
@@ -21663,9 +21686,9 @@ impl<'a> Emitter<'a> {
                 );
                 let _ = writeln!(self.out, "  mov rax, qword ptr {}", Self::wrapper_slot(56));
             }
-            ty if c_abi_scalar_tuple_ty(ty) => {
-                let bools = c_abi_scalar_tuple_elem_bools(ty);
-                if c_abi_scalar_tuple_is_memory(c_abi_scalar_tuple_arity(ty)) {
+            ty if c_abi_scalar_tuple_ty(ty, self.program.defs()) => {
+                let bools = c_abi_scalar_tuple_elem_bools(self.program, ty);
+                if c_abi_scalar_tuple_is_memory(c_abi_scalar_tuple_arity(ty, self.program.defs())) {
                     // Wide tuple returns use the caller's hidden `sret`
                     // pointer; internal returns wrote their `N` qwords to the
                     // wide internal sret buffer.
@@ -21733,7 +21756,7 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(self.out, "  mov rax, qword ptr [rbp - 56]");
             }
             ty if c_abi_tuple_option_ty(ty) => {
-                if c_abi_tuple_payload_has_affine(ty) {
+                if c_abi_tuple_payload_has_affine(self.program, ty) {
                     let qwords = enum_info_ty(self.program, ty)
                         .map(|info| info.qwords)
                         .unwrap_or(0);
@@ -21786,7 +21809,7 @@ impl<'a> Emitter<'a> {
                     let Ty::Option(inner) = ty else {
                         unreachable!("validated")
                     };
-                    let (bool0, bool1) = c_abi_scalar_tuple_bools(inner);
+                    let (bool0, bool1) = c_abi_scalar_tuple_bools(self.program, inner);
                     let tag_slot = Self::wrapper_slot(64);
                     let field0_slot = Self::wrapper_slot(72);
                     let field1_slot = Self::wrapper_slot(80);
@@ -21829,7 +21852,7 @@ impl<'a> Emitter<'a> {
                 }
             }
             ty if c_abi_tuple_result_ty(ty) => {
-                if c_abi_tuple_payload_has_affine(ty) {
+                if c_abi_tuple_payload_has_affine(self.program, ty) {
                     let qwords = enum_info_ty(self.program, ty)
                         .map(|info| info.qwords)
                         .unwrap_or(0);
@@ -21882,8 +21905,8 @@ impl<'a> Emitter<'a> {
                     let Ty::Result(ok, err) = ty else {
                         unreachable!("validated")
                     };
-                    let (ok0, ok1) = c_abi_scalar_tuple_bools(ok);
-                    let (err0, err1) = c_abi_scalar_tuple_bools(err);
+                    let (ok0, ok1) = c_abi_scalar_tuple_bools(self.program, ok);
+                    let (err0, err1) = c_abi_scalar_tuple_bools(self.program, err);
                     let tag_slot = Self::wrapper_slot(64);
                     let field0_slot = Self::wrapper_slot(72);
                     let field1_slot = Self::wrapper_slot(80);
@@ -27439,6 +27462,46 @@ def main():
             "host_tv_opt",
             "host_tv_res",
             "host_tv_rows",
+        ] {
+            assert!(
+                executable.contains(&format!("call {symbol}@PLT")),
+                "missing extern call {symbol}"
+            );
+        }
+    }
+
+    #[test]
+    fn lowers_c_abi_scalar_tuple_structs_deterministically() {
+        let source = "struct Leaf:\n    a: Int\n    b: Bool\n\nstruct Wrap:\n    p: Leaf\n    v: Vector[Bool, 2]\n\nextern \"C\":\n    def host_ts(x: (Leaf, Int)) -> (Leaf, Int)\n    def host_ts_nested(x: (Wrap, Bool)) -> (Wrap, Bool)\n    def host_ts_opt(x: Option[(Leaf, Int)]) -> Option[(Leaf, Int)]\n    def host_ts_res(x: Result[(Leaf, Int), (Wrap, Bool)]) -> Result[(Leaf, Int), (Wrap, Bool)]\n    def host_ts_rows(xs: List[(Leaf, Int)]) -> List[(Leaf, Int)]\n\nexport \"C\" def echo_ts(x: (Leaf, Int)) -> (Leaf, Int):\n    return x\n\nexport \"C\" def make_ts() -> (Leaf, Int):\n    return (Leaf(1, True), 2)\n\nexport \"C\" def echo_ts_nested(x: (Wrap, Bool)) -> (Wrap, Bool):\n    return x\n\nexport \"C\" def echo_ts_opt(x: Option[(Leaf, Int)]) -> Option[(Leaf, Int)]:\n    return x\n\nexport \"C\" def echo_ts_res(x: Result[(Leaf, Int), (Wrap, Bool)]) -> Result[(Leaf, Int), (Wrap, Bool)]:\n    return x\n\nexport \"C\" def echo_ts_rows(xs: List[(Leaf, Int)]) -> List[(Leaf, Int)]:\n    return xs\n\ndef main():\n    v: Vector[Bool, 2] = [True, False]\n    y: (Leaf, Int) = host_ts((Leaf(1, True), 2))\n    n: (Wrap, Bool) = host_ts_nested((Wrap(Leaf(1, True), v), False))\n    o: Option[(Leaf, Int)] = host_ts_opt(Some((Leaf(1, True), 2)))\n    r: Result[(Leaf, Int), (Wrap, Bool)] = host_ts_res(Ok((Leaf(1, True), 2)))\n    rows: List[(Leaf, Int)] = host_ts_rows([(Leaf(1, True), 2)])\n    print(y.1)\n    if n.1:\n        print(1)\n    match o:\n        case Some(x):\n            print(x.1)\n        case None:\n            print(-1)\n    match r:\n        case Ok(x):\n            print(x.1)\n        case Err(e):\n            print(3)\n    print(len(rows))\n";
+        let program = compile(source);
+        let library = lower_library(&program).expect("scalar tuple struct exports lower");
+        let second = lower_library(&program).expect("scalar tuple struct exports lower twice");
+        assert_eq!(library, second);
+        for name in [
+            "echo_ts",
+            "make_ts",
+            "echo_ts_nested",
+            "echo_ts_opt",
+            "echo_ts_res",
+            "echo_ts_rows",
+        ] {
+            assert!(
+                library.contains(&format!(".globl {name}\n.type {name}, @function\n{name}:")),
+                "missing wrapper {name}"
+            );
+        }
+        assert!(library.contains("setne r10b"));
+        assert!(library.contains("movzx r10d, r10b"));
+        assert!(!library.contains("call octo_str_clone@PLT"));
+        let executable = lower(&program).expect("scalar tuple struct externs lower");
+        let executable_second = lower(&program).expect("scalar tuple struct externs lower twice");
+        assert_eq!(executable, executable_second);
+        for symbol in [
+            "host_ts",
+            "host_ts_nested",
+            "host_ts_opt",
+            "host_ts_res",
+            "host_ts_rows",
         ] {
             assert!(
                 executable.contains(&format!("call {symbol}@PLT")),

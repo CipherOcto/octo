@@ -297,6 +297,7 @@ fn is_c_abi_scalar_tuple(ty: &Type) -> bool {
                 && elems.iter().all(|elem| {
                     matches!(elem, Type::Int | Type::Bool)
                         || is_c_abi_scalar_vector(elem)
+                        || (matches!(elem, Type::Struct { .. }) && is_c_abi_scalar_struct(elem))
                         || is_c_abi_scalar_tuple(elem)
                 })
     )
@@ -6320,19 +6321,20 @@ mod tests {
                 assert_eq!(sig.ret_ownership, AbiOwnership::CallerOwned);
             }
         }
+        let bad_no_str = Type::Struct {
+            name: "BadNoStr".to_string(),
+            fields: vec![
+                Type::Int,
+                Type::Tuple(vec![inner.clone(), Type::Int]),
+                Type::Str,
+            ],
+        };
+        assert_eq!(c_abi_class(&bad_no_str), AbiClass::AffineUserStruct);
         let label = Type::Struct {
             name: "Label".to_string(),
             fields: vec![Type::Str, Type::List(Box::new(Type::Int))],
         };
         for bad in [
-            Type::Struct {
-                name: "BadNoStr".to_string(),
-                fields: vec![
-                    Type::Int,
-                    Type::Tuple(vec![inner.clone(), Type::Int]),
-                    Type::Str,
-                ],
-            },
             Type::Struct {
                 name: "BadAffTuple".to_string(),
                 fields: vec![Type::Int, Type::Tuple(vec![label, Type::Str]), Type::Str],
@@ -6639,10 +6641,11 @@ mod tests {
         };
         let se_str = Type::Tuple(vec![scalar_enum.clone(), Type::Str]);
         assert_eq!(c_abi_class(&se_str), AbiClass::AffineTuple);
+        let small_int = Type::Tuple(vec![small, Type::Int]);
+        assert_eq!(c_abi_class(&small_int), AbiClass::ScalarTuple);
         for bad in [
             Type::Tuple(vec![scalar_enum, Type::Int]),
             Type::Tuple(vec![bad_aff, Type::Str]),
-            Type::Tuple(vec![small, Type::Int]),
         ] {
             assert_eq!(c_abi_class(&bad), AbiClass::Unsupported, "{bad}");
         }
@@ -6761,6 +6764,59 @@ mod tests {
             },
             Type::Int,
         ]);
+        assert_eq!(c_abi_class(&bad), AbiClass::Unsupported);
+    }
+
+    #[test]
+    fn classifies_scalar_tuple_structs() {
+        let leaf = Type::Struct {
+            name: "Leaf".to_string(),
+            fields: vec![Type::Int, Type::Bool],
+        };
+        let wrap = Type::Struct {
+            name: "Wrap".to_string(),
+            fields: vec![
+                leaf.clone(),
+                Type::Vector {
+                    elem: VectorElem::Bool,
+                    lanes: 2,
+                },
+            ],
+        };
+        let t3 = Type::Tuple(vec![leaf.clone(), Type::Int]);
+        assert!(is_c_abi_scalar_tuple(&t3));
+        assert_eq!(c_abi_class(&t3), AbiClass::ScalarTuple);
+        let nested = Type::Tuple(vec![wrap.clone(), Type::Bool]);
+        assert!(is_c_abi_scalar_tuple(&nested));
+        let func = Function {
+            symbol: "octo_fn_scalar_tuple_struct".to_string(),
+            entry: 0,
+            params: vec![(VReg(0), t3.clone())],
+            ret_ty: nested,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let sig = func
+            .export_signature(AbiFlavor::C, "scalar_tuple_struct")
+            .expect("scalar tuple struct C signature");
+        assert_eq!(sig.params[0].abi_class, AbiClass::ScalarTuple);
+        assert_eq!(sig.params[0].ownership, AbiOwnership::Copy);
+        assert_eq!(sig.ret_class, AbiClass::ScalarTuple);
+        assert_eq!(sig.ret_ownership, AbiOwnership::Copy);
+        let affine = Type::Struct {
+            name: "Aff".to_string(),
+            fields: vec![Type::Str],
+        };
+        let affine_tuple = Type::Tuple(vec![affine, Type::Int]);
+        assert_eq!(c_abi_class(&affine_tuple), AbiClass::AffineTuple);
+        let bag = Type::Struct {
+            name: "Bag".to_string(),
+            fields: vec![Type::List(Box::new(Type::Int))],
+        };
+        let bad = Type::Tuple(vec![bag, Type::Int]);
         assert_eq!(c_abi_class(&bad), AbiClass::Unsupported);
     }
 }

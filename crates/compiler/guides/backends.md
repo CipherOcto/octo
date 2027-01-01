@@ -469,6 +469,19 @@
     extracts lanes with `emit_extract_cabi_flat_word`, and recurses
     `collect_c_abi_scalar_vectors` through scalar tuples. Owned `x86_64.rs`
     needs no D445-specific row arm because vectors are inline qword lanes.
+  - D446 admits scalar user structs (D435 profile: non-empty `Int`/`Bool`,
+    nested scalar user struct, scalar structural tuple, fixed-width scalar
+    vector fields) as elements of scalar structural tuples in standalone,
+    list-element, and `Option`/`Result` payload/row C-ABI positions. `abi.rs`
+    validates struct elements with profile-aware
+    `is_c_abi_scalar_tuple_type_with_defs`, makes `is_c_abi_affine_tuple_type`
+    require a real recursive `Str` leaf (taking `TypeDefs`), and adds flattened
+    struct leaf counts/Bool-leaf flags to `c_abi_scalar_tuple_arity`/
+    `c_abi_scalar_tuple_bool_leaves`; `machine_ir.rs`, `resolve.rs`, and owned
+    `x86_64.rs` mirror the profile and thread `defs`. LLVM converts struct
+    elements through `emit_cabi_scalar_struct_from_octo`/
+    `emit_octo_scalar_struct_from_cabi` with flat-word extract/build and
+    recurses `collect_c_abi_scalar_structs` through scalar tuples.
   - D435 extends scalar user structs to nested scalar user struct, scalar
     structural tuple, and fixed-width scalar vector fields (`1 <= N <= 16`).
     `abi.rs` adds leaf-count descriptors

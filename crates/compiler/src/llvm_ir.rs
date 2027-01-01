@@ -328,16 +328,16 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target, scope: Option<&
     let has_clist = has_coption_list
         || program.externs.iter().any(|function| {
             function.abi == "C"
-                && (function.params.iter().any(|ty| matches!(ty, Ty::List(_)))
-                    || matches!(function.ret_ty, Ty::List(_)))
+                && (function.params.iter().any(c_abi_uses_list)
+                    || c_abi_uses_list(&function.ret_ty))
         })
         || program.functions.iter().any(|function| {
             function.export_abi.as_deref() == Some("C")
                 && (function
                     .params
                     .iter()
-                    .any(|id| matches!(function.locals[*id as usize].ty, Ty::List(_)))
-                    || matches!(function.ret_ty, Ty::List(_)))
+                    .any(|id| c_abi_uses_list(&function.locals[*id as usize].ty))
+                    || c_abi_uses_list(&function.ret_ty))
         });
     if has_clist {
         module.types.push(NamedType::new(
@@ -1421,6 +1421,7 @@ fn cabi_enum_payload_type_tag(ty: &Ty, defs: TypeDefs<'_>) -> String {
             cabi_enum_payload_type_tag(ok, defs),
             cabi_enum_payload_type_tag(err, defs)
         ),
+        Ty::List(inner) => format!("List_{}", cabi_enum_payload_type_tag(inner, defs)),
         _ => unreachable!("enum-shaped payload expected"),
     }
 }
@@ -1690,6 +1691,8 @@ fn cabi_enum_payload_llvm(ty: &Ty, defs: TypeDefs<'_>) -> String {
         Ty::Option(_) if is_c_abi_nested_str_option_type(ty) => c_abi_nested_str_option_llvm_name(
             c_abi_nested_str_option_depth(ty).expect("nested str option depth"),
         ),
+        Ty::Option(_) if is_c_abi_list_option_type(ty) => "%T.COptionList".to_string(),
+        Ty::List(inner) if is_c_abi_list_element_type(inner) => "%T.CList".to_string(),
         Ty::Option(_) if is_c_abi_mixed_result_option_type(ty) => {
             "%T.COptionMixedResult".to_string()
         }
@@ -2072,6 +2075,17 @@ fn c_abi_uses_scalar_result(ty: &Ty) -> bool {
     }
 }
 
+/// True when a C-ABI signature or nested list/option/result shape contains
+/// any `List[...]` (D036, D455), requiring the `%T.CList` named type.
+fn c_abi_uses_list(ty: &Ty) -> bool {
+    match ty {
+        Ty::List(_) => true,
+        Ty::Option(inner) => c_abi_uses_list(inner),
+        Ty::Result(ok, err) => c_abi_uses_list(ok) || c_abi_uses_list(err),
+        _ => false,
+    }
+}
+
 /// True when a C-ABI signature or nested list/option shape contains
 /// `Option[List[...]]` (D102, D326), requiring the `%T.COptionList` named
 /// type.
@@ -2290,6 +2304,7 @@ fn enum_payload_side_contains_affine(ty: &Ty, defs: TypeDefs<'_>) -> bool {
         Ty::Enum(_) => is_c_abi_affine_user_enum_type(ty, defs),
         Ty::Struct(_) => is_c_abi_affine_struct_type(ty, defs),
         Ty::Tuple(_) => is_c_abi_affine_tuple_type(ty, defs),
+        Ty::List(_) => true,
         Ty::Option(inner) => enum_payload_side_contains_affine(inner, defs),
         Ty::Result(ok, err) => {
             enum_payload_side_contains_affine(ok, defs)
@@ -9029,6 +9044,10 @@ impl Codegen<'_> {
     fn emit_cabi_enum_shape_from_octo(&mut self, ty: &Ty, value: &str) -> String {
         match ty {
             Ty::Str => self.emit_cabi_cstr_from_octo(value),
+            Ty::List(_) => self.emit_cabi_list_from_octo(ty, value),
+            Ty::Option(_) if is_c_abi_list_option_type(ty) => {
+                self.emit_cabi_list_option_from_octo(ty, value)
+            }
             Ty::Option(_) if is_c_abi_str_option_type(ty) => {
                 self.emit_cabi_str_option_from_octo(ty, value)
             }
@@ -9125,6 +9144,14 @@ impl Codegen<'_> {
             Ty::Str => {
                 let cstr = self.emit_cabi_cstr_from_octo(value);
                 self.emit_cabi_cstr_words(&cstr)
+            }
+            Ty::List(_) => {
+                let converted = self.emit_cabi_list_from_octo(ty, value);
+                self.emit_cabi_clist_words(&converted)
+            }
+            Ty::Option(_) if is_c_abi_list_option_type(ty) => {
+                let converted = self.emit_cabi_list_option_from_octo(ty, value);
+                self.emit_cabi_coption_list_words(&converted)
             }
             Ty::Option(_) if is_c_abi_str_option_type(ty) => {
                 let converted = self.emit_cabi_str_option_from_octo(ty, value);
@@ -9243,6 +9270,10 @@ impl Codegen<'_> {
                 ));
                 s2
             }
+            Ty::List(_) => self.emit_octo_list_from_enum_words(ty, words),
+            Ty::Option(_) if is_c_abi_list_option_type(ty) => {
+                self.emit_octo_list_option_from_enum_words(ty, words)
+            }
             Ty::Option(_) if is_c_abi_str_option_type(ty) => {
                 let built = self.emit_coption_str_from_words(words);
                 self.emit_octo_str_option_from_cabi(ty, &built)
@@ -9350,6 +9381,10 @@ impl Codegen<'_> {
                     2,
                 ));
                 s2
+            }
+            Ty::List(_) => self.emit_octo_list_from_cabi(ty, value),
+            Ty::Option(_) if is_c_abi_list_option_type(ty) => {
+                self.emit_octo_list_option_from_cabi(ty, value)
             }
             Ty::Option(_) if is_c_abi_str_option_type(ty) => {
                 self.emit_octo_str_option_from_cabi(ty, value)
@@ -9598,11 +9633,93 @@ impl Codegen<'_> {
         let norm_tag = self.new_temp();
         self.ins(Instruction::select(
             norm_tag.clone(),
-            Value::from(is_some),
+            Value::from(is_some.clone()),
             Type::I64,
             Value::from("0"),
             Value::from("1"),
         ));
+        if enum_payload_side_contains_affine(inner_ty, self.defs) {
+            let some_label = self.new_label("octo_enumopt_some");
+            let none_label = self.new_label("octo_enumopt_none");
+            let merge_label = self.new_label("octo_enumopt_merge");
+            self.ins(Instruction::cond_br(
+                Value::from(is_some.clone()),
+                some_label.clone(),
+                none_label.clone(),
+            ));
+            self.begin_block(&some_label);
+            let inner_enum = self.emit_octo_enum_side_from_words(inner_ty, &raw_words);
+            let some_payload = self.new_temp();
+            self.ins(Instruction::insert_value(
+                some_payload.clone(),
+                Type::from(format!("%T.P_{}_0", key)),
+                Value::from("undef"),
+                Type::from(llvm_ty(inner_ty)),
+                Value::from(inner_enum),
+                0,
+            ));
+            let some_r0 = self.new_temp();
+            self.ins(Instruction::insert_value(
+                some_r0.clone(),
+                Type::from(ll.clone()),
+                Value::from("undef"),
+                Type::I64,
+                Value::from("0"),
+                0,
+            ));
+            let some_row = self.new_temp();
+            self.ins(Instruction::insert_value(
+                some_row.clone(),
+                Type::from(ll.clone()),
+                Value::from(some_r0),
+                Type::from(format!("%T.P_{}_0", key)),
+                Value::from(some_payload),
+                1,
+            ));
+            let some_exit = self.current_block.clone();
+            self.ins(Instruction::br(merge_label.clone()));
+            self.begin_block(&none_label);
+            let none_payload = self.new_temp();
+            self.ins(Instruction::insert_value(
+                none_payload.clone(),
+                Type::from(format!("%T.P_{}_0", key)),
+                Value::from("undef"),
+                Type::from(llvm_ty(inner_ty)),
+                Value::from("zeroinitializer"),
+                0,
+            ));
+            let none_r0 = self.new_temp();
+            self.ins(Instruction::insert_value(
+                none_r0.clone(),
+                Type::from(ll.clone()),
+                Value::from("undef"),
+                Type::I64,
+                Value::from("1"),
+                0,
+            ));
+            let none_row = self.new_temp();
+            self.ins(Instruction::insert_value(
+                none_row.clone(),
+                Type::from(ll.clone()),
+                Value::from(none_r0),
+                Type::from(format!("%T.P_{}_0", key)),
+                Value::from(none_payload),
+                1,
+            ));
+            let none_exit = self.current_block.clone();
+            self.ins(Instruction::br(merge_label.clone()));
+            self.begin_block(&merge_label);
+            let value = self.new_temp();
+            self.ins(Instruction::phi(
+                value.clone(),
+                Type::from(ll),
+                vec![
+                    (Value::from(some_row), some_exit),
+                    (Value::from(none_row), none_exit),
+                ],
+            ));
+            return value;
+        }
         let inner_enum = self.emit_octo_enum_side_from_words(inner_ty, &raw_words);
         let payload0 = self.new_temp();
         self.ins(Instruction::insert_value(
@@ -10478,6 +10595,175 @@ impl Codegen<'_> {
             1,
         ));
         c1
+    }
+
+    /// Flatten a `%T.CList { ptr, i64 }` row into a pointer word `(ptrtoint)`
+    /// plus its length word (D455).
+    fn emit_cabi_clist_words(&mut self, clist: &str) -> Vec<String> {
+        let ptr = self.new_temp();
+        self.ins(Instruction::extract_value(
+            ptr.clone(),
+            Type::named("%T.CList"),
+            Value::from(clist),
+            0,
+        ));
+        let len = self.new_temp();
+        self.ins(Instruction::extract_value(
+            len.clone(),
+            Type::named("%T.CList"),
+            Value::from(clist),
+            1,
+        ));
+        let ptr_word = self.new_temp();
+        self.ins(Instruction::ptrtoint(
+            ptr_word.clone(),
+            Value::from(ptr),
+            Type::I64,
+        ));
+        vec![ptr_word, len]
+    }
+
+    /// Build a `%T.CList { ptr, i64 }` row from a pointer word (via
+    /// `inttoptr`) plus its length word (D455).
+    fn emit_clist_from_words(&mut self, words: &[String]) -> String {
+        let ptr = self.new_temp();
+        self.ins(Instruction::inttoptr(
+            ptr.clone(),
+            Value::from(words[0].clone()),
+            Type::Ptr,
+        ));
+        let c0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c0.clone(),
+            Type::named("%T.CList"),
+            Value::from("undef"),
+            Type::Ptr,
+            Value::from(ptr),
+            0,
+        ));
+        let c1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            c1.clone(),
+            Type::named("%T.CList"),
+            Value::from(c0),
+            Type::I64,
+            Value::from(words[1].clone()),
+            1,
+        ));
+        c1
+    }
+
+    /// Flatten a `%T.COptionList { i64, %T.CList }` row into `[tag, ptr, len]`
+    /// words (D455).
+    fn emit_cabi_coption_list_words(&mut self, value: &str) -> Vec<String> {
+        let tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            tag.clone(),
+            Type::named("%T.COptionList"),
+            Value::from(value),
+            0,
+        ));
+        let clist = self.new_temp();
+        self.ins(Instruction::extract_value(
+            clist.clone(),
+            Type::named("%T.COptionList"),
+            Value::from(value),
+            1,
+        ));
+        let mut words = vec![tag];
+        words.extend(self.emit_cabi_clist_words(&clist));
+        words
+    }
+
+    /// Rebuild an internal list from flat C-list pointer/length words of an
+    /// enum-shaped payload side (D455), delegating directly to the same C-list
+    /// conversion used for list parameters. Callers convert only the active
+    /// `Option`/`Result` side, so inactive zeroed sides never reach this path.
+    fn emit_octo_list_from_enum_words(&mut self, list_ty: &Ty, words: &[String]) -> String {
+        let clist = self.emit_clist_from_words(words);
+        self.emit_octo_list_from_cabi(list_ty, &clist)
+    }
+
+    /// Rebuild an internal `Option[List[...]]` from `[tag, ptr, len]` words of
+    /// an enum-shaped payload side (D455), delegating the list payload to the
+    /// zero-length-safe `emit_octo_list_from_enum_words`.
+    fn emit_octo_list_option_from_enum_words(&mut self, ty: &Ty, words: &[String]) -> String {
+        let Ty::Option(inner) = ty else {
+            unreachable!("C ABI list option side conversion requires an option type");
+        };
+        let inner_ty = inner.as_ref();
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let list_ll = llvm_ty(inner_ty);
+        let is_some = self.new_temp();
+        self.ins(Instruction::icmp(
+            is_some.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(words[0].clone()),
+            Value::from("0"),
+        ));
+        let some_label = self.new_label("octo_listside_opt_some");
+        let none_label = self.new_label("octo_listside_opt_none");
+        let merge_label = self.new_label("octo_listside_opt_merge");
+        self.ins(Instruction::cond_br(
+            Value::from(is_some.clone()),
+            some_label.clone(),
+            none_label.clone(),
+        ));
+        self.begin_block(&some_label);
+        let converted = self.emit_octo_list_from_enum_words(inner_ty, &words[1..3]);
+        let some_exit = self.current_block.clone();
+        self.ins(Instruction::br(merge_label.clone()));
+        self.begin_block(&none_label);
+        let none_exit = self.current_block.clone();
+        self.ins(Instruction::br(merge_label.clone()));
+        self.begin_block(&merge_label);
+        let list_value = self.new_temp();
+        self.ins(Instruction::phi(
+            list_value.clone(),
+            Type::from(list_ll),
+            vec![
+                (Value::from(converted), some_exit),
+                (Value::from("zeroinitializer"), none_exit),
+            ],
+        ));
+        let norm_tag = self.new_temp();
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_some),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
+        let payload0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            payload0.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from("undef"),
+            Type::from(llvm_ty(inner_ty)),
+            Value::from(list_value),
+            0,
+        ));
+        let r0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r0.clone(),
+            Type::from(ll.clone()),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag),
+            0,
+        ));
+        let r1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r1.clone(),
+            Type::from(ll),
+            Value::from(r0),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(payload0),
+            1,
+        ));
+        r1
     }
 
     /// Flatten a `%T.CStr { ptr, i64 }` row into a pointer word `(ptrtoint)`
@@ -11988,11 +12274,132 @@ impl Codegen<'_> {
         let norm_tag = self.new_temp();
         self.ins(Instruction::select(
             norm_tag.clone(),
-            Value::from(is_ok),
+            Value::from(is_ok.clone()),
             Type::I64,
             Value::from("0"),
             Value::from("1"),
         ));
+        if enum_payload_side_contains_affine(ok_ty, self.defs)
+            || enum_payload_side_contains_affine(err_ty, self.defs)
+        {
+            let ok_label = self.new_label("octo_enumres_ok");
+            let err_label = self.new_label("octo_enumres_err");
+            let merge_label = self.new_label("octo_enumres_merge");
+            self.ins(Instruction::cond_br(
+                Value::from(is_ok),
+                ok_label.clone(),
+                err_label.clone(),
+            ));
+            self.begin_block(&ok_label);
+            let ok_enum = self.emit_octo_enum_side_from_words(ok_ty, &raw_words[..ok_words]);
+            let ok_payload0 = self.new_temp();
+            self.ins(Instruction::insert_value(
+                ok_payload0.clone(),
+                Type::from(format!("%T.P_{}_0", key)),
+                Value::from("undef"),
+                Type::from(llvm_ty(ok_ty)),
+                Value::from(ok_enum),
+                0,
+            ));
+            let ok_err_payload0 = self.new_temp();
+            self.ins(Instruction::insert_value(
+                ok_err_payload0.clone(),
+                Type::from(format!("%T.P_{}_1", key)),
+                Value::from("undef"),
+                Type::from(llvm_ty(err_ty)),
+                Value::from("zeroinitializer"),
+                0,
+            ));
+            let ok_r0 = self.new_temp();
+            self.ins(Instruction::insert_value(
+                ok_r0.clone(),
+                Type::from(ll.clone()),
+                Value::from("undef"),
+                Type::I64,
+                Value::from("0"),
+                0,
+            ));
+            let ok_r1 = self.new_temp();
+            self.ins(Instruction::insert_value(
+                ok_r1.clone(),
+                Type::from(ll.clone()),
+                Value::from(ok_r0),
+                Type::from(format!("%T.P_{}_0", key)),
+                Value::from(ok_payload0),
+                1,
+            ));
+            let ok_row = self.new_temp();
+            self.ins(Instruction::insert_value(
+                ok_row.clone(),
+                Type::from(ll.clone()),
+                Value::from(ok_r1),
+                Type::from(format!("%T.P_{}_1", key)),
+                Value::from(ok_err_payload0),
+                2,
+            ));
+            let ok_exit = self.current_block.clone();
+            self.ins(Instruction::br(merge_label.clone()));
+            self.begin_block(&err_label);
+            let err_enum = self.emit_octo_enum_side_from_words(err_ty, &raw_words[..err_words]);
+            let err_ok_payload0 = self.new_temp();
+            self.ins(Instruction::insert_value(
+                err_ok_payload0.clone(),
+                Type::from(format!("%T.P_{}_0", key)),
+                Value::from("undef"),
+                Type::from(llvm_ty(ok_ty)),
+                Value::from("zeroinitializer"),
+                0,
+            ));
+            let err_payload0 = self.new_temp();
+            self.ins(Instruction::insert_value(
+                err_payload0.clone(),
+                Type::from(format!("%T.P_{}_1", key)),
+                Value::from("undef"),
+                Type::from(llvm_ty(err_ty)),
+                Value::from(err_enum),
+                0,
+            ));
+            let err_r0 = self.new_temp();
+            self.ins(Instruction::insert_value(
+                err_r0.clone(),
+                Type::from(ll.clone()),
+                Value::from("undef"),
+                Type::I64,
+                Value::from("1"),
+                0,
+            ));
+            let err_r1 = self.new_temp();
+            self.ins(Instruction::insert_value(
+                err_r1.clone(),
+                Type::from(ll.clone()),
+                Value::from(err_r0),
+                Type::from(format!("%T.P_{}_0", key)),
+                Value::from(err_ok_payload0),
+                1,
+            ));
+            let err_row = self.new_temp();
+            self.ins(Instruction::insert_value(
+                err_row.clone(),
+                Type::from(ll.clone()),
+                Value::from(err_r1),
+                Type::from(format!("%T.P_{}_1", key)),
+                Value::from(err_payload0),
+                2,
+            ));
+            let err_exit = self.current_block.clone();
+            self.ins(Instruction::br(merge_label.clone()));
+            self.begin_block(&merge_label);
+            let value = self.new_temp();
+            self.ins(Instruction::phi(
+                value.clone(),
+                Type::from(ll),
+                vec![
+                    (Value::from(ok_row), ok_exit),
+                    (Value::from(err_row), err_exit),
+                ],
+            ));
+            return value;
+        }
         let ok_enum = self.emit_octo_enum_side_from_words(ok_ty, &raw_words[..ok_words]);
         let err_enum = self.emit_octo_enum_side_from_words(err_ty, &raw_words[..err_words]);
         let ok_payload0 = self.new_temp();

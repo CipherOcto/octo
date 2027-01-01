@@ -462,7 +462,11 @@ and D454 adds the shared `MustSet` meet-semilattice, reusable
 `dominators(successors, entry)` solver, and monotone `iterate(initial, transfer)`
 helper to `dataflow.rs`, migrating `Cfg::dominators`, the machine-IR verifier
 dominators, and the three borrow-checker loop fixed points onto the shared
-framework with unit tests and no behavior change.
+framework with unit tests and no behavior change, and D455 admits
+`Option[List[T]]` composite sides over C-ABI-safe list elements in nested
+enum-shaped `Option`/`Result` C-ABI rows (two-word list payloads, recursive
+affine-side and `%T.CList` emission, active-side LLVM enum conversion, owned
+list-depth threading, owned/LLVM parity, and 18 `wasm_d455_*` exports).
 
 The canonical pipeline is:
 
@@ -476,7 +480,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-31, current D454 suite):
+Measured on the current host (2027-01-01, current D455 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -496,13 +500,13 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 639 |
+| compiler unit tests | 641 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
 | trace cases | 48 |
 | prove cases | 240 |
-| wasm C exports | 677 |
+| wasm C exports | 695 |
 <!-- octo-dev counts end -->
 
 Self-contained verification commands:
@@ -3369,6 +3373,31 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   `Option[Option[Result[Option[Option[Option[Str]]], Int]]]` is
   `{opt, opt, res, opt, opt, opt, ptr, len}` for `Ok` and
   `{opt, opt, res, val, 0, 0, 0, 0}` for `Err`.
+- **`Option[List[T]]` enum-side pitfalls (D455):** an `Option[List[T]]`
+  side is admitted only over C-ABI-safe list elements; bare `List[...]` is
+  not a top-level enum-shaped `Result` side (`Result[List[Int], Str]` and
+  bare-list `Result` sides stay `E0009`). Keep `Ty::List` out of
+  `is_c_abi_safe_enum_composite_side` in `abi.rs`/`machine_ir.rs` and out of
+  `c_abi_scalar_enum_payload_ty` in `x86_64.rs`, while
+  `is_c_abi_safe_enum_option_side` admits `Option[List[T]]` with a
+  two-word payload width (`c_abi_enum_payload_c_words`/`_qwords`),
+  `cabi_enum_payload_type_tag` naming `List_<elem>`, and recursive
+  `c_abi_uses_list`/affine-side detection through lists and nested
+  `Option`/`Result`. LLVM C-to-internal enum conversion must branch on
+  affine-containing sides and convert only the active side with
+  `zeroinitializer` inactive payloads; otherwise an inactive list payload
+  corrupts the active `Str` payload. List↔enum helpers delegate to
+  `emit_clist_from_words` plus `emit_octo_list_from_cabi`. Owned export
+  wrappers must initialize `conv_temp_base`, and list conversion depth is
+  threaded through `emit_enum_side_from_c`/`emit_enum_side_to_c` and row
+  wrappers; D453's direct-`Str` row widening is generalized to affine-side
+  row widening. Wasm32 rows keep list payloads as two words (`ptr`, `len`)
+  with padded strides: 4-word `Result[Option[List[Int]], Str]` is
+  `{res,opt,ptr,len}` for `Ok(Some)` and `{res,ptr,len,0}` for `Err(Str)`;
+  6-word `Option[Result[Option[Option[Str]], Option[List[Int]]]]` is
+  `{opt,res,opt,opt,ptr,len}` for `Ok(Some(Some))` and
+  `{opt,res,opt,ptr,len,0}` for `Err(Some)`; host checks must free active
+  list buffers, each active `Str` pointer, and list-row buffers exactly once.
 - **Wide scalar struct C-ABI pitfalls (D416):** standalone and list-element
   scalar structs may have any non-empty `Int`/`Bool` field count, while
   `Option`/`Result` payloads and `List[Option[...]]`/`List[Result[...]]`
@@ -3537,8 +3566,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D454 is the latest recorded slice (C5.1 dataflow completion: shared
-`MustSet` meet-semilattice, reusable `dominators(successors, entry)`, monotone
+D455 is the latest recorded slice (nested enum-shaped `Option`/`Result`
+C-ABI compositions extended to `Option[List[T]]` composite sides over
+C-ABI-safe list elements: two-word list payloads, recursive affine-side and
+`%T.CList` emission, active-side LLVM enum conversion, owned list-depth
+threading, owned/LLVM parity, 18 `wasm_d455_*` exports, and refreshed
+snapshots), following D454 (C5.1 dataflow completion: shared `MustSet`
+meet-semilattice, reusable `dominators(successors, entry)`, monotone
 `iterate(initial, transfer)`, migration of `Cfg::dominators`, the machine-IR
 verifier dominators, and the three borrow-checker loop fixed points onto the
 shared framework with unit tests and no behavior change), following D453

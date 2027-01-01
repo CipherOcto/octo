@@ -1533,6 +1533,137 @@ export "C" def wasm_d453_b_echo(x: Result[Option[Option[Str]], Option[Option[Str
 export "C" def wasm_d453_c_echo(x: Option[Option[Result[Option[Option[Option[Str]]], Int]]]) -> Option[Option[Result[Option[Option[Option[Str]]], Int]]]:
     return x
 
+export "C" def wasm_d455_a_echo(x: Result[Option[List[Int]], Str]) -> Result[Option[List[Int]], Str]:
+    return x
+
+export "C" def wasm_d455_a_make(which: Int) -> Result[Option[List[Int]], Str]:
+    if which == 0:
+        xs: List[Int] = [1, 2, 3]
+        return Ok(Some(xs))
+    if which == 1:
+        return Err("ab" + "c")
+    o: Option[List[Int]] = None
+    return Ok(o)
+
+export "C" def wasm_d455_b_echo(x: Result[Option[Str], Option[List[Int]]]) -> Result[Option[Str], Option[List[Int]]]:
+    return x
+
+export "C" def wasm_d455_b_make(which: Int) -> Result[Option[Str], Option[List[Int]]]:
+    if which == 0:
+        return Ok(Some("hi" + "!"))
+    if which == 1:
+        xs: List[Int] = [7, 8]
+        return Err(Some(xs))
+    if which == 2:
+        o: Option[List[Int]] = None
+        return Err(o)
+    o: Option[Str] = None
+    return Ok(o)
+
+export "C" def wasm_d455_c_echo(x: Option[Result[Option[List[Int]], Str]]) -> Option[Result[Option[List[Int]], Str]]:
+    return x
+
+export "C" def wasm_d455_c_make(which: Int) -> Option[Result[Option[List[Int]], Str]]:
+    if which == 0:
+        xs: List[Int] = [3, 4]
+        r: Result[Option[List[Int]], Str] = Ok(Some(xs))
+        return Some(r)
+    if which == 1:
+        r: Result[Option[List[Int]], Str] = Err("z" + "z")
+        return Some(r)
+    if which == 2:
+        return None
+    o: Option[List[Int]] = None
+    r: Result[Option[List[Int]], Str] = Ok(o)
+    return Some(r)
+
+export "C" def wasm_d455_d_echo(x: Option[Result[Option[Option[Str]], Option[List[Int]]]]) -> Option[Result[Option[Option[Str]], Option[List[Int]]]]:
+    return x
+
+export "C" def wasm_d455_d_make(which: Int) -> Option[Result[Option[Option[Str]], Option[List[Int]]]]:
+    if which == 0:
+        s: Option[Str] = Some("q" + "q")
+        oo: Option[Option[Str]] = Some(s)
+        r: Result[Option[Option[Str]], Option[List[Int]]] = Ok(oo)
+        return Some(r)
+    if which == 1:
+        xs: List[Int] = [9, 1, 2]
+        r: Result[Option[Option[Str]], Option[List[Int]]] = Err(Some(xs))
+        return Some(r)
+    if which == 2:
+        return None
+    s: Option[Str] = None
+    oo: Option[Option[Str]] = Some(s)
+    r: Result[Option[Option[Str]], Option[List[Int]]] = Ok(oo)
+    return Some(r)
+
+export "C" def wasm_d455_e_echo(x: Result[Shape, Option[List[Int]]]) -> Result[Shape, Option[List[Int]]]:
+    return x
+
+export "C" def wasm_d455_e_make(which: Int) -> Result[Shape, Option[List[Int]]]:
+    if which == 0:
+        return Ok(Shape.Dot)
+    if which == 1:
+        return Ok(Shape.Circle(5))
+    if which == 2:
+        xs: List[Int] = [6]
+        return Err(Some(xs))
+    o: Option[List[Int]] = None
+    return Err(o)
+
+export "C" def wasm_d455_h_echo(x: Option[Option[List[Int]]]) -> Option[Option[List[Int]]]:
+    return x
+
+export "C" def wasm_d455_h_make(which: Int) -> Option[Option[List[Int]]]:
+    if which == 0:
+        xs: List[Int] = [2, 3]
+        o: Option[List[Int]] = Some(xs)
+        return Some(o)
+    if which == 1:
+        o: Option[List[Int]] = None
+        return Some(o)
+    return None
+
+export "C" def wasm_d455_j_echo(x: Result[Option[List[Str]], Option[List[Str]]]) -> Result[Option[List[Str]], Option[List[Str]]]:
+    return x
+
+export "C" def wasm_d455_j_make(which: Int) -> Result[Option[List[Str]], Option[List[Str]]]:
+    if which == 0:
+        xs: List[Str] = ["a" + "b", "c" + "de"]
+        return Ok(Some(xs))
+    if which == 1:
+        xs: List[Str] = ["xy" + "z"]
+        return Err(Some(xs))
+    o: Option[List[Str]] = None
+    return Ok(o)
+
+export "C" def wasm_d455_f_echo(xs: List[Result[Option[Str], Option[List[Int]]]]) -> List[Result[Option[Str], Option[List[Int]]]]:
+    return xs
+
+export "C" def wasm_d455_f_make() -> List[Result[Option[Str], Option[List[Int]]]]:
+    s: Option[Str] = Some("a" + "bc")
+    n: Option[Str] = None
+    ys: List[Int] = [5, 6]
+    r1: Result[Option[Str], Option[List[Int]]] = Ok(s)
+    r2: Result[Option[Str], Option[List[Int]]] = Err(Some(ys))
+    r3: Result[Option[Str], Option[List[Int]]] = Ok(n)
+    r4: Result[Option[Str], Option[List[Int]]] = Err(None)
+    rows: List[Result[Option[Str], Option[List[Int]]]] = [r1, r2, r3, r4]
+    return rows
+
+export "C" def wasm_d455_g_echo(xs: List[Result[Option[List[Int]], Str]]) -> List[Result[Option[List[Int]], Str]]:
+    return xs
+
+export "C" def wasm_d455_g_make() -> List[Result[Option[List[Int]], Str]]:
+    xs: List[Int] = [7, 8]
+    o: Option[List[Int]] = Some(xs)
+    r1: Result[Option[List[Int]], Str] = Ok(o)
+    r2: Result[Option[List[Int]], Str] = Err("q" + "rs")
+    n: Option[List[Int]] = None
+    r3: Result[Option[List[Int]], Str] = Ok(n)
+    rows: List[Result[Option[List[Int]], Str]] = [r1, r2, r3]
+    return rows
+
 export "C" def wasm_vec4_sum(x: Vector[Int, 4]) -> Int:
     return x.lane(0) + x.lane(1) + x.lane(2) + x.lane(3)
 

@@ -1255,7 +1255,12 @@ semantics, tests, and measurements.
      reusable `dominators(successors, entry)` solver, and monotone `iterate`
      helper to `dataflow.rs`, migrating `Cfg::dominators`, the machine-IR
      verifier dominators, and the three borrow-checker loop fixed points onto
-     the shared framework with unit tests and no behavior change.
+     the shared framework with unit tests and no behavior change, and D455
+     admits `Option[List[T]]` composite sides over C-ABI-safe list elements in
+     nested enum-shaped `Option`/`Result` C-ABI rows (with two-word list
+     payloads, recursive affine-side/list emission, active-side LLVM enum
+     conversion, owned list-depth threading, owned/LLVM differential fixtures,
+     18 `wasm_d455_*` exports, and refreshed snapshots).
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

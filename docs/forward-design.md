@@ -4118,7 +4118,14 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    `Result[Shape, Str]`, `Result[Rec, Str]`, and
    `Result[Vector[Int, 4], Str]`), including list rows, with single-path
    nested `Option` `None` construction and linear conversion across
-   LLVM/owned/wasm.
+   LLVM/owned/wasm; D455 admits `Option[List[T]]` composite sides over
+   C-ABI-safe list elements such as `Result[Option[List[Int]], Str]`,
+   `Option[Result[Option[List[Int]], Str]]`,
+   `Result[Option[Str], Option[List[Int]]]`, and
+   `Result[Option[List[Str]], Option[List[Str]]]`, including list rows, with
+   two-word list payloads, recursive affine-side/list emission, active-side
+   LLVM enum conversion, and owned list-depth threading; bare `List[...]`
+   sides remain rejected.
 2. **C9.2 widen parameter/return budgets across backends.** Add SysV stack
    argument/return handling through shared `FnAbi` descriptors in LLVM and
    owned wrappers/calls, keep wasm flattening consistent, and remove
@@ -4393,7 +4400,14 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    (echo/make/rows_echo for `Option[Result[Option[Option[Str]], Str]]`,
    echo for `Result[Option[Option[Str]], Option[Option[Str]]]`, and echo for
    `Option[Option[Result[Option[Option[Option[Str]]], Int]]]`) with host
-   checks and refreshed snapshots.
+   checks and refreshed snapshots; D455 adds 18 `wasm_d455_*` exports
+   (echo/make for `Result[Option[List[Int]], Str]`,
+   `Result[Option[Str], Option[List[Int]]]`,
+   `Option[Result[Option[List[Int]], Str]]`,
+   `Option[Result[Option[Option[Str]], Option[List[Int]]]]`,
+   `Result[Shape, Option[List[Int]]]`, `Option[Option[List[Int]]]`, and
+   `Result[Option[List[Str]], Option[List[Str]]]`, plus list-row echo/make
+   for the mixed `Result` shapes) with host checks and refreshed snapshots.
 
 ### C10 — Tooling, context interfaces, verification, benchmarks, and rollout
 

@@ -6910,6 +6910,728 @@ d452EchoCheck(
   7,
   0,
 );
+// D455: Option[List[T]] composite sides inside nested enum-shaped rows.
+function d455ReadInts(ptr, len) {
+  const base = Number(ptr);
+  return Array.from({ length: Number(len) }, (_, index) =>
+    Number(dv().getBigInt64(base + index * 8, true)),
+  );
+}
+function d455AllocInts(values) {
+  const ptr = e.octo_alloc(BigInt(values.length * 8));
+  values.forEach((value, index) => {
+    dv().setBigInt64(Number(ptr) + index * 8, BigInt(value), true);
+  });
+  return { ptr: Number(ptr), len: values.length };
+}
+function d455Decode(ptr, len) {
+  const n = Number(len);
+  if (n === 0) return "";
+  return decoder.decode(new Uint8Array(e.memory.buffer, Number(ptr), n));
+}
+function d455ReadStrList(ptr, len) {
+  const out = [];
+  for (let index = 0; index < Number(len); index += 1) {
+    const base = Number(ptr) + index * 16;
+    const sp = dv().getInt32(base, true);
+    const sl = Number(dv().getBigInt64(base + 8, true));
+    out.push(d455Decode(sp, sl));
+  }
+  return out;
+}
+function d455FreeStrList(ptr, len) {
+  for (let index = 0; index < Number(len); index += 1) {
+    const sp = dv().getInt32(Number(ptr) + index * 16, true);
+    freeActive(sp);
+  }
+  freeActive(Number(ptr));
+}
+function d455ReadRowsFromList(list, words) {
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    const base = list.ptr + index * words * 8;
+    rows.push(
+      Array.from({ length: words }, (_, word) =>
+        Number(dv().getBigInt64(base + word * 8, true)),
+      ),
+    );
+  }
+  return rows;
+}
+function d455EchoCheck(label, name, input, words, show, tagOf, expectedShow, expectedTags, freeRow) {
+  const out = e.octo_alloc(BigInt(words * 8));
+  e[name](out, ...input.map((value) => BigInt(value)));
+  const row = readCWordsRow(out, words);
+  const tags = tagOf(row);
+  const rendered = show(row);
+  check(tags === expectedTags && rendered === expectedShow, `${label} ${tags}|${rendered}`);
+  console.log(`wasm_${label}=${tags}|${rendered}`);
+  freeRow(row);
+  e.octo_free(out);
+}
+function d455MakeCheck(label, name, which, words, show, tagOf, expectedShow, expectedTags, freeRow) {
+  const out = e.octo_alloc(BigInt(words * 8));
+  e[name](out, BigInt(which));
+  const row = readCWordsRow(out, words);
+  const tags = tagOf(row);
+  const rendered = show(row);
+  check(tags === expectedTags && rendered === expectedShow, `${label} ${tags}|${rendered}`);
+  console.log(`wasm_${label}=${tags}|${rendered}`);
+  freeRow(row);
+  e.octo_free(out);
+}
+function d455RowsEchoCheck(label, name, inputRows, words, show, tagOf, expectedShow, expectedTags, freeRow) {
+  const out = e.octo_alloc(16n);
+  const ptr = d452AllocFixedRows(inputRows, words);
+  e[name](out, ptr, BigInt(inputRows.length));
+  const list = readCList(out);
+  const rows = d455ReadRowsFromList(list, words);
+  const tags = rows.map(tagOf).join(";");
+  const text = rows.map(show).join(";");
+  check(tags === expectedTags && text === expectedShow, `${label} ${tags}|${text}`);
+  console.log(`wasm_${label}=${tags}|${text}`);
+  for (const row of rows) freeRow(row);
+  freeActive(list.ptr);
+  e.octo_free(out);
+}
+function d455RowsMakeCheck(label, name, words, show, tagOf, expectedShow, expectedTags, freeRow) {
+  const out = e.octo_alloc(16n);
+  e[name](out);
+  const list = readCList(out);
+  const rows = d455ReadRowsFromList(list, words);
+  const tags = rows.map(tagOf).join(";");
+  const text = rows.map(show).join(";");
+  check(tags === expectedTags && text === expectedShow, `${label} ${tags}|${text}`);
+  console.log(`wasm_${label}=${tags}|${text}`);
+  for (const row of rows) freeRow(row);
+  freeActive(list.ptr);
+  e.octo_free(out);
+}
+const d455ATag = (w) => (w[0] === 0 ? `0:${w[1]}` : "1");
+function d455ShowA(w) {
+  if (w[0] === 0) {
+    if (w[1] === 0) return `ok:some:[${d455ReadInts(w[2], w[3]).join(",")}]`;
+    if (w[1] === 1) return "ok:none";
+    return `ok:rawopt:${w[1]}`;
+  }
+  if (w[0] === 1) return `err:${d455Decode(w[1], w[2])}`;
+  return `rawres:${w[0]}`;
+}
+function d455FreeA(w) {
+  if (w[0] === 0 && w[1] === 0) freeActive(w[2]);
+  if (w[0] === 1) freeActive(w[1]);
+}
+const d455BTag = (w) => `${w[0]}:${w[1]}`;
+function d455ShowB(w) {
+  if (w[0] === 0) {
+    if (w[1] === 0) return `ok:some:${d455Decode(w[2], w[3])}`;
+    if (w[1] === 1) return "ok:none";
+    return `ok:rawopt:${w[1]}`;
+  }
+  if (w[0] === 1) {
+    if (w[1] === 0) return `err:some:[${d455ReadInts(w[2], w[3]).join(",")}]`;
+    if (w[1] === 1) return "err:none";
+    return `err:rawopt:${w[1]}`;
+  }
+  return `rawres:${w[0]}`;
+}
+function d455FreeB(w) {
+  if (w[1] === 0) freeActive(w[2]);
+}
+const d455CTag = (w) => {
+  if (w[0] !== 0) return "1";
+  return w[1] === 0 ? `0:0:${w[2]}` : "0:1";
+};
+function d455ShowC(w) {
+  if (w[0] !== 0) return w[0] === 1 ? "none" : `rawopt:${w[0]}`;
+  if (w[1] === 0) {
+    if (w[2] === 0) return `some:ok:some:[${d455ReadInts(w[3], w[4]).join(",")}]`;
+    if (w[2] === 1) return "some:ok:none";
+    return `some:ok:rawopt:${w[2]}`;
+  }
+  if (w[1] === 1) return `some:err:${d455Decode(w[2], w[3])}`;
+  return `some:rawres:${w[1]}`;
+}
+function d455FreeC(w) {
+  if (w[0] === 0 && w[1] === 0 && w[2] === 0) freeActive(w[3]);
+  if (w[0] === 0 && w[1] === 1) freeActive(w[2]);
+}
+const d455DTag = (w) => {
+  if (w[0] !== 0) return "1";
+  if (w[1] === 0) return `0:0:${w[2]}:${w[3]}`;
+  return `0:1:${w[2]}`;
+};
+function d455ShowD(w) {
+  if (w[0] !== 0) return w[0] === 1 ? "none" : `rawopt:${w[0]}`;
+  if (w[1] === 0) {
+    if (w[2] === 0 && w[3] === 0) return `some:ok:some:some:${d455Decode(w[4], w[5])}`;
+    if (w[2] === 0 && w[3] === 1) return "some:ok:some:none";
+    if (w[2] === 1) return "some:ok:none";
+    return `some:ok:raw:${w[2]}:${w[3]}`;
+  }
+  if (w[1] === 1) {
+    if (w[2] === 0) return `some:err:some:[${d455ReadInts(w[3], w[4]).join(",")}]`;
+    if (w[2] === 1) return "some:err:none";
+    return `some:err:rawopt:${w[2]}`;
+  }
+  return `some:rawres:${w[1]}`;
+}
+function d455FreeD(w) {
+  if (w[0] === 0 && w[1] === 0 && w[2] === 0 && w[3] === 0) freeActive(w[4]);
+  if (w[0] === 0 && w[1] === 1 && w[2] === 0) freeActive(w[3]);
+}
+const d455ETag = (w) => `${w[0]}:${w[1]}`;
+function d455ShowE(w) {
+  if (w[0] === 0) {
+    if (w[1] === 0) return "ok:dot";
+    if (w[1] === 1) return `ok:circle:${w[2]}`;
+    if (w[1] === 2) return w[2] === 0 ? "ok:flag:false" : "ok:flag:true";
+    return `ok:raw:${w[1]}`;
+  }
+  if (w[0] === 1) {
+    if (w[1] === 0) return `err:some:[${d455ReadInts(w[2], w[3]).join(",")}]`;
+    if (w[1] === 1) return "err:none";
+    return `err:rawopt:${w[1]}`;
+  }
+  return `rawres:${w[0]}`;
+}
+function d455FreeE(w) {
+  if (w[0] === 1 && w[1] === 0) freeActive(w[2]);
+}
+const d455HTag = (w) => `${w[0]}:${w[1]}`;
+function d455ShowH(w) {
+  if (w[0] !== 0) return w[0] === 1 ? "none" : `rawopt:${w[0]}`;
+  if (w[1] === 0) return `some:some:[${d455ReadInts(w[2], w[3]).join(",")}]`;
+  if (w[1] === 1) return "some:none";
+  return `some:rawopt:${w[1]}`;
+}
+function d455FreeH(w) {
+  if (w[0] === 0 && w[1] === 0) freeActive(w[2]);
+}
+const d455JTag = (w) => `${w[0]}:${w[1]}`;
+function d455ShowJ(w) {
+  const strs = () => d455ReadStrList(w[2], w[3]).map((text) => `"${text}"`).join(",");
+  if (w[0] === 0) {
+    if (w[1] === 0) return `ok:some:[${strs()}]`;
+    if (w[1] === 1) return "ok:none";
+    return `ok:rawopt:${w[1]}`;
+  }
+  if (w[0] === 1) {
+    if (w[1] === 0) return `err:some:[${strs()}]`;
+    if (w[1] === 1) return "err:none";
+    return `err:rawopt:${w[1]}`;
+  }
+  return `rawres:${w[0]}`;
+}
+function d455FreeJ(w) {
+  if (w[1] === 0) d455FreeStrList(w[2], w[3]);
+}
+
+const d455AInts = d455AllocInts([1, 2, 3]);
+d455EchoCheck(
+  "d455_a_echo_ok_some",
+  "wasm_d455_a_echo",
+  [0, 0, d455AInts.ptr, d455AInts.len],
+  4,
+  d455ShowA,
+  d455ATag,
+  "ok:some:[1,2,3]",
+  "0:0",
+  d455FreeA,
+);
+const d455AStr = allocString("abc");
+d455EchoCheck(
+  "d455_a_echo_err",
+  "wasm_d455_a_echo",
+  [1, d455AStr.ptr, d455AStr.len, 0],
+  4,
+  d455ShowA,
+  d455ATag,
+  "err:abc",
+  "1",
+  d455FreeA,
+);
+d455EchoCheck(
+  "d455_a_echo_ok_none",
+  "wasm_d455_a_echo",
+  [0, 1, 0, 0],
+  4,
+  d455ShowA,
+  d455ATag,
+  "ok:none",
+  "0:1",
+  d455FreeA,
+);
+for (const [which, expectedShow, expectedTags] of [
+  [0, "ok:some:[1,2,3]", "0:0"],
+  [1, "err:abc", "1"],
+  [2, "ok:none", "0:1"],
+]) {
+  d455MakeCheck(
+    `d455_a_make${which}`,
+    "wasm_d455_a_make",
+    which,
+    4,
+    d455ShowA,
+    d455ATag,
+    expectedShow,
+    expectedTags,
+    d455FreeA,
+  );
+}
+
+const d455BStr = allocString("hi!");
+d455EchoCheck(
+  "d455_b_echo_ok_some",
+  "wasm_d455_b_echo",
+  [0, 0, d455BStr.ptr, d455BStr.len],
+  4,
+  d455ShowB,
+  d455BTag,
+  "ok:some:hi!",
+  "0:0",
+  d455FreeB,
+);
+d455EchoCheck(
+  "d455_b_echo_ok_none",
+  "wasm_d455_b_echo",
+  [0, 1, 0, 0],
+  4,
+  d455ShowB,
+  d455BTag,
+  "ok:none",
+  "0:1",
+  d455FreeB,
+);
+const d455BInts = d455AllocInts([7, 8]);
+d455EchoCheck(
+  "d455_b_echo_err_some",
+  "wasm_d455_b_echo",
+  [1, 0, d455BInts.ptr, d455BInts.len],
+  4,
+  d455ShowB,
+  d455BTag,
+  "err:some:[7,8]",
+  "1:0",
+  d455FreeB,
+);
+d455EchoCheck(
+  "d455_b_echo_err_none",
+  "wasm_d455_b_echo",
+  [1, 1, 0, 0],
+  4,
+  d455ShowB,
+  d455BTag,
+  "err:none",
+  "1:1",
+  d455FreeB,
+);
+for (const [which, expectedShow, expectedTags] of [
+  [0, "ok:some:hi!", "0:0"],
+  [1, "err:some:[7,8]", "1:0"],
+  [2, "err:none", "1:1"],
+  [3, "ok:none", "0:1"],
+]) {
+  d455MakeCheck(
+    `d455_b_make${which}`,
+    "wasm_d455_b_make",
+    which,
+    4,
+    d455ShowB,
+    d455BTag,
+    expectedShow,
+    expectedTags,
+    d455FreeB,
+  );
+}
+
+const d455CInts = d455AllocInts([3, 4]);
+d455EchoCheck(
+  "d455_c_echo_ok_some",
+  "wasm_d455_c_echo",
+  [0, 0, 0, d455CInts.ptr, d455CInts.len],
+  5,
+  d455ShowC,
+  d455CTag,
+  "some:ok:some:[3,4]",
+  "0:0:0",
+  d455FreeC,
+);
+const d455CStr = allocString("zz");
+d455EchoCheck(
+  "d455_c_echo_err",
+  "wasm_d455_c_echo",
+  [0, 1, d455CStr.ptr, d455CStr.len, 0],
+  5,
+  d455ShowC,
+  d455CTag,
+  "some:err:zz",
+  "0:1",
+  d455FreeC,
+);
+d455EchoCheck(
+  "d455_c_echo_ok_none",
+  "wasm_d455_c_echo",
+  [0, 0, 1, 0, 0],
+  5,
+  d455ShowC,
+  d455CTag,
+  "some:ok:none",
+  "0:0:1",
+  d455FreeC,
+);
+d455EchoCheck(
+  "d455_c_echo_none",
+  "wasm_d455_c_echo",
+  [1, 0, 0, 0, 0],
+  5,
+  d455ShowC,
+  d455CTag,
+  "none",
+  "1",
+  d455FreeC,
+);
+for (const [which, expectedShow, expectedTags] of [
+  [0, "some:ok:some:[3,4]", "0:0:0"],
+  [1, "some:err:zz", "0:1"],
+  [2, "none", "1"],
+  [3, "some:ok:none", "0:0:1"],
+]) {
+  d455MakeCheck(
+    `d455_c_make${which}`,
+    "wasm_d455_c_make",
+    which,
+    5,
+    d455ShowC,
+    d455CTag,
+    expectedShow,
+    expectedTags,
+    d455FreeC,
+  );
+}
+
+const d455DStr = allocString("qq");
+d455EchoCheck(
+  "d455_d_echo_ok_some_some",
+  "wasm_d455_d_echo",
+  [0, 0, 0, 0, d455DStr.ptr, d455DStr.len],
+  6,
+  d455ShowD,
+  d455DTag,
+  "some:ok:some:some:qq",
+  "0:0:0:0",
+  d455FreeD,
+);
+d455EchoCheck(
+  "d455_d_echo_ok_some_none",
+  "wasm_d455_d_echo",
+  [0, 0, 0, 1, 0, 0],
+  6,
+  d455ShowD,
+  d455DTag,
+  "some:ok:some:none",
+  "0:0:0:1",
+  d455FreeD,
+);
+d455EchoCheck(
+  "d455_d_echo_ok_none",
+  "wasm_d455_d_echo",
+  [0, 0, 1, 0, 0, 0],
+  6,
+  d455ShowD,
+  d455DTag,
+  "some:ok:none",
+  "0:0:1:0",
+  d455FreeD,
+);
+const d455DInts = d455AllocInts([9, 1, 2]);
+d455EchoCheck(
+  "d455_d_echo_err_some",
+  "wasm_d455_d_echo",
+  [0, 1, 0, d455DInts.ptr, d455DInts.len, 0],
+  6,
+  d455ShowD,
+  d455DTag,
+  "some:err:some:[9,1,2]",
+  "0:1:0",
+  d455FreeD,
+);
+d455EchoCheck(
+  "d455_d_echo_err_none",
+  "wasm_d455_d_echo",
+  [0, 1, 1, 0, 0, 0],
+  6,
+  d455ShowD,
+  d455DTag,
+  "some:err:none",
+  "0:1:1",
+  d455FreeD,
+);
+d455EchoCheck(
+  "d455_d_echo_none",
+  "wasm_d455_d_echo",
+  [1, 0, 0, 0, 0, 0],
+  6,
+  d455ShowD,
+  d455DTag,
+  "none",
+  "1",
+  d455FreeD,
+);
+for (const [which, expectedShow, expectedTags] of [
+  [0, "some:ok:some:some:qq", "0:0:0:0"],
+  [1, "some:err:some:[9,1,2]", "0:1:0"],
+  [2, "none", "1"],
+  [3, "some:ok:some:none", "0:0:0:1"],
+]) {
+  d455MakeCheck(
+    `d455_d_make${which}`,
+    "wasm_d455_d_make",
+    which,
+    6,
+    d455ShowD,
+    d455DTag,
+    expectedShow,
+    expectedTags,
+    d455FreeD,
+  );
+}
+
+d455EchoCheck(
+  "d455_e_echo_dot",
+  "wasm_d455_e_echo",
+  [0, 0, 0, 0],
+  4,
+  d455ShowE,
+  d455ETag,
+  "ok:dot",
+  "0:0",
+  d455FreeE,
+);
+d455EchoCheck(
+  "d455_e_echo_circle",
+  "wasm_d455_e_echo",
+  [0, 1, 5, 0],
+  4,
+  d455ShowE,
+  d455ETag,
+  "ok:circle:5",
+  "0:1",
+  d455FreeE,
+);
+const d455EInts = d455AllocInts([6]);
+d455EchoCheck(
+  "d455_e_echo_err_some",
+  "wasm_d455_e_echo",
+  [1, 0, d455EInts.ptr, d455EInts.len],
+  4,
+  d455ShowE,
+  d455ETag,
+  "err:some:[6]",
+  "1:0",
+  d455FreeE,
+);
+d455EchoCheck(
+  "d455_e_echo_err_none",
+  "wasm_d455_e_echo",
+  [1, 1, 0, 0],
+  4,
+  d455ShowE,
+  d455ETag,
+  "err:none",
+  "1:1",
+  d455FreeE,
+);
+for (const [which, expectedShow, expectedTags] of [
+  [0, "ok:dot", "0:0"],
+  [1, "ok:circle:5", "0:1"],
+  [2, "err:some:[6]", "1:0"],
+  [3, "err:none", "1:1"],
+]) {
+  d455MakeCheck(
+    `d455_e_make${which}`,
+    "wasm_d455_e_make",
+    which,
+    4,
+    d455ShowE,
+    d455ETag,
+    expectedShow,
+    expectedTags,
+    d455FreeE,
+  );
+}
+
+const d455HInts = d455AllocInts([2, 3]);
+d455EchoCheck(
+  "d455_h_echo_some_some",
+  "wasm_d455_h_echo",
+  [0, 0, d455HInts.ptr, d455HInts.len],
+  4,
+  d455ShowH,
+  d455HTag,
+  "some:some:[2,3]",
+  "0:0",
+  d455FreeH,
+);
+d455EchoCheck(
+  "d455_h_echo_some_none",
+  "wasm_d455_h_echo",
+  [0, 1, 0, 0],
+  4,
+  d455ShowH,
+  d455HTag,
+  "some:none",
+  "0:1",
+  d455FreeH,
+);
+d455EchoCheck(
+  "d455_h_echo_none",
+  "wasm_d455_h_echo",
+  [1, 0, 0, 0],
+  4,
+  d455ShowH,
+  d455HTag,
+  "none",
+  "1:0",
+  d455FreeH,
+);
+for (const [which, expectedShow, expectedTags] of [
+  [0, "some:some:[2,3]", "0:0"],
+  [1, "some:none", "0:1"],
+  [2, "none", "1:0"],
+]) {
+  d455MakeCheck(
+    `d455_h_make${which}`,
+    "wasm_d455_h_make",
+    which,
+    4,
+    d455ShowH,
+    d455HTag,
+    expectedShow,
+    expectedTags,
+    d455FreeH,
+  );
+}
+
+const d455JList = allocStrList(["ab", "cde"]);
+d455EchoCheck(
+  "d455_j_echo_ok_some",
+  "wasm_d455_j_echo",
+  [0, 0, d455JList.ptr, d455JList.len],
+  4,
+  d455ShowJ,
+  d455JTag,
+  'ok:some:["ab","cde"]',
+  "0:0",
+  d455FreeJ,
+);
+const d455JErrList = allocStrList(["xyz"]);
+d455EchoCheck(
+  "d455_j_echo_err_some",
+  "wasm_d455_j_echo",
+  [1, 0, d455JErrList.ptr, d455JErrList.len],
+  4,
+  d455ShowJ,
+  d455JTag,
+  'err:some:["xyz"]',
+  "1:0",
+  d455FreeJ,
+);
+d455EchoCheck(
+  "d455_j_echo_ok_none",
+  "wasm_d455_j_echo",
+  [0, 1, 0, 0],
+  4,
+  d455ShowJ,
+  d455JTag,
+  "ok:none",
+  "0:1",
+  d455FreeJ,
+);
+d455EchoCheck(
+  "d455_j_echo_err_none",
+  "wasm_d455_j_echo",
+  [1, 1, 0, 0],
+  4,
+  d455ShowJ,
+  d455JTag,
+  "err:none",
+  "1:1",
+  d455FreeJ,
+);
+for (const [which, expectedShow, expectedTags] of [
+  [0, 'ok:some:["ab","cde"]', "0:0"],
+  [1, 'err:some:["xyz"]', "1:0"],
+  [2, "ok:none", "0:1"],
+]) {
+  d455MakeCheck(
+    `d455_j_make${which}`,
+    "wasm_d455_j_make",
+    which,
+    4,
+    d455ShowJ,
+    d455JTag,
+    expectedShow,
+    expectedTags,
+    d455FreeJ,
+  );
+}
+
+const d455FStr = allocString("abc");
+const d455FInts = d455AllocInts([5, 6]);
+d455RowsEchoCheck(
+  "d455_f_rows_echo",
+  "wasm_d455_f_echo",
+  [
+    [0, 0, d455FStr.ptr, d455FStr.len],
+    [1, 0, d455FInts.ptr, d455FInts.len],
+    [0, 1, 0, 0],
+    [1, 1, 0, 0],
+  ],
+  4,
+  d455ShowB,
+  d455BTag,
+  "ok:some:abc;err:some:[5,6];ok:none;err:none",
+  "0:0;1:0;0:1;1:1",
+  d455FreeB,
+);
+d455RowsMakeCheck(
+  "d455_f_rows_make",
+  "wasm_d455_f_make",
+  4,
+  d455ShowB,
+  d455BTag,
+  "ok:some:abc;err:some:[5,6];ok:none;err:none",
+  "0:0;1:0;0:1;1:1",
+  d455FreeB,
+);
+const d455GInts = d455AllocInts([7, 8]);
+const d455GStr = allocString("qrs");
+d455RowsEchoCheck(
+  "d455_g_rows_echo",
+  "wasm_d455_g_echo",
+  [
+    [0, 0, d455GInts.ptr, d455GInts.len],
+    [1, d455GStr.ptr, d455GStr.len, 0],
+    [0, 1, 0, 0],
+  ],
+  4,
+  d455ShowA,
+  d455ATag,
+  "ok:some:[7,8];err:qrs;ok:none",
+  "0:0;1;0:1",
+  d455FreeA,
+);
+d455RowsMakeCheck(
+  "d455_g_rows_make",
+  "wasm_d455_g_make",
+  4,
+  d455ShowA,
+  d455ATag,
+  "ok:some:[7,8];err:qrs;ok:none",
+  "0:0;1;0:1",
+  d455FreeA,
+);
 const vecSum = e.wasm_vec4_sum(1n, 2n, 3n, 4n);
 check(vecSum === 10n, `vec4 sum ${vecSum}`);
 console.log(`wasm_vec4_sum=${vecSum}`);

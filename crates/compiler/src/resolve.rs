@@ -15457,8 +15457,8 @@ def secret() -> Int:
         assert_eq!(asymmetric.functions[0].ret_ty, ok_plain);
         assert_eq!(asymmetric.functions[1].ret_ty, plain_err);
         for bad in [
-            "extern \"C\":\n    def bad(x: Result[Option[Str], Option[List[Str]]]) -> Int\n\ndef main():\n    print(0)\n",
-            "extern \"C\":\n    def bad(xs: List[Result[Option[Str], Option[List[Str]]]]) -> Int\n\ndef main():\n    print(0)\n",
+            "extern \"C\":\n    def bad(x: Result[Option[Str], List[Str]]) -> Int\n\ndef main():\n    print(0)\n",
+            "extern \"C\":\n    def bad(xs: List[Result[Option[Str], List[Str]]]) -> Int\n\ndef main():\n    print(0)\n",
         ] {
             let diags = resolve_str(bad).unwrap_err();
             assert!(
@@ -15508,8 +15508,8 @@ def secret() -> Int:
         assert_eq!(hir.functions[0].ret_ty, ok_ty);
         assert_eq!(hir.functions[1].ret_ty, Ty::List(Box::new(err_ty)));
         for bad in [
-            "extern \"C\":\n    def bad(x: Option[Result[Option[Str], Option[List[Str]]]]) -> Int\n\ndef main():\n    print(0)\n",
-            "extern \"C\":\n    def bad(xs: List[Option[Result[Option[Str], Option[List[Str]]]]]) -> Int\n\ndef main():\n    print(0)\n",
+            "extern \"C\":\n    def bad(x: Option[Result[Option[Str], List[Str]]]) -> Int\n\ndef main():\n    print(0)\n",
+            "extern \"C\":\n    def bad(xs: List[Option[Result[Option[Str], List[Str]]]]) -> Int\n\ndef main():\n    print(0)\n",
         ] {
             let diags = resolve_str(bad).unwrap_err();
             assert!(
@@ -16208,6 +16208,64 @@ def secret() -> Int:
     }
 
     #[test]
+    fn resolves_c_abi_d455_list_side_compositions() {
+        let hir = resolve_str(
+            "enum Shape:\n    Dot\n\nextern \"C\":\n    def take_a(x: Result[Option[List[Int]], Str]) -> Result[Option[List[Int]], Str]\n    def take_b(x: Result[Option[Str], Option[List[Int]]]) -> Result[Option[Str], Option[List[Int]]]\n    def take_c(x: Option[Result[Option[List[Int]], Str]]) -> Option[Result[Option[List[Int]], Str]]\n    def take_d(x: Option[Result[Option[Option[Str]], Option[List[Int]]]]) -> Option[Result[Option[Option[Str]], Option[List[Int]]]]\n    def take_e(x: Result[Shape, Option[List[Int]]]) -> Result[Shape, Option[List[Int]]]\n    def take_f(xs: List[Result[Option[Str], Option[List[Int]]]]) -> List[Result[Option[Str], Option[List[Int]]]]\n    def take_g(x: Option[Option[List[Int]]]) -> Option[Option[List[Int]]]\n    def take_h(x: Result[Option[List[Str]], Option[List[Str]]]) -> Result[Option[List[Str]], Option[List[Str]]]\n\nexport \"C\" def give(x: Option[Result[Option[List[Int]], Str]]) -> Option[Result[Option[List[Int]], Str]]:\n    return x\n",
+        )
+        .unwrap();
+        let str_ty = Box::new(Ty::Str);
+        let int_ty = Box::new(Ty::Int);
+        let opt_list_int = || Ty::Option(Box::new(Ty::List(int_ty.clone())));
+        let opt_str = || Ty::Option(Box::new(Ty::Str));
+        let result_a = Ty::Result(Box::new(opt_list_int()), Box::new(Ty::Str));
+        let result_b = Ty::Result(Box::new(opt_str()), Box::new(opt_list_int()));
+        let opt_result_c = Ty::Option(Box::new(result_a.clone()));
+        let nested_d = Ty::Option(Box::new(Ty::Result(
+            Box::new(Ty::Option(Box::new(opt_str()))),
+            Box::new(opt_list_int()),
+        )));
+        let result_e = Ty::Result(
+            Box::new(Ty::Enum("Shape".to_string())),
+            Box::new(opt_list_int()),
+        );
+        let list_f = Ty::List(Box::new(result_b.clone()));
+        let opt_opt_list = Ty::Option(Box::new(opt_list_int()));
+        let opt_list_str = || Ty::Option(Box::new(Ty::List(Box::new(Ty::Str))));
+        let result_h = Ty::Result(Box::new(opt_list_str()), Box::new(opt_list_str()));
+        assert_eq!(hir.externs[0].params, vec![result_a.clone()]);
+        assert_eq!(hir.externs[0].ret_ty, result_a);
+        assert_eq!(hir.externs[1].params, vec![result_b.clone()]);
+        assert_eq!(hir.externs[1].ret_ty, result_b);
+        assert_eq!(hir.externs[2].params, vec![opt_result_c.clone()]);
+        assert_eq!(hir.externs[2].ret_ty, opt_result_c);
+        assert_eq!(hir.externs[3].params, vec![nested_d.clone()]);
+        assert_eq!(hir.externs[3].ret_ty, nested_d);
+        assert_eq!(hir.externs[4].params, vec![result_e.clone()]);
+        assert_eq!(hir.externs[4].ret_ty, result_e);
+        assert_eq!(hir.externs[5].params, vec![list_f.clone()]);
+        assert_eq!(hir.externs[5].ret_ty, list_f);
+        assert_eq!(hir.externs[6].params, vec![opt_opt_list.clone()]);
+        assert_eq!(hir.externs[6].ret_ty, opt_opt_list);
+        assert_eq!(hir.externs[7].params, vec![result_h.clone()]);
+        assert_eq!(hir.externs[7].ret_ty, result_h);
+        assert_eq!(hir.functions[0].ret_ty, opt_result_c);
+        let _ = str_ty;
+        for bad in [
+            "extern \"C\":\n    def bad(x: Result[List[Int], Int]) -> Int\n\ndef main():\n    print(0)\n",
+            "extern \"C\":\n    def bad(x: Result[Option[List[Int]], List[Int]]) -> Int\n\ndef main():\n    print(0)\n",
+            "extern \"C\":\n    def bad(x: Option[Result[Str, List[Int]]]) -> Int\n\ndef main():\n    print(0)\n",
+            "extern \"C\":\n    def bad(x: List[Result[Str, List[Int]]]) -> Int\n\ndef main():\n    print(0)\n",
+        ] {
+            let diags = resolve_str(bad).unwrap_err();
+            assert!(
+                diags.iter().any(|d| d.code == Code::Extern
+                    && d.message.contains("unsupported C ABI type")),
+                "{diags:?}"
+            );
+        }
+    }
+
+    #[test]
     fn resolves_c_abi_nested_struct_tuple_payload_compositions() {
         let hir = resolve_str(
             "struct Small:\n    a: Int\n    b: Bool\n\nstruct Aff:\n    name: Str\n    n: Int\n\nextern \"C\":\n    def take_oo(x: Option[Option[Small]]) -> Result[Option[Aff], Small]\n    def take_res(x: Result[Option[Aff], Small]) -> Option[Result[(Int, Bool), (Int, Str)]]\n    def take_rows(xs: List[Option[Option[Aff]]]) -> List[Result[Option[(Int, Str)], Aff]]\n    def take_opt_list(x: Option[List[Option[(Bool, Int)]]]) -> Option[List[Result[Small, (Int, Str)]]]\n\nexport \"C\" def give(x: Result[Option[Aff], (Int, Str)]) -> Result[Option[Aff], (Int, Str)]:\n    return x\n",
@@ -16702,7 +16760,7 @@ def secret() -> Int:
     #[test]
     fn resolves_c_abi_mixed_plain_user_struct_results() {
         let hir = resolve_str(
-            "struct Rec:\n    id: Int\n    name: Str\n\nstruct Small:\n    v: Int\n\nextern \"C\":\n    def take_a(x: Result[Rec, Int]) -> Result[Rec, Int]\n    def take_b(x: Result[Bool, Small]) -> Result[Bool, Small]\n    def take_c(x: Result[Small, Bool]) -> Result[Small, Bool]\n    def take_rows(xs: List[Result[Small, Int]]) -> List[Result[Small, Int]]\n    def take_nested(xs: List[List[Result[Rec, Bool]]]) -> List[List[Result[Rec, Bool]]]\n    def take_opt_list(x: Option[List[Result[Int, Small]]]) -> Option[List[Result[Int, Small]]]\n\nexport \"C\" def give_a(x: Result[Rec, Int]) -> Result[Rec, Int]:\n    return x\n\nexport \"C\" def give_rows(xs: List[Result[Bool, Small]]) -> List[Result[Bool, Small]]:\n    return xs\n",
+            "struct Rec:\n    id: Int\n    name: Str\n\nstruct Small:\n    v: Int\n\nextern \"C\":\n    def take_a(x: Result[Rec, Int]) -> Result[Rec, Int]\n    def take_b(x: Result[Bool, Small]) -> Result[Bool, Small]\n    def take_c(x: Result[Small, Bool]) -> Result[Small, Bool]\n    def take_rows(xs: List[Result[Small, Int]]) -> List[Result[Small, Int]]\n    def take_nested(xs: List[List[Result[Rec, Bool]]]) -> List[List[Result[Rec, Bool]]]\n    def take_opt_list(x: Option[List[Result[Int, Small]]]) -> Option[List[Result[Int, Small]]]\n    def take_d(x: Result[Option[List[Int]], Rec]) -> Result[Option[List[Int]], Rec]\n\nexport \"C\" def give_a(x: Result[Rec, Int]) -> Result[Rec, Int]:\n    return x\n\nexport \"C\" def give_rows(xs: List[Result[Bool, Small]]) -> List[Result[Bool, Small]]:\n    return xs\n",
         )
         .unwrap();
         let rec = Ty::Struct("Rec".to_string());
@@ -16740,9 +16798,16 @@ def secret() -> Int:
                 Box::new(small)
             )))))]
         );
+        assert_eq!(
+            hir.externs[6].params,
+            vec![Ty::Result(
+                Box::new(Ty::Option(Box::new(Ty::List(Box::new(Ty::Int))))),
+                Box::new(rec.clone())
+            )]
+        );
         for bad in [
             "struct Rec:\n    id: Int\n    name: Str\n\nextern \"C\":\n    def bad(x: Result[Rec, List[Int]]) -> Int\n\ndef main():\n    print(0)\n",
-            "struct Rec:\n    id: Int\n    name: Str\n\nextern \"C\":\n    def bad(x: Result[Option[List[Int]], Rec]) -> Int\n\ndef main():\n    print(0)\n",
+            "struct Rec:\n    id: Int\n    name: Str\n\nextern \"C\":\n    def bad(x: Result[List[Int], Rec]) -> Int\n\ndef main():\n    print(0)\n",
         ] {
             let diags = resolve_str(bad).unwrap_err();
             assert!(

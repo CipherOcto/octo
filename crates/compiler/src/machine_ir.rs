@@ -576,6 +576,7 @@ fn is_c_abi_safe_enum_option_side(ty: &Type) -> bool {
         Type::Struct { .. } if is_c_abi_struct_payload(current) => true,
         Type::Tuple(_) if is_c_abi_tuple_payload(current) => true,
         Type::Vector { .. } if is_c_abi_scalar_vector(current) => true,
+        Type::List(inner) if is_c_abi_list_elem(inner) => true,
         _ => false,
     }
 }
@@ -688,6 +689,7 @@ fn is_c_abi_affine_user_enum_payload(ty: &Type) -> bool {
             Type::Enum { .. } => is_c_abi_affine_user_enum(ty),
             Type::Struct { .. } => is_c_abi_affine_struct(ty),
             Type::Tuple(_) => is_c_abi_affine_tuple(ty),
+            Type::List(_) => true,
             Type::Option(inner) => side_contains_affine_enum(inner.as_ref()),
             Type::Result(ok, err) => {
                 side_contains_affine_enum(ok.as_ref()) || side_contains_affine_enum(err.as_ref())
@@ -4802,6 +4804,13 @@ mod tests {
                 AbiClass::List,
                 true,
             ),
+            (
+                Type::Option(Box::new(Type::Option(Box::new(Type::List(Box::new(
+                    Type::Int,
+                )))))),
+                AbiClass::EnumOption,
+                true,
+            ),
         ] {
             let sig = Function {
                 symbol: "octo_fn_nested_struct_tuple_payload".to_string(),
@@ -4826,15 +4835,12 @@ mod tests {
                 assert_eq!(sig.ret_ownership, AbiOwnership::Copy);
             }
         }
-        for bad in [
-            Type::Option(Box::new(Type::Option(Box::new(Type::List(Box::new(
-                Type::Int,
-            )))))),
-            Type::Option(Box::new(Type::Option(Box::new(Type::Struct {
+        for bad in [Type::Option(Box::new(Type::Option(Box::new(
+            Type::Struct {
                 name: "Bad".to_string(),
                 fields: vec![Type::List(Box::new(Type::Str))],
-            })))),
-        ] {
+            },
+        ))))] {
             let sig = Function {
                 symbol: "octo_fn_bad_nested_payload".to_string(),
                 entry: 0,
@@ -5453,6 +5459,95 @@ mod tests {
             }],
         };
         assert!(unsupported.export_signature(AbiFlavor::C, "vec").is_err());
+    }
+
+    #[test]
+    fn classifies_list_side_export_abi_signatures() {
+        let list_int = Type::List(Box::new(Type::Int));
+        let opt_list_int = Type::Option(Box::new(list_int.clone()));
+        let opt_str = Type::Option(Box::new(Type::Str));
+        let opt_opt_str = Type::Option(Box::new(opt_str.clone()));
+        let result_a = Type::Result(Box::new(opt_list_int.clone()), Box::new(Type::Str));
+        let result_b = Type::Result(Box::new(opt_str), Box::new(opt_list_int.clone()));
+        let opt_result_c = Type::Option(Box::new(result_a));
+        let opt_result_d = Type::Option(Box::new(Type::Result(
+            Box::new(opt_opt_str),
+            Box::new(opt_list_int.clone()),
+        )));
+        let opt_opt_list = Type::Option(Box::new(opt_list_int.clone()));
+        let list_str = Type::List(Box::new(Type::Str));
+        let result_sym = Type::Result(
+            Box::new(Type::Option(Box::new(list_str.clone()))),
+            Box::new(Type::Option(Box::new(list_str))),
+        );
+        let list_result_f = Type::List(Box::new(result_b));
+        for (ty, class) in [
+            (result_a_for_class(), AbiClass::EnumResult),
+            (
+                Type::Result(
+                    Box::new(Type::Option(Box::new(Type::Str))),
+                    Box::new(opt_list_int.clone()),
+                ),
+                AbiClass::EnumResult,
+            ),
+            (opt_result_c, AbiClass::EnumOption),
+            (opt_result_d, AbiClass::EnumOption),
+            (opt_opt_list, AbiClass::EnumOption),
+            (result_sym, AbiClass::EnumResult),
+            (list_result_f, AbiClass::List),
+        ] {
+            let function = Function {
+                symbol: "octo_fn_list_side".to_string(),
+                entry: 0,
+                params: vec![(VReg(0), ty.clone())],
+                ret_ty: ty,
+                blocks: vec![Block {
+                    id: 0,
+                    insts: Vec::new(),
+                    terminator: Terminator::Return(None),
+                }],
+            };
+            let sig = function
+                .export_signature(AbiFlavor::C, "list_side")
+                .expect("D455 list side C signature");
+            assert_eq!(sig.params[0].abi_class, class);
+            assert_eq!(sig.ret_class, class);
+            assert_eq!(sig.params[0].ownership, AbiOwnership::Owned);
+            assert_eq!(sig.ret_ownership, AbiOwnership::CallerOwned);
+        }
+        for bad in [
+            Type::Result(Box::new(list_int.clone()), Box::new(Type::Int)),
+            Type::Result(Box::new(opt_list_int.clone()), Box::new(list_int)),
+            Type::Option(Box::new(Type::Result(
+                Box::new(Type::Str),
+                Box::new(Type::List(Box::new(Type::Int))),
+            ))),
+        ] {
+            let function = Function {
+                symbol: "octo_fn_bad_list_side".to_string(),
+                entry: 0,
+                params: vec![(VReg(0), bad.clone())],
+                ret_ty: Type::Unit,
+                blocks: vec![Block {
+                    id: 0,
+                    insts: Vec::new(),
+                    terminator: Terminator::Return(None),
+                }],
+            };
+            assert!(
+                function
+                    .export_signature(AbiFlavor::C, "bad_list_side")
+                    .is_err(),
+                "{bad:?}"
+            );
+        }
+    }
+
+    fn result_a_for_class() -> Type {
+        Type::Result(
+            Box::new(Type::Option(Box::new(Type::List(Box::new(Type::Int))))),
+            Box::new(Type::Str),
+        )
     }
 
     #[test]

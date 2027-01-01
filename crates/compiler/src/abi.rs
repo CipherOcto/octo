@@ -897,6 +897,7 @@ pub(crate) fn is_c_abi_safe_enum_option_side(ty: &Ty) -> bool {
         Ty::Enum(_) | Ty::Struct(_) => true,
         Ty::Tuple(_) if is_c_abi_tuple_type(current) => true,
         Ty::Vector(..) if is_c_abi_scalar_vector_type(current) => true,
+        Ty::List(inner) if is_c_abi_list_element_type(inner) => true,
         _ => false,
     }
 }
@@ -1367,6 +1368,7 @@ pub(crate) fn c_abi_enum_payload_c_words(ty: &Ty, defs: TypeDefs<'_>) -> Option<
             let err_words = c_abi_enum_payload_c_words(err, defs)?;
             Some(1 + ok_words.max(err_words))
         }
+        Ty::List(inner) if is_c_abi_list_element_type(inner) => Some(2),
         _ => None,
     }
 }
@@ -2723,6 +2725,53 @@ mod tests {
         assert_eq!(
             c_abi_class(&result(option(shape.clone()), Ty::Str)),
             CAbiClass::EnumResult
+        );
+        // D455: Option[List[T]] composite sides compose with enum-shaped
+        // payload sides, including nested Option chains and Result pairs.
+        let opt_list_int = option(list(Ty::Int));
+        assert_eq!(
+            c_abi_class(&result(opt_list_int.clone(), Ty::Str)),
+            CAbiClass::EnumResult
+        );
+        assert_eq!(c_abi_enum_payload_c_words(&opt_list_int, defs), Some(3));
+        assert_eq!(
+            c_abi_enum_result_c_words(&result(opt_list_int.clone(), Ty::Str), defs),
+            Some(4)
+        );
+        assert_eq!(
+            c_abi_class(&option(result(
+                option(option(Ty::Str)),
+                opt_list_int.clone()
+            ))),
+            CAbiClass::EnumOption
+        );
+        assert_eq!(
+            c_abi_enum_option_c_words(
+                &option(result(option(option(Ty::Str)), opt_list_int.clone())),
+                defs
+            ),
+            Some(6)
+        );
+        assert_eq!(
+            c_abi_class(&option(option(list(Ty::Int)))),
+            CAbiClass::EnumOption
+        );
+        assert_eq!(
+            c_abi_enum_option_c_words(&option(option(list(Ty::Int))), defs),
+            Some(4)
+        );
+        assert_eq!(
+            c_abi_class(&result(option(list(Ty::Str)), option(list(Ty::Str)))),
+            CAbiClass::EnumResult
+        );
+        assert_eq!(
+            c_abi_class(&result(option(shape.clone()), opt_list_int.clone())),
+            CAbiClass::EnumResult
+        );
+        // Bare List sides remain unsupported outside Option[List] composition.
+        assert_eq!(
+            c_abi_class(&result(list(Ty::Int), Ty::Int)),
+            CAbiClass::Unsupported
         );
         assert_eq!(
             c_abi_class(&option(option(option(option(option(Ty::Int)))))),
@@ -4423,10 +4472,14 @@ mod tests {
             );
             assert!(is_c_abi_type(&ok_str_side), "{ok_str_side:?}");
         }
-        for bad in [
-            result(rec.clone(), option(list(Ty::Int))),
-            result(list(rec.clone()), Ty::Int),
-        ] {
+        let rec_opt_list = result(rec.clone(), option(list(Ty::Int)));
+        assert_eq!(
+            c_abi_class(&rec_opt_list),
+            CAbiClass::EnumResult,
+            "{rec_opt_list:?}"
+        );
+        assert!(is_c_abi_type(&rec_opt_list), "{rec_opt_list:?}");
+        for bad in [result(list(rec.clone()), Ty::Int)] {
             assert_eq!(c_abi_class(&bad), CAbiClass::Unsupported, "{bad:?}");
             assert!(!is_c_abi_type(&bad), "{bad:?}");
         }
@@ -4470,8 +4523,7 @@ mod tests {
             assert!(is_c_abi_type(&list_ty), "{list_ty:?}");
         }
         for bad in [
-            option(option(list(Ty::Int))),
-            result(option(option(list(Ty::Str))), Ty::Int),
+            result(option(list(Ty::Int)), list(Ty::Str)),
             option(option(Ty::Tuple(vec![Ty::Int]))),
         ] {
             assert_eq!(c_abi_class(&bad), CAbiClass::Unsupported, "{bad:?}");

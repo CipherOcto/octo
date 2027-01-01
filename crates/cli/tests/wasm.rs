@@ -244,7 +244,7 @@ fn wasm_ir_snapshot_and_usage_errors() {
     assert_eq!(emitted, expected, "wasm IR snapshot mismatch");
     assert!(emitted.contains("target triple = \"wasm32-unknown-unknown\""));
     assert!(emitted.contains("\"wasm-export-name\"=\"wasm_add\""));
-    assert!(emitted.contains("@llvm.used = appending global [677 x ptr]"));
+    assert!(emitted.contains("@llvm.used = appending global [695 x ptr]"));
     assert!(!emitted.contains("target triple = \"x86_64"));
 
     let alias = octo()

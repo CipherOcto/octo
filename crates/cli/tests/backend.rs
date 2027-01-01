@@ -39682,3 +39682,475 @@ fn main() {
     assert_eq!(stdout(&owned_ran), expected);
     assert_eq!(stdout(&llvm_ran), expected);
 }
+
+#[test]
+fn owned_library_exports_d455_list_side_compositions_and_lists() {
+    let temp = TempDir::new("library-d455-list-sides");
+    let source = temp.path().join("owned_d455_list_sides.octo");
+    fs::write(&source, r#"enum Shape:
+    Dot
+    Circle(Int)
+
+export "C" def a_echo(x: Result[Option[List[Int]], Str]) -> Result[Option[List[Int]], Str]:
+    return x
+
+export "C" def a_make(which: Int) -> Result[Option[List[Int]], Str]:
+    if which == 0:
+        xs: List[Int] = [1, 2, 3]
+        return Ok(Some(xs))
+    if which == 1:
+        return Err("ab" + "c")
+    o: Option[List[Int]] = None
+    return Ok(o)
+
+export "C" def a_code(x: Result[Option[List[Int]], Str]) -> Int:
+    match x:
+        case Ok(o):
+            match o:
+                case Some(xs):
+                    return 10 + len(xs) + xs[0] + xs[len(xs) - 1]
+                case None:
+                    return 2
+        case Err(e):
+            return 100 + len(e)
+
+export "C" def b_echo(x: Result[Option[Str], Option[List[Int]]]) -> Result[Option[Str], Option[List[Int]]]:
+    return x
+
+export "C" def b_make(which: Int) -> Result[Option[Str], Option[List[Int]]]:
+    if which == 0:
+        return Ok(Some("hi" + "!"))
+    if which == 1:
+        xs: List[Int] = [7, 8]
+        return Err(Some(xs))
+    if which == 2:
+        o: Option[List[Int]] = None
+        return Err(o)
+    o: Option[Str] = None
+    return Ok(o)
+
+export "C" def b_code(x: Result[Option[Str], Option[List[Int]]]) -> Int:
+    match x:
+        case Ok(o):
+            match o:
+                case Some(s):
+                    return 20 + len(s)
+                case None:
+                    return 21
+        case Err(o):
+            match o:
+                case Some(xs):
+                    return 30 + len(xs) + xs[0]
+                case None:
+                    return 31
+
+export "C" def c_echo(x: Option[Result[Option[List[Int]], Str]]) -> Option[Result[Option[List[Int]], Str]]:
+    return x
+
+export "C" def c_make(which: Int) -> Option[Result[Option[List[Int]], Str]]:
+    if which == 0:
+        xs: List[Int] = [3, 4]
+        r: Result[Option[List[Int]], Str] = Ok(Some(xs))
+        return Some(r)
+    if which == 1:
+        r: Result[Option[List[Int]], Str] = Err("z" + "z")
+        return Some(r)
+    if which == 2:
+        return None
+    o: Option[List[Int]] = None
+    r: Result[Option[List[Int]], Str] = Ok(o)
+    return Some(r)
+
+export "C" def c_code(x: Option[Result[Option[List[Int]], Str]]) -> Int:
+    match x:
+        case Some(r):
+            match r:
+                case Ok(o):
+                    match o:
+                        case Some(xs):
+                            return 40 + len(xs) + xs[0]
+                        case None:
+                            return 42
+                case Err(e):
+                    return 50 + len(e)
+        case None:
+            return 1
+
+export "C" def d_echo(x: Option[Result[Option[Option[Str]], Option[List[Int]]]]) -> Option[Result[Option[Option[Str]], Option[List[Int]]]]:
+    return x
+
+export "C" def d_make(which: Int) -> Option[Result[Option[Option[Str]], Option[List[Int]]]]:
+    if which == 0:
+        s: Option[Str] = Some("q" + "q")
+        oo: Option[Option[Str]] = Some(s)
+        r: Result[Option[Option[Str]], Option[List[Int]]] = Ok(oo)
+        return Some(r)
+    if which == 1:
+        xs: List[Int] = [9, 1, 2]
+        r: Result[Option[Option[Str]], Option[List[Int]]] = Err(Some(xs))
+        return Some(r)
+    if which == 2:
+        return None
+    s: Option[Str] = None
+    oo: Option[Option[Str]] = Some(s)
+    r: Result[Option[Option[Str]], Option[List[Int]]] = Ok(oo)
+    return Some(r)
+
+export "C" def d_code(x: Option[Result[Option[Option[Str]], Option[List[Int]]]]) -> Int:
+    match x:
+        case Some(r):
+            match r:
+                case Ok(oo):
+                    match oo:
+                        case Some(s):
+                            match s:
+                                case Some(text):
+                                    return 70 + len(text)
+                                case None:
+                                    return 72
+                        case None:
+                            return 73
+                case Err(o):
+                    match o:
+                        case Some(xs):
+                            return 80 + len(xs) + xs[1]
+                        case None:
+                            return 82
+        case None:
+            return 1
+
+export "C" def e_echo(x: Result[Shape, Option[List[Int]]]) -> Result[Shape, Option[List[Int]]]:
+    return x
+
+export "C" def e_make(which: Int) -> Result[Shape, Option[List[Int]]]:
+    if which == 0:
+        return Ok(Shape.Dot)
+    if which == 1:
+        xs: List[Int] = [6]
+        return Err(Some(xs))
+    o: Option[List[Int]] = None
+    return Err(o)
+
+export "C" def e_code(x: Result[Shape, Option[List[Int]]]) -> Int:
+    match x:
+        case Ok(s):
+            match s:
+                case Shape.Dot:
+                    return 90
+                case Shape.Circle(n):
+                    return 90 + n
+        case Err(o):
+            match o:
+                case Some(xs):
+                    return 600 + len(xs) + xs[0]
+                case None:
+                    return 601
+
+export "C" def h_echo(x: Option[Option[List[Int]]]) -> Option[Option[List[Int]]]:
+    return x
+
+export "C" def h_make(which: Int) -> Option[Option[List[Int]]]:
+    if which == 0:
+        xs: List[Int] = [2, 3]
+        o: Option[List[Int]] = Some(xs)
+        return Some(o)
+    if which == 1:
+        o: Option[List[Int]] = None
+        return Some(o)
+    return None
+
+export "C" def h_code(x: Option[Option[List[Int]]]) -> Int:
+    match x:
+        case Some(o):
+            match o:
+                case Some(xs):
+                    return 60 + len(xs) + xs[0]
+                case None:
+                    return 62
+        case None:
+            return 1
+
+export "C" def j_echo(x: Result[Option[List[Str]], Option[List[Str]]]) -> Result[Option[List[Str]], Option[List[Str]]]:
+    return x
+
+export "C" def j_make(which: Int) -> Result[Option[List[Str]], Option[List[Str]]]:
+    if which == 0:
+        xs: List[Str] = ["a" + "b", "c" + "de"]
+        return Ok(Some(xs))
+    if which == 1:
+        xs: List[Str] = ["xy" + "z"]
+        return Err(Some(xs))
+    o: Option[List[Str]] = None
+    return Ok(o)
+
+export "C" def j_code(x: Result[Option[List[Str]], Option[List[Str]]]) -> Int:
+    match x:
+        case Ok(o):
+            match o:
+                case Some(xs):
+                    total: Int = 0
+                    i: Int = 0
+                    while i < len(xs):
+                        total = total + len(xs[i].clone())
+                        i = i + 1
+                    return 300 + total
+                case None:
+                    return 301
+        case Err(o):
+            match o:
+                case Some(xs):
+                    return 400 + len(xs[0].clone())
+                case None:
+                    return 401
+
+export "C" def f_echo(xs: List[Result[Option[Str], Option[List[Int]]]]) -> List[Result[Option[Str], Option[List[Int]]]]:
+    return xs
+
+export "C" def f_make() -> List[Result[Option[Str], Option[List[Int]]]]:
+    s: Option[Str] = Some("a" + "bc")
+    n: Option[Str] = None
+    ys: List[Int] = [5, 6]
+    r1: Result[Option[Str], Option[List[Int]]] = Ok(s)
+    r2: Result[Option[Str], Option[List[Int]]] = Err(Some(ys))
+    r3: Result[Option[Str], Option[List[Int]]] = Ok(n)
+    r4: Result[Option[Str], Option[List[Int]]] = Err(None)
+    rows: List[Result[Option[Str], Option[List[Int]]]] = [r1, r2, r3, r4]
+    return rows
+
+export "C" def f_code(xs: List[Result[Option[Str], Option[List[Int]]]]) -> Int:
+    total: Int = 0
+    i: Int = 0
+    while i < len(xs):
+        match xs[i].clone():
+            case Ok(o):
+                match o:
+                    case Some(s):
+                        total = total + len(s)
+                    case None:
+                        total = total + 100
+            case Err(o):
+                match o:
+                    case Some(ys):
+                        total = total + 10 * len(ys) + ys[0]
+                    case None:
+                        total = total + 1000
+        i = i + 1
+    return total
+
+export "C" def g_echo(xs: List[Result[Option[List[Int]], Str]]) -> List[Result[Option[List[Int]], Str]]:
+    return xs
+
+export "C" def g_make() -> List[Result[Option[List[Int]], Str]]:
+    xs: List[Int] = [7, 8]
+    o: Option[List[Int]] = Some(xs)
+    r1: Result[Option[List[Int]], Str] = Ok(o)
+    r2: Result[Option[List[Int]], Str] = Err("q" + "rs")
+    n: Option[List[Int]] = None
+    r3: Result[Option[List[Int]], Str] = Ok(n)
+    rows: List[Result[Option[List[Int]], Str]] = [r1, r2, r3]
+    return rows
+
+export "C" def g_code(xs: List[Result[Option[List[Int]], Str]]) -> Int:
+    total: Int = 0
+    i: Int = 0
+    while i < len(xs):
+        match xs[i].clone():
+            case Ok(o):
+                match o:
+                    case Some(ys):
+                        total = total + 10 * len(ys) + ys[1]
+                    case None:
+                        total = total + 100
+            case Err(s):
+                total = total + len(s)
+        i = i + 1
+    return total
+"#)
+        .expect("write D455 list side library fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let owned_archive = temp.path().join("libd455own.a");
+    let llvm_archive = temp.path().join("libd455llvm.a");
+    for (backend, archive) in [(Some("owned"), &owned_archive), (None, &llvm_archive)] {
+        let build = octo(backend)
+            .args([
+                "build",
+                source_str,
+                "--library",
+                "-o",
+                archive.to_str().unwrap(),
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "library build failed: {}",
+            stderr(&build)
+        );
+    }
+    let runtime = host_runtime(&temp);
+    assert!(runtime.exists());
+    let host_source = temp.path().join("host.rs");
+    fs::write(
+        &host_source,
+        r#"#[repr(C)]
+#[derive(Clone, Copy)]
+struct W2 { w: [i64; 2] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct W4 { w: [i64; 4] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct W5 { w: [i64; 5] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct W6 { w: [i64; 6] }
+unsafe extern "C" {
+    fn octo_runtime_finish();
+    fn a_echo(x: W4) -> W4;
+    fn a_make(which: i64) -> W4;
+    fn a_code(x: W4) -> i64;
+    fn b_echo(x: W4) -> W4;
+    fn b_make(which: i64) -> W4;
+    fn b_code(x: W4) -> i64;
+    fn c_echo(x: W5) -> W5;
+    fn c_make(which: i64) -> W5;
+    fn c_code(x: W5) -> i64;
+    fn d_echo(x: W6) -> W6;
+    fn d_make(which: i64) -> W6;
+    fn d_code(x: W6) -> i64;
+    fn e_echo(x: W4) -> W4;
+    fn e_make(which: i64) -> W4;
+    fn e_code(x: W4) -> i64;
+    fn h_echo(x: W4) -> W4;
+    fn h_make(which: i64) -> W4;
+    fn h_code(x: W4) -> i64;
+    fn j_echo(x: W4) -> W4;
+    fn j_make(which: i64) -> W4;
+    fn j_code(x: W4) -> i64;
+    fn f_echo(x: W2) -> W2;
+    fn f_make() -> W2;
+    fn f_code(x: W2) -> i64;
+    fn g_echo(x: W2) -> W2;
+    fn g_make() -> W2;
+    fn g_code(x: W2) -> i64;
+}
+fn main() {
+    unsafe {
+        for which in 0..3 {
+            println!("a {which} {}", a_code(a_make(which)));
+            println!("a-echo {which} {}", a_code(a_echo(a_make(which))));
+        }
+        for which in 0..4 {
+            println!("b {which} {}", b_code(b_make(which)));
+            println!("b-echo {which} {}", b_code(b_echo(b_make(which))));
+        }
+        for which in 0..4 {
+            println!("c {which} {}", c_code(c_make(which)));
+            println!("c-echo {which} {}", c_code(c_echo(c_make(which))));
+        }
+        for which in 0..4 {
+            println!("d {which} {}", d_code(d_make(which)));
+            println!("d-echo {which} {}", d_code(d_echo(d_make(which))));
+        }
+        for which in 0..3 {
+            println!("e {which} {}", e_code(e_make(which)));
+            println!("e-echo {which} {}", e_code(e_echo(e_make(which))));
+        }
+        for which in 0..3 {
+            println!("h {which} {}", h_code(h_make(which)));
+            println!("h-echo {which} {}", h_code(h_echo(h_make(which))));
+        }
+        for which in 0..3 {
+            println!("j {which} {}", j_code(j_make(which)));
+            println!("j-echo {which} {}", j_code(j_echo(j_make(which))));
+        }
+        println!("f {}", f_code(f_make()));
+        println!("f-echo {}", f_code(f_echo(f_make())));
+        println!("g {}", g_code(g_make()));
+        println!("g-echo {}", g_code(g_echo(g_make())));
+        octo_runtime_finish();
+    }
+}
+"#,
+    )
+    .expect("write D455 list side host fixture");
+    let owned_host = compile_host_exe(&host_source, &temp, "static=d455own", "host-owned");
+    let llvm_host = compile_host_exe(&host_source, &temp, "static=d455llvm", "host-llvm");
+    let owned_ran = Command::new(&owned_host).output().expect("owned host runs");
+    let llvm_ran = Command::new(&llvm_host).output().expect("llvm host runs");
+    assert_eq!(
+        owned_ran.status.code(),
+        Some(0),
+        "owned stderr: {}",
+        stderr(&owned_ran)
+    );
+    assert_eq!(stderr(&owned_ran), "");
+    assert_eq!(
+        llvm_ran.status.code(),
+        Some(0),
+        "llvm stderr: {}",
+        stderr(&llvm_ran)
+    );
+    assert_eq!(stderr(&llvm_ran), "");
+    assert_eq!(
+        stdout(&owned_ran),
+        stdout(&llvm_ran),
+        "owned and LLVM library host outputs differ"
+    );
+    let expected = concat!(
+        "a 0 17\n",
+        "a-echo 0 17\n",
+        "a 1 103\n",
+        "a-echo 1 103\n",
+        "a 2 2\n",
+        "a-echo 2 2\n",
+        "b 0 23\n",
+        "b-echo 0 23\n",
+        "b 1 39\n",
+        "b-echo 1 39\n",
+        "b 2 31\n",
+        "b-echo 2 31\n",
+        "b 3 21\n",
+        "b-echo 3 21\n",
+        "c 0 45\n",
+        "c-echo 0 45\n",
+        "c 1 52\n",
+        "c-echo 1 52\n",
+        "c 2 1\n",
+        "c-echo 2 1\n",
+        "c 3 42\n",
+        "c-echo 3 42\n",
+        "d 0 72\n",
+        "d-echo 0 72\n",
+        "d 1 84\n",
+        "d-echo 1 84\n",
+        "d 2 1\n",
+        "d-echo 2 1\n",
+        "d 3 72\n",
+        "d-echo 3 72\n",
+        "e 0 90\n",
+        "e-echo 0 90\n",
+        "e 1 607\n",
+        "e-echo 1 607\n",
+        "e 2 601\n",
+        "e-echo 2 601\n",
+        "h 0 64\n",
+        "h-echo 0 64\n",
+        "h 1 62\n",
+        "h-echo 1 62\n",
+        "h 2 1\n",
+        "h-echo 2 1\n",
+        "j 0 305\n",
+        "j-echo 0 305\n",
+        "j 1 403\n",
+        "j-echo 1 403\n",
+        "j 2 301\n",
+        "j-echo 2 301\n",
+        "f 1128\n",
+        "f-echo 1128\n",
+        "g 131\n",
+        "g-echo 131\n",
+    );
+    assert_eq!(stdout(&owned_ran), expected);
+    assert_eq!(stdout(&llvm_ran), expected);
+}

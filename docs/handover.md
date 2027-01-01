@@ -435,7 +435,10 @@ with 21 `wasm_scalar_enum_embed_*` exports, and D448 adds the centralized
 (`ShareClass { Share, Move, ExclusiveChunk }`, `share_class(defs, ty)`, and
 `is_shareable(defs, is_ref, ty)` over `TypeDefs::is_copy`) with unit tests
 for future structured regions and closures and no syntax/pipeline/backend
-change.
+change, and D449 adds the shared `CaptureMode { Shared, Mutable, Move }`
+lattice (`join` ordered `Shared < Mutable < Move`) and
+`capture_mode(defs, ty, is_mut, by_value)` over the same classification with
+unit tests and no syntax/pipeline/backend change.
 
 The canonical pipeline is:
 
@@ -449,7 +452,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-31, current D448 suite):
+Measured on the current host (2026-12-31, current D449 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -469,7 +472,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 632 |
+| compiler unit tests | 634 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -3464,11 +3467,16 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D448 is the latest recorded slice (centralized `crates/compiler/src/share.rs`
-shareability/capture classification for future structured parallel regions and
-closures: `ShareClass { Share, Move, ExclusiveChunk }`, `share_class(defs,
-ty)`, and `is_shareable(defs, is_ref, ty)` over `TypeDefs::is_copy` with unit
-tests and no syntax, pipeline, or backend change), following D447
+D449 is the latest recorded slice (shared `CaptureMode { Shared, Mutable,
+Move }` capture lattice with strongest-wins `join` ordered `Shared < Mutable <
+Move` and `capture_mode(defs, ty, is_mut, by_value)` over the D448
+shareability helpers in `crates/compiler/src/share.rs`, with unit tests and no
+syntax, pipeline, or backend change), following D448 (centralized
+`crates/compiler/src/share.rs` shareability/capture classification for future
+structured parallel regions and closures: `ShareClass { Share, Move,
+ExclusiveChunk }`, `share_class(defs, ty)`, and `is_shareable(defs, is_ref,
+ty)` over `TypeDefs::is_copy` with unit tests and no syntax, pipeline, or
+backend change), following D447
 (scalar-payload user enums as scalar user struct fields, scalar structural
 tuple elements, and scalar user enum variant fields in C-ABI positions:
 embedded `1 + max_fields` leaf-word widths distinct from padded standalone

@@ -203,5 +203,9 @@
   missing definitions, and `None` are `Move`; immutable `ref` captures are
   shareable for any value type; `ExclusiveChunk` is reserved for region
   partition analysis and mutable captures are not shareable through
-  `is_shareable`. Do not duplicate capture rules elsewhere; region/closures
-  syntax remains later C3.1/C5.2 work.
+  `is_shareable`. D449 adds `CaptureMode { Shared, Mutable, Move }` with
+  strongest-wins `join` (`Shared < Mutable < Move`) and
+  `capture_mode(defs, ty, is_mut, by_value)` (mutating uses `Mutable`,
+  by-value affine/owned captures `Move`, copy values and immutable borrows
+  `Shared`, `None` no mode). Do not duplicate capture rules elsewhere;
+  region/closure syntax remains later C3.1/C5.2 work.

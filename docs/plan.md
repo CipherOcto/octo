@@ -1233,7 +1233,10 @@ semantics, tests, and measurements.
      fixtures, and D448 adds centralized `share` module shareability/capture
      helpers (`ShareClass`, `share_class`, `is_shareable`) over `TypeDefs`
      with unit tests for future structured regions and closures, with no
-     syntax, pipeline, or backend change.
+     syntax, pipeline, or backend change, and D449 adds the shared
+     `CaptureMode { Shared, Mutable, Move }` lattice with strongest-wins `join`
+     and `capture_mode(defs, ty, is_mut, by_value)` over the same helpers with
+     unit tests and no syntax, pipeline, or backend change.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

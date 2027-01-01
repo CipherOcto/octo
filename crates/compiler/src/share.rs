@@ -1,9 +1,10 @@
-//! Centralized shareability and capture classification (D448, C3.1).
+//! Centralized shareability and capture classification (D448/D449, C3.1/C5.2).
 //!
 //! Structured parallel regions and second-class closure captures both need one
 //! deterministic answer for how a binding may cross a worker or closure
-//! boundary. This module owns that classification over [`TypeDefs`] so C3
-//! workers and C5 closures do not each re-derive copy/affine rules.
+//! boundary. This module owns that classification and the capture-mode lattice
+//! over [`TypeDefs`] so C3 workers and C5 closures do not each re-derive
+//! copy/affine rules.
 //!
 //! The classification reuses the existing [`TypeDefs::is_copy`] predicate:
 //! copy values (including copy aggregates) are shared by value, while any
@@ -64,6 +65,55 @@ pub fn is_shareable(defs: TypeDefs<'_>, is_ref: bool, ty: &Ty) -> bool {
         return true;
     }
     share_class(defs, ty) == ShareClass::Share
+}
+
+/// Capture mode for a binding used by a structured region or second-class
+/// closure (D449, C5.2).
+///
+/// Modes form a total lattice ordered `Shared < Mutable < Move`: combining
+/// captures of one binding takes [`CaptureMode::join`], the strongest mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CaptureMode {
+    /// Read-only shared capture (copy value or immutable `ref` borrow).
+    Shared,
+    /// Mutable borrow capture (`mut ref` / in-place mutation).
+    Mutable,
+    /// Affine/owned value moved into one worker or closure.
+    Move,
+}
+
+impl CaptureMode {
+    /// Lattice join of two capture uses of the same binding: the stronger
+    /// mode wins (`Shared < Mutable < Move`).
+    pub fn join(self, other: CaptureMode) -> CaptureMode {
+        self.max(other)
+    }
+}
+
+/// Compute the capture mode for one use of a binding.
+///
+/// `is_mut` marks a mutating use (`mut ref` or in-place write) and always
+/// requires [`CaptureMode::Mutable`]. Otherwise a `by_value` capture of an
+/// affine/owned value ([`ShareClass::Move`]) moves it into one worker or
+/// closure ([`CaptureMode::Move`]); copy values and immutable borrows are
+/// [`CaptureMode::Shared`]. `Ty::None` has no capture mode.
+pub fn capture_mode(
+    defs: TypeDefs<'_>,
+    ty: &Ty,
+    is_mut: bool,
+    by_value: bool,
+) -> Option<CaptureMode> {
+    if *ty == Ty::None {
+        return None;
+    }
+    if is_mut {
+        return Some(CaptureMode::Mutable);
+    }
+    if by_value && share_class(defs, ty) == ShareClass::Move {
+        Some(CaptureMode::Move)
+    } else {
+        Some(CaptureMode::Shared)
+    }
 }
 
 #[cfg(test)]
@@ -199,5 +249,100 @@ mod tests {
             assert!(is_shareable(defs, true, &ty), "{ty:?}");
         }
         assert_eq!(share_class(defs, &Ty::Int), ShareClass::Share);
+    }
+
+    #[test]
+    fn capture_mode_lattice_joins_to_the_strongest_mode() {
+        let modes = [CaptureMode::Shared, CaptureMode::Mutable, CaptureMode::Move];
+        for a in modes {
+            assert_eq!(a.join(a), a);
+            for b in modes {
+                assert_eq!(a.join(b), b.join(a), "{a:?} {b:?}");
+                assert_eq!(a.join(b), a.max(b), "{a:?} {b:?}");
+            }
+        }
+        assert_eq!(
+            CaptureMode::Shared.join(CaptureMode::Mutable),
+            CaptureMode::Mutable
+        );
+        assert_eq!(
+            CaptureMode::Mutable.join(CaptureMode::Move),
+            CaptureMode::Move
+        );
+        assert_eq!(
+            CaptureMode::Shared.join(CaptureMode::Move),
+            CaptureMode::Move
+        );
+        assert!(CaptureMode::Shared < CaptureMode::Mutable);
+        assert!(CaptureMode::Mutable < CaptureMode::Move);
+    }
+
+    #[test]
+    fn capture_mode_selects_shared_mutable_and_move_uses() {
+        let structs = vec![
+            struct_def("Point", &[], vec![field("x", Ty::Int)]),
+            struct_def("Label", &[], vec![field("text", Ty::Str)]),
+        ];
+        let defs = TypeDefs {
+            structs: &structs,
+            enums: &[],
+        };
+        let point = Ty::Struct("Point".into());
+        let label = Ty::Struct("Label".into());
+        for ty in [Ty::Int, Ty::Bool, point, Ty::Vector(Box::new(Ty::Bool), 2)] {
+            assert_eq!(
+                capture_mode(defs, &ty, false, false),
+                Some(CaptureMode::Shared),
+                "{ty:?}"
+            );
+            assert_eq!(
+                capture_mode(defs, &ty, false, true),
+                Some(CaptureMode::Shared),
+                "{ty:?}"
+            );
+            assert_eq!(
+                capture_mode(defs, &ty, true, false),
+                Some(CaptureMode::Mutable),
+                "{ty:?}"
+            );
+            assert_eq!(
+                capture_mode(defs, &ty, true, true),
+                Some(CaptureMode::Mutable),
+                "{ty:?}"
+            );
+        }
+        for ty in [
+            Ty::Str,
+            Ty::List(Box::new(Ty::Int)),
+            label.clone(),
+            Ty::Option(Box::new(Ty::Str)),
+        ] {
+            assert_eq!(
+                capture_mode(defs, &ty, false, false),
+                Some(CaptureMode::Shared),
+                "{ty:?}"
+            );
+            assert_eq!(
+                capture_mode(defs, &ty, false, true),
+                Some(CaptureMode::Move),
+                "{ty:?}"
+            );
+            assert_eq!(
+                capture_mode(defs, &ty, true, false),
+                Some(CaptureMode::Mutable),
+                "{ty:?}"
+            );
+            assert_eq!(
+                capture_mode(defs, &ty, true, true),
+                Some(CaptureMode::Mutable),
+                "{ty:?}"
+            );
+        }
+        assert_eq!(capture_mode(defs, &Ty::None, false, false), None);
+        assert_eq!(capture_mode(defs, &Ty::None, true, true), None);
+        assert_eq!(
+            CaptureMode::Shared.join(CaptureMode::Mutable),
+            capture_mode(defs, &Ty::Str, true, false).unwrap()
+        );
     }
 }

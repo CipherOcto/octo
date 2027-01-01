@@ -619,8 +619,12 @@ explicit `E0001` diagnostic and keeps user type names program-global
   is_ref, ty)` is false for `None`, true for an immutable `ref` capture of any
   value type, and otherwise true only for `Share`; mutable captures require an
   explicit disjoint indexed chunk (the reserved `ExclusiveChunk` class) and
-  are not admitted by this predicate. No syntax, pipeline, or backend
-  behavior changes.
+  are not admitted by this predicate. D449 adds the shared `CaptureMode {
+  Shared, Mutable, Move }` lattice (`join` strongest-wins ordered `Shared <
+  Mutable < Move`) and `capture_mode(defs, ty, is_mut, by_value)`: mutating
+  uses are `Mutable`, by-value captures of affine/owned types are `Move`, and
+  copy values or immutable borrows are `Shared`; `None` has no capture mode.
+  No syntax, pipeline, or backend behavior changes.
 - Affine values move by default on assignment, passing by value, return,
   aggregate construction, and `match`. Reuse after a move is `E0006` with a
   suggested fix (`.clone()` or pass a reference). Reading an affine field or

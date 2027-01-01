@@ -3531,7 +3531,13 @@ available.
    `Ty::Closure { params, ret, captures }` or a canonical structural function
    type in HIR; represent values as stack environment/value + code pointer,
    no heap allocation, no escape into return/storage/globals, no C/wasm
-   `extern` boundary. Compute capture modes through a shared capture lattice
+   `extern` boundary. Implemented in D449 (shared lattice only):
+   `crates/compiler/src/share.rs` adds `CaptureMode { Shared, Mutable, Move }`
+   with strongest-wins `join` (`Shared < Mutable < Move`) and
+   `capture_mode(defs, ty, is_mut, by_value)` (mutating uses `Mutable`,
+   by-value affine/owned captures `Move`, copy values and immutable borrows
+   `Shared`, `None` no mode) with unit tests; closure syntax/lowering remains
+   for later C5.2 slices. Compute capture modes through a shared capture lattice
    (read/shared, write/mut, move) reused by C3 workers and C1 callables;
    enforce capture modes (`Copy` value, affine move, call-scoped `ref`/`mut
    ref`, no borrowed escape); lower closures to an environment struct plus

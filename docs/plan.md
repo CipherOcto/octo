@@ -1296,7 +1296,10 @@ semantics, tests, and measurements.
      `Expansion(n)` provenance, and capture-free fresh binder names), and D467
      adds the versioned canonical meta expansion manifest record
      (`MetaExpansion`/`MetaExpansionManifest` over ordered declaration splice
-     results with schema and content digests).
+     results with schema and content digests), and D468 expands deterministic
+     differential fuzzing from eleven to twelve families with a `tuples`
+     generator covering structural tuple returns, indexing, destructuring,
+     nested tuples, match patterns, tuple lists, and option tuples.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

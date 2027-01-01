@@ -500,8 +500,11 @@ values (`MetaExpr::Hygiene` with per-evaluation `MetaHygiene` counters,
 `Expansion(n)` provenance, and capture-free fresh binder names), and D467 adds
 the versioned canonical meta expansion manifest
 (`MetaExpansion`/`MetaExpansionManifest` over ordered declaration-position
-splice results with schema and content digests), with no language or semantic
-change.
+splice results with schema and content digests), and D468 expands
+deterministic differential fuzzing from eleven to twelve families with a
+`tuples` generator covering tuple returns/indexing/destructuring, nested
+tuples, tuple fields, tuple match patterns, tuple list rows, and
+`Option[(Int, Int)]` patterns, with no language or semantic change.
 
 The canonical pipeline is:
 
@@ -515,7 +518,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D467 suite):
+Measured on the current host (2027-01-01, current D468 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -3411,10 +3414,10 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   cached symbolic reads for the list base, including summary constant writes
   passed through `apply_constant_list_write`. Parameter-backed nested list
   element conflict shapes remain conservative `unknown`.
-- **Differential-fuzz families (D405/D450/D451/D457/D464):** `FuzzFamily::ALL`
-  now has eleven deterministic families (`scalar`, `structs`, `enums`,
-  `generics`, `contracts`, `traits`, `patterns`, `aggregates`, `parallel`,
-  `nested`, `strings`); keep
+- **Differential-fuzz families (D405/D450/D451/D457/D464/D468):**
+  `FuzzFamily::ALL` now has twelve deterministic families (`scalar`,
+  `structs`, `enums`, `generics`, `contracts`, `traits`, `patterns`,
+  `aggregates`, `parallel`, `nested`, `strings`, `tuples`); keep
   generators valid for
   every level and seed, keep `octo-fuzz-v1` token parsing and the expanded
   family error list in sync, and keep level-0..3 source growth valid for the
@@ -3673,9 +3676,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D467 is the latest recorded slice (versioned canonical C2.2 meta expansion
-manifest: `MetaExpansion`/`MetaExpansionManifest` over ordered declaration
-splice results with schema and content digests), following D466
+D468 is the latest recorded slice (deterministic differential fuzzing expanded
+from eleven to twelve families with a `tuples` generator for structural tuple
+returns/indexing/destructuring, nested tuples, tuple fields, tuple match
+patterns, `List[(Int, Int)]` rows, and `Option[(Int, Int)]` patterns),
+following D467 (versioned canonical C2.2 meta expansion manifest:
+`MetaExpansion`/`MetaExpansionManifest` over ordered declaration splice
+results with schema and content digests), following D466
 (deterministic hygienic binder renaming of C2.2 meta syntax values:
 `MetaExpr::Hygiene` with per-evaluation `MetaHygiene` counters, `Expansion(n)`
 provenance, and capture-free fresh binder names), following D465

@@ -1802,10 +1802,11 @@ enum FuzzFamily {
     Parallel,
     Nested,
     Strings,
+    Tuples,
 }
 
 impl FuzzFamily {
-    const ALL: [FuzzFamily; 11] = [
+    const ALL: [FuzzFamily; 12] = [
         FuzzFamily::Scalar,
         FuzzFamily::Structs,
         FuzzFamily::Enums,
@@ -1817,6 +1818,7 @@ impl FuzzFamily {
         FuzzFamily::Parallel,
         FuzzFamily::Nested,
         FuzzFamily::Strings,
+        FuzzFamily::Tuples,
     ];
 
     fn name(self) -> &'static str {
@@ -1832,6 +1834,7 @@ impl FuzzFamily {
             FuzzFamily::Parallel => "parallel",
             FuzzFamily::Nested => "nested",
             FuzzFamily::Strings => "strings",
+            FuzzFamily::Tuples => "tuples",
         }
     }
 
@@ -1852,6 +1855,7 @@ impl FuzzFamily {
             FuzzFamily::Parallel => 0x9999_9999_9999_9999,
             FuzzFamily::Nested => 0xaaaa_aaaa_aaaa_aaaa,
             FuzzFamily::Strings => 0xbbbb_bbbb_bbbb_bbbb,
+            FuzzFamily::Tuples => 0xcccc_cccc_cccc_cccc,
         }
     }
 }
@@ -1894,7 +1898,7 @@ impl FuzzCase {
             .map_err(|_| format!("invalid fuzz replay index `{}` in `{token}`", parts[2]))?;
         let family = FuzzFamily::parse(parts[3]).ok_or_else(|| {
             format!(
-                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel, nested, strings)",
+                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel, nested, strings, tuples)",
                 parts[3]
             )
         })?;
@@ -2237,6 +2241,7 @@ fn generate_case_source(case: &FuzzCase) -> String {
         FuzzFamily::Parallel => generate_parallel_family(&mut rng, case.level),
         FuzzFamily::Nested => generate_nested_family(&mut rng, case.level),
         FuzzFamily::Strings => generate_strings_family(&mut rng, case.level),
+        FuzzFamily::Tuples => generate_tuple_family(&mut rng, case.level),
     }
 }
 
@@ -2582,6 +2587,52 @@ fn generate_strings_family(rng: &mut FuzzRng, level: u32) -> String {
         let _ = writeln!(
             out,
             "    items: List[Item] = [Item(\"{word}\" + \"1\", x), Item(\"{other}\" + \"2\", y)]\n    print(item_summary(items))\n    names: List[Str] = [\"a\" + \"{color}\", \"b\" + \"{other}\"]\n    for i in 0..len(names):\n        print(len(names[i].clone()))\n    eq1 = \"{word}\" + \"{other}\"\n    eq2 = \"{word}\" + \"{other}\"\n    print(same_text(eq1, eq2))"
+        );
+    }
+    out
+}
+
+fn generate_tuple_family(rng: &mut FuzzRng, level: u32) -> String {
+    let x = rng.below(9) + 1;
+    let y = rng.below(9) + 1;
+    let c0 = rng.below(9) + 1;
+    let c1 = rng.below(9) + 1;
+    let flag = rng.below(2) == 0;
+    let flag_lit = if flag { "True" } else { "False" };
+    let mut out = String::new();
+    out.push_str(
+        "def pair_sum(a: Int, b: Int) -> (Int, Int):\n    return (a + b, a * b)\n\ndef swap_flag(a: Int, b: Bool) -> (Bool, Int):\n    return (b, a)\n\ndef split3(p: (Int, Int, Bool)) -> Int:\n    (a, b, on) = p\n    if on:\n        return a + b\n    return a - b\n\ndef nested_pair(a: Int, b: Int) -> ((Int, Int), Int):\n    return ((a + b, a - b), a * b)\n",
+    );
+    if level >= 2 {
+        out.push_str(
+            "\nstruct Boxed:\n    pair: (Int, Bool)\n    tag: Int\n\ndef boxed_score(b: ref Boxed) -> Int:\n    pair: (Int, Bool) = b.pair\n    if pair.1:\n        return pair.0 + b.tag\n    return pair.0 - b.tag\n\ndef tuple_match(p: (Int, Bool)) -> Int:\n    match p:\n        case (v, True):\n            return v + 1\n        case (v, False):\n            return v - 1\n",
+        );
+    }
+    if level >= 3 {
+        out.push_str(
+            "\ndef pair_list(xs: ref List[(Int, Int)]) -> Int:\n    total = 0\n    for i in 0..len(xs):\n        p: (Int, Int) = xs[i]\n        total = total + p.0 + p.1\n    return total\n\ndef opt_tuple(o: Option[(Int, Int)]) -> Int:\n    match o:\n        case Some(p):\n            return p.0 * p.1\n        case None:\n            return -1\n",
+        );
+    }
+    let _ = writeln!(
+        out,
+        "def main():\n    x: Int = {x}\n    y: Int = {y}\n    flag: Bool = {flag_lit}\n    s = pair_sum(x, y)\n    print(s.0)\n    print(s.1)\n    (a, b) = s\n    print(a + b)\n    sw = swap_flag(x, flag)\n    print(sw.0)\n    print(sw.1)"
+    );
+    if level >= 1 {
+        let _ = writeln!(
+            out,
+            "    t3: (Int, Int, Bool) = (x, y, flag)\n    print(split3(t3))\n    np = nested_pair(x, y)\n    print(np.0.0)\n    print(np.0.1)\n    print(np.1)"
+        );
+    }
+    if level >= 2 {
+        let _ = writeln!(
+            out,
+            "    bx = Boxed((x + y, flag), y)\n    print(boxed_score(bx))\n    print(tuple_match((x, flag)))\n    print(tuple_match((y, not flag)))"
+        );
+    }
+    if level >= 3 {
+        let _ = writeln!(
+            out,
+            "    rows: List[(Int, Int)] = [(x, y), (x + 1, y + 1), ({c0}, {c1})]\n    print(pair_list(rows))\n    ot: Option[(Int, Int)] = Some((x, y))\n    print(opt_tuple(ot))\n    none_t: Option[(Int, Int)] = None\n    print(opt_tuple(none_t))"
         );
     }
     out
@@ -4386,6 +4437,8 @@ mod tests {
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:aggregates:3").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:parallel:3").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:nested:3").is_ok());
+        assert!(FuzzCase::parse("octo-fuzz-v1:1:0:strings:3").is_ok());
+        assert!(FuzzCase::parse("octo-fuzz-v1:1:0:tuples:3").is_ok());
         let error = FuzzCase::parse("octo-fuzz-v1:1:0:nope:2").unwrap_err();
         assert!(error.contains("traits, patterns"), "{error}");
     }

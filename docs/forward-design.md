@@ -4540,7 +4540,11 @@ stabilizes.
    adding the `strings` generator covering owned string concatenation/equality/
    byte length, string-payload structs/enums, `List[Str]` loops,
    `Option[Str]`/`Result[Str, Int]` patterns, and string-bearing item rows
-   across levels 0–3.
+   across levels 0–3. D468 expands deterministic fuzzing from eleven to
+   twelve families by adding the `tuples` generator covering structural tuple
+   returns/indexing/destructuring, nested tuples, tuple fields, tuple match
+   patterns, `List[(Int, Int)]` rows, and `Option[(Int, Int)]` patterns across
+   levels 0–3.
 4. **C10.4 benchmark and gate discipline.** Keep baseline harness timings in
    `docs/benchmarks.md`; add measured comparisons before any optimizer/profile
    claim; keep Clang 19/20/23 matrix marker and generated counts refreshed

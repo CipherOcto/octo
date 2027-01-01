@@ -15,8 +15,9 @@
 //! arity/type-checked pure builtins (`len`, `abs`, `min`, `max`; D462), plus
 //! typed syntax values with provenance/binders/spans and deterministic
 //! hygiene counters (D463), declaration-position splice validation (D465),
-//! and deterministic hygienic binder renaming of syntax values (D466);
-//! quote/splice host expansion and source syntax remain later C2.2 slices.
+//! deterministic hygienic binder renaming of syntax values (D466), and
+//! canonical expansion manifests with content digests (D467); quote/splice
+//! host expansion insertion and source syntax remain later C2.2 slices.
 
 use crate::ast::{self, TypeAnn, TypeAnnKind};
 use crate::diag::Span;
@@ -27,6 +28,9 @@ pub const META_EVALUATOR_VERSION: &str = "octo-meta-v1";
 
 /// Version string for the reflection schema record.
 pub const REFLECTION_SCHEMA_VERSION: &str = "octo-reflect-v1";
+
+/// Version string for the deterministic meta expansion manifest (D467).
+pub const META_EXPANSION_MANIFEST_VERSION: &str = "octo-meta-manifest-v1";
 
 /// Top-level declaration kind recorded in the reflection schema.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -821,6 +825,88 @@ impl MetaHygiene {
         };
         format!("__octo_{tag}_{base}_{counter}")
     }
+}
+
+/// One accepted declaration-position expansion recorded in a manifest (D467).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MetaExpansion {
+    pub position: MetaSplicePosition,
+    pub syntax: MetaSyntax,
+}
+
+/// Deterministic expansion manifest for one module's splice results (D467).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MetaExpansionManifest {
+    pub module: Option<String>,
+    pub schema_digest: String,
+    pub expansions: Vec<MetaExpansion>,
+}
+
+impl MetaExpansionManifest {
+    /// Encode as the versioned canonical record with fixed field order.
+    pub fn canonical_record(&self) -> CanonicalRecord {
+        CanonicalRecord::new(
+            META_EXPANSION_MANIFEST_VERSION,
+            [
+                (
+                    "module",
+                    CanonicalValue::Text(self.module.clone().unwrap_or_default()),
+                ),
+                (
+                    "schema_digest",
+                    CanonicalValue::Text(self.schema_digest.clone()),
+                ),
+                (
+                    "expansions",
+                    CanonicalValue::List(self.expansions.iter().map(expansion_value).collect()),
+                ),
+            ],
+        )
+    }
+
+    pub fn digest_hex(&self) -> String {
+        self.canonical_record().digest_hex()
+    }
+}
+
+fn expansion_value(expansion: &MetaExpansion) -> CanonicalValue {
+    let syntax = &expansion.syntax;
+    let (provenance, expansion_id) = match syntax.provenance {
+        MetaSyntaxProvenance::DefinitionSite => ("definition_site", -1),
+        MetaSyntaxProvenance::CallSite => ("call_site", -1),
+        MetaSyntaxProvenance::Expansion(id) => ("expansion", i64::try_from(id).unwrap_or(i64::MAX)),
+    };
+    let binders = syntax
+        .binders
+        .iter()
+        .map(|binder| {
+            let origin = match binder.origin {
+                MetaBinderOrigin::DefinitionSite => "definition_site",
+                MetaBinderOrigin::CallSite => "call_site",
+            };
+            CanonicalValue::record([
+                ("name", CanonicalValue::Text(binder.name.clone())),
+                ("origin", CanonicalValue::Text(origin.to_string())),
+            ])
+        })
+        .collect();
+    CanonicalValue::record([
+        (
+            "position",
+            CanonicalValue::Text(expansion.position.as_str().to_string()),
+        ),
+        (
+            "kind",
+            CanonicalValue::Text(syntax.kind.as_str().to_string()),
+        ),
+        ("provenance", CanonicalValue::Text(provenance.to_string())),
+        ("expansion_id", CanonicalValue::Int(expansion_id)),
+        ("binders", CanonicalValue::List(binders)),
+        (
+            "spans",
+            CanonicalValue::List(syntax.spans.iter().map(|span| span_value(*span)).collect()),
+        ),
+    ])
 }
 
 /// A pure meta value over scalars, lists, tuples, records, and syntax values.
@@ -1746,6 +1832,87 @@ mod tests {
             other.fresh_name("tmp", MetaBinderOrigin::CallSite),
             "__octo_call_tmp_0"
         );
+    }
+
+    #[test]
+    fn meta_expansion_manifest_encoding_is_canonical_and_digest_stable() {
+        let manifest = MetaExpansionManifest {
+            module: Some("app".to_string()),
+            schema_digest: "0123456789abcdef0123456789abcdef".to_string(),
+            expansions: vec![
+                MetaExpansion {
+                    position: MetaSplicePosition::Decl,
+                    syntax: MetaSyntax {
+                        kind: MetaSyntaxKind::Decl,
+                        provenance: MetaSyntaxProvenance::DefinitionSite,
+                        binders: vec![MetaSyntaxBinder {
+                            name: "__octo_def_x_1".to_string(),
+                            origin: MetaBinderOrigin::DefinitionSite,
+                        }],
+                        spans: vec![Span::new(2, 3)],
+                    },
+                },
+                MetaExpansion {
+                    position: MetaSplicePosition::Field,
+                    syntax: MetaSyntax {
+                        kind: MetaSyntaxKind::Field,
+                        provenance: MetaSyntaxProvenance::Expansion(4),
+                        binders: Vec::new(),
+                        spans: vec![Span::new(7, 1), Span::new(9, 2)],
+                    },
+                },
+            ],
+        };
+        let encoded = manifest.canonical_record().encode();
+        assert!(encoded.starts_with("v:21:octo-meta-manifest-v1;"));
+        assert!(encoded.contains("f:12:expansion_id=i:4;"));
+        assert!(encoded.contains("f:10:provenance=s:9:expansion;"));
+        assert!(encoded.contains("f:10:provenance=s:15:definition_site;"));
+        assert!(encoded.contains("f:7:binders=l:1:["));
+        assert_eq!(manifest.digest_hex().len(), 32);
+
+        let repeat = MetaExpansionManifest {
+            module: Some("app".to_string()),
+            schema_digest: "0123456789abcdef0123456789abcdef".to_string(),
+            expansions: manifest.expansions.clone(),
+        };
+        assert_eq!(manifest.digest_hex(), repeat.digest_hex());
+
+        let mut changed_module = repeat.clone();
+        changed_module.module = Some("other".to_string());
+        assert_ne!(manifest.digest_hex(), changed_module.digest_hex());
+
+        let mut changed_schema = repeat.clone();
+        changed_schema.schema_digest = "ffffffffffffffffffffffffffffffff".to_string();
+        assert_ne!(manifest.digest_hex(), changed_schema.digest_hex());
+
+        let mut changed_position = repeat.clone();
+        changed_position.expansions[0].position = MetaSplicePosition::Method;
+        assert_ne!(manifest.digest_hex(), changed_position.digest_hex());
+
+        let mut changed_kind = repeat.clone();
+        changed_kind.expansions[1].syntax.kind = MetaSyntaxKind::Method;
+        assert_ne!(manifest.digest_hex(), changed_kind.digest_hex());
+
+        let mut changed_provenance = repeat.clone();
+        changed_provenance.expansions[0].syntax.provenance = MetaSyntaxProvenance::Expansion(0);
+        assert_ne!(manifest.digest_hex(), changed_provenance.digest_hex());
+
+        let mut changed_binder_origin = repeat.clone();
+        changed_binder_origin.expansions[0].syntax.binders[0].origin = MetaBinderOrigin::CallSite;
+        assert_ne!(manifest.digest_hex(), changed_binder_origin.digest_hex());
+
+        let mut changed_binder_name = repeat.clone();
+        changed_binder_name.expansions[0].syntax.binders[0].name = "__octo_def_y_1".to_string();
+        assert_ne!(manifest.digest_hex(), changed_binder_name.digest_hex());
+
+        let mut changed_span = repeat.clone();
+        changed_span.expansions[1].syntax.spans[1] = Span::new(9, 3);
+        assert_ne!(manifest.digest_hex(), changed_span.digest_hex());
+
+        let mut swapped_order = repeat.clone();
+        swapped_order.expansions.swap(0, 1);
+        assert_ne!(manifest.digest_hex(), swapped_order.digest_hex());
     }
 
     #[test]

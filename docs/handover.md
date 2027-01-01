@@ -497,8 +497,11 @@ meta splice validation (`MetaExpr::Splice` over `Decl`/`Field`/`Variant`/
 `Method` with matching-kind checks and deterministic `SpliceMismatch`
 errors), and D466 adds deterministic hygienic binder renaming of meta syntax
 values (`MetaExpr::Hygiene` with per-evaluation `MetaHygiene` counters,
-`Expansion(n)` provenance, and capture-free fresh binder names), with no
-language or semantic change.
+`Expansion(n)` provenance, and capture-free fresh binder names), and D467 adds
+the versioned canonical meta expansion manifest
+(`MetaExpansion`/`MetaExpansionManifest` over ordered declaration-position
+splice results with schema and content digests), with no language or semantic
+change.
 
 The canonical pipeline is:
 
@@ -512,7 +515,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D466 suite):
+Measured on the current host (2027-01-01, current D467 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -532,7 +535,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 657 |
+| compiler unit tests | 658 |
 | UI cases | 205 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -575,6 +578,12 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   and reset per top-level evaluation, so sibling expansions get disjoint
   binder names. Keep kind/spans preserved and do not add host insertion
   without a new C2.2 decision.
+- **Meta expansion manifests are canonical and digest-keyed (D467):**
+  `MetaExpansionManifest` encodes module, schema digest, and ordered
+  expansions (`position`, `kind`, `provenance`, `expansion_id` with `-1` for
+  non-expansion provenance, ordered `binders`, ordered `spans`) under
+  `octo-meta-manifest-v1`; keep field order and encodings stable because
+  `digest_hex` is the intended cache-key material.
 - **Meta syntax hygiene is deterministic (D463):** `MetaSyntax` carries
   kind/provenance/binders/spans with separate definition-site and call-site
   binder origins; `MetaHygiene` counters are monotonic per instance and fresh
@@ -3664,10 +3673,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D466 is the latest recorded slice (deterministic hygienic binder renaming of
-C2.2 meta syntax values: `MetaExpr::Hygiene` with per-evaluation
-`MetaHygiene` counters, `Expansion(n)` provenance, and capture-free fresh
-binder names), following D465 (declaration-position C2.2 meta splice
+D467 is the latest recorded slice (versioned canonical C2.2 meta expansion
+manifest: `MetaExpansion`/`MetaExpansionManifest` over ordered declaration
+splice results with schema and content digests), following D466
+(deterministic hygienic binder renaming of C2.2 meta syntax values:
+`MetaExpr::Hygiene` with per-evaluation `MetaHygiene` counters, `Expansion(n)`
+provenance, and capture-free fresh binder names), following D465
+(declaration-position C2.2 meta splice
 validation: `MetaExpr::Splice` over `Decl`/`Field`/`Variant`/`Method` with
 matching-kind checks and deterministic `SpliceMismatch` diagnostics),
 following D464 (deterministic differential fuzzing expanded from ten to eleven

@@ -1293,7 +1293,10 @@ semantics, tests, and measurements.
      with matching-kind checks and deterministic `SpliceMismatch` errors),
      and D466 adds deterministic hygienic binder renaming of meta syntax values
      (`MetaExpr::Hygiene` with per-evaluation `MetaHygiene` counters,
-     `Expansion(n)` provenance, and capture-free fresh binder names).
+     `Expansion(n)` provenance, and capture-free fresh binder names), and D467
+     adds the versioned canonical meta expansion manifest record
+     (`MetaExpansion`/`MetaExpansionManifest` over ordered declaration splice
+     results with schema and content digests).
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

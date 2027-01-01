@@ -3335,8 +3335,10 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    diagnostics). D466 adds deterministic hygienic binder renaming of syntax
    values (`MetaExpr::Hygiene`: per-evaluation `MetaHygiene` counters assign
    `Expansion(n)` provenance and fresh binder names without cross-expansion
-   capture). Quote/splice host expansion and cache validation remain
-   pending.
+   capture). D467 adds the versioned canonical expansion manifest
+   (`octo-meta-manifest-v1`) over ordered declaration-position splice results
+   with schema digest and content digest. Quote/splice host expansion, manifest
+   storage, and cache validation remain pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree
    delimiter syntax to lexer/parser and splice positions; emit canonical
    expansion manifest; add a corpus measurement note/protocol for tokens

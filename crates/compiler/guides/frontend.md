@@ -66,6 +66,12 @@
   preserving kind and spans. Counters reset per top-level evaluation and
   separate expansions never share binder names; keep host expansion insertion
   behind a new C2.2 decision.
+- **Meta expansion manifests are canonical (D467):**
+  `MetaExpansionManifest` encodes module, schema digest, and ordered
+  declaration-position expansions (`position`, `kind`, `provenance`,
+  `expansion_id`, ordered `binders`, ordered `spans`) under
+  `octo-meta-manifest-v1`; keep field order and provenance/binder/span
+  encoding stable because content digests key future cache entries.
 - **Struct/enum methods and associated functions (D037, D040, D041):**
   top-level `def Type.method(self: Type | ref Type | mut ref Type, ...):` on
   user structs or enums only; a leading `self` with the receiver struct/enum

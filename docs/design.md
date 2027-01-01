@@ -636,6 +636,14 @@ explicit `E0001` diagnostic and keeps user type names program-global
   distinct counters and therefore distinct binder names, avoiding capture;
   repeat top-level evaluations reset counters and are identical. Host
   expansion insertion and source syntax remain deferred.
+- Meta expansion manifest (D467): `MetaExpansion { position, syntax }` and
+  `MetaExpansionManifest { module, schema_digest, expansions }` encode accepted
+  declaration-position splice results through the versioned canonical record
+  `octo-meta-manifest-v1` (fields: module, schema digest, ordered expansions
+  with position, kind, provenance, expansion id, binders, and spans) and expose
+  `digest_hex` for deterministic cache-key material. Order, provenance ids,
+  binder order/origins, and spans all affect the digest; manifest storage,
+  validation against cached artifacts, and host insertion remain deferred.
 - Structured data-parallel map (D115): builtin
   `parallel_map(worker, count) -> List[Int]`, where `parallel_map` is a
   reserved top-level name and the first argument must be an unqualified

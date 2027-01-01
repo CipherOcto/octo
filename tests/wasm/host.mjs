@@ -12105,3 +12105,245 @@ e.wasm_scalar_tuple_struct_rows_make(tsOut);
   if (list.ptr) e.octo_free(list.ptr);
 }
 e.octo_free(tsOut);
+
+// D447: scalar-payload user enums embedded in scalar user structs, scalar
+// structural tuples, and user enum variant fields in C-ABI positions.
+function showWAsETinyWord(w) {
+  if (w === 0) return "a";
+  if (w === 1) return "b";
+  return `bad(${w})`;
+}
+function showWAsESmallAt(base) {
+  const w = readCWordsRow(base, 3);
+  if (w[0] === 0) return "none";
+  if (w[0] === 1) return `one(${w[1]})`;
+  if (w[0] === 2) return `two(${w[1]},${w[2]})`;
+  return `bad(${w.join(",")})`;
+}
+function showWAsEPairAt(base) {
+  const w = readCWordsRow(base, 2);
+  return `pair(${showWAsETinyWord(w[0])},${w[1]})`;
+}
+function showWAsEHolderAt(base) {
+  const w = readCWordsRow(base, 4);
+  return `holder(${showWAsESmallAt(base)},${w[3]})`;
+}
+function showWAsESmallTupleAt(base) {
+  const w = readCWordsRow(base, 4);
+  return `smalltuple(${showWAsESmallAt(base)},${w[3]})`;
+}
+function showWAsETinyTupleAt(base) {
+  const w = readCWordsRow(base, 2);
+  return `tinytuple(${showWAsETinyWord(w[0])},${w[1]})`;
+}
+function showWAsETinyBoolAt(base) {
+  const w = readCWordsRow(base, 2);
+  return `tinybool(${showWAsETinyWord(w[0])},${w[1]})`;
+}
+function showWAsEWrapAt(base) {
+  const w = readCWordsRow(base, 2);
+  if (w[0] === 0) return "wrap:empty";
+  if (w[0] === 1) return `wrap:one(${showWAsETinyWord(w[1])})`;
+  return `wrap:bad(${w.join(",")})`;
+}
+function showWAsEOptTinyAt(base) {
+  const w = readCWordsRow(base, 3);
+  if (w[0] === 0) return `some[${showWAsETinyTupleAt(base + 8)}]`;
+  return "none";
+}
+function showWAsEResSmallAt(base) {
+  const w = readCWordsRow(base, 5);
+  if (w[0] === 0) return `ok[${showWAsESmallTupleAt(base + 8)}]`;
+  if (w[0] === 1) return `err[${showWAsETinyTupleAt(base + 8)}]`;
+  return `res:bad(${w.join(",")})`;
+}
+function showWAsEOptPairAt(base) {
+  const w = readCWordsRow(base, 3);
+  if (w[0] === 0) return `some[${showWAsEPairAt(base + 8)}]`;
+  return "none";
+}
+function showWAsERows(list) {
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    rows.push(showWAsESmallTupleAt(list.ptr + index * 32));
+  }
+  return `${list.len}:${rows.join(";")}`;
+}
+const seeOut = e.octo_alloc(64n);
+e.wasm_scalar_enum_embed_pair_make(seeOut);
+{
+  const got = showWAsEPairAt(seeOut);
+  check(got === "pair(b,3)", `scalar enum embed pair make ${got}`);
+  console.log(`wasm_scalar_enum_embed_pair_make=${got}`);
+}
+e.wasm_scalar_enum_embed_pair_echo(seeOut, 9n, 5n);
+{
+  const got = showWAsEPairAt(seeOut);
+  check(got === "pair(b,5)", `scalar enum embed pair echo norm ${got}`);
+  console.log(`wasm_scalar_enum_embed_pair_echo_norm=${got}`);
+}
+e.wasm_scalar_enum_embed_pair_echo(seeOut, 0n, 8n);
+{
+  const got = showWAsEPairAt(seeOut);
+  check(got === "pair(a,8)", `scalar enum embed pair echo ${got}`);
+  console.log(`wasm_scalar_enum_embed_pair_echo=${got}`);
+}
+{
+  const got = Number(e.wasm_scalar_enum_embed_pair_desc(1n, 7n));
+  check(got === 107, `scalar enum embed pair desc ${got}`);
+  console.log(`wasm_scalar_enum_embed_pair_desc=${got}`);
+}
+e.wasm_scalar_enum_embed_holder_make(seeOut);
+{
+  const got = showWAsEHolderAt(seeOut);
+  check(got === "holder(two(1,4),5)", `scalar enum embed holder make ${got}`);
+  console.log(`wasm_scalar_enum_embed_holder_make=${got}`);
+}
+e.wasm_scalar_enum_embed_holder_echo(seeOut, 2n, 5n, 9n, 6n);
+{
+  const got = showWAsEHolderAt(seeOut);
+  check(got === "holder(two(1,9),6)", `scalar enum embed holder echo ${got}`);
+  console.log(`wasm_scalar_enum_embed_holder_echo=${got}`);
+}
+{
+  const got = Number(e.wasm_scalar_enum_embed_holder_desc(1n, 8n, 0n, 2n));
+  check(got === 10, `scalar enum embed holder desc ${got}`);
+  console.log(`wasm_scalar_enum_embed_holder_desc=${got}`);
+}
+e.wasm_scalar_enum_embed_small_tuple_make(seeOut);
+{
+  const got = showWAsESmallTupleAt(seeOut);
+  check(got === "smalltuple(two(0,6),7)", `scalar enum embed small tuple make ${got}`);
+  console.log(`wasm_scalar_enum_embed_small_tuple_make=${got}`);
+}
+e.wasm_scalar_enum_embed_small_tuple_echo(seeOut, 2n, 3n, 4n, 5n);
+{
+  const got = showWAsESmallTupleAt(seeOut);
+  check(got === "smalltuple(two(1,4),5)", `scalar enum embed small tuple echo ${got}`);
+  console.log(`wasm_scalar_enum_embed_small_tuple_echo=${got}`);
+}
+{
+  const got = Number(e.wasm_scalar_enum_embed_small_tuple_desc(0n, 0n, 0n, 4n));
+  check(got === 4, `scalar enum embed small tuple desc ${got}`);
+  console.log(`wasm_scalar_enum_embed_small_tuple_desc=${got}`);
+}
+e.wasm_scalar_enum_embed_tiny_tuple_echo(seeOut, 1n, 6n);
+{
+  const got = showWAsETinyTupleAt(seeOut);
+  check(got === "tinytuple(b,6)", `scalar enum embed tiny tuple echo ${got}`);
+  console.log(`wasm_scalar_enum_embed_tiny_tuple_echo=${got}`);
+}
+e.wasm_scalar_enum_embed_tiny_tuple_echo(seeOut, 7n, 3n);
+{
+  const got = showWAsETinyTupleAt(seeOut);
+  check(got === "tinytuple(b,3)", `scalar enum embed tiny tuple norm ${got}`);
+  console.log(`wasm_scalar_enum_embed_tiny_tuple_norm=${got}`);
+}
+e.wasm_scalar_enum_embed_tiny_bool_echo(seeOut, 0n, 9n);
+{
+  const got = showWAsETinyBoolAt(seeOut);
+  check(got === "tinybool(a,1)", `scalar enum embed tiny bool ${got}`);
+  console.log(`wasm_scalar_enum_embed_tiny_bool_echo=${got}`);
+}
+e.wasm_scalar_enum_embed_wrap_make(seeOut);
+{
+  const got = showWAsEWrapAt(seeOut);
+  check(got === "wrap:one(b)", `scalar enum embed wrap make ${got}`);
+  console.log(`wasm_scalar_enum_embed_wrap_make=${got}`);
+}
+e.wasm_scalar_enum_embed_wrap_echo(seeOut, 1n, 9n);
+{
+  const got = showWAsEWrapAt(seeOut);
+  check(got === "wrap:one(b)", `scalar enum embed wrap echo norm ${got}`);
+  console.log(`wasm_scalar_enum_embed_wrap_echo_norm=${got}`);
+}
+e.wasm_scalar_enum_embed_wrap_echo(seeOut, 0n, 0n);
+{
+  const got = showWAsEWrapAt(seeOut);
+  check(got === "wrap:empty", `scalar enum embed wrap echo ${got}`);
+  console.log(`wasm_scalar_enum_embed_wrap_echo=${got}`);
+}
+e.wasm_scalar_enum_embed_wrap_echo(seeOut, 5n, 7n);
+{
+  const got = showWAsEWrapAt(seeOut);
+  check(got === "wrap:one(b)", `scalar enum embed wrap echo tag norm ${got}`);
+  console.log(`wasm_scalar_enum_embed_wrap_norm=${got}`);
+}
+e.wasm_scalar_enum_embed_opt_tiny_some(seeOut);
+{
+  const got = showWAsEOptTinyAt(seeOut);
+  check(got === "some[tinytuple(b,9)]", `scalar enum embed opt tiny some ${got}`);
+  console.log(`wasm_scalar_enum_embed_opt_tiny_some=${got}`);
+}
+e.wasm_scalar_enum_embed_opt_tiny_echo(seeOut, 0n, 9n, 4n);
+{
+  const got = showWAsEOptTinyAt(seeOut);
+  check(got === "some[tinytuple(b,4)]", `scalar enum embed opt tiny echo ${got}`);
+  console.log(`wasm_scalar_enum_embed_opt_tiny_echo=${got}`);
+}
+e.wasm_scalar_enum_embed_opt_tiny_echo(seeOut, 1n, 0n, 0n);
+{
+  const got = showWAsEOptTinyAt(seeOut);
+  check(got === "none", `scalar enum embed opt tiny none ${got}`);
+  console.log(`wasm_scalar_enum_embed_opt_tiny_none=${got}`);
+}
+e.wasm_scalar_enum_embed_res_small_ok(seeOut);
+{
+  const got = showWAsEResSmallAt(seeOut);
+  check(got === "ok[smalltuple(one(8),1)]", `scalar enum embed res small ok ${got}`);
+  console.log(`wasm_scalar_enum_embed_res_small_ok=${got}`);
+}
+e.wasm_scalar_enum_embed_res_small_err(seeOut);
+{
+  const got = showWAsEResSmallAt(seeOut);
+  check(got === "err[tinytuple(b,2)]", `scalar enum embed res small err ${got}`);
+  console.log(`wasm_scalar_enum_embed_res_small_err=${got}`);
+}
+e.wasm_scalar_enum_embed_res_small_echo(seeOut, 0n, 2n, 5n, 9n, 7n);
+{
+  const got = showWAsEResSmallAt(seeOut);
+  check(got === "ok[smalltuple(two(1,9),7)]", `scalar enum embed res small echo ok ${got}`);
+  console.log(`wasm_scalar_enum_embed_res_small_echo_ok=${got}`);
+}
+e.wasm_scalar_enum_embed_res_small_echo(seeOut, 1n, 9n, 3n, 0n, 0n);
+{
+  const got = showWAsEResSmallAt(seeOut);
+  check(got === "err[tinytuple(b,3)]", `scalar enum embed res small echo err ${got}`);
+  console.log(`wasm_scalar_enum_embed_res_small_echo_err=${got}`);
+}
+e.wasm_scalar_enum_embed_opt_pair_echo(seeOut, 0n, 1n, 4n);
+{
+  const got = showWAsEOptPairAt(seeOut);
+  check(got === "some[pair(b,4)]", `scalar enum embed opt pair echo ${got}`);
+  console.log(`wasm_scalar_enum_embed_opt_pair_echo=${got}`);
+}
+e.wasm_scalar_enum_embed_opt_pair_echo(seeOut, 1n, 1n, 4n);
+{
+  const got = showWAsEOptPairAt(seeOut);
+  check(got === "none", `scalar enum embed opt pair none ${got}`);
+  console.log(`wasm_scalar_enum_embed_opt_pair_none=${got}`);
+}
+e.wasm_scalar_enum_embed_rows_make(seeOut);
+{
+  const list = readCList(seeOut);
+  const got = showWAsERows(list);
+  check(got === "2:smalltuple(none,11);smalltuple(two(1,12),13)", `scalar enum embed rows make ${got}`);
+  console.log(`wasm_scalar_enum_embed_rows_make=${got}`);
+  if (list.ptr) e.octo_free(list.ptr);
+}
+{
+  const rows = allocQwordRows(
+    [
+      [2, 4, 8, 17],
+      [1, 9, 0, 18],
+    ],
+    4,
+  );
+  e.wasm_scalar_enum_embed_rows_echo(seeOut, rows.ptr, BigInt(rows.len));
+  const list = readCList(seeOut);
+  const got = showWAsERows(list);
+  check(got === "2:smalltuple(two(1,8),17);smalltuple(one(9),18)", `scalar enum embed rows echo ${got}`);
+  console.log(`wasm_scalar_enum_embed_rows_echo=${got}`);
+  if (list.ptr) e.octo_free(list.ptr);
+}
+e.octo_free(seeOut);

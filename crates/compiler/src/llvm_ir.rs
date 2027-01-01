@@ -27,23 +27,24 @@ use crate::abi::{
     c_abi_scalar_struct_leaf_count, c_abi_scalar_struct_row_c_words,
     c_abi_scalar_struct_type_is_memory, c_abi_scalar_struct_type_passing, c_abi_scalar_tuple_arity,
     c_abi_scalar_tuple_is_memory, c_abi_scalar_tuple_passing, c_abi_scalar_user_enum_c_words,
-    c_abi_scalar_user_enum_is_memory, c_abi_scalar_user_enum_max_fields,
-    c_abi_scalar_user_enum_passing, c_abi_struct_option_c_words, c_abi_struct_result_c_words,
-    c_abi_tuple_option_c_words, c_abi_tuple_result_c_words, c_abi_vector_option_c_words,
-    c_abi_vector_payload_c_words, c_abi_vector_result_c_words, is_c_abi_affine_struct_type,
-    is_c_abi_affine_tuple_type, is_c_abi_affine_user_enum_type, is_c_abi_enum_option_type,
-    is_c_abi_enum_result_type, is_c_abi_large_option_type, is_c_abi_large_result_type,
-    is_c_abi_list_element_type, is_c_abi_list_option_type, is_c_abi_mixed_result_option_type,
-    is_c_abi_mixed_str_result_type, is_c_abi_nested_scalar_option_type,
-    is_c_abi_nested_str_option_type, is_c_abi_option_str_result_option_type,
-    is_c_abi_option_str_result_type, is_c_abi_option_type, is_c_abi_result_type,
-    is_c_abi_scalar_option_bool_leaf, is_c_abi_scalar_option_type, is_c_abi_scalar_result_type,
-    is_c_abi_scalar_struct_type, is_c_abi_scalar_tuple_payload_type, is_c_abi_scalar_tuple_type,
-    is_c_abi_scalar_tuple_type_with_defs, is_c_abi_scalar_user_enum_type,
-    is_c_abi_scalar_vector_type, is_c_abi_str_option_type, is_c_abi_str_result_option_type,
-    is_c_abi_str_result_type, is_c_abi_struct_option_type, is_c_abi_struct_result_type,
-    is_c_abi_tuple_option_type, is_c_abi_tuple_result_type, is_c_abi_tuple_type,
-    is_c_abi_vector_option_type, is_c_abi_vector_result_type, sysv_call_layout,
+    c_abi_scalar_user_enum_is_memory, c_abi_scalar_user_enum_leaf_words,
+    c_abi_scalar_user_enum_max_fields, c_abi_scalar_user_enum_passing, c_abi_struct_option_c_words,
+    c_abi_struct_result_c_words, c_abi_tuple_option_c_words, c_abi_tuple_result_c_words,
+    c_abi_vector_option_c_words, c_abi_vector_payload_c_words, c_abi_vector_result_c_words,
+    is_c_abi_affine_struct_type, is_c_abi_affine_tuple_type, is_c_abi_affine_user_enum_type,
+    is_c_abi_enum_option_type, is_c_abi_enum_result_type, is_c_abi_large_option_type,
+    is_c_abi_large_result_type, is_c_abi_list_element_type, is_c_abi_list_option_type,
+    is_c_abi_mixed_result_option_type, is_c_abi_mixed_str_result_type,
+    is_c_abi_nested_scalar_option_type, is_c_abi_nested_str_option_type,
+    is_c_abi_option_str_result_option_type, is_c_abi_option_str_result_type, is_c_abi_option_type,
+    is_c_abi_result_type, is_c_abi_scalar_option_bool_leaf, is_c_abi_scalar_option_type,
+    is_c_abi_scalar_result_type, is_c_abi_scalar_struct_type, is_c_abi_scalar_tuple_payload_type,
+    is_c_abi_scalar_tuple_type, is_c_abi_scalar_tuple_type_with_defs,
+    is_c_abi_scalar_user_enum_type, is_c_abi_scalar_vector_type, is_c_abi_str_option_type,
+    is_c_abi_str_result_option_type, is_c_abi_str_result_type, is_c_abi_struct_option_type,
+    is_c_abi_struct_result_type, is_c_abi_tuple_option_type, is_c_abi_tuple_result_type,
+    is_c_abi_tuple_type, is_c_abi_vector_option_type, is_c_abi_vector_result_type,
+    sysv_call_layout,
 };
 use crate::diag::Span;
 use crate::hir::{self, BinOp, Callee, FunctionId, LocalId, LocalKind, Ty, TypeDefs, UnaryOp};
@@ -2204,14 +2205,19 @@ fn collect_scalar_user_enum_uses(
                 *legacy = true;
             }
         }
-        Ty::Struct(name) if is_c_abi_affine_struct_type(ty, defs) => {
+        Ty::Struct(name)
+            if is_c_abi_affine_struct_type(ty, defs) || is_c_abi_scalar_struct_type(ty, defs) =>
+        {
             if let Some(def) = defs.struct_def(name) {
                 for field in &def.fields {
                     collect_scalar_user_enum_uses(&field.ty, defs, legacy, wide);
                 }
             }
         }
-        Ty::Enum(name) if is_c_abi_affine_user_enum_type(ty, defs) => {
+        Ty::Enum(name)
+            if is_c_abi_affine_user_enum_type(ty, defs)
+                || is_c_abi_scalar_user_enum_type(ty, defs) =>
+        {
             if let Some(def) = defs.enum_def(name) {
                 for variant in &def.variants {
                     for field in &variant.fields {
@@ -2220,7 +2226,10 @@ fn collect_scalar_user_enum_uses(
                 }
             }
         }
-        Ty::Tuple(elems) if is_c_abi_affine_tuple_type(ty, defs) => {
+        Ty::Tuple(elems)
+            if is_c_abi_affine_tuple_type(ty, defs)
+                || is_c_abi_scalar_tuple_type_with_defs(ty, defs) =>
+        {
             for elem in elems {
                 collect_scalar_user_enum_uses(elem, defs, legacy, wide);
             }
@@ -4291,6 +4300,14 @@ impl Codegen<'_> {
                     *offset += 1;
                     (Type::I64, raw)
                 }
+                Ty::Enum(_) => {
+                    let enum_words = c_abi_scalar_user_enum_leaf_words(elem, self.defs)
+                        .expect("validated scalar enum tuple element");
+                    let slice: Vec<String> = words[*offset..*offset + enum_words].to_vec();
+                    *offset += enum_words;
+                    let value = self.emit_octo_scalar_user_enum_from_words(elem, &slice);
+                    (Type::from(llvm_ty(elem)), value)
+                }
                 Ty::Tuple(_) => {
                     let nested = self.emit_octo_scalar_tuple_from_words(elem, words, offset);
                     (Type::from(llvm_ty(elem)), nested)
@@ -4749,6 +4766,15 @@ impl Codegen<'_> {
                     .map(|index| self.emit_extract_cabi_flat_word(&cabi, &converted, index))
                     .collect()
             }
+            Ty::Enum(_) => {
+                let converted = self.emit_cabi_scalar_user_enum_from_octo(field_ty, value);
+                let cabi = cabi_scalar_user_enum_llvm(field_ty, self.defs);
+                let words = c_abi_scalar_user_enum_leaf_words(field_ty, self.defs)
+                    .expect("validated scalar enum field");
+                (0..words)
+                    .map(|index| self.emit_extract_cabi_flat_word(&cabi, &converted, index))
+                    .collect()
+            }
             Ty::Tuple(_) => {
                 let converted = self.emit_cabi_scalar_tuple_from_octo(field_ty, value);
                 let cabi = cabi_scalar_tuple_llvm(field_ty, self.defs);
@@ -4803,6 +4829,11 @@ impl Codegen<'_> {
                 let cabi = cabi_scalar_struct_llvm(field_ty);
                 let built = self.emit_build_cabi_flat_row(&cabi, &row);
                 self.emit_octo_scalar_struct_from_cabi(field_ty, &built)
+            }
+            Ty::Enum(_) => {
+                let enum_words = c_abi_scalar_user_enum_leaf_words(field_ty, self.defs)
+                    .expect("validated scalar enum field");
+                self.emit_octo_scalar_user_enum_from_words(field_ty, &words[..enum_words])
             }
             Ty::Tuple(_) => {
                 let arity = crate::abi::c_abi_scalar_tuple_arity(field_ty, self.defs);
@@ -5527,7 +5558,14 @@ impl Codegen<'_> {
     /// the last variant and `Bool` leaves to `0`/`1`.
     fn emit_octo_scalar_user_enum_from_words(&mut self, ty: &Ty, words: &[String]) -> String {
         let cabi = cabi_scalar_user_enum_llvm(ty, self.defs);
-        let built = self.emit_build_cabi_flat_row(&cabi, words);
+        let c_words = c_abi_scalar_user_enum_c_words(
+            c_abi_scalar_user_enum_max_fields(ty, self.defs).expect("validated scalar enum"),
+        );
+        let mut padded: Vec<String> = words.to_vec();
+        while padded.len() < c_words {
+            padded.push(String::from("0"));
+        }
+        let built = self.emit_build_cabi_flat_row(&cabi, &padded);
         self.emit_octo_scalar_user_enum_from_cabi(ty, &built)
     }
 
@@ -7574,6 +7612,15 @@ impl Codegen<'_> {
                     fields.push(extended);
                 }
                 Ty::Int => fields.push(raw),
+                Ty::Enum(_) => {
+                    let converted = self.emit_cabi_scalar_user_enum_from_octo(elem, &raw);
+                    let cabi = cabi_scalar_user_enum_llvm(elem, self.defs);
+                    let leaves = c_abi_scalar_user_enum_leaf_words(elem, self.defs)
+                        .expect("validated scalar enum tuple element");
+                    for leaf in 0..leaves {
+                        fields.push(self.emit_extract_cabi_flat_word(&cabi, &converted, leaf));
+                    }
+                }
                 Ty::Tuple(_) => fields.extend(self.emit_cabi_scalar_tuple_fields(elem, &raw)),
                 Ty::Struct(_) => {
                     let converted = self.emit_cabi_scalar_struct_from_octo(elem, &raw);
@@ -20714,5 +20761,173 @@ def main():
         assert!(wasm_library.contains("%T.CStruct_Leaf = type { i64, i64 }"));
         assert!(wasm_library.contains("declare %T.CTuple3 @host_ts(%T.CTuple3)"));
         assert!(wasm_library.contains("define %T.CTuple3 @echo_ts(%T.CTuple3 %arg0)"));
+    }
+
+    #[test]
+    fn emits_c_abi_scalar_enum_embeddings() {
+        let program = crate::compile_to_mir(
+            r#"enum Tiny:
+    A
+
+enum Small:
+    None
+    One(Int)
+    Two(Bool, Int)
+
+enum WrapTiny:
+    Empty
+    One(Tiny)
+
+enum Rune:
+    A(Small)
+
+struct Pair:
+    e: Tiny
+    x: Int
+
+struct Holder:
+    s: Small
+    n: Int
+
+extern "C":
+    def host_pair(x: Pair) -> Pair
+    def host_holder(x: Holder) -> Holder
+    def host_tiny(x: (Tiny, Int)) -> (Tiny, Int)
+    def host_small(x: (Small, Bool)) -> (Small, Bool)
+    def host_wrap(x: WrapTiny) -> WrapTiny
+    def host_rune(x: Rune) -> Rune
+    def host_opt(x: Option[(Small, Int)]) -> Option[(Small, Int)]
+    def host_res(x: Result[(Small, Int), (Tiny, Int)]) -> Result[(Small, Int), (Tiny, Int)]
+    def host_rows(xs: List[(Small, Int)]) -> List[(Small, Int)]
+    def host_so(x: Option[Pair]) -> Option[Pair]
+    def host_sr(x: Result[Pair, Holder]) -> Result[Pair, Holder]
+
+export "C" def echo_pair(x: Pair) -> Pair:
+    return x
+
+export "C" def echo_holder(x: Holder) -> Holder:
+    return x
+
+export "C" def echo_tiny(x: (Tiny, Int)) -> (Tiny, Int):
+    return x
+
+export "C" def echo_small(x: (Small, Bool)) -> (Small, Bool):
+    return x
+
+export "C" def echo_wrap(x: WrapTiny) -> WrapTiny:
+    return x
+
+export "C" def echo_rune(x: Rune) -> Rune:
+    return x
+
+export "C" def echo_opt(x: Option[(Small, Int)]) -> Option[(Small, Int)]:
+    return x
+
+export "C" def echo_res(x: Result[(Small, Int), (Tiny, Int)]) -> Result[(Small, Int), (Tiny, Int)]:
+    return x
+
+export "C" def echo_rows(xs: List[(Small, Int)]) -> List[(Small, Int)]:
+    return xs
+
+export "C" def echo_so(x: Option[Pair]) -> Option[Pair]:
+    return x
+
+export "C" def echo_sr(x: Result[Pair, Holder]) -> Result[Pair, Holder]:
+    return x
+
+def main():
+    p: Pair = host_pair(Pair(Tiny.A, 2))
+    h: Holder = host_holder(Holder(Small.Two(True, 3), 4))
+    t: (Tiny, Int) = host_tiny((Tiny.A, 5))
+    s: (Small, Bool) = host_small((Small.One(6), True))
+    w: WrapTiny = host_wrap(WrapTiny.One(Tiny.A))
+    r: Rune = host_rune(Rune.A(Small.None))
+    o: Option[(Small, Int)] = host_opt(Some((Small.Two(False, 7), 8)))
+    rr: Result[(Small, Int), (Tiny, Int)] = host_res(Ok((Small.None, 9)))
+    rows: List[(Small, Int)] = host_rows([(Small.One(1), 2)])
+    so: Option[Pair] = host_so(Some(p))
+    sr: Result[Pair, Holder] = host_sr(Ok(Pair(Tiny.A, 10)))
+    if s.1:
+        print(1)
+    print(h.n + t.1)
+    match w:
+        case WrapTiny.Empty:
+            print(0)
+        case WrapTiny.One(e):
+            print(1)
+    match r:
+        case Rune.A(e):
+            print(2)
+    match o:
+        case Some(x):
+            print(x.1)
+        case None:
+            print(-1)
+    match rr:
+        case Ok(x):
+            print(x.1)
+        case Err(e):
+            print(-2)
+    print(len(rows))
+    match so:
+        case Some(x):
+            print(x.x)
+        case None:
+            print(-3)
+    match sr:
+        case Ok(x):
+            print(x.x)
+        case Err(e):
+            print(-4)
+"#,
+            "test.octo",
+        )
+        .expect("compile scalar enum embedding C ABI fixture");
+        let library = emit_library(&program);
+        for ty in [
+            "%T.CEnum = type { i64, i64 }",
+            "%T.CEnum_Small = type { i64, i64, i64 }",
+            "%T.CEnum_Rune = type { i64, i64, i64, i64 }",
+            "%T.CStruct_Pair = type { i64, i64 }",
+            "%T.CStruct_Holder = type { i64, i64, i64, i64 }",
+            "%T.CTuple2 = type { i64, i64 }",
+            "%T.CTuple4 = type { i64, i64, i64, i64 }",
+            "%T.COptionTuple_4 = type { i64, i64, i64, i64, i64 }",
+            "%T.CResultTuple_4_2 = type { i64, i64, i64, i64, i64 }",
+            "%T.COptionStruct = type { i64, i64, i64 }",
+            "%T.CResultStruct_Pair_Holder = type { i64, i64, i64, i64, i64 }",
+        ] {
+            assert!(library.contains(ty), "missing {ty}");
+        }
+        for decl in [
+            "declare %T.CStruct_Pair @host_pair(%T.CStruct_Pair)",
+            "declare void @host_holder(ptr sret(%T.CStruct_Holder) align 8, ptr byval(%T.CStruct_Holder) align 8)",
+            "declare %T.CTuple2 @host_tiny(%T.CTuple2)",
+            "declare void @host_small(ptr sret(%T.CTuple4) align 8, ptr byval(%T.CTuple4) align 8)",
+            "declare %T.CEnum @host_wrap(%T.CEnum)",
+            "declare void @host_rune(ptr sret(%T.CEnum_Rune) align 8, ptr byval(%T.CEnum_Rune) align 8)",
+            "declare void @host_opt(ptr sret(%T.COptionTuple_4)",
+            "declare void @host_res(ptr sret(%T.CResultTuple_4_2)",
+            "declare void @host_so(ptr sret(%T.COptionStruct)",
+            "declare void @host_sr(ptr sret(%T.CResultStruct_Pair_Holder)",
+        ] {
+            assert!(library.contains(decl), "missing {decl}");
+        }
+        assert!(library.contains("define %T.CStruct_Pair @echo_pair(%T.CStruct_Pair %arg0)"));
+        assert!(library.contains("define %T.CTuple2 @echo_tiny(%T.CTuple2 %arg0)"));
+        assert!(library.contains("define %T.CEnum @echo_wrap(%T.CEnum %arg0)"));
+        assert!(library.contains("define %T.CList @echo_rows(%T.CList %arg0)"));
+        assert!(library.contains("extractvalue %T.E_Small"));
+        assert!(library.contains("insertvalue %T.E_Small"));
+        assert!(library.contains("icmp ne i64"));
+        assert!(library.contains("zext i1"));
+        let executable = emit(&program);
+        assert!(executable.contains("%T.CStruct_Pair = type { i64, i64 }"));
+        assert!(executable.contains("%T.CEnum_Small = type { i64, i64, i64 }"));
+        let wasm_library = crate::emit_wasm_library_ll(&program);
+        assert!(wasm_library.contains("%T.CStruct_Pair = type { i64, i64 }"));
+        assert!(wasm_library.contains("%T.CEnum_Small = type { i64, i64, i64 }"));
+        assert!(wasm_library.contains("declare %T.CTuple2 @host_tiny(%T.CTuple2)"));
+        assert!(wasm_library.contains("define %T.CTuple2 @echo_tiny(%T.CTuple2 %arg0)"));
     }
 }

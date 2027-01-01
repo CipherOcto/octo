@@ -1224,7 +1224,13 @@ semantics, tests, and measurements.
      fixtures, and wasm fixtures, and D446 admits scalar user structs as
      elements of scalar structural tuples in C-ABI positions with flattened
      struct leaf widths, struct C-row conversion, `Bool` leaf normalization,
-     LLVM/owned differential fixtures, and wasm fixtures.
+     LLVM/owned differential fixtures, and wasm fixtures, and D447 admits
+     scalar-payload user enums as scalar user struct fields, scalar structural
+     tuple elements, and scalar user enum variant fields in C-ABI positions
+     with embedded `1 + max_fields` leaf widths distinct from padded
+     standalone rows, enum-aware `Bool`/tag normalization, recursive scalar
+     aggregate conversion, LLVM/owned differential fixtures, and wasm
+     fixtures.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

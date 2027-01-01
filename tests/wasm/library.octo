@@ -3038,3 +3038,109 @@ export "C" def wasm_scalar_tuple_struct_rows_make() -> List[(WAsTsLeaf, Int)]:
 
 export "C" def wasm_scalar_tuple_struct_rows_echo(xs: List[(WAsTsLeaf, Int)]) -> List[(WAsTsLeaf, Int)]:
     return xs
+
+
+enum WAsETiny:
+    A
+    B
+
+enum WAsESmall:
+    None
+    One(Int)
+    Two(Bool, Int)
+
+enum WAsEWrap:
+    Empty
+    One(WAsETiny)
+
+struct WAsEPair:
+    e: WAsETiny
+    x: Int
+
+struct WAsEHolder:
+    s: WAsESmall
+    n: Int
+
+def wase_small_sum(s: WAsESmall) -> Int:
+    match s:
+        case WAsESmall.None:
+            return 0
+        case WAsESmall.One(a):
+            return a
+        case WAsESmall.Two(b, c):
+            if b:
+                return c + 100
+            return c
+
+def wase_tiny_code(t: WAsETiny, base: Int) -> Int:
+    match t:
+        case WAsETiny.A:
+            return base
+        case WAsETiny.B:
+            return base + 100
+
+export "C" def wasm_scalar_enum_embed_pair_make() -> WAsEPair:
+    return WAsEPair(WAsETiny.B, 3)
+
+export "C" def wasm_scalar_enum_embed_pair_echo(x: WAsEPair) -> WAsEPair:
+    return x
+
+export "C" def wasm_scalar_enum_embed_pair_desc(x: WAsEPair) -> Int:
+    e: WAsETiny = x.e.clone()
+    return wase_tiny_code(e, x.x)
+
+export "C" def wasm_scalar_enum_embed_holder_make() -> WAsEHolder:
+    return WAsEHolder(WAsESmall.Two(True, 4), 5)
+
+export "C" def wasm_scalar_enum_embed_holder_echo(x: WAsEHolder) -> WAsEHolder:
+    return x
+
+export "C" def wasm_scalar_enum_embed_holder_desc(x: WAsEHolder) -> Int:
+    sc: WAsESmall = x.s.clone()
+    return wase_small_sum(sc) + x.n
+
+export "C" def wasm_scalar_enum_embed_small_tuple_make() -> (WAsESmall, Int):
+    return (WAsESmall.Two(False, 6), 7)
+
+export "C" def wasm_scalar_enum_embed_small_tuple_echo(x: (WAsESmall, Int)) -> (WAsESmall, Int):
+    return x
+
+export "C" def wasm_scalar_enum_embed_small_tuple_desc(x: (WAsESmall, Int)) -> Int:
+    sc: WAsESmall = x.0.clone()
+    return wase_small_sum(sc) + x.1
+
+export "C" def wasm_scalar_enum_embed_tiny_tuple_echo(x: (WAsETiny, Int)) -> (WAsETiny, Int):
+    return x
+
+export "C" def wasm_scalar_enum_embed_tiny_bool_echo(x: (WAsETiny, Bool)) -> (WAsETiny, Bool):
+    return x
+
+export "C" def wasm_scalar_enum_embed_wrap_make() -> WAsEWrap:
+    return WAsEWrap.One(WAsETiny.B)
+
+export "C" def wasm_scalar_enum_embed_wrap_echo(x: WAsEWrap) -> WAsEWrap:
+    return x
+
+export "C" def wasm_scalar_enum_embed_opt_tiny_some() -> Option[(WAsETiny, Int)]:
+    return Some((WAsETiny.B, 9))
+
+export "C" def wasm_scalar_enum_embed_opt_tiny_echo(x: Option[(WAsETiny, Int)]) -> Option[(WAsETiny, Int)]:
+    return x
+
+export "C" def wasm_scalar_enum_embed_res_small_ok() -> Result[(WAsESmall, Int), (WAsETiny, Int)]:
+    return Ok((WAsESmall.One(8), 1))
+
+export "C" def wasm_scalar_enum_embed_res_small_err() -> Result[(WAsESmall, Int), (WAsETiny, Int)]:
+    return Err((WAsETiny.B, 2))
+
+export "C" def wasm_scalar_enum_embed_res_small_echo(x: Result[(WAsESmall, Int), (WAsETiny, Int)]) -> Result[(WAsESmall, Int), (WAsETiny, Int)]:
+    return x
+
+export "C" def wasm_scalar_enum_embed_opt_pair_echo(x: Option[WAsEPair]) -> Option[WAsEPair]:
+    return x
+
+export "C" def wasm_scalar_enum_embed_rows_make() -> List[(WAsESmall, Int)]:
+    return [(WAsESmall.None, 11), (WAsESmall.Two(True, 12), 13)]
+
+export "C" def wasm_scalar_enum_embed_rows_echo(xs: List[(WAsESmall, Int)]) -> List[(WAsESmall, Int)]:
+    return xs

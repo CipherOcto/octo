@@ -422,7 +422,15 @@ elements of scalar structural tuples across standalone, list-element, and
 counts in `%T.CTuple<N>` row widths, struct C-row conversion, `Bool` leaf
 normalization, recursive collector and profile predicates, resolver acceptance
 and updated hints, LLVM/owned differential fixtures) with 14
-`wasm_scalar_tuple_struct_*` exports.
+`wasm_scalar_tuple_struct_*` exports, and D447 admits scalar-payload user
+enums as scalar user struct fields, scalar structural tuple elements, and
+scalar-payload user enum variant fields alongside `Int`/`Bool`, scalar user
+struct, scalar structural tuple, and fixed-width scalar vector positions
+(embedded `1 + max_fields` leaf words distinct from padded standalone rows,
+enum-aware tag/`Bool` normalization and inactive-word zeroing through
+structure-aware scalar aggregate staging, profile-aware predicates and
+resolver acceptance with updated hints, LLVM/owned differential fixtures)
+with 21 `wasm_scalar_enum_embed_*` exports.
 
 The canonical pipeline is:
 
@@ -436,7 +444,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-31, current D446 suite):
+Measured on the current host (2026-12-31, current D447 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -456,13 +464,13 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 625 |
+| compiler unit tests | 630 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
 | trace cases | 48 |
 | prove cases | 240 |
-| wasm C exports | 631 |
+| wasm C exports | 652 |
 <!-- octo-dev counts end -->
 
 Self-contained verification commands:
@@ -2244,10 +2252,11 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   rows use `%T.CResultStruct_<Ok>_<Err>` with plain-side tags `Int`/`Bool`
   and struct-side tags; active-side words pad and inactive/short-side words
   zero in both directions. `machine_ir.rs::is_c_abi_struct_result_sides` and
-  `x86_64.rs::c_abi_struct_result_sides_ty`/`c_abi_struct_result_side_bools`/
-  `c_abi_struct_result_legacy_side` must stay aligned on per-side widths and
-  `Bool` flags, and all legacy extern/export/list-row result sites must use
-  the side-aware legacy helper. Any affine struct side makes the value non-Copy
+  `x86_64.rs::c_abi_struct_result_sides_ty` must stay aligned on per-side
+  widths, and all legacy extern/export/list-row result sites normalize payload
+  words structurally (`emit_gp_agg_norm`/`emit_legacy_payload_norm_to`, D447)
+  rather than through deleted flat `Bool`-flag helpers. Any affine struct side
+  makes the value non-Copy
   owned/caller-owned, so extern arguments lower to
   `CallArg::Owned(OwnedVal::Local)` and owned codegen clears the enum drop
   flag after conversion while transferring/cloning only the active `Str`
@@ -2334,6 +2343,29 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   Affine predicate recursion shares a `HashSet<String>` visited set through
   struct/enum fields and tuple-element checks or by-value recursive types
   overflow the stack.
+- **Scalar user enum embedding pitfalls (D447):**
+  scalar-payload user enums may now be scalar user struct fields, scalar
+  structural tuple elements, and scalar-payload user enum variant fields.
+  Embedded width is `1 + max_fields` (`c_abi_scalar_user_enum_leaf_words` in
+  `abi.rs`, `c_abi_scalar_user_enum_leaf_qwords` in `x86_64.rs`) matching the
+  internal enum layout, while standalone scalar user enum C rows keep the D418
+  padded `max(2, 1 + max_fields)` width and D444 affine-family aggregates
+  continue embedding the padded C-row width; mixing those widths corrupts
+  narrow/tag-only embedded enums (for example `Tiny` embeds as one word but
+  its standalone `%T.CEnum` row is two words). LLVM
+  `emit_cabi_scalar_struct_field_words` emits exactly the embedded enum leaf
+  words for an enum field and converts through
+  `emit_cabi_scalar_user_enum_from_octo`. Owned `x86_64.rs` no longer uses
+  flat `Bool`-leaf flag lists: `emit_scalar_agg_row_at`,
+  `emit_gp_agg_norm`, and `emit_legacy_payload_norm_to` convert aggregate
+  tails structurally, staging words through reserved `scalar_temp_slot` 0..3
+  (saving/restoring `r9`/`r10`/`r11` around nested conversions), and
+  `emit_scalar_user_enum_payload` normalizes single flattened variant fields
+  through `emit_scalar_agg_row_at`. `c_abi_scalar_tuple_bool_leaves`,
+  `c_abi_scalar_struct_leaf_bools`, and `c_abi_scalar_struct_field_leaf_bools`
+  are `#[cfg(test)]`-only shape descriptors retained for `abi.rs` unit tests.
+  Adding scalar temp slots increases owned frame sizes by 32 bytes; update
+  deterministic frame-size expectations when those scratch slots change.
 - **Scalar structural tuple vector element pitfalls (D445):**
   scalar structural tuple elements may be `Int`, `Bool`, a nested scalar
   structural tuple, or a fixed-width scalar vector `Vector[Int|Bool, N]` with
@@ -2457,7 +2489,9 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   collectors into affine tuple elements so nested named helper rows are
   emitted, and flattens/rebuilds nested scalar aggregate elements through the
   D435 scalar field helpers; owned `x86_64.rs` copies/normalizes flattened
-  leaves at tuple layout offsets through `c_abi_scalar_struct_field_leaf_bools`.
+  leaves at tuple layout offsets through `emit_scalar_agg_row_at` (D447
+  replaced the deleted flat `Bool`-flag helper with structure-aware scalar
+  aggregate staging).
   Affine user struct, user enum, `Option`/`Result`, list, or out-of-range
   elements stay rejected with `E0009` (invalid vector element/lane shapes are
   rejected earlier by the resolver's vector rules).
@@ -2707,8 +2741,10 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   all nested tuples) use memory placement (`byval` parameter and hidden `sret`
   return) through the shared `abi.rs` helpers `c_abi_scalar_tuple_arity`,
   `c_abi_scalar_tuple_c_words`, `c_abi_scalar_tuple_passing`,
-  `c_abi_scalar_tuple_is_memory`, and `c_abi_scalar_tuple_bool_leaves` (the
-  single `Bool`-normalization flag source shared with LLVM and owned x86-64). Owned x86-64 stages extern/export
+  `c_abi_scalar_tuple_is_memory`; `c_abi_scalar_tuple_bool_leaves` remains a
+  test-only `abi.rs` shape descriptor since D447, while LLVM and owned x86-64
+  normalize tuple/struct words structurally through enum-aware scalar
+  aggregate conversions. Owned x86-64 stages extern/export
   conversions through scratch staging blocks sized to the tuple arity and
   internal wide-return buffers; list conversions use `N`-word row loops and
   allocation strides (`list_elem_stride_bytes` / `c_abi_scalar_tuple_c_words
@@ -2935,7 +2971,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   out-pointer-plus-row-word arguments), and scalar user struct elements in
   scalar structural tuples (D446: 3-word `(Leaf, Int)` values, 5-word
   `(Wrap, Bool)` values, 4/6-word `Option`/`Result` rows, and 24-byte C list
-  strides with flattened out-pointer-plus-row-word arguments), use
+  strides with flattened out-pointer-plus-row-word arguments), and
+  embedded scalar-payload user enums in scalar user structs, scalar
+  structural tuples, and scalar user enums (D447: 2-word `Pair` and `WrapTiny`
+  rows, 4-word `Holder` and `(Small, Int)` rows, 3/5-word `Option`/`Result`
+  rows, and 32-byte `(Small, Int)` C list rows with flattened
+  out-pointer-plus-row-word arguments), use
   the same 24-byte or widened out buffer convention and
   flattened `(tag, inner tag, payload)` JS arguments, normalizing outer/inner
   tags and `Bool` payloads and zeroing inactive `None` inner words in both
@@ -3263,9 +3304,9 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   internal sret buffer. List row conversions must use
   `max(2, field_count) * 8` bytes on the C side and `field_count * 8` bytes
   on the owned side, and `wasm32` flattens the C words after an out-pointer.
-  Do not let the one/two-field payload helpers
-  (`c_abi_scalar_struct_bools`/`c_abi_scalar_struct_qwords`) see wide
-  standalone rows.
+  Do not reintroduce the deleted flat one/two-field payload helpers; wide and
+  narrow rows share `c_abi_scalar_struct_leaf_count` and the structural
+  `emit_scalar_agg_row_at` conversion path (D447).
 - **Scalar vector C-ABI pitfalls (D415/D421):** fixed-width scalar vectors
   are C-ABI eligible only for `Vector[Int|Bool, N]` with `N` in `1..=16` as
   standalone extern/export values, recursively nested C-ABI list elements,
@@ -3418,7 +3459,14 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D446 is the latest recorded slice (scalar user structs as elements of scalar
+D447 is the latest recorded slice (scalar-payload user enums as scalar user
+struct fields, scalar structural tuple elements, and scalar user enum variant
+fields in C-ABI positions: embedded `1 + max_fields` leaf-word widths
+distinct from padded standalone rows, enum-aware `Bool`/tag normalization
+through structure-aware scalar aggregate staging, profile-aware field/element
+predicates and resolver acceptance with updated hints, LLVM/owned backend
+differential fixtures, and 21 new `wasm_scalar_enum_embed_*` exports with
+host checks and refreshed snapshots), following D446 (scalar user structs as elements of scalar
 structural tuples in C-ABI positions: flattened D435 struct leaf counts in
 `%T.CTuple<N>` row widths, struct C-row conversion and collector recursion,
 `Bool` leaf normalization, profile-aware scalar-versus-affine tuple checks and

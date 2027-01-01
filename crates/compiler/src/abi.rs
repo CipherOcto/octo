@@ -394,11 +394,12 @@ pub(crate) fn c_abi_class_with_defs(ty: &Ty, defs: TypeDefs<'_>) -> CAbiClass {
 
 /// True when `ty` is a structural tuple with at least two fields, each
 /// `Int`, `Bool`, a nested scalar structural tuple of the same profile, a
-/// fixed-width scalar vector `Vector[Int|Bool, N]` (`1 <= N <= 16`), or a
-/// scalar user struct (D349/D350, D417, D423, D445, D446). Such tuples
-/// flatten to the C-ABI `%T.CTuple<N> = { i64, ... }` row with one word per
-/// scalar leaf or vector lane and `Bool` leaves normalized to 0/1. Struct
-/// elements are validated against the D435 scalar profile by
+/// fixed-width scalar vector `Vector[Int|Bool, N]` (`1 <= N <= 16`), a
+/// scalar user struct (D349/D350, D417, D423, D445, D446), or a
+/// scalar-payload user enum (D447). Such tuples flatten to the C-ABI
+/// `%T.CTuple<N> = { i64, ... }` row with one word per scalar leaf, vector
+/// lane, or scalar-enum row word and `Bool` leaves normalized to 0/1. Struct
+/// and enum elements are validated against the D435/D447 scalar profile by
 /// [`is_c_abi_scalar_tuple_type_with_defs`] in the resolver and backends;
 /// other element types remain unsupported, while list elements (D350),
 /// arbitrary-arity standalone values (D417), nested scalar tuples (D423),
@@ -409,16 +410,16 @@ pub(crate) fn is_c_abi_scalar_tuple_type(ty: &Ty) -> bool {
     };
     elems.len() >= 2
         && elems.iter().all(|elem| {
-            matches!(elem, Ty::Int | Ty::Bool | Ty::Struct(_))
+            matches!(elem, Ty::Int | Ty::Bool | Ty::Struct(_) | Ty::Enum(_))
                 || (matches!(elem, Ty::Vector(..)) && is_c_abi_scalar_vector_type(elem))
                 || is_c_abi_scalar_tuple_type(elem)
         })
 }
 
-/// True when `ty` is a scalar structural tuple whose scalar user struct
-/// elements (including nested structs/tuples) satisfy the D435 scalar profile
-/// (D446). Uses a per-call visited set so by-value recursive definitions fail
-/// validation instead of looping.
+/// True when `ty` is a scalar structural tuple whose scalar user struct and
+/// scalar-payload user enum elements (including nested structs/tuples/enums)
+/// satisfy the D435/D447 scalar profile (D446, D447). Uses a per-call visited
+/// set so by-value recursive definitions fail validation instead of looping.
 pub(crate) fn is_c_abi_scalar_tuple_type_with_defs(ty: &Ty, defs: TypeDefs<'_>) -> bool {
     let mut visited = HashSet::new();
     is_c_abi_scalar_tuple_type_inner(ty, defs, &mut visited)
@@ -437,6 +438,7 @@ fn is_c_abi_scalar_tuple_type_inner(
             Ty::Int | Ty::Bool => true,
             Ty::Vector(..) => is_c_abi_scalar_vector_type(elem),
             Ty::Struct(_) => is_c_abi_scalar_struct_type_inner(elem, defs, visited),
+            Ty::Enum(_) => is_c_abi_scalar_user_enum_type_inner(elem, defs, visited),
             Ty::Tuple(_) => is_c_abi_scalar_tuple_type_inner(elem, defs, visited),
             _ => false,
         })
@@ -625,8 +627,9 @@ pub(crate) fn c_abi_affine_tuple_passing(ty: &Ty, defs: TypeDefs<'_>) -> CAbiArg
 }
 
 /// Flattened scalar-leaf count of a classified scalar tuple C-ABI value
-/// (D417, D423, D445, D446): one C word per `Int`/`Bool` leaf, scalar vector
-/// lane, or scalar user struct leaf, recursively through nested scalar tuples.
+/// (D417, D423, D445, D446, D447): one C word per `Int`/`Bool` leaf, scalar
+/// vector lane, scalar user struct leaf, or scalar user enum row word,
+/// recursively through nested scalar tuples.
 pub(crate) fn c_abi_scalar_tuple_arity(ty: &Ty, defs: TypeDefs<'_>) -> usize {
     match ty {
         Ty::Tuple(elems) if is_c_abi_scalar_tuple_type(ty) => elems
@@ -636,6 +639,8 @@ pub(crate) fn c_abi_scalar_tuple_arity(ty: &Ty, defs: TypeDefs<'_>) -> usize {
                 Ty::Vector(..) => c_abi_scalar_vector_lanes(elem),
                 Ty::Struct(_) => c_abi_scalar_struct_leaf_count(elem, defs)
                     .expect("validated scalar struct tuple element"),
+                Ty::Enum(_) => c_abi_scalar_user_enum_leaf_words(elem, defs)
+                    .expect("validated scalar enum tuple element"),
                 Ty::Tuple(_) => c_abi_scalar_tuple_arity(elem, defs),
                 _ => unreachable!("validated scalar tuple element"),
             })
@@ -645,8 +650,11 @@ pub(crate) fn c_abi_scalar_tuple_arity(ty: &Ty, defs: TypeDefs<'_>) -> usize {
 }
 
 /// Bool normalization flags for the flattened scalar leaves of a classified
-/// scalar structural tuple (D423, D446): one flag per C word, in flattening
-/// order, recursing through scalar user struct elements.
+/// scalar structural tuple (D423, D446, D447): one flag per C word, in
+/// flattening order, recursing through scalar user struct elements; scalar
+/// enum words are variant-dependent and stay unflagged here (their tags and
+/// payload `Bool` leaves normalize inside enum conversion).
+#[cfg(test)]
 pub(crate) fn c_abi_scalar_tuple_bool_leaves(ty: &Ty, defs: TypeDefs<'_>) -> Vec<bool> {
     match ty {
         Ty::Tuple(elems) if is_c_abi_scalar_tuple_type(ty) => {
@@ -661,6 +669,11 @@ pub(crate) fn c_abi_scalar_tuple_bool_leaves(ty: &Ty, defs: TypeDefs<'_>) -> Vec
                         leaves.extend(std::iter::repeat_n(bool_lanes, lanes));
                     }
                     Ty::Struct(_) => leaves.extend(c_abi_scalar_struct_leaf_bools(elem, defs)),
+                    Ty::Enum(_) => {
+                        let words = c_abi_scalar_user_enum_leaf_words(elem, defs)
+                            .expect("validated scalar enum tuple element");
+                        leaves.extend(std::iter::repeat_n(false, words));
+                    }
                     Ty::Tuple(_) => leaves.extend(c_abi_scalar_tuple_bool_leaves(elem, defs)),
                     _ => unreachable!("validated scalar tuple element"),
                 }
@@ -673,6 +686,7 @@ pub(crate) fn c_abi_scalar_tuple_bool_leaves(ty: &Ty, defs: TypeDefs<'_>) -> Vec
 
 /// Bool normalization flags for the flattened scalar leaves of a validated
 /// scalar user struct (D446), matching [`c_abi_scalar_struct_leaf_count`].
+#[cfg(test)]
 fn c_abi_scalar_struct_leaf_bools(ty: &Ty, defs: TypeDefs<'_>) -> Vec<bool> {
     let Ty::Struct(name) = ty else {
         unreachable!("scalar struct type expected")
@@ -687,11 +701,17 @@ fn c_abi_scalar_struct_leaf_bools(ty: &Ty, defs: TypeDefs<'_>) -> Vec<bool> {
     leaves
 }
 
+#[cfg(test)]
 fn c_abi_scalar_struct_field_leaf_bools(ty: &Ty, defs: TypeDefs<'_>, out: &mut Vec<bool>) {
     match ty {
         Ty::Int => out.push(false),
         Ty::Bool => out.push(true),
         Ty::Struct(_) => out.extend(c_abi_scalar_struct_leaf_bools(ty, defs)),
+        Ty::Enum(_) => {
+            let words =
+                c_abi_scalar_user_enum_leaf_words(ty, defs).expect("validated scalar enum field");
+            out.extend(std::iter::repeat_n(false, words));
+        }
         Ty::Tuple(_) => out.extend(c_abi_scalar_tuple_bool_leaves(ty, defs)),
         Ty::Vector(..) => {
             let lanes = c_abi_scalar_vector_lanes(ty);
@@ -932,18 +952,21 @@ fn is_c_abi_scalar_enum_payload_type(ty: &Ty) -> bool {
 }
 
 /// True when `ty` is admissible as one field of a scalar user struct
-/// (D353, D416, D435, D446): `Int`, `Bool`, a nested scalar user struct, a
-/// scalar structural tuple (validated recursively), or a fixed-width scalar
-/// vector. All such fields flatten to scalar leaf words with no `Str`/affine
-/// leaves or tag-dependent words.
+/// (D353, D416, D435, D446, D447): `Int`, `Bool`, a nested scalar user struct,
+/// a scalar structural tuple (validated recursively), a fixed-width scalar
+/// vector, or a scalar-payload user enum. All such fields flatten to scalar
+/// row words with no `Str` or affine leaves; a scalar enum field contributes
+/// its tag and widest-variant payload words, normalized inside enum
+/// conversion.
 pub(crate) fn is_c_abi_scalar_struct_field_type(ty: &Ty, defs: TypeDefs<'_>) -> bool {
     let mut visited = HashSet::new();
     is_c_abi_scalar_struct_field_type_inner(ty, defs, &mut visited)
 }
 
 /// True for a standalone scalar user struct with at least one field, each
-/// `Int`, `Bool`, a nested scalar user struct, a scalar structural tuple, or
-/// a fixed-width scalar vector (D353, D416, D435). Such structs flatten to
+/// `Int`, `Bool`, a nested scalar user struct, a scalar structural tuple, a
+/// fixed-width scalar vector, or a scalar-payload user enum (D353, D416,
+/// D435, D447). Such structs flatten to
 /// the C-ABI `%T.CStruct_<Name> = { i64, ... }` row with `max(2, leaves)`
 /// words and scalar `Bool` leaves normalized to `0`/`1`; a one-leaf row pads
 /// a second zero word. Zero-field and affine/non-scalar-field structs remain
@@ -987,6 +1010,7 @@ fn is_c_abi_scalar_struct_field_type_inner(
     match ty {
         Ty::Int | Ty::Bool => true,
         Ty::Struct(_) => is_c_abi_scalar_struct_type_inner(ty, defs, visited),
+        Ty::Enum(_) => is_c_abi_scalar_user_enum_type_inner(ty, defs, visited),
         Ty::Tuple(_) => is_c_abi_scalar_tuple_type_inner(ty, defs, visited),
         Ty::Vector(..) if is_c_abi_scalar_vector_type(ty) => true,
         _ => false,
@@ -994,9 +1018,10 @@ fn is_c_abi_scalar_struct_field_type_inner(
 }
 
 /// Flattened scalar leaf count of one admissible scalar user struct field
-/// (D435): one word for `Int`/`Bool`, the recursive leaf count for a nested
-/// scalar struct, the flattened arity for a scalar tuple, and the lane count
-/// for a fixed-width scalar vector.
+/// (D435, D447): one word for `Int`/`Bool`, the recursive leaf count for a
+/// nested scalar struct, the flattened arity for a scalar tuple, the lane
+/// count for a fixed-width scalar vector, and the tag plus widest-variant
+/// payload word count for a scalar-payload user enum.
 pub(crate) fn c_abi_scalar_struct_field_leaf_count(ty: &Ty, defs: TypeDefs<'_>) -> Option<usize> {
     if !is_c_abi_scalar_struct_field_type(ty, defs) {
         return None;
@@ -1004,6 +1029,7 @@ pub(crate) fn c_abi_scalar_struct_field_leaf_count(ty: &Ty, defs: TypeDefs<'_>) 
     match ty {
         Ty::Int | Ty::Bool => Some(1),
         Ty::Struct(_) => c_abi_scalar_struct_leaf_count(ty, defs),
+        Ty::Enum(_) => c_abi_scalar_user_enum_leaf_words(ty, defs),
         Ty::Tuple(_) => Some(c_abi_scalar_tuple_arity(ty, defs)),
         Ty::Vector(..) => Some(c_abi_scalar_vector_lanes(ty)),
         _ => None,
@@ -1217,28 +1243,46 @@ pub(crate) fn c_abi_scalar_struct_is_memory(leaf_count: usize) -> bool {
 }
 
 /// True when `ty` is a user enum whose variants are all C-ABI scalar rows
-/// (D343, D418, D436): the enum exists with at least one variant and every
-/// variant has zero or more fields, each `Int`, `Bool`, a nested scalar user
-/// struct, a scalar structural tuple, or a fixed-width scalar vector. The C
-/// row is `{ i64 tag, i64, ... }` with the variant index, one word per
-/// flattened scalar leaf (up to the widest variant), `Bool` leaves
-/// zero-extended/masked, and zeroed inactive words; `Str`/affine/compound
-/// fields remain unsupported. D344 also maps standalone user-enum values as
-/// C-ABI parameters and returns.
+/// (D343, D418, D436, D447): the enum exists with at least one variant and
+/// every variant has zero or more fields, each `Int`, `Bool`, a nested scalar
+/// user struct, a scalar structural tuple, a fixed-width scalar vector, or a
+/// nested scalar-payload user enum. The C row is `{ i64 tag, i64, ... }` with
+/// the variant index, one word per flattened scalar leaf or nested enum word
+/// (up to the widest variant), `Bool` leaves normalized inside each active
+/// variant, and zeroed inactive words; `Str`/affine/compound fields remain
+/// unsupported. D344 also maps standalone user-enum values as C-ABI
+/// parameters and returns. By-value recursive definitions fail classification
+/// without looping.
 pub(crate) fn is_c_abi_scalar_user_enum_type(ty: &Ty, defs: TypeDefs<'_>) -> bool {
+    let mut visited = HashSet::new();
+    is_c_abi_scalar_user_enum_type_inner(ty, defs, &mut visited)
+}
+
+fn is_c_abi_scalar_user_enum_type_inner(
+    ty: &Ty,
+    defs: TypeDefs<'_>,
+    visited: &mut HashSet<String>,
+) -> bool {
     let Ty::Enum(name) = ty else {
         return false;
     };
+    let key = format!("E:{name}");
+    if !visited.insert(key.clone()) {
+        return false;
+    }
     let Some(def) = defs.enum_def(name) else {
+        visited.remove(&key);
         return false;
     };
-    !def.variants.is_empty()
+    let result = !def.variants.is_empty()
         && def.variants.iter().all(|variant| {
             variant
                 .fields
                 .iter()
-                .all(|field| is_c_abi_scalar_struct_field_type(field, defs))
-        })
+                .all(|field| is_c_abi_scalar_struct_field_type_inner(field, defs, visited))
+        });
+    visited.remove(&key);
+    result
 }
 
 /// True when `ty` is a scalar user enum admissible as a standalone
@@ -1517,6 +1561,17 @@ pub(crate) fn c_abi_scalar_user_enum_max_fields(ty: &Ty, defs: TypeDefs<'_>) -> 
             .max()
             .unwrap_or(0)
     })
+}
+
+/// Embedded scalar word count of a validated scalar user enum when it is a
+/// field of a scalar user struct, element of a scalar structural tuple, or
+/// nested variant field of another scalar user enum (D447): one tag word plus
+/// the widest variant's flattened payload words, matching the internal enum
+/// layout width. Standalone C rows pad this to at least two words via
+/// [`c_abi_scalar_user_enum_c_words`], and D444 affine-family aggregates embed
+/// the padded C-row width instead.
+pub(crate) fn c_abi_scalar_user_enum_leaf_words(ty: &Ty, defs: TypeDefs<'_>) -> Option<usize> {
+    c_abi_scalar_user_enum_max_fields(ty, defs).map(|max_fields| max_fields + 1)
 }
 
 /// C-ABI qword count of a scalar user enum with `max_fields` widest-variant
@@ -5165,12 +5220,14 @@ mod tests {
         let se_str = Ty::Tuple(vec![se, Ty::Str]);
         assert!(is_c_abi_affine_tuple_type(&se_str, defs));
         assert_eq!(c_abi_tuple_c_words(&se_str, defs), Some(4));
-        for bad in [
-            Ty::Tuple(vec![Ty::Enum("SE".to_string()), Ty::Int]),
-            Ty::Tuple(vec![bad_aff, Ty::Str]),
-        ] {
-            assert_eq!(c_abi_tuple_c_words(&bad, defs), None, "{bad:?}");
-        }
+        // A scalar-payload user enum element makes the tuple scalar (D447).
+        let se_int = Ty::Tuple(vec![Ty::Enum("SE".to_string()), Ty::Int]);
+        assert!(!is_c_abi_affine_tuple_type(&se_int, defs));
+        assert!(is_c_abi_scalar_tuple_type_with_defs(&se_int, defs));
+        assert_eq!(c_abi_class_with_defs(&se_int, defs), CAbiClass::ScalarTuple);
+        assert_eq!(c_abi_tuple_c_words(&se_int, defs), Some(2));
+        let bad = Ty::Tuple(vec![bad_aff, Ty::Str]);
+        assert_eq!(c_abi_tuple_c_words(&bad, defs), None, "{bad:?}");
         // A scalar user struct element makes the tuple scalar (D446).
         let small_int = Ty::Tuple(vec![small(), Ty::Int]);
         assert!(!is_c_abi_affine_tuple_type(&small_int, defs));
@@ -5310,11 +5367,21 @@ mod tests {
             assert_eq!(c_abi_affine_struct_c_words(&ty, defs), None, "{name}");
             assert_eq!(c_abi_affine_user_enum_c_words(&ty, defs), None, "{name}");
         }
-        for bad in [
-            Ty::Tuple(vec![se.clone(), Ty::Int]),
-            Ty::Tuple(vec![se2.clone(), se]),
+        // Scalar-payload user enum elements are scalar-tuple elements (D447):
+        // `SE` is tag-only (1 leaf word), `SE2` has three payload fields
+        // (4 leaf words), so `(SE, Int)` is 2 words and `(SE2, SE)` is 5.
+        for (ty, words) in [
+            (Ty::Tuple(vec![se.clone(), Ty::Int]), 2usize),
+            (Ty::Tuple(vec![se2.clone(), se]), 5),
         ] {
-            assert_eq!(c_abi_tuple_c_words(&bad, defs), None, "{bad:?}");
+            assert!(!is_c_abi_affine_tuple_type(&ty, defs), "{ty:?}");
+            assert!(is_c_abi_scalar_tuple_type_with_defs(&ty, defs), "{ty:?}");
+            assert_eq!(
+                c_abi_class_with_defs(&ty, defs),
+                CAbiClass::ScalarTuple,
+                "{ty:?}"
+            );
+            assert_eq!(c_abi_tuple_c_words(&ty, defs), Some(words), "{ty:?}");
         }
     }
 
@@ -5471,5 +5538,175 @@ mod tests {
             &Ty::Tuple(vec![Ty::Tuple(vec![Ty::Int]), Ty::Int]),
             defs
         ));
+    }
+
+    #[test]
+    fn classifies_scalar_user_enum_embeddings() {
+        use crate::hir::{FieldDef, StructDef};
+        let field = |name: &str, ty: Ty| FieldDef {
+            name: name.to_string(),
+            ty,
+            span: Span::new(0, 0),
+            visible: true,
+        };
+        let variant = |name: &str, fields: Vec<Ty>| VariantDef {
+            name: name.to_string(),
+            fields,
+            span: Span::new(0, 0),
+        };
+        let struct_def = |name: &str, fields: Vec<FieldDef>| StructDef {
+            name: name.to_string(),
+            module: "main".to_string(),
+            visible: true,
+            type_params: Vec::new(),
+            type_param_bounds: Vec::new(),
+            fields,
+        };
+        let structs = vec![
+            struct_def(
+                "Pair",
+                vec![
+                    field("e", Ty::Enum("Tiny".to_string())),
+                    field("x", Ty::Int),
+                ],
+            ),
+            struct_def(
+                "Holder",
+                vec![
+                    field("s", Ty::Enum("Small".to_string())),
+                    field("n", Ty::Int),
+                ],
+            ),
+            struct_def("RecS", vec![field("s", Ty::Struct("RecS".to_string()))]),
+        ];
+        let enums = vec![
+            EnumDef {
+                name: "Tiny".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                variants: vec![variant("A", vec![])],
+            },
+            EnumDef {
+                name: "Small".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                variants: vec![
+                    variant("None", vec![]),
+                    variant("One", vec![Ty::Int]),
+                    variant("Two", vec![Ty::Bool, Ty::Int]),
+                ],
+            },
+            EnumDef {
+                name: "WrapTiny".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                variants: vec![
+                    variant("Empty", vec![]),
+                    variant("One", vec![Ty::Enum("Tiny".to_string())]),
+                ],
+            },
+            EnumDef {
+                name: "Rune".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                variants: vec![variant("A", vec![Ty::Enum("Small".to_string())])],
+            },
+            EnumDef {
+                name: "BadE".to_string(),
+                module: "main".to_string(),
+                visible: true,
+                type_params: Vec::new(),
+                type_param_bounds: Vec::new(),
+                variants: vec![variant("A", vec![Ty::List(Box::new(Ty::Int))])],
+            },
+        ];
+        let defs = TypeDefs {
+            structs: &structs,
+            enums: &enums,
+        };
+        let tiny = Ty::Enum("Tiny".to_string());
+        let small = Ty::Enum("Small".to_string());
+        let wrap_tiny = Ty::Enum("WrapTiny".to_string());
+        let rune = Ty::Enum("Rune".to_string());
+        // Embedded scalar-enum width is the internal layout width
+        // `1 + max_fields`; standalone C rows pad to at least two words.
+        assert_eq!(c_abi_scalar_user_enum_max_fields(&tiny, defs), Some(0));
+        assert_eq!(c_abi_scalar_user_enum_leaf_words(&tiny, defs), Some(1));
+        assert_eq!(c_abi_scalar_user_enum_c_words(0), 2);
+        assert_eq!(c_abi_scalar_user_enum_leaf_words(&small, defs), Some(3));
+        assert_eq!(c_abi_scalar_user_enum_c_words(2), 3);
+        assert_eq!(c_abi_scalar_user_enum_leaf_words(&wrap_tiny, defs), Some(2));
+        assert_eq!(c_abi_scalar_user_enum_leaf_words(&rune, defs), Some(4));
+        assert_eq!(c_abi_scalar_user_enum_c_words(3), 4);
+
+        let pair = Ty::Struct("Pair".to_string());
+        assert!(is_c_abi_scalar_struct_type(&pair, defs));
+        assert_eq!(c_abi_scalar_struct_leaf_count(&pair, defs), Some(2));
+        assert_eq!(c_abi_scalar_struct_row_c_words(&pair, defs), Some(2));
+        let holder = Ty::Struct("Holder".to_string());
+        assert!(is_c_abi_scalar_struct_type(&holder, defs));
+        assert_eq!(c_abi_scalar_struct_leaf_count(&holder, defs), Some(4));
+        assert_eq!(c_abi_scalar_struct_row_c_words(&holder, defs), Some(4));
+
+        for (ty, arity) in [
+            (Ty::Tuple(vec![tiny.clone(), Ty::Int]), 2usize),
+            (Ty::Tuple(vec![small.clone(), Ty::Bool]), 4),
+            (Ty::Tuple(vec![wrap_tiny.clone(), tiny.clone()]), 3),
+        ] {
+            assert!(is_c_abi_scalar_tuple_type_with_defs(&ty, defs), "{ty:?}");
+            assert_eq!(c_abi_scalar_tuple_arity(&ty, defs), arity, "{ty:?}");
+            assert_eq!(
+                c_abi_class_with_defs(&ty, defs),
+                CAbiClass::ScalarTuple,
+                "{ty:?}"
+            );
+        }
+        let small_int = Ty::Tuple(vec![small.clone(), Ty::Int]);
+        assert_eq!(c_abi_tuple_c_words(&small_int, defs), Some(4));
+        assert_eq!(
+            c_abi_tuple_option_c_words(&option(small_int.clone()), defs),
+            Some(5)
+        );
+        assert_eq!(
+            c_abi_tuple_result_c_words(
+                &result(small_int.clone(), Ty::Tuple(vec![tiny.clone(), Ty::Int])),
+                defs
+            ),
+            Some(5)
+        );
+        assert_eq!(c_abi_class(&list(small_int.clone())), CAbiClass::List);
+        assert!(is_c_abi_type(&list(small_int)));
+        assert_eq!(
+            c_abi_class_with_defs(&option(pair.clone()), defs),
+            CAbiClass::StructOption
+        );
+        assert_eq!(
+            c_abi_class_with_defs(&result(pair.clone(), holder.clone()), defs),
+            CAbiClass::StructResult
+        );
+        assert_eq!(
+            c_abi_struct_option_c_words(&option(pair.clone()), defs),
+            Some(3)
+        );
+        assert_eq!(
+            c_abi_struct_result_c_words(&result(pair, holder), defs),
+            Some(5)
+        );
+
+        // By-value recursive definitions fail validation instead of looping.
+        let bad_e = Ty::Enum("BadE".to_string());
+        assert!(!is_c_abi_scalar_user_enum_type(&bad_e, defs));
+        assert_eq!(c_abi_scalar_user_enum_leaf_words(&bad_e, defs), None);
+        let rec_s = Ty::Struct("RecS".to_string());
+        assert!(!is_c_abi_scalar_struct_type(&rec_s, defs));
+        assert_eq!(c_abi_scalar_struct_leaf_count(&rec_s, defs), None);
     }
 }

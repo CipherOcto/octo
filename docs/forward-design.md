@@ -2964,7 +2964,11 @@ changes them.
    and `Bool` lane normalization across LLVM/owned/wasm; D446 admits scalar
    user structs as elements of scalar structural tuples with flattened struct
    leaf widths, struct C-row conversion, and `Bool` leaf normalization across
-   LLVM/owned/wasm.
+   LLVM/owned/wasm; D447 admits scalar-payload user enums as scalar user
+   struct fields, scalar structural tuple elements, and scalar-payload user
+   enum variant fields with embedded `1 + max_fields` leaf widths distinct
+   from padded standalone rows, enum-aware `Bool`/tag normalization, and
+   recursive scalar aggregate conversion across LLVM/owned/wasm.
    D393
    removes the six-GP
    parameter limit for the existing classified C shapes through the shared
@@ -4071,7 +4075,13 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    structs as elements of scalar structural tuples (standalone values, list
    elements, and `Option`/`Result` payloads and rows over those payloads) with
    flattened struct leaf widths, struct C-row conversion, and `Bool` leaf
-   normalization across LLVM/owned/wasm.
+   normalization across LLVM/owned/wasm; D447 admits scalar-payload user
+   enums as scalar user struct fields, scalar structural tuple elements, and
+   scalar-payload user enum variant fields (including `Option`/`Result`
+   payloads and list rows over those shapes) with embedded `1 + max_fields`
+   leaf widths, enum-aware normalization, and scalar aggregate conversion
+   across LLVM/owned/wasm.
+2. **C9.2 widen parameter/return budgets across backends.**
 2. **C9.2 widen parameter/return budgets across backends.** Add SysV stack
    argument/return handling through shared `FnAbi` descriptors in LLVM and
    owned wrappers/calls, keep wasm flattening consistent, and remove
@@ -4333,7 +4343,11 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    payloads and list rows) with host checks and refreshed snapshots; D446 adds
    14 `wasm_scalar_tuple_struct_*` exports for scalar user structs as elements
    of scalar structural tuples (standalone, `Option`/`Result` payloads and
-   list rows) with host checks and refreshed snapshots.
+   list rows) with host checks and refreshed snapshots; D447 adds 21
+   `wasm_scalar_enum_embed_*` exports for scalar-payload user enums as scalar
+   user struct fields, scalar structural tuple elements, and scalar-payload
+   user enum variant fields (standalone, `Option`/`Result` payloads and list
+   rows) with host checks and refreshed snapshots.
 
 ### C10 — Tooling, context interfaces, verification, benchmarks, and rollout
 

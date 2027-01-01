@@ -107,8 +107,10 @@
     scalar tuples (each level at least two `Int`/`Bool`/nested-tuple fields):
     widths are recursively flattened scalar-leaf counts, nested tuples are
     flattened depth-first to `%T.CTuple<N>` rows and rebuilt into internal
-    LLVM structs, `c_abi_scalar_tuple_bool_leaves` is the single `Bool`
-    normalization source across `abi.rs`/`llvm_ir.rs`/`x86_64.rs`, and
+    LLVM structs, `c_abi_scalar_tuple_bool_leaves` (a test-only shape
+    descriptor since D447) records the `Bool`-leaf pattern while backends
+    normalize structurally through enum-aware scalar aggregate conversions,
+    and
     `Option`/`Result` payload rows key widened `%T.COptionTuple_<leaves>`/
     `%T.CResultTuple_<OkLeaves>_<ErrLeaves>` rows by flattened leaf count
     while flat two-element payloads keep the legacy 24-byte rows. Non-scalar
@@ -293,11 +295,12 @@
     `CallArg::Owned(OwnedVal::Local)`, transfers/clones only the active `Str`
     side, and clears the enum drop flag after conversion. Owned wrappers and
     legacy extern/export/list-row sites share
-    `c_abi_struct_result_side_ty`/`c_abi_struct_result_sides_ty`/
-    `c_abi_struct_result_side_bools`/`c_abi_struct_result_legacy_side`;
-    wasm32 exposes rows through out buffers plus flattened row-word `i64`
-    arguments while explicit `Str` params remain borrowed CStr `(ptr i32,
-    len i64)`.
+    `c_abi_struct_result_side_ty`/`c_abi_struct_result_sides_ty` with
+    structure-aware payload normalization (`emit_gp_agg_norm`/
+    `emit_legacy_payload_norm_to`, D447; the former flat `Bool`-flag side
+    helpers were deleted); wasm32 exposes rows through out buffers plus
+    flattened row-word `i64` arguments while explicit `Str` params remain
+    borrowed CStr `(ptr i32, len i64)`.
   - D431 generalizes affine-payload user enum variants beyond D346/D347's
     zero/one-field shape to any number of `Int`/`Bool`/`Str` fields per
     variant with at least one `Str` field somewhere. Shared
@@ -385,7 +388,8 @@
     flattens/rebuilds nested scalar aggregate elements through
     `emit_cabi_scalar_struct_field_words`/`emit_octo_scalar_struct_field_from_words`;
     owned `x86_64.rs` copies/normalizes flattened leaf words at tuple layout
-    offsets via `c_abi_scalar_struct_field_leaf_bools`. Internal layout keeps
+    offsets via `emit_scalar_agg_row_at` (structure-aware staging since D447).
+    Internal layout keeps
     nested scalar element leaves contiguous in qword order.
   - D440 extends affine user structs to nested affine structural tuple fields
     alongside scalar aggregate and `Str` fields. Both `abi.rs` and the owned
@@ -461,9 +465,9 @@
     nested base registers survive.
   - D445 admits fixed-width scalar vectors (`Vector[Int|Bool, N]`, `1 <= N <= 16`)
     as scalar structural tuple elements. `abi.rs` `is_c_abi_scalar_tuple_type`
-    accepts vector elements and `c_abi_scalar_tuple_arity`/
-    `c_abi_scalar_tuple_bool_leaves` add one word per vector lane (Bool lanes
-    marked as bool leaves); `machine_ir.rs` and `resolve.rs` mirror the profile
+    accepts vector elements and `c_abi_scalar_tuple_arity` adds one word per
+    vector lane (the test-only `c_abi_scalar_tuple_bool_leaves` marks Bool
+    lanes); `machine_ir.rs` and `resolve.rs` mirror the profile
     and hints. LLVM converts vector elements via
     `emit_cabi_scalar_vector_from_octo`/`emit_octo_scalar_vector_from_words`,
     extracts lanes with `emit_extract_cabi_flat_word`, and recurses
@@ -476,12 +480,30 @@
     validates struct elements with profile-aware
     `is_c_abi_scalar_tuple_type_with_defs`, makes `is_c_abi_affine_tuple_type`
     require a real recursive `Str` leaf (taking `TypeDefs`), and adds flattened
-    struct leaf counts/Bool-leaf flags to `c_abi_scalar_tuple_arity`/
-    `c_abi_scalar_tuple_bool_leaves`; `machine_ir.rs`, `resolve.rs`, and owned
+    struct leaf counts to `c_abi_scalar_tuple_arity` (the flat
+    `c_abi_scalar_tuple_bool_leaves` descriptor remains test-only);
+    `machine_ir.rs`, `resolve.rs`, and owned
     `x86_64.rs` mirror the profile and thread `defs`. LLVM converts struct
     elements through `emit_cabi_scalar_struct_from_octo`/
     `emit_octo_scalar_struct_from_cabi` with flat-word extract/build and
     recurses `collect_c_abi_scalar_structs` through scalar tuples.
+  - D447 admits scalar-payload user enums (D343/D418/D436 profile: variant
+    fields each `Int`, `Bool`, nested scalar user struct, scalar structural
+    tuple, fixed-width scalar vector, or scalar-payload user enum with at least
+    one variant and no by-value cycle) as scalar user struct fields, scalar
+    structural tuple elements, and scalar-payload user enum variant fields in
+    standalone, list-element, and `Option`/`Result` payload/row C-ABI
+    positions. Embedded width is the internal layout width `1 + max_fields`
+    (`c_abi_scalar_user_enum_leaf_words` in `abi.rs`,
+    `c_abi_scalar_user_enum_leaf_qwords` in `x86_64.rs`) while standalone
+    scalar user enum C rows keep the padded `max(2, 1 + max_fields)` width and
+    D444 affine aggregates keep embedding that padded width; LLVM
+    `emit_cabi_scalar_struct_field_words` emits exactly the embedded leaf words
+    for an enum field. Owned `x86_64.rs` replaces flat `Bool`-leaf flag lists
+    with structure-aware scalar aggregate staging (`scalar_temp_slot` 0..3,
+    `emit_scalar_agg_row_at`, `emit_gp_agg_norm`, `emit_legacy_payload_norm_to`,
+    and `emit_scalar_user_enum_payload`); `abi.rs` keeps the three flat
+    `Bool`-leaf descriptors test-only.
   - D435 extends scalar user structs to nested scalar user struct, scalar
     structural tuple, and fixed-width scalar vector fields (`1 <= N <= 16`).
     `abi.rs` adds leaf-count descriptors

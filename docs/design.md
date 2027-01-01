@@ -1366,11 +1366,13 @@ explicit `E0001` diagnostic and keeps user type names program-global
     planner.
   - `List[T]` over `Int`, `Bool`, `Str`, fixed-width scalar vectors
     `Vector[Int|Bool, N]` (`1..=16`, D415), scalar structural tuples with
-    at least two `Int`/`Bool`, fixed-width scalar vector, or scalar user
-    struct elements (D349/D350/D417/D445/D446), scalar-payload `Option`/`Result`
+    at least two `Int`/`Bool`, fixed-width scalar vector, scalar user
+    struct, or scalar-payload user enum elements
+    (D349/D350/D417/D445/D446/D447), scalar-payload `Option`/`Result`
     (D321), scalar-payload user enums with `Int`/`Bool`, nested scalar user
-    struct, scalar structural tuple, or fixed-width scalar vector fields per
-    variant flattened to one C word per scalar leaf (D343/D418/D436),
+    struct, scalar structural tuple, fixed-width scalar vector, or
+    scalar-payload user enum fields per variant flattened to one C word per
+    scalar leaf (D343/D418/D436/D447),
     scalar-user-enum-payload `Option`/`Result` values
     over those scalar user enums (standalone D357/D419
     and `List[Option[E]]`/`List[Result[E1, E2]]` rows D358/D419; widened rows
@@ -1425,9 +1427,10 @@ explicit `E0001` diagnostic and keeps user type names program-global
     fixed-width scalar vectors and their list
     rows (D415), vector-payload `Option`/`Result` values and their list rows
     over scalar vectors (D421), and scalar structural tuples with `Int`/`Bool`,
-    fixed-width scalar vector, or scalar user struct elements (at least two
+    fixed-width scalar vector, scalar user struct, or scalar-payload user enum
+    elements (at least two
     elements) as standalone values or list elements (D349/D350, D417, D445,
-    D446; two-element
+    D446, D447; two-element
     tuples keep the legacy standalone `Option`/`Result`
     payloads (D351) and D352 rows while wider tuples use widened D420 rows),
     standalone and list-element scalar
@@ -1985,14 +1988,19 @@ explicit `E0001` diagnostic and keeps user type names program-global
     other mixed payloads (`Str`/list, `Str`/struct) remain rejected;
     internal `Result` layout is unchanged.
   - Standalone and list-element scalar structural tuples
-    (D349/D350/D417/D423/D445/D446, C ABI only) admit any arity of at least
-    two elements that are each `Bool`, `Int`, a nested scalar structural tuple
-    of the same profile, a fixed-width scalar vector `Vector[Int|Bool, N]`
-    with `1 <= N <= 16`, or a scalar user struct satisfying the D435 profile
+    (D349/D350/D417/D423/D445/D446/D447, C ABI only) admit any arity of at
+    least two elements that are each `Bool`, `Int`, a nested scalar structural
+    tuple of the same profile, a fixed-width scalar vector `Vector[Int|Bool, N]`
+    with `1 <= N <= 16`, a scalar user struct satisfying the D435 profile
     (non-empty fields each `Int`, `Bool`, nested scalar user struct, scalar
-    structural tuple, or fixed-width scalar vector) (D445/D446; recursively
-    flattened by D423/D445/D446 to one C word per scalar leaf or vector lane;
-    every level needs at least two fields) as extern/export parameters and
+    structural tuple, fixed-width scalar vector, or scalar-payload user enum),
+    or a scalar-payload user enum satisfying the D447 profile (variant fields
+    each `Int`, `Bool`, nested scalar user struct, scalar structural tuple,
+    fixed-width scalar vector, or scalar-payload user enum, with at least one
+    variant) (D445/D446/D447; recursively
+    flattened by D423/D445/D446/D447 to one C word per scalar leaf, vector
+    lane, or embedded scalar-enum leaf word; every level needs at least two
+    fields) as extern/export parameters and
     returns and as C-ABI list elements (`List[T]`, recursively nested lists,
     and `Option[List[...]]` compositions). D351 additionally accepts standalone
     `Option`/`Result` payloads of exactly two-element scalar tuples
@@ -2024,15 +2032,26 @@ explicit `E0001` diagnostic and keeps user type names program-global
     nested LLVM structs on the octo side, fixed-width scalar vector elements
     convert through the D415 scalar-vector C-row helpers with a scalar vector
     element contributing its lane count to the tuple arity and each `Bool`
-    lane to `Bool` normalization, and scalar user struct elements (D446)
+    lane to `Bool` normalization, scalar user struct elements (D446)
     convert through the scalar-user-struct C-row helpers with a struct element
     contributing its flattened D435 leaf count to the tuple arity and each
-    struct `Bool` leaf to `Bool` normalization; list rows use the same
-    `N`-word stride on both sides. Affine structural tuples keep their own
+    struct `Bool` leaf to `Bool` normalization, and scalar-payload user enum
+    elements (D447) convert through the scalar-user-enum C-row helpers with an
+    embedded enum element contributing its internal leaf width
+    `1 + max_fields` (`c_abi_scalar_user_enum_leaf_words`; tag-only enums one
+    word, wider enums one tag plus widest payload words) to the tuple arity
+    and each enum payload `Bool` leaf, variant tag, and inactive word normalized
+    or zeroed by the enum-aware conversion; standalone scalar user enum C rows
+    keep the padded `max(2, 1 + max_fields)` width. The same embedded leaf
+    width applies to scalar-payload user enum fields of scalar user structs,
+    scalar structural tuple elements, and scalar-payload user enum variant
+    fields (D447), while scalar user structs and scalar user enums recurse
+    through those positions; list rows use the same `N`-word stride on both
+    sides. Affine structural tuples keep their own
     profile: a tuple is affine only when a recursive `Str` leaf exists through
     a nested tuple, affine user struct, or affine-payload user enum, so
     `(Leaf, Int)` with scalar struct `Leaf` is a scalar tuple while
-    `(Aff, Int)` with affine struct `Aff` remains affine (D443/D446).
+    `(Aff, Int)` with affine struct `Aff` remains affine (D443/D446/D447).
     Native SysV placement is owned by the shared `abi.rs` planner:
     tuples with two flattened scalar leaves pass and return two GP words
     directly (without `byval`/`sret` when both words fit the remaining GP
@@ -2328,8 +2347,9 @@ explicit `E0001` diagnostic and keeps user type names program-global
   out-pointer plus one flattened `i64` per row word with padded C list
   strides against the internal enum layout stride.
   Structs other than standalone scalar user structs with `Int`/`Bool`, nested
-  scalar user struct, scalar structural tuple, or fixed-width scalar vector
-  fields and list elements of those structs (D353/D354/D416/D435), standalone affine user
+  scalar user struct, scalar structural tuple, fixed-width scalar vector, or
+  scalar-payload user enum fields and list elements of those structs
+  (D353/D354/D416/D435/D447), standalone affine user
   structs with `Str`, `Int`/`Bool`, nested scalar user struct, scalar
   structural tuple, fixed-width scalar vector, or affine structural tuple
   fields containing at least one `Str` leaf and their list elements
@@ -3013,9 +3033,11 @@ path in trap strings) and snapshotted exactly.
   nested enum-shaped `Option`/`Result` compositions over scalar/affine user
   structs, structural tuples, and fixed-width scalar vectors from D433/D434,
   scalar user structs with nested scalar user struct, scalar structural tuple,
-  or fixed-width scalar vector fields from D435,
-  scalar user enums with nested scalar user struct, scalar structural tuple, or
-  fixed-width scalar vector variant fields from D436,
+  fixed-width scalar vector, or scalar-payload user enum fields from
+  D435/D447,
+  scalar user enums with nested scalar user struct, scalar structural tuple,
+  fixed-width scalar vector, or scalar-payload user enum variant fields from
+  D436/D447,
   affine user enums with nested scalar user struct, scalar structural tuple,
   fixed-width scalar vector, affine structural tuple, nested affine user
   struct, nested affine-payload user enum, or scalar-payload user enum and
@@ -3035,6 +3057,7 @@ path in trap strings) and snapshotted exactly.
   affine structural tuples with scalar-payload user enum elements from D444,
   scalar structural tuples with fixed-width scalar vector elements from D445,
   scalar structural tuples with scalar user struct elements from D446,
+  scalar structural tuples with scalar-payload user enum elements from D447,
   standalone mixed scalar/`Str` `Result` values
   from D359, their C-ABI list rows from D360, standalone enum-shaped
   `Option`/`Result` values over built-in scalar `Option`/`Result` payloads

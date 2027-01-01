@@ -14,9 +14,9 @@ use crate::abi::{
     c_abi_option_str_result_err_is_option, c_abi_option_str_result_ok_is_option,
     c_abi_option_str_result_option_err_is_option, c_abi_option_str_result_option_ok_is_option,
     c_abi_scalar_struct_c_words, c_abi_scalar_struct_is_memory, c_abi_scalar_struct_passing,
-    c_abi_scalar_tuple_arity, c_abi_scalar_tuple_bool_leaves, c_abi_scalar_tuple_c_words,
-    c_abi_scalar_tuple_is_memory, c_abi_scalar_tuple_passing, c_abi_scalar_user_enum_c_words,
-    c_abi_scalar_user_enum_is_memory, c_abi_scalar_user_enum_passing, c_abi_tuple_c_words,
+    c_abi_scalar_tuple_arity, c_abi_scalar_tuple_c_words, c_abi_scalar_tuple_is_memory,
+    c_abi_scalar_tuple_passing, c_abi_scalar_user_enum_c_words, c_abi_scalar_user_enum_is_memory,
+    c_abi_scalar_user_enum_passing, c_abi_tuple_c_words,
     is_c_abi_affine_tuple_type as c_abi_affine_tuple_ty,
     is_c_abi_mixed_result_option_type as c_abi_mixed_result_option_ty,
     is_c_abi_mixed_str_result_type as c_abi_mixed_str_result_ty,
@@ -470,10 +470,11 @@ fn c_abi_list_ty(program: &mir::Program, ty: &Ty) -> bool {
     matches!(ty, Ty::List(inner) if c_abi_list_elem_ty(program, inner))
 }
 
-/// True for a scalar user enum (`Ty::Enum`, D343, D418, D436): the
+/// True for a scalar user enum (`Ty::Enum`, D343, D418, D436, D447): the
 /// definition exists with at least one variant and every variant has zero or
 /// more fields, each `Int`, `Bool`, a nested scalar user struct, a scalar
-/// structural tuple, or a fixed-width scalar vector.
+/// structural tuple, a fixed-width scalar vector, or a nested scalar-payload
+/// user enum.
 fn c_abi_scalar_user_enum_ty(program: &mir::Program, ty: &Ty) -> bool {
     let Ty::Enum(name) = ty else {
         return false;
@@ -488,6 +489,14 @@ fn c_abi_scalar_user_enum_ty(program: &mir::Program, ty: &Ty) -> bool {
                 .iter()
                 .all(|field| c_abi_scalar_struct_field_ty(program, field))
         })
+}
+
+/// Embedded scalar word count of a validated scalar user enum as a field of
+/// a scalar user struct, element of a scalar structural tuple, or nested
+/// variant field (D447): one tag word plus the widest variant's flattened
+/// payload words, matching the internal enum layout width.
+fn c_abi_scalar_user_enum_leaf_qwords(program: &mir::Program, ty: &Ty) -> usize {
+    c_abi_scalar_user_enum_max_fields(program, ty) + 1
 }
 
 /// True for a scalar user enum admissible as a standalone `Option`/`Result`
@@ -614,21 +623,6 @@ fn c_abi_scalar_user_enum_variant_fields(
         .find(|def| &def.name == name)
         .expect("validated scalar user enum");
     def.variants[variant].fields.clone()
-}
-
-/// Flattened scalar-leaf `Bool` flags of one scalar user enum variant
-/// (D436), in C-row word order.
-fn c_abi_scalar_user_enum_variant_leaf_bools(
-    program: &mir::Program,
-    ty: &Ty,
-    variant: usize,
-) -> Vec<bool> {
-    let fields = c_abi_scalar_user_enum_variant_fields(program, ty, variant);
-    let mut leaves = Vec::new();
-    for field in &fields {
-        c_abi_scalar_struct_field_leaf_bools(program, field, &mut leaves);
-    }
-    leaves
 }
 
 /// Number of variants of a validated scalar user enum (D418).
@@ -856,46 +850,6 @@ fn c_abi_tuple_result_wide(program: &mir::Program, ty: &Ty) -> bool {
     c_abi_tuple_result_ty(ty) && c_abi_tuple_result_qwords(program, ty) > 3
 }
 
-/// Bool normalization flags for the flattened scalar leaves of a validated
-/// scalar user struct (D420, D435); one flag per leaf, in declaration order.
-fn c_abi_scalar_struct_field_bools(program: &mir::Program, ty: &Ty) -> Vec<bool> {
-    c_abi_scalar_struct_leaf_bools(program, ty)
-}
-
-/// Bool normalization flags for one side of a struct-shaped `Result` row
-/// (D430): scalar/affine struct sides use their field flags, while plain
-/// `Int`/`Bool` sides occupy one value word.
-fn c_abi_struct_result_side_bools(program: &mir::Program, ty: &Ty) -> Vec<bool> {
-    match ty {
-        Ty::Int => vec![false],
-        Ty::Bool => vec![true],
-        Ty::Struct(_) => c_abi_scalar_struct_field_bools(program, ty),
-        _ => unreachable!("validated struct result side"),
-    }
-}
-
-/// Internal payload qword width and first-two-word `Bool` normalization
-/// flags for one side of a legacy three-word struct-shaped `Result` row
-/// (D430): plain `Int`/`Bool` sides occupy one payload qword, while scalar
-/// user structs use their internal layout width and field flags.
-fn c_abi_struct_result_legacy_side(program: &mir::Program, ty: &Ty) -> (usize, bool, bool) {
-    match ty {
-        Ty::Int => (1, false, false),
-        Ty::Bool => (1, true, false),
-        Ty::Struct(_) => {
-            let (first, second) = c_abi_scalar_struct_bools(program, ty);
-            (c_abi_scalar_struct_qwords(program, ty), first, second)
-        }
-        _ => unreachable!("validated struct result side"),
-    }
-}
-
-/// Bool normalization flags for the flattened scalar leaves of a scalar
-/// structural tuple (D420, D423); one flag per C word, in flattening order.
-fn c_abi_scalar_tuple_elem_bools(program: &mir::Program, ty: &Ty) -> Vec<bool> {
-    c_abi_scalar_tuple_bool_leaves(ty, program.defs())
-}
-
 /// True for a scalar or affine user struct admissible as an `Option`/`Result`
 /// C-ABI payload (D420, D427).
 fn c_abi_struct_payload_ty(program: &mir::Program, ty: &Ty) -> bool {
@@ -1023,21 +977,15 @@ fn c_abi_enum_result_ty(program: &mir::Program, ty: &Ty) -> bool {
                 && c_abi_scalar_enum_payload_ty(program, err))
 }
 
-/// Bool normalization flags for the two flattened leaves of a legacy
-/// two-element scalar tuple `Option`/`Result` payload type (D351, D423).
-fn c_abi_scalar_tuple_bools(program: &mir::Program, ty: &Ty) -> (bool, bool) {
-    let leaves = c_abi_scalar_tuple_bool_leaves(ty, program.defs());
-    assert_eq!(leaves.len(), 2, "legacy scalar tuple payload must be flat");
-    (leaves[0], leaves[1])
-}
-
 /// True when `ty` is admissible as one field of a scalar user struct
-/// (D353, D416, D435): `Int`, `Bool`, a nested scalar user struct, a scalar
-/// structural tuple, or a fixed-width scalar vector.
+/// (D353, D416, D435, D447): `Int`, `Bool`, a nested scalar user struct, a
+/// scalar structural tuple, a fixed-width scalar vector, or a scalar-payload
+/// user enum.
 fn c_abi_scalar_struct_field_ty(program: &mir::Program, ty: &Ty) -> bool {
     match ty {
         Ty::Int | Ty::Bool => true,
         Ty::Struct(_) => c_abi_scalar_struct_ty(program, ty),
+        Ty::Enum(_) => c_abi_scalar_user_enum_ty(program, ty),
         ty if c_abi_scalar_tuple_ty(ty, program.defs()) => true,
         ty if c_abi_scalar_vector_ty(ty) => true,
         _ => false,
@@ -1062,16 +1010,35 @@ fn c_abi_scalar_struct_ty(program: &mir::Program, ty: &Ty) -> bool {
             .all(|field| c_abi_scalar_struct_field_ty(program, &field.ty))
 }
 
-/// Flattened scalar leaf count of one admissible scalar-struct field (D435).
+/// Flattened scalar leaf count of one admissible scalar-struct field
+/// (D435, D447): one word for `Int`/`Bool`, the recursive leaf count for a
+/// nested scalar struct, the flattened arity for a scalar tuple, the lane
+/// count for a fixed-width scalar vector, and the embedded row width for a
+/// scalar-payload user enum.
 fn c_abi_scalar_struct_field_leaf_count(program: &mir::Program, ty: &Ty) -> usize {
     match ty {
         Ty::Int | Ty::Bool => 1,
         Ty::Struct(_) => c_abi_scalar_struct_leaf_count(program, ty),
+        Ty::Enum(_) => c_abi_scalar_user_enum_leaf_qwords(program, ty),
         ty if c_abi_scalar_tuple_ty(ty, program.defs()) => {
             c_abi_scalar_tuple_arity(ty, program.defs())
         }
         ty if c_abi_scalar_vector_ty(ty) => crate::abi::c_abi_scalar_vector_lanes(ty),
         _ => unreachable!("validated scalar struct field"),
+    }
+}
+
+/// Flattened scalar word count of one scalar aggregate value (D447):
+/// `Int`/`Bool` one word, struct leaf count, tuple arity, vector lanes, or
+/// embedded scalar user enum row width.
+fn c_abi_scalar_agg_leaf_qwords(program: &mir::Program, ty: &Ty) -> usize {
+    match ty {
+        Ty::Int | Ty::Bool => 1,
+        Ty::Struct(_) => c_abi_scalar_struct_leaf_count(program, ty),
+        Ty::Enum(_) => c_abi_scalar_user_enum_leaf_qwords(program, ty),
+        Ty::Vector(..) => crate::abi::c_abi_scalar_vector_lanes(ty) as usize,
+        Ty::Tuple(_) => c_abi_scalar_tuple_arity(ty, program.defs()),
+        _ => unreachable!("validated scalar aggregate value"),
     }
 }
 
@@ -1091,43 +1058,6 @@ fn c_abi_scalar_struct_leaf_count(program: &mir::Program, ty: &Ty) -> usize {
         .sum()
 }
 
-/// Bool normalization flags for the flattened scalar leaves of a validated
-/// scalar user struct (D435).
-fn c_abi_scalar_struct_leaf_bools(program: &mir::Program, ty: &Ty) -> Vec<bool> {
-    let Ty::Struct(name) = ty else {
-        unreachable!("scalar struct type expected")
-    };
-    let def = program
-        .structs
-        .iter()
-        .find(|def| &def.name == name)
-        .expect("validated scalar struct");
-    let mut leaves = Vec::new();
-    for field in &def.fields {
-        c_abi_scalar_struct_field_leaf_bools(program, &field.ty, &mut leaves);
-    }
-    leaves
-}
-
-/// Append the flattened scalar-leaf `Bool` flags of one admissible field of a
-/// scalar user struct (D435).
-fn c_abi_scalar_struct_field_leaf_bools(program: &mir::Program, ty: &Ty, out: &mut Vec<bool>) {
-    match ty {
-        Ty::Int => out.push(false),
-        Ty::Bool => out.push(true),
-        Ty::Struct(_) => out.extend(c_abi_scalar_struct_leaf_bools(program, ty)),
-        ty if c_abi_scalar_tuple_ty(ty, program.defs()) => {
-            out.extend(c_abi_scalar_tuple_bool_leaves(ty, program.defs()));
-        }
-        ty if c_abi_scalar_vector_ty(ty) => {
-            let lanes = crate::abi::c_abi_scalar_vector_lanes(ty);
-            let bool_lanes = crate::abi::c_abi_scalar_vector_bool(ty);
-            out.extend(std::iter::repeat_n(bool_lanes, lanes));
-        }
-        _ => unreachable!("validated scalar struct field"),
-    }
-}
-
 /// True for a scalar user struct admissible as an `Option`/`Result` C-ABI
 /// payload: any number of `Int`/`Bool` fields (D355, D420).
 fn c_abi_scalar_struct_payload_ty(program: &mir::Program, ty: &Ty) -> bool {
@@ -1145,25 +1075,6 @@ fn c_abi_scalar_struct_wide(program: &mir::Program, ty: &Ty) -> bool {
     matches!(ty, Ty::Struct(_))
         && c_abi_scalar_struct_ty(program, ty)
         && c_abi_scalar_struct_is_memory(c_abi_scalar_struct_leaf_count(program, ty))
-}
-
-/// Bool normalization flags for the first two C words of a scalar user struct
-/// (D353, D435); absent flags are false (zero pad words).
-fn c_abi_scalar_struct_bools(program: &mir::Program, ty: &Ty) -> (bool, bool) {
-    let leaves = c_abi_scalar_struct_leaf_bools(program, ty);
-    let first = leaves.first().copied().unwrap_or(false);
-    let second = leaves.get(1).copied().unwrap_or(false);
-    (first, second)
-}
-
-/// Number of internal qwords in a scalar user struct (D353).
-fn c_abi_scalar_struct_qwords(program: &mir::Program, ty: &Ty) -> usize {
-    let Ty::Struct(name) = ty else {
-        unreachable!("scalar struct type expected")
-    };
-    struct_layout(program, name)
-        .map(|layout| layout.qwords)
-        .expect("validated scalar struct")
 }
 
 /// True for an affine user struct (`Ty::Struct`, D426, D438, D440, D442,
@@ -3816,6 +3727,7 @@ struct Emitter<'a> {
     list_temp_base: usize,
     conv_temp_base: usize,
     enum_temp_base: usize,
+    scalar_temp_base: usize,
     arg_regs: [&'static str; 6],
     vector_locals: Vec<Option<usize>>,
     vector_bufs: Vec<usize>,
@@ -3857,6 +3769,7 @@ impl<'a> Emitter<'a> {
             list_temp_base: 0,
             conv_temp_base: 0,
             enum_temp_base: 0,
+            scalar_temp_base: 0,
             arg_regs: ["rdi", "rsi", "rdx", "rcx", "r8", "r9"],
             vector_locals: Vec::new(),
             vector_bufs: Vec::new(),
@@ -3943,6 +3856,24 @@ impl<'a> Emitter<'a> {
     fn enum_temp_slot(&self, depth: usize, field: usize) -> String {
         let index = self.enum_temp_base + 4 * depth + field;
         format!("[rbp - {}]", 8 * (index + 1))
+    }
+
+    /// Four always-available qwords for normalizing small scalar aggregate
+    /// values in registers (D447): payload words in slots 0/1, saved outer
+    /// tags or extras in slots 2/3, in ascending address order.
+    fn scalar_temp_slot(&self, field: usize) -> String {
+        format!("[rbp - {}]", 8 * (self.scalar_temp_base + 4 - field))
+    }
+
+    fn scalar_temp_lea(&self) -> String {
+        self.scalar_temp_slot(0)
+    }
+
+    /// Base expression of the four-qword scalar normalization temp area
+    /// (D447): usable directly as a memory-operand base without consuming a
+    /// register.
+    fn scalar_temp_base_expr(&self) -> String {
+        format!("rbp - {}", 8 * (self.scalar_temp_base + 4))
     }
 
     fn emit_load_local_scalar(&mut self, function: &mir::Function, local: LocalId, reg: &str) {
@@ -8991,19 +8922,12 @@ impl<'a> Emitter<'a> {
                             unreachable!("validated")
                         };
                         let qwords = c_abi_scalar_struct_leaf_count(self.program, ty);
-                        let bools = c_abi_scalar_struct_leaf_bools(self.program, ty);
                         let c_words = c_abi_scalar_struct_c_qwords(self.program, ty);
                         self.emit_struct_operand_to_block(function, operand, qwords, block);
-                        for (i, is_bool) in bools.iter().enumerate() {
-                            if *is_bool {
-                                let slot = self.scratch_slot(block, i);
-                                let _ = writeln!(self.out, "  mov rax, qword ptr {slot}");
-                                let _ = writeln!(self.out, "  test rax, rax");
-                                let _ = writeln!(self.out, "  setne al");
-                                let _ = writeln!(self.out, "  movzx eax, al");
-                                let _ = writeln!(self.out, "  mov qword ptr {slot}, rax");
-                            }
-                        }
+                        let addr = self.scratch_lea(block);
+                        let _ = writeln!(self.out, "  lea rdi, {addr}");
+                        let agg_prefix = self.fresh_prefix("extern_sstruct_arg");
+                        self.emit_scalar_agg_row_at(ty, "rdi", 0, "rdi", 0, &agg_prefix);
                         for i in qwords..c_words {
                             let slot = self.scratch_slot(block, i);
                             let _ = writeln!(self.out, "  mov qword ptr {slot}, 0");
@@ -9061,18 +8985,11 @@ impl<'a> Emitter<'a> {
                         let CallArg::Value(operand) = arg else {
                             unreachable!("validated")
                         };
-                        let bools = c_abi_scalar_tuple_elem_bools(self.program, ty);
                         self.emit_copy_value_to_block(function, ty, operand, block, 0);
-                        for (index, is_bool) in bools.iter().enumerate() {
-                            if *is_bool {
-                                let slot = self.scratch_slot(block, index);
-                                let _ = writeln!(self.out, "  mov rax, qword ptr {slot}");
-                                let _ = writeln!(self.out, "  test rax, rax");
-                                let _ = writeln!(self.out, "  setne al");
-                                let _ = writeln!(self.out, "  movzx eax, al");
-                                let _ = writeln!(self.out, "  mov qword ptr {slot}, rax");
-                            }
-                        }
+                        let addr = self.scratch_lea(block);
+                        let _ = writeln!(self.out, "  lea rdi, {addr}");
+                        let agg_prefix = self.fresh_prefix("extern_stuple_arg");
+                        self.emit_scalar_agg_row_at(ty, "rdi", 0, "rdi", 0, &agg_prefix);
                     }
                     ty if c_abi_nested_scalar_option_ty(ty) => {
                         let CallArg::Value(operand) = arg else {
@@ -9131,7 +9048,6 @@ impl<'a> Emitter<'a> {
                             let Ty::Option(inner) = ty else {
                                 unreachable!("validated")
                             };
-                            let (bool0, bool1) = c_abi_scalar_tuple_bools(self.program, inner);
                             let none = self.label("extern_opttuple_none");
                             let ready = self.label("extern_opttuple_ready");
                             let field2 = self.scratch_slot(block, 2);
@@ -9143,8 +9059,15 @@ impl<'a> Emitter<'a> {
                             let _ = writeln!(self.out, "  mov qword ptr {field0}, rax");
                             let _ = writeln!(self.out, "  test rax, rax");
                             let _ = writeln!(self.out, "  jne {none}");
-                            self.emit_x86_copy_qword_norm("qword ptr [r11 + 8]", &field1, bool0);
-                            self.emit_x86_copy_qword_norm("qword ptr [r11 + 16]", &field2, bool1);
+                            self.emit_legacy_payload_norm_to(
+                                inner,
+                                "r11",
+                                8,
+                                2,
+                                "extern_opt_tup",
+                                &field1,
+                                &field2,
+                            );
                             let _ = writeln!(self.out, "  jmp {ready}");
                             let _ = writeln!(self.out, "{none}:");
                             let _ = writeln!(self.out, "  mov qword ptr {field1}, 0");
@@ -9187,8 +9110,6 @@ impl<'a> Emitter<'a> {
                             let Ty::Result(ok, err) = ty else {
                                 unreachable!("validated")
                             };
-                            let (ok0, ok1) = c_abi_scalar_tuple_bools(self.program, ok);
-                            let (err0, err1) = c_abi_scalar_tuple_bools(self.program, err);
                             let err_label = self.label("extern_restuple_err");
                             let ready = self.label("extern_restuple_ready");
                             let field2 = self.scratch_slot(block, 2);
@@ -9200,12 +9121,26 @@ impl<'a> Emitter<'a> {
                             let _ = writeln!(self.out, "  mov qword ptr {field0}, rax");
                             let _ = writeln!(self.out, "  test rax, rax");
                             let _ = writeln!(self.out, "  jne {err_label}");
-                            self.emit_x86_copy_qword_norm("qword ptr [r11 + 8]", &field1, ok0);
-                            self.emit_x86_copy_qword_norm("qword ptr [r11 + 16]", &field2, ok1);
+                            self.emit_legacy_payload_norm_to(
+                                ok,
+                                "r11",
+                                8,
+                                2,
+                                "extern_res_tup_ok",
+                                &field1,
+                                &field2,
+                            );
                             let _ = writeln!(self.out, "  jmp {ready}");
                             let _ = writeln!(self.out, "{err_label}:");
-                            self.emit_x86_copy_qword_norm("qword ptr [r11 + 8]", &field1, err0);
-                            self.emit_x86_copy_qword_norm("qword ptr [r11 + 16]", &field2, err1);
+                            self.emit_legacy_payload_norm_to(
+                                err,
+                                "r11",
+                                8,
+                                2,
+                                "extern_res_tup_err",
+                                &field1,
+                                &field2,
+                            );
                             let _ = writeln!(self.out, "{ready}:");
                         }
                     }
@@ -9249,8 +9184,7 @@ impl<'a> Emitter<'a> {
                                 unreachable!("validated")
                             };
                             let inner_ty = inner.as_ref();
-                            let qwords = c_abi_scalar_struct_qwords(self.program, inner_ty);
-                            let (bool0, bool1) = c_abi_scalar_struct_bools(self.program, inner_ty);
+                            let qwords = c_abi_scalar_agg_leaf_qwords(self.program, inner_ty);
                             let none = self.label("extern_optstruct_none");
                             let ready = self.label("extern_optstruct_ready");
                             let field2 = self.scratch_slot(block, 2);
@@ -9262,16 +9196,15 @@ impl<'a> Emitter<'a> {
                             let _ = writeln!(self.out, "  mov qword ptr {field0}, rax");
                             let _ = writeln!(self.out, "  test rax, rax");
                             let _ = writeln!(self.out, "  jne {none}");
-                            self.emit_x86_copy_qword_norm("qword ptr [r11 + 8]", &field1, bool0);
-                            if qwords >= 2 {
-                                self.emit_x86_copy_qword_norm(
-                                    "qword ptr [r11 + 16]",
-                                    &field2,
-                                    bool1,
-                                );
-                            } else {
-                                let _ = writeln!(self.out, "  mov qword ptr {field2}, 0");
-                            }
+                            self.emit_legacy_payload_norm_to(
+                                inner_ty,
+                                "r11",
+                                8,
+                                qwords,
+                                "extern_opt_struct",
+                                &field1,
+                                &field2,
+                            );
                             let _ = writeln!(self.out, "  jmp {ready}");
                             let _ = writeln!(self.out, "{none}:");
                             let _ = writeln!(self.out, "  mov qword ptr {field1}, 0");
@@ -9320,10 +9253,8 @@ impl<'a> Emitter<'a> {
                             };
                             let ok_ty = ok.as_ref();
                             let err_ty = err.as_ref();
-                            let (ok_qwords, ok0, ok1) =
-                                c_abi_struct_result_legacy_side(self.program, ok_ty);
-                            let (err_qwords, err0, err1) =
-                                c_abi_struct_result_legacy_side(self.program, err_ty);
+                            let ok_qwords = c_abi_scalar_agg_leaf_qwords(self.program, ok_ty);
+                            let err_qwords = c_abi_scalar_agg_leaf_qwords(self.program, err_ty);
                             let err_label = self.label("extern_resstruct_err");
                             let ready = self.label("extern_resstruct_ready");
                             let field2 = self.scratch_slot(block, 2);
@@ -9335,24 +9266,26 @@ impl<'a> Emitter<'a> {
                             let _ = writeln!(self.out, "  mov qword ptr {field0}, rax");
                             let _ = writeln!(self.out, "  test rax, rax");
                             let _ = writeln!(self.out, "  jne {err_label}");
-                            self.emit_x86_copy_qword_norm("qword ptr [r11 + 8]", &field1, ok0);
-                            if ok_qwords >= 2 {
-                                self.emit_x86_copy_qword_norm("qword ptr [r11 + 16]", &field2, ok1);
-                            } else {
-                                let _ = writeln!(self.out, "  mov qword ptr {field2}, 0");
-                            }
+                            self.emit_legacy_payload_norm_to(
+                                ok_ty,
+                                "r11",
+                                8,
+                                ok_qwords,
+                                "extern_res_struct_ok",
+                                &field1,
+                                &field2,
+                            );
                             let _ = writeln!(self.out, "  jmp {ready}");
                             let _ = writeln!(self.out, "{err_label}:");
-                            self.emit_x86_copy_qword_norm("qword ptr [r11 + 8]", &field1, err0);
-                            if err_qwords >= 2 {
-                                self.emit_x86_copy_qword_norm(
-                                    "qword ptr [r11 + 16]",
-                                    &field2,
-                                    err1,
-                                );
-                            } else {
-                                let _ = writeln!(self.out, "  mov qword ptr {field2}, 0");
-                            }
+                            self.emit_legacy_payload_norm_to(
+                                err_ty,
+                                "r11",
+                                8,
+                                err_qwords,
+                                "extern_res_struct_err",
+                                &field1,
+                                &field2,
+                            );
                             let _ = writeln!(self.out, "{ready}:");
                         }
                     }
@@ -10436,35 +10369,22 @@ impl<'a> Emitter<'a> {
                 }
             }
             ty if c_abi_scalar_struct_ty(self.program, ty) => {
-                let bools = c_abi_scalar_struct_leaf_bools(self.program, ty);
-                if c_abi_scalar_struct_wide(self.program, ty) {
-                    // Wide struct returns arrive in scratch block 0 through the
-                    // hidden `sret` pointer; normalize active Bool leaves.
-                    for (i, is_bool) in bools.iter().enumerate() {
-                        if *is_bool {
-                            let slot = self.scratch_slot(0, i);
-                            self.emit_x86_copy_qword_norm(
-                                &format!("qword ptr {slot}"),
-                                &slot,
-                                true,
-                            );
-                        }
-                    }
-                } else {
+                let leaves = c_abi_scalar_struct_leaf_count(self.program, ty);
+                if !c_abi_scalar_struct_wide(self.program, ty) {
                     let dst0 = self.scratch_slot(0, 0);
-                    self.emit_x86_copy_qword_norm(
-                        "rax",
-                        &dst0,
-                        bools.first().copied().unwrap_or(false),
-                    );
-                    if bools.len() >= 2 {
+                    let _ = writeln!(self.out, "  mov qword ptr {dst0}, rax");
+                    if leaves >= 2 {
                         let dst1 = self.scratch_slot(0, 1);
-                        self.emit_x86_copy_qword_norm("rdx", &dst1, bools[1]);
+                        let _ = writeln!(self.out, "  mov qword ptr {dst1}, rdx");
                     } else {
                         let _ =
                             writeln!(self.out, "  mov qword ptr {}, 0", self.scratch_slot(0, 1));
                     }
                 }
+                let addr = self.scratch_lea(0);
+                let _ = writeln!(self.out, "  lea rdi, {addr}");
+                let agg_prefix = self.fresh_prefix("extern_sstruct_ret");
+                self.emit_scalar_agg_row_at(ty, "rdi", 0, "rdi", 0, &agg_prefix);
             }
             ty if c_abi_affine_tuple_ty(ty, self.program.defs()) => {
                 // The C function returns its flattened C tuple row through the
@@ -10492,36 +10412,17 @@ impl<'a> Emitter<'a> {
                 self.emit_c_affine_tuple_row(ty, "r8", "rdx");
             }
             ty if c_abi_scalar_tuple_ty(ty, self.program.defs()) => {
-                let bools = c_abi_scalar_tuple_elem_bools(self.program, ty);
-                if c_abi_scalar_tuple_is_memory(c_abi_scalar_tuple_arity(ty, self.program.defs())) {
-                    // Wide tuple returns arrive in scratch block 0 through the
-                    // hidden `sret` pointer; normalize active Bool leaves.
-                    for (index, is_bool) in bools.iter().enumerate() {
-                        if *is_bool {
-                            let slot = self.scratch_slot(0, index);
-                            self.emit_x86_copy_qword_norm(
-                                &format!("qword ptr {slot}"),
-                                &slot,
-                                true,
-                            );
-                        }
-                    }
-                } else {
-                    let _ = writeln!(self.out, "  mov r10, rax");
-                    if bools[0] {
-                        let _ = writeln!(self.out, "  test r10, r10");
-                        let _ = writeln!(self.out, "  setne r10b");
-                        let _ = writeln!(self.out, "  movzx r10d, r10b");
-                    }
-                    let _ = writeln!(self.out, "  mov qword ptr {}, r10", self.scratch_slot(0, 0));
-                    let _ = writeln!(self.out, "  mov r10, rdx");
-                    if bools[1] {
-                        let _ = writeln!(self.out, "  test r10, r10");
-                        let _ = writeln!(self.out, "  setne r10b");
-                        let _ = writeln!(self.out, "  movzx r10d, r10b");
-                    }
-                    let _ = writeln!(self.out, "  mov qword ptr {}, r10", self.scratch_slot(0, 1));
+                let leaves = c_abi_scalar_tuple_arity(ty, self.program.defs());
+                if !c_abi_scalar_tuple_is_memory(leaves) {
+                    let dst0 = self.scratch_slot(0, 0);
+                    let dst1 = self.scratch_slot(0, 1);
+                    let _ = writeln!(self.out, "  mov qword ptr {dst0}, rax");
+                    let _ = writeln!(self.out, "  mov qword ptr {dst1}, rdx");
                 }
+                let addr = self.scratch_lea(0);
+                let _ = writeln!(self.out, "  lea rdi, {addr}");
+                let agg_prefix = self.fresh_prefix("extern_stuple_ret");
+                self.emit_scalar_agg_row_at(ty, "rdi", 0, "rdi", 0, &agg_prefix);
             }
             ty if c_abi_tuple_option_ty(ty) => {
                 if c_abi_tuple_payload_has_affine(self.program, ty) {
@@ -10552,7 +10453,6 @@ impl<'a> Emitter<'a> {
                     let Ty::Option(inner) = ty else {
                         unreachable!("validated")
                     };
-                    let (bool0, bool1) = c_abi_scalar_tuple_bools(self.program, inner);
                     let tag = self.scratch_slot(0, 0);
                     let field0 = self.scratch_slot(0, 1);
                     let field1 = self.scratch_slot(0, 2);
@@ -10565,8 +10465,9 @@ impl<'a> Emitter<'a> {
                     let _ = writeln!(self.out, "  mov qword ptr {tag}, rax");
                     let _ = writeln!(self.out, "  test rax, rax");
                     let _ = writeln!(self.out, "  jne {none}");
-                    self.emit_x86_copy_qword_norm(&format!("qword ptr {field0}"), &field0, bool0);
-                    self.emit_x86_copy_qword_norm(&format!("qword ptr {field1}"), &field1, bool1);
+                    let _ = writeln!(self.out, "  lea rdi, {field0}");
+                    let agg_prefix = self.fresh_prefix("extern_opttup_ret");
+                    self.emit_scalar_agg_row_at(inner, "rdi", 0, "rdi", 0, &agg_prefix);
                     let _ = writeln!(self.out, "  jmp {ready}");
                     let _ = writeln!(self.out, "{none}:");
                     let _ = writeln!(self.out, "  mov qword ptr {field0}, 0");
@@ -10603,11 +10504,8 @@ impl<'a> Emitter<'a> {
                     let Ty::Result(ok, err) = ty else {
                         unreachable!("validated")
                     };
-                    let (ok0, ok1) = c_abi_scalar_tuple_bools(self.program, ok);
-                    let (err0, err1) = c_abi_scalar_tuple_bools(self.program, err);
                     let tag = self.scratch_slot(0, 0);
                     let field0 = self.scratch_slot(0, 1);
-                    let field1 = self.scratch_slot(0, 2);
                     let err_label = self.label("extern_restuple_ret_err");
                     let ready = self.label("extern_restuple_ret_ready");
                     let _ = writeln!(self.out, "  mov rax, qword ptr {tag}");
@@ -10617,12 +10515,14 @@ impl<'a> Emitter<'a> {
                     let _ = writeln!(self.out, "  mov qword ptr {tag}, rax");
                     let _ = writeln!(self.out, "  test rax, rax");
                     let _ = writeln!(self.out, "  jne {err_label}");
-                    self.emit_x86_copy_qword_norm(&format!("qword ptr {field0}"), &field0, ok0);
-                    self.emit_x86_copy_qword_norm(&format!("qword ptr {field1}"), &field1, ok1);
+                    let _ = writeln!(self.out, "  lea rdi, {field0}");
+                    let agg_prefix = self.fresh_prefix("extern_restup_ret_ok");
+                    self.emit_scalar_agg_row_at(ok, "rdi", 0, "rdi", 0, &agg_prefix);
                     let _ = writeln!(self.out, "  jmp {ready}");
                     let _ = writeln!(self.out, "{err_label}:");
-                    self.emit_x86_copy_qword_norm(&format!("qword ptr {field0}"), &field0, err0);
-                    self.emit_x86_copy_qword_norm(&format!("qword ptr {field1}"), &field1, err1);
+                    let _ = writeln!(self.out, "  lea rdi, {field0}");
+                    let agg_prefix = self.fresh_prefix("extern_restup_ret_err");
+                    self.emit_scalar_agg_row_at(err, "rdi", 0, "rdi", 0, &agg_prefix);
                     let _ = writeln!(self.out, "{ready}:");
                 }
             }
@@ -10663,8 +10563,7 @@ impl<'a> Emitter<'a> {
                         unreachable!("validated")
                     };
                     let inner_ty = inner.as_ref();
-                    let qwords = c_abi_scalar_struct_qwords(self.program, inner_ty);
-                    let (bool0, bool1) = c_abi_scalar_struct_bools(self.program, inner_ty);
+                    let qwords = c_abi_scalar_agg_leaf_qwords(self.program, inner_ty);
                     let tag = self.scratch_slot(0, 0);
                     let field0 = self.scratch_slot(0, 1);
                     let field1 = self.scratch_slot(0, 2);
@@ -10677,14 +10576,10 @@ impl<'a> Emitter<'a> {
                     let _ = writeln!(self.out, "  mov qword ptr {tag}, rax");
                     let _ = writeln!(self.out, "  test rax, rax");
                     let _ = writeln!(self.out, "  jne {none}");
-                    self.emit_x86_copy_qword_norm(&format!("qword ptr {field0}"), &field0, bool0);
-                    if qwords >= 2 {
-                        self.emit_x86_copy_qword_norm(
-                            &format!("qword ptr {field1}"),
-                            &field1,
-                            bool1,
-                        );
-                    } else {
+                    let _ = writeln!(self.out, "  lea rdi, {field0}");
+                    let agg_prefix = self.fresh_prefix("extern_optstruct_ret");
+                    self.emit_scalar_agg_row_at(inner_ty, "rdi", 0, "rdi", 0, &agg_prefix);
+                    if qwords < 2 {
                         let _ = writeln!(self.out, "  mov qword ptr {field1}, 0");
                     }
                     let _ = writeln!(self.out, "  jmp {ready}");
@@ -10732,10 +10627,8 @@ impl<'a> Emitter<'a> {
                     };
                     let ok_ty = ok.as_ref();
                     let err_ty = err.as_ref();
-                    let (ok_qwords, ok0, ok1) =
-                        c_abi_struct_result_legacy_side(self.program, ok_ty);
-                    let (err_qwords, err0, err1) =
-                        c_abi_struct_result_legacy_side(self.program, err_ty);
+                    let ok_qwords = c_abi_scalar_agg_leaf_qwords(self.program, ok_ty);
+                    let err_qwords = c_abi_scalar_agg_leaf_qwords(self.program, err_ty);
                     let tag = self.scratch_slot(0, 0);
                     let field0 = self.scratch_slot(0, 1);
                     let field1 = self.scratch_slot(0, 2);
@@ -10748,22 +10641,18 @@ impl<'a> Emitter<'a> {
                     let _ = writeln!(self.out, "  mov qword ptr {tag}, rax");
                     let _ = writeln!(self.out, "  test rax, rax");
                     let _ = writeln!(self.out, "  jne {err_label}");
-                    self.emit_x86_copy_qword_norm(&format!("qword ptr {field0}"), &field0, ok0);
-                    if ok_qwords >= 2 {
-                        self.emit_x86_copy_qword_norm(&format!("qword ptr {field1}"), &field1, ok1);
-                    } else {
+                    let _ = writeln!(self.out, "  lea rdi, {field0}");
+                    let agg_prefix = self.fresh_prefix("extern_resstruct_ret_ok");
+                    self.emit_scalar_agg_row_at(ok_ty, "rdi", 0, "rdi", 0, &agg_prefix);
+                    if ok_qwords < 2 {
                         let _ = writeln!(self.out, "  mov qword ptr {field1}, 0");
                     }
                     let _ = writeln!(self.out, "  jmp {ready}");
                     let _ = writeln!(self.out, "{err_label}:");
-                    self.emit_x86_copy_qword_norm(&format!("qword ptr {field0}"), &field0, err0);
-                    if err_qwords >= 2 {
-                        self.emit_x86_copy_qword_norm(
-                            &format!("qword ptr {field1}"),
-                            &field1,
-                            err1,
-                        );
-                    } else {
+                    let _ = writeln!(self.out, "  lea rdi, {field0}");
+                    let agg_prefix = self.fresh_prefix("extern_resstruct_ret_err");
+                    self.emit_scalar_agg_row_at(err_ty, "rdi", 0, "rdi", 0, &agg_prefix);
+                    if err_qwords < 2 {
                         let _ = writeln!(self.out, "  mov qword ptr {field1}, 0");
                     }
                     let _ = writeln!(self.out, "{ready}:");
@@ -13585,7 +13474,8 @@ impl<'a> Emitter<'a> {
         self.conv_temp_base = self.list_temp_base + 8 * list_depth;
         self.enum_temp_base = self.conv_temp_base + 8 * conv_depth;
         let enum_depth = max_temp_depth(self.program, function);
-        let total_qwords = self.enum_temp_base + 4 * (enum_depth + 1);
+        self.scalar_temp_base = self.enum_temp_base + 4 * (enum_depth + 1);
+        let total_qwords = self.scalar_temp_base + 4;
         let frame = ((total_qwords * 8) + 15) / 16 * 16;
         if self.external_symbols.contains(&function.symbol) {
             let _ = writeln!(self.out, ".globl {}", function.symbol);
@@ -13800,21 +13690,31 @@ impl<'a> Emitter<'a> {
     /// one flattened scalar leaf copies `Int` or normalizes a `Bool` leaf
     /// (plain or inside a nested scalar field) to `0`/`1`.
     fn emit_scalar_user_enum_payload(&mut self, fields: &[Ty], src: &str) {
-        let mut leaves = Vec::new();
-        for field in fields {
-            c_abi_scalar_struct_field_leaf_bools(self.program, field, &mut leaves);
-        }
-        match leaves.as_slice() {
-            [] => {
+        let total: usize = fields
+            .iter()
+            .map(|field| c_abi_scalar_struct_field_leaf_count(self.program, field))
+            .sum();
+        match total {
+            0 => {
                 let _ = writeln!(self.out, "  xor esi, esi");
             }
-            [false] => {
-                let _ = writeln!(self.out, "  mov rsi, {src}");
-            }
-            [true] => {
-                let _ = writeln!(self.out, "  test {src}, {src}");
-                let _ = writeln!(self.out, "  setne sil");
-                let _ = writeln!(self.out, "  movzx esi, sil");
+            1 => {
+                let field_ty = &fields[0];
+                let s0 = self.scalar_temp_slot(0);
+                let s1 = self.scalar_temp_slot(1);
+                let s2 = self.scalar_temp_slot(2);
+                let s3 = self.scalar_temp_slot(3);
+                let _ = writeln!(self.out, "  mov qword ptr {s0}, {src}");
+                let _ = writeln!(self.out, "  mov qword ptr {s1}, r9");
+                let _ = writeln!(self.out, "  mov qword ptr {s2}, r10");
+                let _ = writeln!(self.out, "  mov qword ptr {s3}, r11");
+                let base = self.scalar_temp_base_expr();
+                let nested_prefix = self.fresh_prefix("uenum_payload");
+                self.emit_scalar_agg_row_at(field_ty, &base, 0, &base, 0, &nested_prefix);
+                let _ = writeln!(self.out, "  mov rsi, qword ptr {s0}");
+                let _ = writeln!(self.out, "  mov r9, qword ptr {s1}");
+                let _ = writeln!(self.out, "  mov r10, qword ptr {s2}");
+                let _ = writeln!(self.out, "  mov r11, qword ptr {s3}");
             }
             _ => unreachable!("narrow scalar user enum variant has at most one leaf"),
         }
@@ -13883,7 +13783,7 @@ impl<'a> Emitter<'a> {
             unreachable!("validated struct option")
         };
         let inner_ty = inner.as_ref();
-        let bools = c_abi_scalar_struct_field_bools(self.program, inner_ty);
+        let leaves = c_abi_scalar_agg_leaf_qwords(self.program, inner_ty);
         let words = c_abi_struct_payload_c_qwords(self.program, inner_ty);
         let none = self.label(&format!("{prefix}_optstruct_none"));
         let done = self.label(&format!("{prefix}_optstruct_done"));
@@ -13898,10 +13798,9 @@ impl<'a> Emitter<'a> {
         let _ = writeln!(self.out, "  mov rdi, {src}");
         let _ = writeln!(self.out, "  add rdi, 8");
         let _ = writeln!(self.out, "  add rdx, 8");
-        for (index, bool_field) in bools.iter().enumerate() {
-            self.emit_row_word_norm(*bool_field, "rdi", index * 8, index * 8);
-        }
-        for index in bools.len()..words {
+        let agg_prefix = self.fresh_prefix(prefix);
+        self.emit_scalar_agg_row_at(inner_ty, "rdi", 0, "rdx", 0, &agg_prefix);
+        for index in leaves..words {
             let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], 0", index * 8);
         }
         let _ = writeln!(self.out, "  jmp {done}");
@@ -13922,8 +13821,8 @@ impl<'a> Emitter<'a> {
         };
         let ok_ty = ok.as_ref();
         let err_ty = err.as_ref();
-        let ok_bools = c_abi_struct_result_side_bools(self.program, ok_ty);
-        let err_bools = c_abi_struct_result_side_bools(self.program, err_ty);
+        let ok_leaves = c_abi_scalar_agg_leaf_qwords(self.program, ok_ty);
+        let err_leaves = c_abi_scalar_agg_leaf_qwords(self.program, err_ty);
         let ok_words = c_abi_struct_payload_c_qwords(self.program, ok_ty);
         let err_words = c_abi_struct_payload_c_qwords(self.program, err_ty);
         let max_words = ok_words.max(err_words);
@@ -13940,10 +13839,9 @@ impl<'a> Emitter<'a> {
         let _ = writeln!(self.out, "  mov rdi, {src}");
         let _ = writeln!(self.out, "  add rdi, 8");
         let _ = writeln!(self.out, "  add rdx, 8");
-        for (index, bool_field) in ok_bools.iter().enumerate() {
-            self.emit_row_word_norm(*bool_field, "rdi", index * 8, index * 8);
-        }
-        for index in ok_bools.len()..max_words {
+        let ok_prefix = self.fresh_prefix("resstruct_ok");
+        self.emit_scalar_agg_row_at(ok_ty, "rdi", 0, "rdx", 0, &ok_prefix);
+        for index in ok_leaves..max_words {
             let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], 0", index * 8);
         }
         let _ = writeln!(self.out, "  jmp {done}");
@@ -13951,10 +13849,9 @@ impl<'a> Emitter<'a> {
         let _ = writeln!(self.out, "  mov rdi, {src}");
         let _ = writeln!(self.out, "  add rdi, 8");
         let _ = writeln!(self.out, "  add rdx, 8");
-        for (index, bool_field) in err_bools.iter().enumerate() {
-            self.emit_row_word_norm(*bool_field, "rdi", index * 8, index * 8);
-        }
-        for index in err_bools.len()..max_words {
+        let err_prefix = self.fresh_prefix("resstruct_err");
+        self.emit_scalar_agg_row_at(err_ty, "rdi", 0, "rdx", 0, &err_prefix);
+        for index in err_leaves..max_words {
             let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], 0", index * 8);
         }
         let _ = writeln!(self.out, "{done}:");
@@ -13969,7 +13866,7 @@ impl<'a> Emitter<'a> {
             unreachable!("validated tuple option")
         };
         let inner_ty = inner.as_ref();
-        let bools = c_abi_scalar_tuple_elem_bools(self.program, inner_ty);
+        let words = c_abi_scalar_agg_leaf_qwords(self.program, inner_ty);
         let none = self.label(&format!("{prefix}_opttuple_none"));
         let done = self.label(&format!("{prefix}_opttuple_done"));
         let _ = writeln!(self.out, "  mov rdx, {dst}");
@@ -13983,12 +13880,11 @@ impl<'a> Emitter<'a> {
         let _ = writeln!(self.out, "  mov rdi, {src}");
         let _ = writeln!(self.out, "  add rdi, 8");
         let _ = writeln!(self.out, "  add rdx, 8");
-        for (index, bool_field) in bools.iter().enumerate() {
-            self.emit_row_word_norm(*bool_field, "rdi", index * 8, index * 8);
-        }
+        let agg_prefix = self.fresh_prefix(prefix);
+        self.emit_scalar_agg_row_at(inner_ty, "rdi", 0, "rdx", 0, &agg_prefix);
         let _ = writeln!(self.out, "  jmp {done}");
         let _ = writeln!(self.out, "{none}:");
-        for word in 0..bools.len() {
+        for word in 0..words {
             let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], 0", 8 + word * 8);
         }
         let _ = writeln!(self.out, "{done}:");
@@ -14004,9 +13900,9 @@ impl<'a> Emitter<'a> {
         };
         let ok_ty = ok.as_ref();
         let err_ty = err.as_ref();
-        let ok_bools = c_abi_scalar_tuple_elem_bools(self.program, ok_ty);
-        let err_bools = c_abi_scalar_tuple_elem_bools(self.program, err_ty);
-        let max_words = ok_bools.len().max(err_bools.len());
+        let ok_leaves = c_abi_scalar_agg_leaf_qwords(self.program, ok_ty);
+        let err_leaves = c_abi_scalar_agg_leaf_qwords(self.program, err_ty);
+        let max_words = ok_leaves.max(err_leaves);
         let err_label = self.label(&format!("{prefix}_restuple_err"));
         let done = self.label(&format!("{prefix}_restuple_done"));
         let _ = writeln!(self.out, "  mov rdx, {dst}");
@@ -14020,10 +13916,9 @@ impl<'a> Emitter<'a> {
         let _ = writeln!(self.out, "  mov rdi, {src}");
         let _ = writeln!(self.out, "  add rdi, 8");
         let _ = writeln!(self.out, "  add rdx, 8");
-        for (index, bool_field) in ok_bools.iter().enumerate() {
-            self.emit_row_word_norm(*bool_field, "rdi", index * 8, index * 8);
-        }
-        for index in ok_bools.len()..max_words {
+        let ok_prefix = self.fresh_prefix("restuple_ok");
+        self.emit_scalar_agg_row_at(ok_ty, "rdi", 0, "rdx", 0, &ok_prefix);
+        for index in ok_leaves..max_words {
             let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], 0", index * 8);
         }
         let _ = writeln!(self.out, "  jmp {done}");
@@ -14031,10 +13926,9 @@ impl<'a> Emitter<'a> {
         let _ = writeln!(self.out, "  mov rdi, {src}");
         let _ = writeln!(self.out, "  add rdi, 8");
         let _ = writeln!(self.out, "  add rdx, 8");
-        for (index, bool_field) in err_bools.iter().enumerate() {
-            self.emit_row_word_norm(*bool_field, "rdi", index * 8, index * 8);
-        }
-        for index in err_bools.len()..max_words {
+        let err_prefix = self.fresh_prefix("restuple_err");
+        self.emit_scalar_agg_row_at(err_ty, "rdi", 0, "rdx", 0, &err_prefix);
+        for index in err_leaves..max_words {
             let _ = writeln!(self.out, "  mov qword ptr [rdx + {}], 0", index * 8);
         }
         let _ = writeln!(self.out, "{done}:");
@@ -14294,32 +14188,27 @@ impl<'a> Emitter<'a> {
         let _ = writeln!(self.out, "  jmp {}", labels[last]);
         for (index, label) in labels.iter().enumerate() {
             let _ = writeln!(self.out, "{label}:");
-            let leaves = c_abi_scalar_user_enum_variant_leaf_bools(self.program, elem_ty, index);
-            for field in 0..max_fields {
-                let offset = (1 + field) * 8;
-                if let Some(is_bool) = leaves.get(field) {
-                    let _ = writeln!(
-                        self.out,
-                        "  mov r11, qword ptr {}",
-                        mem(src, src_off + offset)
-                    );
-                    if *is_bool {
-                        let _ = writeln!(self.out, "  test r11, r11");
-                        let _ = writeln!(self.out, "  setne r11b");
-                        let _ = writeln!(self.out, "  movzx r11d, r11b");
-                    }
-                    let _ = writeln!(
-                        self.out,
-                        "  mov qword ptr {}, r11",
-                        mem(dst, dst_off + offset)
-                    );
-                } else {
-                    let _ = writeln!(
-                        self.out,
-                        "  mov qword ptr {}, 0",
-                        mem(dst, dst_off + offset)
-                    );
-                }
+            let fields = c_abi_scalar_user_enum_variant_fields(self.program, elem_ty, index);
+            let mut field_word = 1usize;
+            for field_ty in &fields {
+                let byte = field_word * 8;
+                let nested_prefix = self.fresh_prefix("wscenum_f");
+                self.emit_scalar_agg_row_at(
+                    field_ty,
+                    src,
+                    src_off + byte,
+                    dst,
+                    dst_off + byte,
+                    &nested_prefix,
+                );
+                field_word += c_abi_scalar_struct_field_leaf_count(self.program, field_ty);
+            }
+            for field in field_word..(1 + max_fields) {
+                let _ = writeln!(
+                    self.out,
+                    "  mov qword ptr {}, 0",
+                    mem(dst, dst_off + field * 8)
+                );
             }
             let _ = writeln!(self.out, "  jmp {done}");
         }
@@ -14338,6 +14227,181 @@ impl<'a> Emitter<'a> {
     /// `Int` fields copy, active `Bool` fields normalize to `0`/`1`,
     /// inactive payload words zero, and any padding words through
     /// `dst_words` zero.
+    /// Recursively copy and normalize one scalar aggregate value between the
+    /// equal-width C and internal owned layouts (D447): `Int` words copy,
+    /// `Bool` words normalize non-zero to 0/1, vector lanes copy/normalize,
+    /// nested scalar structs and tuples recurse field by field, and embedded
+    /// scalar-payload user enums delegate to the variant-aware row normalizer
+    /// so out-of-range tags, active `Bool` payloads, and inactive words
+    /// normalize. `r9`/`r10`/`r11` are scratch; base registers are preserved.
+    fn emit_scalar_agg_row_at(
+        &mut self,
+        ty: &Ty,
+        src: &str,
+        src_off: usize,
+        dst: &str,
+        dst_off: usize,
+        prefix: &str,
+    ) {
+        let mem = |base: &str, off: usize| -> String {
+            if off == 0 {
+                format!("[{base}]")
+            } else {
+                format!("[{base} + {off}]")
+            }
+        };
+        match ty {
+            Ty::Int => {
+                let _ = writeln!(self.out, "  mov r10, qword ptr {}", mem(src, src_off));
+                let _ = writeln!(self.out, "  mov qword ptr {}, r10", mem(dst, dst_off));
+            }
+            Ty::Bool => {
+                let _ = writeln!(self.out, "  mov r10, qword ptr {}", mem(src, src_off));
+                self.emit_normalize_bool_word("r10");
+                let _ = writeln!(self.out, "  mov qword ptr {}, r10", mem(dst, dst_off));
+            }
+            Ty::Vector(..) => {
+                let lanes = crate::abi::c_abi_scalar_vector_lanes(ty);
+                let bool_lanes = crate::abi::c_abi_scalar_vector_bool(ty);
+                for lane in 0..lanes {
+                    let byte = lane as usize * 8;
+                    let _ = writeln!(
+                        self.out,
+                        "  mov r10, qword ptr {}",
+                        mem(src, src_off + byte)
+                    );
+                    if bool_lanes {
+                        self.emit_normalize_bool_word("r10");
+                    }
+                    let _ = writeln!(
+                        self.out,
+                        "  mov qword ptr {}, r10",
+                        mem(dst, dst_off + byte)
+                    );
+                }
+            }
+            Ty::Struct(name) => {
+                let def = self
+                    .program
+                    .structs
+                    .iter()
+                    .find(|def| &def.name == name)
+                    .expect("validated scalar struct");
+                let fields: Vec<Ty> = def.fields.iter().map(|field| field.ty.clone()).collect();
+                let mut word = 0usize;
+                for field_ty in &fields {
+                    let byte = word * 8;
+                    let nested_prefix = self.fresh_prefix("scagg");
+                    self.emit_scalar_agg_row_at(
+                        field_ty,
+                        src,
+                        src_off + byte,
+                        dst,
+                        dst_off + byte,
+                        &nested_prefix,
+                    );
+                    word += c_abi_scalar_struct_field_leaf_count(self.program, field_ty);
+                }
+            }
+            Ty::Tuple(elems) => {
+                let mut word = 0usize;
+                for elem in elems {
+                    let byte = word * 8;
+                    let nested_prefix = self.fresh_prefix("scagg");
+                    self.emit_scalar_agg_row_at(
+                        elem,
+                        src,
+                        src_off + byte,
+                        dst,
+                        dst_off + byte,
+                        &nested_prefix,
+                    );
+                    word += match elem {
+                        Ty::Int | Ty::Bool => 1,
+                        Ty::Vector(..) => crate::abi::c_abi_scalar_vector_lanes(elem) as usize,
+                        Ty::Struct(_) | Ty::Enum(_) => {
+                            c_abi_scalar_struct_field_leaf_count(self.program, elem)
+                        }
+                        Ty::Tuple(_) => c_abi_scalar_tuple_arity(elem, self.program.defs()),
+                        _ => unreachable!("validated scalar tuple element"),
+                    };
+                }
+            }
+            Ty::Enum(_) => {
+                let words = c_abi_scalar_user_enum_leaf_qwords(self.program, ty);
+                let nested_prefix = self.fresh_prefix(prefix);
+                self.emit_nested_scalar_user_enum_row_at(
+                    ty,
+                    src,
+                    src_off,
+                    dst,
+                    dst_off,
+                    &nested_prefix,
+                    words,
+                );
+            }
+            _ => unreachable!("validated scalar aggregate value"),
+        }
+    }
+
+    /// Normalize a one- or two-word scalar aggregate value held in the given
+    /// registers (D447): raw words are staged in the scalar temp slots,
+    /// normalized in place through [`Self::emit_scalar_agg_row_at`], and
+    /// reloaded into the same registers. Clobbers `r9`/`r10`/`r11`; `rax`,
+    /// `rcx`, `rdx`, and `r8` are preserved.
+    fn emit_gp_agg_norm(&mut self, ty: &Ty, word0: &str, word1: &str, leaves: usize, prefix: &str) {
+        let s0 = self.scalar_temp_slot(0);
+        let s1 = self.scalar_temp_slot(1);
+        let _ = writeln!(self.out, "  mov qword ptr {s0}, {word0}");
+        if leaves >= 2 {
+            let _ = writeln!(self.out, "  mov qword ptr {s1}, {word1}");
+        }
+        let addr = self.scalar_temp_lea();
+        let _ = writeln!(self.out, "  lea rdi, {addr}");
+        let nested_prefix = self.fresh_prefix(prefix);
+        self.emit_scalar_agg_row_at(ty, "rdi", 0, "rdi", 0, &nested_prefix);
+        let _ = writeln!(self.out, "  mov {word0}, qword ptr {s0}");
+        if leaves >= 2 {
+            let _ = writeln!(self.out, "  mov {word1}, qword ptr {s1}");
+        }
+    }
+
+    /// Normalize a legacy 24-byte option/result row payload: load one or two
+    /// payload words from `base` starting at `src_off`, normalize the scalar
+    /// aggregate through the scalar temp slots, and store the normalized
+    /// words into `out0` (and `out1`, zeroing it when `leaves == 1`).
+    fn emit_legacy_payload_norm_to(
+        &mut self,
+        ty: &Ty,
+        base: &str,
+        src_off: usize,
+        leaves: usize,
+        prefix: &str,
+        out0: &str,
+        out1: &str,
+    ) {
+        let s0 = self.scalar_temp_slot(0);
+        let s1 = self.scalar_temp_slot(1);
+        let _ = writeln!(self.out, "  mov r10, qword ptr [{base} + {src_off}]");
+        let _ = writeln!(self.out, "  mov qword ptr {s0}, r10");
+        if leaves >= 2 {
+            let _ = writeln!(self.out, "  mov r10, qword ptr [{base} + {}]", src_off + 8);
+            let _ = writeln!(self.out, "  mov qword ptr {s1}, r10");
+        }
+        let addr = self.scalar_temp_lea();
+        let _ = writeln!(self.out, "  lea rdi, {addr}");
+        let nested_prefix = self.fresh_prefix(prefix);
+        self.emit_scalar_agg_row_at(ty, "rdi", 0, "rdi", 0, &nested_prefix);
+        let _ = writeln!(self.out, "  mov r10, qword ptr {s0}");
+        let _ = writeln!(self.out, "  mov qword ptr {out0}, r10");
+        if leaves >= 2 {
+            let _ = writeln!(self.out, "  mov r10, qword ptr {s1}");
+            let _ = writeln!(self.out, "  mov qword ptr {out1}, r10");
+        } else {
+            let _ = writeln!(self.out, "  mov qword ptr {out1}, 0");
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn emit_nested_scalar_user_enum_row_at(
         &mut self,
@@ -14383,32 +14447,27 @@ impl<'a> Emitter<'a> {
         let _ = writeln!(self.out, "  jmp {}", labels[last]);
         for (index, label) in labels.iter().enumerate() {
             let _ = writeln!(self.out, "{label}:");
-            let leaves = c_abi_scalar_user_enum_variant_leaf_bools(self.program, elem_ty, index);
-            for field in 0..max_fields {
-                let offset = (1 + field) * 8;
-                if let Some(is_bool) = leaves.get(field) {
-                    let _ = writeln!(
-                        self.out,
-                        "  mov r9, qword ptr {}",
-                        mem(src, src_off + offset)
-                    );
-                    if *is_bool {
-                        let _ = writeln!(self.out, "  test r9, r9");
-                        let _ = writeln!(self.out, "  setne r9b");
-                        let _ = writeln!(self.out, "  movzx r9d, r9b");
-                    }
-                    let _ = writeln!(
-                        self.out,
-                        "  mov qword ptr {}, r9",
-                        mem(dst, dst_off + offset)
-                    );
-                } else {
-                    let _ = writeln!(
-                        self.out,
-                        "  mov qword ptr {}, 0",
-                        mem(dst, dst_off + offset)
-                    );
-                }
+            let fields = c_abi_scalar_user_enum_variant_fields(self.program, elem_ty, index);
+            let mut field_word = 1usize;
+            for field_ty in &fields {
+                let byte = field_word * 8;
+                let nested_prefix = self.fresh_prefix("scenum_f");
+                self.emit_scalar_agg_row_at(
+                    field_ty,
+                    src,
+                    src_off + byte,
+                    dst,
+                    dst_off + byte,
+                    &nested_prefix,
+                );
+                field_word += c_abi_scalar_struct_field_leaf_count(self.program, field_ty);
+            }
+            for field in field_word..(1 + max_fields) {
+                let _ = writeln!(
+                    self.out,
+                    "  mov qword ptr {}, 0",
+                    mem(dst, dst_off + field * 8)
+                );
             }
             let _ = writeln!(self.out, "  jmp {done}");
         }
@@ -14557,8 +14616,8 @@ impl<'a> Emitter<'a> {
     /// tuple rows (D350, D417, D423), normalizing non-zero `Bool` leaves to
     /// 0/1 across nested scalar tuples.
     fn emit_c_scalar_tuple_list_row(&mut self, elem_ty: &Ty, src_ptr: &str, dst_ptr: &str) {
-        let bools = c_abi_scalar_tuple_elem_bools(self.program, elem_ty);
-        let stride = c_abi_scalar_tuple_c_words(bools.len()) * 8;
+        let words = c_abi_scalar_tuple_arity(elem_ty, self.program.defs());
+        let stride = c_abi_scalar_tuple_c_words(words) * 8;
         let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
         let _ = writeln!(self.out, "  mov rcx, rax");
         let _ = writeln!(self.out, "  imul rcx, rcx, {stride}");
@@ -14567,24 +14626,18 @@ impl<'a> Emitter<'a> {
         let _ = writeln!(self.out, "  mov rcx, rax");
         let _ = writeln!(self.out, "  imul rcx, rcx, {stride}");
         let _ = writeln!(self.out, "  add r9, rcx");
-        for (index, is_bool) in bools.iter().enumerate() {
-            let offset = index * 8;
-            let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + {offset}]");
-            if *is_bool {
-                let _ = writeln!(self.out, "  test r10, r10");
-                let _ = writeln!(self.out, "  setne r10b");
-                let _ = writeln!(self.out, "  movzx r10d, r10b");
-            }
-            let _ = writeln!(self.out, "  mov qword ptr [r9 + {offset}], r10");
-        }
+        let _ = writeln!(self.out, "  mov rdi, r8");
+        let _ = writeln!(self.out, "  mov rsi, r9");
+        let agg_prefix = self.fresh_prefix("ctuple_row");
+        self.emit_scalar_agg_row_at(elem_ty, "rdi", 0, "rsi", 0, &agg_prefix);
     }
 
     /// Convert internal `N`-qword scalar tuple rows to C `%T.CTuple<N>` rows
     /// (D350, D417, D423), masking `Bool` leaves to 0/1 across nested scalar
     /// tuples.
     fn emit_internal_scalar_tuple_list_row(&mut self, elem_ty: &Ty, src_ptr: &str, dst_ptr: &str) {
-        let bools = c_abi_scalar_tuple_elem_bools(self.program, elem_ty);
-        let stride = c_abi_scalar_tuple_c_words(bools.len()) * 8;
+        let words = c_abi_scalar_tuple_arity(elem_ty, self.program.defs());
+        let stride = c_abi_scalar_tuple_c_words(words) * 8;
         let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
         let _ = writeln!(self.out, "  mov rcx, rax");
         let _ = writeln!(self.out, "  imul rcx, rcx, {stride}");
@@ -14593,14 +14646,10 @@ impl<'a> Emitter<'a> {
         let _ = writeln!(self.out, "  mov rcx, rax");
         let _ = writeln!(self.out, "  imul rcx, rcx, {stride}");
         let _ = writeln!(self.out, "  add r9, rcx");
-        for (index, is_bool) in bools.iter().enumerate() {
-            let offset = index * 8;
-            let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + {offset}]");
-            if *is_bool {
-                let _ = writeln!(self.out, "  and r10, 1");
-            }
-            let _ = writeln!(self.out, "  mov qword ptr [r9 + {offset}], r10");
-        }
+        let _ = writeln!(self.out, "  mov rdi, r8");
+        let _ = writeln!(self.out, "  mov rsi, r9");
+        let agg_prefix = self.fresh_prefix("ituple_row");
+        self.emit_scalar_agg_row_at(elem_ty, "rdi", 0, "rsi", 0, &agg_prefix);
     }
 
     /// Convert one C fixed-width scalar-vector row to an internal owned
@@ -14660,8 +14709,7 @@ impl<'a> Emitter<'a> {
     /// internal rows use the `leaves`-qword struct layout. Non-zero `Bool`
     /// leaves normalize to 0/1 and absent C padding words are ignored.
     fn emit_c_scalar_struct_list_row(&mut self, elem_ty: &Ty, src_ptr: &str, dst_ptr: &str) {
-        let bools = c_abi_scalar_struct_leaf_bools(self.program, elem_ty);
-        let leaves = bools.len();
+        let leaves = c_abi_scalar_struct_leaf_count(self.program, elem_ty);
         let src_stride = c_abi_scalar_struct_c_words(leaves) * 8;
         let dst_stride = leaves * 8;
         let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
@@ -14672,24 +14720,17 @@ impl<'a> Emitter<'a> {
         let _ = writeln!(self.out, "  mov rcx, rax");
         let _ = writeln!(self.out, "  imul rcx, rcx, {dst_stride}");
         let _ = writeln!(self.out, "  add r9, rcx");
-        for (index, is_bool) in bools.iter().enumerate() {
-            let offset = index * 8;
-            let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + {offset}]");
-            if *is_bool {
-                let _ = writeln!(self.out, "  test r10, r10");
-                let _ = writeln!(self.out, "  setne r10b");
-                let _ = writeln!(self.out, "  movzx r10d, r10b");
-            }
-            let _ = writeln!(self.out, "  mov qword ptr [r9 + {offset}], r10");
-        }
+        let _ = writeln!(self.out, "  mov rdi, r8");
+        let _ = writeln!(self.out, "  mov rsi, r9");
+        let agg_prefix = self.fresh_prefix("cstruct_row");
+        self.emit_scalar_agg_row_at(elem_ty, "rdi", 0, "rsi", 0, &agg_prefix);
     }
 
     /// Convert internal owned scalar-struct rows to C `{i64, ...}` rows
     /// (D354, D416, D435), masking `Bool` leaves to 0/1 and zeroing any
     /// absent C padding word (one-leaf structs keep a zero second word).
     fn emit_internal_scalar_struct_list_row(&mut self, elem_ty: &Ty, src_ptr: &str, dst_ptr: &str) {
-        let bools = c_abi_scalar_struct_leaf_bools(self.program, elem_ty);
-        let leaves = bools.len();
+        let leaves = c_abi_scalar_struct_leaf_count(self.program, elem_ty);
         let src_stride = leaves * 8;
         let dst_stride = c_abi_scalar_struct_c_words(leaves) * 8;
         let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
@@ -14700,18 +14741,14 @@ impl<'a> Emitter<'a> {
         let _ = writeln!(self.out, "  mov rcx, rax");
         let _ = writeln!(self.out, "  imul rcx, rcx, {dst_stride}");
         let _ = writeln!(self.out, "  add r9, rcx");
+        let _ = writeln!(self.out, "  mov rdi, r8");
+        let _ = writeln!(self.out, "  mov rsi, r9");
+        let agg_prefix = self.fresh_prefix("istruct_row");
+        self.emit_scalar_agg_row_at(elem_ty, "rdi", 0, "rsi", 0, &agg_prefix);
         let c_words = c_abi_scalar_struct_c_words(leaves);
-        for index in 0..c_words {
+        for index in leaves..c_words {
             let offset = index * 8;
-            if let Some(is_bool) = bools.get(index) {
-                let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + {offset}]");
-                if *is_bool {
-                    let _ = writeln!(self.out, "  and r10, 1");
-                }
-                let _ = writeln!(self.out, "  mov qword ptr [r9 + {offset}], r10");
-            } else {
-                let _ = writeln!(self.out, "  mov qword ptr [r9 + {offset}], 0");
-            }
+            let _ = writeln!(self.out, "  mov qword ptr [rsi + {offset}], 0");
         }
     }
 
@@ -14719,10 +14756,6 @@ impl<'a> Emitter<'a> {
         let _ = writeln!(self.out, "  test {reg}, {reg}");
         let _ = writeln!(self.out, "  setne {reg}b");
         let _ = writeln!(self.out, "  movzx {reg}d, {reg}b");
-    }
-
-    fn emit_mask_bool_word(&mut self, reg: &str) {
-        let _ = writeln!(self.out, "  and {reg}, 1");
     }
 
     /// Convert a fixed 24-byte C struct-payload `Option`/`Result` row to an
@@ -14767,6 +14800,7 @@ impl<'a> Emitter<'a> {
             return;
         }
         let store = self.label(&format!("{prefix}_structenum_store"));
+        let tag_slot = self.scalar_temp_slot(2);
         let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
         let _ = writeln!(self.out, "  mov rcx, rax");
         let _ = writeln!(self.out, "  imul rcx, rcx, 24");
@@ -14775,23 +14809,19 @@ impl<'a> Emitter<'a> {
         let _ = writeln!(self.out, "  test r9, r9");
         let _ = writeln!(self.out, "  setne r9b");
         let _ = writeln!(self.out, "  movzx r9d, r9b");
+        let _ = writeln!(self.out, "  mov qword ptr {tag_slot}, r9");
         let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + 8]");
         let _ = writeln!(self.out, "  mov r11, qword ptr [r8 + 16]");
         let payload_words;
         match elem_ty {
             Ty::Option(inner) => {
-                let qwords = c_abi_scalar_struct_qwords(self.program, inner);
-                let (b0, b1) = c_abi_scalar_struct_bools(self.program, inner);
+                let qwords = c_abi_scalar_agg_leaf_qwords(self.program, inner);
                 payload_words = qwords;
                 let none = self.label(&format!("{prefix}_structenum_none"));
                 let _ = writeln!(self.out, "  test r9, r9");
                 let _ = writeln!(self.out, "  jne {none}");
-                if b0 {
-                    self.emit_normalize_bool_word("r10");
-                }
-                if b1 {
-                    self.emit_normalize_bool_word("r11");
-                }
+                let nested_prefix = self.fresh_prefix("legopt_sopt");
+                self.emit_gp_agg_norm(inner, "r10", "r11", qwords, &nested_prefix);
                 if qwords == 1 {
                     let _ = writeln!(self.out, "  xor r11d, r11d");
                 }
@@ -14801,30 +14831,21 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(self.out, "  xor r11d, r11d");
             }
             Ty::Result(ok, err) => {
-                let (ok_q, ok0, ok1) = c_abi_struct_result_legacy_side(self.program, ok.as_ref());
-                let (err_q, err0, err1) =
-                    c_abi_struct_result_legacy_side(self.program, err.as_ref());
+                let ok_q = c_abi_scalar_agg_leaf_qwords(self.program, ok.as_ref());
+                let err_q = c_abi_scalar_agg_leaf_qwords(self.program, err.as_ref());
                 payload_words = ok_q.max(err_q);
                 let err_label = self.label(&format!("{prefix}_structenum_err"));
                 let _ = writeln!(self.out, "  test r9, r9");
                 let _ = writeln!(self.out, "  jne {err_label}");
-                if ok0 {
-                    self.emit_normalize_bool_word("r10");
-                }
-                if ok1 {
-                    self.emit_normalize_bool_word("r11");
-                }
+                let nested_prefix = self.fresh_prefix("legopt_sres_ok");
+                self.emit_gp_agg_norm(ok.as_ref(), "r10", "r11", ok_q, &nested_prefix);
                 if ok_q == 1 {
                     let _ = writeln!(self.out, "  xor r11d, r11d");
                 }
                 let _ = writeln!(self.out, "  jmp {store}");
                 let _ = writeln!(self.out, "{err_label}:");
-                if err0 {
-                    self.emit_normalize_bool_word("r10");
-                }
-                if err1 {
-                    self.emit_normalize_bool_word("r11");
-                }
+                let nested_prefix = self.fresh_prefix("legopt_sres_err");
+                self.emit_gp_agg_norm(err.as_ref(), "r10", "r11", err_q, &nested_prefix);
                 if err_q == 1 {
                     let _ = writeln!(self.out, "  xor r11d, r11d");
                 }
@@ -14832,6 +14853,7 @@ impl<'a> Emitter<'a> {
             _ => unreachable!("validated"),
         }
         let _ = writeln!(self.out, "{store}:");
+        let _ = writeln!(self.out, "  mov r9, qword ptr {tag_slot}");
         let _ = writeln!(self.out, "  mov rdx, qword ptr {dst_ptr}");
         let _ = writeln!(self.out, "  mov rcx, rax");
         if dst_stride == 16 {
@@ -14895,6 +14917,7 @@ impl<'a> Emitter<'a> {
             return;
         }
         let store = self.label(&format!("{prefix}_structenum_store"));
+        let tag_slot = self.scalar_temp_slot(2);
         let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
         let _ = writeln!(self.out, "  mov rcx, rax");
         if src_stride == 16 {
@@ -14907,12 +14930,12 @@ impl<'a> Emitter<'a> {
         let _ = writeln!(self.out, "  test r9, r9");
         let _ = writeln!(self.out, "  setne r9b");
         let _ = writeln!(self.out, "  movzx r9d, r9b");
+        let _ = writeln!(self.out, "  mov qword ptr {tag_slot}, r9");
         let _ = writeln!(self.out, "  mov r10, qword ptr [r8 + 8]");
         let payload_words;
         match elem_ty {
             Ty::Option(inner) => {
-                let qwords = c_abi_scalar_struct_qwords(self.program, inner);
-                let (b0, b1) = c_abi_scalar_struct_bools(self.program, inner);
+                let qwords = c_abi_scalar_agg_leaf_qwords(self.program, inner);
                 payload_words = qwords;
                 if payload_words == 2 {
                     let _ = writeln!(self.out, "  mov r11, qword ptr [r8 + 16]");
@@ -14922,12 +14945,8 @@ impl<'a> Emitter<'a> {
                 let none = self.label(&format!("{prefix}_structenum_none"));
                 let _ = writeln!(self.out, "  test r9, r9");
                 let _ = writeln!(self.out, "  jne {none}");
-                if b0 {
-                    self.emit_mask_bool_word("r10");
-                }
-                if b1 {
-                    self.emit_mask_bool_word("r11");
-                }
+                let nested_prefix = self.fresh_prefix("ilegopt_sopt");
+                self.emit_gp_agg_norm(inner, "r10", "r11", qwords, &nested_prefix);
                 if qwords == 1 {
                     let _ = writeln!(self.out, "  xor r11d, r11d");
                 }
@@ -14937,9 +14956,8 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(self.out, "  xor r11d, r11d");
             }
             Ty::Result(ok, err) => {
-                let (ok_q, ok0, ok1) = c_abi_struct_result_legacy_side(self.program, ok.as_ref());
-                let (err_q, err0, err1) =
-                    c_abi_struct_result_legacy_side(self.program, err.as_ref());
+                let ok_q = c_abi_scalar_agg_leaf_qwords(self.program, ok.as_ref());
+                let err_q = c_abi_scalar_agg_leaf_qwords(self.program, err.as_ref());
                 payload_words = ok_q.max(err_q);
                 if payload_words == 2 {
                     let _ = writeln!(self.out, "  mov r11, qword ptr [r8 + 16]");
@@ -14949,23 +14967,15 @@ impl<'a> Emitter<'a> {
                 let err_label = self.label(&format!("{prefix}_structenum_err"));
                 let _ = writeln!(self.out, "  test r9, r9");
                 let _ = writeln!(self.out, "  jne {err_label}");
-                if ok0 {
-                    self.emit_mask_bool_word("r10");
-                }
-                if ok1 {
-                    self.emit_mask_bool_word("r11");
-                }
+                let nested_prefix = self.fresh_prefix("ilegopt_sres_ok");
+                self.emit_gp_agg_norm(ok.as_ref(), "r10", "r11", ok_q, &nested_prefix);
                 if ok_q == 1 {
                     let _ = writeln!(self.out, "  xor r11d, r11d");
                 }
                 let _ = writeln!(self.out, "  jmp {store}");
                 let _ = writeln!(self.out, "{err_label}:");
-                if err0 {
-                    self.emit_mask_bool_word("r10");
-                }
-                if err1 {
-                    self.emit_mask_bool_word("r11");
-                }
+                let nested_prefix = self.fresh_prefix("ilegopt_sres_err");
+                self.emit_gp_agg_norm(err.as_ref(), "r10", "r11", err_q, &nested_prefix);
                 if err_q == 1 {
                     let _ = writeln!(self.out, "  xor r11d, r11d");
                 }
@@ -14973,6 +14983,7 @@ impl<'a> Emitter<'a> {
             _ => unreachable!("validated"),
         }
         let _ = writeln!(self.out, "{store}:");
+        let _ = writeln!(self.out, "  mov r9, qword ptr {tag_slot}");
         let _ = writeln!(self.out, "  mov rdx, qword ptr {dst_ptr}");
         let _ = writeln!(self.out, "  mov rcx, rax");
         let _ = writeln!(self.out, "  imul rcx, rcx, 24");
@@ -16754,21 +16765,16 @@ impl<'a> Emitter<'a> {
                     c_off += c_words;
                 }
                 field_ty @ (Ty::Struct(_) | Ty::Tuple(_) | Ty::Vector(..)) => {
-                    let mut bools = Vec::new();
-                    c_abi_scalar_struct_field_leaf_bools(self.program, field_ty, &mut bools);
-                    for (leaf, is_bool) in bools.iter().enumerate() {
-                        let c_leaf = c_byte + leaf * 8;
-                        let int_leaf_byte = int_byte + leaf * 8;
-                        let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {c_leaf}]");
-                        if *is_bool {
-                            let _ = writeln!(self.out, "  test r10, r10");
-                            let _ = writeln!(self.out, "  setne r10b");
-                            let _ = writeln!(self.out, "  movzx r10d, r10b");
-                        }
-                        let _ =
-                            writeln!(self.out, "  mov qword ptr [{dst} + {int_leaf_byte}], r10");
-                    }
-                    c_off += bools.len();
+                    let nested_prefix = self.fresh_prefix("affstruct_scagg");
+                    self.emit_scalar_agg_row_at(
+                        field_ty,
+                        src,
+                        c_byte,
+                        dst,
+                        int_byte,
+                        &nested_prefix,
+                    );
+                    c_off += c_abi_scalar_struct_field_leaf_count(self.program, field_ty);
                 }
                 _ => unreachable!("validated affine struct field"),
             }
@@ -16940,21 +16946,16 @@ impl<'a> Emitter<'a> {
                     c_off += c_words;
                 }
                 field_ty @ (Ty::Struct(_) | Ty::Tuple(_) | Ty::Vector(..)) => {
-                    let mut bools = Vec::new();
-                    c_abi_scalar_struct_field_leaf_bools(self.program, field_ty, &mut bools);
-                    for (leaf, is_bool) in bools.iter().enumerate() {
-                        let int_leaf_byte = int_byte + leaf * 8;
-                        let c_leaf = c_byte + leaf * 8;
-                        let _ =
-                            writeln!(self.out, "  mov r10, qword ptr [{src} + {int_leaf_byte}]");
-                        if *is_bool {
-                            let _ = writeln!(self.out, "  test r10, r10");
-                            let _ = writeln!(self.out, "  setne r10b");
-                            let _ = writeln!(self.out, "  movzx r10d, r10b");
-                        }
-                        let _ = writeln!(self.out, "  mov qword ptr [{dst} + {c_leaf}], r10");
-                    }
-                    c_off += bools.len();
+                    let nested_prefix = self.fresh_prefix("affstruct_iscagg");
+                    self.emit_scalar_agg_row_at(
+                        field_ty,
+                        src,
+                        int_byte,
+                        dst,
+                        c_byte,
+                        &nested_prefix,
+                    );
+                    c_off += c_abi_scalar_struct_field_leaf_count(self.program, field_ty);
                 }
                 _ => unreachable!("validated affine struct field"),
             }
@@ -17011,18 +17012,8 @@ impl<'a> Emitter<'a> {
             self.emit_c_affine_struct_row(side_ty, "r8", "rdx");
             return;
         }
-        let bools = c_abi_scalar_struct_leaf_bools(self.program, side_ty);
-        for (index, is_bool) in bools.iter().enumerate() {
-            let src_byte = src_off + index * 8;
-            let dst_byte = dst_off + index * 8;
-            let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {src_byte}]");
-            if *is_bool {
-                let _ = writeln!(self.out, "  test r10, r10");
-                let _ = writeln!(self.out, "  setne r10b");
-                let _ = writeln!(self.out, "  movzx r10d, r10b");
-            }
-            let _ = writeln!(self.out, "  mov qword ptr [{dst} + {dst_byte}], r10");
-        }
+        let agg_prefix = self.fresh_prefix("struct_side_c");
+        self.emit_scalar_agg_row_at(side_ty, src, src_off, dst, dst_off, &agg_prefix);
     }
 
     /// Convert one scalar or affine user-struct internal owned row at
@@ -17068,19 +17059,10 @@ impl<'a> Emitter<'a> {
             );
             return;
         }
-        let bools = c_abi_scalar_struct_leaf_bools(self.program, side_ty);
-        for (index, is_bool) in bools.iter().enumerate() {
-            let src_byte = src_off + index * 8;
-            let dst_byte = dst_off + index * 8;
-            let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {src_byte}]");
-            if *is_bool {
-                let _ = writeln!(self.out, "  test r10, r10");
-                let _ = writeln!(self.out, "  setne r10b");
-                let _ = writeln!(self.out, "  movzx r10d, r10b");
-            }
-            let _ = writeln!(self.out, "  mov qword ptr [{dst} + {dst_byte}], r10");
-        }
-        for word in bools.len()..pad_words {
+        let agg_prefix = self.fresh_prefix("struct_side_c2");
+        self.emit_scalar_agg_row_at(side_ty, src, src_off, dst, dst_off, &agg_prefix);
+        let leaves = c_abi_scalar_agg_leaf_qwords(self.program, side_ty);
+        for word in leaves..pad_words {
             let _ = writeln!(
                 self.out,
                 "  mov qword ptr [{dst} + {}], 0",
@@ -17415,20 +17397,16 @@ impl<'a> Emitter<'a> {
                     c_off += c_words;
                 }
                 elem_ty @ (Ty::Struct(_) | Ty::Tuple(_) | Ty::Vector(..)) => {
-                    let mut bools = Vec::new();
-                    c_abi_scalar_struct_field_leaf_bools(self.program, elem_ty, &mut bools);
-                    for (leaf, is_bool) in bools.iter().enumerate() {
-                        let c_leaf = c_byte + leaf * 8;
-                        let int_leaf = int_byte + leaf * 8;
-                        let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {c_leaf}]");
-                        if *is_bool {
-                            let _ = writeln!(self.out, "  test r10, r10");
-                            let _ = writeln!(self.out, "  setne r10b");
-                            let _ = writeln!(self.out, "  movzx r10d, r10b");
-                        }
-                        let _ = writeln!(self.out, "  mov qword ptr [{dst} + {int_leaf}], r10");
-                    }
-                    c_off += bools.len();
+                    let nested_prefix = self.fresh_prefix("afftuple_scagg");
+                    self.emit_scalar_agg_row_at(
+                        elem_ty,
+                        src,
+                        c_byte,
+                        dst,
+                        int_byte,
+                        &nested_prefix,
+                    );
+                    c_off += c_abi_scalar_struct_field_leaf_count(self.program, elem_ty);
                 }
                 _ => unreachable!("validated affine tuple field"),
             }
@@ -17575,20 +17553,16 @@ impl<'a> Emitter<'a> {
                     c_off += c_words;
                 }
                 elem_ty @ (Ty::Struct(_) | Ty::Tuple(_) | Ty::Vector(..)) => {
-                    let mut bools = Vec::new();
-                    c_abi_scalar_struct_field_leaf_bools(self.program, elem_ty, &mut bools);
-                    for (leaf, is_bool) in bools.iter().enumerate() {
-                        let int_leaf = int_byte + leaf * 8;
-                        let c_leaf = c_byte + leaf * 8;
-                        let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {int_leaf}]");
-                        if *is_bool {
-                            let _ = writeln!(self.out, "  test r10, r10");
-                            let _ = writeln!(self.out, "  setne r10b");
-                            let _ = writeln!(self.out, "  movzx r10d, r10b");
-                        }
-                        let _ = writeln!(self.out, "  mov qword ptr [{dst} + {c_leaf}], r10");
-                    }
-                    c_off += bools.len();
+                    let nested_prefix = self.fresh_prefix("afftuple_iscagg");
+                    self.emit_scalar_agg_row_at(
+                        elem_ty,
+                        src,
+                        int_byte,
+                        dst,
+                        c_byte,
+                        &nested_prefix,
+                    );
+                    c_off += c_abi_scalar_struct_field_leaf_count(self.program, elem_ty);
                 }
                 _ => unreachable!("validated affine tuple field"),
             }
@@ -17617,24 +17591,8 @@ impl<'a> Emitter<'a> {
             self.emit_c_affine_tuple_row_at(side_ty, src, src_off, dst, dst_off);
             return;
         }
-        let bools = c_abi_scalar_tuple_elem_bools(self.program, side_ty);
-        for (index, is_bool) in bools.iter().enumerate() {
-            let _ = writeln!(
-                self.out,
-                "  mov r10, qword ptr [{src} + {}]",
-                src_off + index * 8
-            );
-            if *is_bool {
-                let _ = writeln!(self.out, "  test r10, r10");
-                let _ = writeln!(self.out, "  setne r10b");
-                let _ = writeln!(self.out, "  movzx r10d, r10b");
-            }
-            let _ = writeln!(
-                self.out,
-                "  mov qword ptr [{dst} + {}], r10",
-                dst_off + index * 8
-            );
-        }
+        let agg_prefix = self.fresh_prefix("tuple_side_c");
+        self.emit_scalar_agg_row_at(side_ty, src, src_off, dst, dst_off, &agg_prefix);
     }
 
     /// Convert one scalar or affine structural tuple internal owned row at
@@ -17659,25 +17617,10 @@ impl<'a> Emitter<'a> {
             );
             return;
         }
-        let bools = c_abi_scalar_tuple_elem_bools(self.program, side_ty);
-        for (index, is_bool) in bools.iter().enumerate() {
-            let _ = writeln!(
-                self.out,
-                "  mov r10, qword ptr [{src} + {}]",
-                src_off + index * 8
-            );
-            if *is_bool {
-                let _ = writeln!(self.out, "  test r10, r10");
-                let _ = writeln!(self.out, "  setne r10b");
-                let _ = writeln!(self.out, "  movzx r10d, r10b");
-            }
-            let _ = writeln!(
-                self.out,
-                "  mov qword ptr [{dst} + {}], r10",
-                dst_off + index * 8
-            );
-        }
-        for word in bools.len()..pad_words {
+        let agg_prefix = self.fresh_prefix("tuple_side_c2");
+        self.emit_scalar_agg_row_at(side_ty, src, src_off, dst, dst_off, &agg_prefix);
+        let leaves = c_abi_scalar_agg_leaf_qwords(self.program, side_ty);
+        for word in leaves..pad_words {
             let _ = writeln!(
                 self.out,
                 "  mov qword ptr [{dst} + {}], 0",
@@ -18656,20 +18599,16 @@ impl<'a> Emitter<'a> {
                     word += c_words;
                 }
                 field_ty @ (Ty::Struct(_) | Ty::Tuple(_) | Ty::Vector(..)) => {
-                    let mut bools = Vec::new();
-                    c_abi_scalar_struct_field_leaf_bools(self.program, field_ty, &mut bools);
-                    for (leaf, is_bool) in bools.iter().enumerate() {
-                        let c_leaf = c_byte + leaf * 8;
-                        let int_leaf = int_byte + leaf * 8;
-                        let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {c_leaf}]");
-                        if *is_bool {
-                            let _ = writeln!(self.out, "  test r10, r10");
-                            let _ = writeln!(self.out, "  setne r10b");
-                            let _ = writeln!(self.out, "  movzx r10d, r10b");
-                        }
-                        let _ = writeln!(self.out, "  mov qword ptr [{dst} + {int_leaf}], r10");
-                    }
-                    word += bools.len();
+                    let nested_prefix = self.fresh_prefix("affenum_scagg");
+                    self.emit_scalar_agg_row_at(
+                        field_ty,
+                        src,
+                        c_byte,
+                        dst,
+                        int_byte,
+                        &nested_prefix,
+                    );
+                    word += c_abi_scalar_struct_field_leaf_count(self.program, field_ty);
                 }
                 _ => unreachable!("validated affine user enum variant"),
             }
@@ -18898,20 +18837,16 @@ impl<'a> Emitter<'a> {
                     word += c_words;
                 }
                 field_ty @ (Ty::Struct(_) | Ty::Tuple(_) | Ty::Vector(..)) => {
-                    let mut bools = Vec::new();
-                    c_abi_scalar_struct_field_leaf_bools(self.program, field_ty, &mut bools);
-                    for (leaf, is_bool) in bools.iter().enumerate() {
-                        let int_leaf = int_byte + leaf * 8;
-                        let c_leaf = c_byte + leaf * 8;
-                        let _ = writeln!(self.out, "  mov r10, qword ptr [{src} + {int_leaf}]");
-                        if *is_bool {
-                            let _ = writeln!(self.out, "  test r10, r10");
-                            let _ = writeln!(self.out, "  setne r10b");
-                            let _ = writeln!(self.out, "  movzx r10d, r10b");
-                        }
-                        let _ = writeln!(self.out, "  mov qword ptr [{dst} + {c_leaf}], r10");
-                    }
-                    word += bools.len();
+                    let nested_prefix = self.fresh_prefix("affenum_iscagg");
+                    self.emit_scalar_agg_row_at(
+                        field_ty,
+                        src,
+                        int_byte,
+                        dst,
+                        c_byte,
+                        &nested_prefix,
+                    );
+                    word += c_abi_scalar_struct_field_leaf_count(self.program, field_ty);
                 }
                 _ => unreachable!("validated affine user enum variant"),
             }
@@ -19872,6 +19807,7 @@ impl<'a> Emitter<'a> {
             return;
         }
         let store = self.label(&format!("{prefix}_tupenum_store"));
+        let tag_slot = self.scalar_temp_slot(2);
         let _ = writeln!(self.out, "  mov r8, qword ptr {src_ptr}");
         let _ = writeln!(self.out, "  mov rcx, rax");
         let _ = writeln!(self.out, "  imul rcx, rcx, 24");
@@ -19882,9 +19818,9 @@ impl<'a> Emitter<'a> {
         let _ = writeln!(self.out, "  test r9, r9");
         let _ = writeln!(self.out, "  setne r9b");
         let _ = writeln!(self.out, "  movzx r9d, r9b");
+        let _ = writeln!(self.out, "  mov qword ptr {tag_slot}, r9");
         match elem_ty {
             Ty::Option(inner) => {
-                let (bool0, bool1) = c_abi_scalar_tuple_bools(self.program, inner);
                 let some = self.label(&format!("{prefix}_tupenum_some"));
                 let _ = writeln!(self.out, "  test r9, r9");
                 let _ = writeln!(self.out, "  je {some}");
@@ -19892,50 +19828,25 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(self.out, "  xor r11d, r11d");
                 let _ = writeln!(self.out, "  jmp {store}");
                 let _ = writeln!(self.out, "{some}:");
-                if bool0 {
-                    let _ = writeln!(self.out, "  test r10, r10");
-                    let _ = writeln!(self.out, "  setne r10b");
-                    let _ = writeln!(self.out, "  movzx r10d, r10b");
-                }
-                if bool1 {
-                    let _ = writeln!(self.out, "  test r11, r11");
-                    let _ = writeln!(self.out, "  setne r11b");
-                    let _ = writeln!(self.out, "  movzx r11d, r11b");
-                }
+                let nested_prefix = self.fresh_prefix("legtup_opt");
+                self.emit_gp_agg_norm(inner, "r10", "r11", 2, &nested_prefix);
                 let _ = writeln!(self.out, "  jmp {store}");
             }
             Ty::Result(ok, err) => {
-                let (ok0, ok1) = c_abi_scalar_tuple_bools(self.program, ok);
-                let (err0, err1) = c_abi_scalar_tuple_bools(self.program, err);
                 let err_label = self.label(&format!("{prefix}_tupenum_err"));
                 let _ = writeln!(self.out, "  test r9, r9");
                 let _ = writeln!(self.out, "  jne {err_label}");
-                if ok0 {
-                    let _ = writeln!(self.out, "  test r10, r10");
-                    let _ = writeln!(self.out, "  setne r10b");
-                    let _ = writeln!(self.out, "  movzx r10d, r10b");
-                }
-                if ok1 {
-                    let _ = writeln!(self.out, "  test r11, r11");
-                    let _ = writeln!(self.out, "  setne r11b");
-                    let _ = writeln!(self.out, "  movzx r11d, r11b");
-                }
+                let nested_prefix = self.fresh_prefix("legtup_res_ok");
+                self.emit_gp_agg_norm(ok, "r10", "r11", 2, &nested_prefix);
                 let _ = writeln!(self.out, "  jmp {store}");
                 let _ = writeln!(self.out, "{err_label}:");
-                if err0 {
-                    let _ = writeln!(self.out, "  test r10, r10");
-                    let _ = writeln!(self.out, "  setne r10b");
-                    let _ = writeln!(self.out, "  movzx r10d, r10b");
-                }
-                if err1 {
-                    let _ = writeln!(self.out, "  test r11, r11");
-                    let _ = writeln!(self.out, "  setne r11b");
-                    let _ = writeln!(self.out, "  movzx r11d, r11b");
-                }
+                let nested_prefix = self.fresh_prefix("legtup_res_err");
+                self.emit_gp_agg_norm(err, "r10", "r11", 2, &nested_prefix);
             }
             _ => unreachable!("validated"),
         }
         let _ = writeln!(self.out, "{store}:");
+        let _ = writeln!(self.out, "  mov r9, qword ptr {tag_slot}");
         let _ = writeln!(self.out, "  mov r8, qword ptr {dst_ptr}");
         let _ = writeln!(self.out, "  mov rcx, rax");
         let _ = writeln!(self.out, "  imul rcx, rcx, 24");
@@ -20098,10 +20009,12 @@ impl<'a> Emitter<'a> {
         let enum_depth = max_temp_depth(self.program, function);
         let enum_base = conv_base + 8 * conv_depth;
         self.enum_temp_base = enum_base;
+        self.scalar_temp_base = enum_base + 4 * (enum_depth + 1);
         let frame = ((block_base
             + block_stride * block_count
             + 64 * conv_depth
             + 32 * (enum_depth + 1)
+            + 32
             + 15)
             / 16)
             * 16;
@@ -20381,7 +20294,6 @@ impl<'a> Emitter<'a> {
                         let Ty::Option(inner) = ty else {
                             unreachable!("validated")
                         };
-                        let (bool0, bool1) = c_abi_scalar_tuple_bools(self.program, inner);
                         let none = self.label("export_opttuple_none");
                         let ready = self.label("export_opttuple_ready");
                         let tag_off = stack_off;
@@ -20392,15 +20304,16 @@ impl<'a> Emitter<'a> {
                         let _ = writeln!(self.out, "  mov qword ptr {field0}, rax");
                         let _ = writeln!(self.out, "  test rax, rax");
                         let _ = writeln!(self.out, "  jne {none}");
-                        self.emit_x86_copy_qword_norm(
-                            &format!("qword ptr [rbp + {}]", tag_off + 8),
+                        let _ = writeln!(self.out, "  lea rsi, [rbp + {tag_off}]");
+                        let nested_prefix = self.fresh_prefix("export_opttuple_arg_payload");
+                        self.emit_legacy_payload_norm_to(
+                            inner,
+                            "rsi",
+                            8,
+                            2,
+                            &nested_prefix,
                             &field1,
-                            bool0,
-                        );
-                        self.emit_x86_copy_qword_norm(
-                            &format!("qword ptr [rbp + {}]", tag_off + 16),
                             &field2,
-                            bool1,
                         );
                         let _ = writeln!(self.out, "  jmp {ready}");
                         let _ = writeln!(self.out, "{none}:");
@@ -20424,8 +20337,6 @@ impl<'a> Emitter<'a> {
                         let Ty::Result(ok, err) = ty else {
                             unreachable!("validated")
                         };
-                        let (ok0, ok1) = c_abi_scalar_tuple_bools(self.program, ok);
-                        let (err0, err1) = c_abi_scalar_tuple_bools(self.program, err);
                         let err_label = self.label("export_restuple_err");
                         let ready = self.label("export_restuple_ready");
                         let tag_off = stack_off;
@@ -20436,27 +20347,23 @@ impl<'a> Emitter<'a> {
                         let _ = writeln!(self.out, "  mov qword ptr {field0}, rax");
                         let _ = writeln!(self.out, "  test rax, rax");
                         let _ = writeln!(self.out, "  jne {err_label}");
-                        self.emit_x86_copy_qword_norm(
-                            &format!("qword ptr [rbp + {}]", tag_off + 8),
-                            &field1,
-                            ok0,
-                        );
-                        self.emit_x86_copy_qword_norm(
-                            &format!("qword ptr [rbp + {}]", tag_off + 16),
-                            &field2,
-                            ok1,
+                        let _ = writeln!(self.out, "  lea rsi, [rbp + {tag_off}]");
+                        let ok_prefix = self.fresh_prefix("export_restuple_arg_ok");
+                        self.emit_legacy_payload_norm_to(
+                            ok, "rsi", 8, 2, &ok_prefix, &field1, &field2,
                         );
                         let _ = writeln!(self.out, "  jmp {ready}");
                         let _ = writeln!(self.out, "{err_label}:");
-                        self.emit_x86_copy_qword_norm(
-                            &format!("qword ptr [rbp + {}]", tag_off + 8),
+                        let _ = writeln!(self.out, "  lea rsi, [rbp + {tag_off}]");
+                        let err_prefix = self.fresh_prefix("export_restuple_arg_err");
+                        self.emit_legacy_payload_norm_to(
+                            err,
+                            "rsi",
+                            8,
+                            2,
+                            &err_prefix,
                             &field1,
-                            err0,
-                        );
-                        self.emit_x86_copy_qword_norm(
-                            &format!("qword ptr [rbp + {}]", tag_off + 16),
                             &field2,
-                            err1,
                         );
                         let _ = writeln!(self.out, "{ready}:");
                     }
@@ -20476,54 +20383,45 @@ impl<'a> Emitter<'a> {
                     }
                 }
                 ty if c_abi_scalar_struct_ty(program, ty) => {
-                    let bools = c_abi_scalar_struct_leaf_bools(program, ty);
+                    let leaves = c_abi_scalar_struct_leaf_count(program, ty);
+                    let nested_prefix = self.fresh_prefix("export_struct_arg");
                     if c_abi_scalar_struct_wide(program, ty) {
-                        for (i, is_bool) in bools.iter().enumerate() {
-                            let src = format!("qword ptr [rbp + {}]", stack_off + i * 8);
-                            self.emit_x86_copy_qword_norm(&src, &field_slots[i], *is_bool);
-                        }
+                        let _ = writeln!(self.out, "  lea rsi, [rbp + {stack_off}]");
+                        let _ = writeln!(self.out, "  lea rdi, [rbp - {block_off}]");
+                        self.emit_scalar_agg_row_at(ty, "rsi", 0, "rdi", 0, &nested_prefix);
                     } else {
-                        self.emit_x86_copy_qword_norm(
-                            &format!("qword ptr {raw0}"),
-                            &field0,
-                            bools.first().copied().unwrap_or(false),
-                        );
-                        if bools.len() >= 2 {
-                            self.emit_x86_copy_qword_norm(
-                                &format!("qword ptr {raw1}"),
-                                &field1,
-                                bools[1],
-                            );
+                        let _ = writeln!(self.out, "  mov r10, qword ptr {raw0}");
+                        if leaves >= 2 {
+                            let _ = writeln!(self.out, "  mov r11, qword ptr {raw1}");
+                        }
+                        self.emit_gp_agg_norm(ty, "r10", "r11", leaves, &nested_prefix);
+                        let _ = writeln!(self.out, "  mov qword ptr {field0}, r10");
+                        if leaves >= 2 {
+                            let _ = writeln!(self.out, "  mov qword ptr {field1}, r11");
                         } else {
                             let _ = writeln!(self.out, "  mov qword ptr {field1}, 0");
                         }
                     }
                 }
                 ty if c_abi_scalar_tuple_ty(ty, self.program.defs()) => {
-                    let bools = c_abi_scalar_tuple_elem_bools(self.program, ty);
-                    if c_abi_scalar_tuple_is_memory(c_abi_scalar_tuple_arity(
-                        ty,
-                        self.program.defs(),
-                    )) {
-                        for (i, is_bool) in bools.iter().enumerate() {
-                            let src = format!("qword ptr [rbp + {}]", stack_off + i * 8);
-                            self.emit_x86_copy_qword_norm(&src, &field_slots[i], *is_bool);
-                        }
+                    let arity = c_abi_scalar_tuple_arity(ty, self.program.defs());
+                    let nested_prefix = self.fresh_prefix("export_tuple_arg");
+                    if c_abi_scalar_tuple_is_memory(arity) {
+                        let _ = writeln!(self.out, "  lea rsi, [rbp + {stack_off}]");
+                        let _ = writeln!(self.out, "  lea rdi, [rbp - {block_off}]");
+                        self.emit_scalar_agg_row_at(ty, "rsi", 0, "rdi", 0, &nested_prefix);
                     } else {
                         let _ = writeln!(self.out, "  mov r10, qword ptr {raw0}");
-                        if bools[0] {
-                            let _ = writeln!(self.out, "  test r10, r10");
-                            let _ = writeln!(self.out, "  setne r10b");
-                            let _ = writeln!(self.out, "  movzx r10d, r10b");
+                        if arity >= 2 {
+                            let _ = writeln!(self.out, "  mov r11, qword ptr {raw1}");
                         }
+                        self.emit_gp_agg_norm(ty, "r10", "r11", arity, &nested_prefix);
                         let _ = writeln!(self.out, "  mov qword ptr {field0}, r10");
-                        let _ = writeln!(self.out, "  mov r10, qword ptr {raw1}");
-                        if bools[1] {
-                            let _ = writeln!(self.out, "  test r10, r10");
-                            let _ = writeln!(self.out, "  setne r10b");
-                            let _ = writeln!(self.out, "  movzx r10d, r10b");
+                        if arity >= 2 {
+                            let _ = writeln!(self.out, "  mov qword ptr {field1}, r11");
+                        } else {
+                            let _ = writeln!(self.out, "  mov qword ptr {field1}, 0");
                         }
-                        let _ = writeln!(self.out, "  mov qword ptr {field1}, r10");
                     }
                 }
                 ty if c_abi_affine_user_enum_ty(self.program, ty) => {
@@ -20549,8 +20447,7 @@ impl<'a> Emitter<'a> {
                             unreachable!("validated")
                         };
                         let inner_ty = inner.as_ref();
-                        let qwords = c_abi_scalar_struct_qwords(program, inner_ty);
-                        let (bool0, bool1) = c_abi_scalar_struct_bools(program, inner_ty);
+                        let leaves = c_abi_scalar_struct_leaf_count(program, inner_ty);
                         let tag_off = stack_off;
                         let none = self.label("export_optstruct_none");
                         let ready = self.label("export_optstruct_ready");
@@ -20561,20 +20458,17 @@ impl<'a> Emitter<'a> {
                         let _ = writeln!(self.out, "  mov qword ptr {field0}, rax");
                         let _ = writeln!(self.out, "  test rax, rax");
                         let _ = writeln!(self.out, "  jne {none}");
-                        self.emit_x86_copy_qword_norm(
-                            &format!("qword ptr [rbp + {}]", tag_off + 8),
+                        let _ = writeln!(self.out, "  lea rsi, [rbp + {tag_off}]");
+                        let nested_prefix = self.fresh_prefix("export_optstruct_arg_payload");
+                        self.emit_legacy_payload_norm_to(
+                            inner_ty,
+                            "rsi",
+                            8,
+                            leaves,
+                            &nested_prefix,
                             &field1,
-                            bool0,
+                            &field2,
                         );
-                        if qwords >= 2 {
-                            self.emit_x86_copy_qword_norm(
-                                &format!("qword ptr [rbp + {}]", tag_off + 16),
-                                &field2,
-                                bool1,
-                            );
-                        } else {
-                            let _ = writeln!(self.out, "  mov qword ptr {field2}, 0");
-                        }
                         let _ = writeln!(self.out, "  jmp {ready}");
                         let _ = writeln!(self.out, "{none}:");
                         let _ = writeln!(self.out, "  mov qword ptr {field1}, 0");
@@ -20599,9 +20493,8 @@ impl<'a> Emitter<'a> {
                         };
                         let ok_ty = ok.as_ref();
                         let err_ty = err.as_ref();
-                        let (ok_qwords, ok0, ok1) = c_abi_struct_result_legacy_side(program, ok_ty);
-                        let (err_qwords, err0, err1) =
-                            c_abi_struct_result_legacy_side(program, err_ty);
+                        let ok_leaves = c_abi_scalar_agg_leaf_qwords(program, ok_ty);
+                        let err_leaves = c_abi_scalar_agg_leaf_qwords(program, err_ty);
                         let tag_off = stack_off;
                         let err_label = self.label("export_resstruct_err");
                         let ready = self.label("export_resstruct_ready");
@@ -20612,36 +20505,24 @@ impl<'a> Emitter<'a> {
                         let _ = writeln!(self.out, "  mov qword ptr {field0}, rax");
                         let _ = writeln!(self.out, "  test rax, rax");
                         let _ = writeln!(self.out, "  jne {err_label}");
-                        self.emit_x86_copy_qword_norm(
-                            &format!("qword ptr [rbp + {}]", tag_off + 8),
-                            &field1,
-                            ok0,
+                        let _ = writeln!(self.out, "  lea rsi, [rbp + {tag_off}]");
+                        let ok_prefix = self.fresh_prefix("export_resstruct_arg_ok");
+                        self.emit_legacy_payload_norm_to(
+                            ok_ty, "rsi", 8, ok_leaves, &ok_prefix, &field1, &field2,
                         );
-                        if ok_qwords >= 2 {
-                            self.emit_x86_copy_qword_norm(
-                                &format!("qword ptr [rbp + {}]", tag_off + 16),
-                                &field2,
-                                ok1,
-                            );
-                        } else {
-                            let _ = writeln!(self.out, "  mov qword ptr {field2}, 0");
-                        }
                         let _ = writeln!(self.out, "  jmp {ready}");
                         let _ = writeln!(self.out, "{err_label}:");
-                        self.emit_x86_copy_qword_norm(
-                            &format!("qword ptr [rbp + {}]", tag_off + 8),
+                        let _ = writeln!(self.out, "  lea rsi, [rbp + {tag_off}]");
+                        let err_prefix = self.fresh_prefix("export_resstruct_arg_err");
+                        self.emit_legacy_payload_norm_to(
+                            err_ty,
+                            "rsi",
+                            8,
+                            err_leaves,
+                            &err_prefix,
                             &field1,
-                            err0,
+                            &field2,
                         );
-                        if err_qwords >= 2 {
-                            self.emit_x86_copy_qword_norm(
-                                &format!("qword ptr [rbp + {}]", tag_off + 16),
-                                &field2,
-                                err1,
-                            );
-                        } else {
-                            let _ = writeln!(self.out, "  mov qword ptr {field2}, 0");
-                        }
                         let _ = writeln!(self.out, "{ready}:");
                     }
                 }
@@ -21617,51 +21498,39 @@ impl<'a> Emitter<'a> {
                 }
             }
             ty if c_abi_scalar_struct_ty(self.program, ty) => {
-                let bools = c_abi_scalar_struct_leaf_bools(self.program, ty);
-                let leaves = bools.len();
+                let leaves = c_abi_scalar_struct_leaf_count(self.program, ty);
                 let c_words = c_abi_scalar_struct_c_qwords(self.program, ty);
+                let nested_prefix = self.fresh_prefix("export_struct_ret");
                 if c_words > 2 {
                     // C returns wide scalar structs through the caller's
                     // hidden `sret` pointer; internal returns use registers for
                     // three leaves and a hidden buffer above that.
                     let internal_sret_src = leaves > 3;
                     let base_offset = top_base + wide_sret_bytes;
-                    let regs = ["rax", "rdx", "rcx"];
-                    let _ = writeln!(self.out, "  mov r11, qword ptr {}", Self::wrapper_slot(56));
-                    for (i, is_bool) in bools.iter().enumerate() {
-                        if internal_sret_src {
-                            let _ = writeln!(
-                                self.out,
-                                "  mov r10, qword ptr [rbp - {}]",
-                                base_offset - i * 8
-                            );
-                        } else {
-                            let _ = writeln!(self.out, "  mov r10, {}", regs[i]);
-                        }
-                        if *is_bool {
-                            let _ = writeln!(self.out, "  test r10, r10");
-                            let _ = writeln!(self.out, "  setne r10b");
-                            let _ = writeln!(self.out, "  movzx r10d, r10b");
-                        }
-                        let _ = writeln!(self.out, "  mov qword ptr [r11 + {}], r10", i * 8);
+                    let sret_slot = Self::wrapper_slot(56);
+                    if internal_sret_src {
+                        let _ = writeln!(self.out, "  lea rsi, [rbp - {base_offset}]");
+                    } else {
+                        let stage0 = Self::wrapper_slot(80);
+                        let stage1 = Self::wrapper_slot(72);
+                        let stage2 = Self::wrapper_slot(64);
+                        let _ = writeln!(self.out, "  mov qword ptr {stage0}, rax");
+                        let _ = writeln!(self.out, "  mov qword ptr {stage1}, rdx");
+                        let _ = writeln!(self.out, "  mov qword ptr {stage2}, rcx");
+                        let _ = writeln!(self.out, "  lea rsi, {stage0}");
                     }
-                    let _ = writeln!(self.out, "  mov rax, r11");
+                    let _ = writeln!(self.out, "  mov rdi, qword ptr {sret_slot}");
+                    self.emit_scalar_agg_row_at(ty, "rsi", 0, "rdi", 0, &nested_prefix);
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {sret_slot}");
                 } else {
                     let _ = writeln!(self.out, "  mov r10, rax");
-                    if bools.first().copied().unwrap_or(false) {
-                        let _ = writeln!(self.out, "  test r10, r10");
-                        let _ = writeln!(self.out, "  setne r10b");
-                        let _ = writeln!(self.out, "  movzx r10d, r10b");
+                    if leaves >= 2 {
+                        let _ = writeln!(self.out, "  mov r11, rdx");
                     }
+                    self.emit_gp_agg_norm(ty, "r10", "r11", leaves, &nested_prefix);
                     let _ = writeln!(self.out, "  mov rax, r10");
                     if leaves >= 2 {
-                        let _ = writeln!(self.out, "  mov r10, rdx");
-                        if bools[1] {
-                            let _ = writeln!(self.out, "  test r10, r10");
-                            let _ = writeln!(self.out, "  setne r10b");
-                            let _ = writeln!(self.out, "  movzx r10d, r10b");
-                        }
-                        let _ = writeln!(self.out, "  mov rdx, r10");
+                        let _ = writeln!(self.out, "  mov rdx, r11");
                     } else {
                         let _ = writeln!(self.out, "  xor edx, edx");
                     }
@@ -21687,39 +21556,26 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(self.out, "  mov rax, qword ptr {}", Self::wrapper_slot(56));
             }
             ty if c_abi_scalar_tuple_ty(ty, self.program.defs()) => {
-                let bools = c_abi_scalar_tuple_elem_bools(self.program, ty);
-                if c_abi_scalar_tuple_is_memory(c_abi_scalar_tuple_arity(ty, self.program.defs())) {
+                let arity = c_abi_scalar_tuple_arity(ty, self.program.defs());
+                let nested_prefix = self.fresh_prefix("export_tuple_ret");
+                if c_abi_scalar_tuple_is_memory(arity) {
                     // Wide tuple returns use the caller's hidden `sret`
                     // pointer; internal returns wrote their `N` qwords to the
                     // wide internal sret buffer.
                     let base_offset = top_base + wide_sret_bytes;
-                    let _ = writeln!(self.out, "  mov r11, qword ptr {}", Self::wrapper_slot(56));
-                    for (i, is_bool) in bools.iter().enumerate() {
-                        let _ = writeln!(
-                            self.out,
-                            "  mov r10, qword ptr [rbp - {}]",
-                            base_offset - i * 8
-                        );
-                        if *is_bool {
-                            let _ = writeln!(self.out, "  test r10, r10");
-                            let _ = writeln!(self.out, "  setne r10b");
-                            let _ = writeln!(self.out, "  movzx r10d, r10b");
-                        }
-                        let _ = writeln!(self.out, "  mov qword ptr [r11 + {}], r10", i * 8);
-                    }
-                    let _ = writeln!(self.out, "  mov rax, r11");
+                    let sret_slot = Self::wrapper_slot(56);
+                    let _ = writeln!(self.out, "  lea rsi, [rbp - {base_offset}]");
+                    let _ = writeln!(self.out, "  mov rdi, qword ptr {sret_slot}");
+                    self.emit_scalar_agg_row_at(ty, "rsi", 0, "rdi", 0, &nested_prefix);
+                    let _ = writeln!(self.out, "  mov rax, qword ptr {sret_slot}");
                 } else {
+                    let _ = writeln!(self.out, "  lea rdi, [rbp - 16]");
+                    self.emit_scalar_agg_row_at(ty, "rdi", 0, "rdi", 0, &nested_prefix);
                     let _ = writeln!(self.out, "  mov rax, qword ptr [rbp - 16]");
-                    if bools[0] {
-                        let _ = writeln!(self.out, "  test rax, rax");
-                        let _ = writeln!(self.out, "  setne al");
-                        let _ = writeln!(self.out, "  movzx eax, al");
-                    }
-                    let _ = writeln!(self.out, "  mov rdx, qword ptr [rbp - 8]");
-                    if bools[1] {
-                        let _ = writeln!(self.out, "  test rdx, rdx");
-                        let _ = writeln!(self.out, "  setne dl");
-                        let _ = writeln!(self.out, "  movzx edx, dl");
+                    if arity >= 2 {
+                        let _ = writeln!(self.out, "  mov rdx, qword ptr [rbp - 8]");
+                    } else {
+                        let _ = writeln!(self.out, "  xor edx, edx");
                     }
                 }
             }
@@ -21809,7 +21665,6 @@ impl<'a> Emitter<'a> {
                     let Ty::Option(inner) = ty else {
                         unreachable!("validated")
                     };
-                    let (bool0, bool1) = c_abi_scalar_tuple_bools(self.program, inner);
                     let tag_slot = Self::wrapper_slot(64);
                     let field0_slot = Self::wrapper_slot(72);
                     let field1_slot = Self::wrapper_slot(80);
@@ -21826,16 +21681,12 @@ impl<'a> Emitter<'a> {
                     let _ = writeln!(self.out, "  mov qword ptr {tag_slot}, rax");
                     let _ = writeln!(self.out, "  test rax, rax");
                     let _ = writeln!(self.out, "  jne {none}");
-                    self.emit_x86_copy_qword_norm(
-                        &format!("qword ptr {field0_slot}"),
-                        &field0_slot,
-                        bool0,
-                    );
-                    self.emit_x86_copy_qword_norm(
-                        &format!("qword ptr {field1_slot}"),
-                        &field1_slot,
-                        bool1,
-                    );
+                    let _ = writeln!(self.out, "  mov r10, qword ptr {field0_slot}");
+                    let _ = writeln!(self.out, "  mov r11, qword ptr {field1_slot}");
+                    let nested_prefix = self.fresh_prefix("export_opttuple_ret_payload");
+                    self.emit_gp_agg_norm(inner, "r10", "r11", 2, &nested_prefix);
+                    let _ = writeln!(self.out, "  mov qword ptr {field0_slot}, r10");
+                    let _ = writeln!(self.out, "  mov qword ptr {field1_slot}, r11");
                     let _ = writeln!(self.out, "  jmp {ready}");
                     let _ = writeln!(self.out, "{none}:");
                     let _ = writeln!(self.out, "  mov qword ptr {field0_slot}, 0");
@@ -21905,8 +21756,6 @@ impl<'a> Emitter<'a> {
                     let Ty::Result(ok, err) = ty else {
                         unreachable!("validated")
                     };
-                    let (ok0, ok1) = c_abi_scalar_tuple_bools(self.program, ok);
-                    let (err0, err1) = c_abi_scalar_tuple_bools(self.program, err);
                     let tag_slot = Self::wrapper_slot(64);
                     let field0_slot = Self::wrapper_slot(72);
                     let field1_slot = Self::wrapper_slot(80);
@@ -21923,28 +21772,20 @@ impl<'a> Emitter<'a> {
                     let _ = writeln!(self.out, "  mov qword ptr {tag_slot}, rax");
                     let _ = writeln!(self.out, "  test rax, rax");
                     let _ = writeln!(self.out, "  jne {err_label}");
-                    self.emit_x86_copy_qword_norm(
-                        &format!("qword ptr {field0_slot}"),
-                        &field0_slot,
-                        ok0,
-                    );
-                    self.emit_x86_copy_qword_norm(
-                        &format!("qword ptr {field1_slot}"),
-                        &field1_slot,
-                        ok1,
-                    );
+                    let _ = writeln!(self.out, "  mov r10, qword ptr {field0_slot}");
+                    let _ = writeln!(self.out, "  mov r11, qword ptr {field1_slot}");
+                    let ok_prefix = self.fresh_prefix("export_restuple_ret_ok");
+                    self.emit_gp_agg_norm(ok.as_ref(), "r10", "r11", 2, &ok_prefix);
+                    let _ = writeln!(self.out, "  mov qword ptr {field0_slot}, r10");
+                    let _ = writeln!(self.out, "  mov qword ptr {field1_slot}, r11");
                     let _ = writeln!(self.out, "  jmp {ready}");
                     let _ = writeln!(self.out, "{err_label}:");
-                    self.emit_x86_copy_qword_norm(
-                        &format!("qword ptr {field0_slot}"),
-                        &field0_slot,
-                        err0,
-                    );
-                    self.emit_x86_copy_qword_norm(
-                        &format!("qword ptr {field1_slot}"),
-                        &field1_slot,
-                        err1,
-                    );
+                    let _ = writeln!(self.out, "  mov r10, qword ptr {field0_slot}");
+                    let _ = writeln!(self.out, "  mov r11, qword ptr {field1_slot}");
+                    let err_prefix = self.fresh_prefix("export_restuple_ret_err");
+                    self.emit_gp_agg_norm(err.as_ref(), "r10", "r11", 2, &err_prefix);
+                    let _ = writeln!(self.out, "  mov qword ptr {field0_slot}, r10");
+                    let _ = writeln!(self.out, "  mov qword ptr {field1_slot}, r11");
                     let _ = writeln!(self.out, "{ready}:");
                     let _ = writeln!(self.out, "  mov rcx, qword ptr {sret_slot}");
                     let _ = writeln!(self.out, "  mov rax, qword ptr {tag_slot}");
@@ -21991,8 +21832,7 @@ impl<'a> Emitter<'a> {
                         unreachable!("validated")
                     };
                     let inner_ty = inner.as_ref();
-                    let qwords = c_abi_scalar_struct_qwords(self.program, inner_ty);
-                    let (bool0, bool1) = c_abi_scalar_struct_bools(self.program, inner_ty);
+                    let leaves = c_abi_scalar_struct_leaf_count(self.program, inner_ty);
                     let tag_slot = Self::wrapper_slot(64);
                     let field0_slot = Self::wrapper_slot(72);
                     let field1_slot = Self::wrapper_slot(80);
@@ -22001,7 +21841,7 @@ impl<'a> Emitter<'a> {
                     let ready = self.label("export_optstruct_ret_ready");
                     let _ = writeln!(self.out, "  mov qword ptr {tag_slot}, rax");
                     let _ = writeln!(self.out, "  mov qword ptr {field0_slot}, rdx");
-                    if qwords >= 2 {
+                    if leaves >= 2 {
                         let _ = writeln!(self.out, "  mov qword ptr {field1_slot}, rcx");
                     } else {
                         let _ = writeln!(self.out, "  mov qword ptr {field1_slot}, 0");
@@ -22013,17 +21853,15 @@ impl<'a> Emitter<'a> {
                     let _ = writeln!(self.out, "  mov qword ptr {tag_slot}, rax");
                     let _ = writeln!(self.out, "  test rax, rax");
                     let _ = writeln!(self.out, "  jne {none}");
-                    self.emit_x86_copy_qword_norm(
-                        &format!("qword ptr {field0_slot}"),
-                        &field0_slot,
-                        bool0,
-                    );
-                    if qwords >= 2 {
-                        self.emit_x86_copy_qword_norm(
-                            &format!("qword ptr {field1_slot}"),
-                            &field1_slot,
-                            bool1,
-                        );
+                    let _ = writeln!(self.out, "  mov r10, qword ptr {field0_slot}");
+                    if leaves >= 2 {
+                        let _ = writeln!(self.out, "  mov r11, qword ptr {field1_slot}");
+                    }
+                    let nested_prefix = self.fresh_prefix("export_optstruct_ret_payload");
+                    self.emit_gp_agg_norm(inner_ty, "r10", "r11", leaves, &nested_prefix);
+                    let _ = writeln!(self.out, "  mov qword ptr {field0_slot}, r10");
+                    if leaves >= 2 {
+                        let _ = writeln!(self.out, "  mov qword ptr {field1_slot}, r11");
                     } else {
                         let _ = writeln!(self.out, "  mov qword ptr {field1_slot}, 0");
                     }
@@ -22078,20 +21916,18 @@ impl<'a> Emitter<'a> {
                     };
                     let ok_ty = ok.as_ref();
                     let err_ty = err.as_ref();
-                    let (ok_qwords, ok0, ok1) =
-                        c_abi_struct_result_legacy_side(self.program, ok_ty);
-                    let (err_qwords, err0, err1) =
-                        c_abi_struct_result_legacy_side(self.program, err_ty);
+                    let ok_leaves = c_abi_scalar_agg_leaf_qwords(self.program, ok_ty);
+                    let err_leaves = c_abi_scalar_agg_leaf_qwords(self.program, err_ty);
                     let tag_slot = Self::wrapper_slot(64);
                     let field0_slot = Self::wrapper_slot(72);
                     let field1_slot = Self::wrapper_slot(80);
                     let sret_slot = Self::wrapper_slot(56);
                     let err_label = self.label("export_resstruct_ret_err");
                     let ready = self.label("export_resstruct_ret_ready");
-                    let max_qwords = ok_qwords.max(err_qwords);
+                    let max_leaves = ok_leaves.max(err_leaves);
                     let _ = writeln!(self.out, "  mov qword ptr {tag_slot}, rax");
                     let _ = writeln!(self.out, "  mov qword ptr {field0_slot}, rdx");
-                    if max_qwords >= 2 {
+                    if max_leaves >= 2 {
                         let _ = writeln!(self.out, "  mov qword ptr {field1_slot}, rcx");
                     } else {
                         let _ = writeln!(self.out, "  mov qword ptr {field1_slot}, 0");
@@ -22103,33 +21939,29 @@ impl<'a> Emitter<'a> {
                     let _ = writeln!(self.out, "  mov qword ptr {tag_slot}, rax");
                     let _ = writeln!(self.out, "  test rax, rax");
                     let _ = writeln!(self.out, "  jne {err_label}");
-                    self.emit_x86_copy_qword_norm(
-                        &format!("qword ptr {field0_slot}"),
-                        &field0_slot,
-                        ok0,
-                    );
-                    if ok_qwords >= 2 {
-                        self.emit_x86_copy_qword_norm(
-                            &format!("qword ptr {field1_slot}"),
-                            &field1_slot,
-                            ok1,
-                        );
+                    let _ = writeln!(self.out, "  mov r10, qword ptr {field0_slot}");
+                    if ok_leaves >= 2 {
+                        let _ = writeln!(self.out, "  mov r11, qword ptr {field1_slot}");
+                    }
+                    let ok_prefix = self.fresh_prefix("export_resstruct_ret_ok");
+                    self.emit_gp_agg_norm(ok_ty, "r10", "r11", ok_leaves, &ok_prefix);
+                    let _ = writeln!(self.out, "  mov qword ptr {field0_slot}, r10");
+                    if ok_leaves >= 2 {
+                        let _ = writeln!(self.out, "  mov qword ptr {field1_slot}, r11");
                     } else {
                         let _ = writeln!(self.out, "  mov qword ptr {field1_slot}, 0");
                     }
                     let _ = writeln!(self.out, "  jmp {ready}");
                     let _ = writeln!(self.out, "{err_label}:");
-                    self.emit_x86_copy_qword_norm(
-                        &format!("qword ptr {field0_slot}"),
-                        &field0_slot,
-                        err0,
-                    );
-                    if err_qwords >= 2 {
-                        self.emit_x86_copy_qword_norm(
-                            &format!("qword ptr {field1_slot}"),
-                            &field1_slot,
-                            err1,
-                        );
+                    let _ = writeln!(self.out, "  mov r10, qword ptr {field0_slot}");
+                    if err_leaves >= 2 {
+                        let _ = writeln!(self.out, "  mov r11, qword ptr {field1_slot}");
+                    }
+                    let err_prefix = self.fresh_prefix("export_resstruct_ret_err");
+                    self.emit_gp_agg_norm(err_ty, "r10", "r11", err_leaves, &err_prefix);
+                    let _ = writeln!(self.out, "  mov qword ptr {field0_slot}, r10");
+                    if err_leaves >= 2 {
+                        let _ = writeln!(self.out, "  mov qword ptr {field1_slot}, r11");
                     } else {
                         let _ = writeln!(self.out, "  mov qword ptr {field1_slot}, 0");
                     }
@@ -23733,8 +23565,8 @@ mod tests {
         assert!(library.contains("shl rdi, 4"));
         assert!(library.contains("imul rdi, rdi, 8"));
         assert!(library.contains("shl rcx, 3"));
-        assert!(library.contains("setne sil"));
-        assert!(library.contains("movzx esi, sil"));
+        assert!(library.contains("setne r10b"));
+        assert!(library.contains("movzx r10d, r10b"));
         assert!(library.contains("call octo_alloc@PLT"));
         assert!(library.contains("call octo_free@PLT"));
         assert!(!library.contains("call octo_str_clone@PLT"));
@@ -23795,8 +23627,8 @@ mod tests {
         }
         assert!(library.contains("export_uenum_arg_norm_done_"));
         assert!(library.contains("export_uenum_ret_norm_done_"));
-        assert!(library.contains("setne sil"));
-        assert!(library.contains("movzx esi, sil"));
+        assert!(library.contains("setne r10b"));
+        assert!(library.contains("movzx r10d, r10b"));
         assert!(!library.contains("call octo_alloc@PLT"));
         assert!(!library.contains("call octo_free@PLT"));
         assert!(!library.contains("call octo_str_clone@PLT"));
@@ -23835,8 +23667,8 @@ mod tests {
         }
         assert!(library.contains("_wtag_"));
         assert!(library.contains("_wdone_"));
-        assert!(library.contains("setne r11b"));
-        assert!(library.contains("movzx r11d, r11b"));
+        assert!(library.contains("setne r10b"));
+        assert!(library.contains("movzx r10d, r10b"));
         assert!(library.contains("imul rcx, rcx, 32"));
         assert!(library.contains("imul rdi, rdi, 32"));
         assert!(library.contains("call octo_alloc@PLT"));
@@ -23883,8 +23715,8 @@ mod tests {
         assert!(library.contains("export_resenum_ret_res_side_err_"));
         assert!(library.contains("imul rcx, rcx, 48"));
         assert!(library.contains("imul rdi, rdi, 48"));
-        assert!(library.contains("setne r11b"));
-        assert!(library.contains("movzx r11d, r11b"));
+        assert!(library.contains("setne r10b"));
+        assert!(library.contains("movzx r10d, r10b"));
         assert!(library.contains("call octo_alloc@PLT"));
         assert!(library.contains("call octo_free@PLT"));
         let executable = lower(&program).expect("wide enum option/result externs lower");
@@ -23918,7 +23750,6 @@ mod tests {
         }
         assert!(library.contains(".globl echo_pair\n.type echo_pair, @function\necho_pair:"));
         assert!(library.contains("setne r10b"));
-        assert!(library.contains("setne al"));
         assert!(library.contains("movzx r10d, r10b"));
         assert!(!library.contains("call octo_alloc@PLT"));
         assert!(!library.contains("call octo_free@PLT"));
@@ -23944,7 +23775,6 @@ mod tests {
             );
         }
         assert!(library.contains("setne r10b"));
-        assert!(library.contains("setne al"));
         assert!(library.contains("movzx r10d, r10b"));
         assert!(library.contains("xor edx, edx"));
         assert!(!library.contains("call octo_alloc@PLT"));
@@ -24027,8 +23857,8 @@ mod tests {
         }
         assert!(library.contains("_wtag_"));
         assert!(library.contains("_wdone_"));
-        assert!(library.contains("setne r11b"));
-        assert!(library.contains("movzx r11d, r11b"));
+        assert!(library.contains("setne r10b"));
+        assert!(library.contains("movzx r10d, r10b"));
         assert!(library.contains("call octo_alloc@PLT"));
         assert!(library.contains("call octo_free@PLT"));
         let executable = lower(&program).expect("nested scalar enum externs lower");
@@ -24136,7 +23966,6 @@ mod tests {
         }
         assert!(library.contains("setne r10b"));
         assert!(library.contains("movzx r10d, r10b"));
-        assert!(library.contains("and r10, 1"));
         assert!(library.contains("call octo_alloc@PLT"));
         assert!(library.contains("call octo_free@PLT"));
         let executable = lower(&program).expect("scalar struct list externs lower");
@@ -24165,7 +23994,6 @@ mod tests {
             );
         }
         assert!(library.contains("setne r10b"));
-        assert!(library.contains("setne al"));
         assert!(library.contains("movzx r10d, r10b"));
         assert!(library.contains("call octo_alloc@PLT"));
         assert!(library.contains("call octo_free@PLT"));
@@ -24239,7 +24067,6 @@ mod tests {
         }
         assert!(library.contains("setne r10b"));
         assert!(library.contains("movzx r10d, r10b"));
-        assert!(library.contains("and r10, 1"));
         assert!(library.contains("call octo_alloc@PLT"));
         assert!(library.contains("call octo_free@PLT"));
         let executable = lower(&program).expect("scalar tuple list externs lower");
@@ -24285,8 +24112,8 @@ mod tests {
         assert!(library.contains("export_resstruct_ret_resstruct_err_"));
         assert!(library.contains("imul rcx, rcx, 40"));
         assert!(library.contains("imul rdi, rdi, 40"));
-        assert!(library.contains("setne r11b"));
-        assert!(library.contains("movzx r11d, r11b"));
+        assert!(library.contains("setne r10b"));
+        assert!(library.contains("movzx r10d, r10b"));
         assert!(library.contains("call octo_alloc@PLT"));
         assert!(library.contains("call octo_free@PLT"));
         assert!(!library.contains("call octo_str_clone@PLT"));
@@ -24336,8 +24163,8 @@ mod tests {
         assert!(library.contains("export_restuple_ret_restuple_err_"));
         assert!(library.contains("imul rcx, rcx, 32"));
         assert!(library.contains("imul rdi, rdi, 32"));
-        assert!(library.contains("setne r11b"));
-        assert!(library.contains("movzx r11d, r11b"));
+        assert!(library.contains("setne r10b"));
+        assert!(library.contains("movzx r10d, r10b"));
         assert!(library.contains("call octo_alloc@PLT"));
         assert!(library.contains("call octo_free@PLT"));
         assert!(!library.contains("call octo_str_clone@PLT"));
@@ -24516,7 +24343,7 @@ mod tests {
         assert!(library.contains("export_optenum_ret_none_"));
         assert!(library.contains("export_resenum_err_"));
         assert!(library.contains("export_resenum_ret_err_"));
-        assert!(library.contains("setne sil"));
+        assert!(library.contains("setne r10b"));
         assert!(library.contains("setne al"));
         assert!(!library.contains("call octo_alloc@PLT"));
         assert!(!library.contains("call octo_free@PLT"));
@@ -24556,7 +24383,7 @@ mod tests {
         assert!(library.contains("export_optenum_ret_none_"));
         assert!(library.contains("export_resenum_err_"));
         assert!(library.contains("export_resenum_ret_err_"));
-        assert!(library.contains("setne sil"));
+        assert!(library.contains("setne r10b"));
         assert!(library.contains("setne al"));
         assert!(!library.contains("call octo_alloc@PLT"));
         assert!(!library.contains("call octo_free@PLT"));
@@ -24603,7 +24430,7 @@ mod tests {
         }
         assert!(library.contains("export_resenum_err_"));
         assert!(library.contains("export_resenum_ret_err_"));
-        assert!(library.contains("setne sil"));
+        assert!(library.contains("setne r10b"));
         assert!(library.contains("setne al"));
         assert!(!library.contains("call octo_str_clone@PLT"));
         let executable = lower(&program).expect("mixed plain/enum-shaped result externs lower");
@@ -24647,8 +24474,6 @@ mod tests {
         assert!(library.contains("call octo_alloc@PLT"));
         assert!(library.contains("call octo_free@PLT"));
         assert!(library.contains("setne r10b"));
-        assert!(library.contains("setne r11b"));
-        assert!(library.contains("and r10, 1"));
         let executable = lower(&program).expect("struct enum list C ABI externs lower");
         let executable_second =
             lower(&program).expect("struct enum list C ABI externs lower twice");
@@ -24694,7 +24519,7 @@ mod tests {
         assert!(library.contains("call octo_alloc@PLT"));
         assert!(library.contains("call octo_free@PLT"));
         assert!(!library.contains("call octo_str_clone@PLT"));
-        assert!(library.contains("setne sil"));
+        assert!(library.contains("setne r10b"));
         assert!(library.contains("imul rcx, rcx, 24"));
         let executable = lower(&program).expect("built-in payload enum list C ABI externs lower");
         let executable_second =
@@ -24739,7 +24564,7 @@ mod tests {
         assert!(library.contains("call octo_alloc@PLT"));
         assert!(library.contains("call octo_free@PLT"));
         assert!(!library.contains("call octo_str_clone@PLT"));
-        assert!(library.contains("setne sil"));
+        assert!(library.contains("setne r10b"));
         assert!(library.contains("imul rcx, rcx, 24"));
         let executable = lower(&program).expect("enum enum list C ABI externs lower");
         let executable_second = lower(&program).expect("enum enum list C ABI externs lower twice");
@@ -26842,8 +26667,8 @@ mod tests {
         // Scratch stride is the wide payload (40 qwords) across seven blocks,
         // and the wide local lives in the same frame with a wider scratch run.
         assert!(wide_frame >= 40 * 7 * 8);
-        assert_eq!(narrow_frame, 560);
-        assert_eq!(wide_frame, 5376);
+        assert_eq!(narrow_frame, 592);
+        assert_eq!(wide_frame, 5408);
     }
 
     #[test]
@@ -27400,8 +27225,8 @@ def main():
                 "missing wrapper {name}"
             );
         }
-        assert!(library.contains("setne r9b"));
-        assert!(library.contains("movzx r9d, r9b"));
+        assert!(library.contains("setne r10b"));
+        assert!(library.contains("movzx r10d, r10b"));
         assert!(library.contains("call octo_str_clone@PLT"));
         assert!(library.contains("call octo_alloc@PLT"));
         assert!(library.contains("call octo_free@PLT"));
@@ -27502,6 +27327,59 @@ def main():
             "host_ts_opt",
             "host_ts_res",
             "host_ts_rows",
+        ] {
+            assert!(
+                executable.contains(&format!("call {symbol}@PLT")),
+                "missing extern call {symbol}"
+            );
+        }
+    }
+
+    #[test]
+    fn lowers_c_abi_scalar_enum_embeddings_deterministically() {
+        let source = "enum Tiny:\n    A\n\nenum Small:\n    None\n    One(Int)\n    Two(Bool, Int)\n\nenum WrapTiny:\n    Empty\n    One(Tiny)\n\nenum Rune:\n    A(Small)\n\nstruct Pair:\n    e: Tiny\n    x: Int\n\nstruct Holder:\n    s: Small\n    n: Int\n\nextern \"C\":\n    def host_pair(x: Pair) -> Pair\n    def host_holder(x: Holder) -> Holder\n    def host_wrap(x: WrapTiny) -> WrapTiny\n    def host_rune(x: Rune) -> Rune\n    def host_tiny(x: (Tiny, Int)) -> (Tiny, Int)\n    def host_small(x: (Small, Bool)) -> (Small, Bool)\n    def host_mix(x: (WrapTiny, Tiny)) -> (WrapTiny, Tiny)\n    def host_opt(x: Option[(Small, Int)]) -> Option[(Small, Int)]\n    def host_res(x: Result[(Small, Int), (Tiny, Int)]) -> Result[(Small, Int), (Tiny, Int)]\n    def host_rows(xs: List[(Small, Int)]) -> List[(Small, Int)]\n    def host_struct_opt(x: Option[Pair]) -> Option[Pair]\n    def host_struct_res(x: Result[Pair, Holder]) -> Result[Pair, Holder]\n\ndef make_small() -> Small:\n    return Small.Two(True, 7)\n\ndef make_rune() -> Rune:\n    return Rune.A(make_small())\n\nexport \"C\" def echo_pair(x: Pair) -> Pair:\n    return x\n\nexport \"C\" def make_holder() -> Holder:\n    return Holder(make_small(), 3)\n\nexport \"C\" def echo_wrap(x: WrapTiny) -> WrapTiny:\n    return x\n\nexport \"C\" def make_rune_e() -> Rune:\n    return make_rune()\n\nexport \"C\" def echo_tiny(x: (Tiny, Int)) -> (Tiny, Int):\n    return x\n\nexport \"C\" def echo_small(x: (Small, Bool)) -> (Small, Bool):\n    return x\n\nexport \"C\" def echo_mix(x: (WrapTiny, Tiny)) -> (WrapTiny, Tiny):\n    return x\n\nexport \"C\" def echo_opt(x: Option[(Small, Int)]) -> Option[(Small, Int)]:\n    return x\n\nexport \"C\" def echo_res(x: Result[(Small, Int), (Tiny, Int)]) -> Result[(Small, Int), (Tiny, Int)]:\n    return x\n\nexport \"C\" def echo_rows(xs: List[(Small, Int)]) -> List[(Small, Int)]:\n    return xs\n\nexport \"C\" def echo_struct_opt(x: Option[Pair]) -> Option[Pair]:\n    return x\n\nexport \"C\" def echo_struct_res(x: Result[Pair, Holder]) -> Result[Pair, Holder]:\n    return x\n\ndef main():\n    p: Pair = host_pair(Pair(Tiny.A, 2))\n    h: Holder = host_holder(Holder(make_small(), 3))\n    w: WrapTiny = host_wrap(WrapTiny.One(Tiny.A))\n    r: Rune = host_rune(make_rune())\n    t: (Tiny, Int) = host_tiny((Tiny.A, 4))\n    s: (Small, Bool) = host_small((make_small(), True))\n    m: (WrapTiny, Tiny) = host_mix((WrapTiny.One(Tiny.A), Tiny.A))\n    o: Option[(Small, Int)] = host_opt(Some((make_small(), 5)))\n    rr: Result[(Small, Int), (Tiny, Int)] = host_res(Ok((make_small(), 6)))\n    rows: List[(Small, Int)] = host_rows([(make_small(), 7)])\n    so: Option[Pair] = host_struct_opt(Some(p))\n    sr: Result[Pair, Holder] = host_struct_res(Ok(Pair(Tiny.A, 8)))\n    print(p.x + h.n)\n    match w:\n        case WrapTiny.Empty:\n            print(0)\n        case WrapTiny.One(e):\n            print(1)\n    match r:\n        case Rune.A(e):\n            print(2)\n    if s.1:\n        print(1)\n    print(t.1 + h.n)\n    match o:\n        case Some(x):\n            print(x.1)\n        case None:\n            print(-1)\n    match rr:\n        case Ok(x):\n            print(x.1)\n        case Err(e):\n            print(-2)\n    print(len(rows))\n    match so:\n        case Some(x):\n            print(x.x)\n        case None:\n            print(-3)\n    match sr:\n        case Ok(x):\n            print(x.x)\n        case Err(e):\n            print(-4)\n";
+        let program = compile(source);
+        let library = lower_library(&program).expect("scalar enum embedding exports lower");
+        let second = lower_library(&program).expect("scalar enum embedding exports lower twice");
+        assert_eq!(library, second);
+        for name in [
+            "echo_pair",
+            "make_holder",
+            "echo_wrap",
+            "make_rune_e",
+            "echo_tiny",
+            "echo_small",
+            "echo_mix",
+            "echo_opt",
+            "echo_res",
+            "echo_rows",
+            "echo_struct_opt",
+            "echo_struct_res",
+        ] {
+            assert!(
+                library.contains(&format!(".globl {name}\n.type {name}, @function\n{name}:")),
+                "missing wrapper {name}"
+            );
+        }
+        assert!(library.contains("setne r10b"));
+        assert!(library.contains("movzx r10d, r10b"));
+        assert!(!library.contains("call octo_str_clone@PLT"));
+        let executable = lower(&program).expect("scalar enum embedding externs lower");
+        let executable_second = lower(&program).expect("scalar enum embedding externs lower twice");
+        assert_eq!(executable, executable_second);
+        for symbol in [
+            "host_pair",
+            "host_holder",
+            "host_wrap",
+            "host_rune",
+            "host_tiny",
+            "host_small",
+            "host_mix",
+            "host_opt",
+            "host_res",
+            "host_rows",
+            "host_struct_opt",
+            "host_struct_res",
         ] {
             assert!(
                 executable.contains(&format!("call {symbol}@PLT")),

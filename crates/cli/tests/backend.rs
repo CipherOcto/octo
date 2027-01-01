@@ -38036,3 +38036,572 @@ rows
 "##;
     assert_eq!(stdout(&llvm_run), expected);
 }
+
+#[test]
+fn owned_library_exports_scalar_enum_embeddings() {
+    let temp = TempDir::new("library-scalar-enum-embed");
+    let source = temp.path().join("owned_scalar_enum_embed.octo");
+    fs::write(
+        &source,
+        r##"enum Tiny:
+    A
+    B
+
+enum Small:
+    None
+    One(Int)
+    Two(Bool, Int)
+
+enum WrapTiny:
+    Empty
+    One(Tiny)
+
+enum Outer:
+    Empty
+    Wrap(Small, Int)
+
+struct Pair:
+    e: Tiny
+    x: Int
+
+struct Holder:
+    tag: Small
+    n: Int
+
+def inspect_tiny(t: Tiny, x: Int) -> Int:
+    match t:
+        case Tiny.A:
+            return x
+        case Tiny.B:
+            return x + 100
+
+def inspect_small(s: Small) -> Int:
+    match s:
+        case Small.None:
+            return 0
+        case Small.One(a):
+            return a
+        case Small.Two(b, c):
+            if b:
+                return c + 100
+            return c
+
+export "C" def echo_pair(p: Pair) -> Pair:
+    return p
+
+export "C" def sum_pair(p: Pair) -> Int:
+    return inspect_tiny(p.e, p.x)
+
+export "C" def echo_pair_stack(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, p: Pair) -> Pair:
+    if a + b + c + d + e + f < 0:
+        return Pair(Tiny.A, 0)
+    return p
+
+export "C" def echo_holder(h: Holder) -> Holder:
+    return h
+
+export "C" def sum_holder(h: Holder) -> Int:
+    return inspect_small(h.tag) + h.n
+
+export "C" def echo_small_tuple(t: (Small, Int)) -> (Small, Int):
+    return t
+
+export "C" def sum_small_tuple(t: (Small, Int)) -> Int:
+    return inspect_small(t.0) + t.1
+
+export "C" def echo_tiny_tuple(t: (Tiny, Int)) -> (Tiny, Int):
+    return t
+
+export "C" def sum_tiny_tuple(t: (Tiny, Int)) -> Int:
+    return inspect_tiny(t.0, t.1)
+
+export "C" def echo_tiny_bool(t: (Tiny, Bool)) -> (Tiny, Bool):
+    return t
+
+export "C" def echo_dual(e: WrapTiny) -> WrapTiny:
+    return e
+
+export "C" def sum_dual(e: WrapTiny) -> Int:
+    match e:
+        case WrapTiny.Empty:
+            return 0
+        case WrapTiny.One(t):
+            return inspect_tiny(t, 1)
+
+export "C" def echo_outer(o: Outer) -> Outer:
+    return o
+
+export "C" def sum_outer(o: Outer) -> Int:
+    match o:
+        case Outer.Empty:
+            return 0
+        case Outer.Wrap(s, n):
+            return inspect_small(s) + n
+
+export "C" def echo_opt_tiny(o: Option[(Tiny, Int)]) -> Option[(Tiny, Int)]:
+    return o
+
+export "C" def sum_opt_tiny(o: Option[(Tiny, Int)]) -> Int:
+    match o:
+        case Some(p):
+            return inspect_tiny(p.0, p.1)
+        case None:
+            return -1000
+
+export "C" def echo_opt_pair(o: Option[Pair]) -> Option[Pair]:
+    return o
+
+export "C" def sum_opt_pair(o: Option[Pair]) -> Int:
+    match o:
+        case Some(p):
+            return inspect_tiny(p.e, p.x)
+        case None:
+            return -1000
+
+export "C" def echo_opt_small_tuple(o: Option[(Small, Int)]) -> Option[(Small, Int)]:
+    return o
+
+export "C" def echo_res_tiny(r: Result[(Tiny, Int), (Tiny, Int)]) -> Result[(Tiny, Int), (Tiny, Int)]:
+    return r
+
+export "C" def sum_res_tiny(r: Result[(Tiny, Int), (Tiny, Int)]) -> Int:
+    match r:
+        case Ok(p):
+            return inspect_tiny(p.0, p.1)
+        case Err(q):
+            return -inspect_tiny(q.0, q.1)
+
+export "C" def echo_res_pair(r: Result[Pair, Pair]) -> Result[Pair, Pair]:
+    return r
+
+export "C" def echo_res_pair_int(r: Result[Pair, Int]) -> Result[Pair, Int]:
+    return r
+
+export "C" def sum_res_pair_int(r: Result[Pair, Int]) -> Int:
+    match r:
+        case Ok(p):
+            return inspect_tiny(p.e, p.x)
+        case Err(n):
+            return -n
+
+export "C" def echo_rows(xs: List[(Small, Int)]) -> List[(Small, Int)]:
+    return xs
+
+export "C" def make_rows() -> List[(Small, Int)]:
+    return [(Small.None, 4), (Small.Two(True, 5), 6)]
+"##,
+    )
+    .expect("write scalar enum embedding library fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let owned_archive = temp.path().join("libscenown.a");
+    let llvm_archive = temp.path().join("libscenllvm.a");
+    for (backend, archive) in [(Some("owned"), &owned_archive), (None, &llvm_archive)] {
+        let build = octo(backend)
+            .args([
+                "build",
+                source_str,
+                "--library",
+                "-o",
+                archive.to_str().unwrap(),
+            ])
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "library build failed: {}",
+            stderr(&build)
+        );
+    }
+    let runtime = temp.path().join("libocto_runtime_host.a");
+    let runtime_build = octo(None)
+        .args(["runtime", "--host", "-o"])
+        .arg(&runtime)
+        .output()
+        .expect("octo runtime starts");
+    assert!(
+        runtime_build.status.success(),
+        "host runtime write failed: {}",
+        stderr(&runtime_build)
+    );
+    let host_source = temp.path().join("host.rs");
+    fs::write(
+        &host_source,
+        r##"#[repr(C)]
+#[derive(Copy, Clone)]
+struct Dual { tag: i64, payload: i64 }
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct Pair { e: i64, x: i64 }
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct Mono { outer: i64, a: i64, b: i64 }
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct T2 { a: i64, b: i64 }
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct SmallTuple { w: [i64; 4] }
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct HolderRow { w: [i64; 4] }
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct OuterRow { w: [i64; 5] }
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct OptSmall { w: [i64; 5] }
+#[repr(C)]
+struct CList { ptr: *mut u8, len: i64 }
+
+unsafe extern "C" {
+    fn echo_pair(p: Pair) -> Pair;
+    fn sum_pair(p: Pair) -> i64;
+    fn echo_pair_stack(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, p: Pair) -> Pair;
+    fn echo_holder(h: HolderRow) -> HolderRow;
+    fn sum_holder(h: HolderRow) -> i64;
+    fn echo_small_tuple(t: SmallTuple) -> SmallTuple;
+    fn sum_small_tuple(t: SmallTuple) -> i64;
+    fn echo_tiny_tuple(t: T2) -> T2;
+    fn sum_tiny_tuple(t: T2) -> i64;
+    fn echo_tiny_bool(t: T2) -> T2;
+    fn echo_dual(e: Dual) -> Dual;
+    fn sum_dual(e: Dual) -> i64;
+    fn echo_outer(o: OuterRow) -> OuterRow;
+    fn sum_outer(o: OuterRow) -> i64;
+    fn echo_opt_tiny(o: Mono) -> Mono;
+    fn sum_opt_tiny(o: Mono) -> i64;
+    fn echo_opt_pair(o: Mono) -> Mono;
+    fn sum_opt_pair(o: Mono) -> i64;
+    fn echo_opt_small_tuple(o: OptSmall) -> OptSmall;
+    fn echo_res_tiny(r: Mono) -> Mono;
+    fn sum_res_tiny(r: Mono) -> i64;
+    fn echo_res_pair(r: Mono) -> Mono;
+    fn echo_res_pair_int(r: Mono) -> Mono;
+    fn sum_res_pair_int(r: Mono) -> i64;
+    fn echo_rows(xs: CList) -> CList;
+    fn make_rows() -> CList;
+    fn octo_alloc(size: i64) -> *mut u8;
+    fn octo_free(ptr: *mut u8);
+    fn octo_runtime_finish();
+}
+
+fn show(w: &[i64]) -> String {
+    w.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(",")
+}
+
+fn main() {
+    unsafe {
+        for (e, x) in [(0, 5), (1, 5), (9, 5)] {
+            let p = Pair { e, x };
+            let q = echo_pair(p);
+            println!("pair {e},{x} -> {},{} sum {}", q.e, q.x, sum_pair(p));
+        }
+        let sp = echo_pair_stack(1, 2, 3, 4, 5, 6, Pair { e: 9, x: 7 });
+        println!("pair_stack -> {},{}", sp.e, sp.x);
+        let sp2 = echo_pair_stack(-6, 1, 1, 1, 1, 1, Pair { e: 1, x: 4 });
+        println!("pair_stack_neg -> {},{}", sp2.e, sp2.x);
+        // Small layouts: None [0,0,0], One(7) [1,7,0], Two(True,4) [2,1,4], Two(False,9) [2,0,9]
+        for (i, s) in [[0i64, 0, 0], [1, 7, 0], [2, 1, 4], [2, 0, 9]].iter().enumerate() {
+            let h = HolderRow { w: [s[0], s[1], s[2], 10 + i as i64] };
+            let eh = echo_holder(h);
+            println!("holder {i} -> {}, sum {}", show(&eh.w), sum_holder(h));
+            let t = SmallTuple { w: [s[0], s[1], s[2], 20] };
+            let et = echo_small_tuple(t);
+            println!("small_tuple {i} -> {}, sum {}", show(&et.w), sum_small_tuple(t));
+            let o = OuterRow { w: [1, s[0], s[1], s[2], 11] };
+            let eo = echo_outer(o);
+            println!("outer {i} -> {}, sum {}", show(&eo.w), sum_outer(o));
+        }
+        for (tag, payload) in [(0, 0), (1, 0), (1, 1), (1, 9), (7, 9), (2, 3)] {
+            let d = Dual { tag, payload };
+            let e = echo_dual(d);
+            println!("dual {tag},{payload} -> {},{} sum {}", e.tag, e.payload, sum_dual(d));
+        }
+        for (e, x) in [(0, 4), (1, 4), (9, 4)] {
+            let t = T2 { a: e, b: x };
+            let q = echo_tiny_tuple(t);
+            println!("tiny_tuple {e},{x} -> {},{} sum {}", q.a, q.b, sum_tiny_tuple(t));
+        }
+        let tb = echo_tiny_bool(T2 { a: 1, b: 5 });
+        println!("tiny_bool -> {},{}", tb.a, tb.b);
+        let o = echo_opt_tiny(Mono { outer: 0, a: 1, b: 5 });
+        println!("opt_tiny_some -> {}, sum {}", show(&[o.outer, o.a, o.b]), sum_opt_tiny(Mono { outer: 0, a: 1, b: 5 }));
+        let o2 = echo_opt_tiny(Mono { outer: 1, a: 0, b: 0 });
+        println!("opt_tiny_none -> {}, sum {}", show(&[o2.outer, o2.a, o2.b]), sum_opt_tiny(Mono { outer: 1, a: 0, b: 0 }));
+        let op = echo_opt_pair(Mono { outer: 0, a: 9, b: 5 });
+        println!("opt_pair -> {}, sum {}", show(&[op.outer, op.a, op.b]), sum_opt_pair(Mono { outer: 0, a: 9, b: 5 }));
+        let os = echo_opt_small_tuple(OptSmall { w: [0, 2, 1, 4, 5] });
+        println!("opt_small_tuple -> {}", show(&os.w));
+        let rt = echo_res_tiny(Mono { outer: 1, a: 1, b: 5 });
+        println!("res_tiny_err -> {}, sum {}", show(&[rt.outer, rt.a, rt.b]), sum_res_tiny(Mono { outer: 1, a: 1, b: 5 }));
+        let rp = echo_res_pair(Mono { outer: 0, a: 9, b: 5 });
+        println!("res_pair_ok -> {}", show(&[rp.outer, rp.a, rp.b]));
+        let rpi = echo_res_pair_int(Mono { outer: 1, a: 7, b: 5 });
+        println!("res_pair_int_err -> {}, sum {}", show(&[rpi.outer, rpi.a, rpi.b]), sum_res_pair_int(Mono { outer: 1, a: 7, b: 5 }));
+        let rm = make_rows();
+        let mut rows = Vec::new();
+        for i in 0..rm.len as usize {
+            let row = std::slice::from_raw_parts(rm.ptr.add(i * 32) as *const i64, 4);
+            rows.push(show(row));
+        }
+        println!("rows_make={}:{}", rm.len, rows.join(";"));
+        octo_free(rm.ptr);
+        let ptr = octo_alloc(32 * 2);
+        let r0: [i64; 4] = [2, 0, 9, 13];
+        let r1: [i64; 4] = [1, 6, 0, 14];
+        std::ptr::copy_nonoverlapping(r0.as_ptr() as *const u8, ptr, 32);
+        std::ptr::copy_nonoverlapping(r1.as_ptr() as *const u8, ptr.add(32), 32);
+        let re = echo_rows(CList { ptr, len: 2 });
+        let mut rows2 = Vec::new();
+        for i in 0..re.len as usize {
+            let row = std::slice::from_raw_parts(re.ptr.add(i * 32) as *const i64, 4);
+            rows2.push(show(row));
+        }
+        println!("rows_echo={}:{}", re.len, rows2.join(";"));
+        octo_free(re.ptr);
+        octo_runtime_finish();
+    }
+}
+"##,
+    )
+    .expect("write scalar enum embedding host fixture");
+    let owned_host = compile_host_exe(&host_source, &temp, "static=scenown", "host-owned");
+    let llvm_host = compile_host_exe(&host_source, &temp, "static=scenllvm", "host-llvm");
+    let owned_ran = Command::new(&owned_host).output().expect("owned host runs");
+    let llvm_ran = Command::new(&llvm_host).output().expect("llvm host runs");
+    assert_eq!(
+        owned_ran.status.code(),
+        Some(0),
+        "owned stderr: {}",
+        stderr(&owned_ran)
+    );
+    assert_eq!(stderr(&owned_ran), "");
+    assert_eq!(
+        llvm_ran.status.code(),
+        Some(0),
+        "llvm stderr: {}",
+        stderr(&llvm_ran)
+    );
+    assert_eq!(stderr(&llvm_ran), "");
+    assert_eq!(
+        stdout(&owned_ran),
+        stdout(&llvm_ran),
+        "owned and LLVM library host outputs differ"
+    );
+    let expected = r##"pair 0,5 -> 0,5 sum 5
+pair 1,5 -> 1,5 sum 105
+pair 9,5 -> 1,5 sum 105
+pair_stack -> 1,7
+pair_stack_neg -> 0,0
+holder 0 -> 0,0,0,10, sum 10
+small_tuple 0 -> 0,0,0,20, sum 20
+outer 0 -> 1,0,0,0,11, sum 11
+holder 1 -> 1,7,0,11, sum 18
+small_tuple 1 -> 1,7,0,20, sum 27
+outer 1 -> 1,1,7,0,11, sum 18
+holder 2 -> 2,1,4,12, sum 116
+small_tuple 2 -> 2,1,4,20, sum 124
+outer 2 -> 1,2,1,4,11, sum 115
+holder 3 -> 2,0,9,13, sum 22
+small_tuple 3 -> 2,0,9,20, sum 29
+outer 3 -> 1,2,0,9,11, sum 20
+dual 0,0 -> 0,0 sum 0
+dual 1,0 -> 1,0 sum 1
+dual 1,1 -> 1,1 sum 101
+dual 1,9 -> 1,1 sum 101
+dual 7,9 -> 1,1 sum 101
+dual 2,3 -> 1,1 sum 101
+tiny_tuple 0,4 -> 0,4 sum 4
+tiny_tuple 1,4 -> 1,4 sum 104
+tiny_tuple 9,4 -> 1,4 sum 104
+tiny_bool -> 1,1
+opt_tiny_some -> 0,1,5, sum 105
+opt_tiny_none -> 1,0,0, sum -1000
+opt_pair -> 0,1,5, sum 105
+opt_small_tuple -> 0,2,1,4,5
+res_tiny_err -> 1,1,5, sum -105
+res_pair_ok -> 0,1,5
+res_pair_int_err -> 1,7,0, sum -7
+rows_make=2:0,0,0,4;2,1,5,6
+rows_echo=2:2,0,9,13;1,6,0,14
+"##;
+    assert_eq!(stdout(&owned_ran), expected);
+    assert_eq!(stdout(&llvm_ran), expected);
+}
+
+#[test]
+fn owned_extern_c_scalar_enum_embeddings_match_llvm() {
+    let temp = TempDir::new("extern-scalar-enum-embed");
+    let bridge_source = temp.path().join("bridge.rs");
+    fs::write(
+        &bridge_source,
+        r##"#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Pair { pub e: i64, pub x: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct T2 { pub a: i64, pub b: i64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SmallTuple { pub w: [i64; 4] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct HolderRow { pub w: [i64; 4] }
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Mono { pub outer: i64, pub a: i64, pub b: i64 }
+#[repr(C)]
+pub struct CList { pub ptr: *mut u8, pub len: i64 }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_pair_echo(p: Pair) -> Pair { p }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_small_tuple_echo(t: SmallTuple) -> SmallTuple { t }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_tiny_tuple_echo(t: T2) -> T2 { t }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_holder_echo(h: HolderRow) -> HolderRow { h }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_pair_echo(o: Mono) -> Mono { o }
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_rows_echo(xs: CList) -> CList { xs }
+"##,
+    )
+    .expect("write scalar enum embedding bridge fixture");
+    let bridge = temp.path().join("libscenbridge.so");
+    compile_bridge_cdylib(&bridge_source, &bridge);
+    let source = temp.path().join("extern_scalar_enum_embed.octo");
+    fs::write(
+        &source,
+        r##"enum Tiny:
+    A
+    B
+
+enum Small:
+    None
+    One(Int)
+    Two(Bool, Int)
+
+struct Pair:
+    e: Tiny
+    x: Int
+
+struct Holder:
+    tag: Small
+    n: Int
+
+extern "C":
+    def rs_pair_echo(p: Pair) -> Pair
+    def rs_small_tuple_echo(t: (Small, Int)) -> (Small, Int)
+    def rs_tiny_tuple_echo(t: (Tiny, Int)) -> (Tiny, Int)
+    def rs_holder_echo(h: Holder) -> Holder
+    def rs_opt_pair_echo(o: Option[Pair]) -> Option[Pair]
+    def rs_rows_echo(xs: List[(Small, Int)]) -> List[(Small, Int)]
+
+def show_tiny(t: Tiny) -> Int:
+    match t:
+        case Tiny.A:
+            return 0
+        case Tiny.B:
+            return 1
+
+def show_small(s: Small) -> Int:
+    match s:
+        case Small.None:
+            return 0
+        case Small.One(a):
+            return a
+        case Small.Two(b, c):
+            if b:
+                return c + 100
+            return c
+
+def show_pair(p: Pair):
+    print("pair")
+    print(show_tiny(p.e))
+    print(p.x)
+
+def show_small_tuple(t: (Small, Int)):
+    print("st")
+    print(show_small(t.0))
+    print(t.1)
+
+def show_tiny_tuple(t: (Tiny, Int)):
+    print("tt")
+    print(show_tiny(t.0))
+    print(t.1)
+
+def show_holder(h: Holder):
+    print("holder")
+    print(show_small(h.tag))
+    print(h.n)
+
+def show_opt_pair(o: Option[Pair]):
+    match o:
+        case Some(p):
+            print("some")
+            show_pair(p)
+        case None:
+            print("none")
+
+def show_rows(xs: List[(Small, Int)]):
+    print("rows")
+    print(len(xs))
+    for i in 0..len(xs):
+        row: (Small, Int) = xs[i].clone()
+        print(show_small(row.0))
+        print(row.1)
+
+def main():
+    show_pair(rs_pair_echo(Pair(Tiny.B, 7)))
+    show_small_tuple(rs_small_tuple_echo((Small.Two(True, 4), 5)))
+    show_tiny_tuple(rs_tiny_tuple_echo((Tiny.B, 6)))
+    show_holder(rs_holder_echo(Holder(Small.One(9), 10)))
+    show_opt_pair(rs_opt_pair_echo(Some(Pair(Tiny.A, 11))))
+    show_opt_pair(rs_opt_pair_echo(None))
+    show_rows(rs_rows_echo([(Small.Two(False, 3), 12)]))
+"##,
+    )
+    .expect("write scalar enum embedding extern fixture");
+    let source_str = source.to_str().expect("utf-8 path");
+    let bridge_str = bridge.to_str().expect("utf-8 path");
+    let llvm_run = octo(None)
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("llvm run starts");
+    let owned_run = octo(Some("owned"))
+        .args(["run", source_str, "--link", bridge_str])
+        .output()
+        .expect("owned run starts");
+    assert_eq!(
+        owned_run.status.code(),
+        llvm_run.status.code(),
+        "exit mismatch; owned stderr: {}",
+        stderr(&owned_run)
+    );
+    assert_eq!(stdout(&owned_run), stdout(&llvm_run), "stdout mismatch");
+    assert_eq!(stderr(&owned_run), stderr(&llvm_run), "stderr mismatch");
+    let expected = r##"pair
+1
+7
+st
+104
+5
+tt
+1
+6
+holder
+9
+10
+some
+pair
+0
+11
+none
+rows
+1
+3
+12
+"##;
+    assert_eq!(stdout(&llvm_run), expected);
+}

@@ -284,11 +284,12 @@ impl ExportSignature {
     }
 }
 
-/// True for a standalone scalar structural tuple (D349, D417, D423, D445):
-/// at least two fields, each `Int`, `Bool`, a nested scalar structural tuple
-/// of the same profile, or a fixed-width scalar vector. Such tuples flatten
-/// to a `%T.CTuple<N>` C-ABI row with one qword per scalar leaf or vector
-/// lane.
+/// True for a standalone scalar structural tuple (D349, D417, D423, D445,
+/// D446, D447): at least two fields, each `Int`, `Bool`, a nested scalar
+/// structural tuple of the same profile, a scalar-payload user enum, a
+/// scalar user struct, or a fixed-width scalar vector. Such tuples flatten
+/// to a `%T.CTuple<N>` C-ABI row with one qword per scalar leaf, vector
+/// lane, or embedded scalar-enum row word.
 fn is_c_abi_scalar_tuple(ty: &Type) -> bool {
     matches!(
         ty,
@@ -298,6 +299,7 @@ fn is_c_abi_scalar_tuple(ty: &Type) -> bool {
                     matches!(elem, Type::Int | Type::Bool)
                         || is_c_abi_scalar_vector(elem)
                         || (matches!(elem, Type::Struct { .. }) && is_c_abi_scalar_struct(elem))
+                        || (matches!(elem, Type::Enum { .. }) && is_c_abi_scalar_user_enum(elem))
                         || is_c_abi_scalar_tuple(elem)
                 })
     )
@@ -372,12 +374,14 @@ fn is_c_abi_affine_tuple_payload(ty: &Type) -> bool {
 }
 
 /// True when `ty` is admissible as one field of a scalar user struct
-/// (D353, D416, D435): `Int`, `Bool`, a nested scalar user struct, a scalar
-/// structural tuple, or a fixed-width scalar vector.
+/// (D353, D416, D435, D447): `Int`, `Bool`, a nested scalar user struct, a
+/// scalar structural tuple, a fixed-width scalar vector, or a scalar-payload
+/// user enum.
 fn is_c_abi_scalar_struct_field_type(ty: &Type) -> bool {
     match ty {
         Type::Int | Type::Bool => true,
         Type::Struct { .. } => is_c_abi_scalar_struct(ty),
+        Type::Enum { .. } => is_c_abi_scalar_user_enum(ty),
         ty if is_c_abi_scalar_tuple(ty) => true,
         ty if is_c_abi_scalar_vector(ty) => true,
         _ => false,
@@ -640,9 +644,10 @@ fn is_c_abi_scalar_enum_list_payload(ty: &Type) -> bool {
     }
 }
 
-/// True for a user enum with the D418/D436 scalar C-ABI row profile: at least
-/// one variant and every variant field is `Int`, `Bool`, a nested scalar user
-/// struct, a scalar structural tuple, or a fixed-width scalar vector.
+/// True for a user enum with the D418/D436/D447 scalar C-ABI row profile:
+/// at least one variant and every variant field is `Int`, `Bool`, a nested
+/// scalar user struct, a scalar structural tuple, a fixed-width scalar
+/// vector, or a nested scalar-payload user enum.
 fn is_c_abi_scalar_user_enum(ty: &Type) -> bool {
     let Type::Enum { variants, .. } = ty else {
         return false;
@@ -6235,15 +6240,21 @@ mod tests {
             name: "Label".to_string(),
             fields: vec![Type::Str, Type::List(Box::new(Type::Int))],
         };
+        // A scalar-payload user enum element makes the tuple scalar (D447).
+        let scalar_enum_tuple = Type::Tuple(vec![
+            Type::Enum {
+                name: "E".to_string(),
+                variants: vec![vec![Type::Int]],
+            },
+            Type::Int,
+        ]);
+        assert_eq!(
+            c_abi_class(&scalar_enum_tuple),
+            AbiClass::ScalarTuple,
+            "{scalar_enum_tuple}"
+        );
         for bad in [
             Type::Tuple(vec![label.clone(), Type::Str]),
-            Type::Tuple(vec![
-                Type::Enum {
-                    name: "E".to_string(),
-                    variants: vec![vec![Type::Int]],
-                },
-                Type::Int,
-            ]),
             Type::Tuple(vec![Type::List(Box::new(Type::Int)), Type::Str]),
             Type::Tuple(vec![Type::Option(Box::new(Type::Int)), Type::Str]),
             Type::Tuple(vec![Type::Int, Type::Tuple(vec![label, Type::Int])]),
@@ -6643,12 +6654,10 @@ mod tests {
         assert_eq!(c_abi_class(&se_str), AbiClass::AffineTuple);
         let small_int = Type::Tuple(vec![small, Type::Int]);
         assert_eq!(c_abi_class(&small_int), AbiClass::ScalarTuple);
-        for bad in [
-            Type::Tuple(vec![scalar_enum, Type::Int]),
-            Type::Tuple(vec![bad_aff, Type::Str]),
-        ] {
-            assert_eq!(c_abi_class(&bad), AbiClass::Unsupported, "{bad}");
-        }
+        let se_int = Type::Tuple(vec![scalar_enum, Type::Int]);
+        assert_eq!(c_abi_class(&se_int), AbiClass::ScalarTuple, "{se_int}");
+        let bad = Type::Tuple(vec![bad_aff, Type::Str]);
+        assert_eq!(c_abi_class(&bad), AbiClass::Unsupported, "{bad}");
     }
 
     #[test]
@@ -6714,14 +6723,18 @@ mod tests {
             name: "PlainE".to_string(),
             variants: vec![vec![se.clone()]],
         };
-        for bad in [
-            plain_slot,
-            plain_enum,
-            Type::Tuple(vec![se.clone(), Type::Int]),
-            Type::Tuple(vec![se.clone(), se]),
-        ] {
-            assert_eq!(c_abi_class(&bad), AbiClass::Unsupported, "{bad}");
-        }
+        // Scalar-only aggregates are scalar structs, user enums, and tuples
+        // rather than affine ones (D447).
+        assert_eq!(c_abi_class(&plain_slot), AbiClass::ScalarStruct);
+        assert_eq!(c_abi_class(&plain_enum), AbiClass::ScalarUserEnum);
+        assert_eq!(
+            c_abi_class(&Type::Tuple(vec![se.clone(), Type::Int])),
+            AbiClass::ScalarTuple
+        );
+        assert_eq!(
+            c_abi_class(&Type::Tuple(vec![se.clone(), se])),
+            AbiClass::ScalarTuple
+        );
     }
 
     #[test]
@@ -6817,6 +6830,97 @@ mod tests {
             fields: vec![Type::List(Box::new(Type::Int))],
         };
         let bad = Type::Tuple(vec![bag, Type::Int]);
+        assert_eq!(c_abi_class(&bad), AbiClass::Unsupported);
+    }
+
+    #[test]
+    fn classifies_scalar_user_enum_embeddings() {
+        let tiny = Type::Enum {
+            name: "Tiny".to_string(),
+            variants: vec![vec![]],
+        };
+        let small = Type::Enum {
+            name: "Small".to_string(),
+            variants: vec![vec![], vec![Type::Int], vec![Type::Bool, Type::Int]],
+        };
+        let wrap_tiny = Type::Enum {
+            name: "WrapTiny".to_string(),
+            variants: vec![vec![], vec![tiny.clone()]],
+        };
+        let rune = Type::Enum {
+            name: "Rune".to_string(),
+            variants: vec![vec![small.clone()]],
+        };
+        let pair = Type::Struct {
+            name: "Pair".to_string(),
+            fields: vec![tiny.clone(), Type::Int],
+        };
+        let holder = Type::Struct {
+            name: "Holder".to_string(),
+            fields: vec![small.clone(), Type::Int],
+        };
+        assert_eq!(c_abi_class(&pair), AbiClass::ScalarStruct);
+        assert_eq!(c_abi_class(&holder), AbiClass::ScalarStruct);
+        assert_eq!(c_abi_class(&wrap_tiny), AbiClass::ScalarUserEnum);
+        assert_eq!(c_abi_class(&rune), AbiClass::ScalarUserEnum);
+        let tiny_tuple = Type::Tuple(vec![tiny.clone(), Type::Int]);
+        let small_tuple = Type::Tuple(vec![small.clone(), Type::Bool]);
+        let mix_tuple = Type::Tuple(vec![wrap_tiny.clone(), tiny.clone()]);
+        assert_eq!(c_abi_class(&tiny_tuple), AbiClass::ScalarTuple);
+        assert_eq!(c_abi_class(&small_tuple), AbiClass::ScalarTuple);
+        assert_eq!(c_abi_class(&mix_tuple), AbiClass::ScalarTuple);
+        let func = Function {
+            symbol: "octo_fn_scalar_enum_embeddings".to_string(),
+            entry: 0,
+            params: vec![
+                (VReg(0), pair.clone()),
+                (VReg(1), small_tuple.clone()),
+                (VReg(2), wrap_tiny.clone()),
+            ],
+            ret_ty: holder.clone(),
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let sig = func
+            .export_signature(AbiFlavor::C, "scalar_enum_embeddings")
+            .expect("scalar enum embedding C signature");
+        assert_eq!(sig.params[0].abi_class, AbiClass::ScalarStruct);
+        assert_eq!(sig.params[0].ownership, AbiOwnership::Copy);
+        assert_eq!(sig.params[1].abi_class, AbiClass::ScalarTuple);
+        assert_eq!(sig.params[1].ownership, AbiOwnership::Copy);
+        assert_eq!(sig.params[2].abi_class, AbiClass::ScalarUserEnum);
+        assert_eq!(sig.params[2].ownership, AbiOwnership::Copy);
+        assert_eq!(sig.ret_class, AbiClass::ScalarStruct);
+        assert_eq!(sig.ret_ownership, AbiOwnership::Copy);
+        assert_eq!(
+            c_abi_class(&Type::Option(Box::new(Type::Tuple(vec![
+                small.clone(),
+                Type::Int
+            ])))),
+            AbiClass::TupleOption
+        );
+        assert_eq!(
+            c_abi_class(&Type::Result(
+                Box::new(Type::Tuple(vec![small.clone(), Type::Int])),
+                Box::new(tiny_tuple.clone())
+            )),
+            AbiClass::TupleResult
+        );
+        assert_eq!(
+            c_abi_class(&Type::Option(Box::new(pair.clone()))),
+            AbiClass::StructOption
+        );
+        assert_eq!(
+            c_abi_class(&Type::Result(
+                Box::new(pair.clone()),
+                Box::new(holder.clone())
+            )),
+            AbiClass::StructResult
+        );
+        let bad = Type::Tuple(vec![Type::List(Box::new(Type::Int)), Type::Str]);
         assert_eq!(c_abi_class(&bad), AbiClass::Unsupported);
     }
 }

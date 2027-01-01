@@ -61,9 +61,10 @@
   return `MissingContext` when no schema is supplied.
 - **Meta builtins are closed and arity-checked (D462):** `MetaExpr::Builtin`
   supports `len` (Str byte length; List/Tuple/Record count), `abs` (checked
-  Int), and `min`/`max` (two Ints). Check arity before evaluating arguments;
-  keep error variants/eval stacks deterministic and extend the builtin set
-  only with a recorded C2.2 decision.
+  Int), `min`/`max` (two Ints), `to_str` (Int decimal, Bool `true`/`false`,
+  Str pass-through), and `contains` (two Str byte substring search). Check
+  arity before evaluating arguments; keep error variants/eval stacks
+  deterministic and extend the builtin set only with a recorded C2.2 decision.
 - **Meta syntax hygiene is deterministic (D463):** `MetaSyntax` carries
   `MetaSyntaxKind`, `MetaSyntaxProvenance` (`DefinitionSite`/`CallSite`/
   `Expansion(n)`), `MetaSyntaxBinder` origins, and spans; `MetaHygiene`

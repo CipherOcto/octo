@@ -521,7 +521,8 @@ fuzzing from thirteen to fourteen families with a `loops` generator covering
 contract-annotated while loops, break/continue, nested loops, for range/list
 loops, method loop mutation, and early exits, and D475 adds canonical meta
 value encoding/decoding (`octo-meta-value-v1`) with strict structure
-diagnostics, with no language or semantic change.
+diagnostics, and D476 adds arity/type-checked meta string builtins (`to_str`,
+`contains`), with no language or semantic change.
 
 The canonical pipeline is:
 
@@ -535,7 +536,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D475 suite):
+Measured on the current host (2027-01-01, current D476 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -555,7 +556,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 666 |
+| compiler unit tests | 667 |
 | UI cases | 205 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -642,11 +643,12 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   syntax cell/node accounting (`2 + binders + spans` cells,
   `1 + binders + spans` nodes) stable when adding quote/splice.
 - **Meta builtins are closed and arity-checked (D462):** `MetaExpr::Builtin`
-  supports only `len` (Str byte length; List/Tuple/Record element count),
-  `abs` (checked `Int`), and `min`/`max` (two `Int`s). Check arity before
-  evaluating arguments and keep `ArityMismatch`/type/overflow errors
-  deterministic with eval stacks; add builtins only under a recorded C2.2
-  decision.
+  supports `len` (Str byte length; List/Tuple/Record element count), `abs`
+  (checked `Int`), `min`/`max` (two `Int`s), `to_str` (Int decimal, Bool
+  `true`/`false`, Str pass-through), and `contains` (two Str byte substring
+  search). Check arity before evaluating arguments and keep
+  `ArityMismatch`/type/overflow errors deterministic with eval stacks; add
+  builtins only under a recorded C2.2 decision.
 - **Meta metadata queries are capability-gated (D461):** `MetaExpr::Decl`
   queries `ReflectionSchema` through `MetaContext`; private declarations are
   visible only with `MetaCapabilities { private_declarations: true }`, missing
@@ -3725,8 +3727,10 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D475 is the latest recorded slice (canonical meta value encoding/decoding
-under `octo-meta-value-v1` with strict structure diagnostics), following D474
+D476 is the latest recorded slice (arity/type-checked meta string builtins
+`to_str` and `contains`), following D475 (canonical meta value
+encoding/decoding under `octo-meta-value-v1` with strict structure
+diagnostics), following D474
 (deterministic differential fuzzing expanded from thirteen to fourteen families
 with a `loops` generator for contract-annotated while loops, break/continue,
 nested loops, for range/list loops, method loop mutation, and early exits),

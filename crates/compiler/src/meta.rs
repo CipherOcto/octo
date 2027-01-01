@@ -20,8 +20,9 @@
 //! validation against reflection schemas (D469), and manifest construction
 //! from ordered splice requests (D470), strict canonical manifest
 //! decoding, file-backed manifest caching under the shared cache root (D473),
-//! and canonical meta value encoding/decoding (D475); quote/splice host
-//! expansion insertion and source syntax remain later C2.2 slices.
+//! canonical meta value encoding/decoding (D475), and string conversion/search
+//! builtins (D476); quote/splice host expansion insertion and source syntax
+//! remain later C2.2 slices.
 
 use std::path::{Path, PathBuf};
 
@@ -1831,6 +1832,8 @@ pub enum MetaBuiltin {
     Abs,
     Min,
     Max,
+    ToStr,
+    Contains,
 }
 
 impl MetaBuiltin {
@@ -1840,13 +1843,15 @@ impl MetaBuiltin {
             MetaBuiltin::Abs => "abs",
             MetaBuiltin::Min => "min",
             MetaBuiltin::Max => "max",
+            MetaBuiltin::ToStr => "to_str",
+            MetaBuiltin::Contains => "contains",
         }
     }
 
     pub fn arity(self) -> usize {
         match self {
-            MetaBuiltin::Len | MetaBuiltin::Abs => 1,
-            MetaBuiltin::Min | MetaBuiltin::Max => 2,
+            MetaBuiltin::Len | MetaBuiltin::Abs | MetaBuiltin::ToStr => 1,
+            MetaBuiltin::Min | MetaBuiltin::Max | MetaBuiltin::Contains => 2,
         }
     }
 }
@@ -2256,6 +2261,20 @@ impl<'a> MetaEvaluator<'a> {
                 }
                 _ => Err(self.type_error("`min` and `max` require two Int operands")),
             },
+            MetaBuiltin::ToStr => match &values[0] {
+                MetaValue::Int(value) => Ok(MetaValue::Str(value.to_string())),
+                MetaValue::Bool(value) => Ok(MetaValue::Str(
+                    if *value { "true" } else { "false" }.to_string(),
+                )),
+                MetaValue::Str(value) => Ok(MetaValue::Str(value.clone())),
+                _ => Err(self.type_error("`to_str` requires Int, Bool, or Str")),
+            },
+            MetaBuiltin::Contains => match (&values[0], &values[1]) {
+                (MetaValue::Str(haystack), MetaValue::Str(needle)) => {
+                    Ok(MetaValue::Bool(haystack.contains(needle.as_str())))
+                }
+                _ => Err(self.type_error("`contains` requires two Str operands")),
+            },
         }
     }
 
@@ -2538,6 +2557,105 @@ mod tests {
             first_schema.canonical_record().encode(),
             second_schema.canonical_record().encode()
         );
+    }
+
+    #[test]
+    fn meta_string_builtins_convert_and_search_deterministically() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        assert_eq!(
+            call(MetaBuiltin::ToStr, vec![MetaExpr::Int(-42)]).expect("int converts"),
+            MetaValue::Str("-42".to_string())
+        );
+        assert_eq!(
+            call(MetaBuiltin::ToStr, vec![MetaExpr::Bool(true)]).expect("bool converts"),
+            MetaValue::Str("true".to_string())
+        );
+        assert_eq!(
+            call(MetaBuiltin::ToStr, vec![MetaExpr::Bool(false)]).expect("bool converts"),
+            MetaValue::Str("false".to_string())
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::ToStr,
+                vec![MetaExpr::Str("caf\u{e9}".to_string())]
+            )
+            .expect("str passes through"),
+            MetaValue::Str("caf\u{e9}".to_string())
+        );
+        assert!(matches!(
+            call(MetaBuiltin::ToStr, vec![MetaExpr::List(Vec::new())]).unwrap_err(),
+            MetaError::TypeMismatch { .. }
+        ));
+        assert!(matches!(
+            call(
+                MetaBuiltin::ToStr,
+                vec![MetaExpr::Int(1), MetaExpr::Int(2)]
+            )
+            .unwrap_err(),
+            MetaError::ArityMismatch {
+                builtin,
+                expected: 1,
+                actual: 2,
+                ..
+            } if builtin == "to_str"
+        ));
+        assert_eq!(
+            call(
+                MetaBuiltin::Contains,
+                vec![
+                    MetaExpr::Str("harness".to_string()),
+                    MetaExpr::Str("ness".to_string())
+                ]
+            )
+            .expect("substring finds"),
+            MetaValue::Bool(true)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Contains,
+                vec![
+                    MetaExpr::Str("harness".to_string()),
+                    MetaExpr::Str(String::new())
+                ]
+            )
+            .expect("empty needle finds"),
+            MetaValue::Bool(true)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Contains,
+                vec![
+                    MetaExpr::Str("harness".to_string()),
+                    MetaExpr::Str("x".to_string())
+                ]
+            )
+            .expect("missing substring"),
+            MetaValue::Bool(false)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Contains,
+                vec![
+                    MetaExpr::Str("caf\u{e9}".to_string()),
+                    MetaExpr::Str("\u{e9}".to_string())
+                ]
+            )
+            .expect("utf8 substring"),
+            MetaValue::Bool(true)
+        );
+        let error = call(
+            MetaBuiltin::Contains,
+            vec![MetaExpr::Str("a".to_string()), MetaExpr::Int(1)],
+        )
+        .unwrap_err();
+        assert!(matches!(error, MetaError::TypeMismatch { .. }));
+        assert!(error.render().contains("contains"));
+        assert!(matches!(
+            call(MetaBuiltin::Contains, vec![MetaExpr::Str("a".to_string())]).unwrap_err(),
+            MetaError::ArityMismatch { .. }
+        ));
     }
 
     #[test]

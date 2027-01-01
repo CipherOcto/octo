@@ -608,6 +608,11 @@ explicit `E0001` diagnostic and keeps user type names program-global
   checked overflow; and `min`/`max` over two `Int` operands. Arity, type, and
   overflow failures use deterministic `MetaError` variants with eval stacks;
   no source-visible meta syntax or compiler pipeline hook is added.
+- Pure meta string builtins (D476): `to_str` converts an `Int` (decimal) or
+  `Bool` (`true`/`false`) to `Str` and passes `Str` through unchanged; `contains`
+  performs byte substring search over two `Str` operands. Both keep
+  arity-before-arguments checking and deterministic `ArityMismatch`/
+  `TypeMismatch` diagnostics with eval stacks.
 - Typed meta syntax values (D463): `MetaSyntax { kind, provenance, binders,
   spans }` carries closed `MetaSyntaxKind` values (`Decl`/`Field`/`Variant`/
   `Method`/`Expr`/`Type`), `MetaSyntaxProvenance` distinguishing definition

@@ -3350,8 +3350,10 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    caching under the shared cache root (validated against the schema with
    corrupt/stale entries treated as misses). D475 adds canonical meta value
    encoding/decoding (`octo-meta-value-v1` for scalar/list/tuple/record/syntax
-   values with strict structure diagnostics). Quote/splice host expansion and
-   compiler pipeline cache wiring remain pending.
+   values with strict structure diagnostics). D476 adds string conversion and
+   search builtins (`to_str` for Int/Bool/Str, `contains` for two Str operands)
+   with arity/type checks. Quote/splice host expansion and compiler pipeline
+   cache wiring remain pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree
    delimiter syntax to lexer/parser and splice positions; emit canonical
    expansion manifest; add a corpus measurement note/protocol for tokens

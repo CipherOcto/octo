@@ -1316,7 +1316,8 @@ semantics, tests, and measurements.
      contract-annotated while loops, break/continue, nested loops, for
      range/list loops, method loop mutation, and early exits, and D475 adds
      canonical meta value encoding/decoding (`octo-meta-value-v1`) with strict
-     structure diagnostics for meta-value caches.
+     structure diagnostics for meta-value caches, and D476 adds arity/type
+     checked meta string builtins (`to_str`, `contains`).
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

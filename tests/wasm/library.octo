@@ -1506,6 +1506,33 @@ export "C" def wasm_optres2mixedres_rows_make(which: Int) -> List[Option[Result[
     rows: List[Option[Result[Result[Int, Str], Result[Int, Str]]]] = [None]
     return rows
 
+export "C" def wasm_d453_a_echo(x: Option[Result[Option[Option[Str]], Str]]) -> Option[Result[Option[Option[Str]], Str]]:
+    return x
+
+export "C" def wasm_d453_a_make(which: Int) -> Option[Result[Option[Option[Str]], Str]]:
+    if which == 0:
+        o: Option[Str] = Some("aa" + "a")
+        oo: Option[Option[Str]] = Some(o)
+        r: Result[Option[Option[Str]], Str] = Ok(oo)
+        return Some(r)
+    if which == 1:
+        r: Result[Option[Option[Str]], Str] = Err("e" + "r")
+        return Some(r)
+    if which == 2:
+        oo: Option[Option[Str]] = None
+        r: Result[Option[Option[Str]], Str] = Ok(oo)
+        return Some(r)
+    return None
+
+export "C" def wasm_d453_a_rows_echo(xs: List[Option[Result[Option[Option[Str]], Str]]]) -> List[Option[Result[Option[Option[Str]], Str]]]:
+    return xs
+
+export "C" def wasm_d453_b_echo(x: Result[Option[Option[Str]], Option[Option[Str]]]) -> Result[Option[Option[Str]], Option[Option[Str]]]:
+    return x
+
+export "C" def wasm_d453_c_echo(x: Option[Option[Result[Option[Option[Option[Str]]], Int]]]) -> Option[Option[Result[Option[Option[Option[Str]]], Int]]]:
+    return x
+
 export "C" def wasm_vec4_sum(x: Vector[Int, 4]) -> Int:
     return x.lane(0) + x.lane(1) + x.lane(2) + x.lane(3)
 

@@ -6606,6 +6606,310 @@ for (const [which, expected, tags, active] of [
   );
 }
 
+// D453: Option[Result[Option[Option[Str]], Str]] (6 words): outer opt,
+// result tag, nested option side (two option tags, ptr, len) for Ok, or
+// padded Str words for Err.
+function d453ShowW6A(w) {
+  if (w[0] !== 0) return "none";
+  if (w[1] === 0) {
+    if (w[2] !== 0) return "ok:none";
+    if (w[3] !== 0) return "ok:some:none";
+    return `ok:some:some:${d452ReadStr(w, 4)}`;
+  }
+  return `err:${d452ReadStr(w, 2)}`;
+}
+d453ShowW6A.freeWord = (w) => {
+  if (w[0] !== 0) return -1;
+  if (w[1] === 0) return w[2] === 0 && w[3] === 0 ? 4 : -1;
+  return 2;
+};
+const d453W6ATags = (w) =>
+  w[0] === 0 && w[1] === 1 ? `${w[0]}:${w[1]}` : `${w[0]}:${w[1]}:${w[2]}:${w[3]}`;
+const d453AOk = allocString("hi");
+d452EchoCheck(
+  "d453_a_echo_ok_some",
+  "wasm_d453_a_echo",
+  [0, 0, 0, 0, d453AOk.ptr, d453AOk.len],
+  6,
+  d453ShowW6A,
+  "ok:some:some:hi",
+  d453W6ATags,
+  "0:0:0:0",
+  5,
+  2,
+);
+const d453AErr = allocString("bad");
+d452EchoCheck(
+  "d453_a_echo_err",
+  "wasm_d453_a_echo",
+  [0, 1, d453AErr.ptr, d453AErr.len, 0, 0],
+  6,
+  d453ShowW6A,
+  "err:bad",
+  d453W6ATags,
+  "0:1",
+  3,
+  3,
+);
+d452EchoCheck(
+  "d453_a_echo_ok_none",
+  "wasm_d453_a_echo",
+  [0, 0, 1, 0, 0, 0],
+  6,
+  d453ShowW6A,
+  "ok:none",
+  d453W6ATags,
+  "0:0:1:0",
+  5,
+  0,
+);
+d452EchoCheck(
+  "d453_a_echo_none",
+  "wasm_d453_a_echo",
+  [1, 0, 0, 0, 0, 0],
+  6,
+  d453ShowW6A,
+  "none",
+  d453W6ATags,
+  "1:0:0:0",
+  5,
+  0,
+);
+d452EchoCheck(
+  "d453_a_make0",
+  "wasm_d453_a_make",
+  [0],
+  6,
+  d453ShowW6A,
+  "ok:some:some:aaa",
+  d453W6ATags,
+  "0:0:0:0",
+  5,
+  3,
+);
+d452EchoCheck(
+  "d453_a_make1",
+  "wasm_d453_a_make",
+  [1],
+  6,
+  d453ShowW6A,
+  "err:er",
+  d453W6ATags,
+  "0:1",
+  3,
+  2,
+);
+d452EchoCheck(
+  "d453_a_make2",
+  "wasm_d453_a_make",
+  [2],
+  6,
+  d453ShowW6A,
+  "ok:none",
+  d453W6ATags,
+  "0:0:1:0",
+  5,
+  0,
+);
+d452EchoCheck(
+  "d453_a_make3",
+  "wasm_d453_a_make",
+  [3],
+  6,
+  d453ShowW6A,
+  "none",
+  d453W6ATags,
+  "1:0:0:0",
+  5,
+  0,
+);
+const d453ARowsX = allocString("xy");
+d452RowsEchoCheck(
+  "d453_a_rows_echo_ok",
+  "wasm_d453_a_rows_echo",
+  [
+    [0, 0, 0, 0, d453ARowsX.ptr, d453ARowsX.len],
+    [0, 0, 1, 0, 0, 0],
+    [1, 0, 0, 0, 0, 0],
+  ],
+  6,
+  d453ShowW6A,
+  "ok:some:some:xy;ok:none;none",
+  d453W6ATags,
+  "0:0:0:0;0:0:1:0;1:0:0:0",
+  [0],
+  4,
+);
+const d453ARowsZ = allocString("zw");
+d452RowsEchoCheck(
+  "d453_a_rows_echo_err",
+  "wasm_d453_a_rows_echo",
+  [[0, 1, d453ARowsZ.ptr, d453ARowsZ.len, 0, 0]],
+  6,
+  d453ShowW6A,
+  "err:zw",
+  d453W6ATags,
+  "0:1",
+  [0],
+  2,
+);
+// D453: Result[Option[Option[Str]], Option[Option[Str]]] (5 words): result
+// tag then nested option side (two option tags, ptr, len).
+function d453ShowW5B(w) {
+  const side = w[1] !== 0 ? "none" : (w[2] !== 0 ? "some:none" : `some:some:${d452ReadStr(w, 3)}`);
+  return `${w[0] === 0 ? "ok" : "err"}:${side}`;
+}
+const d453W5BTags = (w) => `${w[0]}:${w[1]}:${w[2]}`;
+const d453BOk = allocString("bb");
+d452EchoCheck(
+  "d453_b_echo_ok_some",
+  "wasm_d453_b_echo",
+  [0, 0, 0, d453BOk.ptr, d453BOk.len],
+  5,
+  d453ShowW5B,
+  "ok:some:some:bb",
+  d453W5BTags,
+  "0:0:0",
+  4,
+  2,
+);
+const d453BErr = allocString("cc");
+d452EchoCheck(
+  "d453_b_echo_err_some",
+  "wasm_d453_b_echo",
+  [1, 0, 0, d453BErr.ptr, d453BErr.len],
+  5,
+  d453ShowW5B,
+  "err:some:some:cc",
+  d453W5BTags,
+  "1:0:0",
+  4,
+  2,
+);
+d452EchoCheck(
+  "d453_b_echo_ok_none",
+  "wasm_d453_b_echo",
+  [0, 1, 0, 0, 0],
+  5,
+  d453ShowW5B,
+  "ok:none",
+  d453W5BTags,
+  "0:1:0",
+  4,
+  0,
+);
+d452EchoCheck(
+  "d453_b_echo_err_some_none",
+  "wasm_d453_b_echo",
+  [1, 0, 1, 0, 0],
+  5,
+  d453ShowW5B,
+  "err:some:none",
+  d453W5BTags,
+  "1:0:1",
+  4,
+  0,
+);
+// D453: Option[Option[Result[Option[Option[Option[Str]]], Int]]] (8 words):
+// two outer option tags, result tag, depth-three string option side (three
+// option tags, ptr, len) for Ok, or value plus padding for Err.
+function d453ShowW8C(w) {
+  if (w[0] !== 0) return "none";
+  if (w[1] !== 0) return "some:none";
+  if (w[2] === 1) return `err:${w[3]}`;
+  if (w[3] !== 0) return "ok:none";
+  if (w[4] !== 0) return "ok:some:none";
+  if (w[5] !== 0) return "ok:some:some:none";
+  return `ok:some:some:some:${d452ReadStr(w, 6)}`;
+}
+d453ShowW8C.freeWord = (w) =>
+  w[0] === 0 && w[1] === 0 && w[2] === 0 && w[3] === 0 && w[4] === 0 && w[5] === 0 ? 6 : -1;
+const d453W8CTags = (w) => `${w[0]}:${w[1]}:${w[2]}:${w[3]}:${w[4]}:${w[5]}`;
+const d453CSome = allocString("cccc");
+d452EchoCheck(
+  "d453_c_echo_ok_some_some_some",
+  "wasm_d453_c_echo",
+  [0, 0, 0, 0, 0, 0, d453CSome.ptr, d453CSome.len],
+  8,
+  d453ShowW8C,
+  "ok:some:some:some:cccc",
+  d453W8CTags,
+  "0:0:0:0:0:0",
+  7,
+  4,
+);
+d452EchoCheck(
+  "d453_c_echo_ok_none",
+  "wasm_d453_c_echo",
+  [0, 0, 0, 1, 0, 0, 0, 0],
+  8,
+  d453ShowW8C,
+  "ok:none",
+  d453W8CTags,
+  "0:0:0:1:0:0",
+  7,
+  0,
+);
+d452EchoCheck(
+  "d453_c_echo_ok_some_none",
+  "wasm_d453_c_echo",
+  [0, 0, 0, 0, 1, 0, 0, 0],
+  8,
+  d453ShowW8C,
+  "ok:some:none",
+  d453W8CTags,
+  "0:0:0:0:1:0",
+  7,
+  0,
+);
+d452EchoCheck(
+  "d453_c_echo_ok_some_some_none",
+  "wasm_d453_c_echo",
+  [0, 0, 0, 0, 0, 1, 0, 0],
+  8,
+  d453ShowW8C,
+  "ok:some:some:none",
+  d453W8CTags,
+  "0:0:0:0:0:1",
+  7,
+  0,
+);
+d452EchoCheck(
+  "d453_c_echo_err",
+  "wasm_d453_c_echo",
+  [0, 0, 1, 9, 0, 0, 0, 0],
+  8,
+  d453ShowW8C,
+  "err:9",
+  d453W8CTags,
+  "0:0:1:9:0:0",
+  7,
+  0,
+);
+d452EchoCheck(
+  "d453_c_echo_some_none",
+  "wasm_d453_c_echo",
+  [0, 1, 0, 0, 0, 0, 0, 0],
+  8,
+  d453ShowW8C,
+  "some:none",
+  d453W8CTags,
+  "0:1:0:0:0:0",
+  7,
+  0,
+);
+d452EchoCheck(
+  "d453_c_echo_none",
+  "wasm_d453_c_echo",
+  [1, 0, 0, 0, 0, 0, 0, 0],
+  8,
+  d453ShowW8C,
+  "none",
+  d453W8CTags,
+  "1:0:0:0:0:0",
+  7,
+  0,
+);
 const vecSum = e.wasm_vec4_sum(1n, 2n, 3n, 4n);
 check(vecSum === 10n, `vec4 sum ${vecSum}`);
 console.log(`wasm_vec4_sum=${vecSum}`);

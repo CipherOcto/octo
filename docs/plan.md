@@ -1246,7 +1246,12 @@ semantics, tests, and measurements.
      and three-way parity coverage, and D452 admits nested enum-shaped
      `Option`/`Result` C-ABI compositions over direct `Str`/`Option[Str]`
      payload sides with canonical `%T.CStr`/`%T.COptionStr` rows, recursive
-     widths, LLVM/owned differential fixtures, and wasm fixtures.
+     widths, LLVM/owned differential fixtures, and wasm fixtures, and D453
+     lifts that nested `Str`/`Option[Str]` class restriction to admit direct
+     `Str` sides in generic `Result` pairs and depth-two-through-sixty-three
+     affine `Str` option chain sides with generic `EnumOption`/`EnumResult`
+     rows, owned/LLVM parity, five additional wasm exports, and refreshed
+     snapshots.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

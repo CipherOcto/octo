@@ -1687,6 +1687,9 @@ fn cabi_enum_payload_llvm(ty: &Ty, defs: TypeDefs<'_>) -> String {
         Ty::Option(_) if is_c_abi_struct_option_type(ty) => cabi_struct_option_llvm_name(ty, defs),
         Ty::Option(_) if is_c_abi_tuple_option_type(ty) => cabi_tuple_option_llvm_name(ty, defs),
         Ty::Option(_) if is_c_abi_str_option_type(ty) => "%T.COptionStr".to_string(),
+        Ty::Option(_) if is_c_abi_nested_str_option_type(ty) => c_abi_nested_str_option_llvm_name(
+            c_abi_nested_str_option_depth(ty).expect("nested str option depth"),
+        ),
         Ty::Option(_) if is_c_abi_mixed_result_option_type(ty) => {
             "%T.COptionMixedResult".to_string()
         }
@@ -9029,6 +9032,9 @@ impl Codegen<'_> {
             Ty::Option(_) if is_c_abi_str_option_type(ty) => {
                 self.emit_cabi_str_option_from_octo(ty, value)
             }
+            Ty::Option(_) if is_c_abi_nested_str_option_type(ty) => {
+                self.emit_cabi_nested_str_option_from_octo(ty, value)
+            }
             Ty::Option(_) if is_c_abi_mixed_result_option_type(ty) => {
                 self.emit_cabi_mixed_result_option_from_octo(ty, value)
             }
@@ -9123,6 +9129,10 @@ impl Codegen<'_> {
             Ty::Option(_) if is_c_abi_str_option_type(ty) => {
                 let converted = self.emit_cabi_str_option_from_octo(ty, value);
                 self.emit_cabi_coption_str_words(&converted)
+            }
+            Ty::Option(_) if is_c_abi_nested_str_option_type(ty) => {
+                let converted = self.emit_cabi_nested_str_option_from_octo(ty, value);
+                self.emit_cabi_nested_str_option_words(ty, &converted)
             }
             Ty::Option(_) if is_c_abi_mixed_result_option_type(ty) => {
                 let converted = self.emit_cabi_mixed_result_option_from_octo(ty, value);
@@ -9237,6 +9247,10 @@ impl Codegen<'_> {
                 let built = self.emit_coption_str_from_words(words);
                 self.emit_octo_str_option_from_cabi(ty, &built)
             }
+            Ty::Option(_) if is_c_abi_nested_str_option_type(ty) => {
+                let built = self.emit_build_cabi_nested_str_option(ty, words);
+                self.emit_octo_nested_str_option_from_cabi(ty, &built)
+            }
             Ty::Option(_) if is_c_abi_mixed_result_option_type(ty) => {
                 let built = self.emit_option_mixed_result_from_words(words);
                 self.emit_octo_mixed_result_option_from_cabi(ty, &built)
@@ -9339,6 +9353,9 @@ impl Codegen<'_> {
             }
             Ty::Option(_) if is_c_abi_str_option_type(ty) => {
                 self.emit_octo_str_option_from_cabi(ty, value)
+            }
+            Ty::Option(_) if is_c_abi_nested_str_option_type(ty) => {
+                self.emit_octo_nested_str_option_from_cabi(ty, value)
             }
             Ty::Option(_) if is_c_abi_mixed_result_option_type(ty) => {
                 self.emit_octo_mixed_result_option_from_cabi(ty, value)
@@ -10040,6 +10057,80 @@ impl Codegen<'_> {
     /// delegates recursively, while an outer `None` builds a `None` inner
     /// aggregate (outer tag `1`, deeper zero tags) and converts it without
     /// taking ownership of any string bytes.
+    /// Build an internal owned `Option^d(Str)` `None` aggregate directly
+    /// (D453): outer tag `1`, every nested payload built as an internal
+    /// `None` down to a zeroed `%T.Str` leaf. Single-path recursion keeps
+    /// deep option-chain conversion linear in the chain depth.
+    fn emit_internal_none_str_option(&mut self, ty: &Ty) -> String {
+        let Ty::Option(inner) = ty else {
+            unreachable!("C ABI nested str option none requires an option type");
+        };
+        let inner_ty = inner.as_ref();
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let payload_ty = format!("%T.P_{}_0", key);
+        let inner_value = if matches!(inner_ty, Ty::Str) {
+            let s0 = self.new_temp();
+            self.ins(Instruction::insert_value(
+                s0.clone(),
+                Type::named("%T.Str"),
+                Value::from("undef"),
+                Type::Ptr,
+                Value::from("null"),
+                0,
+            ));
+            let s1 = self.new_temp();
+            self.ins(Instruction::insert_value(
+                s1.clone(),
+                Type::named("%T.Str"),
+                Value::from(s0),
+                Type::I64,
+                Value::from("0"),
+                1,
+            ));
+            let s2 = self.new_temp();
+            self.ins(Instruction::insert_value(
+                s2.clone(),
+                Type::named("%T.Str"),
+                Value::from(s1),
+                Type::I1,
+                Value::from("false"),
+                2,
+            ));
+            s2
+        } else {
+            self.emit_internal_none_str_option(inner_ty)
+        };
+        let payload0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            payload0.clone(),
+            Type::from(payload_ty.clone()),
+            Value::from("undef"),
+            Type::from(llvm_ty(inner_ty)),
+            Value::from(inner_value),
+            0,
+        ));
+        let r0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r0.clone(),
+            Type::from(ll.clone()),
+            Value::from("undef"),
+            Type::I64,
+            Value::from("1"),
+            0,
+        ));
+        let r1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            r1.clone(),
+            Type::from(ll),
+            Value::from(r0),
+            Type::from(payload_ty),
+            Value::from(payload0),
+            1,
+        ));
+        r1
+    }
+
     fn emit_octo_nested_str_option_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
         let Ty::Option(inner) = ty else {
             unreachable!("C ABI nested str option conversion requires an option type");
@@ -10097,12 +10188,7 @@ impl Codegen<'_> {
         let some_exit = self.current_block.clone();
         self.ins(Instruction::br(merge_label.clone()));
         self.begin_block(&none_label);
-        let none_c = self.emit_zero_c_nested_str_option(depth - 1, "1");
-        let inner_none = if depth == 2 {
-            self.emit_octo_str_option_from_cabi(inner_ty, &none_c)
-        } else {
-            self.emit_octo_nested_str_option_from_cabi(inner_ty, &none_c)
-        };
+        let inner_none = self.emit_internal_none_str_option(inner_ty);
         let none_exit = self.current_block.clone();
         self.ins(Instruction::br(merge_label.clone()));
         self.begin_block(&merge_label);
@@ -10470,6 +10556,113 @@ impl Codegen<'_> {
         let mut words = vec![tag];
         words.extend(self.emit_cabi_cstr_words(&cstr));
         words
+    }
+
+    /// Flatten a nested affine string option chain `Option^depth(Str)`
+    /// (D453) into `[tag, ..., ptr, len]` C words, recursing through the
+    /// named `%T.COption...Str` chain and converting the terminal `CStr`.
+    fn emit_cabi_nested_str_option_words(&mut self, ty: &Ty, value: &str) -> Vec<String> {
+        let depth = c_abi_nested_str_option_depth(ty).expect("nested str option depth");
+        self.emit_cabi_nested_str_option_words_at(depth, value)
+    }
+
+    fn emit_cabi_nested_str_option_words_at(&mut self, depth: usize, value: &str) -> Vec<String> {
+        let c_name = c_abi_nested_str_option_llvm_name(depth);
+        let tag = self.new_temp();
+        self.ins(Instruction::extract_value(
+            tag.clone(),
+            Type::named(c_name.clone()),
+            Value::from(value),
+            0,
+        ));
+        let inner = self.new_temp();
+        self.ins(Instruction::extract_value(
+            inner.clone(),
+            Type::named(c_name),
+            Value::from(value),
+            1,
+        ));
+        let mut words = vec![tag];
+        if depth == 2 {
+            let inner_tag = self.new_temp();
+            self.ins(Instruction::extract_value(
+                inner_tag.clone(),
+                Type::named("%T.COptionStr"),
+                Value::from(inner.clone()),
+                0,
+            ));
+            let cstr = self.new_temp();
+            self.ins(Instruction::extract_value(
+                cstr.clone(),
+                Type::named("%T.COptionStr"),
+                Value::from(inner),
+                1,
+            ));
+            words.push(inner_tag);
+            words.extend(self.emit_cabi_cstr_words(&cstr));
+        } else {
+            words.extend(self.emit_cabi_nested_str_option_words_at(depth - 1, &inner));
+        }
+        words
+    }
+
+    /// Build a nested affine string option chain `Option^depth(Str)` from
+    /// `[tag, ..., ptr, len]` C words (D453).
+    fn emit_build_cabi_nested_str_option(&mut self, ty: &Ty, words: &[String]) -> String {
+        let depth = c_abi_nested_str_option_depth(ty).expect("nested str option depth");
+        self.emit_build_cabi_nested_str_option_at(depth, words)
+    }
+
+    fn emit_build_cabi_nested_str_option_at(&mut self, depth: usize, words: &[String]) -> String {
+        let c_name = c_abi_nested_str_option_llvm_name(depth);
+        let inner_name = if depth == 2 {
+            "%T.COptionStr".to_string()
+        } else {
+            c_abi_nested_str_option_llvm_name(depth - 1)
+        };
+        let inner = if depth == 2 {
+            let cstr = self.emit_cstr_from_words(&words[2..4]);
+            let i0 = self.new_temp();
+            self.ins(Instruction::insert_value(
+                i0.clone(),
+                Type::named("%T.COptionStr"),
+                Value::from("undef"),
+                Type::I64,
+                Value::from(words[1].clone()),
+                0,
+            ));
+            let i1 = self.new_temp();
+            self.ins(Instruction::insert_value(
+                i1.clone(),
+                Type::named("%T.COptionStr"),
+                Value::from(i0),
+                Type::named("%T.CStr"),
+                Value::from(cstr),
+                1,
+            ));
+            i1
+        } else {
+            self.emit_build_cabi_nested_str_option_at(depth - 1, &words[1..])
+        };
+        let o0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            o0.clone(),
+            Type::named(c_name.clone()),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(words[0].clone()),
+            0,
+        ));
+        let o1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            o1.clone(),
+            Type::named(c_name),
+            Value::from(o0),
+            Type::named(inner_name),
+            Value::from(inner),
+            1,
+        ));
+        o1
     }
 
     /// Build a `%T.COptionStr { i64, %T.CStr }` row from `[tag, ptr, len]`

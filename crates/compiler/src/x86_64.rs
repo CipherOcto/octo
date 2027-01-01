@@ -568,9 +568,12 @@ fn c_abi_enum_option_wide(program: &mir::Program, ty: &Ty) -> bool {
 }
 
 /// True when an enum-payload `Result[P, Q]` row is wider than the legacy
-/// three-word row (D419).
+/// three-word row (D419), or when a direct `Str` side requires the generic
+/// side-row conversion path (D453) even at the narrow three-word width.
 fn c_abi_enum_result_wide(program: &mir::Program, ty: &Ty) -> bool {
-    c_abi_enum_result_ty(program, ty) && c_abi_enum_result_qwords(program, ty) > 3
+    c_abi_enum_result_ty(program, ty)
+        && (c_abi_enum_result_qwords(program, ty) > 3
+            || matches!(ty, Ty::Result(ok, err) if **ok == Ty::Str || **err == Ty::Str))
 }
 
 /// Widest-variant flattened scalar leaf count of a validated scalar user
@@ -938,7 +941,7 @@ fn c_abi_enum_payload_has_affine(program: &mir::Program, ty: &Ty) -> bool {
 /// scalar-payload user enum, a scalar `Option[Int|Bool]`, or a scalar
 /// `Result[Int|Bool, Int|Bool]`.
 fn c_abi_scalar_enum_payload_ty(program: &mir::Program, ty: &Ty) -> bool {
-    matches!(ty, Ty::Int | Ty::Bool)
+    matches!(ty, Ty::Int | Ty::Bool | Ty::Str)
         || c_abi_user_enum_payload_ty(program, ty)
         || c_abi_struct_payload_ty(program, ty)
         || c_abi_tuple_ty(ty)

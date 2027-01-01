@@ -4101,7 +4101,17 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    `Option[Result[Option[Str], Int]]`, and
    `Option[Result[Result[Int, Str], Result[Int, Str]]]`, including list rows,
    with canonical nested `Str`/`Option[Str]` row layouts and recursive
-   widths across LLVM/owned/wasm.
+   widths across LLVM/owned/wasm; D453 lifts the dedicated-class restriction
+   so direct `Str` sides in generic `Result` pairs and depth-two-through-
+   sixty-three affine `Str` option-chain sides compose inside generic
+   `EnumOption`/`EnumResult` rows (for example
+   `Option[Result[Option[Option[Str]], Str]]`,
+   `Result[Option[Option[Str]], Option[Option[Str]]]`,
+   `Option[Option[Result[Option[Option[Option[Str]]], Int]]]`,
+   `Result[Shape, Str]`, `Result[Rec, Str]`, and
+   `Result[Vector[Int, 4], Str]`), including list rows, with single-path
+   nested `Option` `None` construction and linear conversion across
+   LLVM/owned/wasm.
 2. **C9.2 widen parameter/return budgets across backends.** Add SysV stack
    argument/return handling through shared `FnAbi` descriptors in LLVM and
    owned wrappers/calls, keep wasm flattening consistent, and remove
@@ -4371,7 +4381,12 @@ and fixture matrix; no backend-local ABI rules or boolean mode flags.
    `wasm_opt2strres_*`, `wasm_opt2mixedres_*`, `wasm_opt2optstrres_*`, and
    `wasm_optres2mixedres_*` exports (echo/make/wrap/rows_echo/rows_make for
    nested enum-shaped `Option`/`Result` compositions over direct
-   `Str`/`Option[Str]` sides) with host checks and refreshed snapshots.
+   `Str`/`Option[Str]` sides) with host checks and refreshed snapshots; D453
+   adds 5 `wasm_d453_a_*`/`wasm_d453_b_*`/`wasm_d453_c_*` exports
+   (echo/make/rows_echo for `Option[Result[Option[Option[Str]], Str]]`,
+   echo for `Result[Option[Option[Str]], Option[Option[Str]]]`, and echo for
+   `Option[Option[Result[Option[Option[Option[Str]]], Int]]]`) with host
+   checks and refreshed snapshots.
 
 ### C10 — Tooling, context interfaces, verification, benchmarks, and rollout
 

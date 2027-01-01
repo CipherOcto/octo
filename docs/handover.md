@@ -450,7 +450,14 @@ nested enum-shaped `Option`/`Result` C-ABI compositions over direct
 `Str`/`Option[Str]` payload sides (standalone values and list rows) with
 canonical nested `Str`/`Option[Str]` row layouts, owned/LLVM parity, and 20
 `wasm_opt2strres_*`/`wasm_opt2mixedres_*`/`wasm_opt2optstrres_*`/
-`wasm_optres2mixedres_*` exports.
+`wasm_optres2mixedres_*` exports, and D453 lifts that nested
+`Str`/`Option[Str]` class restriction to admit direct `Str` sides in generic
+`Result` pairs and depth-two-through-sixty-three affine `Str` option-chain
+sides with generic `EnumOption`/`EnumResult` rows (`Option[Result[Option[Option[Str]], Str]]`,
+`Result[Option[Option[Str]], Option[Option[Str]]]`,
+`Option[Option[Result[Option[Option[Option[Str]]], Int]]]`, `Result[Shape, Str]`,
+`Result[Rec, Str]`, and `Result[Vector[Int, 4], Str]`), owned/LLVM
+differential fixtures, five `wasm_d453_*` exports, and refreshed snapshots.
 
 The canonical pipeline is:
 
@@ -464,7 +471,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-31, current D452 suite):
+Measured on the current host (2026-12-31, current D453 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -484,13 +491,13 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 635 |
+| compiler unit tests | 636 |
 | UI cases | 204 |
 | run cases | 81 |
 | oracle cases | 80 |
 | trace cases | 48 |
 | prove cases | 240 |
-| wasm C exports | 672 |
+| wasm C exports | 677 |
 <!-- octo-dev counts end -->
 
 Self-contained verification commands:
@@ -3324,8 +3331,8 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   enum-shaped `EnumOption`/`EnumResult` arms in `abi.rs`, `machine_ir.rs`,
   and owned `x86_64.rs`; a nested `Result` with a direct `Str` side is
   admissible as a composite side only when it classifies as `StrResult`,
-  `MixedStrResult`, or `OptionStrResult`, otherwise generated rows have no
-  canonical layout. Owned `emit_enum_side_from_c`/`emit_enum_side_to_c`
+  `MixedStrResult`, or `OptionStrResult` (D453 lifts that restriction; see the
+  D453 pitfall below). Owned `emit_enum_side_from_c`/`emit_enum_side_to_c`
   special-case `OptionStrResult` sides with canonical
   `{res_tag, opt_tag, ptr, len}` rows, option-tag normalization, ownership
   transfer/clone, and trailing zeroing; wasm rows are 5 words (40 bytes)
@@ -3336,6 +3343,27 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   words (48 bytes) for `Option[Option[Result[Option[Str], Str]]]` with tag
   order `{opt, opt, res, opt}`. Host checks must free only active `Str`
   pointer words, never scalar `Ok` payload words.
+- **Nested `Str`-side composition pitfalls (D453):** lifting
+  `is_c_abi_safe_enum_result_composition` to any safe composite-side pair
+  means generic `Option` payload wrapping in `c_abi_class` and both list
+  predicates must exclude `is_nested_str_option_shape`/
+  `is_c_abi_nested_str_option` inner chains, otherwise `Option^64(Str)` and
+  `List[Option^64(Str)]` leak through as `EnumOption`/`List` instead of
+  `Unsupported`. Keep `StrResult`/`MixedStrResult`/`OptionStrResult` class
+  arms ahead of generic `EnumOption`/`EnumResult`. Owned
+  `c_abi_enum_result_wide` must send direct `Str` sides to the generic wide
+  path even at three words because the narrow path's
+  `emit_user_enum_normalize` only accepts scalar enums and `Int`/`Bool` and
+  panics on `Str`. LLVM nested `Option` conversion builds internal `None`
+  through single-path `emit_internal_none_str_option(inner_ty)` rather than
+  recursively converting a zero C row, which is exponential in chain depth.
+  Wasm rows: 6-word `Option[Result[Option[Option[Str]], Str]]` is
+  `{opt, res, opt, opt, ptr, len}` for `Ok` and `{opt, res, ptr, len, 0, 0}`
+  for `Err`; 5-word `Result[Option[Option[Str]], Option[Option[Str]]]` is
+  `{res, opt, opt, ptr, len}`; 8-word
+  `Option[Option[Result[Option[Option[Option[Str]]], Int]]]` is
+  `{opt, opt, res, opt, opt, opt, ptr, len}` for `Ok` and
+  `{opt, opt, res, val, 0, 0, 0, 0}` for `Err`.
 - **Wide scalar struct C-ABI pitfalls (D416):** standalone and list-element
   scalar structs may have any non-empty `Int`/`Bool` field count, while
   `Option`/`Result` payloads and `List[Option[...]]`/`List[Result[...]]`
@@ -3504,10 +3532,14 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D452 is the latest recorded slice (nested enum-shaped `Option`/`Result`
-C-ABI compositions over direct `Str`/`Option[Str]` payload sides: canonical
-nested `Str`/`Option[Str]` rows, recursive widths, owned/LLVM parity, and
-wasm fixtures), following D451 (deterministic differential fuzzing expands
+D453 is the latest recorded slice (nested enum-shaped `Option`/`Result`
+C-ABI compositions extended to direct `Str` sides in generic `Result` pairs
+and depth-two-through-sixty-three affine `Str` option-chain sides: generic
+`EnumOption`/`EnumResult` rows, owned/LLVM parity, five `wasm_d453_*`
+exports, and refreshed snapshots), following D452 (nested enum-shaped
+`Option`/`Result` C-ABI compositions over direct `Str`/`Option[Str]` payload
+sides: canonical nested `Str`/`Option[Str]` rows, recursive widths,
+owned/LLVM parity, and wasm fixtures), following D451 (deterministic differential fuzzing expands
 from eight to nine families with the `parallel` generator for
 `parallel_map`/context-worker execution, deterministic result printing, empty
 counts, and accumulated totals under `octo-fuzz-v1` replay-token,

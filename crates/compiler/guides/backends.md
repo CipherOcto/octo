@@ -504,6 +504,25 @@
     `emit_scalar_agg_row_at`, `emit_gp_agg_norm`, `emit_legacy_payload_norm_to`,
     and `emit_scalar_user_enum_payload`); `abi.rs` keeps the three flat
     `Bool`-leaf descriptors test-only.
+  - D453 lifts the D452 class restriction on nested `Str`-bearing `Result`
+    compositions: any pair of safe composite sides forms a generic
+    `EnumResult` (including direct `Str` sides and depth-two-through-
+    sixty-three affine `Str` option-chain sides), so
+    `Option[Result[Option[Option[Str]], Str]]` (6 words),
+    `Result[Option[Option[Str]], Option[Option[Str]]]` (5 words),
+    `Option[Option[Result[Option[Option[Option[Str]]], Int]]]` (8 words),
+    `Result[Shape, Str]`, `Result[Rec, Str]`, and
+    `Result[Vector[Int, 4], Str]` (5 words) all use generic
+    `%T.COptionEnum_<...>`/`%T.CResultEnum_<Ok>_<Err>` rows. Keep
+    dedicated `StrResult`/`MixedStrResult`/`OptionStrResult` precedence;
+    exclude `is_nested_str_option_shape`/`is_c_abi_nested_str_option` from
+    generic `Option` payload wrapping so depth-64 chains stay rejected; owned
+    `c_abi_enum_result_wide` must route direct `Str` sides to the generic wide
+    path even at three words (the narrow path's `emit_user_enum_normalize`
+    only handles scalar enums/`Int`/`Bool`). LLVM nested `Option` conversion
+    builds internal `None` directly with single-path
+    `emit_internal_none_str_option` so deep chains stay linear. Wasm32 keeps
+    flattened rows and padded list strides with 5 added `wasm_d453_*` exports.
   - D452 admits nested enum-shaped `Option`/`Result` C-ABI compositions over
     direct `Str` and `Option[Str]` payload sides (standalone values and list
     rows), including `Option[Option[Result[Str, Str]]]`/
@@ -512,13 +531,13 @@
     `Option[Result[Option[Str], Int]]`, and
     `Option[Result[Result[Int, Str], Result[Int, Str]]]`. `abi.rs` and
     `machine_ir.rs` admit a plain `Str` as a two-word side and depth-one
-    `Option[Str]` as an option side, and restrict nested `Result` sides with
-    a direct `Str` side to the dedicated `StrResult`/`MixedStrResult`/
-    `OptionStrResult` classes (`is_c_abi_safe_enum_result_composition`) so
-    generic rows keep a canonical named layout; `OptionStrResult` class
-    arms precede generic `EnumOption`/`EnumResult` arms. LLVM reuses the
-    `CStr`/`COptionStr` word helpers in `emit_cabi_enum_side_words_from_octo`
-    and `emit_octo_enum_side_from_words`; owned `emit_enum_side_from_c`/
+    `Option[Str]` as an option side; D452 initially restricted nested
+    `Result` sides with a direct `Str` side to the dedicated
+    `StrResult`/`MixedStrResult`/`OptionStrResult` classes, which D453 lifted.
+    `OptionStrResult` class arms precede generic `EnumOption`/`EnumResult`
+    arms. LLVM reuses the `CStr`/`COptionStr` word helpers in
+    `emit_cabi_enum_side_words_from_octo` and
+    `emit_octo_enum_side_from_words`; owned `emit_enum_side_from_c`/
     `emit_enum_side_to_c` special-case nested `OptionStrResult` sides with
     `{res_tag, opt_tag, ptr, len}` layout, option-tag canonicalization,
     ownership transfer/clone, and trailing zeroing. Resolver list-element

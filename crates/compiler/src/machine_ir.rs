@@ -569,7 +569,7 @@ fn is_c_abi_safe_enum_option_side(ty: &Type) -> bool {
         Type::Int | Type::Bool => {
             depth == 1 || matches!(ty, Type::Option(_)) && is_c_abi_nested_scalar_option(ty)
         }
-        Type::Str => depth == 1,
+        Type::Str => true,
         Type::Result(ok, err) => is_c_abi_safe_enum_result_composition(current, ok, err),
         Type::Enum { .. } => true,
         Type::Struct { .. } if is_c_abi_struct_payload(current) => true,
@@ -596,19 +596,11 @@ fn is_c_abi_safe_enum_composite_side(ty: &Type) -> bool {
 }
 
 /// True for a nested `Result` composition used as a composite side (D425,
-/// D452): both sides must be safe composite sides, and a plain `Str` side is
-/// only admitted when the `Result` itself is one of the dedicated
-/// `StrResult`/`MixedStrResult`/`OptionStrResult` classes so its C row keeps
-/// that class's canonical layout and named type.
-fn is_c_abi_safe_enum_result_composition(ty: &Type, ok: &Type, err: &Type) -> bool {
-    if (*ok == Type::Str || *err == Type::Str)
-        && !matches!(
-            c_abi_class(ty),
-            AbiClass::StrResult | AbiClass::MixedStrResult | AbiClass::OptionStrResult
-        )
-    {
-        return false;
-    }
+/// D452, D453): both sides must be safe composite sides. Dedicated
+/// `StrResult`/`MixedStrResult`/`OptionStrResult` classes keep precedence in
+/// classification; other `Str`-bearing pairs share the generic `EnumResult`
+/// row with a plain `Str` side.
+fn is_c_abi_safe_enum_result_composition(_ty: &Type, ok: &Type, err: &Type) -> bool {
     is_c_abi_safe_enum_composite_side(ok) && is_c_abi_safe_enum_composite_side(err)
 }
 
@@ -764,7 +756,8 @@ fn is_c_abi_nested_list_elem(ty: &Type) -> bool {
                 ty if is_c_abi_str_result(ty) => true,
                 ty if is_c_abi_option_str_result(ty) => true,
                 ty if is_c_abi_scalar_enum_list_payload(ty)
-                    && !is_c_abi_pure_scalar_option_chain(ty) =>
+                    && !is_c_abi_pure_scalar_option_chain(ty)
+                    && !is_c_abi_nested_str_option(ty) =>
                 {
                     true
                 }
@@ -783,6 +776,7 @@ fn is_c_abi_nested_list_elem(ty: &Type) -> bool {
                     && is_c_abi_scalar_vector_payload(err.as_ref()))
                 || (is_c_abi_scalar_enum_list_payload(ok.as_ref())
                     && is_c_abi_scalar_enum_list_payload(err.as_ref()))
+                || is_c_abi_safe_enum_result_composition(ty, ok, err)
                 || is_c_abi_option_str_result(ty)
         }
         _ => false,
@@ -811,7 +805,8 @@ fn is_c_abi_list_elem(ty: &Type) -> bool {
                 ty if is_c_abi_str_result(ty) => true,
                 ty if is_c_abi_option_str_result(ty) => true,
                 ty if is_c_abi_scalar_enum_list_payload(ty)
-                    && !is_c_abi_pure_scalar_option_chain(ty) =>
+                    && !is_c_abi_pure_scalar_option_chain(ty)
+                    && !is_c_abi_nested_str_option(ty) =>
                 {
                     true
                 }
@@ -830,6 +825,7 @@ fn is_c_abi_list_elem(ty: &Type) -> bool {
                     && is_c_abi_scalar_vector_payload(err.as_ref()))
                 || (is_c_abi_scalar_enum_list_payload(ok.as_ref())
                     && is_c_abi_scalar_enum_list_payload(err.as_ref()))
+                || is_c_abi_safe_enum_result_composition(ty, ok, err)
                 || is_c_abi_option_str_result(ty)
         }
         _ => false,
@@ -866,7 +862,8 @@ fn c_abi_class(ty: &Type) -> AbiClass {
                     ty if is_c_abi_str_result(ty) => AbiClass::StrResultOption,
                     ty if is_c_abi_option_str_result(ty) => AbiClass::OptionStrResultOption,
                     ty if is_c_abi_scalar_enum_payload(ty)
-                        && !is_c_abi_pure_scalar_option_chain(ty) =>
+                        && !is_c_abi_pure_scalar_option_chain(ty)
+                        && !is_c_abi_nested_str_option(ty) =>
                     {
                         AbiClass::EnumOption
                     }
@@ -894,6 +891,8 @@ fn c_abi_class(ty: &Type) -> AbiClass {
             } else if is_c_abi_option_str_result(ty) {
                 AbiClass::OptionStrResult
             } else if is_c_abi_scalar_enum_payload(ok) && is_c_abi_scalar_enum_payload(err) {
+                AbiClass::EnumResult
+            } else if is_c_abi_safe_enum_result_composition(ty, ok, err) {
                 AbiClass::EnumResult
             } else {
                 AbiClass::Unsupported
@@ -4072,13 +4071,28 @@ mod tests {
                 assert_eq!(sig.ret_ownership, AbiOwnership::Copy);
             }
         }
-        for bad_ty in [
-            Type::Result(Box::new(scalar_struct.clone()), Box::new(Type::Str)),
-            Type::Result(
-                Box::new(Type::List(Box::new(Type::Int))),
-                Box::new(scalar_struct.clone()),
-            ),
-        ] {
+        let mixed_struct_str = Function {
+            symbol: "octo_fn_ok_mixed_struct_str".to_string(),
+            entry: 0,
+            params: vec![(
+                VReg(0),
+                Type::Result(Box::new(scalar_struct.clone()), Box::new(Type::Str)),
+            )],
+            ret_ty: Type::Unit,
+            blocks: vec![Block {
+                id: 0,
+                insts: Vec::new(),
+                terminator: Terminator::Return(None),
+            }],
+        };
+        let sig = mixed_struct_str
+            .export_signature(AbiFlavor::C, "ok_mixed_struct_str")
+            .expect("D453 mixed struct/Str Result C signature");
+        assert_eq!(sig.params[0].abi_class, AbiClass::EnumResult);
+        for bad_ty in [Type::Result(
+            Box::new(Type::List(Box::new(Type::Int))),
+            Box::new(scalar_struct.clone()),
+        )] {
             let bad = Function {
                 symbol: "octo_fn_bad_mixed_struct".to_string(),
                 entry: 0,
@@ -5081,8 +5095,8 @@ mod tests {
             .expect("mixed plain/enum-shaped Result C signature");
         assert_eq!(mixed_plain_sig.params[0].abi_class, AbiClass::EnumResult);
         assert_eq!(mixed_plain_sig.params[0].ownership, AbiOwnership::Copy);
-        let bad_mixed_result = Function {
-            symbol: "octo_fn_bad_mixed_result".to_string(),
+        let mixed_nested_option_str_result = Function {
+            symbol: "octo_fn_mixed_nested_option_str_result".to_string(),
             entry: 0,
             params: vec![(
                 VReg(0),
@@ -5098,11 +5112,11 @@ mod tests {
                 terminator: Terminator::Return(None),
             }],
         };
-        assert!(
-            bad_mixed_result
-                .export_signature(AbiFlavor::C, "bad_mixed_result")
-                .is_err()
-        );
+        let nested_str_sig = mixed_nested_option_str_result
+            .export_signature(AbiFlavor::C, "mixed_nested_option_str_result")
+            .expect("D453 nested option/Str Result C signature");
+        assert_eq!(nested_str_sig.params[0].abi_class, AbiClass::EnumResult);
+        assert_eq!(nested_str_sig.params[0].ownership, AbiOwnership::Owned);
         // D359: standalone mixed scalar/Str Result values are owned affine
         // aggregates with their own ABI class.
         let mixed_result_value = Function {
@@ -5211,10 +5225,12 @@ mod tests {
                 terminator: Terminator::Return(None),
             }],
         };
-        assert!(
-            bad_enum_result
-                .export_signature(AbiFlavor::C, "bad_enum_result")
-                .is_err()
+        let nested_option_str_sig = bad_enum_result
+            .export_signature(AbiFlavor::C, "bad_enum_result")
+            .expect("D453 nested option/Str Result C signature");
+        assert_eq!(
+            nested_option_str_sig.params[0].abi_class,
+            AbiClass::EnumResult
         );
         let opt_list_ty = Type::Option(Box::new(Type::List(Box::new(Type::Result(
             Box::new(point_ty()),

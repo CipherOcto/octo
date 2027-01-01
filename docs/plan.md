@@ -1309,7 +1309,9 @@ semantics, tests, and measurements.
      covering fixed-width vector operations, lane writes/swaps, comparisons,
      struct/enum vector fields, splat, and vector lists, and D472 adds strict
      canonical record/value decoding with deterministic offset diagnostics for
-     cache-artifact validation.
+     cache-artifact validation, and D473 adds canonical meta expansion manifest
+     decoding and schema-validated file-backed manifest caching under the
+     shared cache root.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

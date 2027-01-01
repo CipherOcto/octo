@@ -671,6 +671,18 @@ explicit `E0001` diagnostic and keeps user type names program-global
   (`canonical decode error at byte N: ...`). Valid records round-trip to
   identical bytes and enable validating cached expansion manifests and other
   canonical artifacts.
+- Meta manifest cache (D473): `MetaExpansionManifest::decode_canonical`
+  strictly decodes the canonical manifest record and rejects malformed or
+  non-canonical encodings with `MetaManifestDecodeError`
+  (`Canonical`/`Structure`, empty module encodes absent module).
+  `store_meta_expansion_manifest_in` validates a manifest against a schema,
+  writes `<root>/meta-manifests/<manifest-digest>.octo-meta`, and
+  `load_meta_expansion_manifest_from` treats missing, corrupt,
+  digest-mismatched, or schema-stale entries as cache misses (invalid digest
+  arguments error). The `store_cached_meta_expansion_manifest`/
+  `load_cached_meta_expansion_manifest` wrappers resolve the shared cache root
+  through `OCTO_CACHE`/`OCTO_CACHE_DIR`/`XDG_CACHE_HOME`/`HOME` and return
+  `None` when caching is disabled.
 - Structured data-parallel map (D115): builtin
   `parallel_map(worker, count) -> List[Int]`, where `parallel_map` is a
   reserved top-level name and the first argument must be an unqualified

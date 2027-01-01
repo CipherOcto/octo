@@ -514,8 +514,9 @@ expands deterministic differential fuzzing from twelve to thirteen families
 with a `vectors` generator covering fixed-width vector operations, lane
 writes/swaps, comparisons, struct/enum vector fields, splat, and vector lists,
 and D472 adds strict canonical record/value decoding with deterministic offset
-diagnostics for cache-artifact validation, with no language or semantic
-change.
+diagnostics for cache-artifact validation, and D473 adds canonical meta
+expansion manifest decoding and schema-validated file-backed manifest caching
+under the shared cache root, with no language or semantic change.
 
 The canonical pipeline is:
 
@@ -529,7 +530,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D472 suite):
+Measured on the current host (2027-01-01, current D473 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -549,7 +550,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 662 |
+| compiler unit tests | 664 |
 | UI cases | 205 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -616,6 +617,13 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   reject malformed, truncated, non-UTF-8, overflow, and trailing input with
   `CanonicalDecodeError { offset, message }`. Keep encoder/decoder grammar in
   lockstep and update round-trip/rejection tests when adding canonical fields.
+- **Meta manifest cache entries are canonical and schema-validated (D473):**
+  `<root>/meta-manifests/<manifest-digest>.octo-meta` stores the canonical
+  manifest record encoded by `canonical_record().encode()`; decoding treats an
+  empty module string as absent, stores reject invalid manifests before
+  writing, and loads treat missing/corrupt/digest-mismatched/schema-stale
+  entries as `None` (invalid digest arguments error). Use the shared cache
+  root helper (`OCTO_CACHE`/`OCTO_CACHE_DIR`/`XDG_CACHE_HOME`/`HOME`).
 - **Meta syntax hygiene is deterministic (D463):** `MetaSyntax` carries
   kind/provenance/binders/spans with separate definition-site and call-site
   binder origins; `MetaHygiene` counters are monotonic per instance and fresh
@@ -3705,7 +3713,9 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D472 is the latest recorded slice (strict canonical record/value decoding with
+D473 is the latest recorded slice (canonical meta expansion manifest decoding
+and schema-validated file-backed manifest caching under the shared cache
+root), following D472 (strict canonical record/value decoding with
 deterministic offset diagnostics for cache-artifact validation), following D471
 (deterministic differential fuzzing expanded from twelve to thirteen families
 with a `vectors` generator for fixed-width

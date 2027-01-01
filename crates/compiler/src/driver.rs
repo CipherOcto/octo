@@ -212,6 +212,12 @@ fn exe_cache_root() -> Result<Option<PathBuf>, String> {
     Ok(None)
 }
 
+/// Shared cache root for repository cache artifacts (D473), honoring
+/// `OCTO_CACHE`/`OCTO_CACHE_DIR`/`XDG_CACHE_HOME`/`HOME` like executable caches.
+pub(crate) fn cache_root() -> Result<Option<PathBuf>, String> {
+    exe_cache_root()
+}
+
 /// Digest of the embedded runtime archive, computed once by `build.rs`.
 const EMBEDDED_RUNTIME_DIGEST: &str = env!("OCTO_RUNTIME_DIGEST");
 

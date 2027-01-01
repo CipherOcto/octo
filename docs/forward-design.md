@@ -3346,8 +3346,10 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    budgets. D472 adds strict canonical record/value decoding
    (`CanonicalRecord::decode`/`CanonicalValue::decode` with deterministic
    offset diagnostics) as the wire-validation foundation for cached manifest
-   artifacts. Quote/splice host expansion, manifest storage, and cache wiring
-   remain pending.
+   artifacts. D473 adds canonical manifest decoding and file-backed manifest
+   caching under the shared cache root (validated against the schema with
+   corrupt/stale entries treated as misses). Quote/splice host expansion and
+   compiler pipeline cache wiring remain pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree
    delimiter syntax to lexer/parser and splice positions; emit canonical
    expansion manifest; add a corpus measurement note/protocol for tokens

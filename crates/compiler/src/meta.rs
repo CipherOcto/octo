@@ -18,12 +18,16 @@
 //! deterministic hygienic binder renaming of syntax values (D466), canonical
 //! expansion manifests with content digests (D467), and deterministic manifest
 //! validation against reflection schemas (D469), and manifest construction
-//! from ordered splice requests (D470); quote/splice host expansion insertion
-//! and source syntax remain later C2.2 slices.
+//! from ordered splice requests (D470), strict canonical manifest
+//! decoding, and file-backed manifest caching under the shared cache root
+//! (D473); quote/splice host expansion insertion and source syntax remain
+//! later C2.2 slices.
+
+use std::path::{Path, PathBuf};
 
 use crate::ast::{self, TypeAnn, TypeAnnKind};
 use crate::diag::Span;
-use crate::schema::{CanonicalRecord, CanonicalValue};
+use crate::schema::{CanonicalDecodeError, CanonicalRecord, CanonicalValue};
 
 /// Version string for the deterministic pure meta evaluator (D460).
 pub const META_EVALUATOR_VERSION: &str = "octo-meta-v1";
@@ -33,6 +37,9 @@ pub const REFLECTION_SCHEMA_VERSION: &str = "octo-reflect-v1";
 
 /// Version string for the deterministic meta expansion manifest (D467).
 pub const META_EXPANSION_MANIFEST_VERSION: &str = "octo-meta-manifest-v1";
+
+/// Subdirectory of the shared cache root holding expansion manifests (D473).
+pub const META_MANIFEST_CACHE_DIR: &str = "meta-manifests";
 
 /// Top-level declaration kind recorded in the reflection schema.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -936,6 +943,341 @@ impl MetaManifestError {
             ),
         }
     }
+}
+
+/// Deterministic failure decoding a canonical expansion manifest (D473).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MetaManifestDecodeError {
+    Canonical(CanonicalDecodeError),
+    Structure(String),
+}
+
+impl MetaManifestDecodeError {
+    pub fn render(&self) -> String {
+        match self {
+            MetaManifestDecodeError::Canonical(error) => error.render(),
+            MetaManifestDecodeError::Structure(message) => {
+                format!("manifest decode error: {message}")
+            }
+        }
+    }
+}
+
+fn manifest_structure(message: impl Into<String>) -> MetaManifestDecodeError {
+    MetaManifestDecodeError::Structure(message.into())
+}
+
+fn expect_manifest_fields(
+    fields: &[(String, CanonicalValue)],
+    expected: &[&str],
+) -> Result<(), MetaManifestDecodeError> {
+    if fields.len() != expected.len() {
+        return Err(manifest_structure(format!(
+            "expected {} fields, found {}",
+            expected.len(),
+            fields.len()
+        )));
+    }
+    for (index, name) in expected.iter().enumerate() {
+        if fields[index].0 != *name {
+            return Err(manifest_structure(format!(
+                "expected field `{name}` at index {index}, found `{}`",
+                fields[index].0
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn expect_text_field<'a>(
+    value: &'a CanonicalValue,
+    field: &str,
+) -> Result<&'a str, MetaManifestDecodeError> {
+    match value {
+        CanonicalValue::Text(text) => Ok(text),
+        _ => Err(manifest_structure(format!("field `{field}` must be text"))),
+    }
+}
+
+fn expect_int_field(value: &CanonicalValue, field: &str) -> Result<i64, MetaManifestDecodeError> {
+    match value {
+        CanonicalValue::Int(int) => Ok(*int),
+        _ => Err(manifest_structure(format!(
+            "field `{field}` must be an integer"
+        ))),
+    }
+}
+
+fn expect_list_field<'a>(
+    value: &'a CanonicalValue,
+    field: &str,
+) -> Result<&'a [CanonicalValue], MetaManifestDecodeError> {
+    match value {
+        CanonicalValue::List(items) => Ok(items),
+        _ => Err(manifest_structure(format!(
+            "field `{field}` must be a list"
+        ))),
+    }
+}
+
+fn expect_record_fields<'a>(
+    value: &'a CanonicalValue,
+    what: &str,
+    expected: &[&str],
+) -> Result<&'a [(String, CanonicalValue)], MetaManifestDecodeError> {
+    match value {
+        CanonicalValue::Record(fields) => {
+            expect_manifest_fields(fields, expected).map_err(|error| match error {
+                MetaManifestDecodeError::Structure(message) => {
+                    manifest_structure(format!("{what}: {message}"))
+                }
+                other => other,
+            })?;
+            Ok(fields)
+        }
+        _ => Err(manifest_structure(format!("{what} must be a record"))),
+    }
+}
+
+fn parse_splice_position(text: &str) -> Result<MetaSplicePosition, MetaManifestDecodeError> {
+    match text {
+        "decl" => Ok(MetaSplicePosition::Decl),
+        "field" => Ok(MetaSplicePosition::Field),
+        "variant" => Ok(MetaSplicePosition::Variant),
+        "method" => Ok(MetaSplicePosition::Method),
+        other => Err(manifest_structure(format!(
+            "unknown splice position `{other}`"
+        ))),
+    }
+}
+
+fn parse_syntax_kind(text: &str) -> Result<MetaSyntaxKind, MetaManifestDecodeError> {
+    match text {
+        "decl" => Ok(MetaSyntaxKind::Decl),
+        "field" => Ok(MetaSyntaxKind::Field),
+        "variant" => Ok(MetaSyntaxKind::Variant),
+        "method" => Ok(MetaSyntaxKind::Method),
+        "expr" => Ok(MetaSyntaxKind::Expr),
+        "type" => Ok(MetaSyntaxKind::Type),
+        other => Err(manifest_structure(format!("unknown syntax kind `{other}`"))),
+    }
+}
+
+fn parse_binder_origin(text: &str) -> Result<MetaBinderOrigin, MetaManifestDecodeError> {
+    match text {
+        "definition_site" => Ok(MetaBinderOrigin::DefinitionSite),
+        "call_site" => Ok(MetaBinderOrigin::CallSite),
+        other => Err(manifest_structure(format!(
+            "unknown binder origin `{other}`"
+        ))),
+    }
+}
+
+fn decode_span_value(value: &CanonicalValue) -> Result<Span, MetaManifestDecodeError> {
+    let fields = expect_record_fields(value, "span", &["source", "line", "col"])?;
+    let source = expect_int_field(&fields[0].1, "source")?;
+    let line = expect_int_field(&fields[1].1, "line")?;
+    let col = expect_int_field(&fields[2].1, "col")?;
+    let convert = |value: i64, field: &str| {
+        u32::try_from(value)
+            .map_err(|_| manifest_structure(format!("span field `{field}` is out of range")))
+    };
+    Ok(Span {
+        source: convert(source, "source")?,
+        line: convert(line, "line")?,
+        col: convert(col, "col")?,
+    })
+}
+
+fn decode_expansion_value(
+    value: &CanonicalValue,
+) -> Result<MetaExpansion, MetaManifestDecodeError> {
+    let fields = expect_record_fields(
+        value,
+        "expansion",
+        &[
+            "position",
+            "kind",
+            "provenance",
+            "expansion_id",
+            "binders",
+            "spans",
+        ],
+    )?;
+    let position = parse_splice_position(expect_text_field(&fields[0].1, "position")?)?;
+    let kind = parse_syntax_kind(expect_text_field(&fields[1].1, "kind")?)?;
+    let provenance_text = expect_text_field(&fields[2].1, "provenance")?;
+    let expansion_id = expect_int_field(&fields[3].1, "expansion_id")?;
+    let provenance = match provenance_text {
+        "definition_site" => {
+            if expansion_id != -1 {
+                return Err(manifest_structure(
+                    "non-expansion provenance must use expansion_id -1",
+                ));
+            }
+            MetaSyntaxProvenance::DefinitionSite
+        }
+        "call_site" => {
+            if expansion_id != -1 {
+                return Err(manifest_structure(
+                    "non-expansion provenance must use expansion_id -1",
+                ));
+            }
+            MetaSyntaxProvenance::CallSite
+        }
+        "expansion" => {
+            if expansion_id < 0 {
+                return Err(manifest_structure(
+                    "expansion provenance requires a non-negative expansion_id",
+                ));
+            }
+            MetaSyntaxProvenance::Expansion(expansion_id as u64)
+        }
+        other => {
+            return Err(manifest_structure(format!("unknown provenance `{other}`")));
+        }
+    };
+    let mut binders = Vec::new();
+    for binder in expect_list_field(&fields[4].1, "binders")? {
+        let binder_fields = expect_record_fields(binder, "binder", &["name", "origin"])?;
+        binders.push(MetaSyntaxBinder {
+            name: expect_text_field(&binder_fields[0].1, "name")?.to_string(),
+            origin: parse_binder_origin(expect_text_field(&binder_fields[1].1, "origin")?)?,
+        });
+    }
+    let mut spans = Vec::new();
+    for span in expect_list_field(&fields[5].1, "spans")? {
+        spans.push(decode_span_value(span)?);
+    }
+    Ok(MetaExpansion {
+        position,
+        syntax: MetaSyntax {
+            kind,
+            provenance,
+            binders,
+            spans,
+        },
+    })
+}
+
+impl MetaExpansionManifest {
+    /// Strictly decode a canonical manifest record, rejecting malformed or
+    /// non-canonical encodings (D473).
+    pub fn decode_canonical(text: &str) -> Result<Self, MetaManifestDecodeError> {
+        let record = CanonicalRecord::decode(text).map_err(MetaManifestDecodeError::Canonical)?;
+        if record.version != META_EXPANSION_MANIFEST_VERSION {
+            return Err(manifest_structure(format!(
+                "unsupported manifest version `{}`",
+                record.version
+            )));
+        }
+        expect_manifest_fields(&record.fields, &["module", "schema_digest", "expansions"])?;
+        let module_text = expect_text_field(&record.fields[0].1, "module")?;
+        let module = if module_text.is_empty() {
+            None
+        } else {
+            Some(module_text.to_string())
+        };
+        let schema_digest = expect_text_field(&record.fields[1].1, "schema_digest")?.to_string();
+        let mut expansions = Vec::new();
+        for expansion in expect_list_field(&record.fields[2].1, "expansions")? {
+            expansions.push(decode_expansion_value(expansion)?);
+        }
+        let manifest = MetaExpansionManifest {
+            module,
+            schema_digest,
+            expansions,
+        };
+        if manifest.canonical_record().encode() != text {
+            return Err(manifest_structure("manifest encoding is not canonical"));
+        }
+        Ok(manifest)
+    }
+}
+
+fn manifest_cache_file(root: &Path, digest: &str) -> PathBuf {
+    root.join(META_MANIFEST_CACHE_DIR)
+        .join(format!("{digest}.octo-meta"))
+}
+
+fn valid_cache_digest(digest: &str) -> bool {
+    digest.len() == 32
+        && digest
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// Validate and store a manifest under an explicit cache root (D473).
+pub fn store_meta_expansion_manifest_in(
+    root: &Path,
+    manifest: &MetaExpansionManifest,
+    schema: &ReflectionSchema,
+) -> Result<PathBuf, String> {
+    manifest
+        .validate_against(schema)
+        .map_err(|error| format!("invalid manifest: {}", error.render()))?;
+    let digest = manifest.digest_hex();
+    let path = manifest_cache_file(root, &digest);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("failed to create manifest cache directory: {error}"))?;
+    }
+    let text = manifest.canonical_record().encode();
+    std::fs::write(&path, text)
+        .map_err(|error| format!("failed to write manifest cache entry: {error}"))?;
+    Ok(path)
+}
+
+/// Load and validate a cached manifest from an explicit cache root; missing,
+/// corrupt, digest-mismatched, or schema-stale entries are cache misses (D473).
+pub fn load_meta_expansion_manifest_from(
+    root: &Path,
+    schema: &ReflectionSchema,
+    digest: &str,
+) -> Result<Option<MetaExpansionManifest>, String> {
+    if !valid_cache_digest(digest) {
+        return Err(format!("invalid manifest cache digest `{digest}`"));
+    }
+    let path = manifest_cache_file(root, digest);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("failed to read manifest cache entry: {error}")),
+    };
+    let Ok(manifest) = MetaExpansionManifest::decode_canonical(&text) else {
+        return Ok(None);
+    };
+    if manifest.digest_hex() != digest {
+        return Ok(None);
+    }
+    if manifest.validate_against(schema).is_err() {
+        return Ok(None);
+    }
+    Ok(Some(manifest))
+}
+
+/// Store a validated manifest under the shared cache root; returns `None` when
+/// caching is disabled (D473).
+pub fn store_cached_meta_expansion_manifest(
+    manifest: &MetaExpansionManifest,
+    schema: &ReflectionSchema,
+) -> Result<Option<PathBuf>, String> {
+    let Some(root) = crate::driver::cache_root()? else {
+        return Ok(None);
+    };
+    store_meta_expansion_manifest_in(&root, manifest, schema).map(Some)
+}
+
+/// Load a validated manifest from the shared cache root; returns `None` when
+/// caching is disabled or the entry is missing/stale/corrupt (D473).
+pub fn load_cached_meta_expansion_manifest(
+    schema: &ReflectionSchema,
+    digest: &str,
+) -> Result<Option<MetaExpansionManifest>, String> {
+    let Some(root) = crate::driver::cache_root()? else {
+        return Ok(None);
+    };
+    load_meta_expansion_manifest_from(&root, schema, digest)
 }
 
 fn expansion_value(expansion: &MetaExpansion) -> CanonicalValue {
@@ -2246,6 +2588,272 @@ mod tests {
             .expect("empty manifest builds");
         assert!(empty.expansions.is_empty());
         assert_eq!(empty.schema_digest, schema.digest_hex());
+    }
+
+    #[test]
+    fn meta_manifest_canonical_decoding_round_trips_and_rejects_malformed() {
+        let manifest = MetaExpansionManifest {
+            module: Some("app".to_string()),
+            schema_digest: "0123456789abcdef0123456789abcdef".to_string(),
+            expansions: vec![
+                MetaExpansion {
+                    position: MetaSplicePosition::Decl,
+                    syntax: MetaSyntax {
+                        kind: MetaSyntaxKind::Decl,
+                        provenance: MetaSyntaxProvenance::DefinitionSite,
+                        binders: vec![MetaSyntaxBinder {
+                            name: "__octo_def_x_1".to_string(),
+                            origin: MetaBinderOrigin::DefinitionSite,
+                        }],
+                        spans: vec![Span::new(2, 3)],
+                    },
+                },
+                MetaExpansion {
+                    position: MetaSplicePosition::Field,
+                    syntax: MetaSyntax {
+                        kind: MetaSyntaxKind::Field,
+                        provenance: MetaSyntaxProvenance::Expansion(4),
+                        binders: Vec::new(),
+                        spans: vec![Span::new(7, 1), Span::new(9, 2)],
+                    },
+                },
+            ],
+        };
+        let encoded = manifest.canonical_record().encode();
+        assert_eq!(
+            MetaExpansionManifest::decode_canonical(&encoded).expect("manifest decodes"),
+            manifest
+        );
+        let empty = MetaExpansionManifest {
+            module: None,
+            schema_digest: "0123456789abcdef0123456789abcdef".to_string(),
+            expansions: Vec::new(),
+        };
+        let empty_encoded = empty.canonical_record().encode();
+        assert_eq!(
+            MetaExpansionManifest::decode_canonical(&empty_encoded).expect("empty decodes"),
+            empty
+        );
+
+        let fields = manifest.canonical_record().fields.clone();
+        let wrong_version = CanonicalRecord::new("octo-meta-v2", fields.clone()).encode();
+        let error = MetaExpansionManifest::decode_canonical(&wrong_version)
+            .expect_err("unsupported version rejected");
+        assert!(
+            error
+                .render()
+                .contains("unsupported manifest version `octo-meta-v2`")
+        );
+
+        let mut swapped = fields.clone();
+        swapped.swap(0, 1);
+        let swapped_text = CanonicalRecord::new(META_EXPANSION_MANIFEST_VERSION, swapped).encode();
+        let error = MetaExpansionManifest::decode_canonical(&swapped_text)
+            .expect_err("field order rejected");
+        assert!(
+            error
+                .render()
+                .contains("expected field `module` at index 0")
+        );
+
+        let short =
+            CanonicalRecord::new(META_EXPANSION_MANIFEST_VERSION, fields[..2].to_vec()).encode();
+        let error =
+            MetaExpansionManifest::decode_canonical(&short).expect_err("short field list rejected");
+        assert!(error.render().contains("expected 3 fields, found 2"));
+
+        let mut bad_module = fields.clone();
+        bad_module[0].1 = CanonicalValue::Int(1);
+        let error = MetaExpansionManifest::decode_canonical(
+            &CanonicalRecord::new(META_EXPANSION_MANIFEST_VERSION, bad_module).encode(),
+        )
+        .expect_err("non-text module rejected");
+        assert!(error.render().contains("field `module` must be text"));
+
+        let mut bad_expansions = fields.clone();
+        bad_expansions[2].1 = CanonicalValue::Bool(true);
+        let error = MetaExpansionManifest::decode_canonical(
+            &CanonicalRecord::new(META_EXPANSION_MANIFEST_VERSION, bad_expansions).encode(),
+        )
+        .expect_err("non-list expansions rejected");
+        assert!(error.render().contains("field `expansions` must be a list"));
+
+        let mut bad_position_fields = fields.clone();
+        if let CanonicalValue::List(items) = &mut bad_position_fields[2].1 {
+            if let CanonicalValue::Record(expansion_fields) = &mut items[0] {
+                expansion_fields[0].1 = CanonicalValue::Text("bogus".to_string());
+            }
+        }
+        let error = MetaExpansionManifest::decode_canonical(
+            &CanonicalRecord::new(META_EXPANSION_MANIFEST_VERSION, bad_position_fields).encode(),
+        )
+        .expect_err("unknown position rejected");
+        assert!(error.render().contains("unknown splice position `bogus`"));
+
+        let mut bad_kind_fields = fields.clone();
+        if let CanonicalValue::List(items) = &mut bad_kind_fields[2].1 {
+            if let CanonicalValue::Record(expansion_fields) = &mut items[0] {
+                expansion_fields[1].1 = CanonicalValue::Text("bogus".to_string());
+            }
+        }
+        let error = MetaExpansionManifest::decode_canonical(
+            &CanonicalRecord::new(META_EXPANSION_MANIFEST_VERSION, bad_kind_fields).encode(),
+        )
+        .expect_err("unknown kind rejected");
+        assert!(error.render().contains("unknown syntax kind `bogus`"));
+
+        let mut bad_provenance_fields = fields.clone();
+        if let CanonicalValue::List(items) = &mut bad_provenance_fields[2].1 {
+            if let CanonicalValue::Record(expansion_fields) = &mut items[0] {
+                expansion_fields[3].1 = CanonicalValue::Int(5);
+            }
+        }
+        let error = MetaExpansionManifest::decode_canonical(
+            &CanonicalRecord::new(META_EXPANSION_MANIFEST_VERSION, bad_provenance_fields).encode(),
+        )
+        .expect_err("non-expansion provenance with id rejected");
+        assert!(
+            error
+                .render()
+                .contains("non-expansion provenance must use expansion_id -1")
+        );
+
+        let mut bad_expansion_id_fields = fields.clone();
+        if let CanonicalValue::List(items) = &mut bad_expansion_id_fields[2].1 {
+            if let CanonicalValue::Record(expansion_fields) = &mut items[1] {
+                expansion_fields[3].1 = CanonicalValue::Int(-2);
+            }
+        }
+        let error = MetaExpansionManifest::decode_canonical(
+            &CanonicalRecord::new(META_EXPANSION_MANIFEST_VERSION, bad_expansion_id_fields)
+                .encode(),
+        )
+        .expect_err("negative expansion id rejected");
+        assert!(
+            error
+                .render()
+                .contains("expansion provenance requires a non-negative expansion_id")
+        );
+
+        let mut bad_origin_fields = fields.clone();
+        if let CanonicalValue::List(items) = &mut bad_origin_fields[2].1 {
+            if let CanonicalValue::Record(expansion_fields) = &mut items[0] {
+                if let CanonicalValue::List(binders) = &mut expansion_fields[4].1 {
+                    if let CanonicalValue::Record(binder_fields) = &mut binders[0] {
+                        binder_fields[1].1 = CanonicalValue::Text("elsewhere".to_string());
+                    }
+                }
+            }
+        }
+        let error = MetaExpansionManifest::decode_canonical(
+            &CanonicalRecord::new(META_EXPANSION_MANIFEST_VERSION, bad_origin_fields).encode(),
+        )
+        .expect_err("unknown binder origin rejected");
+        assert!(error.render().contains("unknown binder origin `elsewhere`"));
+
+        let mut bad_span_fields = fields.clone();
+        if let CanonicalValue::List(items) = &mut bad_span_fields[2].1 {
+            if let CanonicalValue::Record(expansion_fields) = &mut items[0] {
+                if let CanonicalValue::List(spans) = &mut expansion_fields[5].1 {
+                    if let CanonicalValue::Record(span_fields) = &mut spans[0] {
+                        span_fields[1].1 = CanonicalValue::Int(-3);
+                    }
+                }
+            }
+        }
+        let error = MetaExpansionManifest::decode_canonical(
+            &CanonicalRecord::new(META_EXPANSION_MANIFEST_VERSION, bad_span_fields).encode(),
+        )
+        .expect_err("out-of-range span rejected");
+        assert!(error.render().contains("span field `line` is out of range"));
+
+        let truncated = &encoded[..encoded.len() - 2];
+        let error = MetaExpansionManifest::decode_canonical(truncated)
+            .expect_err("truncated manifest rejected");
+        assert!(error.render().contains("canonical decode error"));
+    }
+
+    #[test]
+    fn meta_manifest_cache_stores_loads_and_rejects_stale_or_corrupt_entries() {
+        let root =
+            std::env::temp_dir().join(format!("octo-d473-meta-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let schema = reflect_program(
+            &parse("module app\npub struct Point:\n    x: Int\n"),
+            Some("app"),
+        );
+        let other_schema = reflect_program(
+            &parse("module app\npub struct Point:\n    x: Int\n    y: Bool\n"),
+            Some("app"),
+        );
+        let manifest = MetaExpansionManifest {
+            module: Some("app".to_string()),
+            schema_digest: schema.digest_hex(),
+            expansions: vec![MetaExpansion {
+                position: MetaSplicePosition::Decl,
+                syntax: MetaSyntax {
+                    kind: MetaSyntaxKind::Decl,
+                    provenance: MetaSyntaxProvenance::Expansion(0),
+                    binders: vec![MetaSyntaxBinder {
+                        name: "__octo_def_x_1".to_string(),
+                        origin: MetaBinderOrigin::DefinitionSite,
+                    }],
+                    spans: vec![Span::new(1, 1)],
+                },
+            }],
+        };
+        let digest = manifest.digest_hex();
+        let path =
+            store_meta_expansion_manifest_in(&root, &manifest, &schema).expect("manifest stores");
+        assert!(path.ends_with(format!("{digest}.octo-meta")));
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("cache file reads"),
+            manifest.canonical_record().encode()
+        );
+        assert_eq!(
+            load_meta_expansion_manifest_from(&root, &schema, &digest).expect("lookup succeeds"),
+            Some(manifest.clone())
+        );
+        assert_eq!(
+            load_meta_expansion_manifest_from(&root, &other_schema, &digest)
+                .expect("stale lookup succeeds"),
+            None
+        );
+        assert_eq!(
+            load_meta_expansion_manifest_from(&root, &schema, "00000000000000000000000000000000")
+                .expect("missing lookup succeeds"),
+            None
+        );
+        let error = load_meta_expansion_manifest_from(&root, &schema, "not-a-digest")
+            .expect_err("invalid digest rejected");
+        assert!(error.contains("invalid manifest cache digest"));
+
+        std::fs::write(&path, "garbage").expect("corrupt write");
+        assert_eq!(
+            load_meta_expansion_manifest_from(&root, &schema, &digest)
+                .expect("corrupt lookup succeeds"),
+            None
+        );
+
+        let other_digest = "11111111111111111111111111111111";
+        let wrong_path = manifest_cache_file(&root, other_digest);
+        std::fs::write(&wrong_path, manifest.canonical_record().encode())
+            .expect("mismatched digest write");
+        assert_eq!(
+            load_meta_expansion_manifest_from(&root, &schema, other_digest)
+                .expect("digest-mismatched lookup succeeds"),
+            None
+        );
+
+        let mut bad_manifest = manifest.clone();
+        bad_manifest.expansions[0].position = MetaSplicePosition::Field;
+        let bad_digest = bad_manifest.digest_hex();
+        let error = store_meta_expansion_manifest_in(&root, &bad_manifest, &schema)
+            .expect_err("invalid manifest rejected");
+        assert!(error.contains("invalid manifest: manifest expansion 0"));
+        assert!(!manifest_cache_file(&root, &bad_digest).exists());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

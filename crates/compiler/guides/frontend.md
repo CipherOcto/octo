@@ -32,6 +32,13 @@
   parse the same wire format and reject malformed/truncated/trailing input with
   `CanonicalDecodeError { offset, message }`; keep the encoder and decoder
   grammar in lockstep and cover both with round-trip and rejection tests.
+- **Meta manifest cache semantics (D473):**
+  `MetaExpansionManifest::decode_canonical` rejects malformed/non-canonical
+  records and treats an empty module string as absent. Cache entries live at
+  `<root>/meta-manifests/<manifest-digest>.octo-meta`, are validated against
+  the schema before storing, and missing/corrupt/digest-mismatched/stale
+  entries load as `None`; resolve roots through the shared cache helper rather
+  than new environment variables.
 - **Pure meta evaluator foundation (D460):** `meta.rs` owns
   `MetaExpr`/`MetaValue`/`MetaLimits`/`MetaError` and `evaluate_meta`.
   Evaluation is deterministic, uses checked 64-bit arithmetic and

@@ -524,7 +524,10 @@ value encoding/decoding (`octo-meta-value-v1`) with strict structure
 diagnostics, and D476 adds arity/type-checked meta string builtins (`to_str`,
 `contains`), and D477 adds file-backed canonical meta value caching under the
 shared cache root with digest-keyed `meta-values/*.octo-value` entries and
-miss handling, with no language or semantic change.
+miss handling, and D478 expands deterministic differential fuzzing from
+fourteen to fifteen families with an `operators` generator covering custom
+binary/unary/comparison operator methods, compound assignments, and reverse
+operators, with no language or semantic change.
 
 The canonical pipeline is:
 
@@ -538,7 +541,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D477 suite):
+Measured on the current host (2027-01-01, current D478 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -3472,10 +3475,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   cached symbolic reads for the list base, including summary constant writes
   passed through `apply_constant_list_write`. Parameter-backed nested list
   element conflict shapes remain conservative `unknown`.
-- **Differential-fuzz families (D405/D450/D451/D457/D464/D468/D471/D474):**
-  `FuzzFamily::ALL` now has fourteen deterministic families (`scalar`,
+- **Differential-fuzz families
+  (D405/D450/D451/D457/D464/D468/D471/D474/D478):**
+  `FuzzFamily::ALL` now has fifteen deterministic families (`scalar`,
   `structs`, `enums`, `generics`, `contracts`, `traits`, `patterns`,
-  `aggregates`, `parallel`, `nested`, `strings`, `tuples`, `vectors`, `loops`);
+  `aggregates`, `parallel`, `nested`, `strings`, `tuples`, `vectors`, `loops`,
+  `operators`);
   keep
   generators valid for
   every level and seed, keep `octo-fuzz-v1` token parsing and the expanded
@@ -3493,7 +3498,11 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   `Option[List[Int]]`, `Result[List[Str], List[Int]]`,
   `Option[Result[List[Int], Str]]`, `Result[Option[Str], List[Int]]`,
   `Option[Result[List[Str], Option[List[Int]]]]`, and list rows over the
-  result shapes, binding affine list/result clones before consumption.
+  result shapes, binding affine list/result clones before consumption; the
+  `operators` generator (D478) covers custom
+  `op_add`/`op_sub`/`op_mul`/`op_neg`/`op_eq` operator methods,
+  `op_iadd`/`op_isub` compound assignments, `op_radd`/`op_rsub` reverse
+  operators, and a second `Offset` owner struct with small operands.
 - **Nested enum-shaped `Str`/`Option[Str]` side pitfalls (D452):** keep
   `OptionStrResult`/`OptionStrResultOption` class arms before generic
   enum-shaped `EnumOption`/`EnumResult` arms in `abi.rs`, `machine_ir.rs`,
@@ -3735,11 +3744,15 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D477 is the latest recorded slice (file-backed canonical meta value caching
-under the shared cache root with digest-keyed `meta-values/*.octo-value`
-entries and miss handling for missing/corrupt/digest-mismatched files),
-following D476 (arity/type-checked meta string builtins `to_str` and
-`contains`), following D475 (canonical meta value encoding/decoding under
+D478 is the latest recorded slice (deterministic differential fuzzing
+expanded from fourteen to fifteen families with an `operators` generator
+covering custom binary/unary/comparison operator methods, compound
+assignments, and reverse operators), following D477 (file-backed canonical
+meta value caching under the shared cache root with digest-keyed
+`meta-values/*.octo-value` entries and miss handling for
+missing/corrupt/digest-mismatched files), following D476 (arity/type-checked
+meta string builtins `to_str` and `contains`), following D475 (canonical
+meta value encoding/decoding under
 `octo-meta-value-v1` with strict structure diagnostics), following D474
 (deterministic differential fuzzing expanded from thirteen to fourteen families
 with a `loops` generator for contract-annotated while loops, break/continue,

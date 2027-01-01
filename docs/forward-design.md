@@ -4571,7 +4571,11 @@ stabilizes.
    by adding the `loops` generator covering contract-annotated `while` loops
    with invariants, `continue`/`break` inside loops, nested loops, `for` range
    and list loops, `mut ref` method loop mutation, and early-exit list scans
-   across levels 0–3.
+   across levels 0–3. D478 expands deterministic fuzzing from fourteen to
+   fifteen families by adding the `operators` generator covering custom
+   `op_add`/`op_sub`/`op_mul`/`op_neg`/`op_eq` operator methods,
+   `op_iadd`/`op_isub` compound assignments, `op_radd`/`op_rsub` reverse
+   operators, and a second owner struct across levels 0–3.
 4. **C10.4 benchmark and gate discipline.** Keep baseline harness timings in
    `docs/benchmarks.md`; add measured comparisons before any optimizer/profile
    claim; keep Clang 19/20/23 matrix marker and generated counts refreshed

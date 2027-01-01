@@ -1805,10 +1805,11 @@ enum FuzzFamily {
     Tuples,
     Vectors,
     Loops,
+    Operators,
 }
 
 impl FuzzFamily {
-    const ALL: [FuzzFamily; 14] = [
+    const ALL: [FuzzFamily; 15] = [
         FuzzFamily::Scalar,
         FuzzFamily::Structs,
         FuzzFamily::Enums,
@@ -1823,6 +1824,7 @@ impl FuzzFamily {
         FuzzFamily::Tuples,
         FuzzFamily::Vectors,
         FuzzFamily::Loops,
+        FuzzFamily::Operators,
     ];
 
     fn name(self) -> &'static str {
@@ -1841,6 +1843,7 @@ impl FuzzFamily {
             FuzzFamily::Tuples => "tuples",
             FuzzFamily::Vectors => "vectors",
             FuzzFamily::Loops => "loops",
+            FuzzFamily::Operators => "operators",
         }
     }
 
@@ -1864,6 +1867,7 @@ impl FuzzFamily {
             FuzzFamily::Tuples => 0xcccc_cccc_cccc_cccc,
             FuzzFamily::Vectors => 0xdddd_dddd_dddd_dddd,
             FuzzFamily::Loops => 0xeeee_eeee_eeee_eeee,
+            FuzzFamily::Operators => 0xffff_ffff_ffff_ffff,
         }
     }
 }
@@ -1906,7 +1910,7 @@ impl FuzzCase {
             .map_err(|_| format!("invalid fuzz replay index `{}` in `{token}`", parts[2]))?;
         let family = FuzzFamily::parse(parts[3]).ok_or_else(|| {
             format!(
-                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel, nested, strings, tuples, vectors, loops)",
+                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel, nested, strings, tuples, vectors, loops, operators)",
                 parts[3]
             )
         })?;
@@ -2252,6 +2256,7 @@ fn generate_case_source(case: &FuzzCase) -> String {
         FuzzFamily::Tuples => generate_tuple_family(&mut rng, case.level),
         FuzzFamily::Vectors => generate_vector_family(&mut rng, case.level),
         FuzzFamily::Loops => generate_loops_family(&mut rng, case.level),
+        FuzzFamily::Operators => generate_operator_family(&mut rng, case.level),
     }
 }
 
@@ -2740,6 +2745,55 @@ fn generate_loops_family(rng: &mut FuzzRng, level: u32) -> String {
         let _ = writeln!(
             out,
             "    print(nested_break(4))\n    zeros: List[Int] = [x, y, 0, x + y]\n    print(sum_until_zero(zeros))"
+        );
+    }
+    out
+}
+
+fn generate_operator_family(rng: &mut FuzzRng, level: u32) -> String {
+    let x = rng.below(7) + 1;
+    let y = rng.below(7) + 1;
+    let a = rng.below(5) + 1;
+    let b = rng.below(5) + 1;
+    let mut out = String::new();
+    out.push_str(
+        "struct Vec2:\n    x: Int\n    y: Int\n\ndef Vec2.op_add(self: ref Vec2, other: ref Vec2) -> Vec2:\n    return Vec2(self.x + other.x, self.y + other.y)\n\ndef Vec2.op_eq(self: ref Vec2, other: ref Vec2) -> Bool:\n    return self.x == other.x and self.y == other.y\n",
+    );
+    if level >= 1 {
+        out.push_str(
+            "\ndef Vec2.op_sub(self: ref Vec2, other: ref Vec2) -> Vec2:\n    return Vec2(self.x - other.x, self.y - other.y)\n\ndef Vec2.op_neg(self: ref Vec2) -> Vec2:\n    return Vec2(-self.x, -self.y)\n",
+        );
+    }
+    if level >= 2 {
+        out.push_str(
+            "\ndef Vec2.op_mul(self: ref Vec2, other: ref Vec2) -> Vec2:\n    return Vec2(self.x * other.x, self.y * other.y)\n\ndef Vec2.op_iadd(self: mut ref Vec2, other: ref Vec2) -> None:\n    self.x = self.x + other.x\n    self.y = self.y + other.y\n\ndef Vec2.op_isub(self: mut ref Vec2, other: ref Vec2) -> None:\n    self.x = self.x - other.x\n    self.y = self.y - other.y\n",
+        );
+    }
+    if level >= 3 {
+        out.push_str(
+            "\ndef Vec2.op_radd(self: ref Vec2, left: Int) -> Int:\n    return left + self.x + self.y\n\ndef Vec2.op_rsub(self: ref Vec2, left: Int) -> Int:\n    return left - self.x - self.y\n\nstruct Offset:\n    dx: Int\n\ndef Offset.op_add(self: ref Offset, other: ref Offset) -> Offset:\n    return Offset(self.dx + other.dx)\n\ndef Offset.op_iadd(self: mut ref Offset, other: ref Offset) -> None:\n    self.dx = self.dx + other.dx\n",
+        );
+    }
+    let _ = writeln!(
+        out,
+        "def main():\n    p = Vec2({x}, {y})\n    q = Vec2({a}, {b})\n    s = p + q\n    print(s.x)\n    print(s.y)\n    print(p == q)\n    print(p == p)"
+    );
+    if level >= 1 {
+        let _ = writeln!(
+            out,
+            "    d = p - q\n    print(d.x)\n    print(d.y)\n    n = -q\n    print(n.x + n.y)"
+        );
+    }
+    if level >= 2 {
+        let _ = writeln!(
+            out,
+            "    m = p * q\n    print(m.x + m.y)\n    acc = Vec2(1, 2)\n    acc += q\n    print(acc.x)\n    print(acc.y)\n    acc -= p\n    print(acc.x + acc.y)"
+        );
+    }
+    if level >= 3 {
+        let _ = writeln!(
+            out,
+            "    print({a} + p)\n    print({b} - q)\n    o1 = Offset({x})\n    o2 = Offset({y})\n    o3 = o1 + o2\n    print(o3.dx)\n    o1 += o2\n    print(o1.dx)"
         );
     }
     out
@@ -4548,6 +4602,7 @@ mod tests {
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:tuples:3").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:vectors:3").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:loops:3").is_ok());
+        assert!(FuzzCase::parse("octo-fuzz-v1:1:0:operators:3").is_ok());
         let error = FuzzCase::parse("octo-fuzz-v1:1:0:nope:2").unwrap_err();
         assert!(error.contains("traits, patterns"), "{error}");
     }

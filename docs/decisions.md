@@ -23232,3 +23232,15 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 668 passing (new `meta_value_cache_stores_loads_and_rejects_corrupt_or_mismatched_entries` covers store/load, missing/invalid digests, corrupt files, and digest mismatches, plus existing meta/schema tests).
 - **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline cache wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` meta-value-cache paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D478 — Operator differential fuzz family — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add a fifteenth deterministic differential-fuzz family `operators` (salt `0xffff_ffff_ffff_ffff`) across levels 0–3.
+  - Cover custom `Vec2`/`Offset` operator methods: `op_add`, `op_sub`, `op_mul`, `op_neg`, `op_eq`, `op_iadd`, `op_isub`, `op_radd`, and `op_rsub`, keeping literal operands small so checked arithmetic never traps.
+  - Keep `octo-fuzz-v1` replay tokens (`octo-fuzz-v1:59:0:operators:3`), level-scoped source growth, the unknown-family error list, and the `differential`/`differential-fuzz` replay suites in sync.
+  - No language, pipeline, backend, ABI, or CLI behavior change.
+- **Implementation:** `crates/devtool/src/lib.rs` adds `FuzzFamily::Operators`, its salt/name/dispatch/error-list entries, and `generate_operator_family`; `crates/devtool/tests/devtool.rs` adds the replay token.
+- **Tests:** devtool integration suite green (new `octo-fuzz-v1:59:0:operators:3` replay across engines plus existing fourteen families), compiler unit tests unchanged at 668, and the workspace/Clang matrix gates green.
+- **Non-goals kept:** no new language syntax, proof/optimizer change, backend/ABI change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/forward-design.md` §14 C10.3 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, fuzz-family pitfall, and immediate next slice, `crates/devtool/guides/tooling.md` family list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

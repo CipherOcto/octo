@@ -1319,7 +1319,11 @@ semantics, tests, and measurements.
      structure diagnostics for meta-value caches, and D476 adds arity/type
      checked meta string builtins (`to_str`, `contains`), and D477 adds
      canonical meta value caching under the shared cache root with digest-keyed
-     `meta-values/*.octo-value` entries and miss handling.
+     `meta-values/*.octo-value` entries and miss handling, and D478 expands
+     deterministic differential fuzzing from fourteen to fifteen families with
+     an `operators` generator covering custom
+     binary/unary/comparison operator methods, compound assignments, and
+     reverse operators.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

@@ -3343,7 +3343,10 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    before ordered position/kind checks). D470 adds manifest construction from
    ordered splice requests (`build_meta_expansion_manifest`) under one
    evaluator with schema context, shared hygiene counters, and cumulative
-   budgets. Quote/splice host expansion, manifest storage, and cache wiring
+   budgets. D472 adds strict canonical record/value decoding
+   (`CanonicalRecord::decode`/`CanonicalValue::decode` with deterministic
+   offset diagnostics) as the wire-validation foundation for cached manifest
+   artifacts. Quote/splice host expansion, manifest storage, and cache wiring
    remain pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree
    delimiter syntax to lexer/parser and splice positions; emit canonical

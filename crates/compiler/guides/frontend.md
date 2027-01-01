@@ -28,7 +28,10 @@
   spellings, visibility, spans, and declared attributes only; exclude
   function/test bodies, constant expressions, and contract clauses. Do not
   change field order or version without a decision and updated digest
-  snapshots.
+  snapshots. `CanonicalRecord::decode`/`CanonicalValue::decode` (D472) strictly
+  parse the same wire format and reject malformed/truncated/trailing input with
+  `CanonicalDecodeError { offset, message }`; keep the encoder and decoder
+  grammar in lockstep and cover both with round-trip and rejection tests.
 - **Pure meta evaluator foundation (D460):** `meta.rs` owns
   `MetaExpr`/`MetaValue`/`MetaLimits`/`MetaError` and `evaluate_meta`.
   Evaluation is deterministic, uses checked 64-bit arithmetic and

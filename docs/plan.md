@@ -1307,7 +1307,9 @@ semantics, tests, and measurements.
      and cumulative budgets, and D471 expands deterministic differential
      fuzzing from twelve to thirteen families with a `vectors` generator
      covering fixed-width vector operations, lane writes/swaps, comparisons,
-     struct/enum vector fields, splat, and vector lists.
+     struct/enum vector fields, splat, and vector lists, and D472 adds strict
+     canonical record/value decoding with deterministic offset diagnostics for
+     cache-artifact validation.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

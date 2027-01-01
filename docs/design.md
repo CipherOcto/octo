@@ -662,6 +662,15 @@ explicit `E0001` diagnostic and keeps user type names program-global
   accepted splice becomes a `MetaExpansion` in request order, and the returned
   manifest carries the schema digest; splice errors propagate with their
   deterministic stacks, and repeat calls are identical.
+- Canonical record decoding (D472): `CanonicalRecord::decode` and
+  `CanonicalValue::decode` strictly parse the versioned canonical wire format
+  (`v:<len>:<version>;`, `i:`, `b:`, `s:`, `x:`, `l:`, `r:` with `f:` fields)
+  and reject malformed tags, bad lengths, invalid integers/booleans/hex/UTF-8,
+  truncated input, and trailing bytes with deterministic
+  `CanonicalDecodeError { offset, message }` rendering
+  (`canonical decode error at byte N: ...`). Valid records round-trip to
+  identical bytes and enable validating cached expansion manifests and other
+  canonical artifacts.
 - Structured data-parallel map (D115): builtin
   `parallel_map(worker, count) -> List[Int]`, where `parallel_map` is a
   reserved top-level name and the first argument must be an unqualified

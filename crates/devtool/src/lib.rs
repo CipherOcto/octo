@@ -1803,10 +1803,11 @@ enum FuzzFamily {
     Nested,
     Strings,
     Tuples,
+    Vectors,
 }
 
 impl FuzzFamily {
-    const ALL: [FuzzFamily; 12] = [
+    const ALL: [FuzzFamily; 13] = [
         FuzzFamily::Scalar,
         FuzzFamily::Structs,
         FuzzFamily::Enums,
@@ -1819,6 +1820,7 @@ impl FuzzFamily {
         FuzzFamily::Nested,
         FuzzFamily::Strings,
         FuzzFamily::Tuples,
+        FuzzFamily::Vectors,
     ];
 
     fn name(self) -> &'static str {
@@ -1835,6 +1837,7 @@ impl FuzzFamily {
             FuzzFamily::Nested => "nested",
             FuzzFamily::Strings => "strings",
             FuzzFamily::Tuples => "tuples",
+            FuzzFamily::Vectors => "vectors",
         }
     }
 
@@ -1856,6 +1859,7 @@ impl FuzzFamily {
             FuzzFamily::Nested => 0xaaaa_aaaa_aaaa_aaaa,
             FuzzFamily::Strings => 0xbbbb_bbbb_bbbb_bbbb,
             FuzzFamily::Tuples => 0xcccc_cccc_cccc_cccc,
+            FuzzFamily::Vectors => 0xdddd_dddd_dddd_dddd,
         }
     }
 }
@@ -1898,7 +1902,7 @@ impl FuzzCase {
             .map_err(|_| format!("invalid fuzz replay index `{}` in `{token}`", parts[2]))?;
         let family = FuzzFamily::parse(parts[3]).ok_or_else(|| {
             format!(
-                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel, nested, strings, tuples)",
+                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel, nested, strings, tuples, vectors)",
                 parts[3]
             )
         })?;
@@ -2242,6 +2246,7 @@ fn generate_case_source(case: &FuzzCase) -> String {
         FuzzFamily::Nested => generate_nested_family(&mut rng, case.level),
         FuzzFamily::Strings => generate_strings_family(&mut rng, case.level),
         FuzzFamily::Tuples => generate_tuple_family(&mut rng, case.level),
+        FuzzFamily::Vectors => generate_vector_family(&mut rng, case.level),
     }
 }
 
@@ -2633,6 +2638,55 @@ fn generate_tuple_family(rng: &mut FuzzRng, level: u32) -> String {
         let _ = writeln!(
             out,
             "    rows: List[(Int, Int)] = [(x, y), (x + 1, y + 1), ({c0}, {c1})]\n    print(pair_list(rows))\n    ot: Option[(Int, Int)] = Some((x, y))\n    print(opt_tuple(ot))\n    none_t: Option[(Int, Int)] = None\n    print(opt_tuple(none_t))"
+        );
+    }
+    out
+}
+
+fn generate_vector_family(rng: &mut FuzzRng, level: u32) -> String {
+    let x = rng.below(9) + 1;
+    let y = rng.below(9) + 1;
+    let c0 = rng.below(9) + 1;
+    let c1 = rng.below(9) + 1;
+    let mut out = String::new();
+    out.push_str(
+        "def sum_lanes(v: Vector[Int, 4]) -> Int:\n    return v.reduce_add()\n\ndef neg_max(v: Vector[Int, 4]) -> Int:\n    return (-v).reduce_max()\n\ndef scale_sum(v: Vector[Int, 4], k: Int) -> Int:\n    return (v * Vector.splat(k)).reduce_add()\n",
+    );
+    if level >= 1 {
+        out.push_str(
+            "\ndef set_lane(v: mut ref Vector[Int, 4], i: Int, x: Int):\n    v[i] = x\n\ndef add_lane(v: mut ref Vector[Int, 4], i: Int, x: Int):\n    v[i] += x\n\ndef swap_lanes(v: mut ref Vector[Int, 4]):\n    v[0], v[3] = v[3], v[0]\n",
+        );
+    }
+    if level >= 2 {
+        out.push_str(
+            "\nstruct VBox:\n    lanes: Vector[Int, 4]\n    tag: Int\n\ndef vbox_score(b: ref VBox) -> Int:\n    lanes: Vector[Int, 4] = b.lanes\n    return lanes.reduce_add() + b.tag\n\nenum VShape:\n    Empty\n    Lane(Vector[Int, 4])\n\ndef shape_score(s: VShape) -> Int:\n    match s:\n        case VShape.Empty:\n            return 0\n        case VShape.Lane(row):\n            return row.reduce_max()\n",
+        );
+    }
+    if level >= 3 {
+        out.push_str(
+            "\ndef vector_list_sum(xs: ref List[Vector[Int, 4]]) -> Int:\n    total = 0\n    for i in 0..len(xs):\n        row: Vector[Int, 4] = xs[i]\n        total = total + row.reduce_add()\n    return total\n\ndef mask_weight(m: Vector[Bool, 4]) -> Int:\n    n = 0\n    if m[0]:\n        n = n + 1\n    if m[1]:\n        n = n + 2\n    if m[2]:\n        n = n + 4\n    if m[3]:\n        n = n + 8\n    return n\n",
+        );
+    }
+    let _ = writeln!(
+        out,
+        "def main():\n    x: Int = {x}\n    y: Int = {y}\n    a: Vector[Int, 4] = [x, y, {c0}, {c1}]\n    b: Vector[Int, 4] = [y, {c0}, {c1}, x]\n    print(a.len())\n    print(a.reduce_add())\n    print(a.reduce_min())\n    print(b.reduce_max())\n    print(sum_lanes(a))\n    print(neg_max(a))\n    print(scale_sum(b, x))\n    print((a + b).reduce_max())\n    print(a.min(b).reduce_min())\n    print(a.max(b).reduce_max())\n    print(a.reverse().reduce_add())"
+    );
+    if level >= 1 {
+        let _ = writeln!(
+            out,
+            "    v: Vector[Int, 4] = [x, y, {c0}, {c1}]\n    set_lane(v, 1, x + y)\n    add_lane(v, 2, {c0})\n    print(v[0])\n    print(v[1])\n    print(v[2])\n    print(v[3])\n    swap_lanes(v)\n    print(v[0])\n    print(v[3])\n    m: Vector[Bool, 4] = a < b\n    print(m[0])\n    print(m[1])\n    print(m[2])\n    print(m[3])"
+        );
+    }
+    if level >= 2 {
+        let _ = writeln!(
+            out,
+            "    vb = VBox(v, y)\n    print(vbox_score(vb))\n    s: Vector[Int, 4] = Vector.splat(x)\n    print(s.reduce_add())\n    sh: VShape = VShape.Lane(a)\n    print(shape_score(sh))\n    em: VShape = VShape.Empty\n    print(shape_score(em))"
+        );
+    }
+    if level >= 3 {
+        let _ = writeln!(
+            out,
+            "    c: Vector[Int, 4] = [x, x, y, y]\n    rows: List[Vector[Int, 4]] = [a, b, c]\n    print(vector_list_sum(rows))\n    print(mask_weight(m))\n    bools: Vector[Bool, 4] = [True, False, True, False]\n    print(mask_weight(bools))"
         );
     }
     out
@@ -4439,6 +4493,7 @@ mod tests {
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:nested:3").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:strings:3").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:tuples:3").is_ok());
+        assert!(FuzzCase::parse("octo-fuzz-v1:1:0:vectors:3").is_ok());
         let error = FuzzCase::parse("octo-fuzz-v1:1:0:nope:2").unwrap_err();
         assert!(error.contains("traits, patterns"), "{error}");
     }

@@ -509,8 +509,11 @@ manifest validation against reflection schemas
 (`SchemaDigestMismatch`/`PositionMismatch` diagnostics, schema digest checked
 before ordered position/kind checks), and D470 adds manifest construction from
 ordered declaration-position splice requests under one schema-context
-evaluator with shared hygiene counters and cumulative budgets, with no
-language or semantic change.
+evaluator with shared hygiene counters and cumulative budgets, and D471
+expands deterministic differential fuzzing from twelve to thirteen families
+with a `vectors` generator covering fixed-width vector operations, lane
+writes/swaps, comparisons, struct/enum vector fields, splat, and vector lists,
+with no language or semantic change.
 
 The canonical pipeline is:
 
@@ -524,7 +527,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D470 suite):
+Measured on the current host (2027-01-01, current D471 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -3432,10 +3435,10 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   cached symbolic reads for the list base, including summary constant writes
   passed through `apply_constant_list_write`. Parameter-backed nested list
   element conflict shapes remain conservative `unknown`.
-- **Differential-fuzz families (D405/D450/D451/D457/D464/D468):**
-  `FuzzFamily::ALL` now has twelve deterministic families (`scalar`,
+- **Differential-fuzz families (D405/D450/D451/D457/D464/D468/D471):**
+  `FuzzFamily::ALL` now has thirteen deterministic families (`scalar`,
   `structs`, `enums`, `generics`, `contracts`, `traits`, `patterns`,
-  `aggregates`, `parallel`, `nested`, `strings`, `tuples`); keep
+  `aggregates`, `parallel`, `nested`, `strings`, `tuples`, `vectors`); keep
   generators valid for
   every level and seed, keep `octo-fuzz-v1` token parsing and the expanded
   family error list in sync, and keep level-0..3 source growth valid for the
@@ -3694,8 +3697,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D470 is the latest recorded slice (meta expansion manifest construction from
-ordered declaration-position splice requests under one schema-context
+D471 is the latest recorded slice (deterministic differential fuzzing expanded
+from twelve to thirteen families with a `vectors` generator for fixed-width
+vector creation/indexing/length/reductions/elementwise arithmetic/min-max/
+reverse, mutable lane writes/swaps, comparisons, struct/enum vector fields,
+splat, and vector lists), following D470 (meta expansion manifest construction
+from ordered declaration-position splice requests under one schema-context
 evaluator with shared hygiene counters and cumulative budgets), following D469
 (deterministic meta expansion manifest validation against reflection schemas:
 `validate_against` with `SchemaDigestMismatch`/`PositionMismatch`

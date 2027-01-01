@@ -61,11 +61,11 @@
   `--bless` is the only snapshot-bless path for
   `tests/pass/<case>/expected.dump` (D403/D406; never hand-edit pass snapshots;
   add corpus cases for new pass behavior and bless them);
-  `differential-fuzz` now runs twelve deterministic families
+  `differential-fuzz` now runs thirteen deterministic families
   (`scalar`/`structs`/`enums`/`generics`/`contracts`/`traits`/`patterns`/
-  `aggregates`/`parallel`/`nested`/`strings`/`tuples`) with `octo-fuzz-v1`
-  replay tokens and level minimization (D382/D405/D450/D451/D457/D464/D468);
-  keep new
+  `aggregates`/`parallel`/`nested`/`strings`/`tuples`/`vectors`) with
+  `octo-fuzz-v1` replay tokens and level minimization
+  (D382/D405/D450/D451/D457/D464/D468/D471); keep new
   generators compiling across deterministic seeds and replay-tested on all
   three engines;
   `octo-dev audit` must pass and validates `tests/pass` input/dump presence.

@@ -1304,7 +1304,10 @@ semantics, tests, and measurements.
      schemas (`SchemaDigestMismatch`/`PositionMismatch` diagnostics), and D470
      adds manifest construction from ordered declaration-position splice
      requests under one schema-context evaluator with shared hygiene counters
-     and cumulative budgets.
+     and cumulative budgets, and D471 expands deterministic differential
+     fuzzing from twelve to thirteen families with a `vectors` generator
+     covering fixed-width vector operations, lane writes/swaps, comparisons,
+     struct/enum vector fields, splat, and vector lists.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

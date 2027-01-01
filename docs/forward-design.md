@@ -4550,7 +4550,12 @@ stabilizes.
    twelve families by adding the `tuples` generator covering structural tuple
    returns/indexing/destructuring, nested tuples, tuple fields, tuple match
    patterns, `List[(Int, Int)]` rows, and `Option[(Int, Int)]` patterns across
-   levels 0–3.
+   levels 0–3. D471 expands deterministic fuzzing from twelve to thirteen
+   families by adding the `vectors` generator covering fixed-width vector
+   creation/indexing/length/reductions/negation/elementwise arithmetic and
+   min/max/reverse, mutable lane writes/swaps, vector comparisons, struct and
+   enum vector fields, splat, and `List[Vector[Int, 4]]` loops across levels
+   0–3.
 4. **C10.4 benchmark and gate discipline.** Keep baseline harness timings in
    `docs/benchmarks.md`; add measured comparisons before any optimizer/profile
    claim; keep Clang 19/20/23 matrix marker and generated counts refreshed

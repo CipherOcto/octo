@@ -19,8 +19,7 @@ print 7
 print 74
   call describe((None, 4)) | locals: p=(None, 4)
   assign n = 4 | locals: p=(None, 4), n=4
-  assign n = 4 | locals: p=(None, 4), n=4, n=4
-  return 4 | locals: p=(None, 4), n=4, n=4
+  return 4 | locals: p=(None, 4), n=4
 print 4
   call shapes((Shape.Circle((3, 5)), true)) | locals: p=(Shape.Circle((3, 5)), true)
   assign a = 3 | locals: p=(Shape.Circle((3, 5)), true), a=3
@@ -84,9 +83,7 @@ print 12
   call nested(((None, 3), 9)) | locals: p=((None, 3), 9)
   assign a = 3 | locals: p=((None, 3), 9), a=3
   assign b = 9 | locals: p=((None, 3), 9), a=3, b=9
-  assign a = 3 | locals: p=((None, 3), 9), a=3, b=9, a=3
-  assign b = 9 | locals: p=((None, 3), 9), a=3, b=9, a=3, b=9
-  return -6 | locals: p=((None, 3), 9), a=3, b=9, a=3, b=9
+  return -6 | locals: p=((None, 3), 9), a=3, b=9
 print -6
   call mode_value((Mode.Big(3), 10)) | locals: m=(Mode.Big(3), 10)
   assign k = 10 | locals: m=(Mode.Big(3), 10), k=10
@@ -103,8 +100,7 @@ print 13
 print 2
   call mode_value((Mode.Zero, 7)) | locals: m=(Mode.Zero, 7)
   assign k = 7 | locals: m=(Mode.Zero, 7), k=7
-  assign k = 7 | locals: m=(Mode.Zero, 7), k=7, k=7
-  return 7 | locals: m=(Mode.Zero, 7), k=7, k=7
+  return 7 | locals: m=(Mode.Zero, 7), k=7
 print 7
   call pairs((Pair.Two(4, "hi"), true)) | locals: p=(Pair.Two(4, "hi"), true)
   assign n = 4 | locals: n=4

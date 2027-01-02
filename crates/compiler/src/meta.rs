@@ -2583,6 +2583,7 @@ pub enum MetaBuiltin {
     Chr,
     IsLower,
     IsUpper,
+    IsAscii,
 }
 
 impl MetaBuiltin {
@@ -2668,6 +2669,7 @@ impl MetaBuiltin {
             MetaBuiltin::Chr => "chr",
             MetaBuiltin::IsLower => "is_lower",
             MetaBuiltin::IsUpper => "is_upper",
+            MetaBuiltin::IsAscii => "is_ascii",
         }
     }
 
@@ -2716,7 +2718,8 @@ impl MetaBuiltin {
             | MetaBuiltin::Ord
             | MetaBuiltin::Chr
             | MetaBuiltin::IsLower
-            | MetaBuiltin::IsUpper => 1,
+            | MetaBuiltin::IsUpper
+            | MetaBuiltin::IsAscii => 1,
             MetaBuiltin::Min
             | MetaBuiltin::Max
             | MetaBuiltin::Contains
@@ -3141,6 +3144,7 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "chr" => Ok(MetaBuiltin::Chr),
         "is_lower" => Ok(MetaBuiltin::IsLower),
         "is_upper" => Ok(MetaBuiltin::IsUpper),
+        "is_ascii" => Ok(MetaBuiltin::IsAscii),
         "is_sorted" => Ok(MetaBuiltin::IsSorted),
         "is_sorted_desc" => Ok(MetaBuiltin::IsSortedDesc),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
@@ -4441,7 +4445,8 @@ impl<'a> MetaEvaluator<'a> {
             | MetaBuiltin::IsSpace
             | MetaBuiltin::IsAlnum
             | MetaBuiltin::IsLower
-            | MetaBuiltin::IsUpper => {
+            | MetaBuiltin::IsUpper
+            | MetaBuiltin::IsAscii => {
                 let name = builtin.as_str();
                 match &values[0] {
                     MetaValue::Str(text) => {
@@ -4464,6 +4469,9 @@ impl<'a> MetaEvaluator<'a> {
                             }
                             MetaBuiltin::IsUpper => {
                                 !text.is_empty() && text.chars().all(|ch| ch.is_uppercase())
+                            }
+                            MetaBuiltin::IsAscii => {
+                                !text.is_empty() && text.chars().all(|ch| ch.is_ascii())
                             }
                             _ => unreachable!("predicate arm only"),
                         };
@@ -10336,6 +10344,47 @@ mod tests {
     }
 
     #[test]
+    fn meta_is_ascii_builtin() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let text = |value: &str| MetaExpr::Str(value.to_string());
+        for (value, expected) in [
+            ("abc123", true),
+            (" ~\t", true),
+            ("", false),
+            ("caf\u{e9}", false),
+            ("\u{1f600}", false),
+        ] {
+            assert_eq!(
+                call(MetaBuiltin::IsAscii, vec![text(value)]).expect("predicate result"),
+                MetaValue::Bool(expected),
+                "is_ascii on {value:?}"
+            );
+        }
+        for bad in [
+            MetaExpr::Int(1),
+            MetaExpr::Bool(false),
+            MetaExpr::List(vec![]),
+        ] {
+            let error = call(MetaBuiltin::IsAscii, vec![bad]).unwrap_err();
+            assert!(matches!(error, MetaError::TypeMismatch { .. }));
+            assert!(error.render().contains("is_ascii"));
+        }
+        for args in [vec![], vec![text("a"), text("b")]] {
+            let error = call(MetaBuiltin::IsAscii, args).unwrap_err();
+            assert!(matches!(
+                error,
+                MetaError::ArityMismatch {
+                    builtin: name,
+                    expected: 1,
+                    ..
+                } if name == "is_ascii"
+            ));
+        }
+    }
+
+    #[test]
     fn meta_range_and_reverse_builtins() {
         let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
             evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
@@ -11849,6 +11898,10 @@ mod tests {
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::IsUpper,
                 args: vec![MetaExpr::Str("ABC".to_string())],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::IsAscii,
+                args: vec![MetaExpr::Str("abc123".to_string())],
             },
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::Chunks,

@@ -883,6 +883,10 @@ explicit `E0001` diagnostic and keeps user type names program-global
   is Unicode lowercase or uppercase respectively, keeping
   arity-before-arguments checking and reporting deterministic `TypeMismatch`
   diagnostics with eval stacks for non-`Str` operands.
+- Pure meta ASCII predicate builtin (D562): `is_ascii` takes one non-empty
+  `Str` operand and returns `Bool` reporting whether every character is ASCII,
+  keeping arity-before-arguments checking and reporting deterministic
+  `TypeMismatch` diagnostics with eval stacks for non-`Str` operands.
 - A repository-only `octo-dev meta-eval <file> <expression>
   [--private] [--cached]` command (D500, D544) decodes one canonical
   `octo-meta-expr-v1` expression, evaluates it against the file's reflection

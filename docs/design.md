@@ -798,6 +798,11 @@ explicit `E0001` diagnostic and keeps user type names program-global
   column lists for each declaration member (empty lists when the declaration
   has no members or is absent), following the existing visibility capability
   and `MissingContext` rules.
+- Pure meta character-class predicate extensions (D543): `is_space` reports
+  whether a `Str` operand is non-empty and consists only of Unicode whitespace
+  characters, and `is_alnum` reports whether a `Str` operand is non-empty and
+  consists only of ASCII alphanumeric characters; non-`Str` operands report
+  deterministic `TypeMismatch` diagnostics with eval stacks.
   A repository-only `octo-dev meta-eval <file> <expression>
   [--private]` command (D500) decodes one canonical `octo-meta-expr-v1`
   expression, evaluates it against the file's reflection schema with the

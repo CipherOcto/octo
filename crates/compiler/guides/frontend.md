@@ -163,7 +163,9 @@
   `IndexOutOfBounds`), `split_whitespace` (Str to ordered non-empty words
   split on Unicode whitespace with predicted memory-cell checking), and
   `is_digit`/`is_alpha` (non-empty Str containing only ASCII digits or ASCII
-  letters), `chunks`/`windows` (List plus positive Int size producing ordered
+  letters), `is_space`/`is_alnum` (non-empty Str containing only Unicode
+  whitespace or ASCII alphanumeric characters), `chunks`/`windows` (List plus
+  positive Int size producing ordered
   non-overlapping or overlapping chunk/window lists with predicted
   memory-cell checking), and `find_all` (two Str non-overlapping match byte
   offsets or List plus value structurally equal indices with predicted

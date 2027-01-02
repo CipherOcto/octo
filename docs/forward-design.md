@@ -3463,6 +3463,7 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    D541 adds the `from_bytes` pure meta builtin.
    D542 adds `field_lines`/`field_cols`/`variant_lines`/`variant_cols`/
    `method_lines`/`method_cols` member-position declaration-metadata queries.
+   D543 adds `is_space` and `is_alnum` pure meta builtins.
    Quote/splice host expansion and compiler pipeline cache wiring remain
    pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree

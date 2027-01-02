@@ -23959,3 +23959,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 711 passing with new `meta_member_position_queries` comparing query results to reflected declaration spans for struct fields, enum variants, and trait methods plus empty-list cases; devtool count assertion updated.
 - **Non-goals kept:** no source syntax, resolver/reflection shape change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` declaration metadata section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, metadata-query pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` declaration-query bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D543 — Meta `is_space`/`is_alnum` builtins — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add pure meta `is_space` and `is_alnum` builtins taking one `Str` operand and returning a `Bool`: `is_space` is true only for non-empty strings whose characters are all Unicode whitespace, and `is_alnum` is true only for non-empty strings whose characters are all ASCII alphanumeric characters.
+  - Keep arity 1 checked before arguments and report deterministic `TypeMismatch` diagnostics naming the builtin with eval stacks for non-`Str` operands.
+  - Add canonical `octo-meta-expr-v1` round-trip coverage; no source syntax, resolver/reflection change, evaluator budget change, compiler pipeline hook, or public CLI flag is added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds `MetaBuiltin::IsSpace`/`MetaBuiltin::IsAlnum`, names, arity, decoding, extends the shared predicate evaluation arm, adds round-trip entries, and adds a dedicated evaluator unit test.
+- **Tests:** compiler unit tests 712 passing with new `meta_is_space_and_is_alnum_builtins` covering whitespace/Unicode-space, alphanumeric positives, empty, punctuation, Unicode-letter, type, and arity cases; devtool count assertion updated.
+- **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` pure meta builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

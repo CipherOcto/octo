@@ -2404,6 +2404,8 @@ pub enum MetaDeclField {
     ParamTypes,
     ImplTrait,
     ImplTarget,
+    AttributeArgs,
+    VariantFieldTypes,
 }
 
 impl MetaDeclField {
@@ -2428,6 +2430,8 @@ impl MetaDeclField {
             MetaDeclField::ParamTypes => "param_types",
             MetaDeclField::ImplTrait => "impl_trait",
             MetaDeclField::ImplTarget => "impl_target",
+            MetaDeclField::AttributeArgs => "attribute_args",
+            MetaDeclField::VariantFieldTypes => "variant_field_types",
         }
     }
 }
@@ -2763,6 +2767,8 @@ fn decode_meta_decl_field(text: &str) -> Result<MetaDeclField, MetaExprDecodeErr
         "param_types" => Ok(MetaDeclField::ParamTypes),
         "impl_trait" => Ok(MetaDeclField::ImplTrait),
         "impl_target" => Ok(MetaDeclField::ImplTarget),
+        "attribute_args" => Ok(MetaDeclField::AttributeArgs),
+        "variant_field_types" => Ok(MetaDeclField::VariantFieldTypes),
         other => Err(expr_structure(format!(
             "unknown declaration field `{other}`"
         ))),
@@ -3676,7 +3682,9 @@ impl<'a> MetaEvaluator<'a> {
                 | MetaDeclField::TypeParams
                 | MetaDeclField::ParamNames
                 | MetaDeclField::FieldTypes
-                | MetaDeclField::ParamTypes,
+                | MetaDeclField::ParamTypes
+                | MetaDeclField::AttributeArgs
+                | MetaDeclField::VariantFieldTypes,
             ) => MetaValue::List(Vec::new()),
             (
                 None,
@@ -3761,6 +3769,34 @@ impl<'a> MetaEvaluator<'a> {
             (Some(decl), MetaDeclField::ImplTarget) => {
                 MetaValue::Str(decl.impl_target.clone().unwrap_or_default())
             }
+            (Some(decl), MetaDeclField::AttributeArgs) => MetaValue::List(
+                decl.attributes
+                    .iter()
+                    .map(|attribute| {
+                        MetaValue::List(
+                            attribute
+                                .args
+                                .iter()
+                                .map(|arg| MetaValue::Str(arg.clone()))
+                                .collect(),
+                        )
+                    })
+                    .collect(),
+            ),
+            (Some(decl), MetaDeclField::VariantFieldTypes) => MetaValue::List(
+                decl.variants
+                    .iter()
+                    .map(|variant| {
+                        MetaValue::List(
+                            variant
+                                .fields
+                                .iter()
+                                .map(|field| MetaValue::Str(field.clone()))
+                                .collect(),
+                        )
+                    })
+                    .collect(),
+            ),
         };
         Ok(value)
     }
@@ -5429,6 +5465,16 @@ mod tests {
                 kind: Some(DeclKind::Impl),
                 field: MetaDeclField::ImplTarget,
             },
+            MetaExpr::Decl {
+                name: "Point".to_string(),
+                kind: Some(DeclKind::Struct),
+                field: MetaDeclField::AttributeArgs,
+            },
+            MetaExpr::Decl {
+                name: "Shape".to_string(),
+                kind: Some(DeclKind::Enum),
+                field: MetaDeclField::VariantFieldTypes,
+            },
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::Len,
                 args: vec![MetaExpr::List(Vec::new())],
@@ -6363,6 +6409,24 @@ mod tests {
             MetaValue::Str(String::new())
         );
         assert_eq!(
+            eval(
+                "Point",
+                Some(DeclKind::Struct),
+                MetaDeclField::AttributeArgs
+            ),
+            MetaValue::List(vec![MetaValue::List(vec![MetaValue::Str(
+                "\"point\"".to_string()
+            )])])
+        );
+        assert_eq!(
+            eval(
+                "Point",
+                Some(DeclKind::Struct),
+                MetaDeclField::VariantFieldTypes
+            ),
+            MetaValue::List(Vec::new())
+        );
+        assert_eq!(
             eval("Point", None, MetaDeclField::AttributeCount),
             MetaValue::Int(1)
         );
@@ -6383,6 +6447,24 @@ mod tests {
             MetaValue::List(vec![
                 MetaValue::Str("Dot".to_string()),
                 MetaValue::Str("Line".to_string()),
+            ])
+        );
+        assert_eq!(
+            eval("Shape", Some(DeclKind::Enum), MetaDeclField::AttributeArgs),
+            MetaValue::List(vec![MetaValue::List(Vec::new())])
+        );
+        assert_eq!(
+            eval(
+                "Shape",
+                Some(DeclKind::Enum),
+                MetaDeclField::VariantFieldTypes
+            ),
+            MetaValue::List(vec![
+                MetaValue::List(Vec::new()),
+                MetaValue::List(vec![
+                    MetaValue::Str("Int".to_string()),
+                    MetaValue::Str("Int".to_string()),
+                ]),
             ])
         );
         assert_eq!(
@@ -6490,6 +6572,14 @@ mod tests {
         assert_eq!(
             eval("Nope", None, MetaDeclField::ImplTarget),
             MetaValue::Str(String::new())
+        );
+        assert_eq!(
+            eval("Nope", None, MetaDeclField::AttributeArgs),
+            MetaValue::List(Vec::new())
+        );
+        assert_eq!(
+            eval("Nope", None, MetaDeclField::VariantFieldTypes),
+            MetaValue::List(Vec::new())
         );
 
         let private_context = MetaContext {

@@ -3387,6 +3387,8 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    D494 adds `type_params`/`param_names`/`ret` declaration-metadata queries.
    D495 adds `ty`/`field_types`/`param_types`/`impl_trait`/`impl_target`
    declaration-metadata queries.
+   D496 adds `attribute_args`/`variant_field_types` declaration-metadata
+   queries.
    Quote/splice host expansion and compiler pipeline cache wiring remain
    pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree

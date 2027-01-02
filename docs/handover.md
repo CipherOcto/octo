@@ -602,8 +602,9 @@ twenty-two to twenty-three families with an `arithmetic` generator covering
 integer division/remainder tuples, mixed-precedence arithmetic, signed
 operands, ratio classification, bounded loop accumulation, and compound
 assignments, and D526 adds `trim_start`/`trim_end` pure meta builtins, and
-D527 extends `replace` pure meta builtin to `List` operands, with no language
-or semantic change.
+D527 extends `replace` pure meta builtin to `List` operands, and D528
+extends `minimum`/`maximum` pure meta builtins to `Bool` and `Str` lists,
+with no language or semantic change.
 
 The canonical pipeline is:
 
@@ -617,7 +618,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D527 suite):
+Measured on the current host (2027-01-01, current D528 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -840,9 +841,10 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   byte offset or List element index; `-1` when absent; empty needle byte
   length), and D523 adds `count` (non-overlapping Str substring count with
   empty needle `0`; structurally equal List element count), and D524 adds
-  `minimum`/`maximum` (List of Int extremes; empty reports
-  `IndexOutOfBounds`). Keep the closed `MetaDeclField` set and capability
-  behavior stable when adding syntax values or quote/splice.
+  `minimum`/`maximum` (homogeneous List of Int/Bool/Str extremes using sort
+  ordering; empty reports `IndexOutOfBounds`). Keep the closed `MetaDeclField`
+  set and capability behavior stable when adding syntax values or
+  quote/splice.
 - **Meta evaluator budgets are deterministic (D460):** `evaluate_meta`
   interprets `MetaExpr` over `MetaValue` with checked 64-bit arithmetic and
   short-circuit `and`/`or`; `steps`, `memory_cells`, `output_nodes`, and
@@ -3964,12 +3966,14 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D527 is the latest recorded slice (extended `replace` pure meta builtin to
-`List` operands replacing structurally equal elements with a replacement
-value after predicted memory-cell checking), following D526 (`trim_start`/
-`trim_end` pure meta builtins stripping leading-only or trailing-only Unicode
-whitespace from Str operands), following D525 (expanded deterministic
-differential fuzzing from
+D528 is the latest recorded slice (extended `minimum`/`maximum` pure meta
+builtins to homogeneous `List[Bool]` and `List[Str]` operands using `sort`
+ordering), following D527 (extended `replace` pure meta builtin to `List`
+operands replacing structurally equal elements with a replacement value after
+predicted memory-cell checking), following D526 (`trim_start`/`trim_end` pure
+meta builtins stripping leading-only or trailing-only Unicode whitespace
+from Str operands), following D525 (expanded deterministic differential
+fuzzing from
 twenty-two to twenty-three families with an `arithmetic` generator covering
 integer division/remainder tuples, mixed-precedence arithmetic, signed
 operands, ratio classification, bounded loop accumulation, and compound

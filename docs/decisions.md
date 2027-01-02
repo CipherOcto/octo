@@ -23794,3 +23794,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 700 passing with new `meta_replace_list_extension` covering Int/Str/Bool element replacement, absent replacements, empty lists, type errors, arity errors, and memory-cell limit rejection; devtool count assertion updated.
 - **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` meta string transform section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D528 — Meta `minimum`/`maximum` Bool and Str list extension — 2027-01-01 — accepted
+
+- **Decision:**
+  - Extend `minimum` and `maximum` beyond `List[Int]` to homogeneous `List[Bool]` (`false` before `true`) and `List[Str]` (UTF-8 byte order) operands, matching `sort` ordering and returning the selected element kind.
+  - Keep empty-list `IndexOutOfBounds { index: 0, len: 0 }`, arity-before-arguments checking, and deterministic `TypeMismatch` diagnostics naming the builtin with eval stacks for non-list, mixed, and non-primitive element operands.
+  - No canonical codec spelling changes, source syntax, evaluator budget, or compiler pipeline change is added.
+- **Implementation:** `crates/compiler/src/meta.rs` extends the shared `MetaBuiltin::Minimum`/`MetaBuiltin::Maximum` evaluation arm to compare homogeneous `Int`/`Bool`/`Str` elements and updates the existing evaluator unit test.
+- **Tests:** compiler unit tests 700 passing; `meta::tests::meta_minimum_and_maximum_list_builtins` now covers Int, Str, and Bool lists plus mixed/unsupported-element type errors, empty lists, non-list operands, and arity errors.
+- **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` pure meta builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

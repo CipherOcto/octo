@@ -1399,7 +1399,8 @@ semantics, tests, and measurements.
      mixed-precedence arithmetic, signed operands, ratio classification,
      bounded loop accumulation, and compound assignments, and D526 adds
      `trim_start` and `trim_end` pure meta builtins, and D527 extends
-     `replace` pure meta builtin to `List` operands.
+     `replace` pure meta builtin to `List` operands, and D528 extends
+     `minimum`/`maximum` pure meta builtins to `Bool` and `Str` lists.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

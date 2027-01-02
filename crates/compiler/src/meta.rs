@@ -4227,29 +4227,45 @@ impl<'a> MetaEvaluator<'a> {
             },
             MetaBuiltin::Minimum | MetaBuiltin::Maximum => {
                 let name = builtin.as_str();
+                let message = format!("`{name}` requires a homogeneous List of Int, Bool, or Str");
                 let MetaValue::List(items) = &values[0] else {
-                    return Err(self.type_error(format!("`{name}` requires a List of Int")));
+                    return Err(self.type_error(message.clone()));
                 };
-                let mut ints = Vec::with_capacity(items.len());
-                for item in items {
-                    let MetaValue::Int(value) = item else {
-                        return Err(self.type_error(format!("`{name}` requires a List of Int")));
-                    };
-                    ints.push(*value);
-                }
-                let Some(first) = ints.first() else {
+                let Some(first) = items.first() else {
                     return Err(MetaError::IndexOutOfBounds {
                         index: 0,
                         len: 0,
                         stack: self.stack.clone(),
                     });
                 };
-                let value = if matches!(builtin, MetaBuiltin::Minimum) {
-                    *ints.iter().min().unwrap_or(first)
-                } else {
-                    *ints.iter().max().unwrap_or(first)
+                if !matches!(
+                    first,
+                    MetaValue::Int(_) | MetaValue::Bool(_) | MetaValue::Str(_)
+                ) {
+                    return Err(self.type_error(message.clone()));
+                }
+                let compare = |a: &MetaValue, b: &MetaValue| -> Option<std::cmp::Ordering> {
+                    match (a, b) {
+                        (MetaValue::Int(x), MetaValue::Int(y)) => Some(x.cmp(y)),
+                        (MetaValue::Bool(x), MetaValue::Bool(y)) => Some(x.cmp(y)),
+                        (MetaValue::Str(x), MetaValue::Str(y)) => Some(x.cmp(y)),
+                        _ => None,
+                    }
                 };
-                Ok(MetaValue::Int(value))
+                let mut best = first;
+                for item in items.iter().skip(1) {
+                    let Some(ordering) = compare(item, best) else {
+                        return Err(self.type_error(message.clone()));
+                    };
+                    if (matches!(builtin, MetaBuiltin::Minimum)
+                        && ordering == std::cmp::Ordering::Less)
+                        || (matches!(builtin, MetaBuiltin::Maximum)
+                            && ordering == std::cmp::Ordering::Greater)
+                    {
+                        best = item;
+                    }
+                }
+                Ok(best.clone())
             }
             MetaBuiltin::First | MetaBuiltin::Last => {
                 let name = builtin.as_str();
@@ -5996,6 +6012,45 @@ mod tests {
             call(MetaBuiltin::Maximum, vec![int_list(&[7])]).expect("maximum single"),
             MetaValue::Int(7)
         );
+        let text = |value: &str| MetaExpr::Str(value.to_string());
+        assert_eq!(
+            call(
+                MetaBuiltin::Minimum,
+                vec![MetaExpr::List(vec![text("b"), text("a"), text("c"),])]
+            )
+            .expect("minimum strings"),
+            MetaValue::Str("a".to_string())
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Maximum,
+                vec![MetaExpr::List(vec![text("b"), text("a"), text("c"),])]
+            )
+            .expect("maximum strings"),
+            MetaValue::Str("c".to_string())
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Minimum,
+                vec![MetaExpr::List(vec![
+                    MetaExpr::Bool(true),
+                    MetaExpr::Bool(false),
+                ])]
+            )
+            .expect("minimum bools"),
+            MetaValue::Bool(false)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Maximum,
+                vec![MetaExpr::List(vec![
+                    MetaExpr::Bool(false),
+                    MetaExpr::Bool(true),
+                ])]
+            )
+            .expect("maximum bools"),
+            MetaValue::Bool(true)
+        );
         for builtin in [MetaBuiltin::Minimum, MetaBuiltin::Maximum] {
             let empty = call(builtin, vec![int_list(&[])]).unwrap_err();
             assert!(
@@ -6010,13 +6065,23 @@ mod tests {
                 "empty {} should report index out of bounds",
                 builtin.as_str()
             );
-            let non_int = call(
+            let mixed = call(
                 builtin,
-                vec![MetaExpr::List(vec![MetaExpr::Str("a".to_string())])],
+                vec![MetaExpr::List(vec![
+                    MetaExpr::Int(1),
+                    MetaExpr::Str("a".to_string()),
+                ])],
             )
             .unwrap_err();
-            assert!(matches!(non_int, MetaError::TypeMismatch { .. }));
-            assert!(non_int.render().contains(builtin.as_str()));
+            assert!(matches!(mixed, MetaError::TypeMismatch { .. }));
+            assert!(mixed.render().contains(builtin.as_str()));
+            let unsupported = call(
+                builtin,
+                vec![MetaExpr::List(vec![MetaExpr::List(Vec::new())])],
+            )
+            .unwrap_err();
+            assert!(matches!(unsupported, MetaError::TypeMismatch { .. }));
+            assert!(unsupported.render().contains(builtin.as_str()));
             let non_list = call(builtin, vec![MetaExpr::Int(1)]).unwrap_err();
             assert!(matches!(non_list, MetaError::TypeMismatch { .. }));
             assert!(non_list.render().contains(builtin.as_str()));

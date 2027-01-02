@@ -3439,6 +3439,7 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    D526 adds `trim_start` and `trim_end` pure meta builtins.
    D527 extends `replace` to `List` operands with structural from/to
    replacement.
+   D528 extends `minimum` and `maximum` to homogeneous `Bool` and `Str` lists.
    Quote/splice host expansion and compiler pipeline cache wiring remain
    pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree

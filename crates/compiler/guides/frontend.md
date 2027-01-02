@@ -149,7 +149,8 @@
   length; List plus any value using structural equality, last index or
   `-1`), `count` (two Str non-overlapping substring count with empty
   needle `0`; List plus any value using structural equality), and
-  `minimum`/`maximum` (List of Int extremes; empty is `IndexOutOfBounds`).
+  `minimum`/`maximum` (homogeneous List of Int/Bool/Str extremes using sort
+  ordering; empty is `IndexOutOfBounds`).
   Check
   arity before
   evaluating

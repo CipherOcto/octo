@@ -670,10 +670,12 @@ explicit `E0001` diagnostic and keeps user type names program-global
   number of `List` elements structurally equal to the second operand; arity
   is checked before arguments and type diagnostics keep deterministic eval
   stacks.
-- Pure meta Int list extremum builtins (D524): `minimum` and `maximum` return
-  the minimum or maximum `Int` of a `List[Int]` operand; empty lists report
-  `IndexOutOfBounds` and non-list or non-Int operands report deterministic
-  `TypeMismatch` diagnostics with eval stacks.
+- Pure meta list extremum builtins (D524, D528): `minimum` and `maximum`
+  return the minimum or maximum element of a homogeneous `List[Int]`,
+  `List[Bool]` (`false` before `true`), or `List[Str]` (UTF-8 byte order)
+  operand; empty lists report `IndexOutOfBounds` and non-list, mixed, or
+  non-primitive operands report deterministic `TypeMismatch` diagnostics with
+  eval stacks.
 - Pure meta list sorting builtin (D507): `sort` returns a new ascending
   `List` for homogeneous `Int`, `Bool` (`false` before `true`), or `Str`
   (UTF-8 byte order) operands after predicting result `memory_cells`

@@ -611,7 +611,8 @@ and `List[Str]` loops, and D530 extends `min`/`max` pure meta builtins to
 `Bool` and `Str` operands, and D531 adds `take`/`drop` pure meta builtins,
 and D532 adds `has_key`/`get_or` pure meta builtins, and D533 adds
 `minimum_index`/`maximum_index` pure meta builtins, and D534 adds the
-`split_whitespace` pure meta builtin,
+`split_whitespace` pure meta builtin, and D535 adds `is_digit`/`is_alpha`
+pure meta builtins,
 with no language or semantic change.
 
 The canonical pipeline is:
@@ -626,7 +627,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D534 suite):
+Measured on the current host (2027-01-01, current D535 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -646,7 +647,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 704 |
+| compiler unit tests | 705 |
 | UI cases | 205 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -859,7 +860,8 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   Int/Bool/Str extreme using sort ordering; empty reports
   `IndexOutOfBounds`), and D534 adds `split_whitespace` (Str to ordered
   non-empty Unicode-whitespace-separated words with predicted memory-cell
-  checking). Keep the closed `MetaDeclField`
+  checking), and D535 adds `is_digit`/`is_alpha` (non-empty Str containing
+  only ASCII digits or ASCII letters). Keep the closed `MetaDeclField`
   set and capability behavior stable when adding syntax values or
   quote/splice.
 - **Meta evaluator budgets are deterministic (D460):** `evaluate_meta`
@@ -3988,9 +3990,11 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D534 is the latest recorded slice (added the `split_whitespace` pure meta
-builtin splitting a Str on Unicode whitespace runs into ordered non-empty
-words with predicted memory-cell checking), following D533 (added
+D535 is the latest recorded slice (added `is_digit`/`is_alpha` pure meta
+builtins reporting whether a non-empty Str contains only ASCII digits or
+ASCII letters), following D534 (added the `split_whitespace` pure meta builtin
+splitting a Str on Unicode whitespace runs into ordered non-empty words with
+predicted memory-cell checking), following D533 (added
 `minimum_index`/`maximum_index` pure meta builtins returning the first index
 of a homogeneous List of Int, Bool, or Str extreme using sort ordering),
 following D532 (added `has_key`/`get_or`

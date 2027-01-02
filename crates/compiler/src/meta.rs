@@ -2516,6 +2516,8 @@ pub enum MetaBuiltin {
     MinimumIndex,
     MaximumIndex,
     SplitWhitespace,
+    IsDigit,
+    IsAlpha,
 }
 
 impl MetaBuiltin {
@@ -2569,6 +2571,8 @@ impl MetaBuiltin {
             MetaBuiltin::MinimumIndex => "minimum_index",
             MetaBuiltin::MaximumIndex => "maximum_index",
             MetaBuiltin::SplitWhitespace => "split_whitespace",
+            MetaBuiltin::IsDigit => "is_digit",
+            MetaBuiltin::IsAlpha => "is_alpha",
         }
     }
 
@@ -2599,6 +2603,8 @@ impl MetaBuiltin {
             | MetaBuiltin::MinimumIndex
             | MetaBuiltin::MaximumIndex
             | MetaBuiltin::SplitWhitespace
+            | MetaBuiltin::IsDigit
+            | MetaBuiltin::IsAlpha
             | MetaBuiltin::First
             | MetaBuiltin::Last => 1,
             MetaBuiltin::Min
@@ -2965,6 +2971,8 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "minimum_index" => Ok(MetaBuiltin::MinimumIndex),
         "maximum_index" => Ok(MetaBuiltin::MaximumIndex),
         "split_whitespace" => Ok(MetaBuiltin::SplitWhitespace),
+        "is_digit" => Ok(MetaBuiltin::IsDigit),
+        "is_alpha" => Ok(MetaBuiltin::IsAlpha),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
     }
 }
@@ -3879,6 +3887,20 @@ impl<'a> MetaEvaluator<'a> {
                     "`replace` requires three Str operands or a List with from and to values",
                 )),
             },
+            MetaBuiltin::IsDigit | MetaBuiltin::IsAlpha => {
+                let name = builtin.as_str();
+                match &values[0] {
+                    MetaValue::Str(text) => {
+                        let matches = if matches!(builtin, MetaBuiltin::IsDigit) {
+                            !text.is_empty() && text.chars().all(|ch| ch.is_ascii_digit())
+                        } else {
+                            !text.is_empty() && text.chars().all(|ch| ch.is_ascii_alphabetic())
+                        };
+                        Ok(MetaValue::Bool(matches))
+                    }
+                    _ => Err(self.type_error(format!("`{name}` requires a Str operand"))),
+                }
+            }
             MetaBuiltin::SplitWhitespace => match &values[0] {
                 MetaValue::Str(text) => {
                     let words: Vec<&str> = text.split_whitespace().collect();
@@ -6844,6 +6866,55 @@ mod tests {
     }
 
     #[test]
+    fn meta_is_digit_and_is_alpha_builtins() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let text = |value: &str| MetaExpr::Str(value.to_string());
+        for (builtin, value, expected) in [
+            (MetaBuiltin::IsDigit, "12345", true),
+            (MetaBuiltin::IsDigit, "12a45", false),
+            (MetaBuiltin::IsDigit, "", false),
+            (MetaBuiltin::IsDigit, " 12", false),
+            (MetaBuiltin::IsDigit, "12.3", false),
+            (MetaBuiltin::IsAlpha, "abcXYZ", true),
+            (MetaBuiltin::IsAlpha, "abc1", false),
+            (MetaBuiltin::IsAlpha, "", false),
+            (MetaBuiltin::IsAlpha, "a b", false),
+            (MetaBuiltin::IsAlpha, "caf\u{e9}", false),
+        ] {
+            assert_eq!(
+                call(builtin, vec![text(value)]).expect("predicate result"),
+                MetaValue::Bool(expected),
+                "{} on {value:?}",
+                builtin.as_str()
+            );
+        }
+        for builtin in [MetaBuiltin::IsDigit, MetaBuiltin::IsAlpha] {
+            for bad in [
+                MetaExpr::Int(1),
+                MetaExpr::Bool(true),
+                MetaExpr::List(vec![]),
+            ] {
+                let error = call(builtin, vec![bad]).unwrap_err();
+                assert!(matches!(error, MetaError::TypeMismatch { .. }));
+                assert!(error.render().contains(builtin.as_str()));
+            }
+            for args in [vec![], vec![text("a"), text("b")]] {
+                let error = call(builtin, args).unwrap_err();
+                assert!(matches!(
+                    error,
+                    MetaError::ArityMismatch {
+                        builtin: name,
+                        expected: 1,
+                        ..
+                    } if name == builtin.as_str()
+                ));
+            }
+        }
+    }
+
+    #[test]
     fn meta_split_whitespace_builtin() {
         let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
             evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
@@ -9174,6 +9245,14 @@ mod tests {
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::SplitWhitespace,
                 args: vec![MetaExpr::Str("a b".to_string())],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::IsDigit,
+                args: vec![MetaExpr::Str("123".to_string())],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::IsAlpha,
+                args: vec![MetaExpr::Str("abc".to_string())],
             },
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::First,

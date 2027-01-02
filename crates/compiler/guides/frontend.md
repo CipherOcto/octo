@@ -157,8 +157,10 @@
   presence), `get_or` (Record, Str key, and default value returning the
   field value or default), `minimum_index`/`maximum_index` (first index of
   the homogeneous List of Int/Bool/Str extreme using sort ordering; empty is
-  `IndexOutOfBounds`), and `split_whitespace` (Str to ordered non-empty words
-  split on Unicode whitespace with predicted memory-cell checking).
+  `IndexOutOfBounds`), `split_whitespace` (Str to ordered non-empty words
+  split on Unicode whitespace with predicted memory-cell checking), and
+  `is_digit`/`is_alpha` (non-empty Str containing only ASCII digits or ASCII
+  letters).
   Check
   arity before
   evaluating

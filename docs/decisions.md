@@ -23871,3 +23871,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 704 passing with new `meta_split_whitespace_builtin` covering mixed whitespace, single-word, whitespace-only, empty, and Unicode words plus type, arity, and memory-cell limit errors; devtool count assertion updated.
 - **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` pure meta builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D535 — Meta `is_digit`/`is_alpha` builtins — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add pure meta `is_digit` and `is_alpha` builtins taking one `Str` operand and returning a `Bool`: `is_digit` is true only for non-empty strings whose characters are all ASCII digits, and `is_alpha` is true only for non-empty strings whose characters are all ASCII alphabetic characters.
+  - Keep arity 1 checked before arguments and report deterministic `TypeMismatch` diagnostics naming the builtin with eval stacks for non-`Str` operands.
+  - Add canonical `octo-meta-expr-v1` round-trip coverage; no source syntax, resolver/reflection change, evaluator budget change, compiler pipeline hook, or public CLI flag is added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds `MetaBuiltin::IsDigit`/`MetaBuiltin::IsAlpha`, names, arity, decoding, a shared predicate evaluation arm, round-trip entries, and a dedicated evaluator unit test.
+- **Tests:** compiler unit tests 705 passing with new `meta_is_digit_and_is_alpha_builtins` covering digit/alpha positives, mixed, empty, whitespace, punctuation, Unicode letters, type errors, and arity errors; devtool count assertion updated.
+- **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` pure meta builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

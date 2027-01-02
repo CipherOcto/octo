@@ -23508,3 +23508,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 679 passing (`meta_declaration_queries_respect_schema_and_visibility_capability` now covers reflected `line`/`col`/`source` values matched against the schema spans, absent-declaration zero defaults, and canonical expression round-trip decoding for all three new fields).
 - **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` meta-declaration-metadata paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D502 — Meta declaration member attribute queries — 2027-01-01 — accepted
+
+- **Decision:**
+  - Extend `MetaDeclField` with `FieldAttributeNames`/`FieldAttributeArgs` and `VariantAttributeNames`/`VariantAttributeArgs`, keeping the closed metadata-field set and capability gating unchanged.
+  - Return ordered per-member attribute-name `List[List[Str]]` and per-member per-attribute argument `List[List[List[Str]]]` values (absent declarations return empty lists), complementing the declaration-level `attribute_names`/`attribute_args` queries.
+  - Extend the canonical `octo-meta-expr-v1` declaration-field decoder with all four spellings; no source syntax or pipeline hooks are added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds the `MetaDeclField` variants, spelling/decode entries, evaluation arms, and extended unit-test coverage.
+- **Tests:** compiler unit tests 679 passing (`meta_declaration_queries_respect_schema_and_visibility_capability` now covers struct field attribute names/arguments, enum variant attribute names/arguments, empty member-attributeless results, absent-declaration defaults, and canonical expression round-trip decoding for all four new fields).
+- **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` meta-declaration-metadata paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

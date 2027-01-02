@@ -94,8 +94,11 @@
   `param_types` list queries, `attribute_args`/`variant_field_types`/
   `method_type_params`/`method_param_names`/`method_param_types`
   `List[List[Str]]` queries, `method_rets` `List[Str]` queries,
-  `ret`/`ty`/`impl_trait`/`impl_target` (`Str`, empty when absent), and
-  `line`/`col`/`source` (`Int` source position, 0 when absent). Hide
+  `ret`/`ty`/`impl_trait`/`impl_target` (`Str`, empty when absent),
+  `line`/`col`/`source` (`Int` source position, 0 when absent), and
+  `field_attribute_names`/`field_attribute_args`/
+  `variant_attribute_names`/`variant_attribute_args` per-member attribute
+  queries (`List[List[Str]]`/`List[List[List[Str]]]`). Hide
   private declarations unless the capability is
   enabled and return `MissingContext` when no schema is supplied.
 - **Meta builtins are closed and arity-checked (D462):** `MetaExpr::Builtin`

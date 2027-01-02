@@ -1364,8 +1364,10 @@ semantics, tests, and measurements.
      `method_param_types`/`method_rets` declaration-metadata queries, and
      D498 adds `repeat` and `is_empty` pure meta builtins, D499 adds `chars`
      and `parse_int` pure meta builtins, D500 adds the repository-only
-     `octo-dev meta-eval` canonical expression inspection command, and D501
-     adds `line`/`col`/`source` declaration-position metadata queries.
+     `octo-dev meta-eval` canonical expression inspection command, D501 adds
+     `line`/`col`/`source` declaration-position metadata queries, and D502 adds
+     `field_attribute_names`/`field_attribute_args`/`variant_attribute_names`/
+     `variant_attribute_args` member attribute metadata queries.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

@@ -2518,6 +2518,8 @@ pub enum MetaBuiltin {
     SplitWhitespace,
     IsDigit,
     IsAlpha,
+    Chunks,
+    Windows,
 }
 
 impl MetaBuiltin {
@@ -2573,6 +2575,8 @@ impl MetaBuiltin {
             MetaBuiltin::SplitWhitespace => "split_whitespace",
             MetaBuiltin::IsDigit => "is_digit",
             MetaBuiltin::IsAlpha => "is_alpha",
+            MetaBuiltin::Chunks => "chunks",
+            MetaBuiltin::Windows => "windows",
         }
     }
 
@@ -2623,7 +2627,9 @@ impl MetaBuiltin {
             | MetaBuiltin::Zip
             | MetaBuiltin::Take
             | MetaBuiltin::Drop
-            | MetaBuiltin::HasKey => 2,
+            | MetaBuiltin::HasKey
+            | MetaBuiltin::Chunks
+            | MetaBuiltin::Windows => 2,
             MetaBuiltin::Replace | MetaBuiltin::Slice | MetaBuiltin::Clamp | MetaBuiltin::GetOr => {
                 3
             }
@@ -2973,6 +2979,8 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "split_whitespace" => Ok(MetaBuiltin::SplitWhitespace),
         "is_digit" => Ok(MetaBuiltin::IsDigit),
         "is_alpha" => Ok(MetaBuiltin::IsAlpha),
+        "chunks" => Ok(MetaBuiltin::Chunks),
+        "windows" => Ok(MetaBuiltin::Windows),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
     }
 }
@@ -4406,6 +4414,64 @@ impl<'a> MetaEvaluator<'a> {
                         Ok(MetaValue::Str(ch.to_string()))
                     }
                     _ => Err(self.type_error(format!("`{name}` requires a List or Str operand"))),
+                }
+            }
+            MetaBuiltin::Chunks | MetaBuiltin::Windows => {
+                let name = builtin.as_str();
+                let message = || format!("`{name}` requires a List and a positive Int size");
+                let (MetaValue::List(items), MetaValue::Int(size)) = (&values[0], &values[1])
+                else {
+                    return Err(self.type_error(message()));
+                };
+                if *size <= 0 {
+                    return Err(self.type_error(message()));
+                }
+                let Ok(size) = usize::try_from(*size) else {
+                    return Err(self.type_error(message()));
+                };
+                if matches!(builtin, MetaBuiltin::Chunks) {
+                    let num_chunks = if items.is_empty() {
+                        0
+                    } else {
+                        items.len().div_ceil(size)
+                    };
+                    let elem_cells = items
+                        .iter()
+                        .fold(0u64, |total, item| total.saturating_add(item.cell_count()));
+                    let predicted = 1u64
+                        .saturating_add(u64::try_from(num_chunks).unwrap_or(u64::MAX))
+                        .saturating_add(elem_cells);
+                    if self.memory_cells.saturating_add(predicted) > self.limits.memory_cells {
+                        return Err(self.limit_error(MetaLimit::MemoryCells));
+                    }
+                    let chunks = items
+                        .chunks(size)
+                        .map(|chunk| MetaValue::List(chunk.to_vec()))
+                        .collect();
+                    Ok(MetaValue::List(chunks))
+                } else {
+                    let num_windows = if size > items.len() {
+                        0
+                    } else {
+                        items.len() - size + 1
+                    };
+                    let mut window_cells = 0u64;
+                    for start in 0..num_windows {
+                        let mut cells = 1u64;
+                        for item in &items[start..start + size] {
+                            cells = cells.saturating_add(item.cell_count());
+                        }
+                        window_cells = window_cells.saturating_add(cells);
+                    }
+                    let predicted = 1u64.saturating_add(window_cells);
+                    if self.memory_cells.saturating_add(predicted) > self.limits.memory_cells {
+                        return Err(self.limit_error(MetaLimit::MemoryCells));
+                    }
+                    let windows = items
+                        .windows(size)
+                        .map(|window| MetaValue::List(window.to_vec()))
+                        .collect();
+                    Ok(MetaValue::List(windows))
                 }
             }
             MetaBuiltin::Take | MetaBuiltin::Drop => {
@@ -6866,6 +6932,126 @@ mod tests {
     }
 
     #[test]
+    fn meta_chunks_and_windows_builtins() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let int_list =
+            |values: &[i64]| MetaExpr::List(values.iter().map(|v| MetaExpr::Int(*v)).collect());
+        let ints =
+            |values: &[i64]| MetaValue::List(values.iter().map(|v| MetaValue::Int(*v)).collect());
+        let nested = |rows: &[&[i64]]| MetaValue::List(rows.iter().map(|row| ints(row)).collect());
+        assert_eq!(
+            call(
+                MetaBuiltin::Chunks,
+                vec![int_list(&[1, 2, 3, 4, 5]), MetaExpr::Int(2)]
+            )
+            .expect("chunks size two"),
+            nested(&[&[1, 2], &[3, 4], &[5]])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Chunks,
+                vec![int_list(&[1, 2, 3]), MetaExpr::Int(1)]
+            )
+            .expect("chunks size one"),
+            nested(&[&[1], &[2], &[3]])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Chunks,
+                vec![int_list(&[1, 2, 3]), MetaExpr::Int(9)]
+            )
+            .expect("chunks oversize"),
+            nested(&[&[1, 2, 3]])
+        );
+        assert_eq!(
+            call(MetaBuiltin::Chunks, vec![int_list(&[]), MetaExpr::Int(2)]).expect("chunks empty"),
+            nested(&[])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Windows,
+                vec![int_list(&[1, 2, 3, 4, 5]), MetaExpr::Int(3)]
+            )
+            .expect("windows size three"),
+            nested(&[&[1, 2, 3], &[2, 3, 4], &[3, 4, 5]])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Windows,
+                vec![int_list(&[1, 2, 3]), MetaExpr::Int(1)]
+            )
+            .expect("windows size one"),
+            nested(&[&[1], &[2], &[3]])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Windows,
+                vec![int_list(&[1, 2, 3]), MetaExpr::Int(3)]
+            )
+            .expect("windows exact"),
+            nested(&[&[1, 2, 3]])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Windows,
+                vec![int_list(&[1, 2, 3]), MetaExpr::Int(9)]
+            )
+            .expect("windows oversize"),
+            nested(&[])
+        );
+        assert_eq!(
+            call(MetaBuiltin::Windows, vec![int_list(&[]), MetaExpr::Int(2)])
+                .expect("windows empty"),
+            nested(&[])
+        );
+        for builtin in [MetaBuiltin::Chunks, MetaBuiltin::Windows] {
+            for args in [
+                vec![MetaExpr::Int(1), MetaExpr::Int(1)],
+                vec![int_list(&[1, 2]), MetaExpr::Str("2".to_string())],
+                vec![int_list(&[1, 2]), MetaExpr::Int(0)],
+                vec![int_list(&[1, 2]), MetaExpr::Int(-3)],
+            ] {
+                let error = call(builtin, args).unwrap_err();
+                assert!(matches!(error, MetaError::TypeMismatch { .. }));
+                assert!(error.render().contains(builtin.as_str()));
+            }
+            for args in [
+                vec![],
+                vec![int_list(&[1, 2])],
+                vec![int_list(&[1, 2]), MetaExpr::Int(1), MetaExpr::Int(2)],
+            ] {
+                let error = call(builtin, args).unwrap_err();
+                assert!(matches!(
+                    error,
+                    MetaError::ArityMismatch {
+                        builtin: name,
+                        expected: 2,
+                        ..
+                    } if name == builtin.as_str()
+                ));
+            }
+        }
+        let limits = MetaLimits {
+            memory_cells: 10,
+            ..MetaLimits::default()
+        };
+        for builtin in [MetaBuiltin::Chunks, MetaBuiltin::Windows] {
+            let error = evaluate_meta(
+                &MetaExpr::Builtin {
+                    builtin,
+                    args: vec![int_list(&[1, 2, 3, 4, 5, 6]), MetaExpr::Int(2)],
+                },
+                limits,
+            )
+            .unwrap_err();
+            assert!(matches!(error, MetaError::Limit { .. }));
+            assert!(error.render().contains("memory_cells"));
+        }
+    }
+
+    #[test]
     fn meta_is_digit_and_is_alpha_builtins() {
         let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
             evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
@@ -9253,6 +9439,14 @@ mod tests {
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::IsAlpha,
                 args: vec![MetaExpr::Str("abc".to_string())],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::Chunks,
+                args: vec![MetaExpr::List(vec![MetaExpr::Int(1)]), MetaExpr::Int(1)],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::Windows,
+                args: vec![MetaExpr::List(vec![MetaExpr::Int(1)]), MetaExpr::Int(1)],
             },
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::First,

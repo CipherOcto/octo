@@ -160,7 +160,9 @@
   `IndexOutOfBounds`), `split_whitespace` (Str to ordered non-empty words
   split on Unicode whitespace with predicted memory-cell checking), and
   `is_digit`/`is_alpha` (non-empty Str containing only ASCII digits or ASCII
-  letters).
+  letters), and `chunks`/`windows` (List plus positive Int size producing
+  ordered non-overlapping or overlapping chunk/window lists with predicted
+  memory-cell checking).
   Check
   arity before
   evaluating

@@ -3456,6 +3456,7 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    `List`/`Str` consumption, explicit `.clone()` before moves, move returns,
    affine struct/tuple parameters, reassignment drops, nested list clones, and
    branch-scoped moves across levels 0–3.
+   D537 adds `chunks` and `windows` pure meta builtins.
    Quote/splice host expansion and compiler pipeline cache wiring remain
    pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree

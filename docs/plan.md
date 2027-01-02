@@ -1412,7 +1412,8 @@ semantics, tests, and measurements.
      `is_digit`/`is_alpha` pure meta builtins, and D536 expands deterministic
      differential fuzzing from twenty-four to twenty-five families with an
      `ownership` generator covering owned affine moves, clones, returns,
-     affine parameters, reassignment, and branch-scoped moves.
+     affine parameters, reassignment, and branch-scoped moves, and D537 adds
+     `chunks`/`windows` pure meta builtins.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

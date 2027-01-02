@@ -23893,3 +23893,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** devtool unit and integration tests pass including the new family parser assertion and three-engine replay coverage for `octo-fuzz-v1:59:0:ownership:3`; all earlier family replay tokens remain covered.
 - **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/forward-design.md` §14 C10.3 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, differential-fuzz family list and generator note, and immediate next slice, `crates/devtool/guides/tooling.md` family list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D537 — Meta `chunks`/`windows` builtins — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add pure meta `chunks` and `windows` builtins over a `List` operand plus a positive `Int` size: `chunks` returns ordered non-overlapping `List` chunks with a shorter final chunk when needed, and `windows` returns ordered overlapping `List` windows (no windows when the size exceeds the length); empty lists yield `[]`.
+  - Predict result `memory_cells` before allocation (`1 + chunks + element cells` for `chunks`; `1 + sum of window cells` for `windows`), keep arity 2 checked before arguments, and report deterministic `TypeMismatch` diagnostics naming the builtin with eval stacks for non-list operands, non-`Int` sizes, or non-positive sizes.
+  - Add canonical `octo-meta-expr-v1` round-trip coverage; no source syntax, resolver/reflection change, evaluator budget change, compiler pipeline hook, or public CLI flag is added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds `MetaBuiltin::Chunks`/`MetaBuiltin::Windows`, names, arity, decoding, a shared partitioning evaluation arm with memory-cell prediction, round-trip entries, and a dedicated evaluator unit test.
+- **Tests:** compiler unit tests 706 passing with new `meta_chunks_and_windows_builtins` covering exact, size-one, oversized, and empty partitions plus type, arity, and memory-cell limit errors; devtool count assertion updated.
+- **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` pure meta builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

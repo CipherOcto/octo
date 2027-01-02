@@ -762,6 +762,13 @@ explicit `E0001` diagnostic and keeps user type names program-global
   `is_alpha` reports whether a `Str` operand is non-empty and consists only of
   ASCII alphabetic characters; non-`Str` operands report deterministic
   `TypeMismatch` diagnostics with eval stacks.
+- Pure meta list partitioning builtins (D537): `chunks` splits a `List`
+  operand into ordered non-overlapping `List` chunks of a positive `Int` size
+  with a shorter final chunk when needed, and `windows` returns ordered
+  overlapping `List` windows of that size (no windows when the size exceeds
+  the length); empty lists yield `[]`, results check predicted `memory_cells`,
+  and non-list operands, non-`Int` sizes, or non-positive sizes report
+  deterministic `TypeMismatch` diagnostics with eval stacks.
   A repository-only `octo-dev meta-eval <file> <expression>
   [--private]` command (D500) decodes one canonical `octo-meta-expr-v1`
   expression, evaluates it against the file's reflection schema with the

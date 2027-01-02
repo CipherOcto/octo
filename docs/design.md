@@ -728,6 +728,12 @@ explicit `E0001` diagnostic and keeps user type names program-global
   deterministic `manifest:`, `schema:`, `module:`, `schema_digest:`,
   `expansions:`, `digest:`, and canonical `canonical:` lines without
   source syntax or compiler pipeline hooks.
+- Pure meta list prefix and suffix extensions (D519): `starts_with` and
+  `ends_with` also report whether a `List` operand begins or ends with the
+  structurally equal element sequence of a second `List` operand (empty
+  prefix/suffix always matches and longer operands are `false`), keeping
+  the `Str` byte prefix/suffix behavior, arity-before-arguments checking,
+  and deterministic `TypeMismatch` diagnostics with eval stacks.
 - Typed meta syntax values (D463): `MetaSyntax { kind, provenance, binders,
   spans }` carries closed `MetaSyntaxKind` values (`Decl`/`Field`/`Variant`/
   `Method`/`Expr`/`Type`), `MetaSyntaxProvenance` distinguishing definition

@@ -590,8 +590,9 @@ repository-only `octo-dev meta-manifest` canonical splice-request manifest
 dump command, and D518 expands deterministic differential fuzzing from
 twenty-one to twenty-two families with a `mixed` generator covering
 structs, `ref`/`mut ref` methods, list loops, user enum patterns,
-`Option`/`Result`, vectors, tuples, and struct/enum row lists, with no
-language or semantic change.
+`Option`/`Result`, vectors, tuples, and struct/enum row lists, and D519
+extends `starts_with`/`ends_with` pure meta builtins to `List` operands,
+with no language or semantic change.
 
 The canonical pipeline is:
 
@@ -605,7 +606,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D518 suite):
+Measured on the current host (2027-01-01, current D519 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -625,7 +626,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 692 |
+| compiler unit tests | 693 |
 | UI cases | 205 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -819,7 +820,8 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   `sign` (-1/0/1), and D515 extends `slice` to character-index `Str`
   substrings and `concat` to `Str` pairs, and D516 adds `first`/`last`
   (first/last List element or Str character; empty reports
-  `IndexOutOfBounds`). Keep the closed
+  `IndexOutOfBounds`), and D519 extends `starts_with`/`ends_with` to `List`
+  structural prefix/suffix matching. Keep the closed
   `MetaDeclField` set and capability behavior stable when adding syntax values
   or quote/splice.
 - **Meta evaluator budgets are deterministic (D460):** `evaluate_meta`
@@ -3939,7 +3941,10 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D518 is the latest recorded slice (a `mixed` differential fuzz family
+D519 is the latest recorded slice (`starts_with`/`ends_with` pure meta
+builtin extensions to `List` operands with structural prefix/suffix
+matching, empty-prefix/suffix matches, and deterministic type/arity
+diagnostics), following D518 (a `mixed` differential fuzz family
 combining structs, `ref`/`mut ref` methods, list loops, user enum patterns,
 `Option`/`Result`, vectors, tuples, and struct/enum row lists across levels
 0–3), following D517 (repository-only `octo-dev meta-manifest

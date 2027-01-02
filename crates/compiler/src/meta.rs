@@ -3707,13 +3707,20 @@ impl<'a> MetaEvaluator<'a> {
                 (MetaValue::Str(text), MetaValue::Str(prefix)) => {
                     Ok(MetaValue::Bool(text.starts_with(prefix.as_str())))
                 }
-                _ => Err(self.type_error("`starts_with` requires two Str operands")),
+                (MetaValue::List(items), MetaValue::List(prefix)) => Ok(MetaValue::Bool(
+                    items.len() >= prefix.len() && items[..prefix.len()] == prefix[..],
+                )),
+                _ => Err(self.type_error("`starts_with` requires two Str or two List operands")),
             },
             MetaBuiltin::EndsWith => match (&values[0], &values[1]) {
                 (MetaValue::Str(text), MetaValue::Str(suffix)) => {
                     Ok(MetaValue::Bool(text.ends_with(suffix.as_str())))
                 }
-                _ => Err(self.type_error("`ends_with` requires two Str operands")),
+                (MetaValue::List(items), MetaValue::List(suffix)) => Ok(MetaValue::Bool(
+                    items.len() >= suffix.len()
+                        && items[items.len() - suffix.len()..] == suffix[..],
+                )),
+                _ => Err(self.type_error("`ends_with` requires two Str or two List operands")),
             },
             MetaBuiltin::IndexOf => {
                 match (&values[0], &values[1]) {
@@ -4770,6 +4777,115 @@ mod tests {
             call(MetaBuiltin::Contains, vec![MetaExpr::Str("a".to_string())]).unwrap_err(),
             MetaError::ArityMismatch { .. }
         ));
+    }
+
+    #[test]
+    fn meta_starts_with_and_ends_with_accept_list_operands() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let list =
+            |values: &[i64]| MetaExpr::List(values.iter().map(|v| MetaExpr::Int(*v)).collect());
+        assert_eq!(
+            call(
+                MetaBuiltin::StartsWith,
+                vec![list(&[1, 2, 3]), list(&[1, 2])]
+            )
+            .expect("list prefix"),
+            MetaValue::Bool(true)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::StartsWith,
+                vec![list(&[1, 2, 3]), list(&[2, 3])]
+            )
+            .expect("list non-prefix"),
+            MetaValue::Bool(false)
+        );
+        assert_eq!(
+            call(MetaBuiltin::StartsWith, vec![list(&[1, 2]), list(&[])]).expect("empty prefix"),
+            MetaValue::Bool(true)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::StartsWith,
+                vec![list(&[1, 2]), list(&[1, 2, 3])]
+            )
+            .expect("longer prefix"),
+            MetaValue::Bool(false)
+        );
+        assert_eq!(
+            call(MetaBuiltin::EndsWith, vec![list(&[1, 2, 3]), list(&[2, 3])])
+                .expect("list suffix"),
+            MetaValue::Bool(true)
+        );
+        assert_eq!(
+            call(MetaBuiltin::EndsWith, vec![list(&[1, 2, 3]), list(&[1, 2])])
+                .expect("list non-suffix"),
+            MetaValue::Bool(false)
+        );
+        assert_eq!(
+            call(MetaBuiltin::EndsWith, vec![list(&[1, 2]), list(&[])]).expect("empty suffix"),
+            MetaValue::Bool(true)
+        );
+        assert_eq!(
+            call(MetaBuiltin::EndsWith, vec![list(&[1, 2]), list(&[1, 2, 3])])
+                .expect("longer suffix"),
+            MetaValue::Bool(false)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::EndsWith,
+                vec![
+                    MetaExpr::List(vec![
+                        MetaExpr::Str("a".to_string()),
+                        MetaExpr::Str("b".to_string()),
+                    ]),
+                    MetaExpr::List(vec![MetaExpr::Str("b".to_string())]),
+                ]
+            )
+            .expect("string list suffix"),
+            MetaValue::Bool(true)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::StartsWith,
+                vec![
+                    MetaExpr::List(vec![MetaExpr::Tuple(vec![
+                        MetaExpr::Int(1),
+                        MetaExpr::Bool(true),
+                    ])]),
+                    MetaExpr::List(vec![MetaExpr::Tuple(vec![
+                        MetaExpr::Int(1),
+                        MetaExpr::Bool(true),
+                    ])]),
+                ]
+            )
+            .expect("tuple list prefix"),
+            MetaValue::Bool(true)
+        );
+        for builtin in [MetaBuiltin::StartsWith, MetaBuiltin::EndsWith] {
+            for args in [
+                vec![list(&[1]), MetaExpr::Int(1)],
+                vec![MetaExpr::Int(1), list(&[1])],
+                vec![list(&[1]), MetaExpr::Str("1".to_string())],
+            ] {
+                let error = call(builtin, args).unwrap_err();
+                assert!(matches!(error, MetaError::TypeMismatch { .. }));
+                assert!(error.render().contains(builtin.as_str()));
+            }
+            for args in [vec![list(&[1])], vec![list(&[1]), list(&[2]), list(&[3])]] {
+                let error = call(builtin, args).unwrap_err();
+                assert!(matches!(
+                    error,
+                    MetaError::ArityMismatch {
+                        builtin: name,
+                        expected: 2,
+                        ..
+                    } if name == builtin.as_str()
+                ));
+            }
+        }
     }
 
     #[test]

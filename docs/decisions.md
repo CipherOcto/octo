@@ -23695,3 +23695,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** `octo-dev` library tests pass (including `fuzz_families_generate_compiling_programs_across_seeds` across all twenty-two families), devtool integration tests pass with the new replay token, and `octo-dev differential-fuzz --replay octo-fuzz-v1:59:0:mixed:3` matches across engines.
 - **Non-goals kept:** no new language feature, no source syntax, no compiler pipeline change, no runtime/backend/ABI/interface change, no public CLI flag, and no copied reference-repository code.
 - **Canonical docs:** `docs/forward-design.md` §14 C10.3 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/devtool/guides/tooling.md` differential-fuzz paragraph, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D519 — Meta list prefix and suffix extensions for `starts_with`/`ends_with` — 2027-01-01 — accepted
+
+- **Decision:**
+  - Extend `starts_with` and `ends_with` so two `List` operands test whether the first list begins or ends with the structurally equal element sequence of the second list, returning `true`/`false` (empty prefix/suffix matches; longer operands return `false`).
+  - Keep the existing `Str` byte prefix/suffix behavior and arity-before-arguments checking unchanged; mixed operand combinations remain deterministic `TypeMismatch` errors.
+  - No canonical codec or new builtin spelling changes; no source syntax or pipeline hooks are added.
+- **Implementation:** `crates/compiler/src/meta.rs` extends the `MetaBuiltin::StartsWith`/`MetaBuiltin::EndsWith` evaluation arms and adds a new evaluator unit test.
+- **Tests:** compiler unit tests 693 passing (`meta_starts_with_and_ends_with_accept_list_operands` covers Int/string/tuple list prefixes and suffixes, empty and longer operands, type errors, and arity errors while existing tests keep Str coverage).
+- **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` pure meta builtins paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

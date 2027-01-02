@@ -124,7 +124,9 @@
   `IndexOutOfBounds`), and `concat` (two Lists or two Str to their
   concatenation after predicted memory-cell checking); `contains` and
   `index_of` also accept a `List` plus any value using structural equality
-  (`true`/`false`, first index or `-1`) while keeping the Str behavior, and
+  (`true`/`false`, first index or `-1`) while keeping the Str behavior,
+  `starts_with`/`ends_with` also accept two `List` operands testing
+  structural prefix/suffix matches, and
   `sort` (List of Int, Bool, or Str to a new ascending list: Int numeric,
   Bool false before true, Str UTF-8 byte order; empty list unchanged;
   prechecks predicted memory cells), `sum`/`product` (List of Int to checked

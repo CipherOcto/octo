@@ -1387,7 +1387,8 @@ semantics, tests, and measurements.
      differential fuzzing from twenty-one to twenty-two families with a
      `mixed` generator covering structs, `ref`/`mut ref` methods, list
      loops, user enum patterns, `Option`/`Result`, vectors, tuples, and
-     struct/enum row lists.
+     struct/enum row lists, and D519 extends `starts_with` and `ends_with` pure
+     meta builtins to `List` operands.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

@@ -3423,6 +3423,7 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    `mut ref` mutation, `List[Int]` loops, user enum shapes with patterns,
    `Option[Int]`, vectors in structs, tuple returns, `Result[Int, Str]`
    patterns, and lists of structs/enums across levels 0–3.
+   D519 extends `starts_with` and `ends_with` to `List` operands.
    Quote/splice host expansion and compiler pipeline cache wiring remain
    pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree

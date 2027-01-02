@@ -23684,3 +23684,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** `octo-dev` integration tests 20 passing (`meta_manifest_command_builds_canonical_manifests` covers single and ordered multi-request manifests, repeated determinism, mismatched splice positions, unknown positions, malformed expressions and requests, missing files, and exit-2 usage errors); compiler unit tests 692 unchanged and green.
 - **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` meta-evaluation paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` and `crates/devtool/guides/tooling.md` working invariants, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D518 — Mixed differential fuzz family — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add a twenty-second deterministic differential fuzz family `mixed` with its own zero-fuzz salt and level 0–3 source generator.
+  - Level 0 covers a `Pair` struct helper, `List[Int]` sum loop, user `Shape` enum patterns, and `Option[Int]` patterns; level 1 adds a `ref` method, `mut ref` mutation, and a vector-bearing struct helper; level 2 adds a tuple-returning helper and a `Result[Int, Str]` pattern helper; level 3 adds lists of structs and enums with `clone()` consumption in index loops.
+  - Keep the closed `FuzzFamily` set, replay-token parsing, unknown-family error list, and level minimization semantics unchanged; no language, runtime, backend, or CLI change.
+- **Implementation:** `crates/devtool/src/lib.rs` adds the `Mixed` variant, `ALL` entry, name/salt arms, error list entry, dispatch arm, `generate_mixed_family` generator, and a `FuzzCase::parse` assertion; `crates/devtool/tests/devtool.rs` adds the `octo-fuzz-v1:59:0:mixed:3` replay token to the differential-fuzz family coverage test.
+- **Tests:** `octo-dev` library tests pass (including `fuzz_families_generate_compiling_programs_across_seeds` across all twenty-two families), devtool integration tests pass with the new replay token, and `octo-dev differential-fuzz --replay octo-fuzz-v1:59:0:mixed:3` matches across engines.
+- **Non-goals kept:** no new language feature, no source syntax, no compiler pipeline change, no runtime/backend/ABI/interface change, no public CLI flag, and no copied reference-repository code.
+- **Canonical docs:** `docs/forward-design.md` §14 C10.3 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/devtool/guides/tooling.md` differential-fuzz paragraph, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

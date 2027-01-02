@@ -1888,10 +1888,11 @@ enum FuzzFamily {
     Constants,
     Bindings,
     Comparisons,
+    Mixed,
 }
 
 impl FuzzFamily {
-    const ALL: [FuzzFamily; 21] = [
+    const ALL: [FuzzFamily; 22] = [
         FuzzFamily::Scalar,
         FuzzFamily::Structs,
         FuzzFamily::Enums,
@@ -1913,6 +1914,7 @@ impl FuzzFamily {
         FuzzFamily::Constants,
         FuzzFamily::Bindings,
         FuzzFamily::Comparisons,
+        FuzzFamily::Mixed,
     ];
 
     fn name(self) -> &'static str {
@@ -1938,6 +1940,7 @@ impl FuzzFamily {
             FuzzFamily::Constants => "constants",
             FuzzFamily::Bindings => "bindings",
             FuzzFamily::Comparisons => "comparisons",
+            FuzzFamily::Mixed => "mixed",
         }
     }
 
@@ -1968,6 +1971,7 @@ impl FuzzFamily {
             FuzzFamily::Constants => 0x0f0f_f0f0_1234_5678,
             FuzzFamily::Bindings => 0x5a5a_a5a5_5a5a_a5a5,
             FuzzFamily::Comparisons => 0x0bad_f00d_cafe_beef,
+            FuzzFamily::Mixed => 0x0c0f_fee0_dead_1111,
         }
     }
 }
@@ -2010,7 +2014,7 @@ impl FuzzCase {
             .map_err(|_| format!("invalid fuzz replay index `{}` in `{token}`", parts[2]))?;
         let family = FuzzFamily::parse(parts[3]).ok_or_else(|| {
             format!(
-                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel, nested, strings, tuples, vectors, loops, operators, refs, recursion, booleans, constants, bindings, comparisons)",
+                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel, nested, strings, tuples, vectors, loops, operators, refs, recursion, booleans, constants, bindings, comparisons, mixed)",
                 parts[3]
             )
         })?;
@@ -2363,6 +2367,7 @@ fn generate_case_source(case: &FuzzCase) -> String {
         FuzzFamily::Constants => generate_constants_family(&mut rng, case.level),
         FuzzFamily::Bindings => generate_bindings_family(&mut rng, case.level),
         FuzzFamily::Comparisons => generate_comparisons_family(&mut rng, case.level),
+        FuzzFamily::Mixed => generate_mixed_family(&mut rng, case.level),
     }
 }
 
@@ -3091,6 +3096,54 @@ fn generate_constants_family(rng: &mut FuzzRng, level: u32) -> String {
         let _ = writeln!(
             out,
             "    print(classify(0 - LIMIT))\n    print(classify(0))\n    print(classify(LIMIT))\n    print(classify(LIMIT + z))\n    banner = MESSAGE + \"!\"\n    print(len(banner))\n    if FLAG and GUARD:\n        print(BASE)\n    else:\n        print(SCALE)"
+        );
+    }
+    out
+}
+
+fn generate_mixed_family(rng: &mut FuzzRng, level: u32) -> String {
+    let x = rng.below(7) + 1;
+    let y = rng.below(7) + 1;
+    let w = rng.below(5) + 1;
+    let mut out = String::new();
+    out.push_str(
+        "struct Pair:\n    left: Int\n    right: Int\n\ndef combine(p: Pair) -> Int:\n    return p.left + p.right\n\ndef sum_list(xs: ref List[Int]) -> Int:\n    total = 0\n    for i in 0..len(xs):\n        total = total + xs[i]\n    return total\n\nenum Shape:\n    Dot\n    Line(Int)\n    Box(Int, Int)\n\ndef shape_area(s: Shape) -> Int:\n    match s:\n        case Shape.Dot:\n            return 0\n        case Shape.Line(w):\n            return w\n        case Shape.Box(w, h):\n            return w * h\n\ndef opt_value(o: Option[Int]) -> Int:\n    match o:\n        case Some(v):\n            return v\n        case None:\n            return -1\n",
+    );
+    if level >= 1 {
+        out.push_str(
+            "\ndef Pair.scaled(self: ref Pair, k: Int) -> Int:\n    return (self.left + self.right) * k\n\ndef bump_pair(p: mut ref Pair, by: Int) -> None:\n    p.left = p.left + by\n\nstruct VBox:\n    lanes: Vector[Int, 4]\n    tag: Int\n\ndef vbox_total(b: ref VBox) -> Int:\n    lanes: Vector[Int, 4] = b.lanes\n    return lanes.reduce_add() + b.tag\n",
+        );
+    }
+    if level >= 2 {
+        out.push_str(
+            "\ndef make_flag(x: Int, y: Int) -> (Int, Bool):\n    return (x + y, x < y)\n\ndef result_score(r: Result[Int, Str]) -> Int:\n    match r:\n        case Ok(v):\n            return v\n        case Err(s):\n            return 0 - len(s)\n",
+        );
+    }
+    if level >= 3 {
+        out.push_str(
+            "\ndef pair_rows_total(rows: ref List[Pair]) -> Int:\n    total = 0\n    for i in 0..len(rows):\n        p: Pair = rows[i]\n        total = total + p.left + p.right\n    return total\n\ndef shape_rows_total(rows: ref List[Shape]) -> Int:\n    total = 0\n    for i in 0..len(rows):\n        total = total + shape_area(rows[i].clone())\n    return total\n",
+        );
+    }
+    let _ = writeln!(
+        out,
+        "def main():\n    x: Int = {x}\n    y: Int = {y}\n    w: Int = {w}\n    p = Pair(x, y)\n    print(combine(p))\n    xs: List[Int] = [x, y, x + y]\n    print(sum_list(xs))\n    s1: Shape = Shape.Box(x, y)\n    print(shape_area(s1))\n    s2: Shape = Shape.Line(y)\n    print(shape_area(s2))\n    s3: Shape = Shape.Dot\n    print(shape_area(s3))\n    o1: Option[Int] = Some(x + y)\n    print(opt_value(o1))\n    o2: Option[Int] = None\n    print(opt_value(o2))"
+    );
+    if level >= 1 {
+        let _ = writeln!(
+            out,
+            "    print(p.scaled(y))\n    bump_pair(p, w)\n    print(p.left)\n    vb = VBox([x, y, x + 1, y + 1], x)\n    print(vbox_total(vb))"
+        );
+    }
+    if level >= 2 {
+        let _ = writeln!(
+            out,
+            "    f = make_flag(x, y)\n    print(f.0)\n    print(f.1)\n    r1: Result[Int, Str] = Ok(x + y)\n    print(result_score(r1))\n    r2: Result[Int, Str] = Err(\"ab\" + \"c\")\n    print(result_score(r2))"
+        );
+    }
+    if level >= 3 {
+        let _ = writeln!(
+            out,
+            "    rows: List[Pair] = [Pair(x, y), Pair(y, x)]\n    print(pair_rows_total(rows))\n    shapes: List[Shape] = [Shape.Box(w, x), Shape.Line(w), Shape.Dot]\n    print(shape_rows_total(shapes))"
         );
     }
     out
@@ -4997,6 +5050,7 @@ mod tests {
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:constants:3").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:bindings:3").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:comparisons:3").is_ok());
+        assert!(FuzzCase::parse("octo-fuzz-v1:1:0:mixed:3").is_ok());
         let error = FuzzCase::parse("octo-fuzz-v1:1:0:nope:2").unwrap_err();
         assert!(error.contains("traits, patterns"), "{error}");
     }

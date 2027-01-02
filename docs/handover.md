@@ -587,7 +587,11 @@ adds `zip` pure meta builtin, and D514 adds `clamp`/`sign` pure meta Int
 builtins, and D515 extends `slice`/`concat` pure meta builtins to `Str`
 operands, and D516 adds `first`/`last` pure meta builtins, and D517 adds the
 repository-only `octo-dev meta-manifest` canonical splice-request manifest
-dump command, with no language or semantic change.
+dump command, and D518 expands deterministic differential fuzzing from
+twenty-one to twenty-two families with a `mixed` generator covering
+structs, `ref`/`mut ref` methods, list loops, user enum patterns,
+`Option`/`Result`, vectors, tuples, and struct/enum row lists, with no
+language or semantic change.
 
 The canonical pipeline is:
 
@@ -601,7 +605,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D517 suite):
+Measured on the current host (2027-01-01, current D518 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -3638,12 +3642,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   passed through `apply_constant_list_write`. Parameter-backed nested list
   element conflict shapes remain conservative `unknown`.
 - **Differential-fuzz families
-  (D405/D450/D451/D457/D464/D468/D471/D474/D478/D485/D487/D489/D491/D492/D506):**
-  `FuzzFamily::ALL` now has twenty-one deterministic families (`scalar`,
+  (D405/D450/D451/D457/D464/D468/D471/D474/D478/D485/D487/D489/D491/D492/D506/D518):**
+  `FuzzFamily::ALL` now has twenty-two deterministic families (`scalar`,
   `structs`, `enums`, `generics`, `contracts`, `traits`, `patterns`,
   `aggregates`, `parallel`, `nested`, `strings`, `tuples`, `vectors`, `loops`,
   `operators`, `refs`, `recursion`, `booleans`, `constants`, `bindings`,
-  `comparisons`);
+  `comparisons`, `mixed`);
   keep
   generators valid for
   every level and seed, keep `octo-fuzz-v1` token parsing and the expanded
@@ -3689,7 +3693,11 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   (D506) covers Int relational predicates, Bool/Str equality, custom
   operator-struct `op_eq`/`op_lt` scoring, tuple equality and Int-tuple
   ordering, nested Int-tuple ordering, and vector lane-wise comparison masks
-  with small operands.
+  with small operands; the `mixed` generator (D518) combines structs with
+  `ref` methods and `mut ref` mutation, `List[Int]` loops, user enum
+  patterns, `Option[Int]` patterns, vectors in structs, tuple returns,
+  `Result[Int, Str]` patterns, and lists of structs/enums with small
+  operands.
 - **Nested enum-shaped `Str`/`Option[Str]` side pitfalls (D452):** keep
   `OptionStrResult`/`OptionStrResultOption` class arms before generic
   enum-shaped `EnumOption`/`EnumResult` arms in `abi.rs`, `machine_ir.rs`,
@@ -3931,7 +3939,10 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D517 is the latest recorded slice (repository-only `octo-dev meta-manifest
+D518 is the latest recorded slice (a `mixed` differential fuzz family
+combining structs, `ref`/`mut ref` methods, list loops, user enum patterns,
+`Option`/`Result`, vectors, tuples, and struct/enum row lists across levels
+0–3), following D517 (repository-only `octo-dev meta-manifest
 <file> <position:expr>...` command decoding ordered canonical splice
 requests, building and validating the canonical `octo-meta-manifest-v1`
 manifest against the file reflection schema, and printing deterministic

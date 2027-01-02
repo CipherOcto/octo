@@ -1383,7 +1383,11 @@ semantics, tests, and measurements.
      builtins, and D515 extends `slice` and `concat` pure meta builtins to
      `Str` operands, and D516 adds `first` and `last` pure meta builtins, and
      D517 adds the repository-only `octo-dev meta-manifest` canonical
-     splice-request manifest dump command.
+     splice-request manifest dump command, and D518 expands deterministic
+     differential fuzzing from twenty-one to twenty-two families with a
+     `mixed` generator covering structs, `ref`/`mut ref` methods, list
+     loops, user enum patterns, `Option`/`Result`, vectors, tuples, and
+     struct/enum row lists.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

@@ -3418,6 +3418,11 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    D516 adds `first` and `last` pure meta builtins.
    D517 adds the repository-only `octo-dev meta-manifest` canonical
    splice-request manifest dump command.
+   D518 expands deterministic fuzzing from twenty-one to twenty-two families
+   by adding the `mixed` generator covering structs with `ref` methods and
+   `mut ref` mutation, `List[Int]` loops, user enum shapes with patterns,
+   `Option[Int]`, vectors in structs, tuple returns, `Result[Int, Str]`
+   patterns, and lists of structs/enums across levels 0–3.
    Quote/splice host expansion and compiler pipeline cache wiring remain
    pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree

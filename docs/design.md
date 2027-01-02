@@ -875,6 +875,11 @@ explicit `E0001` diagnostic and keeps user type names program-global
   keeping arity-before-arguments checking and reporting deterministic
   `TypeMismatch` diagnostics with eval stacks for other spellings or non-`Str`
   operands.
+- Pure meta case-predicate builtins (D560): `is_lower` and `is_upper` take one
+  non-empty `Str` operand and return `Bool` reporting whether every character
+  is Unicode lowercase or uppercase respectively, keeping
+  arity-before-arguments checking and reporting deterministic `TypeMismatch`
+  diagnostics with eval stacks for non-`Str` operands.
 - A repository-only `octo-dev meta-eval <file> <expression>
   [--private] [--cached]` command (D500, D544) decodes one canonical
   `octo-meta-expr-v1` expression, evaluates it against the file's reflection

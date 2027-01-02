@@ -197,7 +197,9 @@
   value inserted between adjacent elements with predicted memory-cell
   checking), `ord` (single-character Str to Unicode scalar Int), `chr`
   (valid Unicode scalar Int to one-character Str with predicted memory-cell
-  checking), and `parse_bool` (exact `true`/`false` Str to Bool).
+  checking), `parse_bool` (exact `true`/`false` Str to Bool), and
+  `is_lower`/`is_upper` (non-empty Str whose characters are all Unicode
+  lowercase or uppercase).
   Check
   arity before
   evaluating

@@ -24145,3 +24145,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** `cargo test -q -p octo-cli --test cache multi_module_rust_crate_uses_cached_module_objects` passes locally; the same test failed on all three remote CI legs only because `read_dir` returned `libocto_runtime_host.a` first there.
 - **Non-goals kept:** no compiler, CLI, ABI, runtime, or generated-crate layout change, and no new public CLI flag.
 - **Canonical docs:** `docs/plan.md` history, `docs/handover.md` current state, builtin/test history, and immediate next slice, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D560 — Pure meta `is_lower` and `is_upper` builtins — 2027-01-02 — accepted
+
+- **Decision:**
+  - Add `is_lower(text)` and `is_upper(text)` taking one non-empty `Str` and returning `Bool` reporting whether every character satisfies Unicode lowercase or uppercase respectively; reject empty `Str` as `false` and non-`Str` operands with deterministic `TypeMismatch` diagnostics and eval stacks.
+  - Keep arity-before-arguments checking and scalar result accounting with no predicted allocation cost.
+  - No source syntax, resolver/reflection change, evaluator budget change, compiler pipeline hook, or language CLI change is added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds `MetaBuiltin::IsLower`/`IsUpper`, names, arities, canonical decoding, evaluator arms, canonical round-trip expression entries, and a dedicated test; `crates/devtool/tests/devtool.rs` updates the compiler unit-test count.
+- **Tests:** compiler unit tests 725 passing; dedicated test `meta_is_lower_and_is_upper_builtins` covers ASCII and non-ASCII case, empty strings, mixed case/digits, non-Str operands, and `ArityMismatch` diagnostics.
+- **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public octo CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` case-predicate builtin section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, builtin history, and immediate next slice, `crates/compiler/guides/frontend.md` builtin list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

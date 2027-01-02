@@ -2581,6 +2581,8 @@ pub enum MetaBuiltin {
     Intersperse,
     Ord,
     Chr,
+    IsLower,
+    IsUpper,
 }
 
 impl MetaBuiltin {
@@ -2664,6 +2666,8 @@ impl MetaBuiltin {
             MetaBuiltin::Intersperse => "intersperse",
             MetaBuiltin::Ord => "ord",
             MetaBuiltin::Chr => "chr",
+            MetaBuiltin::IsLower => "is_lower",
+            MetaBuiltin::IsUpper => "is_upper",
         }
     }
 
@@ -2710,7 +2714,9 @@ impl MetaBuiltin {
             | MetaBuiltin::Enumerate
             | MetaBuiltin::Transpose
             | MetaBuiltin::Ord
-            | MetaBuiltin::Chr => 1,
+            | MetaBuiltin::Chr
+            | MetaBuiltin::IsLower
+            | MetaBuiltin::IsUpper => 1,
             MetaBuiltin::Min
             | MetaBuiltin::Max
             | MetaBuiltin::Contains
@@ -3133,6 +3139,8 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "intersperse" => Ok(MetaBuiltin::Intersperse),
         "ord" => Ok(MetaBuiltin::Ord),
         "chr" => Ok(MetaBuiltin::Chr),
+        "is_lower" => Ok(MetaBuiltin::IsLower),
+        "is_upper" => Ok(MetaBuiltin::IsUpper),
         "is_sorted" => Ok(MetaBuiltin::IsSorted),
         "is_sorted_desc" => Ok(MetaBuiltin::IsSortedDesc),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
@@ -4431,7 +4439,9 @@ impl<'a> MetaEvaluator<'a> {
             MetaBuiltin::IsDigit
             | MetaBuiltin::IsAlpha
             | MetaBuiltin::IsSpace
-            | MetaBuiltin::IsAlnum => {
+            | MetaBuiltin::IsAlnum
+            | MetaBuiltin::IsLower
+            | MetaBuiltin::IsUpper => {
                 let name = builtin.as_str();
                 match &values[0] {
                     MetaValue::Str(text) => {
@@ -4448,6 +4458,12 @@ impl<'a> MetaEvaluator<'a> {
                             MetaBuiltin::IsAlnum => {
                                 !text.is_empty()
                                     && text.chars().all(|ch| ch.is_ascii_alphanumeric())
+                            }
+                            MetaBuiltin::IsLower => {
+                                !text.is_empty() && text.chars().all(|ch| ch.is_lowercase())
+                            }
+                            MetaBuiltin::IsUpper => {
+                                !text.is_empty() && text.chars().all(|ch| ch.is_uppercase())
                             }
                             _ => unreachable!("predicate arm only"),
                         };
@@ -10271,6 +10287,55 @@ mod tests {
     }
 
     #[test]
+    fn meta_is_lower_and_is_upper_builtins() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let text = |value: &str| MetaExpr::Str(value.to_string());
+        for (builtin, value, expected) in [
+            (MetaBuiltin::IsLower, "abc", true),
+            (MetaBuiltin::IsLower, "a\u{e9}", true),
+            (MetaBuiltin::IsLower, "abc123", false),
+            (MetaBuiltin::IsLower, "Abc", false),
+            (MetaBuiltin::IsLower, "", false),
+            (MetaBuiltin::IsUpper, "ABC", true),
+            (MetaBuiltin::IsUpper, "\u{c9}", true),
+            (MetaBuiltin::IsUpper, "ABC1", false),
+            (MetaBuiltin::IsUpper, "aBc", false),
+            (MetaBuiltin::IsUpper, "", false),
+        ] {
+            assert_eq!(
+                call(builtin, vec![text(value)]).expect("predicate result"),
+                MetaValue::Bool(expected),
+                "{} on {value:?}",
+                builtin.as_str()
+            );
+        }
+        for builtin in [MetaBuiltin::IsLower, MetaBuiltin::IsUpper] {
+            for bad in [
+                MetaExpr::Int(1),
+                MetaExpr::Bool(false),
+                MetaExpr::List(vec![]),
+            ] {
+                let error = call(builtin, vec![bad]).unwrap_err();
+                assert!(matches!(error, MetaError::TypeMismatch { .. }));
+                assert!(error.render().contains(builtin.as_str()));
+            }
+            for args in [vec![], vec![text("a"), text("b")]] {
+                let error = call(builtin, args).unwrap_err();
+                assert!(matches!(
+                    error,
+                    MetaError::ArityMismatch {
+                        builtin: name,
+                        expected: 1,
+                        ..
+                    } if name == builtin.as_str()
+                ));
+            }
+        }
+    }
+
+    #[test]
     fn meta_range_and_reverse_builtins() {
         let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
             evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
@@ -11776,6 +11841,14 @@ mod tests {
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::IsAlnum,
                 args: vec![MetaExpr::Str("a1".to_string())],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::IsLower,
+                args: vec![MetaExpr::Str("abc".to_string())],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::IsUpper,
+                args: vec![MetaExpr::Str("ABC".to_string())],
             },
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::Chunks,

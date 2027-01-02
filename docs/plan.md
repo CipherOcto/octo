@@ -1438,7 +1438,8 @@ semantics, tests, and measurements.
      list-backed method aggregation, and D557 adds `ord`/`chr` pure meta
      builtins, and D558 adds the `parse_bool` pure meta builtin, and D559
      makes the multi-module rust-crate cache test select the generated
-     package archive by name.
+     package archive by name, and D560 adds `is_lower`/`is_upper` pure meta
+     builtins.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

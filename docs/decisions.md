@@ -23398,3 +23398,15 @@ Solution implemented in the driver/compiler:
 - **Tests:** devtool integration suite green (new `octo-fuzz-v1:59:0:constants:3` replay across engines plus existing eighteen families), compiler unit tests unchanged at 677, and the workspace/Clang matrix gates green.
 - **Non-goals kept:** no new language syntax, proof/optimizer change, backend/ABI change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/forward-design.md` §14 C10.3 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, fuzz-family pitfall, and immediate next slice, `crates/devtool/guides/tooling.md` family list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D492 — Bindings differential fuzz family — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add a twentieth deterministic differential-fuzz family `bindings` (salt `0x5a5a_a5a5_5a5a_a5a5`) across levels 0–3.
+  - Cover explicit typed and untyped `let` bindings, tuple and nested-tuple destructuring, local helper bindings, and affine string/list bindings with explicit `.clone()` and small literal operands.
+  - Keep `octo-fuzz-v1` replay tokens (`octo-fuzz-v1:59:0:bindings:3`), level-scoped source growth, the unknown-family error list, and the `differential`/`differential-fuzz` replay suites in sync.
+  - No language, pipeline, backend, ABI, or CLI behavior change.
+- **Implementation:** `crates/devtool/src/lib.rs` adds `FuzzFamily::Bindings`, its salt/name/dispatch/error-list entries, and `generate_bindings_family`; `crates/devtool/tests/devtool.rs` adds the replay token.
+- **Tests:** devtool integration suite green (new `octo-fuzz-v1:59:0:bindings:3` replay across engines plus existing nineteen families), compiler unit tests unchanged at 677, and the workspace/Clang matrix gates green.
+- **Non-goals kept:** no new language syntax, proof/optimizer change, backend/ABI change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/forward-design.md` §14 C10.3 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, fuzz-family pitfall, and immediate next slice, `crates/devtool/guides/tooling.md` family list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

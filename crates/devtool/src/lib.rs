@@ -1810,10 +1810,11 @@ enum FuzzFamily {
     Recursion,
     Booleans,
     Constants,
+    Bindings,
 }
 
 impl FuzzFamily {
-    const ALL: [FuzzFamily; 19] = [
+    const ALL: [FuzzFamily; 20] = [
         FuzzFamily::Scalar,
         FuzzFamily::Structs,
         FuzzFamily::Enums,
@@ -1833,6 +1834,7 @@ impl FuzzFamily {
         FuzzFamily::Recursion,
         FuzzFamily::Booleans,
         FuzzFamily::Constants,
+        FuzzFamily::Bindings,
     ];
 
     fn name(self) -> &'static str {
@@ -1856,6 +1858,7 @@ impl FuzzFamily {
             FuzzFamily::Recursion => "recursion",
             FuzzFamily::Booleans => "booleans",
             FuzzFamily::Constants => "constants",
+            FuzzFamily::Bindings => "bindings",
         }
     }
 
@@ -1884,6 +1887,7 @@ impl FuzzFamily {
             FuzzFamily::Recursion => 0x1234_5678_9abc_def0,
             FuzzFamily::Booleans => 0x2468_ace0_1357_9bdf,
             FuzzFamily::Constants => 0x0f0f_f0f0_1234_5678,
+            FuzzFamily::Bindings => 0x5a5a_a5a5_5a5a_a5a5,
         }
     }
 }
@@ -1926,7 +1930,7 @@ impl FuzzCase {
             .map_err(|_| format!("invalid fuzz replay index `{}` in `{token}`", parts[2]))?;
         let family = FuzzFamily::parse(parts[3]).ok_or_else(|| {
             format!(
-                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel, nested, strings, tuples, vectors, loops, operators, refs, recursion, booleans, constants)",
+                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel, nested, strings, tuples, vectors, loops, operators, refs, recursion, booleans, constants, bindings)",
                 parts[3]
             )
         })?;
@@ -2277,6 +2281,7 @@ fn generate_case_source(case: &FuzzCase) -> String {
         FuzzFamily::Recursion => generate_recursion_family(&mut rng, case.level),
         FuzzFamily::Booleans => generate_booleans_family(&mut rng, case.level),
         FuzzFamily::Constants => generate_constants_family(&mut rng, case.level),
+        FuzzFamily::Bindings => generate_bindings_family(&mut rng, case.level),
     }
 }
 
@@ -3006,6 +3011,49 @@ fn generate_constants_family(rng: &mut FuzzRng, level: u32) -> String {
             out,
             "    print(classify(0 - LIMIT))\n    print(classify(0))\n    print(classify(LIMIT))\n    print(classify(LIMIT + z))\n    banner = MESSAGE + \"!\"\n    print(len(banner))\n    if FLAG and GUARD:\n        print(BASE)\n    else:\n        print(SCALE)"
         );
+    }
+    out
+}
+
+fn generate_bindings_family(rng: &mut FuzzRng, level: u32) -> String {
+    let x = rng.below(7) + 1;
+    let y = rng.below(7) + 1;
+    let z = rng.below(5) + 1;
+    let mut out = String::new();
+    out.push_str("def pair_sum(p: (Int, Int)) -> Int:\n    let (a, b) = p\n    return a + b\n");
+    if level >= 1 {
+        out.push_str(
+            "\ndef nested_sum(p: ((Int, Int), Int)) -> Int:\n    let ((a, b), c) = p\n    return a + b + c\n",
+        );
+    }
+    if level >= 2 {
+        out.push_str(
+            "\ndef local_mix(x: Int, y: Int) -> Int:\n    let first: Int = x + y\n    let second = first * 2\n    return second\n\ndef typed_flag(x: Int, y: Int) -> Bool:\n    let left: Bool = x < y\n    let right: Bool = x != y\n    return left and right\n",
+        );
+    }
+    if level >= 3 {
+        out.push_str(
+            "\ndef affine_let(x: Int, y: Int) -> Int:\n    let text: Str = \"a\" + \"b\"\n    let copy: Str = text.clone()\n    let size = len(text) + len(copy) + x\n    let xs: List[Int] = [x, y, size]\n    let total = sum_list(xs)\n    return total\n\ndef sum_list(xs: List[Int]) -> Int:\n    total = 0\n    for i in 0..len(xs):\n        total = total + xs[i]\n    return total\n",
+        );
+    }
+    let _ = writeln!(
+        out,
+        "def main():\n    x: Int = {x}\n    y: Int = {y}\n    let a: Int = x + y\n    let b = a * 2\n    let c: Int = {z}\n    let flag: Bool = a < b\n    let text = \"ab\" + \"cd\"\n    let pair: (Int, Int) = (a, b)\n    let (p, q) = pair\n    print(a)\n    print(b)\n    print(flag)\n    print(len(text))\n    print(p)\n    print(q)\n    print(pair_sum((p, q)))"
+    );
+    if level >= 1 {
+        let _ = writeln!(
+            out,
+            "    let nested: ((Int, Int), Int) = ((x, y), p)\n    let ((n, m), k) = nested\n    print(nested_sum(((n, m), k)))\n    print(n)\n    print(m)\n    print(k)"
+        );
+    }
+    if level >= 2 {
+        let _ = writeln!(
+            out,
+            "    print(local_mix(x, c))\n    print(typed_flag(x, y))"
+        );
+    }
+    if level >= 3 {
+        let _ = writeln!(out, "    print(affine_let(x, y))");
     }
     out
 }
@@ -4818,6 +4866,7 @@ mod tests {
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:recursion:3").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:booleans:3").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:constants:3").is_ok());
+        assert!(FuzzCase::parse("octo-fuzz-v1:1:0:bindings:3").is_ok());
         let error = FuzzCase::parse("octo-fuzz-v1:1:0:nope:2").unwrap_err();
         assert!(error.contains("traits, patterns"), "{error}");
     }

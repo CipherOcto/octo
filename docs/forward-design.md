@@ -3378,6 +3378,10 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    integer/bool/string declarations, constant arithmetic, short-circuit
    constant evaluation, and constant-driven functions and loops across
    levels 0–3.
+   D492 expands deterministic fuzzing from nineteen to twenty families by
+   adding the `bindings` generator covering explicit typed and untyped `let`
+   bindings, tuple and nested-tuple destructuring, local helper bindings, and
+   affine string/list bindings across levels 0–3.
    Quote/splice host expansion and compiler pipeline cache wiring remain
    pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree

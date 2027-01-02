@@ -1351,7 +1351,10 @@ semantics, tests, and measurements.
      differential fuzzing from eighteen to nineteen families with a
      `constants` generator covering top-level `const` declarations, constant
      arithmetic, short-circuit constant evaluation, and constant-driven
-     functions and loops.
+     functions and loops, and D492 expands deterministic differential fuzzing
+     from nineteen to twenty families with a `bindings` generator covering
+     explicit typed and untyped `let` bindings, tuple and nested-tuple
+     destructuring, local helper bindings, and affine string/list bindings.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

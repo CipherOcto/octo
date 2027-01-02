@@ -2521,6 +2521,8 @@ pub enum MetaBuiltin {
     Chunks,
     Windows,
     FindAll,
+    PadStart,
+    PadEnd,
 }
 
 impl MetaBuiltin {
@@ -2579,6 +2581,8 @@ impl MetaBuiltin {
             MetaBuiltin::Chunks => "chunks",
             MetaBuiltin::Windows => "windows",
             MetaBuiltin::FindAll => "find_all",
+            MetaBuiltin::PadStart => "pad_start",
+            MetaBuiltin::PadEnd => "pad_end",
         }
     }
 
@@ -2633,9 +2637,12 @@ impl MetaBuiltin {
             | MetaBuiltin::Chunks
             | MetaBuiltin::Windows
             | MetaBuiltin::FindAll => 2,
-            MetaBuiltin::Replace | MetaBuiltin::Slice | MetaBuiltin::Clamp | MetaBuiltin::GetOr => {
-                3
-            }
+            MetaBuiltin::Replace
+            | MetaBuiltin::Slice
+            | MetaBuiltin::Clamp
+            | MetaBuiltin::GetOr
+            | MetaBuiltin::PadStart
+            | MetaBuiltin::PadEnd => 3,
         }
     }
 }
@@ -2985,6 +2992,8 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "chunks" => Ok(MetaBuiltin::Chunks),
         "windows" => Ok(MetaBuiltin::Windows),
         "find_all" => Ok(MetaBuiltin::FindAll),
+        "pad_start" => Ok(MetaBuiltin::PadStart),
+        "pad_end" => Ok(MetaBuiltin::PadEnd),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
     }
 }
@@ -4419,6 +4428,40 @@ impl<'a> MetaEvaluator<'a> {
                     }
                     _ => Err(self.type_error(format!("`{name}` requires a List or Str operand"))),
                 }
+            }
+            MetaBuiltin::PadStart | MetaBuiltin::PadEnd => {
+                let name = builtin.as_str();
+                let message = || format!("`{name}` requires a Str, an Int width, and a Str fill");
+                let (MetaValue::Str(text), MetaValue::Int(width), MetaValue::Str(fill)) =
+                    (&values[0], &values[1], &values[2])
+                else {
+                    return Err(self.type_error(message()));
+                };
+                let text_len = text.chars().count();
+                let Ok(text_len_i64) = i64::try_from(text_len) else {
+                    return Err(self.type_error(message()));
+                };
+                if *width <= text_len_i64 || fill.is_empty() {
+                    return Ok(MetaValue::Str(text.clone()));
+                }
+                let Ok(width_usize) = usize::try_from(*width) else {
+                    return Err(self.type_error(message()));
+                };
+                let predicted = 1u64.saturating_add(u64::try_from(width_usize).unwrap_or(u64::MAX));
+                if self.memory_cells.saturating_add(predicted) > self.limits.memory_cells {
+                    return Err(self.limit_error(MetaLimit::MemoryCells));
+                }
+                let needed = width_usize - text_len;
+                let fill_chars: Vec<char> = fill.chars().collect();
+                let padding: String = (0..needed)
+                    .map(|index| fill_chars[index % fill_chars.len()])
+                    .collect();
+                let result = if matches!(builtin, MetaBuiltin::PadStart) {
+                    format!("{padding}{text}")
+                } else {
+                    format!("{text}{padding}")
+                };
+                Ok(MetaValue::Str(result))
             }
             MetaBuiltin::FindAll => {
                 match (&values[0], &values[1]) {
@@ -6972,6 +7015,126 @@ mod tests {
         .unwrap_err();
         assert!(matches!(error, MetaError::Limit { .. }));
         assert!(error.render().contains("memory_cells"));
+    }
+
+    #[test]
+    fn meta_pad_start_and_end_builtins() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let pad_call = |builtin: MetaBuiltin, text: &str, width: i64, fill: &str| {
+            call(
+                builtin,
+                vec![
+                    MetaExpr::Str(text.to_string()),
+                    MetaExpr::Int(width),
+                    MetaExpr::Str(fill.to_string()),
+                ],
+            )
+        };
+        assert_eq!(
+            pad_call(MetaBuiltin::PadStart, "7", 3, "0").expect("pad_start basic"),
+            MetaValue::Str("007".to_string())
+        );
+        assert_eq!(
+            pad_call(MetaBuiltin::PadEnd, "7", 3, "0").expect("pad_end basic"),
+            MetaValue::Str("700".to_string())
+        );
+        assert_eq!(
+            pad_call(MetaBuiltin::PadStart, "x", 5, "ab").expect("pad_start repeat fill"),
+            MetaValue::Str("ababx".to_string())
+        );
+        assert_eq!(
+            pad_call(MetaBuiltin::PadEnd, "x", 5, "ab").expect("pad_end repeat fill"),
+            MetaValue::Str("xabab".to_string())
+        );
+        assert_eq!(
+            pad_call(MetaBuiltin::PadStart, "abcd", 2, "0").expect("pad_start already wide"),
+            MetaValue::Str("abcd".to_string())
+        );
+        assert_eq!(
+            pad_call(MetaBuiltin::PadEnd, "abcd", 4, "0").expect("pad_end exact width"),
+            MetaValue::Str("abcd".to_string())
+        );
+        assert_eq!(
+            pad_call(MetaBuiltin::PadStart, "x", 4, "").expect("pad_start empty fill"),
+            MetaValue::Str("x".to_string())
+        );
+        assert_eq!(
+            pad_call(MetaBuiltin::PadEnd, "x", -2, "0").expect("pad_end negative width"),
+            MetaValue::Str("x".to_string())
+        );
+        assert_eq!(
+            pad_call(MetaBuiltin::PadStart, "\u{e9}", 3, "\u{f1}").expect("pad_start unicode"),
+            MetaValue::Str("\u{f1}\u{f1}\u{e9}".to_string())
+        );
+        assert_eq!(
+            pad_call(MetaBuiltin::PadEnd, "\u{e9}", 3, "\u{f1}").expect("pad_end unicode"),
+            MetaValue::Str("\u{e9}\u{f1}\u{f1}".to_string())
+        );
+        for builtin in [MetaBuiltin::PadStart, MetaBuiltin::PadEnd] {
+            for args in [
+                vec![
+                    MetaExpr::Int(1),
+                    MetaExpr::Int(3),
+                    MetaExpr::Str("0".to_string()),
+                ],
+                vec![
+                    MetaExpr::Str("7".to_string()),
+                    MetaExpr::Str("3".to_string()),
+                    MetaExpr::Str("0".to_string()),
+                ],
+                vec![
+                    MetaExpr::Str("7".to_string()),
+                    MetaExpr::Int(3),
+                    MetaExpr::Int(0),
+                ],
+            ] {
+                let error = call(builtin, args).unwrap_err();
+                assert!(matches!(error, MetaError::TypeMismatch { .. }));
+                assert!(error.render().contains(builtin.as_str()));
+            }
+            for args in [
+                vec![],
+                vec![MetaExpr::Str("7".to_string()), MetaExpr::Int(3)],
+                vec![
+                    MetaExpr::Str("7".to_string()),
+                    MetaExpr::Int(3),
+                    MetaExpr::Str("0".to_string()),
+                    MetaExpr::Int(1),
+                ],
+            ] {
+                let error = call(builtin, args).unwrap_err();
+                assert!(matches!(
+                    error,
+                    MetaError::ArityMismatch {
+                        builtin: name,
+                        expected: 3,
+                        ..
+                    } if name == builtin.as_str()
+                ));
+            }
+        }
+        let limits = MetaLimits {
+            memory_cells: 5,
+            ..MetaLimits::default()
+        };
+        for builtin in [MetaBuiltin::PadStart, MetaBuiltin::PadEnd] {
+            let error = evaluate_meta(
+                &MetaExpr::Builtin {
+                    builtin,
+                    args: vec![
+                        MetaExpr::Str("x".to_string()),
+                        MetaExpr::Int(6),
+                        MetaExpr::Str("0".to_string()),
+                    ],
+                },
+                limits,
+            )
+            .unwrap_err();
+            assert!(matches!(error, MetaError::Limit { .. }));
+            assert!(error.render().contains("memory_cells"));
+        }
     }
 
     #[test]
@@ -9630,6 +9793,22 @@ mod tests {
                 args: vec![
                     MetaExpr::Str("aba".to_string()),
                     MetaExpr::Str("a".to_string()),
+                ],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::PadStart,
+                args: vec![
+                    MetaExpr::Str("7".to_string()),
+                    MetaExpr::Int(3),
+                    MetaExpr::Str("0".to_string()),
+                ],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::PadEnd,
+                args: vec![
+                    MetaExpr::Str("7".to_string()),
+                    MetaExpr::Int(3),
+                    MetaExpr::Str("0".to_string()),
                 ],
             },
             MetaExpr::Builtin {

@@ -1414,7 +1414,8 @@ semantics, tests, and measurements.
      `ownership` generator covering owned affine moves, clones, returns,
      affine parameters, reassignment, and branch-scoped moves, and D537 adds
      `chunks`/`windows` pure meta builtins, and D538 adds the `find_all`
-     pure meta builtin.
+     pure meta builtin, and D539 adds `pad_start`/`pad_end` pure meta
+     builtins.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

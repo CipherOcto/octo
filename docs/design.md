@@ -775,6 +775,13 @@ explicit `E0001` diagnostic and keeps user type names program-global
   indices for a List plus value operand; results check predicted
   `memory_cells`, arity is checked before arguments, and invalid operand kinds
   report deterministic `TypeMismatch` diagnostics with eval stacks.
+- Pure meta string padding builtins (D539): `pad_start` and `pad_end` take a
+  `Str` operand, an `Int` target width, and a `Str` fill, returning the text
+  unchanged when its character length already meets the width or the fill is
+  empty, and otherwise prepending or appending repeated/truncated fill
+  characters to reach the target width after checking predicted
+  `memory_cells`; invalid operand kinds report deterministic `TypeMismatch`
+  diagnostics with eval stacks.
   A repository-only `octo-dev meta-eval <file> <expression>
   [--private]` command (D500) decodes one canonical `octo-meta-expr-v1`
   expression, evaluates it against the file's reflection schema with the

@@ -164,6 +164,8 @@
   non-overlapping or overlapping chunk/window lists with predicted
   memory-cell checking), and `find_all` (two Str non-overlapping match byte
   offsets or List plus value structurally equal indices with predicted
+  memory-cell checking), and `pad_start`/`pad_end` (Str, Int width, and Str
+  fill producing left/right padded text with repeated fill and predicted
   memory-cell checking).
   Check
   arity before

@@ -23915,3 +23915,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 707 passing with new `meta_find_all_builtin` covering non-overlapping matches, Unicode byte offsets, empty needles, absent matches, List and string-list occurrences, empty lists, type errors, arity errors, and memory-cell limit rejection; devtool count assertion updated.
 - **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` pure meta builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D539 — Meta `pad_start`/`pad_end` builtins — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add pure meta `pad_start` and `pad_end` builtins taking a `Str` operand, an `Int` target width, and a `Str` fill: return the text unchanged when its character length already meets the width or the fill is empty, and otherwise prepend or append repeated/truncated fill characters to reach the target width.
+  - Predict result `memory_cells` (`1 + result characters`) before construction, keep arity 3 checked before arguments, and report deterministic `TypeMismatch` diagnostics naming the builtin with eval stacks for non-`Str` text or fill or non-`Int` widths.
+  - Add canonical `octo-meta-expr-v1` round-trip coverage; no source syntax, resolver/reflection change, evaluator budget change, compiler pipeline hook, or public CLI flag is added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds `MetaBuiltin::PadStart`/`MetaBuiltin::PadEnd`, names, arity, decoding, a shared padding evaluation arm with memory-cell prediction, round-trip entries, and a dedicated evaluator unit test.
+- **Tests:** compiler unit tests 708 passing with new `meta_pad_start_and_end_builtins` covering basic, repeated-fill, already-wide, exact-width, empty-fill, negative-width, Unicode, type, arity, and memory-cell limit cases; devtool count assertion updated.
+- **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` pure meta builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

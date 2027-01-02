@@ -180,7 +180,8 @@
   out-of-range `IndexOutOfBounds` and predicted memory-cell checking), and
   `lines` (Str to ordered line list splitting on newline with trailing CR
   stripped and no final empty line after a trailing newline, with predicted
-  memory-cell checking).
+  memory-cell checking), and `sort_desc` (List of Int, Bool, or Str values to
+  a new descending list with predicted memory-cell checking).
   Check
   arity before
   evaluating

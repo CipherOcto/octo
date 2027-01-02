@@ -2531,6 +2531,7 @@ pub enum MetaBuiltin {
     Slice,
     Concat,
     Sort,
+    SortDesc,
     Sum,
     Product,
     Dedup,
@@ -2599,6 +2600,7 @@ impl MetaBuiltin {
             MetaBuiltin::Slice => "slice",
             MetaBuiltin::Concat => "concat",
             MetaBuiltin::Sort => "sort",
+            MetaBuiltin::SortDesc => "sort_desc",
             MetaBuiltin::Sum => "sum",
             MetaBuiltin::Product => "product",
             MetaBuiltin::Dedup => "dedup",
@@ -2652,6 +2654,7 @@ impl MetaBuiltin {
             | MetaBuiltin::ParseInt
             | MetaBuiltin::Reverse
             | MetaBuiltin::Sort
+            | MetaBuiltin::SortDesc
             | MetaBuiltin::Sum
             | MetaBuiltin::Product
             | MetaBuiltin::Dedup
@@ -3040,6 +3043,7 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "slice" => Ok(MetaBuiltin::Slice),
         "concat" => Ok(MetaBuiltin::Concat),
         "sort" => Ok(MetaBuiltin::Sort),
+        "sort_desc" => Ok(MetaBuiltin::SortDesc),
         "sum" => Ok(MetaBuiltin::Sum),
         "product" => Ok(MetaBuiltin::Product),
         "dedup" => Ok(MetaBuiltin::Dedup),
@@ -4359,9 +4363,10 @@ impl<'a> MetaEvaluator<'a> {
                 }
                 _ => Err(self.type_error("`concat` requires two Lists or two Str operands")),
             },
-            MetaBuiltin::Sort => {
+            MetaBuiltin::Sort | MetaBuiltin::SortDesc => {
+                let name = builtin.as_str();
                 let MetaValue::List(items) = &values[0] else {
-                    return Err(self.type_error("`sort` requires a List operand"));
+                    return Err(self.type_error(format!("`{name}` requires a List operand")));
                 };
                 let kind = match items.first() {
                     None => 0,
@@ -4369,9 +4374,9 @@ impl<'a> MetaEvaluator<'a> {
                     Some(MetaValue::Bool(_)) => 2,
                     Some(MetaValue::Str(_)) => 3,
                     Some(_) => {
-                        return Err(
-                            self.type_error("`sort` requires a List of Int, Bool, or Str values")
-                        );
+                        return Err(self.type_error(format!(
+                            "`{name}` requires a List of Int, Bool, or Str values"
+                        )));
                     }
                 };
                 if !items.iter().all(|item| match kind {
@@ -4380,26 +4385,45 @@ impl<'a> MetaEvaluator<'a> {
                     3 => matches!(item, MetaValue::Str(_)),
                     _ => false,
                 }) {
-                    return Err(
-                        self.type_error("`sort` requires a List of Int, Bool, or Str values")
-                    );
+                    return Err(self.type_error(format!(
+                        "`{name}` requires a List of Int, Bool, or Str values"
+                    )));
                 }
                 let predicted = 1u64.saturating_add(u64::try_from(items.len()).unwrap_or(u64::MAX));
                 if self.memory_cells.saturating_add(predicted) > self.limits.memory_cells {
                     return Err(self.limit_error(MetaLimit::MemoryCells));
                 }
+                let reverse = matches!(builtin, MetaBuiltin::SortDesc);
                 let mut sorted = items.clone();
                 match kind {
                     1 => sorted.sort_by(|a, b| match (a, b) {
-                        (MetaValue::Int(a), MetaValue::Int(b)) => a.cmp(b),
+                        (MetaValue::Int(a), MetaValue::Int(b)) => {
+                            if reverse {
+                                b.cmp(a)
+                            } else {
+                                a.cmp(b)
+                            }
+                        }
                         _ => std::cmp::Ordering::Equal,
                     }),
                     2 => sorted.sort_by(|a, b| match (a, b) {
-                        (MetaValue::Bool(a), MetaValue::Bool(b)) => a.cmp(b),
+                        (MetaValue::Bool(a), MetaValue::Bool(b)) => {
+                            if reverse {
+                                b.cmp(a)
+                            } else {
+                                a.cmp(b)
+                            }
+                        }
                         _ => std::cmp::Ordering::Equal,
                     }),
                     3 => sorted.sort_by(|a, b| match (a, b) {
-                        (MetaValue::Str(a), MetaValue::Str(b)) => a.cmp(b),
+                        (MetaValue::Str(a), MetaValue::Str(b)) => {
+                            if reverse {
+                                b.cmp(a)
+                            } else {
+                                a.cmp(b)
+                            }
+                        }
                         _ => std::cmp::Ordering::Equal,
                     }),
                     _ => {}
@@ -9028,6 +9052,96 @@ mod tests {
     }
 
     #[test]
+    fn meta_sort_desc_builtin() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let int_list =
+            |values: &[i64]| MetaExpr::List(values.iter().map(|v| MetaExpr::Int(*v)).collect());
+        let int_values =
+            |values: &[i64]| MetaValue::List(values.iter().map(|v| MetaValue::Int(*v)).collect());
+        assert_eq!(
+            call(MetaBuiltin::SortDesc, vec![int_list(&[1, 3, 2])]).expect("sort_desc ints"),
+            int_values(&[3, 2, 1])
+        );
+        assert_eq!(
+            call(MetaBuiltin::SortDesc, vec![int_list(&[2, -1, 2, 0])]).expect("sort_desc dupes"),
+            int_values(&[2, 2, 0, -1])
+        );
+        assert_eq!(
+            call(MetaBuiltin::SortDesc, vec![int_list(&[])]).expect("sort_desc empty"),
+            int_values(&[])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::SortDesc,
+                vec![MetaExpr::List(vec![
+                    MetaExpr::Bool(false),
+                    MetaExpr::Bool(true),
+                    MetaExpr::Bool(false),
+                ])]
+            )
+            .expect("sort_desc bools"),
+            MetaValue::List(vec![
+                MetaValue::Bool(true),
+                MetaValue::Bool(false),
+                MetaValue::Bool(false),
+            ])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::SortDesc,
+                vec![MetaExpr::List(vec![
+                    MetaExpr::Str("b".to_string()),
+                    MetaExpr::Str("c".to_string()),
+                    MetaExpr::Str("a".to_string()),
+                ])]
+            )
+            .expect("sort_desc strings"),
+            MetaValue::List(vec![
+                MetaValue::Str("c".to_string()),
+                MetaValue::Str("b".to_string()),
+                MetaValue::Str("a".to_string()),
+            ])
+        );
+        for args in [
+            vec![MetaExpr::List(vec![
+                MetaExpr::Int(1),
+                MetaExpr::Str("a".to_string()),
+            ])],
+            vec![MetaExpr::Int(1)],
+        ] {
+            let error = call(MetaBuiltin::SortDesc, args).unwrap_err();
+            assert!(matches!(error, MetaError::TypeMismatch { .. }));
+            assert!(error.render().contains("sort_desc"));
+        }
+        for args in [vec![], vec![int_list(&[1]), int_list(&[2])]] {
+            let error = call(MetaBuiltin::SortDesc, args).unwrap_err();
+            assert!(matches!(
+                error,
+                MetaError::ArityMismatch {
+                    builtin,
+                    expected: 1,
+                    ..
+                } if builtin == "sort_desc"
+            ));
+        }
+        let error = evaluate_meta(
+            &MetaExpr::Builtin {
+                builtin: MetaBuiltin::SortDesc,
+                args: vec![int_list(&[1, 2, 3, 4])],
+            },
+            MetaLimits {
+                memory_cells: 10,
+                ..MetaLimits::default()
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(error, MetaError::Limit { .. }));
+        assert!(error.render().contains("memory_cells"));
+    }
+
+    #[test]
     fn meta_range_and_reverse_builtins() {
         let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
             evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
@@ -10449,6 +10563,10 @@ mod tests {
             },
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::Sort,
+                args: vec![MetaExpr::List(vec![MetaExpr::Int(2), MetaExpr::Int(1)])],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::SortDesc,
                 args: vec![MetaExpr::List(vec![MetaExpr::Int(2), MetaExpr::Int(1)])],
             },
             MetaExpr::Builtin {

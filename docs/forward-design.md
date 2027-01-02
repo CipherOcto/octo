@@ -3472,6 +3472,7 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    early returns, while-loop guards with break/continue, method-level branch
    decisions, and counted predicate loops across levels 0–3.
    D547 adds `split_at` and `lines` pure meta builtins.
+   D548 adds the `sort_desc` pure meta builtin.
    Quote/splice host expansion and compiler pipeline cache wiring remain
    pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree

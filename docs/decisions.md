@@ -24014,3 +24014,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 714 passing; dedicated test `meta_split_at_and_lines_builtins` covers List and Str splits at boundaries and Unicode char boundaries, `IndexOutOfBounds` diagnostics, newline/CRLF/empty/trailing-newline line splitting, `TypeMismatch` and `ArityMismatch` diagnostics, and predicted `memory_cells` limits.
 - **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public octo CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` splitting-builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, builtin history, and immediate next slice, `crates/compiler/guides/frontend.md` builtin list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D548 — Pure meta `sort_desc` builtin — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add `sort_desc(list)` sorting a homogeneous `List` of `Int`, `Bool`, or `Str` values into a new descending `List` using numeric, `false`-before-`true`, or UTF-8 byte ordering, sharing the existing `sort` validation/accounting behavior with a reversed comparator.
+  - Check predicted `memory_cells`, keep arity-before-arguments checking, and report deterministic `TypeMismatch` diagnostics with eval stacks for non-list or mixed-kind operands.
+  - No source syntax, resolver/reflection change, evaluator budget change, compiler pipeline hook, or language CLI change is added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds `MetaBuiltin::SortDesc`, name, arity, canonical decoding, a shared `sort`/`sort_desc` evaluator arm with reversed comparator, canonical round-trip expression entry, and a dedicated test; `crates/devtool/tests/devtool.rs` updates the compiler unit-test count.
+- **Tests:** compiler unit tests 715 passing; dedicated test `meta_sort_desc_builtin` covers Int/Bool/Str descending sorts, duplicates, empty list, `TypeMismatch` and `ArityMismatch` diagnostics, and predicted `memory_cells` limits.
+- **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public octo CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` descending-sort builtin section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, builtin history, and immediate next slice, `crates/compiler/guides/frontend.md` builtin list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

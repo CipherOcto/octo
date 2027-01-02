@@ -1425,7 +1425,8 @@ semantics, tests, and measurements.
      deterministic differential fuzzing from twenty-five to twenty-six
      families with a `control` generator covering nested conditionals, early
      returns, loop guards, and counted predicate loops, and D547 adds
-     `split_at`/`lines` pure meta builtins.
+     `split_at`/`lines` pure meta builtins, and D548 adds the `sort_desc`
+     pure meta builtin.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

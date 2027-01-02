@@ -817,6 +817,11 @@ explicit `E0001` diagnostic and keeps user type names program-global
   line, and omits a final empty line when the input ends with a newline; both
   check predicted `memory_cells` and report deterministic `TypeMismatch`
   diagnostics with eval stacks for invalid operand kinds.
+- Pure meta descending sort builtin (D548): `sort_desc` sorts a homogeneous
+  `List` of `Int`, `Bool`, or `Str` values into a new descending `List` using
+  numeric, `false`-before-`true`, or UTF-8 byte ordering, checking predicted
+  `memory_cells` and reporting deterministic `TypeMismatch` diagnostics with
+  eval stacks for non-list or mixed-kind operands.
 - A repository-only `octo-dev meta-eval <file> <expression>
   [--private] [--cached]` command (D500, D544) decodes one canonical
   `octo-meta-expr-v1` expression, evaluates it against the file's reflection

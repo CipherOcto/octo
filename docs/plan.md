@@ -1421,7 +1421,10 @@ semantics, tests, and measurements.
      meta declaration-metadata queries, and D543 adds `is_space`/`is_alnum`
      pure meta builtins, and D544 adds `octo-dev meta-eval --cached`
      shared-cache evaluation with status output, and D545 adds
-     `compare`/`between` pure meta builtins.
+     `compare`/`between` pure meta builtins, and D546 expands
+     deterministic differential fuzzing from twenty-five to twenty-six
+     families with a `control` generator covering nested conditionals, early
+     returns, loop guards, and counted predicate loops.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

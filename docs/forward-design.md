@@ -3467,6 +3467,10 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    D544 adds `octo-dev meta-eval --cached` shared-cache evaluation with
    deterministic `cache:` hit/miss/disabled status output.
    D545 adds `compare` and `between` pure meta builtins.
+   D546 expands deterministic fuzzing from twenty-five to twenty-six
+   families by adding the `control` generator covering nested conditionals,
+   early returns, while-loop guards with break/continue, method-level branch
+   decisions, and counted predicate loops across levels 0–3.
    Quote/splice host expansion and compiler pipeline cache wiring remain
    pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree

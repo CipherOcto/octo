@@ -623,7 +623,11 @@ builtin, and D541 adds the `from_bytes` pure meta builtin, and D542 adds
 member-position meta declaration-metadata queries, and D543 adds
 `is_space`/`is_alnum` pure meta builtins, and D544 adds `octo-dev meta-eval
 --cached` shared-cache evaluation status output, and D545 adds
-`compare`/`between` pure meta builtins,
+`compare`/`between` pure meta builtins, and D546 expands deterministic
+differential fuzzing from twenty-five to twenty-six families with a
+`control` generator covering nested conditionals, early returns, while-loop
+guards with break/continue, method-level branch decisions, and counted
+predicate loops,
 with no language or semantic change.
 
 The canonical pipeline is:
@@ -638,7 +642,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D545 suite):
+Measured on the current host (2027-01-01, current D546 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -3714,12 +3718,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   passed through `apply_constant_list_write`. Parameter-backed nested list
   element conflict shapes remain conservative `unknown`.
 - **Differential-fuzz families
-  (D405/D450/D451/D457/D464/D468/D471/D474/D478/D485/D487/D489/D491/D492/D506/D518/D525/D529/D536):**
-  `FuzzFamily::ALL` now has twenty-five deterministic families (`scalar`,
+  (D405/D450/D451/D457/D464/D468/D471/D474/D478/D485/D487/D489/D491/D492/D506/D518/D525/D529/D536/D546):**
+  `FuzzFamily::ALL` now has twenty-six deterministic families (`scalar`,
   `structs`, `enums`, `generics`, `contracts`, `traits`, `patterns`,
   `aggregates`, `parallel`, `nested`, `strings`, `tuples`, `vectors`, `loops`,
   `operators`, `refs`, `recursion`, `booleans`, `constants`, `bindings`,
-  `comparisons`, `mixed`, `arithmetic`, `lists`, `ownership`);
+  `comparisons`, `mixed`, `arithmetic`, `lists`, `ownership`, `control`);
   keep
   generators valid for
   every level and seed, keep `octo-fuzz-v1` token parsing and the expanded
@@ -3744,7 +3748,10 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   operators, and a second `Offset` owner struct with small operands; the
   `refs` generator (D485) covers `ref`/`mut ref` functions and methods,
   chained mutating calls, counter swaps, and list element writes/swaps with
-  small operands; the `recursion` generator (D487) covers self-recursive
+  small operands; the `control` generator (D546) covers nested conditionals,
+  early returns, while-loop guards with break/continue, method-level branch
+  decisions, and counted predicate loops with small operands; the `recursion`
+  generator (D487) covers self-recursive
   contract-annotated functions (`sum_to`, `fib`, `gcd`, `power`), ref-list
   recursive traversal (`sum_from`, `total_len`), accumulator recursion
   (`count_down`), and alternating-sign recursion (`alternating`) with small
@@ -4022,9 +4029,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D545 is the latest recorded slice (added `compare`/`between` pure meta
-builtins ordering same-kind Int/Bool/Str operands and testing inclusive
-bounds), following D544 (added `octo-dev meta-eval --cached` shared-cache
+D546 is the latest recorded slice (expanded deterministic differential
+fuzzing from twenty-five to twenty-six families with a `control` generator
+covering nested conditionals, early returns, loop guards, and counted
+predicate loops), following D545 (added `compare`/`between` pure meta builtins
+ordering same-kind Int/Bool/Str operands and testing inclusive bounds),
+following D544 (added `octo-dev meta-eval --cached` shared-cache
 evaluation with deterministic `cache:` hit/miss/disabled status output),
 following D543 (added `is_space`/`is_alnum` pure meta builtins
 reporting whether a non-empty Str contains only Unicode whitespace or ASCII

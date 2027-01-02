@@ -1916,10 +1916,11 @@ enum FuzzFamily {
     Arithmetic,
     Lists,
     Ownership,
+    Control,
 }
 
 impl FuzzFamily {
-    const ALL: [FuzzFamily; 25] = [
+    const ALL: [FuzzFamily; 26] = [
         FuzzFamily::Scalar,
         FuzzFamily::Structs,
         FuzzFamily::Enums,
@@ -1945,6 +1946,7 @@ impl FuzzFamily {
         FuzzFamily::Arithmetic,
         FuzzFamily::Lists,
         FuzzFamily::Ownership,
+        FuzzFamily::Control,
     ];
 
     fn name(self) -> &'static str {
@@ -1974,6 +1976,7 @@ impl FuzzFamily {
             FuzzFamily::Arithmetic => "arithmetic",
             FuzzFamily::Lists => "lists",
             FuzzFamily::Ownership => "ownership",
+            FuzzFamily::Control => "control",
         }
     }
 
@@ -2008,6 +2011,7 @@ impl FuzzFamily {
             FuzzFamily::Arithmetic => 0xa11c_e5a1_7b0d_c0de,
             FuzzFamily::Lists => 0x1157_1157_c0de_1157,
             FuzzFamily::Ownership => 0x0b0e_0011_7a11_0001,
+            FuzzFamily::Control => 0x0c0a_7201_c0de_0001,
         }
     }
 }
@@ -2050,7 +2054,7 @@ impl FuzzCase {
             .map_err(|_| format!("invalid fuzz replay index `{}` in `{token}`", parts[2]))?;
         let family = FuzzFamily::parse(parts[3]).ok_or_else(|| {
             format!(
-                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel, nested, strings, tuples, vectors, loops, operators, refs, recursion, booleans, constants, bindings, comparisons, mixed, arithmetic, lists, ownership)",
+                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel, nested, strings, tuples, vectors, loops, operators, refs, recursion, booleans, constants, bindings, comparisons, mixed, arithmetic, lists, ownership, control)",
                 parts[3]
             )
         })?;
@@ -2407,6 +2411,7 @@ fn generate_case_source(case: &FuzzCase) -> String {
         FuzzFamily::Arithmetic => generate_arithmetic_family(&mut rng, case.level),
         FuzzFamily::Lists => generate_lists_family(&mut rng, case.level),
         FuzzFamily::Ownership => generate_ownership_family(&mut rng, case.level),
+        FuzzFamily::Control => generate_control_family(&mut rng, case.level),
     }
 }
 
@@ -3332,6 +3337,54 @@ fn generate_ownership_family(rng: &mut FuzzRng, level: u32) -> String {
         let _ = writeln!(
             out,
             "    rows: List[List[Int]] = [[x, y], [z, x + z]]\n    print(nested_clone_all(rows))\n    pair: (List[Int], Str) = ([x, y], \"{word}\" + \"!\")\n    print(pair_total(pair))\n    print(branch_move(True, x))\n    print(branch_move(False, y))"
+        );
+    }
+    out
+}
+
+fn generate_control_family(rng: &mut FuzzRng, level: u32) -> String {
+    let x = rng.below(9) + 1;
+    let y = rng.below(9) + 1;
+    let z = rng.below(5) + 1;
+    let mut out = String::new();
+    out.push_str(
+        "def classify(n: Int) -> Int:\n    if n < 0:\n        return -1\n    elif n == 0:\n        return 0\n    elif n < 10:\n        return 1\n    else:\n        return 2\n\ndef clamp_step(v: Int, cap: Int) -> Int:\n    if v > cap:\n        return cap\n    if v < -cap:\n        return -cap\n    return v\n",
+    );
+    if level >= 1 {
+        out.push_str(
+            "\ndef nested_branch(x: Int, y: Int) -> Int:\n    total = 0\n    if x > y:\n        if x % 2 == 0:\n            total = x * 2\n        else:\n            total = x + y\n    else:\n        if y % 2 == 0:\n            total = y * 2\n        else:\n            total = x + y\n    return total\n\ndef choose(flag: Bool, a: Int, b: Int) -> Int:\n    if flag:\n        return a\n    else:\n        return b\n",
+        );
+    }
+    if level >= 2 {
+        out.push_str(
+            "\ndef early_chain(xs: ref List[Int]) -> Int:\n    for i in 0..len(xs):\n        v = xs[i]\n        if v < 0:\n            return -1\n        if v == 0:\n            return 0\n    return 1\n\ndef while_guard(n: Int) -> Int:\n    total = 0\n    while total < n:\n        total = total + 1\n        if total == 2:\n            continue\n        if total > 8:\n            break\n    return total\n",
+        );
+    }
+    if level >= 3 {
+        out.push_str(
+            "\nstruct Gate:\n    open: Bool\n    limit: Int\n\ndef Gate.decide(self: ref Gate, value: Int) -> Int:\n    if not self.open:\n        return -1\n    if value > self.limit:\n        return self.limit\n    return value\n\ndef branch_return(x: Int, y: Int, z: Int) -> Int:\n    if x == y:\n        if y == z:\n            return 0\n        return 1\n    elif x == z:\n        return 2\n    elif y == z:\n        return 3\n    else:\n        if x > y and y > z:\n            return 4\n        return 5\n\ndef count_hits(xs: ref List[Int], threshold: Int) -> Int:\n    hits = 0\n    for i in 0..len(xs):\n        if xs[i] >= threshold:\n            hits = hits + 1\n    return hits\n",
+        );
+    }
+    let _ = writeln!(
+        out,
+        "def main():\n    x: Int = {x}\n    y: Int = {y}\n    z: Int = {z}\n    print(classify(0 - x))\n    print(classify(0))\n    print(classify(x))\n    print(clamp_step(x + y, z))\n    print(clamp_step(0 - (x + y), z))"
+    );
+    if level >= 1 {
+        let _ = writeln!(
+            out,
+            "    print(nested_branch(x, y))\n    print(nested_branch(y, x))\n    print(nested_branch(x, x))\n    print(choose(True, x, y))\n    print(choose(False, x, y))"
+        );
+    }
+    if level >= 2 {
+        let _ = writeln!(
+            out,
+            "    xs: List[Int] = [x, y, 0, x + y]\n    print(early_chain(xs))\n    neg: List[Int] = [x, 0 - y]\n    print(early_chain(neg))\n    print(while_guard(x + y))\n    print(while_guard(12))"
+        );
+    }
+    if level >= 3 {
+        let _ = writeln!(
+            out,
+            "    gate = Gate(True, x + y)\n    print(gate.decide(z))\n    closed = Gate(False, y)\n    print(closed.decide(x))\n    print(branch_return(x, y, z))\n    print(branch_return(x, x, z))\n    print(branch_return(x, y, x))\n    print(branch_return(y, z, y))\n    print(branch_return(x, y, x + y))\n    print(count_hits(xs, y))\n    print(count_hits(xs, x + y + 10))"
         );
     }
     out
@@ -5243,6 +5296,7 @@ mod tests {
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:arithmetic:3").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:lists:3").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:ownership:3").is_ok());
+        assert!(FuzzCase::parse("octo-fuzz-v1:1:0:control:3").is_ok());
         let error = FuzzCase::parse("octo-fuzz-v1:1:0:nope:2").unwrap_err();
         assert!(error.contains("traits, patterns"), "{error}");
     }

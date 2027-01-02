@@ -23992,3 +23992,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 713 passing; dedicated test `meta_compare_and_between_builtins` covers Int/Bool/Str ordering and bounds, mixed-kind `TypeMismatch` diagnostics with rendered builtin names, and wrong-arity `ArityMismatch` diagnostics.
 - **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public octo CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` ordering-builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, builtin history, and immediate next slice, `crates/compiler/guides/frontend.md` builtin list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D546 — Differential-fuzz `control` family — 2027-01-01 — accepted
+
+- **Decision:**
+  - Expand deterministic differential fuzzing from twenty-five to twenty-six families by adding the `control` generator (salt `0x0c0a_7201_c0de_0001`), covering nested `if`/`elif`/`else` conditionals, early-return chains, `while`-loop guards with `break`/`continue`, method-level branch decisions over a `ref` struct, and counted predicate loops across levels 0–3 with deterministic small operands.
+  - Keep the `octo-fuzz-v1` token format unchanged and add `control` to the parsed family set, family error list, generator dispatch, and replay coverage.
+  - No compiler language, ownership, backend, ABI, or CLI flag change is added.
+- **Implementation:** `crates/devtool/src/lib.rs` adds the `Control` family, name, salt, error-list entry, dispatch, generator `generate_control_family`, and parse test token; `crates/devtool/tests/devtool.rs` adds `octo-fuzz-v1:59:0:control:3` to the replay family list.
+- **Tests:** compiler unit tests 713 passing; devtool library parse test accepts `control`; devtool integration `differential_fuzz_covers_traits_and_patterns_families` replays `octo-fuzz-v1:59:0:control:3` deterministically; replay and multi-level/multi-seed generator validation checked across levels 0–3.
+- **Non-goals kept:** no compiler language/ABI change, no new fuzz families beyond `control`, no token format/version change, no CLI flag change, no copied reference-repository code.
+- **Canonical docs:** `docs/forward-design.md` §14 C10.3 note, `docs/plan.md` history, `docs/handover.md` current state, fuzz-family list/rationale, measured-suite line, and immediate next slice, `crates/devtool/guides/tooling.md` differential-fuzz bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

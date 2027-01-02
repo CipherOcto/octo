@@ -632,7 +632,8 @@ D548 adds the `sort_desc` pure meta builtin, and D549 adds
 `at`/`remove_at` pure meta builtins, and D550 adds
 `is_sorted`/`is_sorted_desc` pure meta builtins, and D551 adds
 `rotate_left`/`rotate_right` pure meta builtins, and D552 adds
-`strip_prefix`/`strip_suffix` pure meta builtins,
+`strip_prefix`/`strip_suffix` pure meta builtins, and D553 adds the
+`enumerate` pure meta builtin,
 with no language or semantic change.
 
 The canonical pipeline is:
@@ -647,7 +648,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D552 suite):
+Measured on the current host (2027-01-01, current D553 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -667,7 +668,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 719 |
+| compiler unit tests | 720 |
 | UI cases | 205 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -867,7 +868,8 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   left/right by the count modulo length with predicted memory-cell checking),
   and D552 adds `strip_prefix`/`strip_suffix` (two Str operands removing a
   matching leading or trailing affix with predicted memory-cell checking),
-  and
+  and D553 adds `enumerate` (List to ordered index-element Tuple list with
+  predicted memory-cell checking), and
   D503 adds `range` (two Ints to an exclusive ordered Int list after predicted
   memory-cell checking) and `reverse` (Str scalar or List element reversal)
   builtins, and D504 adds `slice` (List plus two Int bounds; invalid bounds
@@ -4050,16 +4052,18 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D552 is the latest recorded slice (added `strip_prefix`/`strip_suffix` pure
-meta builtins removing matching Str affixes with predicted memory-cell
-checking), following D551 (added `rotate_left`/`rotate_right` pure meta
-builtins rotating Lists by a count modulo length with predicted memory-cell
-checking), following D550 (added `is_sorted`/`is_sorted_desc` pure meta
-builtins reporting non-decreasing and non-increasing order for homogeneous
-Int/Bool/Str lists), following D549 (added `at`/`remove_at` pure meta builtins
-for checked List/Str positional element access and removal), following D548
-(added the `sort_desc` pure meta builtin sorting homogeneous Int/Bool/Str
-lists descending with predicted memory-cell checking), following
+D553 is the latest recorded slice (added the `enumerate` pure meta builtin
+producing ordered index-element Tuple lists with predicted memory-cell
+checking), following D552 (added `strip_prefix`/`strip_suffix` pure meta
+builtins removing matching Str affixes with predicted memory-cell checking),
+following D551 (added `rotate_left`/`rotate_right` pure meta builtins rotating
+Lists by a count modulo length with predicted memory-cell checking), following
+D550 (added `is_sorted`/`is_sorted_desc` pure meta builtins reporting
+non-decreasing and non-increasing order for homogeneous Int/Bool/Str lists),
+following D549 (added `at`/`remove_at` pure meta builtins for checked
+List/Str positional element access and removal), following D548 (added the
+`sort_desc` pure meta builtin sorting homogeneous Int/Bool/Str lists
+descending with predicted memory-cell checking), following
 D547 (added `split_at`/`lines` pure meta builtins
 splitting Str or List values into left/right Tuples and Str text into ordered
 newline-separated line lists), following D546 (expanded deterministic

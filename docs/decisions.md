@@ -24069,3 +24069,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 719 passing; dedicated test `meta_strip_prefix_and_suffix_builtins` covers matching/non-matching/empty/Unicode affixes, `TypeMismatch` and `ArityMismatch` diagnostics, and predicted `memory_cells` limits.
 - **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public octo CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` affix-stripping builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, builtin history, and immediate next slice, `crates/compiler/guides/frontend.md` builtin list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D553 — Pure meta `enumerate` builtin — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add `enumerate(list)` taking a `List` and returning a new `List` of two-element `Tuple` values pairing each zero-based `Int` index with its element in order.
+  - Check predicted `memory_cells`, keep arity-before-arguments checking, and report deterministic `TypeMismatch` diagnostics with eval stacks for non-list operands.
+  - No source syntax, resolver/reflection change, evaluator budget change, compiler pipeline hook, or language CLI change is added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds `MetaBuiltin::Enumerate`, name, arity, canonical decoding, an evaluator arm with index-element pairs and predicted memory-cell check, canonical round-trip expression entry, and a dedicated test; `crates/devtool/tests/devtool.rs` updates the compiler unit-test count.
+- **Tests:** compiler unit tests 720 passing; dedicated test `meta_enumerate_builtin` covers Int/String element enumeration, empty lists, `TypeMismatch` and `ArityMismatch` diagnostics, and predicted `memory_cells` limits.
+- **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public octo CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` enumeration builtin section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, builtin history, and immediate next slice, `crates/compiler/guides/frontend.md` builtin list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

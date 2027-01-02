@@ -2575,6 +2575,7 @@ pub enum MetaBuiltin {
     RotateRight,
     StripPrefix,
     StripSuffix,
+    Enumerate,
 }
 
 impl MetaBuiltin {
@@ -2652,6 +2653,7 @@ impl MetaBuiltin {
             MetaBuiltin::RotateRight => "rotate_right",
             MetaBuiltin::StripPrefix => "strip_prefix",
             MetaBuiltin::StripSuffix => "strip_suffix",
+            MetaBuiltin::Enumerate => "enumerate",
         }
     }
 
@@ -2693,7 +2695,8 @@ impl MetaBuiltin {
             | MetaBuiltin::Last
             | MetaBuiltin::Lines
             | MetaBuiltin::IsSorted
-            | MetaBuiltin::IsSortedDesc => 1,
+            | MetaBuiltin::IsSortedDesc
+            | MetaBuiltin::Enumerate => 1,
             MetaBuiltin::Min
             | MetaBuiltin::Max
             | MetaBuiltin::Contains
@@ -3109,6 +3112,7 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "rotate_right" => Ok(MetaBuiltin::RotateRight),
         "strip_prefix" => Ok(MetaBuiltin::StripPrefix),
         "strip_suffix" => Ok(MetaBuiltin::StripSuffix),
+        "enumerate" => Ok(MetaBuiltin::Enumerate),
         "is_sorted" => Ok(MetaBuiltin::IsSorted),
         "is_sorted_desc" => Ok(MetaBuiltin::IsSortedDesc),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
@@ -4167,6 +4171,25 @@ impl<'a> MetaEvaluator<'a> {
                 }
                 Ok(value)
             }
+            MetaBuiltin::Enumerate => match &values[0] {
+                MetaValue::List(items) => {
+                    let mut pairs = Vec::with_capacity(items.len());
+                    let mut predicted = 1u64;
+                    for (index, item) in items.iter().enumerate() {
+                        let pair = MetaValue::Tuple(vec![
+                            MetaValue::Int(i64::try_from(index).unwrap_or(i64::MAX)),
+                            item.clone(),
+                        ]);
+                        predicted = predicted.saturating_add(pair.cell_count());
+                        pairs.push(pair);
+                    }
+                    if self.memory_cells.saturating_add(predicted) > self.limits.memory_cells {
+                        return Err(self.limit_error(MetaLimit::MemoryCells));
+                    }
+                    Ok(MetaValue::List(pairs))
+                }
+                _ => Err(self.type_error("`enumerate` requires a List operand")),
+            },
             MetaBuiltin::ToStr => match &values[0] {
                 MetaValue::Int(value) => Ok(MetaValue::Str(value.to_string())),
                 MetaValue::Bool(value) => Ok(MetaValue::Str(
@@ -9745,6 +9768,69 @@ mod tests {
     }
 
     #[test]
+    fn meta_enumerate_builtin() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let int_list =
+            |values: &[i64]| MetaExpr::List(values.iter().map(|v| MetaExpr::Int(*v)).collect());
+        assert_eq!(
+            call(MetaBuiltin::Enumerate, vec![int_list(&[10, 20])]).expect("enumerate ints"),
+            MetaValue::List(vec![
+                MetaValue::Tuple(vec![MetaValue::Int(0), MetaValue::Int(10)]),
+                MetaValue::Tuple(vec![MetaValue::Int(1), MetaValue::Int(20)]),
+            ])
+        );
+        assert_eq!(
+            call(MetaBuiltin::Enumerate, vec![int_list(&[])]).expect("enumerate empty"),
+            MetaValue::List(vec![])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Enumerate,
+                vec![MetaExpr::List(vec![
+                    MetaExpr::Str("a".to_string()),
+                    MetaExpr::Str("b".to_string()),
+                ])]
+            )
+            .expect("enumerate strings"),
+            MetaValue::List(vec![
+                MetaValue::Tuple(vec![MetaValue::Int(0), MetaValue::Str("a".to_string())]),
+                MetaValue::Tuple(vec![MetaValue::Int(1), MetaValue::Str("b".to_string())]),
+            ])
+        );
+        for bad in [MetaExpr::Int(1), MetaExpr::Str("ab".to_string())] {
+            let error = call(MetaBuiltin::Enumerate, vec![bad]).unwrap_err();
+            assert!(matches!(error, MetaError::TypeMismatch { .. }));
+            assert!(error.render().contains("enumerate"));
+        }
+        for args in [vec![], vec![int_list(&[1]), int_list(&[2])]] {
+            let error = call(MetaBuiltin::Enumerate, args).unwrap_err();
+            assert!(matches!(
+                error,
+                MetaError::ArityMismatch {
+                    builtin,
+                    expected: 1,
+                    ..
+                } if builtin == "enumerate"
+            ));
+        }
+        let error = evaluate_meta(
+            &MetaExpr::Builtin {
+                builtin: MetaBuiltin::Enumerate,
+                args: vec![int_list(&[1, 2])],
+            },
+            MetaLimits {
+                memory_cells: 9,
+                ..MetaLimits::default()
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(error, MetaError::Limit { .. }));
+        assert!(error.render().contains("memory_cells"));
+    }
+
+    #[test]
     fn meta_range_and_reverse_builtins() {
         let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
             evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
@@ -11345,6 +11431,10 @@ mod tests {
                     MetaExpr::Str("abc".to_string()),
                     MetaExpr::Str("c".to_string()),
                 ],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::Enumerate,
+                args: vec![MetaExpr::List(vec![MetaExpr::Int(1), MetaExpr::Int(2)])],
             },
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::First,

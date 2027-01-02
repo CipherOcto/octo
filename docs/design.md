@@ -847,6 +847,11 @@ explicit `E0001` diagnostic and keeps user type names program-global
   not match (empty affixes match and leave the text unchanged), checking
   predicted `memory_cells` and reporting deterministic `TypeMismatch`
   diagnostics with eval stacks for invalid operand kinds.
+- Pure meta index enumeration builtin (D553): `enumerate` takes a `List` and
+  returns a new `List` of two-element `Tuple` values pairing each zero-based
+  `Int` index with its element in order, checking predicted `memory_cells` and
+  reporting deterministic `TypeMismatch` diagnostics with eval stacks for
+  non-list operands.
 - A repository-only `octo-dev meta-eval <file> <expression>
   [--private] [--cached]` command (D500, D544) decodes one canonical
   `octo-meta-expr-v1` expression, evaluates it against the file's reflection

@@ -190,7 +190,9 @@
   `rotate_left`/`rotate_right` (List plus Int count rotated left/right by the
   count modulo length with predicted memory-cell checking), and
   `strip_prefix`/`strip_suffix` (two Str operands removing a matching leading
-  or trailing affix with predicted memory-cell checking).
+  or trailing affix with predicted memory-cell checking), and `enumerate`
+  (List to ordered index-element Tuple list with predicted memory-cell
+  checking).
   Check
   arity before
   evaluating

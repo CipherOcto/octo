@@ -3477,6 +3477,7 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    D550 adds `is_sorted` and `is_sorted_desc` pure meta builtins.
    D551 adds `rotate_left` and `rotate_right` pure meta builtins.
    D552 adds `strip_prefix` and `strip_suffix` pure meta builtins.
+   D553 adds the `enumerate` pure meta builtin.
    Quote/splice host expansion and compiler pipeline cache wiring remain
    pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree

@@ -2410,6 +2410,9 @@ pub enum MetaDeclField {
     MethodParamNames,
     MethodParamTypes,
     MethodRets,
+    Line,
+    Col,
+    Source,
 }
 
 impl MetaDeclField {
@@ -2440,6 +2443,9 @@ impl MetaDeclField {
             MetaDeclField::MethodParamNames => "method_param_names",
             MetaDeclField::MethodParamTypes => "method_param_types",
             MetaDeclField::MethodRets => "method_rets",
+            MetaDeclField::Line => "line",
+            MetaDeclField::Col => "col",
+            MetaDeclField::Source => "source",
         }
     }
 }
@@ -2793,6 +2799,9 @@ fn decode_meta_decl_field(text: &str) -> Result<MetaDeclField, MetaExprDecodeErr
         "method_param_names" => Ok(MetaDeclField::MethodParamNames),
         "method_param_types" => Ok(MetaDeclField::MethodParamTypes),
         "method_rets" => Ok(MetaDeclField::MethodRets),
+        "line" => Ok(MetaDeclField::Line),
+        "col" => Ok(MetaDeclField::Col),
+        "source" => Ok(MetaDeclField::Source),
         other => Err(expr_structure(format!(
             "unknown declaration field `{other}`"
         ))),
@@ -3933,6 +3942,9 @@ impl<'a> MetaEvaluator<'a> {
                     .map(|method| MetaValue::Str(method.ret.clone().unwrap_or_default()))
                     .collect(),
             ),
+            (Some(decl), MetaDeclField::Line) => MetaValue::Int(i64::from(decl.span.line)),
+            (Some(decl), MetaDeclField::Col) => MetaValue::Int(i64::from(decl.span.col)),
+            (Some(decl), MetaDeclField::Source) => MetaValue::Int(i64::from(decl.span.source)),
         };
         Ok(value)
     }
@@ -5807,6 +5819,21 @@ mod tests {
                 kind: Some(DeclKind::Trait),
                 field: MetaDeclField::MethodRets,
             },
+            MetaExpr::Decl {
+                name: "Point".to_string(),
+                kind: Some(DeclKind::Struct),
+                field: MetaDeclField::Line,
+            },
+            MetaExpr::Decl {
+                name: "Point".to_string(),
+                kind: Some(DeclKind::Struct),
+                field: MetaDeclField::Col,
+            },
+            MetaExpr::Decl {
+                name: "Point".to_string(),
+                kind: Some(DeclKind::Struct),
+                field: MetaDeclField::Source,
+            },
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::Len,
                 args: vec![MetaExpr::List(Vec::new())],
@@ -6756,6 +6783,36 @@ mod tests {
             eval("Point", Some(DeclKind::Struct), MetaDeclField::ImplTrait),
             MetaValue::Str(String::new())
         );
+        let point_span = schema
+            .declarations
+            .iter()
+            .find(|decl| decl.name == "Point")
+            .expect("Point is reflected")
+            .span;
+        assert_eq!(
+            eval("Point", Some(DeclKind::Struct), MetaDeclField::Line),
+            MetaValue::Int(i64::from(point_span.line))
+        );
+        assert_eq!(
+            eval("Shape", Some(DeclKind::Enum), MetaDeclField::Line),
+            MetaValue::Int(i64::from(
+                schema
+                    .declarations
+                    .iter()
+                    .find(|decl| decl.name == "Shape")
+                    .expect("Shape is reflected")
+                    .span
+                    .line
+            ))
+        );
+        assert_eq!(
+            eval("Point", Some(DeclKind::Struct), MetaDeclField::Col),
+            MetaValue::Int(i64::from(point_span.col))
+        );
+        assert_eq!(
+            eval("Point", Some(DeclKind::Struct), MetaDeclField::Source),
+            MetaValue::Int(i64::from(point_span.source))
+        );
         assert_eq!(
             eval(
                 "Point",
@@ -6985,6 +7042,9 @@ mod tests {
             eval("Nope", None, MetaDeclField::MethodRets),
             MetaValue::List(Vec::new())
         );
+        assert_eq!(eval("Nope", None, MetaDeclField::Line), MetaValue::Int(0));
+        assert_eq!(eval("Nope", None, MetaDeclField::Col), MetaValue::Int(0));
+        assert_eq!(eval("Nope", None, MetaDeclField::Source), MetaValue::Int(0));
 
         let private_context = MetaContext {
             schema: Some(&schema),

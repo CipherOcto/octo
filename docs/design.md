@@ -601,8 +601,9 @@ explicit `E0001` diagnostic and keeps user type names program-global
   `attribute_names`, `field_names`, `variant_names`, and `method_names`,
   filtered by optional `DeclKind`; the `*_names` queries return ordered
   `List[Str]` values with empty lists for absent declarations or empty sets,
-  and `type_params`/`param_names` return ordered `List[Str]` while `ret`
-  returns `Str` (empty when absent). Private declarations are
+  and `type_params`/`param_names`/`field_types`/`param_types` return ordered
+  `List[Str]` while `ret`/`ty`/`impl_trait`/`impl_target` return `Str`
+  (empty when absent). Private declarations are
   treated as absent unless the private-declarations capability is enabled, and
   querying without a schema context is a deterministic `MetaError`. No source
   syntax, resolver acceptance, or compiler pipeline hook is added.

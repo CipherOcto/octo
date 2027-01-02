@@ -1357,7 +1357,8 @@ semantics, tests, and measurements.
      destructuring, local helper bindings, and affine string/list bindings,
      and D493 adds `field_names`/`variant_names`/`method_names`
      declaration-metadata queries, and D494 adds `type_params`/`param_names`/
-     `ret` declaration-metadata queries.
+     `ret` declaration-metadata queries, and D495 adds `ty`/`field_types`/
+     `param_types`/`impl_trait`/`impl_target` declaration-metadata queries.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

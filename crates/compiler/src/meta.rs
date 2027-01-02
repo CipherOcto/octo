@@ -2399,6 +2399,11 @@ pub enum MetaDeclField {
     TypeParams,
     ParamNames,
     Ret,
+    Ty,
+    FieldTypes,
+    ParamTypes,
+    ImplTrait,
+    ImplTarget,
 }
 
 impl MetaDeclField {
@@ -2418,6 +2423,11 @@ impl MetaDeclField {
             MetaDeclField::TypeParams => "type_params",
             MetaDeclField::ParamNames => "param_names",
             MetaDeclField::Ret => "ret",
+            MetaDeclField::Ty => "ty",
+            MetaDeclField::FieldTypes => "field_types",
+            MetaDeclField::ParamTypes => "param_types",
+            MetaDeclField::ImplTrait => "impl_trait",
+            MetaDeclField::ImplTarget => "impl_target",
         }
     }
 }
@@ -2748,6 +2758,11 @@ fn decode_meta_decl_field(text: &str) -> Result<MetaDeclField, MetaExprDecodeErr
         "type_params" => Ok(MetaDeclField::TypeParams),
         "param_names" => Ok(MetaDeclField::ParamNames),
         "ret" => Ok(MetaDeclField::Ret),
+        "ty" => Ok(MetaDeclField::Ty),
+        "field_types" => Ok(MetaDeclField::FieldTypes),
+        "param_types" => Ok(MetaDeclField::ParamTypes),
+        "impl_trait" => Ok(MetaDeclField::ImplTrait),
+        "impl_target" => Ok(MetaDeclField::ImplTarget),
         other => Err(expr_structure(format!(
             "unknown declaration field `{other}`"
         ))),
@@ -3659,9 +3674,18 @@ impl<'a> MetaEvaluator<'a> {
                 | MetaDeclField::VariantNames
                 | MetaDeclField::MethodNames
                 | MetaDeclField::TypeParams
-                | MetaDeclField::ParamNames,
+                | MetaDeclField::ParamNames
+                | MetaDeclField::FieldTypes
+                | MetaDeclField::ParamTypes,
             ) => MetaValue::List(Vec::new()),
-            (None, MetaDeclField::Kind | MetaDeclField::Ret) => MetaValue::Str(String::new()),
+            (
+                None,
+                MetaDeclField::Kind
+                | MetaDeclField::Ret
+                | MetaDeclField::Ty
+                | MetaDeclField::ImplTrait
+                | MetaDeclField::ImplTarget,
+            ) => MetaValue::Str(String::new()),
             (None, MetaDeclField::Visible) => MetaValue::Bool(false),
             (None, _) => MetaValue::Int(0),
             (Some(_), MetaDeclField::Exists) => MetaValue::Bool(true),
@@ -3717,6 +3741,25 @@ impl<'a> MetaEvaluator<'a> {
             ),
             (Some(decl), MetaDeclField::Ret) => {
                 MetaValue::Str(decl.ret.clone().unwrap_or_default())
+            }
+            (Some(decl), MetaDeclField::Ty) => MetaValue::Str(decl.ty.clone().unwrap_or_default()),
+            (Some(decl), MetaDeclField::FieldTypes) => MetaValue::List(
+                decl.fields
+                    .iter()
+                    .map(|field| MetaValue::Str(field.ty.clone()))
+                    .collect(),
+            ),
+            (Some(decl), MetaDeclField::ParamTypes) => MetaValue::List(
+                decl.params
+                    .iter()
+                    .map(|(_, ty)| MetaValue::Str(ty.clone()))
+                    .collect(),
+            ),
+            (Some(decl), MetaDeclField::ImplTrait) => {
+                MetaValue::Str(decl.impl_trait.clone().unwrap_or_default())
+            }
+            (Some(decl), MetaDeclField::ImplTarget) => {
+                MetaValue::Str(decl.impl_target.clone().unwrap_or_default())
             }
         };
         Ok(value)
@@ -5361,6 +5404,31 @@ mod tests {
                 kind: Some(DeclKind::Function),
                 field: MetaDeclField::Ret,
             },
+            MetaExpr::Decl {
+                name: "LIMIT".to_string(),
+                kind: Some(DeclKind::Const),
+                field: MetaDeclField::Ty,
+            },
+            MetaExpr::Decl {
+                name: "Point".to_string(),
+                kind: Some(DeclKind::Struct),
+                field: MetaDeclField::FieldTypes,
+            },
+            MetaExpr::Decl {
+                name: "identity".to_string(),
+                kind: Some(DeclKind::Function),
+                field: MetaDeclField::ParamTypes,
+            },
+            MetaExpr::Decl {
+                name: "Named for Point".to_string(),
+                kind: Some(DeclKind::Impl),
+                field: MetaDeclField::ImplTrait,
+            },
+            MetaExpr::Decl {
+                name: "Named for Point".to_string(),
+                kind: Some(DeclKind::Impl),
+                field: MetaDeclField::ImplTarget,
+            },
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::Len,
                 args: vec![MetaExpr::List(Vec::new())],
@@ -6220,7 +6288,7 @@ mod tests {
     #[test]
     fn meta_declaration_queries_respect_schema_and_visibility_capability() {
         let program = parse(
-            "module app\n\n@doc(\"point\")\npub struct Point:\n    pub x: Int\n    y: Bool\n\n@hidden\nstruct Secret:\n    value: Int\n\n@shape\npub enum Shape:\n    Dot\n    Line(Int, Int)\n\n@traited\npub trait Named:\n    def name(self: ref Self) -> Int:\n\n@entry\ndef helper(x: Int) -> Int:\n    return x\n\n@generic\npub def identity[T: Eq](value: T, count: Int) -> T:\n    return value\n",
+            "module app\n\n@doc(\"point\")\npub struct Point:\n    pub x: Int\n    y: Bool\n\n@hidden\nstruct Secret:\n    value: Int\n\n@shape\npub enum Shape:\n    Dot\n    Line(Int, Int)\n\n@traited\npub trait Named:\n    def name(self: ref Self) -> Int:\n\n@entry\ndef helper(x: Int) -> Int:\n    return x\n\n@generic\npub def identity[T: Eq](value: T, count: Int) -> T:\n    return value\n\npub const LIMIT: Int = 3\n\nimpl Named for Point:\n    def Point.name(self: ref Point) -> Int:\n        return self.x\n",
         );
         let schema = reflect_program(&program, program.module.as_ref().map(|m| m.name.as_str()));
         let context = MetaContext {
@@ -6277,6 +6345,21 @@ mod tests {
         );
         assert_eq!(
             eval("Point", Some(DeclKind::Struct), MetaDeclField::Ret),
+            MetaValue::Str(String::new())
+        );
+        assert_eq!(
+            eval("Point", Some(DeclKind::Struct), MetaDeclField::FieldTypes),
+            MetaValue::List(vec![
+                MetaValue::Str("Int".to_string()),
+                MetaValue::Str("Bool".to_string()),
+            ])
+        );
+        assert_eq!(
+            eval("Point", Some(DeclKind::Struct), MetaDeclField::Ty),
+            MetaValue::Str(String::new())
+        );
+        assert_eq!(
+            eval("Point", Some(DeclKind::Struct), MetaDeclField::ImplTrait),
             MetaValue::Str(String::new())
         );
         assert_eq!(
@@ -6338,6 +6421,21 @@ mod tests {
             MetaValue::Str("T".to_string())
         );
         assert_eq!(
+            eval(
+                "identity",
+                Some(DeclKind::Function),
+                MetaDeclField::ParamTypes
+            ),
+            MetaValue::List(vec![
+                MetaValue::Str("T".to_string()),
+                MetaValue::Str("Int".to_string()),
+            ])
+        );
+        assert_eq!(
+            eval("LIMIT", Some(DeclKind::Const), MetaDeclField::Ty),
+            MetaValue::Str("Int".to_string())
+        );
+        assert_eq!(
             eval("Secret", None, MetaDeclField::Exists),
             MetaValue::Bool(false)
         );
@@ -6371,6 +6469,26 @@ mod tests {
         );
         assert_eq!(
             eval("Nope", None, MetaDeclField::Ret),
+            MetaValue::Str(String::new())
+        );
+        assert_eq!(
+            eval("Nope", None, MetaDeclField::FieldTypes),
+            MetaValue::List(Vec::new())
+        );
+        assert_eq!(
+            eval("Nope", None, MetaDeclField::ParamTypes),
+            MetaValue::List(Vec::new())
+        );
+        assert_eq!(
+            eval("Nope", None, MetaDeclField::Ty),
+            MetaValue::Str(String::new())
+        );
+        assert_eq!(
+            eval("Nope", None, MetaDeclField::ImplTrait),
+            MetaValue::Str(String::new())
+        );
+        assert_eq!(
+            eval("Nope", None, MetaDeclField::ImplTarget),
             MetaValue::Str(String::new())
         );
 
@@ -6423,6 +6541,14 @@ mod tests {
         assert_eq!(
             private_eval("helper", MetaDeclField::Ret),
             MetaValue::Str("Int".to_string())
+        );
+        assert_eq!(
+            private_eval("Named for Point", MetaDeclField::ImplTrait),
+            MetaValue::Str("Named".to_string())
+        );
+        assert_eq!(
+            private_eval("Named for Point", MetaDeclField::ImplTarget),
+            MetaValue::Str("Point".to_string())
         );
 
         let no_schema = MetaContext::default();

@@ -559,6 +559,8 @@ untyped `let` bindings, tuple and nested-tuple destructuring, local helper
 bindings, and affine string/list bindings, and D493 adds
 `field_names`/`variant_names`/`method_names` meta declaration-metadata
 queries, and D494 adds `type_params`/`param_names`/`ret` meta
+declaration-metadata queries, and D495 adds
+`ty`/`field_types`/`param_types`/`impl_trait`/`impl_target` meta
 declaration-metadata queries, with no language or semantic change.
 
 The canonical pipeline is:
@@ -573,7 +575,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D494 suite):
+Measured on the current host (2027-01-01, current D495 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -750,9 +752,11 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   `MissingContext` error. D493 adds ordered `field_names`/`variant_names`/
   `method_names` list queries returning `List[Str]` (empty lists for absent
   declarations or empty sets), and D494 adds ordered `type_params`/
-  `param_names` list queries plus `ret` (`Str`, empty when absent). Keep the
-  closed `MetaDeclField` set and capability behavior stable when adding syntax
-  values or quote/splice.
+  `param_names` list queries plus `ret` (`Str`, empty when absent), and D495
+  adds ordered `field_types`/`param_types` list queries plus
+  `ty`/`impl_trait`/`impl_target` (`Str`, empty when absent). Keep the closed
+  `MetaDeclField` set and capability behavior stable when adding syntax values
+  or quote/splice.
 - **Meta evaluator budgets are deterministic (D460):** `evaluate_meta`
   interprets `MetaExpr` over `MetaValue` with checked 64-bit arithmetic and
   short-circuit `and`/`or`; `steps`, `memory_cells`, `output_nodes`, and
@@ -3851,7 +3855,9 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D494 is the latest recorded slice (`type_params`/`param_names`/`ret` meta
+D495 is the latest recorded slice (`ty`/`field_types`/`param_types`/
+`impl_trait`/`impl_target` meta declaration-metadata queries with absent-
+declaration defaults), following D494 (`type_params`/`param_names`/`ret` meta
 declaration-metadata queries with ordered `List[Str]` results and
 absent-declaration defaults), following D493
 (`field_names`/`variant_names`/`method_names` meta declaration-metadata

@@ -23432,3 +23432,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 677 passing (`meta_declaration_queries_respect_schema_and_visibility_capability` now covers empty struct signature lists/`ret`, function parameter names and return types, generic type parameters/parameter names, absent-declaration defaults, and canonical expression round-trip decoding for all three new fields).
 - **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` meta-declaration-metadata paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D495 — Meta declaration type and impl queries — 2027-01-01 — accepted
+
+- **Decision:**
+  - Extend `MetaDeclField` with `Ty` (`ty`), `FieldTypes` (`field_types`), `ParamTypes` (`param_types`), `ImplTrait` (`impl_trait`), and `ImplTarget` (`impl_target`), keeping the closed metadata-field set and capability gating unchanged.
+  - Return ordered `List[Str]` values for field/parameter type spellings and `Str` values for const/static type and impl trait/target spellings (empty string/list when absent), matching the existing absent-declaration conventions.
+  - Extend the canonical `octo-meta-expr-v1` declaration-field decoder with all five spellings; no source syntax or pipeline hooks are added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds the `MetaDeclField` variants, spelling/decode entries, evaluation arms, and extended unit-test coverage.
+- **Tests:** compiler unit tests 677 passing (`meta_declaration_queries_respect_schema_and_visibility_capability` now covers struct field types/empty `ty`/empty impl metadata, generic function parameter types, const `ty`, private impl trait/target spellings, absent-declaration defaults, and canonical expression round-trip decoding for all five new fields).
+- **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` meta-declaration-metadata paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

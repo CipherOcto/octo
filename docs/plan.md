@@ -1441,8 +1441,8 @@ semantics, tests, and measurements.
      package archive by name, D560 adds `is_lower`/`is_upper` pure meta
      builtins, D561 moves guarded tuple-arm binding extraction inside the
      arm's pattern-test branch so failed variant tests never read or drop
-     payload fields from another variant, and D562 adds the `is_ascii` pure
-     meta builtin.
+     payload fields from another variant, D562 adds the `is_ascii` pure meta
+     builtin, and D563 adds `gcd`/`lcm` pure meta builtins.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

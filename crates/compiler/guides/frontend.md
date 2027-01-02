@@ -199,8 +199,9 @@
   (valid Unicode scalar Int to one-character Str with predicted memory-cell
   checking), `parse_bool` (exact `true`/`false` Str to Bool), and
   `is_lower`/`is_upper` (non-empty Str whose characters are all Unicode
-  lowercase or uppercase), and `is_ascii` (non-empty Str whose characters are
-  all ASCII).
+  lowercase or uppercase), `is_ascii` (non-empty Str whose characters are all
+  ASCII), and `gcd`/`lcm` (non-negative Int greatest common divisor and least
+  common multiple with overflow checks).
   Check
   arity before
   evaluating

@@ -2584,6 +2584,8 @@ pub enum MetaBuiltin {
     IsLower,
     IsUpper,
     IsAscii,
+    Gcd,
+    Lcm,
 }
 
 impl MetaBuiltin {
@@ -2670,6 +2672,8 @@ impl MetaBuiltin {
             MetaBuiltin::IsLower => "is_lower",
             MetaBuiltin::IsUpper => "is_upper",
             MetaBuiltin::IsAscii => "is_ascii",
+            MetaBuiltin::Gcd => "gcd",
+            MetaBuiltin::Lcm => "lcm",
         }
     }
 
@@ -2720,6 +2724,7 @@ impl MetaBuiltin {
             | MetaBuiltin::IsLower
             | MetaBuiltin::IsUpper
             | MetaBuiltin::IsAscii => 1,
+            MetaBuiltin::Gcd | MetaBuiltin::Lcm => 2,
             MetaBuiltin::Min
             | MetaBuiltin::Max
             | MetaBuiltin::Contains
@@ -3145,6 +3150,8 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "is_lower" => Ok(MetaBuiltin::IsLower),
         "is_upper" => Ok(MetaBuiltin::IsUpper),
         "is_ascii" => Ok(MetaBuiltin::IsAscii),
+        "gcd" => Ok(MetaBuiltin::Gcd),
+        "lcm" => Ok(MetaBuiltin::Lcm),
         "is_sorted" => Ok(MetaBuiltin::IsSorted),
         "is_sorted_desc" => Ok(MetaBuiltin::IsSortedDesc),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
@@ -3913,6 +3920,32 @@ impl<'a> MetaEvaluator<'a> {
                 }),
                 _ => Err(self.type_error("`abs` requires Int")),
             },
+            MetaBuiltin::Gcd | MetaBuiltin::Lcm => {
+                let (MetaValue::Int(left), MetaValue::Int(right)) = (&values[0], &values[1]) else {
+                    return Err(self.type_error("`gcd` and `lcm` require two Int operands"));
+                };
+                let magnitude = |value: i64| i128::from(value).unsigned_abs();
+                if matches!(builtin, MetaBuiltin::Lcm) && (*left == 0 || *right == 0) {
+                    return Ok(MetaValue::Int(0));
+                }
+                let mut a = magnitude(*left);
+                let mut b = magnitude(*right);
+                while b != 0 {
+                    let remainder = a % b;
+                    a = b;
+                    b = remainder;
+                }
+                let result = if matches!(builtin, MetaBuiltin::Gcd) {
+                    a
+                } else {
+                    (magnitude(*left) / a) * magnitude(*right)
+                };
+                i64::try_from(result).map(MetaValue::Int).map_err(|_| {
+                    MetaError::ArithmeticOverflow {
+                        stack: self.stack.clone(),
+                    }
+                })
+            }
             MetaBuiltin::Min | MetaBuiltin::Max => match (&values[0], &values[1]) {
                 (MetaValue::Int(left), MetaValue::Int(right)) => {
                     let value = if matches!(builtin, MetaBuiltin::Min) {
@@ -10385,6 +10418,72 @@ mod tests {
     }
 
     #[test]
+    fn meta_gcd_and_lcm_builtins() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        for (builtin, left, right, expected) in [
+            (MetaBuiltin::Gcd, 12, 18, 6),
+            (MetaBuiltin::Gcd, -12, 18, 6),
+            (MetaBuiltin::Gcd, 12, -18, 6),
+            (MetaBuiltin::Gcd, -12, -18, 6),
+            (MetaBuiltin::Gcd, 0, 0, 0),
+            (MetaBuiltin::Gcd, 0, -5, 5),
+            (MetaBuiltin::Gcd, 7, 0, 7),
+            (MetaBuiltin::Lcm, 4, 6, 12),
+            (MetaBuiltin::Lcm, -4, 6, 12),
+            (MetaBuiltin::Lcm, 0, 9, 0),
+            (MetaBuiltin::Lcm, 9, 0, 0),
+            (MetaBuiltin::Lcm, 7, 3, 21),
+        ] {
+            assert_eq!(
+                call(builtin, vec![MetaExpr::Int(left), MetaExpr::Int(right)])
+                    .expect("integer result"),
+                MetaValue::Int(expected),
+                "{} on {left}, {right}",
+                builtin.as_str()
+            );
+        }
+        let overflow = call(
+            MetaBuiltin::Gcd,
+            vec![MetaExpr::Int(i64::MIN), MetaExpr::Int(0)],
+        )
+        .unwrap_err();
+        assert!(matches!(overflow, MetaError::ArithmeticOverflow { .. }));
+        let lcm_overflow = call(
+            MetaBuiltin::Lcm,
+            vec![MetaExpr::Int(i64::MAX), MetaExpr::Int(i64::MAX - 1)],
+        )
+        .unwrap_err();
+        assert!(matches!(lcm_overflow, MetaError::ArithmeticOverflow { .. }));
+        for builtin in [MetaBuiltin::Gcd, MetaBuiltin::Lcm] {
+            for bad in [
+                vec![MetaExpr::Int(1), MetaExpr::Bool(true)],
+                vec![MetaExpr::Str("2".to_string()), MetaExpr::Int(3)],
+                vec![MetaExpr::Int(2), MetaExpr::List(vec![])],
+            ] {
+                let error = call(builtin, bad).unwrap_err();
+                assert!(matches!(error, MetaError::TypeMismatch { .. }));
+                assert!(error.render().contains(builtin.as_str()));
+            }
+            for args in [
+                vec![MetaExpr::Int(2)],
+                vec![MetaExpr::Int(2), MetaExpr::Int(3), MetaExpr::Int(4)],
+            ] {
+                let error = call(builtin, args).unwrap_err();
+                assert!(matches!(
+                    error,
+                    MetaError::ArityMismatch {
+                        builtin: name,
+                        expected: 2,
+                        ..
+                    } if name == builtin.as_str()
+                ));
+            }
+        }
+    }
+
+    #[test]
     fn meta_range_and_reverse_builtins() {
         let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
             evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
@@ -11902,6 +12001,14 @@ mod tests {
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::IsAscii,
                 args: vec![MetaExpr::Str("abc123".to_string())],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::Gcd,
+                args: vec![MetaExpr::Int(12), MetaExpr::Int(18)],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::Lcm,
+                args: vec![MetaExpr::Int(4), MetaExpr::Int(6)],
             },
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::Chunks,

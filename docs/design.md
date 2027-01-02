@@ -887,6 +887,12 @@ explicit `E0001` diagnostic and keeps user type names program-global
   `Str` operand and returns `Bool` reporting whether every character is ASCII,
   keeping arity-before-arguments checking and reporting deterministic
   `TypeMismatch` diagnostics with eval stacks for non-`Str` operands.
+- Pure meta integer `gcd`/`lcm` builtins (D563): `gcd(a, b)` returns the
+  non-negative greatest common divisor (zero for `(0, 0)`) and `lcm(a, b)`
+  returns the least common multiple (zero when either operand is zero), with
+  magnitude-derived results that report deterministic `ArithmeticOverflow`
+  when they exceed `Int` range and `TypeMismatch`/`ArityMismatch` diagnostics
+  with eval stacks for invalid operands and arities.
 - A repository-only `octo-dev meta-eval <file> <expression>
   [--private] [--cached]` command (D500, D544) decodes one canonical
   `octo-meta-expr-v1` expression, evaluates it against the file's reflection

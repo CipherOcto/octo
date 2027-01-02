@@ -3488,6 +3488,7 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    D558 adds the `parse_bool` pure meta builtin.
    D560 adds `is_lower` and `is_upper` pure meta builtins.
    D562 adds the `is_ascii` pure meta builtin.
+   D563 adds `gcd` and `lcm` pure meta builtins.
    D561 fixes guarded tuple-arm lowering to extract bindings only after its pattern tests pass.
    Quote/splice host expansion and compiler pipeline cache wiring remain
    pending.

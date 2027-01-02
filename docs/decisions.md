@@ -24177,3 +24177,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 727 passing; dedicated test `meta_is_ascii_builtin` covers ASCII text/punctuation, empty strings, non-ASCII accented and astral characters, non-Str operands, and `ArityMismatch` diagnostics; also updates the `tests/trace/match_enum_in_tuple` snapshot for D561's corrected guarded-arm trace events.
 - **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public octo CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` ASCII-predicate builtin section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, builtin history, and immediate next slice, `crates/compiler/guides/frontend.md` builtin list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D563 — Pure meta `gcd` and `lcm` builtins — 2027-01-02 — accepted
+
+- **Decision:**
+  - Add `gcd(a, b)` and `lcm(a, b)` taking two `Int` operands and returning non-negative `Int` results computed from operand magnitudes: `gcd(0, 0) = 0`, `gcd(0, n) = |n|`, and `lcm` is zero whenever either operand is zero.
+  - Report `ArithmeticOverflow` when a non-zero result exceeds `Int` range (including `gcd(Int.min, 0)`), and keep arity-before-arguments plus deterministic `TypeMismatch` diagnostics with eval stacks for non-`Int` operands.
+  - No source syntax, resolver/reflection change, evaluator budget change, compiler pipeline hook, or language CLI change is added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds `MetaBuiltin::Gcd`/`Lcm`, names, arity 2, canonical decoding, evaluator arms using `i128` magnitudes, canonical round-trip expression entries, and a dedicated test; `crates/devtool/tests/devtool.rs` updates the compiler unit-test count.
+- **Tests:** compiler unit tests 728 passing; dedicated test `meta_gcd_and_lcm_builtins` covers positive, negative, mixed-sign, zero, overflow, non-Int operands, and arity diagnostics.
+- **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public octo CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` integer builtin section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, builtin history, and immediate next slice, `crates/compiler/guides/frontend.md` builtin list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

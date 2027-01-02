@@ -610,10 +610,11 @@ explicit `E0001` diagnostic and keeps user type names program-global
   returns ordered `List[Str]`, `ret`/`ty`/`impl_trait`/`impl_target` return
   `Str` (empty when absent), `line`/`col`/`source` return the declaration's
   1-based source position and source-table index as `Int` (0 when absent), and
-  `field_attribute_names`/`variant_attribute_names` return ordered per-member
-  `List[List[Str]]` attribute names while
-  `field_attribute_args`/`variant_attribute_args` return ordered per-member
-  `List[List[List[Str]]]` canonical argument spellings.
+  `field_attribute_names`/`variant_attribute_names`/
+  `method_attribute_names` return ordered per-member `List[List[Str]]`
+  attribute names while `field_attribute_args`/`variant_attribute_args`/
+  `method_attribute_args` return ordered per-member
+  `List[List[List[Str]]]` canonical argument spellings (D502, D521).
   Private declarations are
   treated as absent unless the private-declarations capability is enabled, and
   querying without a schema context is a deterministic `MetaError`. No source

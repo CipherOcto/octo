@@ -2420,6 +2420,8 @@ pub enum MetaDeclField {
     FieldAttributeArgs,
     VariantAttributeNames,
     VariantAttributeArgs,
+    MethodAttributeNames,
+    MethodAttributeArgs,
 }
 
 impl MetaDeclField {
@@ -2457,6 +2459,8 @@ impl MetaDeclField {
             MetaDeclField::FieldAttributeArgs => "field_attribute_args",
             MetaDeclField::VariantAttributeNames => "variant_attribute_names",
             MetaDeclField::VariantAttributeArgs => "variant_attribute_args",
+            MetaDeclField::MethodAttributeNames => "method_attribute_names",
+            MetaDeclField::MethodAttributeArgs => "method_attribute_args",
         }
     }
 }
@@ -2863,6 +2867,8 @@ fn decode_meta_decl_field(text: &str) -> Result<MetaDeclField, MetaExprDecodeErr
         "field_attribute_args" => Ok(MetaDeclField::FieldAttributeArgs),
         "variant_attribute_names" => Ok(MetaDeclField::VariantAttributeNames),
         "variant_attribute_args" => Ok(MetaDeclField::VariantAttributeArgs),
+        "method_attribute_names" => Ok(MetaDeclField::MethodAttributeNames),
+        "method_attribute_args" => Ok(MetaDeclField::MethodAttributeArgs),
         other => Err(expr_structure(format!(
             "unknown declaration field `{other}`"
         ))),
@@ -4206,7 +4212,9 @@ impl<'a> MetaEvaluator<'a> {
                 | MetaDeclField::FieldAttributeNames
                 | MetaDeclField::FieldAttributeArgs
                 | MetaDeclField::VariantAttributeNames
-                | MetaDeclField::VariantAttributeArgs,
+                | MetaDeclField::VariantAttributeArgs
+                | MetaDeclField::MethodAttributeNames
+                | MetaDeclField::MethodAttributeArgs,
             ) => MetaValue::List(Vec::new()),
             (
                 None,
@@ -4426,6 +4434,42 @@ impl<'a> MetaEvaluator<'a> {
                     .map(|variant| {
                         MetaValue::List(
                             variant
+                                .attributes
+                                .iter()
+                                .map(|attribute| {
+                                    MetaValue::List(
+                                        attribute
+                                            .args
+                                            .iter()
+                                            .map(|arg| MetaValue::Str(arg.clone()))
+                                            .collect(),
+                                    )
+                                })
+                                .collect(),
+                        )
+                    })
+                    .collect(),
+            ),
+            (Some(decl), MetaDeclField::MethodAttributeNames) => MetaValue::List(
+                decl.methods
+                    .iter()
+                    .map(|method| {
+                        MetaValue::List(
+                            method
+                                .attributes
+                                .iter()
+                                .map(|attribute| MetaValue::Str(attribute.name.clone()))
+                                .collect(),
+                        )
+                    })
+                    .collect(),
+            ),
+            (Some(decl), MetaDeclField::MethodAttributeArgs) => MetaValue::List(
+                decl.methods
+                    .iter()
+                    .map(|method| {
+                        MetaValue::List(
+                            method
                                 .attributes
                                 .iter()
                                 .map(|attribute| {
@@ -7706,6 +7750,16 @@ mod tests {
                 kind: Some(DeclKind::Enum),
                 field: MetaDeclField::VariantAttributeArgs,
             },
+            MetaExpr::Decl {
+                name: "Named".to_string(),
+                kind: Some(DeclKind::Trait),
+                field: MetaDeclField::MethodAttributeNames,
+            },
+            MetaExpr::Decl {
+                name: "Named for Point".to_string(),
+                kind: Some(DeclKind::Impl),
+                field: MetaDeclField::MethodAttributeArgs,
+            },
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::Len,
                 args: vec![MetaExpr::List(Vec::new())],
@@ -8655,7 +8709,7 @@ mod tests {
     #[test]
     fn meta_declaration_queries_respect_schema_and_visibility_capability() {
         let program = parse(
-            "module app\n\n@doc(\"point\")\npub struct Point:\n    @range(0, 10)\n    pub x: Int\n    y: Bool\n\n@hidden\nstruct Secret:\n    value: Int\n\n@shape\npub enum Shape:\n    @unit\n    Dot\n    Line(Int, Int)\n\n@traited\npub trait Named:\n    def name(self: ref Self) -> Int:\n\n@entry\ndef helper(x: Int) -> Int:\n    return x\n\n@generic\npub def identity[T: Eq](value: T, count: Int) -> T:\n    return value\n\npub const LIMIT: Int = 3\n\nimpl Named for Point:\n    def Point.name(self: ref Point) -> Int:\n        return self.x\n",
+            "module app\n\n@doc(\"point\")\npub struct Point:\n    @range(0, 10)\n    pub x: Int\n    y: Bool\n\n@hidden\nstruct Secret:\n    value: Int\n\n@shape\npub enum Shape:\n    @unit\n    Dot\n    Line(Int, Int)\n\n@traited\npub trait Named:\n    @sig(\"name\")\n    def name(self: ref Self) -> Int:\n\n@entry\ndef helper(x: Int) -> Int:\n    return x\n\n@generic\npub def identity[T: Eq](value: T, count: Int) -> T:\n    return value\n\npub const LIMIT: Int = 3\n\nimpl Named for Point:\n    @fast\n    def Point.name(self: ref Point) -> Int:\n        return self.x\n",
         );
         let schema = reflect_program(&program, program.module.as_ref().map(|m| m.name.as_str()));
         let context = MetaContext {
@@ -8935,6 +8989,34 @@ mod tests {
         );
         assert_eq!(
             eval(
+                "Named",
+                Some(DeclKind::Trait),
+                MetaDeclField::MethodAttributeNames
+            ),
+            MetaValue::List(vec![MetaValue::List(vec![MetaValue::Str(
+                "sig".to_string()
+            )])])
+        );
+        assert_eq!(
+            eval(
+                "Named",
+                Some(DeclKind::Trait),
+                MetaDeclField::MethodAttributeArgs
+            ),
+            MetaValue::List(vec![MetaValue::List(vec![MetaValue::List(vec![
+                MetaValue::Str("\"name\"".to_string())
+            ])])])
+        );
+        assert_eq!(
+            eval(
+                "Point",
+                Some(DeclKind::Struct),
+                MetaDeclField::MethodAttributeNames
+            ),
+            MetaValue::List(Vec::new())
+        );
+        assert_eq!(
+            eval(
                 "identity",
                 Some(DeclKind::Function),
                 MetaDeclField::TypeParams
@@ -9070,6 +9152,14 @@ mod tests {
             eval("Nope", None, MetaDeclField::VariantAttributeArgs),
             MetaValue::List(Vec::new())
         );
+        assert_eq!(
+            eval("Nope", None, MetaDeclField::MethodAttributeNames),
+            MetaValue::List(Vec::new())
+        );
+        assert_eq!(
+            eval("Nope", None, MetaDeclField::MethodAttributeArgs),
+            MetaValue::List(Vec::new())
+        );
 
         let private_context = MetaContext {
             schema: Some(&schema),
@@ -9128,6 +9218,16 @@ mod tests {
         assert_eq!(
             private_eval("Named for Point", MetaDeclField::ImplTarget),
             MetaValue::Str("Point".to_string())
+        );
+        assert_eq!(
+            private_eval("Named for Point", MetaDeclField::MethodAttributeNames),
+            MetaValue::List(vec![MetaValue::List(vec![MetaValue::Str(
+                "fast".to_string()
+            )])])
+        );
+        assert_eq!(
+            private_eval("Named for Point", MetaDeclField::MethodAttributeArgs),
+            MetaValue::List(vec![MetaValue::List(vec![MetaValue::List(Vec::new())])])
         );
 
         let no_schema = MetaContext::default();

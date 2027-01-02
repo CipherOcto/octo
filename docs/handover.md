@@ -593,8 +593,9 @@ structs, `ref`/`mut ref` methods, list loops, user enum patterns,
 `Option`/`Result`, vectors, tuples, and struct/enum row lists, and D519
 extends `starts_with`/`ends_with` pure meta builtins to `List` operands, and
 D520 extends attribute syntax to trait method signatures and impl methods
-while keeping resolver `E0001` rejection, with no language or semantic
-change.
+while keeping resolver `E0001` rejection, and D521 adds
+`method_attribute_names`/`method_attribute_args` meta declaration-metadata
+queries, with no language or semantic change.
 
 The canonical pipeline is:
 
@@ -608,7 +609,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D520 suite):
+Measured on the current host (2027-01-01, current D521 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -802,6 +803,8 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   declaration-position queries, and D502 adds ordered per-member
   `field_attribute_names`/`field_attribute_args`/
   `variant_attribute_names`/`variant_attribute_args` attribute queries, and
+  D521 adds ordered per-method `method_attribute_names`/
+  `method_attribute_args` attribute queries, and
   D503 adds `range` (two Ints to an exclusive ordered Int list after predicted
   memory-cell checking) and `reverse` (Str scalar or List element reversal)
   builtins, and D504 adds `slice` (List plus two Int bounds; invalid bounds
@@ -3944,9 +3947,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D520 is the latest recorded slice (trait method signature and impl method
-attribute syntax parsed, formatted, outlined/shown, reflected in declaration
-metadata, and rejected with `E0001` at resolve time), following D519
+D521 is the latest recorded slice (`method_attribute_names`/
+`method_attribute_args` meta declaration-metadata queries returning ordered
+per-method attribute names and canonical argument spellings for traits and
+impls), following D520 (trait method signature and impl method attribute
+syntax parsed, formatted, outlined/shown, reflected in declaration metadata,
+and rejected with `E0001` at resolve time), following D519
 (`starts_with`/`ends_with` pure meta builtin extensions to `List` operands
 with structural prefix/suffix matching, empty-prefix/suffix matches, and
 deterministic type/arity diagnostics), following D518 (a `mixed` differential

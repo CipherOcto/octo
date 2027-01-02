@@ -684,6 +684,11 @@ explicit `E0001` diagnostic and keeps user type names program-global
   values in the same field order as a `List`; non-record operands report
   deterministic `TypeMismatch`, keeping arity-before-arguments checking and
   deterministic diagnostics with eval stacks.
+- Pure meta list flattening builtin (D512): `flatten` concatenates one
+  nesting level of a `List` of `List` values in order after predicting
+  result `memory_cells` accounting; non-list elements or non-list operands
+  report deterministic `TypeMismatch`, keeping arity-before-arguments
+  checking and deterministic diagnostics with eval stacks.
   A repository-only `octo-dev meta-eval <file> <expression>
   [--private]` command (D500) decodes one canonical `octo-meta-expr-v1`
   expression, evaluates it against the file's reflection schema with the

@@ -582,7 +582,8 @@ Int/Bool/Str lists ascending after predicted memory-cell checking, and D508
 extends `repeat` pure meta builtin to `List` operands, and D509 adds
 `sum`/`product` pure meta builtins evaluating checked Int list folds, and
 D510 adds `dedup` pure meta builtin, and D511 adds `keys`/`values` pure meta
-record access builtins, with no language or semantic change.
+record access builtins, and D512 adds `flatten` pure meta builtin, with no
+language or semantic change.
 
 The canonical pipeline is:
 
@@ -596,7 +597,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D511 suite):
+Measured on the current host (2027-01-01, current D512 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -616,7 +617,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 687 |
+| compiler unit tests | 688 |
 | UI cases | 205 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -803,7 +804,9 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   and D509 adds `sum`/`product` (List of Int to checked Int folds; empty list
   yields `0`/`1`), and D510 adds `dedup` (List preserving first occurrence of
   structurally equal elements), and D511 adds `keys`/`values` (Record to
-  ordered field-name `List[Str]` or field-value `List`). Keep the closed
+  ordered field-name `List[Str]` or field-value `List`), and D512 adds
+  `flatten` (List of List to one concatenated List; predicted memory-cell
+  checking). Keep the closed
   `MetaDeclField` set and capability behavior stable when adding syntax values
   or quote/splice.
 - **Meta evaluator budgets are deterministic (D460):** `evaluate_meta`
@@ -3913,12 +3916,14 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D511 is the latest recorded slice (`keys`/`values` pure meta record access
-builtins returning ordered field-name `List[Str]` and field-value `List`
-with deterministic type/arity diagnostics), following D510 (`dedup` pure
-meta builtin preserving the first occurrence of each structurally equal list
-element in order with deterministic type/arity diagnostics), following D509
-(`sum`/`product` pure
+D512 is the latest recorded slice (`flatten` pure meta builtin concatenating
+one nesting level of a List of List in order with predicted memory-cell
+checking and deterministic type/arity/limit diagnostics), following D511
+(`keys`/`values` pure meta record access builtins returning ordered
+field-name `List[Str]` and field-value `List` with deterministic type/arity
+diagnostics), following D510 (`dedup` pure meta builtin preserving the first
+occurrence of each structurally equal list element in order with
+deterministic type/arity diagnostics), following D509 (`sum`/`product` pure
 meta builtins evaluating checked Int list folds with `0`/`1` empty-list
 results and deterministic overflow/type/arity diagnostics), following D508
 (`repeat`

@@ -130,7 +130,9 @@
   Int addition/multiplication fold; empty list yields `0`/`1`), `dedup`
   (List preserving first occurrence of structurally equal elements),
   `keys`/`values` (Record to ordered field-name `List[Str]` or field-value
-  `List`; non-record is a type error). Check
+  `List`; non-record is a type error), `flatten` (List of List to one
+  concatenated List; non-list elements are type errors; prechecks predicted
+  memory cells). Check
   arity before
   evaluating
   arguments; keep error variants/eval stacks deterministic and extend the

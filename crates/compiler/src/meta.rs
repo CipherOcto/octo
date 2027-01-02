@@ -2490,6 +2490,7 @@ pub enum MetaBuiltin {
     Dedup,
     Keys,
     Values,
+    Flatten,
 }
 
 impl MetaBuiltin {
@@ -2524,6 +2525,7 @@ impl MetaBuiltin {
             MetaBuiltin::Dedup => "dedup",
             MetaBuiltin::Keys => "keys",
             MetaBuiltin::Values => "values",
+            MetaBuiltin::Flatten => "flatten",
         }
     }
 
@@ -2544,7 +2546,8 @@ impl MetaBuiltin {
             | MetaBuiltin::Product
             | MetaBuiltin::Dedup
             | MetaBuiltin::Keys
-            | MetaBuiltin::Values => 1,
+            | MetaBuiltin::Values
+            | MetaBuiltin::Flatten => 1,
             MetaBuiltin::Min
             | MetaBuiltin::Max
             | MetaBuiltin::Contains
@@ -2880,6 +2883,7 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "dedup" => Ok(MetaBuiltin::Dedup),
         "keys" => Ok(MetaBuiltin::Keys),
         "values" => Ok(MetaBuiltin::Values),
+        "flatten" => Ok(MetaBuiltin::Flatten),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
     }
 }
@@ -3997,6 +4001,30 @@ impl<'a> MetaEvaluator<'a> {
                 )),
                 _ => Err(self.type_error("`values` requires a Record operand")),
             },
+            MetaBuiltin::Flatten => match &values[0] {
+                MetaValue::List(items) => {
+                    let mut total = 0usize;
+                    for item in items {
+                        let MetaValue::List(inner) = item else {
+                            return Err(self.type_error("`flatten` requires a List of List values"));
+                        };
+                        total = total.saturating_add(inner.len());
+                    }
+                    let predicted = 1u64.saturating_add(u64::try_from(total).unwrap_or(u64::MAX));
+                    if self.memory_cells.saturating_add(predicted) > self.limits.memory_cells {
+                        return Err(self.limit_error(MetaLimit::MemoryCells));
+                    }
+                    let mut flat = Vec::with_capacity(total);
+                    for item in items {
+                        let MetaValue::List(inner) = item else {
+                            unreachable!("shape validated above");
+                        };
+                        flat.extend(inner.iter().cloned());
+                    }
+                    Ok(MetaValue::List(flat))
+                }
+                _ => Err(self.type_error("`flatten` requires a List of List values")),
+            },
         }
     }
 
@@ -5031,6 +5059,98 @@ mod tests {
             &MetaExpr::Builtin {
                 builtin: MetaBuiltin::Repeat,
                 args: vec![text("abc"), MetaExpr::Int(20)],
+            },
+            limits,
+        )
+        .unwrap_err();
+        assert!(matches!(error, MetaError::Limit { .. }));
+        assert!(error.render().contains("memory_cells"));
+    }
+
+    #[test]
+    fn meta_flatten_builtin() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let int_list =
+            |values: &[i64]| MetaExpr::List(values.iter().map(|v| MetaExpr::Int(*v)).collect());
+        let int_values =
+            |values: &[i64]| MetaValue::List(values.iter().map(|v| MetaValue::Int(*v)).collect());
+        assert_eq!(
+            call(
+                MetaBuiltin::Flatten,
+                vec![MetaExpr::List(vec![
+                    int_list(&[1, 2]),
+                    int_list(&[]),
+                    int_list(&[3]),
+                ])]
+            )
+            .expect("flatten ints"),
+            int_values(&[1, 2, 3])
+        );
+        assert_eq!(
+            call(MetaBuiltin::Flatten, vec![MetaExpr::List(Vec::new())]).expect("flatten empty"),
+            int_values(&[])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Flatten,
+                vec![MetaExpr::List(vec![
+                    MetaExpr::List(vec![MetaExpr::Str("a".to_string())]),
+                    MetaExpr::List(vec![
+                        MetaExpr::Str("b".to_string()),
+                        MetaExpr::Str("c".to_string()),
+                    ]),
+                ])]
+            )
+            .expect("flatten strings"),
+            MetaValue::List(vec![
+                MetaValue::Str("a".to_string()),
+                MetaValue::Str("b".to_string()),
+                MetaValue::Str("c".to_string()),
+            ])
+        );
+        for arg in [
+            MetaExpr::List(vec![MetaExpr::Int(1)]),
+            MetaExpr::List(vec![
+                int_list(&[1]),
+                MetaExpr::List(vec![MetaExpr::Tuple(vec![MetaExpr::Int(1)])]),
+                MetaExpr::Int(2),
+            ]),
+            MetaExpr::Int(1),
+        ] {
+            let error = call(MetaBuiltin::Flatten, vec![arg]).unwrap_err();
+            assert!(matches!(error, MetaError::TypeMismatch { .. }));
+            assert!(error.render().contains("flatten"));
+        }
+        for args in [
+            vec![],
+            vec![
+                MetaExpr::List(vec![int_list(&[1])]),
+                MetaExpr::List(vec![int_list(&[2])]),
+            ],
+        ] {
+            let error = call(MetaBuiltin::Flatten, args).unwrap_err();
+            assert!(matches!(
+                error,
+                MetaError::ArityMismatch {
+                    builtin,
+                    expected: 1,
+                    ..
+                } if builtin == "flatten"
+            ));
+        }
+        let limits = MetaLimits {
+            memory_cells: 10,
+            ..MetaLimits::default()
+        };
+        let error = evaluate_meta(
+            &MetaExpr::Builtin {
+                builtin: MetaBuiltin::Flatten,
+                args: vec![MetaExpr::List(vec![
+                    int_list(&[1, 2, 3]),
+                    int_list(&[4, 5, 6]),
+                ])],
             },
             limits,
         )
@@ -7091,6 +7211,10 @@ mod tests {
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::Values,
                 args: vec![MetaExpr::Record(vec![("a".to_string(), MetaExpr::Int(1))])],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::Flatten,
+                args: vec![MetaExpr::List(vec![MetaExpr::List(vec![MetaExpr::Int(1)])])],
             },
             MetaExpr::Syntax(Box::new(syntax.clone())),
             MetaExpr::Splice {

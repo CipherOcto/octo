@@ -829,6 +829,12 @@ explicit `E0001` diagnostic and keeps user type names program-global
   character at that same checked position while checking predicted
   `memory_cells`; invalid operand kinds report deterministic `TypeMismatch`
   diagnostics with eval stacks.
+- Pure meta sortedness builtins (D550): `is_sorted` reports whether a
+  homogeneous `List` of `Int`, `Bool`, or `Str` values is in non-decreasing
+  order, and `is_sorted_desc` reports whether it is in non-increasing order,
+  using numeric, `false`-before-`true`, or UTF-8 byte ordering; empty and
+  single-element lists are both sorted, and non-list or mixed-kind operands
+  report deterministic `TypeMismatch` diagnostics with eval stacks.
 - A repository-only `octo-dev meta-eval <file> <expression>
   [--private] [--cached]` command (D500, D544) decodes one canonical
   `octo-meta-expr-v1` expression, evaluates it against the file's reflection

@@ -3474,6 +3474,7 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    D547 adds `split_at` and `lines` pure meta builtins.
    D548 adds the `sort_desc` pure meta builtin.
    D549 adds `at` and `remove_at` pure meta builtins.
+   D550 adds `is_sorted` and `is_sorted_desc` pure meta builtins.
    Quote/splice host expansion and compiler pipeline cache wiring remain
    pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree

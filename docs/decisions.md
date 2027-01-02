@@ -24036,3 +24036,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 716 passing; dedicated test `meta_at_and_remove_at_builtins` covers List/Str access and removal, Unicode char indexing, boundary `IndexOutOfBounds` diagnostics, `TypeMismatch` and `ArityMismatch` diagnostics, and predicted `memory_cells` limits.
 - **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public octo CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` positional-access builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, builtin history, and immediate next slice, `crates/compiler/guides/frontend.md` builtin list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D550 — Pure meta `is_sorted` and `is_sorted_desc` builtins — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add `is_sorted(list)` reporting whether a homogeneous `List` of `Int`, `Bool`, or `Str` values is in non-decreasing order, and `is_sorted_desc(list)` reporting non-increasing order, using numeric, `false`-before-`true`, or UTF-8 byte ordering consistent with `sort`/`sort_desc`.
+  - Empty and single-element lists report `true` for both; keep arity-before-arguments checking and report deterministic `TypeMismatch` diagnostics with eval stacks for non-list or mixed-kind operands.
+  - No source syntax, resolver/reflection change, evaluator budget change, compiler pipeline hook, or language CLI change is added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds `MetaBuiltin::IsSorted`/`IsSortedDesc`, names, arities, canonical decoding, a shared evaluator arm, canonical round-trip expression entries, and a dedicated test; `crates/devtool/tests/devtool.rs` updates the compiler unit-test count.
+- **Tests:** compiler unit tests 717 passing; dedicated test `meta_is_sorted_and_is_sorted_desc_builtins` covers ascending/descending/equal/empty/single Int/Bool/Str lists, `TypeMismatch` and `ArityMismatch` diagnostics.
+- **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public octo CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` sortedness-builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, builtin history, and immediate next slice, `crates/compiler/guides/frontend.md` builtin list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

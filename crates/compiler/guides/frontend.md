@@ -185,7 +185,8 @@
   Str plus Int index to element or one-char Str with out-of-range
   `IndexOutOfBounds`), and `remove_at` (List or Str plus Int index to value
   without that element/character with out-of-range `IndexOutOfBounds` and
-  predicted memory-cell checking).
+  predicted memory-cell checking), `is_sorted` (homogeneous Int/Bool/Str list
+  non-decreasing-order Bool), and `is_sorted_desc` (non-increasing-order Bool).
   Check
   arity before
   evaluating

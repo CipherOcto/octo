@@ -2569,6 +2569,8 @@ pub enum MetaBuiltin {
     Lines,
     At,
     RemoveAt,
+    IsSorted,
+    IsSortedDesc,
 }
 
 impl MetaBuiltin {
@@ -2640,6 +2642,8 @@ impl MetaBuiltin {
             MetaBuiltin::Lines => "lines",
             MetaBuiltin::At => "at",
             MetaBuiltin::RemoveAt => "remove_at",
+            MetaBuiltin::IsSorted => "is_sorted",
+            MetaBuiltin::IsSortedDesc => "is_sorted_desc",
         }
     }
 
@@ -2679,7 +2683,9 @@ impl MetaBuiltin {
             | MetaBuiltin::FromBytes
             | MetaBuiltin::First
             | MetaBuiltin::Last
-            | MetaBuiltin::Lines => 1,
+            | MetaBuiltin::Lines
+            | MetaBuiltin::IsSorted
+            | MetaBuiltin::IsSortedDesc => 1,
             MetaBuiltin::Min
             | MetaBuiltin::Max
             | MetaBuiltin::Contains
@@ -3087,6 +3093,8 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "lines" => Ok(MetaBuiltin::Lines),
         "at" => Ok(MetaBuiltin::At),
         "remove_at" => Ok(MetaBuiltin::RemoveAt),
+        "is_sorted" => Ok(MetaBuiltin::IsSorted),
+        "is_sorted_desc" => Ok(MetaBuiltin::IsSortedDesc),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
     }
 }
@@ -4047,6 +4055,53 @@ impl<'a> MetaEvaluator<'a> {
                 }
                 _ => Err(self.type_error("`remove_at` requires a List or Str and an Int index")),
             },
+            MetaBuiltin::IsSorted | MetaBuiltin::IsSortedDesc => {
+                let name = builtin.as_str();
+                let descending = matches!(builtin, MetaBuiltin::IsSortedDesc);
+                let MetaValue::List(items) = &values[0] else {
+                    return Err(self.type_error(format!("`{name}` requires a List operand")));
+                };
+                let kind = match items.first() {
+                    None => return Ok(MetaValue::Bool(true)),
+                    Some(MetaValue::Int(_)) => 1,
+                    Some(MetaValue::Bool(_)) => 2,
+                    Some(MetaValue::Str(_)) => 3,
+                    Some(_) => {
+                        return Err(self.type_error(format!(
+                            "`{name}` requires a List of Int, Bool, or Str values"
+                        )));
+                    }
+                };
+                if !items.iter().all(|item| match kind {
+                    1 => matches!(item, MetaValue::Int(_)),
+                    2 => matches!(item, MetaValue::Bool(_)),
+                    3 => matches!(item, MetaValue::Str(_)),
+                    _ => false,
+                }) {
+                    return Err(self.type_error(format!(
+                        "`{name}` requires a List of Int, Bool, or Str values"
+                    )));
+                }
+                let mut sorted = true;
+                for pair in items.windows(2) {
+                    let ordering = match (&pair[0], &pair[1]) {
+                        (MetaValue::Int(a), MetaValue::Int(b)) => a.cmp(b),
+                        (MetaValue::Bool(a), MetaValue::Bool(b)) => a.cmp(b),
+                        (MetaValue::Str(a), MetaValue::Str(b)) => a.cmp(b),
+                        _ => std::cmp::Ordering::Equal,
+                    };
+                    let ok = if descending {
+                        ordering != std::cmp::Ordering::Less
+                    } else {
+                        ordering != std::cmp::Ordering::Greater
+                    };
+                    if !ok {
+                        sorted = false;
+                        break;
+                    }
+                }
+                Ok(MetaValue::Bool(sorted))
+            }
             MetaBuiltin::ToStr => match &values[0] {
                 MetaValue::Int(value) => Ok(MetaValue::Str(value.to_string())),
                 MetaValue::Bool(value) => Ok(MetaValue::Str(
@@ -9386,6 +9441,76 @@ mod tests {
     }
 
     #[test]
+    fn meta_is_sorted_and_is_sorted_desc_builtins() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let int_list =
+            |values: &[i64]| MetaExpr::List(values.iter().map(|v| MetaExpr::Int(*v)).collect());
+        let text = |value: &str| MetaExpr::Str(value.to_string());
+        for (args, ascending, descending) in [
+            (int_list(&[1, 2, 2, 3]), true, false),
+            (int_list(&[1, 3, 2]), false, false),
+            (int_list(&[3, 2, 1]), false, true),
+            (int_list(&[2, 1, 1]), false, true),
+            (int_list(&[]), true, true),
+            (int_list(&[7]), true, true),
+            (
+                MetaExpr::List(vec![MetaExpr::Bool(false), MetaExpr::Bool(true)]),
+                true,
+                false,
+            ),
+            (
+                MetaExpr::List(vec![MetaExpr::Bool(true), MetaExpr::Bool(false)]),
+                false,
+                true,
+            ),
+            (
+                MetaExpr::List(vec![text("a"), text("b"), text("c")]),
+                true,
+                false,
+            ),
+            (
+                MetaExpr::List(vec![text("c"), text("b"), text("a")]),
+                false,
+                true,
+            ),
+            (MetaExpr::List(vec![text("a"), text("a")]), true, true),
+        ] {
+            assert_eq!(
+                call(MetaBuiltin::IsSorted, vec![args.clone()]).expect("is_sorted result"),
+                MetaValue::Bool(ascending)
+            );
+            assert_eq!(
+                call(MetaBuiltin::IsSortedDesc, vec![args]).expect("is_sorted_desc result"),
+                MetaValue::Bool(descending)
+            );
+        }
+        for builtin in [MetaBuiltin::IsSorted, MetaBuiltin::IsSortedDesc] {
+            for bad in [
+                MetaExpr::Int(1),
+                MetaExpr::List(vec![MetaExpr::Int(1), text("a")]),
+                MetaExpr::List(vec![MetaExpr::List(vec![MetaExpr::Int(1)])]),
+            ] {
+                let error = call(builtin, vec![bad]).unwrap_err();
+                assert!(matches!(error, MetaError::TypeMismatch { .. }));
+                assert!(error.render().contains(builtin.as_str()));
+            }
+            for args in [vec![], vec![int_list(&[1]), int_list(&[2])]] {
+                let error = call(builtin, args).unwrap_err();
+                assert!(matches!(
+                    error,
+                    MetaError::ArityMismatch {
+                        builtin: name,
+                        expected: 1,
+                        ..
+                    } if name == builtin.as_str()
+                ));
+            }
+        }
+    }
+
+    #[test]
     fn meta_range_and_reverse_builtins() {
         let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
             evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
@@ -10950,6 +11075,14 @@ mod tests {
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::RemoveAt,
                 args: vec![MetaExpr::List(vec![MetaExpr::Int(1)]), MetaExpr::Int(0)],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::IsSorted,
+                args: vec![MetaExpr::List(vec![MetaExpr::Int(1), MetaExpr::Int(2)])],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::IsSortedDesc,
+                args: vec![MetaExpr::List(vec![MetaExpr::Int(2), MetaExpr::Int(1)])],
             },
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::First,

@@ -23783,3 +23783,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 699 passing with new `meta_trim_start_and_trim_end_builtins` covering whitespace trimming on both ends, unchanged inputs, all-whitespace strings, Unicode whitespace, type errors, and arity errors; devtool count assertion updated.
 - **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` pure meta string normalization section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D527 — Meta `replace` List extension — 2027-01-01 — accepted
+
+- **Decision:**
+  - Extend `replace` so a `List` operand plus `from` and `to` values returns a new list replacing every element structurally equal to `from` with `to` in order, leaving other elements unchanged (empty lists return `[]`).
+  - Keep the existing three-`Str` non-overlapping replacement and arity-before-arguments checking unchanged; mixed operand combinations remain deterministic `TypeMismatch` errors, and List replacement predicts `1 + len` result `memory_cells` before allocation.
+  - No canonical codec spelling changes; no source syntax, evaluator budget, or compiler pipeline change is added.
+- **Implementation:** `crates/compiler/src/meta.rs` extends the `MetaBuiltin::Replace` evaluation arm with the List/from/to branch and predicted memory-cell check, adds a List replacement expression to the canonical round-trip list, and adds a dedicated evaluator unit test.
+- **Tests:** compiler unit tests 700 passing with new `meta_replace_list_extension` covering Int/Str/Bool element replacement, absent replacements, empty lists, type errors, arity errors, and memory-cell limit rejection; devtool count assertion updated.
+- **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` meta string transform section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

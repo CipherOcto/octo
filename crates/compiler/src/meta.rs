@@ -3811,7 +3811,28 @@ impl<'a> MetaEvaluator<'a> {
                         Ok(MetaValue::Str(text.replace(from.as_str(), to.as_str())))
                     }
                 }
-                _ => Err(self.type_error("`replace` requires three Str operands")),
+                (MetaValue::List(items), from, to) => {
+                    let predicted =
+                        1u64.saturating_add(u64::try_from(items.len()).unwrap_or(u64::MAX));
+                    if self.memory_cells.saturating_add(predicted) > self.limits.memory_cells {
+                        return Err(self.limit_error(MetaLimit::MemoryCells));
+                    }
+                    Ok(MetaValue::List(
+                        items
+                            .iter()
+                            .map(|item| {
+                                if item == from {
+                                    to.clone()
+                                } else {
+                                    item.clone()
+                                }
+                            })
+                            .collect(),
+                    ))
+                }
+                _ => Err(self.type_error(
+                    "`replace` requires three Str operands or a List with from and to values",
+                )),
             },
             MetaBuiltin::Split => match (&values[0], &values[1]) {
                 (MetaValue::Str(text), MetaValue::Str(separator)) => {
@@ -5102,6 +5123,131 @@ mod tests {
             .unwrap_err(),
             MetaError::TypeMismatch { .. }
         ));
+    }
+
+    #[test]
+    fn meta_replace_list_extension() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let text = |value: &str| MetaExpr::Str(value.to_string());
+        let list = |items: Vec<MetaExpr>| MetaExpr::List(items);
+        assert_eq!(
+            call(
+                MetaBuiltin::Replace,
+                vec![
+                    list(vec![
+                        MetaExpr::Int(1),
+                        MetaExpr::Int(2),
+                        MetaExpr::Int(1),
+                        MetaExpr::Int(3),
+                    ]),
+                    MetaExpr::Int(1),
+                    MetaExpr::Int(9),
+                ]
+            )
+            .expect("replace int elements"),
+            MetaValue::List(vec![
+                MetaValue::Int(9),
+                MetaValue::Int(2),
+                MetaValue::Int(9),
+                MetaValue::Int(3),
+            ])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Replace,
+                vec![
+                    list(vec![MetaExpr::Int(2), MetaExpr::Int(3)]),
+                    MetaExpr::Int(1),
+                    MetaExpr::Int(9),
+                ]
+            )
+            .expect("absent replace keeps list"),
+            MetaValue::List(vec![MetaValue::Int(2), MetaValue::Int(3)])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Replace,
+                vec![
+                    list(vec![text("a"), text("b"), text("a")]),
+                    text("a"),
+                    text("xy"),
+                ]
+            )
+            .expect("replace string elements"),
+            MetaValue::List(vec![
+                MetaValue::Str("xy".to_string()),
+                MetaValue::Str("b".to_string()),
+                MetaValue::Str("xy".to_string()),
+            ])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Replace,
+                vec![
+                    list(vec![MetaExpr::Bool(true), MetaExpr::Bool(false)]),
+                    MetaExpr::Bool(true),
+                    MetaExpr::Bool(false),
+                ]
+            )
+            .expect("replace bool elements"),
+            MetaValue::List(vec![MetaValue::Bool(false), MetaValue::Bool(false)])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Replace,
+                vec![list(Vec::new()), MetaExpr::Int(1), MetaExpr::Int(2)]
+            )
+            .expect("replace empty list"),
+            MetaValue::List(Vec::new())
+        );
+        let error = call(
+            MetaBuiltin::Replace,
+            vec![MetaExpr::Int(1), text("a"), text("b")],
+        )
+        .unwrap_err();
+        assert!(matches!(error, MetaError::TypeMismatch { .. }));
+        assert!(error.render().contains("replace"));
+        let error = call(
+            MetaBuiltin::Replace,
+            vec![text("abc"), MetaExpr::Int(1), MetaExpr::Int(2)],
+        )
+        .unwrap_err();
+        assert!(matches!(error, MetaError::TypeMismatch { .. }));
+        assert!(error.render().contains("replace"));
+        let error = call(
+            MetaBuiltin::Replace,
+            vec![list(vec![MetaExpr::Int(1)]), MetaExpr::Int(1)],
+        )
+        .unwrap_err();
+        assert!(matches!(
+            error,
+            MetaError::ArityMismatch {
+                builtin,
+                expected: 3,
+                actual: 2,
+                ..
+            } if builtin == "replace"
+        ));
+        let limits = MetaLimits {
+            memory_cells: 1,
+            ..MetaLimits::default()
+        };
+        let error = evaluate_meta(
+            &MetaExpr::Builtin {
+                builtin: MetaBuiltin::Replace,
+                args: vec![
+                    list(vec![MetaExpr::Int(1), MetaExpr::Int(2), MetaExpr::Int(3)]),
+                    MetaExpr::Int(1),
+                    MetaExpr::Int(9),
+                ],
+            },
+            limits,
+        )
+        .unwrap_err();
+        assert!(matches!(error, MetaError::Limit { .. }));
+        assert!(error.render().contains("memory_cells"));
     }
 
     #[test]
@@ -8222,6 +8368,14 @@ mod tests {
                     MetaExpr::Str("harness".to_string()),
                     MetaExpr::Str("ness".to_string()),
                     MetaExpr::Str("x".to_string()),
+                ],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::Replace,
+                args: vec![
+                    MetaExpr::List(vec![MetaExpr::Int(1), MetaExpr::Int(2)]),
+                    MetaExpr::Int(1),
+                    MetaExpr::Int(9),
                 ],
             },
             MetaExpr::Builtin {

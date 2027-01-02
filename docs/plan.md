@@ -1398,7 +1398,8 @@ semantics, tests, and measurements.
      `arithmetic` generator covering division/remainder tuples,
      mixed-precedence arithmetic, signed operands, ratio classification,
      bounded loop accumulation, and compound assignments, and D526 adds
-     `trim_start` and `trim_end` pure meta builtins.
+     `trim_start` and `trim_end` pure meta builtins, and D527 extends
+     `replace` pure meta builtin to `List` operands.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

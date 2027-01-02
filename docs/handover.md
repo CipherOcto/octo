@@ -601,8 +601,9 @@ builtins, and D525 expands deterministic differential fuzzing from
 twenty-two to twenty-three families with an `arithmetic` generator covering
 integer division/remainder tuples, mixed-precedence arithmetic, signed
 operands, ratio classification, bounded loop accumulation, and compound
-assignments, and D526 adds `trim_start`/`trim_end` pure meta builtins, with
-no language or semantic change.
+assignments, and D526 adds `trim_start`/`trim_end` pure meta builtins, and
+D527 extends `replace` pure meta builtin to `List` operands, with no language
+or semantic change.
 
 The canonical pipeline is:
 
@@ -616,7 +617,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D526 suite):
+Measured on the current host (2027-01-01, current D527 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -636,7 +637,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 699 |
+| compiler unit tests | 700 |
 | UI cases | 205 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -760,11 +761,12 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   `ends_with` require two `Str` operands, return `Bool`, and keep the
   `octo-meta-expr-v1` builtin spellings in sync; add builtins only under a
   recorded C2.2 decision with arity checked before arguments.
-- **Meta string transforms stay arity-checked (D486):** `index_of` takes two
-  `Str` operands and returns the first byte offset or `-1` (empty needle `0`);
-  `replace` takes three `Str` operands with non-overlapping left-to-right
-  replacement and empty-pattern pass-through; keep canonical expression
-  spellings in sync.
+- **Meta string transforms stay arity-checked (D486, D527):** `index_of`
+  takes two `Str` operands and returns the first byte offset or `-1` (empty
+  needle `0`); `replace` takes three `Str` operands with non-overlapping
+  left-to-right replacement and empty-pattern pass-through or a `List` plus
+  from/to values replacing structurally equal elements after predicted
+  `memory_cells` checking; keep canonical expression spellings in sync.
 - **Meta string split/join stay arity-checked (D488):** `split` takes two
   `Str` operands and preserves empty fields with empty-separator single
   element pass-through; `join` requires a `List[Str]` and `Str` separator
@@ -3962,9 +3964,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D526 is the latest recorded slice (`trim_start`/`trim_end` pure meta
-builtins stripping leading-only or trailing-only Unicode whitespace from Str
-operands), following D525 (expanded deterministic differential fuzzing from
+D527 is the latest recorded slice (extended `replace` pure meta builtin to
+`List` operands replacing structurally equal elements with a replacement
+value after predicted memory-cell checking), following D526 (`trim_start`/
+`trim_end` pure meta builtins stripping leading-only or trailing-only Unicode
+whitespace from Str operands), following D525 (expanded deterministic
+differential fuzzing from
 twenty-two to twenty-three families with an `arithmetic` generator covering
 integer division/remainder tuples, mixed-precedence arithmetic, signed
 operands, ratio classification, bounded loop accumulation, and compound

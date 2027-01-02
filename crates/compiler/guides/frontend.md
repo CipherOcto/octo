@@ -111,7 +111,8 @@
   `starts_with`/`ends_with` (two Str byte prefix/suffix matching),
   `index_of` (two Str first byte offset or `-1`; empty needle `0`), and
   `replace` (three Str non-overlapping replacement; empty pattern
-  pass-through), `split` (two Str fields preserving empties; empty separator
+  pass-through, or a List plus from/to values for structural element
+  replacement after predicted memory-cell checking), `split` (two Str fields preserving empties; empty separator
   single element), `join` (List[Str] plus Str separator; empty list `""`),
   `trim`/`trim_start`/`trim_end` (Unicode whitespace trim variants),
   `to_lower`/`to_upper` (Unicode case

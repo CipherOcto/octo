@@ -900,8 +900,10 @@ explicit `E0001` diagnostic and keeps user type names program-global
   left-to-right replacement of every occurrence of a non-empty `Str` pattern
   with a `Str` replacement (empty pattern returns the input unchanged),
   keeping arity checked before arguments and deterministic
-  `ArityMismatch`/`TypeMismatch` diagnostics; the `octo-meta-expr-v1`
-  decoder accepts both builtin spellings.
+  `ArityMismatch`/`TypeMismatch` diagnostics; D527 extends `replace` to a
+  `List` operand with `from`/`to` values, replacing every structurally equal
+  element in order after predicted `memory_cells` checking; the
+  `octo-meta-expr-v1` decoder accepts both builtin spellings.
 - Meta string split/join builtins (D488): `split` splits a `Str` on every
   occurrence of a non-empty `Str` separator returning `List[Str]` while
   preserving empty fields (empty separator returns a single-element list

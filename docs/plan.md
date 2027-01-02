@@ -1405,7 +1405,8 @@ semantics, tests, and measurements.
      twenty-four families with a `lists` generator covering list literals,
      empty lists, element writes, nested rows, max-index scans, swaps, row
      sums, clones, and `List[Str]` loops, and D530 extends `min`/`max` pure
-     meta builtins to `Bool` and `Str` operands.
+     meta builtins to `Bool` and `Str` operands, and D531 adds `take`/`drop`
+     pure meta builtins.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

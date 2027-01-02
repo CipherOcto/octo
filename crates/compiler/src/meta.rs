@@ -2509,6 +2509,8 @@ pub enum MetaBuiltin {
     Maximum,
     First,
     Last,
+    Take,
+    Drop,
 }
 
 impl MetaBuiltin {
@@ -2555,6 +2557,8 @@ impl MetaBuiltin {
             MetaBuiltin::Maximum => "maximum",
             MetaBuiltin::First => "first",
             MetaBuiltin::Last => "last",
+            MetaBuiltin::Take => "take",
+            MetaBuiltin::Drop => "drop",
         }
     }
 
@@ -2597,7 +2601,9 @@ impl MetaBuiltin {
             | MetaBuiltin::Repeat
             | MetaBuiltin::Range
             | MetaBuiltin::Concat
-            | MetaBuiltin::Zip => 2,
+            | MetaBuiltin::Zip
+            | MetaBuiltin::Take
+            | MetaBuiltin::Drop => 2,
             MetaBuiltin::Replace | MetaBuiltin::Slice | MetaBuiltin::Clamp => 3,
         }
     }
@@ -2936,6 +2942,8 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "maximum" => Ok(MetaBuiltin::Maximum),
         "first" => Ok(MetaBuiltin::First),
         "last" => Ok(MetaBuiltin::Last),
+        "take" => Ok(MetaBuiltin::Take),
+        "drop" => Ok(MetaBuiltin::Drop),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
     }
 }
@@ -4319,6 +4327,56 @@ impl<'a> MetaEvaluator<'a> {
                         Ok(MetaValue::Str(ch.to_string()))
                     }
                     _ => Err(self.type_error(format!("`{name}` requires a List or Str operand"))),
+                }
+            }
+            MetaBuiltin::Take | MetaBuiltin::Drop => {
+                let name = builtin.as_str();
+                let is_take = matches!(builtin, MetaBuiltin::Take);
+                match (&values[0], &values[1]) {
+                    (MetaValue::List(items), MetaValue::Int(count)) => {
+                        let take_len = if *count <= 0 {
+                            0usize
+                        } else {
+                            usize::try_from(*count)
+                                .unwrap_or(usize::MAX)
+                                .min(items.len())
+                        };
+                        let (start, end) = if is_take {
+                            (0usize, take_len)
+                        } else {
+                            (take_len, items.len())
+                        };
+                        let predicted =
+                            1u64.saturating_add(u64::try_from(end - start).unwrap_or(u64::MAX));
+                        if self.memory_cells.saturating_add(predicted) > self.limits.memory_cells {
+                            return Err(self.limit_error(MetaLimit::MemoryCells));
+                        }
+                        Ok(MetaValue::List(items[start..end].to_vec()))
+                    }
+                    (MetaValue::Str(text), MetaValue::Int(count)) => {
+                        let chars: Vec<char> = text.chars().collect();
+                        let take_len = if *count <= 0 {
+                            0usize
+                        } else {
+                            usize::try_from(*count)
+                                .unwrap_or(usize::MAX)
+                                .min(chars.len())
+                        };
+                        let (start, end) = if is_take {
+                            (0usize, take_len)
+                        } else {
+                            (take_len, chars.len())
+                        };
+                        let predicted =
+                            1u64.saturating_add(u64::try_from(end - start).unwrap_or(u64::MAX));
+                        if self.memory_cells.saturating_add(predicted) > self.limits.memory_cells {
+                            return Err(self.limit_error(MetaLimit::MemoryCells));
+                        }
+                        Ok(MetaValue::Str(chars[start..end].iter().collect()))
+                    }
+                    _ => Err(self.type_error(format!(
+                        "`{name}` requires a List or Str and an Int operand"
+                    ))),
                 }
             }
         }
@@ -6193,6 +6251,153 @@ mod tests {
                 ));
             }
         }
+    }
+
+    #[test]
+    fn meta_take_and_drop_builtins() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let int_list =
+            |values: &[i64]| MetaExpr::List(values.iter().map(|v| MetaExpr::Int(*v)).collect());
+        let ints =
+            |values: &[i64]| MetaValue::List(values.iter().map(|v| MetaValue::Int(*v)).collect());
+        assert_eq!(
+            call(
+                MetaBuiltin::Take,
+                vec![int_list(&[4, 5, 6]), MetaExpr::Int(2)]
+            )
+            .expect("take list"),
+            ints(&[4, 5])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Drop,
+                vec![int_list(&[4, 5, 6]), MetaExpr::Int(2)]
+            )
+            .expect("drop list"),
+            ints(&[6])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Take,
+                vec![int_list(&[4, 5, 6]), MetaExpr::Int(0)]
+            )
+            .expect("take zero"),
+            ints(&[])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Drop,
+                vec![int_list(&[4, 5, 6]), MetaExpr::Int(0)]
+            )
+            .expect("drop zero"),
+            ints(&[4, 5, 6])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Take,
+                vec![int_list(&[4, 5, 6]), MetaExpr::Int(-2)]
+            )
+            .expect("take negative"),
+            ints(&[])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Drop,
+                vec![int_list(&[4, 5, 6]), MetaExpr::Int(-2)]
+            )
+            .expect("drop negative"),
+            ints(&[4, 5, 6])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Take,
+                vec![int_list(&[4, 5, 6]), MetaExpr::Int(9)]
+            )
+            .expect("take clamped"),
+            ints(&[4, 5, 6])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Drop,
+                vec![int_list(&[4, 5, 6]), MetaExpr::Int(9)]
+            )
+            .expect("drop clamped"),
+            ints(&[])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Take,
+                vec![MetaExpr::Str("caf\u{e9}".to_string()), MetaExpr::Int(2)]
+            )
+            .expect("take string"),
+            MetaValue::Str("ca".to_string())
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Drop,
+                vec![MetaExpr::Str("caf\u{e9}".to_string()), MetaExpr::Int(2)]
+            )
+            .expect("drop string"),
+            MetaValue::Str("f\u{e9}".to_string())
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Take,
+                vec![MetaExpr::Str(String::new()), MetaExpr::Int(2)]
+            )
+            .expect("take empty string"),
+            MetaValue::Str(String::new())
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Drop,
+                vec![MetaExpr::Str("abc".to_string()), MetaExpr::Int(0)]
+            )
+            .expect("drop zero string"),
+            MetaValue::Str("abc".to_string())
+        );
+        for builtin in [MetaBuiltin::Take, MetaBuiltin::Drop] {
+            for args in [
+                vec![MetaExpr::Int(1), MetaExpr::Int(1)],
+                vec![int_list(&[1]), MetaExpr::Str("x".to_string())],
+                vec![MetaExpr::Str("x".to_string()), MetaExpr::Bool(true)],
+            ] {
+                let error = call(builtin, args).unwrap_err();
+                assert!(matches!(error, MetaError::TypeMismatch { .. }));
+                assert!(error.render().contains(builtin.as_str()));
+            }
+            for args in [
+                vec![int_list(&[1])],
+                vec![int_list(&[1]), MetaExpr::Int(1), MetaExpr::Int(2)],
+            ] {
+                let error = call(builtin, args).unwrap_err();
+                assert!(matches!(
+                    error,
+                    MetaError::ArityMismatch {
+                        builtin: name,
+                        expected: 2,
+                        actual,
+                        ..
+                    } if name == builtin.as_str() && (actual == 1 || actual == 3)
+                ));
+            }
+        }
+        let limits = MetaLimits {
+            memory_cells: 10,
+            ..MetaLimits::default()
+        };
+        let error = evaluate_meta(
+            &MetaExpr::Builtin {
+                builtin: MetaBuiltin::Take,
+                args: vec![int_list(&[1, 2, 3, 4, 5, 6]), MetaExpr::Int(6)],
+            },
+            limits,
+        )
+        .unwrap_err();
+        assert!(matches!(error, MetaError::Limit { .. }));
+        assert!(error.render().contains("memory_cells"));
     }
 
     #[test]
@@ -8593,6 +8798,14 @@ mod tests {
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::Last,
                 args: vec![MetaExpr::List(vec![MetaExpr::Int(1)])],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::Take,
+                args: vec![MetaExpr::List(vec![MetaExpr::Int(1)]), MetaExpr::Int(1)],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::Drop,
+                args: vec![MetaExpr::List(vec![MetaExpr::Int(1)]), MetaExpr::Int(1)],
             },
             MetaExpr::Syntax(Box::new(syntax.clone())),
             MetaExpr::Splice {

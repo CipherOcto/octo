@@ -3446,6 +3446,7 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    rows, max-index scans, end swaps, row sums, list cloning, and `List[Str]`
    loops across levels 0–3.
    D530 extends `min` and `max` to `Bool` and `Str` operands.
+   D531 adds `take` and `drop` pure meta builtins.
    Quote/splice host expansion and compiler pipeline cache wiring remain
    pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree

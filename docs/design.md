@@ -734,6 +734,13 @@ explicit `E0001` diagnostic and keeps user type names program-global
   (index 0, length 0) and non-list/non-string operands report deterministic
   `TypeMismatch`, keeping arity-before-arguments checking and deterministic
   diagnostics with eval stacks.
+- Pure meta take and drop builtins (D531): `take` returns the first `count`
+  elements of a `List` operand or characters of a `Str` operand clamped to
+  the length (non-positive count yields the empty value), and `drop` returns
+  the remaining elements or characters after the first `count` clamped to the
+  length (non-positive count yields the whole value); results check predicted
+  `memory_cells` before allocation and non-List/non-Str or non-`Int` count
+  operands report deterministic `TypeMismatch` with eval stacks.
   A repository-only `octo-dev meta-eval <file> <expression>
   [--private]` command (D500) decodes one canonical `octo-meta-expr-v1`
   expression, evaluates it against the file's reflection schema with the

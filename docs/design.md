@@ -695,6 +695,12 @@ explicit `E0001` diagnostic and keeps user type names program-global
   non-list operands report deterministic `TypeMismatch`, keeping
   arity-before-arguments checking and deterministic diagnostics with eval
   stacks.
+- Pure meta Int bound and sign builtins (D514): `clamp` bounds an `Int` to a
+  closed `[lo, hi]` interval (reporting deterministic `TypeMismatch` when
+  `lo > hi`), and `sign` returns `-1`, `0`, or `1` for negative, zero, or
+  positive `Int` values; non-`Int` operands report deterministic
+  `TypeMismatch`, keeping arity-before-arguments checking and deterministic
+  diagnostics with eval stacks.
   A repository-only `octo-dev meta-eval <file> <expression>
   [--private]` command (D500) decodes one canonical `octo-meta-expr-v1`
   expression, evaluates it against the file's reflection schema with the

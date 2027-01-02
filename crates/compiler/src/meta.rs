@@ -2492,6 +2492,8 @@ pub enum MetaBuiltin {
     Values,
     Flatten,
     Zip,
+    Clamp,
+    Sign,
 }
 
 impl MetaBuiltin {
@@ -2528,6 +2530,8 @@ impl MetaBuiltin {
             MetaBuiltin::Values => "values",
             MetaBuiltin::Flatten => "flatten",
             MetaBuiltin::Zip => "zip",
+            MetaBuiltin::Clamp => "clamp",
+            MetaBuiltin::Sign => "sign",
         }
     }
 
@@ -2549,7 +2553,8 @@ impl MetaBuiltin {
             | MetaBuiltin::Dedup
             | MetaBuiltin::Keys
             | MetaBuiltin::Values
-            | MetaBuiltin::Flatten => 1,
+            | MetaBuiltin::Flatten
+            | MetaBuiltin::Sign => 1,
             MetaBuiltin::Min
             | MetaBuiltin::Max
             | MetaBuiltin::Contains
@@ -2562,7 +2567,7 @@ impl MetaBuiltin {
             | MetaBuiltin::Range
             | MetaBuiltin::Concat
             | MetaBuiltin::Zip => 2,
-            MetaBuiltin::Replace | MetaBuiltin::Slice => 3,
+            MetaBuiltin::Replace | MetaBuiltin::Slice | MetaBuiltin::Clamp => 3,
         }
     }
 }
@@ -2888,6 +2893,8 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "values" => Ok(MetaBuiltin::Values),
         "flatten" => Ok(MetaBuiltin::Flatten),
         "zip" => Ok(MetaBuiltin::Zip),
+        "clamp" => Ok(MetaBuiltin::Clamp),
+        "sign" => Ok(MetaBuiltin::Sign),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
     }
 }
@@ -4048,6 +4055,23 @@ impl<'a> MetaEvaluator<'a> {
                 }
                 _ => Err(self.type_error("`zip` requires two List operands")),
             },
+            MetaBuiltin::Clamp => match (&values[0], &values[1], &values[2]) {
+                (MetaValue::Int(x), MetaValue::Int(lo), MetaValue::Int(hi)) => {
+                    if lo > hi {
+                        return Err(self.type_error("`clamp` requires lo <= hi"));
+                    }
+                    Ok(MetaValue::Int((*x).clamp(*lo, *hi)))
+                }
+                _ => Err(self.type_error("`clamp` requires three Int operands")),
+            },
+            MetaBuiltin::Sign => match values[0] {
+                MetaValue::Int(x) => Ok(MetaValue::Int(match x.cmp(&0) {
+                    std::cmp::Ordering::Less => -1,
+                    std::cmp::Ordering::Equal => 0,
+                    std::cmp::Ordering::Greater => 1,
+                })),
+                _ => Err(self.type_error("`sign` requires an Int operand")),
+            },
         }
     }
 
@@ -5088,6 +5112,108 @@ mod tests {
         .unwrap_err();
         assert!(matches!(error, MetaError::Limit { .. }));
         assert!(error.render().contains("memory_cells"));
+    }
+
+    #[test]
+    fn meta_clamp_and_sign_builtins() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        assert_eq!(
+            call(
+                MetaBuiltin::Clamp,
+                vec![MetaExpr::Int(-5), MetaExpr::Int(0), MetaExpr::Int(10)]
+            )
+            .expect("clamp low"),
+            MetaValue::Int(0)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Clamp,
+                vec![MetaExpr::Int(4), MetaExpr::Int(0), MetaExpr::Int(10)]
+            )
+            .expect("clamp inside"),
+            MetaValue::Int(4)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Clamp,
+                vec![MetaExpr::Int(99), MetaExpr::Int(0), MetaExpr::Int(10)]
+            )
+            .expect("clamp high"),
+            MetaValue::Int(10)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Clamp,
+                vec![MetaExpr::Int(7), MetaExpr::Int(7), MetaExpr::Int(7)]
+            )
+            .expect("clamp equal bounds"),
+            MetaValue::Int(7)
+        );
+        let error = call(
+            MetaBuiltin::Clamp,
+            vec![MetaExpr::Int(1), MetaExpr::Int(5), MetaExpr::Int(2)],
+        )
+        .unwrap_err();
+        assert!(matches!(error, MetaError::TypeMismatch { .. }));
+        assert!(error.render().contains("clamp"));
+        let error = call(
+            MetaBuiltin::Clamp,
+            vec![
+                MetaExpr::Str("a".to_string()),
+                MetaExpr::Int(0),
+                MetaExpr::Int(2),
+            ],
+        )
+        .unwrap_err();
+        assert!(matches!(error, MetaError::TypeMismatch { .. }));
+        assert!(error.render().contains("clamp"));
+        for args in [
+            vec![MetaExpr::Int(1), MetaExpr::Int(2)],
+            vec![
+                MetaExpr::Int(1),
+                MetaExpr::Int(2),
+                MetaExpr::Int(3),
+                MetaExpr::Int(4),
+            ],
+        ] {
+            let error = call(MetaBuiltin::Clamp, args).unwrap_err();
+            assert!(matches!(
+                error,
+                MetaError::ArityMismatch {
+                    builtin,
+                    expected: 3,
+                    ..
+                } if builtin == "clamp"
+            ));
+        }
+        assert_eq!(
+            call(MetaBuiltin::Sign, vec![MetaExpr::Int(-12)]).expect("sign negative"),
+            MetaValue::Int(-1)
+        );
+        assert_eq!(
+            call(MetaBuiltin::Sign, vec![MetaExpr::Int(0)]).expect("sign zero"),
+            MetaValue::Int(0)
+        );
+        assert_eq!(
+            call(MetaBuiltin::Sign, vec![MetaExpr::Int(12)]).expect("sign positive"),
+            MetaValue::Int(1)
+        );
+        let error = call(MetaBuiltin::Sign, vec![MetaExpr::Bool(true)]).unwrap_err();
+        assert!(matches!(error, MetaError::TypeMismatch { .. }));
+        assert!(error.render().contains("sign"));
+        for args in [vec![], vec![MetaExpr::Int(1), MetaExpr::Int(2)]] {
+            let error = call(MetaBuiltin::Sign, args).unwrap_err();
+            assert!(matches!(
+                error,
+                MetaError::ArityMismatch {
+                    builtin,
+                    expected: 1,
+                    ..
+                } if builtin == "sign"
+            ));
+        }
     }
 
     #[test]
@@ -7326,6 +7452,14 @@ mod tests {
                     MetaExpr::List(vec![MetaExpr::Int(1)]),
                     MetaExpr::List(vec![MetaExpr::Int(2)]),
                 ],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::Clamp,
+                args: vec![MetaExpr::Int(5), MetaExpr::Int(0), MetaExpr::Int(3)],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::Sign,
+                args: vec![MetaExpr::Int(-3)],
             },
             MetaExpr::Syntax(Box::new(syntax.clone())),
             MetaExpr::Splice {

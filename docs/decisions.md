@@ -23640,3 +23640,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 689 passing (`meta_zip_builtin` covers Int/empty/mixed string-Int pairs, unequal-length and non-list type errors, arity errors, and predicted memory-limit rejection).
 - **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` pure meta builtins paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D514 — Meta Int clamp and sign builtins — 2027-01-01 — accepted
+
+- **Decision:**
+  - Extend `MetaBuiltin` with `Clamp` (`clamp`, arity 3) and `Sign` (`sign`, arity 1), keeping the closed builtin set and arity-before-arguments checking unchanged.
+  - `clamp(Int, Int, Int)` returns the value bounded to the closed `[lo, hi]` interval and reports deterministic `TypeMismatch` when `lo > hi`; `sign(Int)` returns `-1`, `0`, or `1` for negative, zero, or positive values.
+  - Extend the canonical `octo-meta-expr-v1` builtin decoder with both spellings; no source syntax or pipeline hooks are added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds the `MetaBuiltin` variants, spelling/arity/decode entries, evaluation arm, a new evaluator unit test, and canonical expression round-trip entries.
+- **Tests:** compiler unit tests 690 passing (`meta_clamp_and_sign_builtins` covers low/inside/high/equal-bound clamping, reversed bounds, sign of negative/zero/positive values, type errors, and arity errors).
+- **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` pure meta builtins paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

@@ -3413,6 +3413,7 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    D511 adds `keys` and `values` pure meta builtins.
    D512 adds `flatten` pure meta builtin.
    D513 adds `zip` pure meta builtin.
+   D514 adds `clamp` and `sign` pure meta builtins.
    Quote/splice host expansion and compiler pipeline cache wiring remain
    pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree

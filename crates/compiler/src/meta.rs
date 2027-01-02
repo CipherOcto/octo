@@ -2523,6 +2523,7 @@ pub enum MetaBuiltin {
     FindAll,
     PadStart,
     PadEnd,
+    Bytes,
 }
 
 impl MetaBuiltin {
@@ -2583,6 +2584,7 @@ impl MetaBuiltin {
             MetaBuiltin::FindAll => "find_all",
             MetaBuiltin::PadStart => "pad_start",
             MetaBuiltin::PadEnd => "pad_end",
+            MetaBuiltin::Bytes => "bytes",
         }
     }
 
@@ -2615,6 +2617,7 @@ impl MetaBuiltin {
             | MetaBuiltin::SplitWhitespace
             | MetaBuiltin::IsDigit
             | MetaBuiltin::IsAlpha
+            | MetaBuiltin::Bytes
             | MetaBuiltin::First
             | MetaBuiltin::Last => 1,
             MetaBuiltin::Min
@@ -2994,6 +2997,7 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "find_all" => Ok(MetaBuiltin::FindAll),
         "pad_start" => Ok(MetaBuiltin::PadStart),
         "pad_end" => Ok(MetaBuiltin::PadEnd),
+        "bytes" => Ok(MetaBuiltin::Bytes),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
     }
 }
@@ -4429,6 +4433,22 @@ impl<'a> MetaEvaluator<'a> {
                     _ => Err(self.type_error(format!("`{name}` requires a List or Str operand"))),
                 }
             }
+            MetaBuiltin::Bytes => match &values[0] {
+                MetaValue::Str(text) => {
+                    let predicted =
+                        1u64.saturating_add(u64::try_from(text.len()).unwrap_or(u64::MAX));
+                    if self.memory_cells.saturating_add(predicted) > self.limits.memory_cells {
+                        return Err(self.limit_error(MetaLimit::MemoryCells));
+                    }
+                    Ok(MetaValue::List(
+                        text.as_bytes()
+                            .iter()
+                            .map(|byte| MetaValue::Int(i64::from(*byte)))
+                            .collect(),
+                    ))
+                }
+                _ => Err(self.type_error("`bytes` requires a Str operand")),
+            },
             MetaBuiltin::PadStart | MetaBuiltin::PadEnd => {
                 let name = builtin.as_str();
                 let message = || format!("`{name}` requires a Str, an Int width, and a Str fill");
@@ -7009,6 +7029,67 @@ mod tests {
                     int_list(&[1, 2, 3]),
                     int_list(&[4, 5, 6]),
                 ])],
+            },
+            limits,
+        )
+        .unwrap_err();
+        assert!(matches!(error, MetaError::Limit { .. }));
+        assert!(error.render().contains("memory_cells"));
+    }
+
+    #[test]
+    fn meta_bytes_builtin() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let bytes =
+            |values: &[i64]| MetaValue::List(values.iter().map(|v| MetaValue::Int(*v)).collect());
+        assert_eq!(
+            call(MetaBuiltin::Bytes, vec![MetaExpr::Str("AB".to_string())]).expect("ascii bytes"),
+            bytes(&[65, 66])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Bytes,
+                vec![MetaExpr::Str("caf\u{e9}".to_string())]
+            )
+            .expect("utf8 bytes"),
+            bytes(&[99, 97, 102, 195, 169])
+        );
+        assert_eq!(
+            call(MetaBuiltin::Bytes, vec![MetaExpr::Str(String::new())]).expect("empty bytes"),
+            bytes(&[])
+        );
+        for bad in [MetaExpr::Int(1), MetaExpr::List(vec![])] {
+            let error = call(MetaBuiltin::Bytes, vec![bad]).unwrap_err();
+            assert!(matches!(error, MetaError::TypeMismatch { .. }));
+            assert!(error.render().contains("bytes"));
+        }
+        for args in [
+            vec![],
+            vec![
+                MetaExpr::Str("a".to_string()),
+                MetaExpr::Str("b".to_string()),
+            ],
+        ] {
+            let error = call(MetaBuiltin::Bytes, args).unwrap_err();
+            assert!(matches!(
+                error,
+                MetaError::ArityMismatch {
+                    builtin,
+                    expected: 1,
+                    ..
+                } if builtin == "bytes"
+            ));
+        }
+        let limits = MetaLimits {
+            memory_cells: 3,
+            ..MetaLimits::default()
+        };
+        let error = evaluate_meta(
+            &MetaExpr::Builtin {
+                builtin: MetaBuiltin::Bytes,
+                args: vec![MetaExpr::Str("abcdef".to_string())],
             },
             limits,
         )
@@ -9810,6 +9891,10 @@ mod tests {
                     MetaExpr::Int(3),
                     MetaExpr::Str("0".to_string()),
                 ],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::Bytes,
+                args: vec![MetaExpr::Str("AB".to_string())],
             },
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::First,

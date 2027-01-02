@@ -23926,3 +23926,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 708 passing with new `meta_pad_start_and_end_builtins` covering basic, repeated-fill, already-wide, exact-width, empty-fill, negative-width, Unicode, type, arity, and memory-cell limit cases; devtool count assertion updated.
 - **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` pure meta builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D540 — Meta `bytes` builtin — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add the pure meta `bytes` builtin taking one `Str` operand and returning the ordered `List[Int]` of UTF-8 byte values (0–255), with empty strings yielding `[]`.
+  - Predict result `memory_cells` (`1 + byte length`) before construction, keep arity 1 checked before arguments, and report deterministic `TypeMismatch` diagnostics naming the builtin with eval stacks for non-`Str` operands.
+  - Add canonical `octo-meta-expr-v1` round-trip coverage; no source syntax, resolver/reflection change, evaluator budget change, compiler pipeline hook, or public CLI flag is added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds `MetaBuiltin::Bytes`, its name, arity, decoding, evaluation arm with memory-cell prediction, round-trip entry, and a dedicated evaluator unit test.
+- **Tests:** compiler unit tests 709 passing with new `meta_bytes_builtin` covering ASCII bytes, UTF-8 bytes, empty strings, type errors, arity errors, and memory-cell limit rejection; devtool count assertion updated.
+- **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` pure meta builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

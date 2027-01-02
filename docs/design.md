@@ -782,6 +782,10 @@ explicit `E0001` diagnostic and keeps user type names program-global
   characters to reach the target width after checking predicted
   `memory_cells`; invalid operand kinds report deterministic `TypeMismatch`
   diagnostics with eval stacks.
+- Pure meta byte access builtin (D540): `bytes` returns the ordered `List[Int]`
+  of UTF-8 byte values (0–255) of a `Str` operand after checking predicted
+  `memory_cells`; non-`Str` operands report deterministic `TypeMismatch`
+  diagnostics with eval stacks.
   A repository-only `octo-dev meta-eval <file> <expression>
   [--private]` command (D500) decodes one canonical `octo-meta-expr-v1`
   expression, evaluates it against the file's reflection schema with the

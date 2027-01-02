@@ -1356,7 +1356,8 @@ semantics, tests, and measurements.
      explicit typed and untyped `let` bindings, tuple and nested-tuple
      destructuring, local helper bindings, and affine string/list bindings,
      and D493 adds `field_names`/`variant_names`/`method_names`
-     declaration-metadata queries.
+     declaration-metadata queries, and D494 adds `type_params`/`param_names`/
+     `ret` declaration-metadata queries.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

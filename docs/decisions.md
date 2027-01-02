@@ -23421,3 +23421,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 677 passing (`meta_declaration_queries_respect_schema_and_visibility_capability` now covers struct field names, enum variant names, trait method names, empty sets, absent/public/private behavior, and canonical expression round-trip decoding for all three new fields).
 - **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` meta-declaration-metadata paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D494 — Meta declaration signature queries — 2027-01-01 — accepted
+
+- **Decision:**
+  - Extend `MetaDeclField` with `TypeParams` (`type_params`), `ParamNames` (`param_names`), and `Ret` (`ret`), keeping the closed metadata-field set and capability gating unchanged.
+  - Return ordered `List[Str]` values for type parameters and parameter names and a `Str` return spelling (empty string when absent), matching absent-declaration behavior (`[]`/`""`).
+  - Extend the canonical `octo-meta-expr-v1` declaration-field decoder with all three spellings; no source syntax or pipeline hooks are added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds the `MetaDeclField` variants, spelling/decode entries, evaluation arms, and extended unit-test coverage.
+- **Tests:** compiler unit tests 677 passing (`meta_declaration_queries_respect_schema_and_visibility_capability` now covers empty struct signature lists/`ret`, function parameter names and return types, generic type parameters/parameter names, absent-declaration defaults, and canonical expression round-trip decoding for all three new fields).
+- **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` meta-declaration-metadata paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

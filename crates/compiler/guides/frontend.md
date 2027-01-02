@@ -90,9 +90,10 @@
   `ReflectionSchema` and `MetaCapabilities { private_declarations }`;
   `MetaExpr::Decl` queries the closed `MetaDeclField` set with optional
   `DeclKind`, including ordered `attribute_names`/`field_names`/
-  `variant_names`/`method_names` list queries. Hide private declarations
-  unless the capability is enabled and return `MissingContext` when no schema
-  is supplied.
+  `variant_names`/`method_names`/`type_params`/`param_names` list queries and
+  `ret` (`Str`, empty when absent). Hide private declarations unless the
+  capability is enabled and return `MissingContext` when no schema is
+  supplied.
 - **Meta builtins are closed and arity-checked (D462):** `MetaExpr::Builtin`
   supports `len` (Str byte length; List/Tuple/Record count), `abs` (checked
   Int), `min`/`max` (two Ints), `to_str` (Int decimal, Bool `true`/`false`,

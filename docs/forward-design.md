@@ -3384,6 +3384,7 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    affine string/list bindings across levels 0–3.
    D493 adds `field_names`/`variant_names`/`method_names` declaration-metadata
    queries.
+   D494 adds `type_params`/`param_names`/`ret` declaration-metadata queries.
    Quote/splice host expansion and compiler pipeline cache wiring remain
    pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree

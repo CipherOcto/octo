@@ -2571,6 +2571,8 @@ pub enum MetaBuiltin {
     RemoveAt,
     IsSorted,
     IsSortedDesc,
+    RotateLeft,
+    RotateRight,
 }
 
 impl MetaBuiltin {
@@ -2644,6 +2646,8 @@ impl MetaBuiltin {
             MetaBuiltin::RemoveAt => "remove_at",
             MetaBuiltin::IsSorted => "is_sorted",
             MetaBuiltin::IsSortedDesc => "is_sorted_desc",
+            MetaBuiltin::RotateLeft => "rotate_left",
+            MetaBuiltin::RotateRight => "rotate_right",
         }
     }
 
@@ -2709,7 +2713,9 @@ impl MetaBuiltin {
             | MetaBuiltin::Compare
             | MetaBuiltin::SplitAt
             | MetaBuiltin::At
-            | MetaBuiltin::RemoveAt => 2,
+            | MetaBuiltin::RemoveAt
+            | MetaBuiltin::RotateLeft
+            | MetaBuiltin::RotateRight => 2,
             MetaBuiltin::Replace
             | MetaBuiltin::Slice
             | MetaBuiltin::Clamp
@@ -3093,6 +3099,8 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "lines" => Ok(MetaBuiltin::Lines),
         "at" => Ok(MetaBuiltin::At),
         "remove_at" => Ok(MetaBuiltin::RemoveAt),
+        "rotate_left" => Ok(MetaBuiltin::RotateLeft),
+        "rotate_right" => Ok(MetaBuiltin::RotateRight),
         "is_sorted" => Ok(MetaBuiltin::IsSorted),
         "is_sorted_desc" => Ok(MetaBuiltin::IsSortedDesc),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
@@ -4101,6 +4109,38 @@ impl<'a> MetaEvaluator<'a> {
                     }
                 }
                 Ok(MetaValue::Bool(sorted))
+            }
+            MetaBuiltin::RotateLeft | MetaBuiltin::RotateRight => {
+                let name = builtin.as_str();
+                let (MetaValue::List(items), MetaValue::Int(count)) = (&values[0], &values[1])
+                else {
+                    return Err(
+                        self.type_error(format!("`{name}` requires a List and an Int count"))
+                    );
+                };
+                let predicted = 1u64.saturating_add(
+                    items
+                        .iter()
+                        .fold(0u64, |total, item| total.saturating_add(item.cell_count())),
+                );
+                if self.memory_cells.saturating_add(predicted) > self.limits.memory_cells {
+                    return Err(self.limit_error(MetaLimit::MemoryCells));
+                }
+                let len = items.len();
+                if len == 0 {
+                    return Ok(MetaValue::List(Vec::new()));
+                }
+                let len_i = i64::try_from(len).unwrap_or(i64::MAX);
+                let steps = usize::try_from(count.rem_euclid(len_i)).unwrap_or(0);
+                let split = if matches!(builtin, MetaBuiltin::RotateLeft) {
+                    steps
+                } else {
+                    len - steps
+                };
+                let mut rotated = Vec::with_capacity(len);
+                rotated.extend_from_slice(&items[split..]);
+                rotated.extend_from_slice(&items[..split]);
+                Ok(MetaValue::List(rotated))
             }
             MetaBuiltin::ToStr => match &values[0] {
                 MetaValue::Int(value) => Ok(MetaValue::Str(value.to_string())),
@@ -9511,6 +9551,111 @@ mod tests {
     }
 
     #[test]
+    fn meta_rotate_left_and_right_builtins() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let int_list =
+            |values: &[i64]| MetaExpr::List(values.iter().map(|v| MetaExpr::Int(*v)).collect());
+        let int_values =
+            |values: &[i64]| MetaValue::List(values.iter().map(|v| MetaValue::Int(*v)).collect());
+        for (builtin, count, expected) in [
+            (MetaBuiltin::RotateLeft, 0, vec![1, 2, 3, 4]),
+            (MetaBuiltin::RotateLeft, 1, vec![2, 3, 4, 1]),
+            (MetaBuiltin::RotateLeft, 4, vec![1, 2, 3, 4]),
+            (MetaBuiltin::RotateLeft, 6, vec![3, 4, 1, 2]),
+            (MetaBuiltin::RotateLeft, -1, vec![4, 1, 2, 3]),
+            (MetaBuiltin::RotateRight, 0, vec![1, 2, 3, 4]),
+            (MetaBuiltin::RotateRight, 1, vec![4, 1, 2, 3]),
+            (MetaBuiltin::RotateRight, 5, vec![4, 1, 2, 3]),
+            (MetaBuiltin::RotateRight, 6, vec![3, 4, 1, 2]),
+            (MetaBuiltin::RotateRight, -1, vec![2, 3, 4, 1]),
+        ] {
+            assert_eq!(
+                call(builtin, vec![int_list(&[1, 2, 3, 4]), MetaExpr::Int(count)])
+                    .expect("rotate result"),
+                int_values(&expected),
+                "{} by {count}",
+                builtin.as_str()
+            );
+        }
+        assert_eq!(
+            call(
+                MetaBuiltin::RotateLeft,
+                vec![int_list(&[]), MetaExpr::Int(3)]
+            )
+            .expect("rotate empty"),
+            int_values(&[])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::RotateLeft,
+                vec![int_list(&[7]), MetaExpr::Int(2)]
+            )
+            .expect("rotate single"),
+            int_values(&[7])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::RotateLeft,
+                vec![
+                    MetaExpr::List(vec![
+                        MetaExpr::Str("a".to_string()),
+                        MetaExpr::Str("b".to_string()),
+                        MetaExpr::Str("c".to_string()),
+                    ]),
+                    MetaExpr::Int(1)
+                ]
+            )
+            .expect("rotate strings"),
+            MetaValue::List(vec![
+                MetaValue::Str("b".to_string()),
+                MetaValue::Str("c".to_string()),
+                MetaValue::Str("a".to_string()),
+            ])
+        );
+        for builtin in [MetaBuiltin::RotateLeft, MetaBuiltin::RotateRight] {
+            for args in [
+                vec![MetaExpr::Int(1), MetaExpr::Int(1)],
+                vec![int_list(&[1]), MetaExpr::Str("1".to_string())],
+            ] {
+                let error = call(builtin, args).unwrap_err();
+                assert!(matches!(error, MetaError::TypeMismatch { .. }));
+                assert!(error.render().contains(builtin.as_str()));
+            }
+            for args in [
+                vec![int_list(&[1])],
+                vec![int_list(&[1]), MetaExpr::Int(0), MetaExpr::Int(1)],
+            ] {
+                let error = call(builtin, args).unwrap_err();
+                assert!(matches!(
+                    error,
+                    MetaError::ArityMismatch {
+                        builtin: name,
+                        expected: 2,
+                        ..
+                    } if name == builtin.as_str()
+                ));
+            }
+        }
+        for builtin in [MetaBuiltin::RotateLeft, MetaBuiltin::RotateRight] {
+            let error = evaluate_meta(
+                &MetaExpr::Builtin {
+                    builtin,
+                    args: vec![int_list(&[1, 2]), MetaExpr::Int(1)],
+                },
+                MetaLimits {
+                    memory_cells: 5,
+                    ..MetaLimits::default()
+                },
+            )
+            .unwrap_err();
+            assert!(matches!(error, MetaError::Limit { .. }));
+            assert!(error.render().contains("memory_cells"));
+        }
+    }
+
+    #[test]
     fn meta_range_and_reverse_builtins() {
         let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
             evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
@@ -11083,6 +11228,20 @@ mod tests {
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::IsSortedDesc,
                 args: vec![MetaExpr::List(vec![MetaExpr::Int(2), MetaExpr::Int(1)])],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::RotateLeft,
+                args: vec![
+                    MetaExpr::List(vec![MetaExpr::Int(1), MetaExpr::Int(2)]),
+                    MetaExpr::Int(1),
+                ],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::RotateRight,
+                args: vec![
+                    MetaExpr::List(vec![MetaExpr::Int(1), MetaExpr::Int(2)]),
+                    MetaExpr::Int(1),
+                ],
             },
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::First,

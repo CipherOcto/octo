@@ -835,6 +835,12 @@ explicit `E0001` diagnostic and keeps user type names program-global
   using numeric, `false`-before-`true`, or UTF-8 byte ordering; empty and
   single-element lists are both sorted, and non-list or mixed-kind operands
   report deterministic `TypeMismatch` diagnostics with eval stacks.
+- Pure meta list rotation builtins (D551): `rotate_left` and `rotate_right`
+  take a `List` and an `Int` count and return a new `List` rotated left or
+  right by the count modulo the list length (negative counts rotate the
+  opposite direction; empty lists stay empty), checking predicted
+  `memory_cells` and reporting deterministic `TypeMismatch` diagnostics with
+  eval stacks for invalid operand kinds.
 - A repository-only `octo-dev meta-eval <file> <expression>
   [--private] [--cached]` command (D500, D544) decodes one canonical
   `octo-meta-expr-v1` expression, evaluates it against the file's reflection

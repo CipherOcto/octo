@@ -24047,3 +24047,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 717 passing; dedicated test `meta_is_sorted_and_is_sorted_desc_builtins` covers ascending/descending/equal/empty/single Int/Bool/Str lists, `TypeMismatch` and `ArityMismatch` diagnostics.
 - **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public octo CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` sortedness-builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, builtin history, and immediate next slice, `crates/compiler/guides/frontend.md` builtin list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D551 — Pure meta `rotate_left` and `rotate_right` builtins — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add `rotate_left(list, count)` and `rotate_right(list, count)` returning a new `List` rotated left or right by the count modulo the list length, where negative counts rotate in the opposite direction and empty lists stay empty.
+  - Check predicted `memory_cells`, keep arity-before-arguments checking, and report deterministic `TypeMismatch` diagnostics with eval stacks for invalid operand kinds.
+  - No source syntax, resolver/reflection change, evaluator budget change, compiler pipeline hook, or language CLI change is added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds `MetaBuiltin::RotateLeft`/`RotateRight`, names, arities, canonical decoding, a shared evaluator arm with modulo rotation and predicted memory-cell check, canonical round-trip expression entries, and a dedicated test; `crates/devtool/tests/devtool.rs` updates the compiler unit-test count.
+- **Tests:** compiler unit tests 718 passing; dedicated test `meta_rotate_left_and_right_builtins` covers zero/wrapping/negative counts, empty/single lists, Str elements, `TypeMismatch` and `ArityMismatch` diagnostics, and predicted `memory_cells` limits.
+- **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public octo CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` rotation-builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, builtin history, and immediate next slice, `crates/compiler/guides/frontend.md` builtin list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

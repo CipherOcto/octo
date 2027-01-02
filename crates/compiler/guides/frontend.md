@@ -186,7 +186,9 @@
   `IndexOutOfBounds`), and `remove_at` (List or Str plus Int index to value
   without that element/character with out-of-range `IndexOutOfBounds` and
   predicted memory-cell checking), `is_sorted` (homogeneous Int/Bool/Str list
-  non-decreasing-order Bool), and `is_sorted_desc` (non-increasing-order Bool).
+  non-decreasing-order Bool), `is_sorted_desc` (non-increasing-order Bool),
+  `rotate_left`/`rotate_right` (List plus Int count rotated left/right by the
+  count modulo length with predicted memory-cell checking).
   Check
   arity before
   evaluating

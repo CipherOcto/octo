@@ -1427,7 +1427,8 @@ semantics, tests, and measurements.
      returns, loop guards, and counted predicate loops, and D547 adds
      `split_at`/`lines` pure meta builtins, and D548 adds the `sort_desc`
      pure meta builtin, and D549 adds `at`/`remove_at` pure meta builtins,
-     and D550 adds `is_sorted`/`is_sorted_desc` pure meta builtins.
+     and D550 adds `is_sorted`/`is_sorted_desc` pure meta builtins, and
+     D551 adds `rotate_left`/`rotate_right` pure meta builtins.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

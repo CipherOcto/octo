@@ -1424,7 +1424,8 @@ semantics, tests, and measurements.
      `compare`/`between` pure meta builtins, and D546 expands
      deterministic differential fuzzing from twenty-five to twenty-six
      families with a `control` generator covering nested conditionals, early
-     returns, loop guards, and counted predicate loops.
+     returns, loop guards, and counted predicate loops, and D547 adds
+     `split_at`/`lines` pure meta builtins.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

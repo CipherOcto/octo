@@ -24003,3 +24003,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 713 passing; devtool library parse test accepts `control`; devtool integration `differential_fuzz_covers_traits_and_patterns_families` replays `octo-fuzz-v1:59:0:control:3` deterministically; replay and multi-level/multi-seed generator validation checked across levels 0–3.
 - **Non-goals kept:** no compiler language/ABI change, no new fuzz families beyond `control`, no token format/version change, no CLI flag change, no copied reference-repository code.
 - **Canonical docs:** `docs/forward-design.md` §14 C10.3 note, `docs/plan.md` history, `docs/handover.md` current state, fuzz-family list/rationale, measured-suite line, and immediate next slice, `crates/devtool/guides/tooling.md` differential-fuzz bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D547 — Pure meta `split_at` and `lines` builtins — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add `split_at(value, index)` over `Str` (character index) and `List` (element count), returning a two-element `Tuple` of the left and right values, reporting `IndexOutOfBounds` for negative or greater-than-length indices, checking predicted `memory_cells`, and reporting deterministic `TypeMismatch` diagnostics for invalid operand kinds.
+  - Add `lines(text)` splitting a `Str` on newline boundaries, stripping a trailing `\r` from each line, omitting a final empty line when the input ends with a newline, and checking predicted `memory_cells`.
+  - No source syntax, resolver/reflection change, evaluator budget change, compiler pipeline hook, or language CLI change is added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds `MetaBuiltin::SplitAt`/`Lines`, names, arities, canonical decoding, evaluator arms with predicted memory-cell checks, canonical round-trip expression entries, and a dedicated test; `crates/devtool/tests/devtool.rs` updates the compiler unit-test count.
+- **Tests:** compiler unit tests 714 passing; dedicated test `meta_split_at_and_lines_builtins` covers List and Str splits at boundaries and Unicode char boundaries, `IndexOutOfBounds` diagnostics, newline/CRLF/empty/trailing-newline line splitting, `TypeMismatch` and `ArityMismatch` diagnostics, and predicted `memory_cells` limits.
+- **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public octo CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` splitting-builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, builtin history, and immediate next slice, `crates/compiler/guides/frontend.md` builtin list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

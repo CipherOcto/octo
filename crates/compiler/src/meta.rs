@@ -2564,6 +2564,8 @@ pub enum MetaBuiltin {
     FromBytes,
     Compare,
     Between,
+    SplitAt,
+    Lines,
 }
 
 impl MetaBuiltin {
@@ -2630,6 +2632,8 @@ impl MetaBuiltin {
             MetaBuiltin::FromBytes => "from_bytes",
             MetaBuiltin::Compare => "compare",
             MetaBuiltin::Between => "between",
+            MetaBuiltin::SplitAt => "split_at",
+            MetaBuiltin::Lines => "lines",
         }
     }
 
@@ -2667,7 +2671,8 @@ impl MetaBuiltin {
             | MetaBuiltin::Bytes
             | MetaBuiltin::FromBytes
             | MetaBuiltin::First
-            | MetaBuiltin::Last => 1,
+            | MetaBuiltin::Last
+            | MetaBuiltin::Lines => 1,
             MetaBuiltin::Min
             | MetaBuiltin::Max
             | MetaBuiltin::Contains
@@ -2688,7 +2693,8 @@ impl MetaBuiltin {
             | MetaBuiltin::Chunks
             | MetaBuiltin::Windows
             | MetaBuiltin::FindAll
-            | MetaBuiltin::Compare => 2,
+            | MetaBuiltin::Compare
+            | MetaBuiltin::SplitAt => 2,
             MetaBuiltin::Replace
             | MetaBuiltin::Slice
             | MetaBuiltin::Clamp
@@ -3067,6 +3073,8 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "from_bytes" => Ok(MetaBuiltin::FromBytes),
         "compare" => Ok(MetaBuiltin::Compare),
         "between" => Ok(MetaBuiltin::Between),
+        "split_at" => Ok(MetaBuiltin::SplitAt),
+        "lines" => Ok(MetaBuiltin::Lines),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
     }
 }
@@ -3886,6 +3894,69 @@ impl<'a> MetaEvaluator<'a> {
                 _ => Err(self.type_error(
                     "`between` requires a value and bounds of one Int, Bool, or Str kind",
                 )),
+            },
+            MetaBuiltin::SplitAt => match (&values[0], &values[1]) {
+                (MetaValue::List(items), MetaValue::Int(index)) => {
+                    let len = items.len();
+                    let len_i = i64::try_from(len).unwrap_or(i64::MAX);
+                    if *index < 0 || *index > len_i {
+                        return Err(MetaError::IndexOutOfBounds {
+                            index: *index,
+                            len,
+                            stack: self.stack.clone(),
+                        });
+                    }
+                    let split = usize::try_from(*index).unwrap_or(len);
+                    let left = MetaValue::List(items[..split].to_vec());
+                    let right = MetaValue::List(items[split..].to_vec());
+                    let predicted = 1u64
+                        .saturating_add(left.cell_count())
+                        .saturating_add(right.cell_count());
+                    if self.memory_cells.saturating_add(predicted) > self.limits.memory_cells {
+                        return Err(self.limit_error(MetaLimit::MemoryCells));
+                    }
+                    Ok(MetaValue::Tuple(vec![left, right]))
+                }
+                (MetaValue::Str(text), MetaValue::Int(index)) => {
+                    let len = text.chars().count();
+                    let len_i = i64::try_from(len).unwrap_or(i64::MAX);
+                    if *index < 0 || *index > len_i {
+                        return Err(MetaError::IndexOutOfBounds {
+                            index: *index,
+                            len,
+                            stack: self.stack.clone(),
+                        });
+                    }
+                    let split = usize::try_from(*index).unwrap_or(len);
+                    let left = MetaValue::Str(text.chars().take(split).collect());
+                    let right = MetaValue::Str(text.chars().skip(split).collect());
+                    let predicted = 1u64
+                        .saturating_add(left.cell_count())
+                        .saturating_add(right.cell_count());
+                    if self.memory_cells.saturating_add(predicted) > self.limits.memory_cells {
+                        return Err(self.limit_error(MetaLimit::MemoryCells));
+                    }
+                    Ok(MetaValue::Tuple(vec![left, right]))
+                }
+                _ => Err(self.type_error("`split_at` requires a List or Str and an Int index")),
+            },
+            MetaBuiltin::Lines => match &values[0] {
+                MetaValue::Str(text) => {
+                    let lines: Vec<MetaValue> = text
+                        .lines()
+                        .map(|line| MetaValue::Str(line.to_string()))
+                        .collect();
+                    let predicted = 1u64.saturating_add(
+                        lines
+                            .iter()
+                            .fold(0u64, |total, line| total.saturating_add(line.cell_count())),
+                    );
+                    if self.memory_cells.saturating_add(predicted) > self.limits.memory_cells {
+                        return Err(self.limit_error(MetaLimit::MemoryCells));
+                    }
+                    Ok(MetaValue::List(lines))
+                }
+                _ => Err(self.type_error("`lines` requires a Str operand")),
             },
             MetaBuiltin::ToStr => match &values[0] {
                 MetaValue::Int(value) => Ok(MetaValue::Str(value.to_string())),
@@ -7877,6 +7948,158 @@ mod tests {
     }
 
     #[test]
+    fn meta_split_at_and_lines_builtins() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let list =
+            |values: &[i64]| MetaExpr::List(values.iter().map(|v| MetaExpr::Int(*v)).collect());
+        let text = |value: &str| MetaExpr::Str(value.to_string());
+        let ints =
+            |values: &[i64]| MetaValue::List(values.iter().map(|v| MetaValue::Int(*v)).collect());
+        assert_eq!(
+            call(
+                MetaBuiltin::SplitAt,
+                vec![list(&[1, 2, 3]), MetaExpr::Int(0)]
+            )
+            .expect("split at zero"),
+            MetaValue::Tuple(vec![ints(&[]), ints(&[1, 2, 3])])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::SplitAt,
+                vec![list(&[1, 2, 3]), MetaExpr::Int(2)]
+            )
+            .expect("split in middle"),
+            MetaValue::Tuple(vec![ints(&[1, 2]), ints(&[3])])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::SplitAt,
+                vec![list(&[1, 2, 3]), MetaExpr::Int(3)]
+            )
+            .expect("split at end"),
+            MetaValue::Tuple(vec![ints(&[1, 2, 3]), ints(&[])])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::SplitAt,
+                vec![text("caf\u{e9}"), MetaExpr::Int(3)]
+            )
+            .expect("split unicode text"),
+            MetaValue::Tuple(vec![
+                MetaValue::Str("caf".to_string()),
+                MetaValue::Str("\u{e9}".to_string()),
+            ])
+        );
+        assert_eq!(
+            call(MetaBuiltin::SplitAt, vec![text(""), MetaExpr::Int(0)]).expect("split empty text"),
+            MetaValue::Tuple(vec![
+                MetaValue::Str(String::new()),
+                MetaValue::Str(String::new()),
+            ])
+        );
+        for (args, index, len) in [
+            (vec![list(&[1, 2, 3]), MetaExpr::Int(-1)], -1, 3usize),
+            (vec![list(&[1, 2, 3]), MetaExpr::Int(4)], 4, 3usize),
+            (vec![text("caf\u{e9}"), MetaExpr::Int(5)], 5, 4usize),
+        ] {
+            let error = call(MetaBuiltin::SplitAt, args).unwrap_err();
+            assert!(matches!(
+                error,
+                MetaError::IndexOutOfBounds {
+                    index: got_index,
+                    len: got_len,
+                    ..
+                } if got_index == index && got_len == len
+            ));
+        }
+        for args in [
+            vec![MetaExpr::Int(1), MetaExpr::Int(0)],
+            vec![list(&[1]), text("1")],
+            vec![text("a")],
+        ] {
+            let error = call(MetaBuiltin::SplitAt, args).unwrap_err();
+            match error {
+                MetaError::TypeMismatch { .. } => {
+                    assert!(error.render().contains("split_at"));
+                }
+                MetaError::ArityMismatch {
+                    builtin, expected, ..
+                } => {
+                    assert_eq!(builtin, "split_at");
+                    assert_eq!(expected, 2);
+                }
+                other => panic!("unexpected error: {other:?}"),
+            }
+        }
+        for (source, expected) in [
+            ("a\nb", vec!["a", "b"]),
+            ("a\r\nb\r\n", vec!["a", "b"]),
+            ("a\n\nb", vec!["a", "", "b"]),
+            ("\n", vec![""]),
+            ("x", vec!["x"]),
+        ] {
+            assert_eq!(
+                call(MetaBuiltin::Lines, vec![text(source)]).expect("lines result"),
+                MetaValue::List(
+                    expected
+                        .into_iter()
+                        .map(|s| MetaValue::Str(s.to_string()))
+                        .collect()
+                )
+            );
+        }
+        assert_eq!(
+            call(MetaBuiltin::Lines, vec![text("")]).expect("empty lines"),
+            MetaValue::List(Vec::new())
+        );
+        for bad in [MetaExpr::Int(1), list(&[1]), MetaExpr::Bool(false)] {
+            let error = call(MetaBuiltin::Lines, vec![bad]).unwrap_err();
+            assert!(matches!(error, MetaError::TypeMismatch { .. }));
+            assert!(error.render().contains("lines"));
+        }
+        for args in [vec![], vec![text("a"), text("b")]] {
+            let error = call(MetaBuiltin::Lines, args).unwrap_err();
+            assert!(matches!(
+                error,
+                MetaError::ArityMismatch {
+                    builtin,
+                    expected: 1,
+                    ..
+                } if builtin == "lines"
+            ));
+        }
+        let limits = MetaLimits {
+            memory_cells: 5,
+            ..MetaLimits::default()
+        };
+        let error = evaluate_meta(
+            &MetaExpr::Builtin {
+                builtin: MetaBuiltin::SplitAt,
+                args: vec![list(&[1]), MetaExpr::Int(0)],
+            },
+            limits,
+        )
+        .unwrap_err();
+        assert!(matches!(error, MetaError::Limit { .. }));
+        assert!(error.render().contains("memory_cells"));
+        let error = evaluate_meta(
+            &MetaExpr::Builtin {
+                builtin: MetaBuiltin::Lines,
+                args: vec![text("abcd")],
+            },
+            MetaLimits {
+                memory_cells: 10,
+                ..MetaLimits::default()
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(error, MetaError::Limit { .. }));
+        assert!(error.render().contains("memory_cells"));
+    }
+
+    #[test]
     fn meta_is_digit_and_is_alpha_builtins() {
         let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
             evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
@@ -10349,6 +10572,14 @@ mod tests {
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::Between,
                 args: vec![MetaExpr::Int(1), MetaExpr::Int(0), MetaExpr::Int(2)],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::SplitAt,
+                args: vec![MetaExpr::Str("ab".to_string()), MetaExpr::Int(1)],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::Lines,
+                args: vec![MetaExpr::Str("a\nb".to_string())],
             },
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::First,

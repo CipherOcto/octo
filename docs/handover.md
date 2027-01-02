@@ -627,7 +627,7 @@ member-position meta declaration-metadata queries, and D543 adds
 differential fuzzing from twenty-five to twenty-six families with a
 `control` generator covering nested conditionals, early returns, while-loop
 guards with break/continue, method-level branch decisions, and counted
-predicate loops,
+predicate loops, and D547 adds `split_at`/`lines` pure meta builtins,
 with no language or semantic change.
 
 The canonical pipeline is:
@@ -642,7 +642,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D546 suite):
+Measured on the current host (2027-01-01, current D547 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -662,7 +662,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 713 |
+| compiler unit tests | 714 |
 | UI cases | 205 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -846,7 +846,11 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   `is_space`/`is_alnum` (non-empty Str containing only Unicode whitespace or
   ASCII alphanumeric characters), and D545 adds `compare` (two same-kind
   Int/Bool/Str operands to -1/0/1 ordering) and `between` (value plus
-  same-kind inclusive bounds to Bool), and
+  same-kind inclusive bounds to Bool), and D547 adds `split_at` (Str or List
+  plus Int index to left/right Tuple with out-of-range `IndexOutOfBounds` and
+  predicted memory-cell checking) and `lines` (Str to ordered line list
+  splitting on newline with trailing CR stripped and no final empty line after
+  a trailing newline, with predicted memory-cell checking), and
   D503 adds `range` (two Ints to an exclusive ordered Int list after predicted
   memory-cell checking) and `reverse` (Str scalar or List element reversal)
   builtins, and D504 adds `slice` (List plus two Int bounds; invalid bounds
@@ -4029,10 +4033,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D546 is the latest recorded slice (expanded deterministic differential
-fuzzing from twenty-five to twenty-six families with a `control` generator
-covering nested conditionals, early returns, loop guards, and counted
-predicate loops), following D545 (added `compare`/`between` pure meta builtins
+D547 is the latest recorded slice (added `split_at`/`lines` pure meta
+builtins splitting Str or List values into left/right Tuples and Str text into
+ordered newline-separated line lists), following D546 (expanded deterministic
+differential fuzzing from twenty-five to twenty-six families with a `control`
+generator covering nested conditionals, early returns, loop guards, and
+counted predicate loops), following D545 (added `compare`/`between` pure meta
+builtins
 ordering same-kind Int/Bool/Str operands and testing inclusive bounds),
 following D544 (added `octo-dev meta-eval --cached` shared-cache
 evaluation with deterministic `cache:` hit/miss/disabled status output),

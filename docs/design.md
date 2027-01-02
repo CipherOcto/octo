@@ -809,6 +809,14 @@ explicit `E0001` diagnostic and keeps user type names program-global
   an inclusive lower bound, and an inclusive upper bound of one kind and
   reports whether the value lies within the bounds; mixed kinds report
   deterministic `TypeMismatch` diagnostics with eval stacks.
+- Pure meta splitting builtins (D547): `split_at` takes a `Str` or `List` and
+  an `Int` index and returns a two-element `Tuple` of the left and right
+  values (character index for `Str`, element count for `List`; negative or
+  greater-than-length indices report `IndexOutOfBounds`), and `lines` splits a
+  `Str` on newline boundaries, strips a trailing carriage return from each
+  line, and omits a final empty line when the input ends with a newline; both
+  check predicted `memory_cells` and report deterministic `TypeMismatch`
+  diagnostics with eval stacks for invalid operand kinds.
 - A repository-only `octo-dev meta-eval <file> <expression>
   [--private] [--cached]` command (D500, D544) decodes one canonical
   `octo-meta-expr-v1` expression, evaluates it against the file's reflection

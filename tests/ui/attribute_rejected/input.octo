@@ -13,10 +13,12 @@ enum Color:
 
 @marker
 trait Named:
+    @sig
     def name(self: ref Self) -> Int:
 
 @impl_marker
 impl Named for Point:
+    @fast
     def Point.name(self: ref Point) -> Int:
         return self.x
 

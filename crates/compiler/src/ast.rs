@@ -211,6 +211,7 @@ pub struct TraitDecl {
 pub struct TraitMethodDecl {
     pub name: String,
     pub name_span: Span,
+    pub attributes: Vec<Attribute>,
     pub type_params: Vec<TypeParam>,
     pub params: Vec<Param>,
     pub ret: Option<TypeAnn>,

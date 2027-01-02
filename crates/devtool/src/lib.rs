@@ -558,6 +558,7 @@ pub fn show_file(root: &Path, target: &str, name: &str) -> Result<String, String
             ));
             push_show_attributes(&mut out, &decl.attributes);
             for method in &decl.methods {
+                push_show_attributes(&mut out, &method.attributes);
                 let params: Vec<String> = method
                     .params
                     .iter()
@@ -3728,6 +3729,7 @@ fn render_outline(target: &str, program: &ast::Program) -> String {
             let visibility = if decl.visible { "pub " } else { "" };
             out.push_str(&format!("  {visibility}trait {}:\n", decl.name));
             for method in &decl.methods {
+                push_outline_attributes(&mut out, &method.attributes, "    ");
                 let params: Vec<String> = method
                     .params
                     .iter()

@@ -12,15 +12,17 @@
 - **One canonical pipeline:**
   `tokens → AST → resolve/types → typed HIR → borrow → owner lowering →
   structured MIR (with contract Checks) → LLVM IR text → clang-19 → executable`.
-- **Declaration/field/variant attributes (D458):** `@name` and
-  `@name(args)` lines before top-level declarations (`pub`/`export`/`def`/
-  `struct`/`enum`/`trait`/`impl`/`const`/`test`), struct fields, and enum
-  variants; arguments are restricted to identifier, integer, string, or
-  `Bool` tokens canonicalized as text, trailing commas are rejected, and
-  attributes cannot attach to `module`/`import`/`extern`. The formatter and
-  `octo-dev` outline/show render them; the resolver rejects every attribute
-  with `E0001` until C2 expansion lands. Do not silently ignore attributes
-  or attach them to unsupported targets.
+- **Declaration/field/variant/method attributes (D458, D520):** `@name`
+  and `@name(args)` lines before top-level declarations (`pub`/`export`/
+  `def`/`struct`/`enum`/`trait`/`impl`/`const`/`test`), struct fields, enum
+  variants, trait method signatures, and impl methods; arguments are
+  restricted to identifier, integer, string, or `Bool` tokens canonicalized
+  as text, trailing commas are rejected, and attributes cannot attach to
+  `module`/`import`/`extern` or other targets. The formatter and `octo-dev`
+  outline/show render them and reflection includes trait/impl method
+  attributes; the resolver rejects every attribute with `E0001` until C2
+  expansion lands. Do not silently ignore attributes or attach them to
+  unsupported targets.
 - **Reflection schema (D459):** `meta.rs` owns the closed
   `octo-reflect-v1` schema (`DeclInfo`/`FieldInfo`/`VariantInfo`/`MethodInfo`/
   `AttrInfo`) encoded through `schema::CanonicalRecord` with fixed field order

@@ -500,6 +500,16 @@ mod tests {
     }
 
     #[test]
+    fn formats_attributes_on_trait_and_impl_methods() {
+        let input = "trait Named:\n  @doc(\"sig\")\n  @pure\n  def name(self:ref Self)->Int:\n\nstruct Point:\n  x:Int\n\nimpl Named for Point:\n  @entry\n  def Point.name(self:ref Point)->Int:\n    return self.x\n";
+        let expected = "trait Named:\n    @doc(\"sig\")\n    @pure\n    def name(self: ref Self) -> Int:\n\nstruct Point:\n    x: Int\n\nimpl Named for Point:\n    @entry\n    def Point.name(self: ref Point) -> Int:\n        return self.x\n";
+        let formatted = format_source(input).expect("valid method attribute source formats");
+        assert_eq!(formatted, expected);
+        assert_eq!(format_source(&formatted).unwrap(), formatted);
+        assert_eq!(kinds(input), kinds(&formatted));
+    }
+
+    #[test]
     fn rejects_invalid_source() {
         assert!(format_source("def main(:\n").is_err());
         assert!(format_source("def main():\n\tx = 1\n  y = 2\n").is_err());

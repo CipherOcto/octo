@@ -305,7 +305,7 @@ pub fn reflect_program(program: &ast::Program, module: Option<&str>) -> Reflecti
                     type_params: type_param_texts(&method.type_params),
                     params: param_texts(&method.params),
                     ret: method.ret.as_ref().map(type_text),
-                    attributes: Vec::new(),
+                    attributes: attr_infos(&method.attributes),
                     span: method.span,
                 })
                 .collect(),
@@ -4569,7 +4569,7 @@ mod tests {
 
     #[test]
     fn reflection_schema_covers_declarations_members_and_attributes() {
-        let source = "module app\n\n@derive(Eq, Show)\n@doc(\"point\")\npub struct Point:\n    @range(0, 10)\n    pub x: Int\n    y: Bool\n\n@flags\nenum Shape:\n    @unit\n    Dot\n    Line(Int, Int)\n\n@marker\ntrait Named:\n    def name(self: ref Self) -> Int:\n\nimpl Named for Point:\n    def Point.name(self: ref Point) -> Int:\n        return self.x\n\n@pure\nconst LIMIT: Int = 3\n\n@entry\npub def helper[T: Eq](value: T, count: Int) -> T:\n    return value\n\n@smoke\ntest \"main\":\n    assert LIMIT > 0\n";
+        let source = "module app\n\n@derive(Eq, Show)\n@doc(\"point\")\npub struct Point:\n    @range(0, 10)\n    pub x: Int\n    y: Bool\n\n@flags\nenum Shape:\n    @unit\n    Dot\n    Line(Int, Int)\n\n@marker\ntrait Named:\n    @sig(\"name\")\n    def name(self: ref Self) -> Int:\n\nimpl Named for Point:\n    @fast\n    def Point.name(self: ref Point) -> Int:\n        return self.x\n\n@pure\nconst LIMIT: Int = 3\n\n@entry\npub def helper[T: Eq](value: T, count: Int) -> T:\n    return value\n\n@smoke\ntest \"main\":\n    assert LIMIT > 0\n";
         let program = parse(source);
         let schema = reflect_program(&program, program.module.as_ref().map(|m| m.name.as_str()));
         assert_eq!(schema.module.as_deref(), Some("app"));
@@ -4603,11 +4603,14 @@ mod tests {
             vec![("self".to_string(), "ref Self".to_string())]
         );
         assert_eq!(named.methods[0].ret.as_deref(), Some("Int"));
+        assert_eq!(named.methods[0].attributes[0].name, "sig");
+        assert_eq!(named.methods[0].attributes[0].args, vec!["\"name\""]);
         let implementation = &schema.declarations[3];
         assert_eq!(implementation.name, "Named for Point");
         assert_eq!(implementation.impl_trait.as_deref(), Some("Named"));
         assert_eq!(implementation.impl_target.as_deref(), Some("Point"));
         assert_eq!(implementation.methods[0].name, "Point.name");
+        assert_eq!(implementation.methods[0].attributes[0].name, "fast");
         let limit = &schema.declarations[4];
         assert_eq!(limit.ty.as_deref(), Some("Int"));
         assert_eq!(limit.attributes[0].name, "pure");

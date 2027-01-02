@@ -3309,7 +3309,9 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    closed versioned reflection schema types and canonical encoding/digest for
    declarations, fields, variants, methods, and attributes (`octo-dev
    reflect <file>`, excluding bodies, constant values, and contract clauses).
-   Derive collection and sealed expansion remain pending in this step.
+   D520 extends attribute syntax to trait method signatures and impl methods
+   while keeping resolver `E0001` rejection. Derive collection and sealed
+   expansion remain pending in this step.
 2. **C2.2 evaluator + quote/splice:** implement `meta.rs` pure evaluator and
    `Syntax` construction/splice, deterministic counters, capability checks for
    declaration metadata visibility, deep-clone/drop semantics for meta values

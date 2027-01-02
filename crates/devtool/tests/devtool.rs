@@ -99,7 +99,7 @@ fn counts_prints_derived_facts() {
     assert!(output.stderr.is_empty());
     let stdout = String::from_utf8_lossy(&output.stdout);
     for line in [
-        "compiler unit tests: 693",
+        "compiler unit tests: 695",
         "UI cases: 205",
         "run cases: 81",
         "oracle cases: 80",
@@ -252,10 +252,12 @@ enums:
 traits:
   @marker
   trait Named:
+    @sig
     def name(self: ref Self) -> Int
 impls:
   @impl_marker
   impl Named for Point:
+    @fast
     def Point.name(self: ref Point) -> Int
 functions:
   @entry
@@ -284,6 +286,16 @@ tests:
     assert_eq!(
         String::from_utf8_lossy(&show.stdout),
         "kind=enum name=Color visibility=private type_params= span=0:9:1\nattribute=@flags\nattribute=@deprecated(\"old\")\nvariant Red\nvariant Blue\n"
+    );
+
+    let show = dev()
+        .args(["show", "tests/ui/attribute_rejected/input.octo", "Named"])
+        .output()
+        .expect("show starts");
+    assert_success_no_stderr(&show, "show");
+    assert_eq!(
+        String::from_utf8_lossy(&show.stdout),
+        "kind=trait name=Named visibility=private span=0:15:1\nattribute=@marker\nattribute=@sig\nmethod name(self: ref Self) -> Int\n"
     );
 }
 

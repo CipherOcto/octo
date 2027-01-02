@@ -1388,7 +1388,8 @@ semantics, tests, and measurements.
      `mixed` generator covering structs, `ref`/`mut ref` methods, list
      loops, user enum patterns, `Option`/`Result`, vectors, tuples, and
      struct/enum row lists, and D519 extends `starts_with` and `ends_with` pure
-     meta builtins to `List` operands.
+     meta builtins to `List` operands, and D520 extends attribute syntax to
+     trait method signatures and impl methods.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

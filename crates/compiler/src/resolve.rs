@@ -1022,6 +1022,9 @@ fn reject_declared_attributes(program: &Program, diags: &mut Vec<Diagnostic>) {
     }
     for decl in &program.traits {
         reject_attributes(&decl.attributes, diags);
+        for method in &decl.methods {
+            reject_attributes(&method.attributes, diags);
+        }
     }
     for decl in &program.impls {
         reject_attributes(&decl.attributes, diags);

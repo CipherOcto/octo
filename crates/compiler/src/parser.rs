@@ -278,7 +278,7 @@ impl<'a> Parser<'a> {
             format!("attribute cannot be attached to {target}"),
         )
         .with_hint(
-            "attributes are allowed on top-level declarations, struct fields, and enum variants",
+            "attributes are allowed on top-level declarations, struct fields, enum variants, trait methods, and impl methods",
         )
     }
 
@@ -454,7 +454,11 @@ impl<'a> Parser<'a> {
             if self.at(&TokenKind::Eof) {
                 return Err(self.unexpected("dedent to end the trait"));
             }
+            let attributes = self.parse_attributes()?;
             if !self.at(&TokenKind::Def) {
+                if !attributes.is_empty() {
+                    return Err(self.attribute_target_error("a trait method signature"));
+                }
                 return Err(self
                     .unexpected("a `def` trait method signature")
                     .with_hint("traits contain method signatures only"));
@@ -487,6 +491,7 @@ impl<'a> Parser<'a> {
             methods.push(TraitMethodDecl {
                 name: method_name,
                 name_span: method_span,
+                attributes,
                 type_params,
                 params,
                 ret,
@@ -586,12 +591,17 @@ impl<'a> Parser<'a> {
             if self.at(&TokenKind::Eof) {
                 return Err(self.unexpected("dedent to end the impl block"));
             }
+            let attributes = self.parse_attributes()?;
             if !self.at(&TokenKind::Def) {
+                if !attributes.is_empty() {
+                    return Err(self.attribute_target_error("an impl method"));
+                }
                 return Err(self
                     .unexpected("a `def` impl method")
                     .with_hint("impl blocks contain method definitions only"));
             }
             let mut function = self.parse_function()?;
+            function.attributes = attributes;
             if !type_params.is_empty() {
                 if function.type_params.is_empty() {
                     function.type_params = type_params.clone();
@@ -3416,6 +3426,23 @@ mod tests {
     }
 
     #[test]
+    fn parses_attributes_on_trait_and_impl_methods() {
+        let program = parse_str(
+            "@marker\ntrait Named:\n    @doc(\"signature\")\n    @pure\n    def name(self: ref Self) -> Int:\n\nstruct Point:\n    x: Int\n\nimpl Named for Point:\n    @entry\n    def Point.name(self: ref Point) -> Int:\n        return self.x\n",
+        )
+        .unwrap();
+        let method = &program.traits[0].methods[0];
+        assert_eq!(method.attributes.len(), 2);
+        assert_eq!(method.attributes[0].name, "doc");
+        assert_eq!(method.attributes[0].args[0].text, "\"signature\"");
+        assert_eq!(method.attributes[1].name, "pure");
+        let implementation = &program.impls[0].methods[0];
+        assert_eq!(implementation.name, "Point.name");
+        assert_eq!(implementation.attributes.len(), 1);
+        assert_eq!(implementation.attributes[0].name, "entry");
+    }
+
+    #[test]
     fn rejects_invalid_attribute_syntax() {
         let cases = [
             (
@@ -3439,6 +3466,14 @@ mod tests {
             (
                 "@tag\nextern \"C\":\n    def f() -> Int\n",
                 "cannot be attached to `extern`",
+            ),
+            (
+                "@tag\ntrait Named:\n    @bad\n    x: Int\n\ndef main():\n    return\n",
+                "cannot be attached to a trait method signature",
+            ),
+            (
+                "@tag\nstruct Point:\n    x: Int\n\nimpl Tagged for Point:\n    @bad\n    x = 1\n\ndef main():\n    return\n",
+                "cannot be attached to an impl method",
             ),
         ];
         for (source, needle) in cases {

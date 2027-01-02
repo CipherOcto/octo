@@ -92,12 +92,14 @@ def main():
   user enum variants are qualified (`Shape.Line(1, 2)`).
 - Attributes `@name` and `@name(args)` may appear one per line before
   top-level declarations (`pub`/`export`/`def`/`struct`/`enum`/`trait`/
-  `impl`/`const`/`test`), struct fields, and enum variants (D458). Arguments
-  are restricted to identifier, integer, string, or `Bool` tokens stored as
-  canonical text; trailing commas and attachment to `module`/`import`/
-  `extern` are rejected. The lexer, parser, formatter, and `octo-dev`
-  outline/show render attributes, while the resolver explicitly rejects every
-  attribute with `E0001` until C2 attribute/derive expansion lands.
+  `impl`/`const`/`test`), struct fields, enum variants, trait method
+  signatures, and impl methods (D458, D520). Arguments are restricted to
+  identifier, integer, string, or `Bool` tokens stored as canonical text;
+  trailing commas and attachment to `module`/`import`/`extern` or other
+  targets are rejected. The lexer, parser, formatter, and `octo-dev`
+  outline/show render attributes, reflection includes trait and impl method
+  attributes, and the resolver explicitly rejects every attribute with
+  `E0001` until C2 attribute/derive expansion lands.
 - Locals are inferred from first assignment (`x = expr`) or declared with an
   annotation (`x: Type = expr`). Annotations enable deferred construction
   such as `x: Option[Int] = None` and `xs: List[Int] = []`. Local bindings are

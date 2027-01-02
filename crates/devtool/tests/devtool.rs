@@ -512,6 +512,82 @@ fn meta_eval_command_evaluates_canonical_expressions() {
 }
 
 #[test]
+fn meta_manifest_command_builds_canonical_manifests() {
+    use octo_compiler::meta::{MetaExpr, MetaSyntax, MetaSyntaxKind, MetaSyntaxProvenance};
+
+    let syntax = |kind| MetaSyntax {
+        kind,
+        provenance: MetaSyntaxProvenance::DefinitionSite,
+        binders: Vec::new(),
+        spans: Vec::new(),
+    };
+    let decl_expr = MetaExpr::Syntax(Box::new(syntax(MetaSyntaxKind::Decl)));
+    let field_expr = MetaExpr::Syntax(Box::new(syntax(MetaSyntaxKind::Field)));
+    let decl_request = format!("decl:{}", decl_expr.encode_canonical());
+    let field_request = format!("field:{}", field_expr.encode_canonical());
+    let run = |args: &[&str]| dev().args(args).output().expect("meta-manifest starts");
+
+    let output = run(&[
+        "meta-manifest",
+        "tests/ui/ir_const/input.octo",
+        &decl_request,
+    ]);
+    assert_success_no_stderr(&output, "meta-manifest");
+    let report = String::from_utf8_lossy(&output.stdout);
+    assert!(report.starts_with(
+        "manifest: octo-meta-manifest-v1\nschema: octo-reflect-v1\nmodule: <implicit>\nschema_digest: "
+    ));
+    assert!(report.contains("\nexpansions: 1\n"));
+    assert!(report.contains("\ndigest: "));
+    assert!(report.contains("\ncanonical: v:"));
+    let again = run(&[
+        "meta-manifest",
+        "tests/ui/ir_const/input.octo",
+        &decl_request,
+    ]);
+    assert_eq!(output.stdout, again.stdout);
+
+    let two = run(&[
+        "meta-manifest",
+        "tests/ui/ir_const/input.octo",
+        &decl_request,
+        &field_request,
+    ]);
+    assert_success_no_stderr(&two, "meta-manifest two");
+    let two_report = String::from_utf8_lossy(&two.stdout);
+    assert!(two_report.contains("\nexpansions: 2\n"));
+
+    let wrong_position = format!("field:{}", decl_expr.encode_canonical());
+    let failed = run(&[
+        "meta-manifest",
+        "tests/ui/ir_const/input.octo",
+        &wrong_position,
+    ]);
+    assert_eq!(failed.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(stderr.contains("splice"), "{stderr}");
+
+    let bad_position = format!("nope:{}", decl_expr.encode_canonical());
+    let bad_expr = "decl:bogus".to_string();
+    for request in ["decl", bad_position.as_str(), bad_expr.as_str()] {
+        let failed = run(&["meta-manifest", "tests/ui/ir_const/input.octo", request]);
+        assert_eq!(failed.status.code(), Some(1), "request {request}");
+    }
+
+    let missing = run(&["meta-manifest", "tests/missing/input.octo", &decl_request]);
+    assert_eq!(missing.status.code(), Some(1));
+
+    for args in [
+        vec!["meta-manifest"],
+        vec!["meta-manifest", "tests/ui/ir_const/input.octo"],
+        vec!["meta-manifest", "--unknown", "a", "b"],
+    ] {
+        let output = dev().args(&args).output().expect("dev starts");
+        assert_eq!(output.status.code(), Some(2), "args {args:?}");
+    }
+}
+
+#[test]
 fn callers_and_reaching_tests_are_deterministic_queries() {
     let callers = dev()
         .args(["callers", "tests/run/place_assign/input.octo", "reset"])

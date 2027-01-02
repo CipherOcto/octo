@@ -585,8 +585,9 @@ D510 adds `dedup` pure meta builtin, and D511 adds `keys`/`values` pure meta
 record access builtins, and D512 adds `flatten` pure meta builtin, and D513
 adds `zip` pure meta builtin, and D514 adds `clamp`/`sign` pure meta Int
 builtins, and D515 extends `slice`/`concat` pure meta builtins to `Str`
-operands, and D516 adds `first`/`last` pure meta builtins, with no language
-or semantic change.
+operands, and D516 adds `first`/`last` pure meta builtins, and D517 adds the
+repository-only `octo-dev meta-manifest` canonical splice-request manifest
+dump command, with no language or semantic change.
 
 The canonical pipeline is:
 
@@ -600,7 +601,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D516 suite):
+Measured on the current host (2027-01-01, current D517 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -835,6 +836,12 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   it against that schema with default `MetaLimits`, and prints deterministic
   `schema:`/`module:`/`private:`/`value:` lines (D500); decode and evaluation
   failures exit 1 with rendered diagnostics and usage errors exit 2.
+  `octo-dev meta-manifest <file> <position:expr>...` decodes ordered
+  canonical splice requests (`decl`/`field`/`variant`/`method`), builds and
+  validates the canonical `octo-meta-manifest-v1` manifest against the file's
+  reflection schema under default `MetaLimits`, and prints deterministic
+  `manifest:`/`schema:`/`module:`/`schema_digest:`/`expansions:`/`digest:`/
+  `canonical:` lines (D517) with exit-1 diagnostics and exit-2 usage errors.
 - **Attributes are syntax-only until C2 (D458):** `@name`/`@name(args)` on
   top-level declarations, struct fields, or enum variants must be parsed by
   the lexer/parser, formatted, outlined/shown, and rejected with `E0001` by
@@ -3924,7 +3931,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D516 is the latest recorded slice (`first`/`last` pure meta endpoint
+D517 is the latest recorded slice (repository-only `octo-dev meta-manifest
+<file> <position:expr>...` command decoding ordered canonical splice
+requests, building and validating the canonical `octo-meta-manifest-v1`
+manifest against the file reflection schema, and printing deterministic
+manifest/schema/module/schema_digest/expansions/digest/canonical lines),
+following D516 (`first`/`last` pure meta endpoint
 builtins returning the first or last List element or Str character with
 `IndexOutOfBounds` on empty operands and deterministic type/arity
 diagnostics), following D515 (`slice`/`concat` pure meta builtin extensions

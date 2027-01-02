@@ -808,6 +808,16 @@ impl MetaSplicePosition {
         }
     }
 
+    pub fn parse(text: &str) -> Option<MetaSplicePosition> {
+        match text {
+            "decl" => Some(MetaSplicePosition::Decl),
+            "field" => Some(MetaSplicePosition::Field),
+            "variant" => Some(MetaSplicePosition::Variant),
+            "method" => Some(MetaSplicePosition::Method),
+            _ => None,
+        }
+    }
+
     pub fn expected_kind(self) -> MetaSyntaxKind {
         match self {
             MetaSplicePosition::Decl => MetaSyntaxKind::Decl,
@@ -1091,15 +1101,8 @@ fn expect_record_fields<'a>(
 }
 
 fn parse_splice_position(text: &str) -> Result<MetaSplicePosition, MetaManifestDecodeError> {
-    match text {
-        "decl" => Ok(MetaSplicePosition::Decl),
-        "field" => Ok(MetaSplicePosition::Field),
-        "variant" => Ok(MetaSplicePosition::Variant),
-        "method" => Ok(MetaSplicePosition::Method),
-        other => Err(manifest_structure(format!(
-            "unknown splice position `{other}`"
-        ))),
-    }
+    MetaSplicePosition::parse(text)
+        .ok_or_else(|| manifest_structure(format!("unknown splice position `{text}`")))
 }
 
 fn parse_syntax_kind(text: &str) -> Result<MetaSyntaxKind, MetaManifestDecodeError> {

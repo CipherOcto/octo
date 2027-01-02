@@ -720,6 +720,14 @@ explicit `E0001` diagnostic and keeps user type names program-global
   default deterministic budgets, and prints deterministic `schema:`,
   `module:`, `private:`, and canonical `value:` lines without source syntax
   or compiler pipeline hooks.
+- Repository-only `octo-dev meta-manifest <file> <position:expr>...`
+  (D517) decodes ordered canonical `octo-meta-expr-v1` splice requests
+  (`decl`/`field`/`variant`/`method` positions), builds and validates the
+  canonical `octo-meta-manifest-v1` expansion manifest against the file's
+  reflection schema with default deterministic budgets, and prints
+  deterministic `manifest:`, `schema:`, `module:`, `schema_digest:`,
+  `expansions:`, `digest:`, and canonical `canonical:` lines without
+  source syntax or compiler pipeline hooks.
 - Typed meta syntax values (D463): `MetaSyntax { kind, provenance, binders,
   spans }` carries closed `MetaSyntaxKind` values (`Decl`/`Field`/`Variant`/
   `Method`/`Expr`/`Type`), `MetaSyntaxProvenance` distinguishing definition

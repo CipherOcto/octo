@@ -35,7 +35,12 @@
   its deterministic digest without following imports (D459), `meta-eval <file>
   <expr> [--private]` evaluates one canonical `octo-meta-expr-v1` expression
   against that schema with default deterministic budgets and prints
-  `schema:`/`module:`/`private:`/`value:` lines (D500), and `deps <file>`
+  `schema:`/`module:`/`private:`/`value:` lines (D500), `meta-manifest
+  <file> <position:expr>...` builds and validates the canonical
+  `octo-meta-manifest-v1` manifest from ordered `decl`/`field`/`variant`/
+  `method` splice requests with default budgets and prints `manifest:`/
+  `schema:`/`module:`/`schema_digest:`/`expansions:`/`digest:`/`canonical:`
+  lines (D517), and `deps <file>`
   prints transitive imports in dependency order with repository-relative paths
   and fails on import cycles (D387); `callers <file> <name>` prints sorted
   single-file syntactic call sites for exact callable names, `Type.method`

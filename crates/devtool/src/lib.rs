@@ -670,6 +670,53 @@ pub fn meta_eval_file(
     ))
 }
 
+/// Deterministic expansion-manifest dump for one source file and ordered
+/// canonical splice requests (D517).
+pub fn meta_manifest_file(
+    root: &Path,
+    target: &str,
+    requests: &[String],
+) -> Result<String, String> {
+    let (_, program) = read_parse_target(root, target)?;
+    let module = program.module.as_ref().map(|decl| decl.name.as_str());
+    let schema = meta::reflect_program(&program, module);
+    let mut splice_requests = Vec::with_capacity(requests.len());
+    for request in requests {
+        let Some((position_text, expr_text)) = request.split_once(':') else {
+            return Err(format!(
+                "invalid splice request `{request}` (expected `<position>:<expression>`)"
+            ));
+        };
+        let position = meta::MetaSplicePosition::parse(position_text).ok_or_else(|| {
+            format!(
+                "unknown splice position `{position_text}` (expected one of decl, field, variant, method)"
+            )
+        })?;
+        let expr = meta::MetaExpr::decode_canonical(expr_text).map_err(|error| error.render())?;
+        splice_requests.push(meta::MetaSpliceRequest { position, expr });
+    }
+    let manifest = meta::build_meta_expansion_manifest(
+        module,
+        &schema,
+        &splice_requests,
+        meta::MetaLimits::default(),
+    )
+    .map_err(|error| error.render())?;
+    manifest
+        .validate_against(&schema)
+        .map_err(|error| error.render())?;
+    Ok(format!(
+        "manifest: {}\nschema: {}\nmodule: {}\nschema_digest: {}\nexpansions: {}\ndigest: {}\ncanonical: {}\n",
+        meta::META_EXPANSION_MANIFEST_VERSION,
+        meta::REFLECTION_SCHEMA_VERSION,
+        module.unwrap_or("<implicit>"),
+        manifest.schema_digest,
+        manifest.expansions.len(),
+        manifest.digest_hex(),
+        manifest.canonical_record().encode(),
+    ))
+}
+
 fn normalize_import_path(path: &Path) -> PathBuf {
     use std::path::Component;
     let mut out = PathBuf::new();

@@ -1347,7 +1347,11 @@ semantics, tests, and measurements.
      with a `booleans` generator covering boolean operators, short-circuit
      side effects, comparison chains, `if`/`elif`/`else` classification, and
      compound-condition loops, and D490 adds `trim`/`to_lower`/`to_upper`
-     meta string normalization builtins.
+     meta string normalization builtins, and D491 expands deterministic
+     differential fuzzing from eighteen to nineteen families with a
+     `constants` generator covering top-level `const` declarations, constant
+     arithmetic, short-circuit constant evaluation, and constant-driven
+     functions and loops.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

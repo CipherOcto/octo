@@ -23386,3 +23386,15 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 677 passing (new `meta_string_normalization_builtins_trim_and_case` covers whitespace trim, internal-space preservation, ASCII/UTF-8 lowercase and uppercase mapping, and arity/type rejections and rendering, with canonical expression round-trip coverage extended to all three builtins).
 - **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` meta-string-normalization-builtins paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D491 — Constants differential fuzz family — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add a nineteenth deterministic differential-fuzz family `constants` (salt `0x0f0f_f0f0_1234_5678`) across levels 0–3.
+  - Cover top-level `const` integer/bool/string declarations with constant arithmetic, short-circuit division avoidance, and string concatenation, equality checks in constant booleans, constant-driven helper functions, bounded `while` loops, const-valued list rows, and `elif` chains over constants with small literal operands.
+  - Keep `octo-fuzz-v1` replay tokens (`octo-fuzz-v1:59:0:constants:3`), level-scoped source growth, the unknown-family error list, and the `differential`/`differential-fuzz` replay suites in sync.
+  - No language, pipeline, backend, ABI, or CLI behavior change.
+- **Implementation:** `crates/devtool/src/lib.rs` adds `FuzzFamily::Constants`, its salt/name/dispatch/error-list entries, and `generate_constants_family`; `crates/devtool/tests/devtool.rs` adds the replay token.
+- **Tests:** devtool integration suite green (new `octo-fuzz-v1:59:0:constants:3` replay across engines plus existing eighteen families), compiler unit tests unchanged at 677, and the workspace/Clang matrix gates green.
+- **Non-goals kept:** no new language syntax, proof/optimizer change, backend/ABI change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/forward-design.md` §14 C10.3 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, fuzz-family pitfall, and immediate next slice, `crates/devtool/guides/tooling.md` family list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

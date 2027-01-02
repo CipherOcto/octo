@@ -3373,6 +3373,11 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    side effects, comparison chains, `if`/`elif`/`else` classification, and
    compound-condition loops across levels 0–3.
    D490 adds `trim`/`to_lower`/`to_upper` string normalization builtins.
+   D491 expands deterministic fuzzing from eighteen to nineteen families by
+   adding the `constants` generator covering top-level `const`
+   integer/bool/string declarations, constant arithmetic, short-circuit
+   constant evaluation, and constant-driven functions and loops across
+   levels 0–3.
    Quote/splice host expansion and compiler pipeline cache wiring remain
    pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree

@@ -1809,10 +1809,11 @@ enum FuzzFamily {
     Refs,
     Recursion,
     Booleans,
+    Constants,
 }
 
 impl FuzzFamily {
-    const ALL: [FuzzFamily; 18] = [
+    const ALL: [FuzzFamily; 19] = [
         FuzzFamily::Scalar,
         FuzzFamily::Structs,
         FuzzFamily::Enums,
@@ -1831,6 +1832,7 @@ impl FuzzFamily {
         FuzzFamily::Refs,
         FuzzFamily::Recursion,
         FuzzFamily::Booleans,
+        FuzzFamily::Constants,
     ];
 
     fn name(self) -> &'static str {
@@ -1853,6 +1855,7 @@ impl FuzzFamily {
             FuzzFamily::Refs => "refs",
             FuzzFamily::Recursion => "recursion",
             FuzzFamily::Booleans => "booleans",
+            FuzzFamily::Constants => "constants",
         }
     }
 
@@ -1880,6 +1883,7 @@ impl FuzzFamily {
             FuzzFamily::Refs => 0xabcd_abcd_abcd_abcd,
             FuzzFamily::Recursion => 0x1234_5678_9abc_def0,
             FuzzFamily::Booleans => 0x2468_ace0_1357_9bdf,
+            FuzzFamily::Constants => 0x0f0f_f0f0_1234_5678,
         }
     }
 }
@@ -1922,7 +1926,7 @@ impl FuzzCase {
             .map_err(|_| format!("invalid fuzz replay index `{}` in `{token}`", parts[2]))?;
         let family = FuzzFamily::parse(parts[3]).ok_or_else(|| {
             format!(
-                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel, nested, strings, tuples, vectors, loops, operators, refs, recursion, booleans)",
+                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel, nested, strings, tuples, vectors, loops, operators, refs, recursion, booleans, constants)",
                 parts[3]
             )
         })?;
@@ -2272,6 +2276,7 @@ fn generate_case_source(case: &FuzzCase) -> String {
         FuzzFamily::Refs => generate_refs_family(&mut rng, case.level),
         FuzzFamily::Recursion => generate_recursion_family(&mut rng, case.level),
         FuzzFamily::Booleans => generate_booleans_family(&mut rng, case.level),
+        FuzzFamily::Constants => generate_constants_family(&mut rng, case.level),
     }
 }
 
@@ -2951,6 +2956,55 @@ fn generate_booleans_family(rng: &mut FuzzRng, level: u32) -> String {
         let _ = writeln!(
             out,
             "    print(count_up(x, c))\n    print(c.value)\n    print(nested_flag(x, y, left, right))\n    print(nested_flag(y, x, right, left))\n    print(nested_flag(z, z, left, right))"
+        );
+    }
+    out
+}
+
+fn generate_constants_family(rng: &mut FuzzRng, level: u32) -> String {
+    let base = rng.below(5) + 1;
+    let scale = rng.below(4) + 1;
+    let z = rng.below(4) + 1;
+    let limit = base * scale;
+    let mut out = String::new();
+    out.push_str(&format!(
+        "const BASE: Int = {base}\nconst SCALE: Int = {scale}\nconst LIMIT: Int = BASE * SCALE\nconst FLAG: Bool = LIMIT == {limit} and not False\nconst SAFE: Bool = False and (1 / 0 == 0)\nconst GUARD: Bool = True or (1 / 0 == 0)\nconst MESSAGE: Str = \"ab\" + \"cd\"\n"
+    ));
+    if level >= 1 {
+        out.push_str(
+            "\nconst NEG: Int = 0 - BASE\n\ndef bounded(x: Int) -> Int:\n    if x > LIMIT:\n        return LIMIT\n    return x + BASE\n",
+        );
+    }
+    if level >= 2 {
+        out.push_str(
+            "\ndef sum_limits(cap: Int) -> Int:\n    total = 0\n    i = 0\n    while i < cap and i < LIMIT + BASE:\n        total = total + i\n        i = i + 1\n    return total\n",
+        );
+    }
+    if level >= 3 {
+        out.push_str(
+            "\ndef classify(x: Int) -> Int:\n    if x < NEG:\n        return 0\n    elif x < BASE:\n        return BASE\n    elif x == LIMIT:\n        return LIMIT + SCALE\n    else:\n        return x - SCALE\n",
+        );
+    }
+    let _ = writeln!(
+        out,
+        "def main():\n    z: Int = {z}\n    print(BASE)\n    print(LIMIT)\n    print(FLAG)\n    print(SAFE)\n    print(GUARD)\n    print(len(MESSAGE))"
+    );
+    if level >= 1 {
+        let _ = writeln!(
+            out,
+            "    print(NEG)\n    print(bounded(0 - z))\n    print(bounded(z))\n    print(bounded(LIMIT + z))"
+        );
+    }
+    if level >= 2 {
+        let _ = writeln!(
+            out,
+            "    print(sum_limits(z + 2))\n    xs: List[Int] = [BASE, SCALE, LIMIT, NEG]\n    total = 0\n    for i in 0..len(xs):\n        total = total + xs[i]\n    print(total)"
+        );
+    }
+    if level >= 3 {
+        let _ = writeln!(
+            out,
+            "    print(classify(0 - LIMIT))\n    print(classify(0))\n    print(classify(LIMIT))\n    print(classify(LIMIT + z))\n    banner = MESSAGE + \"!\"\n    print(len(banner))\n    if FLAG and GUARD:\n        print(BASE)\n    else:\n        print(SCALE)"
         );
     }
     out
@@ -4763,6 +4817,7 @@ mod tests {
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:refs:3").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:recursion:3").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:booleans:3").is_ok());
+        assert!(FuzzCase::parse("octo-fuzz-v1:1:0:constants:3").is_ok());
         let error = FuzzCase::parse("octo-fuzz-v1:1:0:nope:2").unwrap_err();
         assert!(error.contains("traits, patterns"), "{error}");
     }

@@ -549,7 +549,11 @@ expands deterministic differential fuzzing from seventeen to eighteen
 families with a `booleans` generator covering boolean operators, short-circuit
 side effects, comparison chains, `if`/`elif`/`else` classification, and
 compound-condition loops, and D490 adds `trim`/`to_lower`/`to_upper` meta
-string normalization builtins, with no language or semantic change.
+string normalization builtins, and D491 expands deterministic differential
+fuzzing from eighteen to nineteen families with a `constants` generator
+covering top-level `const` integer/bool/string declarations, constant
+arithmetic, short-circuit constant evaluation, and constant-driven functions
+and loops, with no language or semantic change.
 
 The canonical pipeline is:
 
@@ -563,7 +567,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D490 suite):
+Measured on the current host (2027-01-01, current D491 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -3549,11 +3553,11 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   passed through `apply_constant_list_write`. Parameter-backed nested list
   element conflict shapes remain conservative `unknown`.
 - **Differential-fuzz families
-  (D405/D450/D451/D457/D464/D468/D471/D474/D478/D485/D487/D489):**
-  `FuzzFamily::ALL` now has eighteen deterministic families (`scalar`,
+  (D405/D450/D451/D457/D464/D468/D471/D474/D478/D485/D487/D489/D491):**
+  `FuzzFamily::ALL` now has nineteen deterministic families (`scalar`,
   `structs`, `enums`, `generics`, `contracts`, `traits`, `patterns`,
   `aggregates`, `parallel`, `nested`, `strings`, `tuples`, `vectors`, `loops`,
-  `operators`, `refs`, `recursion`, `booleans`);
+  `operators`, `refs`, `recursion`, `booleans`, `constants`);
   keep
   generators valid for
   every level and seed, keep `octo-fuzz-v1` token parsing and the expanded
@@ -3587,7 +3591,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   generator (D489) covers `and`/`or`/`not`/equality truth tables,
   short-circuit side effects tracked through a `mut ref` counter struct,
   implication/xor/same helpers, `if`/`elif`/`else` sign classification with
-  parity checks, nested boolean flags, and compound-condition `while` loops.
+  parity checks, nested boolean flags, and compound-condition `while` loops;
+  the
+  `constants` generator (D491) covers top-level `const` integer/bool/string
+  declarations with constant arithmetic, short-circuit division avoidance,
+  and string concatenation, equality checks in constant booleans,
+  constant-driven helper functions, bounded `while` loops, const-valued list
+  rows, and `elif` chains over constants.
 - **Nested enum-shaped `Str`/`Option[Str]` side pitfalls (D452):** keep
   `OptionStrResult`/`OptionStrResultOption` class arms before generic
   enum-shaped `EnumOption`/`EnumResult` arms in `abi.rs`, `machine_ir.rs`,
@@ -3829,14 +3839,18 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D490 is the latest recorded slice (`trim`/`to_lower`/`to_upper` meta string
-normalization builtins with arity/type checks and canonical expression
-decoding), following D489 (deterministic differential fuzzing expanded from
-seventeen to eighteen families with a `booleans` generator covering boolean
-operators, short-circuit side effects, comparison chains,
-`if`/`elif`/`else` classification, and compound-condition loops), following
-D488 (`split`/`join` meta string builtins with arity/type checks and
-canonical expression decoding), following D487 (deterministic differential
+D491 is the latest recorded slice (deterministic differential fuzzing
+expanded from eighteen to nineteen families with a `constants` generator
+covering top-level `const` declarations, constant arithmetic, short-circuit
+constant evaluation, and constant-driven functions and loops), following
+D490 (`trim`/`to_lower`/`to_upper` meta string normalization builtins with
+arity/type checks and canonical expression decoding), following D489
+(deterministic differential fuzzing expanded from seventeen to eighteen
+families with a `booleans` generator covering boolean operators,
+short-circuit side effects, comparison chains, `if`/`elif`/`else`
+classification, and compound-condition loops), following D488
+(`split`/`join` meta string builtins with arity/type checks and canonical
+expression decoding), following D487 (deterministic differential
 fuzzing expanded from sixteen to seventeen families with a `recursion`
 generator covering self-recursive contract-annotated functions, ref-list
 recursive traversal, accumulator recursion, and alternating-sign recursion),

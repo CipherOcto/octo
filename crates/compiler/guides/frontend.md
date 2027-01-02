@@ -119,8 +119,9 @@
   out-of-range values are `ArithmeticOverflow`), `range` (two Ints to an
   exclusive ordered Int list; non-positive span yields `[]`; prechecks
   predicted memory cells), `reverse` (Str scalar reversal or List element
-  reversal), `slice` (List plus two Int bounds to the `[start, end)` sublist;
-  invalid bounds are `IndexOutOfBounds`), and `concat` (two Lists to their
+  reversal), `slice` (List or Str plus two Int bounds to the `[start,
+  end)` sublist/substring by element or character index; invalid bounds are
+  `IndexOutOfBounds`), and `concat` (two Lists or two Str to their
   concatenation after predicted memory-cell checking); `contains` and
   `index_of` also accept a `List` plus any value using structural equality
   (`true`/`false`, first index or `-1`) while keeping the Str behavior, and

@@ -3894,7 +3894,33 @@ impl<'a> MetaEvaluator<'a> {
                     let end_usize = usize::try_from(*end).map_err(|_| out_of_bounds(*end))?;
                     Ok(MetaValue::List(items[start_usize..end_usize].to_vec()))
                 }
-                _ => Err(self.type_error("`slice` requires a List and two Int operands")),
+                (MetaValue::Str(text), MetaValue::Int(start), MetaValue::Int(end)) => {
+                    let len = text.chars().count();
+                    let len_i = i64::try_from(len).unwrap_or(i64::MAX);
+                    let out_of_bounds = |index: i64| MetaError::IndexOutOfBounds {
+                        index,
+                        len,
+                        stack: self.stack.clone(),
+                    };
+                    if *start < 0 {
+                        return Err(out_of_bounds(*start));
+                    }
+                    if *end < *start {
+                        return Err(out_of_bounds(*end));
+                    }
+                    if *end > len_i {
+                        return Err(out_of_bounds(*end));
+                    }
+                    let start_usize = usize::try_from(*start).map_err(|_| out_of_bounds(*start))?;
+                    let end_usize = usize::try_from(*end).map_err(|_| out_of_bounds(*end))?;
+                    Ok(MetaValue::Str(
+                        text.chars()
+                            .skip(start_usize)
+                            .take(end_usize - start_usize)
+                            .collect(),
+                    ))
+                }
+                _ => Err(self.type_error("`slice` requires a List or Str and two Int operands")),
             },
             MetaBuiltin::Concat => match (&values[0], &values[1]) {
                 (MetaValue::List(left), MetaValue::List(right)) => {
@@ -3909,7 +3935,19 @@ impl<'a> MetaEvaluator<'a> {
                     items.extend(right.iter().cloned());
                     Ok(MetaValue::List(items))
                 }
-                _ => Err(self.type_error("`concat` requires two List operands")),
+                (MetaValue::Str(left), MetaValue::Str(right)) => {
+                    let predicted = 1u64
+                        .saturating_add(u64::try_from(left.chars().count()).unwrap_or(u64::MAX))
+                        .saturating_add(u64::try_from(right.chars().count()).unwrap_or(u64::MAX));
+                    if self.memory_cells.saturating_add(predicted) > self.limits.memory_cells {
+                        return Err(self.limit_error(MetaLimit::MemoryCells));
+                    }
+                    let mut joined = String::with_capacity(left.len() + right.len());
+                    joined.push_str(left);
+                    joined.push_str(right);
+                    Ok(MetaValue::Str(joined))
+                }
+                _ => Err(self.type_error("`concat` requires two Lists or two Str operands")),
             },
             MetaBuiltin::Sort => {
                 let MetaValue::List(items) = &values[0] else {
@@ -5115,6 +5153,112 @@ mod tests {
     }
 
     #[test]
+    fn meta_string_slice_and_concat_builtins() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let text = |value: &str| MetaExpr::Str(value.to_string());
+        assert_eq!(
+            call(
+                MetaBuiltin::Slice,
+                vec![text("abcd"), MetaExpr::Int(1), MetaExpr::Int(3)]
+            )
+            .expect("slice ascii middle"),
+            MetaValue::Str("bc".to_string())
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Slice,
+                vec![text("abc"), MetaExpr::Int(0), MetaExpr::Int(3)]
+            )
+            .expect("slice ascii full"),
+            MetaValue::Str("abc".to_string())
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Slice,
+                vec![text("abc"), MetaExpr::Int(2), MetaExpr::Int(2)]
+            )
+            .expect("slice ascii empty"),
+            MetaValue::Str(String::new())
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Slice,
+                vec![text(""), MetaExpr::Int(0), MetaExpr::Int(0)]
+            )
+            .expect("slice empty string"),
+            MetaValue::Str(String::new())
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Slice,
+                vec![text("caf\u{e9}!"), MetaExpr::Int(3), MetaExpr::Int(5)]
+            )
+            .expect("slice utf8"),
+            MetaValue::Str("\u{e9}!".to_string())
+        );
+        for (start, end) in [(-1, 1), (1, 4), (2, 1)] {
+            let error = call(
+                MetaBuiltin::Slice,
+                vec![text("abc"), MetaExpr::Int(start), MetaExpr::Int(end)],
+            )
+            .unwrap_err();
+            assert!(matches!(error, MetaError::IndexOutOfBounds { .. }));
+            assert!(error.render().contains("out of bounds"));
+        }
+        let error = call(MetaBuiltin::Slice, vec![text("abc"), MetaExpr::Int(0)]).unwrap_err();
+        assert!(matches!(
+            error,
+            MetaError::ArityMismatch {
+                builtin,
+                expected: 3,
+                actual: 2,
+                ..
+            } if builtin == "slice"
+        ));
+        assert_eq!(
+            call(MetaBuiltin::Concat, vec![text("ab"), text("cd")]).expect("concat ascii"),
+            MetaValue::Str("abcd".to_string())
+        );
+        assert_eq!(
+            call(MetaBuiltin::Concat, vec![text(""), text("x")]).expect("concat empty left"),
+            MetaValue::Str("x".to_string())
+        );
+        assert_eq!(
+            call(MetaBuiltin::Concat, vec![text("caf\u{e9}"), text("!")]).expect("concat utf8"),
+            MetaValue::Str("caf\u{e9}!".to_string())
+        );
+        let error = call(MetaBuiltin::Concat, vec![text("a"), MetaExpr::Int(1)]).unwrap_err();
+        assert!(matches!(error, MetaError::TypeMismatch { .. }));
+        assert!(error.render().contains("concat"));
+        let error = call(MetaBuiltin::Concat, vec![text("a")]).unwrap_err();
+        assert!(matches!(
+            error,
+            MetaError::ArityMismatch {
+                builtin,
+                expected: 2,
+                actual: 1,
+                ..
+            } if builtin == "concat"
+        ));
+        let limits = MetaLimits {
+            memory_cells: 5,
+            ..MetaLimits::default()
+        };
+        let error = evaluate_meta(
+            &MetaExpr::Builtin {
+                builtin: MetaBuiltin::Concat,
+                args: vec![text("abc"), text("def")],
+            },
+            limits,
+        )
+        .unwrap_err();
+        assert!(matches!(error, MetaError::Limit { .. }));
+        assert!(error.render().contains("memory_cells"));
+    }
+
+    #[test]
     fn meta_clamp_and_sign_builtins() {
         let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
             evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
@@ -5895,11 +6039,7 @@ mod tests {
         }
         let error = call(
             MetaBuiltin::Slice,
-            vec![
-                MetaExpr::Str("abc".to_string()),
-                MetaExpr::Int(0),
-                MetaExpr::Int(1),
-            ],
+            vec![MetaExpr::Int(3), MetaExpr::Int(0), MetaExpr::Int(1)],
         )
         .unwrap_err();
         assert!(matches!(error, MetaError::TypeMismatch { .. }));

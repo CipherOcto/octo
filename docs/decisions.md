@@ -23651,3 +23651,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 690 passing (`meta_clamp_and_sign_builtins` covers low/inside/high/equal-bound clamping, reversed bounds, sign of negative/zero/positive values, type errors, and arity errors).
 - **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` pure meta builtins paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D515 — Meta string slicing and concatenation extensions — 2027-01-01 — accepted
+
+- **Decision:**
+  - Extend `slice` so a `Str` first operand returns its character-index half-open `[start, end)` substring when `0 <= start <= end <= char_count`, reporting deterministic `IndexOutOfBounds` with the character length otherwise.
+  - Extend `concat` so two `Str` operands concatenate after predicting result `memory_cells` accounting; mixed `List`/`Str` combinations remain deterministic `TypeMismatch` errors, and existing List behavior is unchanged.
+  - No canonical codec or new builtin spelling changes; no source syntax or pipeline hooks are added.
+- **Implementation:** `crates/compiler/src/meta.rs` extends the `MetaBuiltin::Slice`/`MetaBuiltin::Concat` evaluation arms, updates the existing type-error case to use an `Int` operand, and adds a new evaluator unit test.
+- **Tests:** compiler unit tests 691 passing (`meta_string_slice_and_concat_builtins` covers ASCII/UTF-8/empty substrings, invalid bounds, concatenation and UTF-8 pairs, type/arity errors, and predicted memory-limit rejection).
+- **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` pure meta builtins paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

@@ -701,6 +701,13 @@ explicit `E0001` diagnostic and keeps user type names program-global
   positive `Int` values; non-`Int` operands report deterministic
   `TypeMismatch`, keeping arity-before-arguments checking and deterministic
   diagnostics with eval stacks.
+- Pure meta string slicing and concatenation extensions (D515): `slice`
+  also returns the character-index half-open `[start, end)` substring of a
+  `Str` operand (`0 <= start <= end <= char_count`, violations report
+  deterministic `IndexOutOfBounds` with the char length), and `concat` also
+  concatenates two `Str` operands after predicting result `memory_cells`
+  accounting; mixed List/Str operand combinations report deterministic
+  `TypeMismatch`.
   A repository-only `octo-dev meta-eval <file> <expression>
   [--private]` command (D500) decodes one canonical `octo-meta-expr-v1`
   expression, evaluates it against the file's reflection schema with the

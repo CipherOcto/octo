@@ -1380,7 +1380,8 @@ semantics, tests, and measurements.
      adds `dedup` pure meta builtin, and D511 adds `keys` and `values` pure
      meta builtins, and D512 adds `flatten` pure meta builtin, and D513 adds
      `zip` pure meta builtin, and D514 adds `clamp` and `sign` pure meta
-     builtins.
+     builtins, and D515 extends `slice` and `concat` pure meta builtins to
+     `Str` operands.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

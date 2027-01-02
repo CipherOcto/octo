@@ -638,7 +638,7 @@ builtin, and D555 adds the `intersperse` pure meta builtin, and D556
 expands deterministic differential fuzzing from twenty-six to twenty-seven
 families with a `methods` generator covering ref/mut-ref struct methods,
 nested struct fields, method return values, and list-backed method
-aggregation,
+aggregation, and D557 adds `ord`/`chr` pure meta builtins,
 with no language or semantic change.
 
 The canonical pipeline is:
@@ -653,7 +653,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D556 suite):
+Measured on the current host (2027-01-01, current D557 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -673,7 +673,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 722 |
+| compiler unit tests | 723 |
 | UI cases | 205 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -877,7 +877,9 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   predicted memory-cell checking), and D554 adds `transpose` (List of
   equal-length Lists to column Lists with predicted memory-cell checking),
   and D555 adds `intersperse` (List plus separator value inserted between
-  adjacent elements with predicted memory-cell checking), and
+  adjacent elements with predicted memory-cell checking), and D557 adds `ord`
+  (single-character Str to Unicode scalar Int) and `chr` (valid Unicode scalar
+  Int to one-character Str with predicted memory-cell checking), and
   D503 adds `range` (two Ints to an exclusive ordered Int list after predicted
   memory-cell checking) and `reverse` (Str scalar or List element reversal)
   builtins, and D504 adds `slice` (List plus two Int bounds; invalid bounds
@@ -4063,10 +4065,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D556 is the latest recorded slice (expanded deterministic differential
-fuzzing from twenty-six to twenty-seven families with a `methods` generator
-covering ref/mut-ref struct methods, nested struct fields, method return
-values, and list-backed method aggregation), following D555 (added the
+D557 is the latest recorded slice (added `ord`/`chr` pure meta builtins
+converting single-character Str values and valid Unicode scalar Ints),
+following D556 (expanded deterministic differential fuzzing from twenty-six
+to twenty-seven families with a `methods` generator covering ref/mut-ref
+struct methods, nested struct fields, method return values, and list-backed
+method aggregation), following D555 (added the
 `intersperse` pure meta builtin inserting a separator value between List
 elements with predicted memory-cell checking), following D554 (added the
 `transpose` pure meta builtin converting equal-length List rows into column

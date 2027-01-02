@@ -863,6 +863,13 @@ explicit `E0001` diagnostic and keeps user type names program-global
   copies without a separator), checking predicted `memory_cells` and reporting
   deterministic `TypeMismatch` diagnostics with eval stacks for non-list
   operands.
+- Pure meta Unicode scalar conversion builtins (D557): `ord` takes a
+  single-character `Str` operand and returns its Unicode scalar value as an
+  `Int`, and `chr` takes an `Int` holding a valid Unicode scalar value
+  (rejecting negative, out-of-range, and surrogate code points) and returns a
+  one-character `Str` after checking predicted `memory_cells`; invalid operand
+  kinds and malformed character arity/values report deterministic
+  `TypeMismatch` diagnostics with eval stacks.
 - A repository-only `octo-dev meta-eval <file> <expression>
   [--private] [--cached]` command (D500, D544) decodes one canonical
   `octo-meta-expr-v1` expression, evaluates it against the file's reflection

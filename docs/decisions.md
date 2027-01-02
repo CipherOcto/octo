@@ -24113,3 +24113,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 722 passing; devtool library parse test accepts `methods`; devtool integration `differential_fuzz_covers_traits_and_patterns_families` replays `octo-fuzz-v1:59:0:methods:3` deterministically; replay validated across levels 0–3.
 - **Non-goals kept:** no compiler language/ABI change, no new fuzz families beyond `methods`, no token format/version change, no CLI flag change, no copied reference-repository code.
 - **Canonical docs:** `docs/forward-design.md` §14 C10.3 note, `docs/plan.md` history, `docs/handover.md` current state, fuzz-family list/rationale, measured-suite line, and immediate next slice, `crates/devtool/guides/tooling.md` differential-fuzz bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D557 — Pure meta `ord` and `chr` builtins — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add `ord(text)` requiring a single-character `Str` operand and returning its Unicode scalar value as an `Int`, and `chr(code)` requiring an `Int` holding a valid Unicode scalar value (rejecting negative, out-of-range, and surrogate code points) and returning a one-character `Str` with predicted `memory_cells` checking.
+  - Keep arity-before-arguments checking and report deterministic `TypeMismatch` diagnostics with eval stacks for invalid operand kinds or malformed character values.
+  - No source syntax, resolver/reflection change, evaluator budget change, compiler pipeline hook, or language CLI change is added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds `MetaBuiltin::Ord`/`Chr`, names, arities, canonical decoding, evaluator arms with character validation and predicted memory-cell check, canonical round-trip expression entries, and a dedicated test; `crates/devtool/tests/devtool.rs` updates the compiler unit-test count.
+- **Tests:** compiler unit tests 723 passing; dedicated test `meta_ord_and_chr_builtins` covers ASCII/BMP/astral round-trips, NUL, invalid Str arity/kinds, negative/out-of-range/surrogate `chr` values, `ArityMismatch` diagnostics, and predicted `memory_cells` limits.
+- **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public octo CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` scalar-conversion builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, builtin history, and immediate next slice, `crates/compiler/guides/frontend.md` builtin list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

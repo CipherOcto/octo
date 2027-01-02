@@ -3484,6 +3484,7 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    families by adding the `methods` generator covering ref/mut-ref struct
    methods, nested struct fields, method return values, and list-backed
    method aggregation across levels 0–3.
+   D557 adds `ord` and `chr` pure meta builtins.
    Quote/splice host expansion and compiler pipeline cache wiring remain
    pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree

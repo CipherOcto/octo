@@ -2578,6 +2578,8 @@ pub enum MetaBuiltin {
     Enumerate,
     Transpose,
     Intersperse,
+    Ord,
+    Chr,
 }
 
 impl MetaBuiltin {
@@ -2658,6 +2660,8 @@ impl MetaBuiltin {
             MetaBuiltin::Enumerate => "enumerate",
             MetaBuiltin::Transpose => "transpose",
             MetaBuiltin::Intersperse => "intersperse",
+            MetaBuiltin::Ord => "ord",
+            MetaBuiltin::Chr => "chr",
         }
     }
 
@@ -2701,7 +2705,9 @@ impl MetaBuiltin {
             | MetaBuiltin::IsSorted
             | MetaBuiltin::IsSortedDesc
             | MetaBuiltin::Enumerate
-            | MetaBuiltin::Transpose => 1,
+            | MetaBuiltin::Transpose
+            | MetaBuiltin::Ord
+            | MetaBuiltin::Chr => 1,
             MetaBuiltin::Min
             | MetaBuiltin::Max
             | MetaBuiltin::Contains
@@ -3121,6 +3127,8 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "enumerate" => Ok(MetaBuiltin::Enumerate),
         "transpose" => Ok(MetaBuiltin::Transpose),
         "intersperse" => Ok(MetaBuiltin::Intersperse),
+        "ord" => Ok(MetaBuiltin::Ord),
+        "chr" => Ok(MetaBuiltin::Chr),
         "is_sorted" => Ok(MetaBuiltin::IsSorted),
         "is_sorted_desc" => Ok(MetaBuiltin::IsSortedDesc),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
@@ -4257,6 +4265,44 @@ impl<'a> MetaEvaluator<'a> {
                 }
                 _ => Err(self.type_error("`intersperse` requires a List and any value")),
             },
+            MetaBuiltin::Ord => match &values[0] {
+                MetaValue::Str(text) => {
+                    let mut chars = text.chars();
+                    let Some(ch) = chars.next() else {
+                        return Err(
+                            self.type_error("`ord` requires a single-character Str operand")
+                        );
+                    };
+                    if chars.next().is_some() {
+                        return Err(
+                            self.type_error("`ord` requires a single-character Str operand")
+                        );
+                    }
+                    Ok(MetaValue::Int(i64::from(ch as u32)))
+                }
+                _ => Err(self.type_error("`ord` requires a single-character Str operand")),
+            },
+            MetaBuiltin::Chr => {
+                match &values[0] {
+                    MetaValue::Int(code) => {
+                        let Ok(code) = u32::try_from(*code) else {
+                            return Err(self
+                                .type_error("`chr` requires a valid Unicode scalar Int operand"));
+                        };
+                        let Some(ch) = char::from_u32(code) else {
+                            return Err(self
+                                .type_error("`chr` requires a valid Unicode scalar Int operand"));
+                        };
+                        let value = MetaValue::Str(ch.to_string());
+                        let predicted = value.cell_count();
+                        if self.memory_cells.saturating_add(predicted) > self.limits.memory_cells {
+                            return Err(self.limit_error(MetaLimit::MemoryCells));
+                        }
+                        Ok(value)
+                    }
+                    _ => Err(self.type_error("`chr` requires a valid Unicode scalar Int operand")),
+                }
+            }
             MetaBuiltin::ToStr => match &values[0] {
                 MetaValue::Int(value) => Ok(MetaValue::Str(value.to_string())),
                 MetaValue::Bool(value) => Ok(MetaValue::Str(
@@ -10102,6 +10148,77 @@ mod tests {
     }
 
     #[test]
+    fn meta_ord_and_chr_builtins() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let text = |value: &str| MetaExpr::Str(value.to_string());
+        for (source, code) in [("A", 65), ("\u{e9}", 233), ("\u{1F600}", 128512)] {
+            assert_eq!(
+                call(MetaBuiltin::Ord, vec![text(source)]).expect("ord result"),
+                MetaValue::Int(code),
+                "ord {source:?}"
+            );
+            assert_eq!(
+                call(MetaBuiltin::Chr, vec![MetaExpr::Int(code)]).expect("chr result"),
+                MetaValue::Str(source.to_string()),
+                "chr {code}"
+            );
+        }
+        assert_eq!(
+            call(MetaBuiltin::Chr, vec![MetaExpr::Int(0)]).expect("chr nul"),
+            MetaValue::Str("\u{0}".to_string())
+        );
+        for bad in [
+            text(""),
+            text("ab"),
+            MetaExpr::Int(65),
+            MetaExpr::Bool(true),
+        ] {
+            let error = call(MetaBuiltin::Ord, vec![bad]).unwrap_err();
+            assert!(matches!(error, MetaError::TypeMismatch { .. }));
+            assert!(error.render().contains("ord"));
+        }
+        for bad in [
+            MetaExpr::Int(-1),
+            MetaExpr::Int(0x11_0000),
+            MetaExpr::Int(0xD800),
+            text("A"),
+            MetaExpr::Bool(true),
+        ] {
+            let error = call(MetaBuiltin::Chr, vec![bad]).unwrap_err();
+            assert!(matches!(error, MetaError::TypeMismatch { .. }));
+            assert!(error.render().contains("chr"));
+        }
+        for builtin in [MetaBuiltin::Ord, MetaBuiltin::Chr] {
+            for args in [vec![], vec![text("a"), text("b")]] {
+                let error = call(builtin, args).unwrap_err();
+                assert!(matches!(
+                    error,
+                    MetaError::ArityMismatch {
+                        builtin: name,
+                        expected: 1,
+                        ..
+                    } if name == builtin.as_str()
+                ));
+            }
+        }
+        let error = evaluate_meta(
+            &MetaExpr::Builtin {
+                builtin: MetaBuiltin::Chr,
+                args: vec![MetaExpr::Int(65)],
+            },
+            MetaLimits {
+                memory_cells: 2,
+                ..MetaLimits::default()
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(error, MetaError::Limit { .. }));
+        assert!(error.render().contains("memory_cells"));
+    }
+
+    #[test]
     fn meta_range_and_reverse_builtins() {
         let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
             evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
@@ -11720,6 +11837,14 @@ mod tests {
                     MetaExpr::List(vec![MetaExpr::Int(1), MetaExpr::Int(2)]),
                     MetaExpr::Int(0),
                 ],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::Ord,
+                args: vec![MetaExpr::Str("A".to_string())],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::Chr,
+                args: vec![MetaExpr::Int(65)],
             },
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::First,

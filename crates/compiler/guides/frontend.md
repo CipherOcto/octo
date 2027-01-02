@@ -193,8 +193,10 @@
   or trailing affix with predicted memory-cell checking), and `enumerate`
   (List to ordered index-element Tuple list with predicted memory-cell
   checking), and `transpose` (List of equal-length Lists to column Lists with
-  predicted memory-cell checking), and `intersperse` (List plus separator
+  predicted memory-cell checking), `intersperse` (List plus separator
   value inserted between adjacent elements with predicted memory-cell
+  checking), `ord` (single-character Str to Unicode scalar Int), and `chr`
+  (valid Unicode scalar Int to one-character Str with predicted memory-cell
   checking).
   Check
   arity before

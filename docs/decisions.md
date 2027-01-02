@@ -23849,3 +23849,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 702 passing with new `meta_record_key_access_builtins` covering present/absent keys, field and default results including list defaults, type errors, and arity errors; devtool count assertion updated.
 - **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` pure meta builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D533 — Meta `minimum_index`/`maximum_index` builtins — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add pure meta `minimum_index` and `maximum_index` builtins over a homogeneous `List[Int]`, `List[Bool]` (`false` before `true`), or `List[Str]` (UTF-8 byte order) operand, returning the first index of the minimum or maximum element using the same sort ordering as `sort` and `minimum`/`maximum`.
+  - Keep empty-list `IndexOutOfBounds { index: 0, len: 0 }`, arity-before-arguments checking, and deterministic `TypeMismatch` diagnostics naming the builtin with eval stacks for non-list, mixed, and non-primitive operands.
+  - Add canonical `octo-meta-expr-v1` round-trip coverage; no source syntax, resolver/reflection change, evaluator budget change, compiler pipeline hook, or public CLI flag is added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds `MetaBuiltin::MinimumIndex`/`MetaBuiltin::MaximumIndex`, names, arity, decoding, extends the shared extremum evaluation arm to track the first extreme index, adds round-trip entries, and adds a dedicated evaluator unit test.
+- **Tests:** compiler unit tests 703 passing with new `meta_minimum_and_maximum_index_builtins` covering Int, Bool, and Str lists, ties taking the first index, empty lists, type errors, and arity errors; devtool count assertion updated.
+- **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` pure meta builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

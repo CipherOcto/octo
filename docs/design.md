@@ -746,6 +746,12 @@ explicit `E0001` diagnostic and keeps user type names program-global
   returns the value of the named field or a supplied default value when the
   key is absent; non-record or non-`Str` key operands report deterministic
   `TypeMismatch` with eval stacks, keeping arity-before-arguments checking.
+- Pure meta list extremum index builtins (D533): `minimum_index` and
+  `maximum_index` return the first index of the minimum or maximum element of
+  a homogeneous `List[Int]`, `List[Bool]` (`false` before `true`), or
+  `List[Str]` (UTF-8 byte order) operand; empty lists report
+  `IndexOutOfBounds` and non-list, mixed, or non-primitive operands report
+  deterministic `TypeMismatch` diagnostics with eval stacks.
   A repository-only `octo-dev meta-eval <file> <expression>
   [--private]` command (D500) decodes one canonical `octo-meta-expr-v1`
   expression, evaluates it against the file's reflection schema with the

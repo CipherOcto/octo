@@ -154,8 +154,10 @@
   ordering; empty is `IndexOutOfBounds`), `take`/`drop` (List or Str plus Int
   count selecting the first or remaining elements/characters clamped to
   length with predicted memory-cell checking), `has_key` (Record plus Str key
-  presence), and `get_or` (Record, Str key, and default value returning the
-  field value or default).
+  presence), `get_or` (Record, Str key, and default value returning the
+  field value or default), and `minimum_index`/`maximum_index` (first index of
+  the homogeneous List of Int/Bool/Str extreme using sort ordering; empty is
+  `IndexOutOfBounds`).
   Check
   arity before
   evaluating

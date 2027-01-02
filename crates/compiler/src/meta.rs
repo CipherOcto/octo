@@ -2513,6 +2513,8 @@ pub enum MetaBuiltin {
     Drop,
     HasKey,
     GetOr,
+    MinimumIndex,
+    MaximumIndex,
 }
 
 impl MetaBuiltin {
@@ -2563,6 +2565,8 @@ impl MetaBuiltin {
             MetaBuiltin::Drop => "drop",
             MetaBuiltin::HasKey => "has_key",
             MetaBuiltin::GetOr => "get_or",
+            MetaBuiltin::MinimumIndex => "minimum_index",
+            MetaBuiltin::MaximumIndex => "maximum_index",
         }
     }
 
@@ -2590,6 +2594,8 @@ impl MetaBuiltin {
             | MetaBuiltin::Sign
             | MetaBuiltin::Minimum
             | MetaBuiltin::Maximum
+            | MetaBuiltin::MinimumIndex
+            | MetaBuiltin::MaximumIndex
             | MetaBuiltin::First
             | MetaBuiltin::Last => 1,
             MetaBuiltin::Min
@@ -2953,6 +2959,8 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "drop" => Ok(MetaBuiltin::Drop),
         "has_key" => Ok(MetaBuiltin::HasKey),
         "get_or" => Ok(MetaBuiltin::GetOr),
+        "minimum_index" => Ok(MetaBuiltin::MinimumIndex),
+        "maximum_index" => Ok(MetaBuiltin::MaximumIndex),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
     }
 }
@@ -4258,8 +4266,16 @@ impl<'a> MetaEvaluator<'a> {
                 })),
                 _ => Err(self.type_error("`sign` requires an Int operand")),
             },
-            MetaBuiltin::Minimum | MetaBuiltin::Maximum => {
+            MetaBuiltin::Minimum
+            | MetaBuiltin::Maximum
+            | MetaBuiltin::MinimumIndex
+            | MetaBuiltin::MaximumIndex => {
                 let name = builtin.as_str();
+                let is_index = matches!(
+                    builtin,
+                    MetaBuiltin::MinimumIndex | MetaBuiltin::MaximumIndex
+                );
+                let is_min = matches!(builtin, MetaBuiltin::Minimum | MetaBuiltin::MinimumIndex);
                 let message = format!("`{name}` requires a homogeneous List of Int, Bool, or Str");
                 let MetaValue::List(items) = &values[0] else {
                     return Err(self.type_error(message.clone()));
@@ -4286,19 +4302,25 @@ impl<'a> MetaEvaluator<'a> {
                     }
                 };
                 let mut best = first;
-                for item in items.iter().skip(1) {
+                let mut best_index = 0usize;
+                for (index, item) in items.iter().enumerate().skip(1) {
                     let Some(ordering) = compare(item, best) else {
                         return Err(self.type_error(message.clone()));
                     };
-                    if (matches!(builtin, MetaBuiltin::Minimum)
-                        && ordering == std::cmp::Ordering::Less)
-                        || (matches!(builtin, MetaBuiltin::Maximum)
-                            && ordering == std::cmp::Ordering::Greater)
+                    if (is_min && ordering == std::cmp::Ordering::Less)
+                        || (!is_min && ordering == std::cmp::Ordering::Greater)
                     {
                         best = item;
+                        best_index = index;
                     }
                 }
-                Ok(best.clone())
+                if is_index {
+                    Ok(MetaValue::Int(
+                        i64::try_from(best_index).unwrap_or(i64::MAX),
+                    ))
+                } else {
+                    Ok(best.clone())
+                }
             }
             MetaBuiltin::First | MetaBuiltin::Last => {
                 let name = builtin.as_str();
@@ -6198,6 +6220,97 @@ mod tests {
                     ..
                 } if name == builtin.as_str()
             ));
+        }
+    }
+
+    #[test]
+    fn meta_minimum_and_maximum_index_builtins() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let int_list =
+            |values: &[i64]| MetaExpr::List(values.iter().map(|v| MetaExpr::Int(*v)).collect());
+        assert_eq!(
+            call(
+                MetaBuiltin::MinimumIndex,
+                vec![int_list(&[4, -2, 9, -2, 0])]
+            )
+            .expect("minimum_index ints"),
+            MetaValue::Int(1)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::MaximumIndex,
+                vec![int_list(&[4, -2, 9, -2, 0])]
+            )
+            .expect("maximum_index ints"),
+            MetaValue::Int(2)
+        );
+        assert_eq!(
+            call(MetaBuiltin::MinimumIndex, vec![int_list(&[7, 7])]).expect("minimum_index ties"),
+            MetaValue::Int(0)
+        );
+        assert_eq!(
+            call(MetaBuiltin::MaximumIndex, vec![int_list(&[7, 7])]).expect("maximum_index ties"),
+            MetaValue::Int(0)
+        );
+        let bool_list = MetaExpr::List(vec![
+            MetaExpr::Bool(true),
+            MetaExpr::Bool(false),
+            MetaExpr::Bool(false),
+        ]);
+        assert_eq!(
+            call(MetaBuiltin::MinimumIndex, vec![bool_list.clone()]).expect("minimum_index bools"),
+            MetaValue::Int(1)
+        );
+        assert_eq!(
+            call(MetaBuiltin::MaximumIndex, vec![bool_list]).expect("maximum_index bools"),
+            MetaValue::Int(0)
+        );
+        let str_list = MetaExpr::List(vec![
+            MetaExpr::Str("b".to_string()),
+            MetaExpr::Str("a".to_string()),
+            MetaExpr::Str("c".to_string()),
+            MetaExpr::Str("a".to_string()),
+        ]);
+        assert_eq!(
+            call(MetaBuiltin::MinimumIndex, vec![str_list.clone()]).expect("minimum_index strs"),
+            MetaValue::Int(1)
+        );
+        assert_eq!(
+            call(MetaBuiltin::MaximumIndex, vec![str_list]).expect("maximum_index strs"),
+            MetaValue::Int(2)
+        );
+        for builtin in [MetaBuiltin::MinimumIndex, MetaBuiltin::MaximumIndex] {
+            let error = call(builtin, vec![int_list(&[])]).unwrap_err();
+            assert!(matches!(
+                error,
+                MetaError::IndexOutOfBounds {
+                    index: 0,
+                    len: 0,
+                    ..
+                }
+            ));
+            for bad in [
+                MetaExpr::Int(1),
+                MetaExpr::List(vec![MetaExpr::Int(1), MetaExpr::Str("x".to_string())]),
+                MetaExpr::List(vec![MetaExpr::Tuple(vec![MetaExpr::Int(1)])]),
+            ] {
+                let error = call(builtin, vec![bad]).unwrap_err();
+                assert!(matches!(error, MetaError::TypeMismatch { .. }));
+                assert!(error.render().contains(builtin.as_str()));
+            }
+            for args in [vec![], vec![int_list(&[1]), int_list(&[2])]] {
+                let error = call(builtin, args).unwrap_err();
+                assert!(matches!(
+                    error,
+                    MetaError::ArityMismatch {
+                        builtin: name,
+                        expected: 1,
+                        ..
+                    } if name == builtin.as_str()
+                ));
+            }
         }
     }
 
@@ -8931,6 +9044,14 @@ mod tests {
             },
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::Maximum,
+                args: vec![MetaExpr::List(vec![MetaExpr::Int(3), MetaExpr::Int(-1)])],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::MinimumIndex,
+                args: vec![MetaExpr::List(vec![MetaExpr::Int(3), MetaExpr::Int(-1)])],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::MaximumIndex,
                 args: vec![MetaExpr::List(vec![MetaExpr::Int(3), MetaExpr::Int(-1)])],
             },
             MetaExpr::Builtin {

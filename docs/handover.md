@@ -619,7 +619,8 @@ struct/tuple parameters, reassignment drops, nested list clones, and
 branch-scoped moves, and D537 adds `chunks`/`windows` pure meta builtins,
 and D538 adds the `find_all` pure meta builtin, and D539 adds
 `pad_start`/`pad_end` pure meta builtins, and D540 adds the `bytes` pure meta
-builtin, and D541 adds the `from_bytes` pure meta builtin,
+builtin, and D541 adds the `from_bytes` pure meta builtin, and D542 adds
+member-position meta declaration-metadata queries,
 with no language or semantic change.
 
 The canonical pipeline is:
@@ -634,7 +635,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D541 suite):
+Measured on the current host (2027-01-01, current D542 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -654,7 +655,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 710 |
+| compiler unit tests | 711 |
 | UI cases | 205 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -832,7 +833,9 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   `field_attribute_names`/`field_attribute_args`/
   `variant_attribute_names`/`variant_attribute_args` attribute queries, and
   D521 adds ordered per-method `method_attribute_names`/
-  `method_attribute_args` attribute queries, and
+  `method_attribute_args` attribute queries, and D542 adds ordered per-member
+  `field_lines`/`field_cols`/`variant_lines`/`variant_cols`/`method_lines`/
+  `method_cols` source-position `List[Int]` queries, and
   D503 adds `range` (two Ints to an exclusive ordered Int list after predicted
   memory-cell checking) and `reverse` (Str scalar or List element reversal)
   builtins, and D504 adds `slice` (List plus two Int bounds; invalid bounds
@@ -4010,11 +4013,14 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D541 is the latest recorded slice (added the `from_bytes` pure meta builtin
-decoding a List[Int] of 0..=255 byte values as validated UTF-8 Str with
-predicted memory-cell checking), following D540 (added the `bytes` pure meta
-builtin returning ordered UTF-8 byte values of a Str as an Int list with
-predicted memory-cell checking), following D539 (added `pad_start`/`pad_end` pure meta
+D542 is the latest recorded slice (added `field_lines`/`field_cols`/
+`variant_lines`/`variant_cols`/`method_lines`/`method_cols` member-position
+meta declaration-metadata queries), following D541 (added the `from_bytes`
+pure meta builtin decoding a List[Int] of 0..=255 byte values as validated
+UTF-8 Str with predicted memory-cell checking), following D540 (added the
+`bytes` pure meta builtin returning ordered UTF-8 byte values of a Str as an
+Int list with predicted memory-cell checking), following D539 (added
+`pad_start`/`pad_end` pure meta
 builtins producing left or right padded Str text with repeated fill and
 predicted memory-cell checking), following D538 (added the `find_all` pure
 meta builtin returning ordered non-overlapping Str match byte offsets or

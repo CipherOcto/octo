@@ -101,7 +101,10 @@
   `field_attribute_names`/`field_attribute_args`/
   `variant_attribute_names`/`variant_attribute_args`/
   `method_attribute_names`/`method_attribute_args` per-member attribute
-  queries (`List[List[Str]]`/`List[List[List[Str]]]`, D521). Hide
+  queries (`List[List[Str]]`/`List[List[List[Str]]]`, D521), and
+  `field_lines`/`field_cols`/`variant_lines`/`variant_cols`/`method_lines`/
+  `method_cols` ordered per-member source-position `List[Int]` queries
+  (D542). Hide
   private declarations unless the capability is
   enabled and return `MissingContext` when no schema is supplied.
 - **Meta builtins are closed and arity-checked (D462):** `MetaExpr::Builtin`

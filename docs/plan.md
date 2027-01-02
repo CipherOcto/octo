@@ -1416,7 +1416,9 @@ semantics, tests, and measurements.
      `chunks`/`windows` pure meta builtins, and D538 adds the `find_all`
      pure meta builtin, and D539 adds `pad_start`/`pad_end` pure meta
      builtins, and D540 adds the `bytes` pure meta builtin, and D541 adds the
-     `from_bytes` pure meta builtin.
+     `from_bytes` pure meta builtin, and D542 adds `field_lines`/`field_cols`/
+     `variant_lines`/`variant_cols`/`method_lines`/`method_cols` member-position
+     meta declaration-metadata queries.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

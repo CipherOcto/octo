@@ -2422,6 +2422,12 @@ pub enum MetaDeclField {
     VariantAttributeArgs,
     MethodAttributeNames,
     MethodAttributeArgs,
+    FieldLines,
+    FieldCols,
+    VariantLines,
+    VariantCols,
+    MethodLines,
+    MethodCols,
 }
 
 impl MetaDeclField {
@@ -2461,6 +2467,12 @@ impl MetaDeclField {
             MetaDeclField::VariantAttributeArgs => "variant_attribute_args",
             MetaDeclField::MethodAttributeNames => "method_attribute_names",
             MetaDeclField::MethodAttributeArgs => "method_attribute_args",
+            MetaDeclField::FieldLines => "field_lines",
+            MetaDeclField::FieldCols => "field_cols",
+            MetaDeclField::VariantLines => "variant_lines",
+            MetaDeclField::VariantCols => "variant_cols",
+            MetaDeclField::MethodLines => "method_lines",
+            MetaDeclField::MethodCols => "method_cols",
         }
     }
 }
@@ -2937,6 +2949,12 @@ fn decode_meta_decl_field(text: &str) -> Result<MetaDeclField, MetaExprDecodeErr
         "variant_attribute_args" => Ok(MetaDeclField::VariantAttributeArgs),
         "method_attribute_names" => Ok(MetaDeclField::MethodAttributeNames),
         "method_attribute_args" => Ok(MetaDeclField::MethodAttributeArgs),
+        "field_lines" => Ok(MetaDeclField::FieldLines),
+        "field_cols" => Ok(MetaDeclField::FieldCols),
+        "variant_lines" => Ok(MetaDeclField::VariantLines),
+        "variant_cols" => Ok(MetaDeclField::VariantCols),
+        "method_lines" => Ok(MetaDeclField::MethodLines),
+        "method_cols" => Ok(MetaDeclField::MethodCols),
         other => Err(expr_structure(format!(
             "unknown declaration field `{other}`"
         ))),
@@ -4727,7 +4745,13 @@ impl<'a> MetaEvaluator<'a> {
                 | MetaDeclField::VariantAttributeNames
                 | MetaDeclField::VariantAttributeArgs
                 | MetaDeclField::MethodAttributeNames
-                | MetaDeclField::MethodAttributeArgs,
+                | MetaDeclField::MethodAttributeArgs
+                | MetaDeclField::FieldLines
+                | MetaDeclField::FieldCols
+                | MetaDeclField::VariantLines
+                | MetaDeclField::VariantCols
+                | MetaDeclField::MethodLines
+                | MetaDeclField::MethodCols,
             ) => MetaValue::List(Vec::new()),
             (
                 None,
@@ -4997,6 +5021,42 @@ impl<'a> MetaEvaluator<'a> {
                                 .collect(),
                         )
                     })
+                    .collect(),
+            ),
+            (Some(decl), MetaDeclField::FieldLines) => MetaValue::List(
+                decl.fields
+                    .iter()
+                    .map(|field| MetaValue::Int(i64::from(field.span.line)))
+                    .collect(),
+            ),
+            (Some(decl), MetaDeclField::FieldCols) => MetaValue::List(
+                decl.fields
+                    .iter()
+                    .map(|field| MetaValue::Int(i64::from(field.span.col)))
+                    .collect(),
+            ),
+            (Some(decl), MetaDeclField::VariantLines) => MetaValue::List(
+                decl.variants
+                    .iter()
+                    .map(|variant| MetaValue::Int(i64::from(variant.span.line)))
+                    .collect(),
+            ),
+            (Some(decl), MetaDeclField::VariantCols) => MetaValue::List(
+                decl.variants
+                    .iter()
+                    .map(|variant| MetaValue::Int(i64::from(variant.span.col)))
+                    .collect(),
+            ),
+            (Some(decl), MetaDeclField::MethodLines) => MetaValue::List(
+                decl.methods
+                    .iter()
+                    .map(|method| MetaValue::Int(i64::from(method.span.line)))
+                    .collect(),
+            ),
+            (Some(decl), MetaDeclField::MethodCols) => MetaValue::List(
+                decl.methods
+                    .iter()
+                    .map(|method| MetaValue::Int(i64::from(method.span.col)))
                     .collect(),
             ),
         };
@@ -9757,6 +9817,36 @@ mod tests {
                 kind: Some(DeclKind::Impl),
                 field: MetaDeclField::MethodAttributeArgs,
             },
+            MetaExpr::Decl {
+                name: "Point".to_string(),
+                kind: Some(DeclKind::Struct),
+                field: MetaDeclField::FieldLines,
+            },
+            MetaExpr::Decl {
+                name: "Point".to_string(),
+                kind: Some(DeclKind::Struct),
+                field: MetaDeclField::FieldCols,
+            },
+            MetaExpr::Decl {
+                name: "Shape".to_string(),
+                kind: Some(DeclKind::Enum),
+                field: MetaDeclField::VariantLines,
+            },
+            MetaExpr::Decl {
+                name: "Shape".to_string(),
+                kind: Some(DeclKind::Enum),
+                field: MetaDeclField::VariantCols,
+            },
+            MetaExpr::Decl {
+                name: "Named".to_string(),
+                kind: Some(DeclKind::Trait),
+                field: MetaDeclField::MethodLines,
+            },
+            MetaExpr::Decl {
+                name: "Named".to_string(),
+                kind: Some(DeclKind::Trait),
+                field: MetaDeclField::MethodCols,
+            },
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::Len,
                 args: vec![MetaExpr::List(Vec::new())],
@@ -10872,6 +10962,113 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(overflow, MetaError::ArithmeticOverflow { .. }));
+    }
+
+    #[test]
+    fn meta_member_position_queries() {
+        let program = parse(
+            "module app\n\npub struct Point:\n    x: Int\n    y: Bool\n\npub enum Shape:\n    Dot\n    Line(Int, Int)\n\npub trait Named:\n    def name(self: ref Self) -> Int:\n",
+        );
+        let schema = reflect_program(&program, program.module.as_ref().map(|m| m.name.as_str()));
+        let context = MetaContext {
+            schema: Some(&schema),
+            capabilities: MetaCapabilities::default(),
+        };
+        let eval = |name: &str, kind: Option<DeclKind>, field: MetaDeclField| {
+            evaluate_meta_with_context(
+                &MetaExpr::Decl {
+                    name: name.to_string(),
+                    kind,
+                    field,
+                },
+                &context,
+                MetaLimits::default(),
+            )
+            .expect("query evaluates")
+        };
+        let ints = |values: &[u32]| {
+            MetaValue::List(
+                values
+                    .iter()
+                    .map(|value| MetaValue::Int(i64::from(*value)))
+                    .collect(),
+            )
+        };
+        let point = schema
+            .declarations
+            .iter()
+            .find(|decl| decl.name == "Point")
+            .expect("Point is reflected");
+        let point_lines: Vec<u32> = point.fields.iter().map(|field| field.span.line).collect();
+        let point_cols: Vec<u32> = point.fields.iter().map(|field| field.span.col).collect();
+        assert_eq!(
+            eval("Point", Some(DeclKind::Struct), MetaDeclField::FieldLines),
+            ints(&point_lines)
+        );
+        assert_eq!(
+            eval("Point", Some(DeclKind::Struct), MetaDeclField::FieldCols),
+            ints(&point_cols)
+        );
+        let shape = schema
+            .declarations
+            .iter()
+            .find(|decl| decl.name == "Shape")
+            .expect("Shape is reflected");
+        let variant_lines: Vec<u32> = shape
+            .variants
+            .iter()
+            .map(|variant| variant.span.line)
+            .collect();
+        let variant_cols: Vec<u32> = shape
+            .variants
+            .iter()
+            .map(|variant| variant.span.col)
+            .collect();
+        assert_eq!(
+            eval("Shape", Some(DeclKind::Enum), MetaDeclField::VariantLines),
+            ints(&variant_lines)
+        );
+        assert_eq!(
+            eval("Shape", Some(DeclKind::Enum), MetaDeclField::VariantCols),
+            ints(&variant_cols)
+        );
+        let named = schema
+            .declarations
+            .iter()
+            .find(|decl| decl.name == "Named")
+            .expect("Named is reflected");
+        let method_lines: Vec<u32> = named
+            .methods
+            .iter()
+            .map(|method| method.span.line)
+            .collect();
+        let method_cols: Vec<u32> = named.methods.iter().map(|method| method.span.col).collect();
+        assert_eq!(
+            eval("Named", Some(DeclKind::Trait), MetaDeclField::MethodLines),
+            ints(&method_lines)
+        );
+        assert_eq!(
+            eval("Named", Some(DeclKind::Trait), MetaDeclField::MethodCols),
+            ints(&method_cols)
+        );
+        assert_eq!(
+            eval("Point", Some(DeclKind::Struct), MetaDeclField::VariantLines),
+            MetaValue::List(Vec::new())
+        );
+        assert_eq!(
+            eval("Shape", Some(DeclKind::Enum), MetaDeclField::MethodLines),
+            MetaValue::List(Vec::new())
+        );
+        for field in [
+            MetaDeclField::FieldLines,
+            MetaDeclField::FieldCols,
+            MetaDeclField::VariantLines,
+            MetaDeclField::VariantCols,
+            MetaDeclField::MethodLines,
+            MetaDeclField::MethodCols,
+        ] {
+            assert_eq!(eval("Nope", None, field), MetaValue::List(Vec::new()));
+        }
     }
 
     #[test]

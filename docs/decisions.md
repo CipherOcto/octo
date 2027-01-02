@@ -23948,3 +23948,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 710 passing with new `meta_from_bytes_builtin` covering ASCII bytes, UTF-8 bytes, empty lists, out-of-range and non-Int elements, invalid UTF-8, non-list operands, arity errors, and memory-cell limit rejection; devtool count assertion updated.
 - **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` pure meta builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D542 — Member-position declaration metadata queries — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add closed `MetaDeclField` member-position queries `field_lines`/`field_cols`, `variant_lines`/`variant_cols`, and `method_lines`/`method_cols` returning ordered `List[Int]` 1-based source line and column lists for each declaration member.
+  - Preserve existing visibility/capability behavior: absent or hidden declarations and memberless declarations return empty lists, and querying without schema context still returns `MissingContext`; add canonical `octo-meta-expr-v1` round-trip coverage.
+  - No source syntax, resolver/reflection schema shape change, evaluator budget change, compiler pipeline hook, or public CLI flag is added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds the six `MetaDeclField` variants, names, decoding, missing-declaration list handling, present-declaration span mapping, round-trip entries, and a dedicated evaluator unit test.
+- **Tests:** compiler unit tests 711 passing with new `meta_member_position_queries` comparing query results to reflected declaration spans for struct fields, enum variants, and trait methods plus empty-list cases; devtool count assertion updated.
+- **Non-goals kept:** no source syntax, resolver/reflection shape change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` declaration metadata section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, metadata-query pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` declaration-query bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

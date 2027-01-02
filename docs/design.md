@@ -792,6 +792,12 @@ explicit `E0001` diagnostic and keeps user type names program-global
   `memory_cells`; non-list operands, out-of-range or non-`Int` elements, and
   invalid UTF-8 report deterministic `TypeMismatch` diagnostics with eval
   stacks.
+- Pure meta member-position queries (D542): declaration-metadata queries
+  `field_lines`/`field_cols`, `variant_lines`/`variant_cols`, and
+  `method_lines`/`method_cols` return ordered `List[Int]` source line and
+  column lists for each declaration member (empty lists when the declaration
+  has no members or is absent), following the existing visibility capability
+  and `MissingContext` rules.
   A repository-only `octo-dev meta-eval <file> <expression>
   [--private]` command (D500) decodes one canonical `octo-meta-expr-v1`
   expression, evaluates it against the file's reflection schema with the

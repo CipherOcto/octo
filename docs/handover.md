@@ -628,7 +628,8 @@ differential fuzzing from twenty-five to twenty-six families with a
 `control` generator covering nested conditionals, early returns, while-loop
 guards with break/continue, method-level branch decisions, and counted
 predicate loops, and D547 adds `split_at`/`lines` pure meta builtins, and
-D548 adds the `sort_desc` pure meta builtin,
+D548 adds the `sort_desc` pure meta builtin, and D549 adds
+`at`/`remove_at` pure meta builtins,
 with no language or semantic change.
 
 The canonical pipeline is:
@@ -643,7 +644,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D548 suite):
+Measured on the current host (2027-01-01, current D549 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -663,7 +664,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 715 |
+| compiler unit tests | 716 |
 | UI cases | 205 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -853,7 +854,11 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   splitting on newline with trailing CR stripped and no final empty line after
   a trailing newline, with predicted memory-cell checking), and D548 adds
   `sort_desc` (descending sorted List of Int/Bool/Str values with predicted
-  memory-cell checking), and
+  memory-cell checking), and D549 adds `at` (List or Str plus Int index to
+  element or one-char Str with out-of-range `IndexOutOfBounds`) and
+  `remove_at` (List or Str plus Int index to value without that element or
+  character with out-of-range `IndexOutOfBounds` and predicted memory-cell
+  checking), and
   D503 adds `range` (two Ints to an exclusive ordered Int list after predicted
   memory-cell checking) and `reverse` (Str scalar or List element reversal)
   builtins, and D504 adds `slice` (List plus two Int bounds; invalid bounds
@@ -4036,9 +4041,11 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D548 is the latest recorded slice (added the `sort_desc` pure meta builtin
-sorting homogeneous Int/Bool/Str lists descending with predicted memory-cell
-checking), following D547 (added `split_at`/`lines` pure meta builtins
+D549 is the latest recorded slice (added `at`/`remove_at` pure meta builtins
+for checked List/Str positional element access and removal), following D548
+(added the `sort_desc` pure meta builtin sorting homogeneous Int/Bool/Str
+lists descending with predicted memory-cell checking), following D547 (added
+`split_at`/`lines` pure meta builtins
 splitting Str or List values into left/right Tuples and Str text into ordered
 newline-separated line lists), following D546 (expanded deterministic
 differential fuzzing from twenty-five to twenty-six families with a `control`

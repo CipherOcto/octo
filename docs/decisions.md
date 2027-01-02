@@ -24025,3 +24025,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 715 passing; dedicated test `meta_sort_desc_builtin` covers Int/Bool/Str descending sorts, duplicates, empty list, `TypeMismatch` and `ArityMismatch` diagnostics, and predicted `memory_cells` limits.
 - **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public octo CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` descending-sort builtin section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, builtin history, and immediate next slice, `crates/compiler/guides/frontend.md` builtin list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D549 — Pure meta `at` and `remove_at` builtins — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add `at(value, index)` over `List` (element count) and `Str` (character index), returning the selected element or one-character `Str` and reporting `IndexOutOfBounds` for negative or greater-than-or-equal indices.
+  - Add `remove_at(value, index)` over `List` and `Str`, returning a new value with the selected element or character removed, reporting the same `IndexOutOfBounds` for invalid indices and checking predicted `memory_cells`.
+  - Both keep arity-before-arguments checking and report deterministic `TypeMismatch` diagnostics with eval stacks for invalid operand kinds; no source syntax, resolver/reflection, evaluator budget, compiler pipeline, or language CLI change is added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds `MetaBuiltin::At`/`RemoveAt`, names, arities, canonical decoding, evaluator arms with bounds and predicted memory-cell checks, canonical round-trip expression entries, and a dedicated test; `crates/devtool/tests/devtool.rs` updates the compiler unit-test count.
+- **Tests:** compiler unit tests 716 passing; dedicated test `meta_at_and_remove_at_builtins` covers List/Str access and removal, Unicode char indexing, boundary `IndexOutOfBounds` diagnostics, `TypeMismatch` and `ArityMismatch` diagnostics, and predicted `memory_cells` limits.
+- **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public octo CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` positional-access builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, builtin history, and immediate next slice, `crates/compiler/guides/frontend.md` builtin list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

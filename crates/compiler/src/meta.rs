@@ -2567,6 +2567,8 @@ pub enum MetaBuiltin {
     Between,
     SplitAt,
     Lines,
+    At,
+    RemoveAt,
 }
 
 impl MetaBuiltin {
@@ -2636,6 +2638,8 @@ impl MetaBuiltin {
             MetaBuiltin::Between => "between",
             MetaBuiltin::SplitAt => "split_at",
             MetaBuiltin::Lines => "lines",
+            MetaBuiltin::At => "at",
+            MetaBuiltin::RemoveAt => "remove_at",
         }
     }
 
@@ -2697,7 +2701,9 @@ impl MetaBuiltin {
             | MetaBuiltin::Windows
             | MetaBuiltin::FindAll
             | MetaBuiltin::Compare
-            | MetaBuiltin::SplitAt => 2,
+            | MetaBuiltin::SplitAt
+            | MetaBuiltin::At
+            | MetaBuiltin::RemoveAt => 2,
             MetaBuiltin::Replace
             | MetaBuiltin::Slice
             | MetaBuiltin::Clamp
@@ -3079,6 +3085,8 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "between" => Ok(MetaBuiltin::Between),
         "split_at" => Ok(MetaBuiltin::SplitAt),
         "lines" => Ok(MetaBuiltin::Lines),
+        "at" => Ok(MetaBuiltin::At),
+        "remove_at" => Ok(MetaBuiltin::RemoveAt),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
     }
 }
@@ -3961,6 +3969,83 @@ impl<'a> MetaEvaluator<'a> {
                     Ok(MetaValue::List(lines))
                 }
                 _ => Err(self.type_error("`lines` requires a Str operand")),
+            },
+            MetaBuiltin::At => match (&values[0], &values[1]) {
+                (MetaValue::List(items), MetaValue::Int(index)) => {
+                    let len = items.len();
+                    let len_i = i64::try_from(len).unwrap_or(i64::MAX);
+                    if *index < 0 || *index >= len_i {
+                        return Err(MetaError::IndexOutOfBounds {
+                            index: *index,
+                            len,
+                            stack: self.stack.clone(),
+                        });
+                    }
+                    let position = usize::try_from(*index).unwrap_or(0);
+                    Ok(items[position].clone())
+                }
+                (MetaValue::Str(text), MetaValue::Int(index)) => {
+                    let len = text.chars().count();
+                    let len_i = i64::try_from(len).unwrap_or(i64::MAX);
+                    if *index < 0 || *index >= len_i {
+                        return Err(MetaError::IndexOutOfBounds {
+                            index: *index,
+                            len,
+                            stack: self.stack.clone(),
+                        });
+                    }
+                    let position = usize::try_from(*index).unwrap_or(0);
+                    let ch = text.chars().nth(position).expect("validated index");
+                    Ok(MetaValue::Str(ch.to_string()))
+                }
+                _ => Err(self.type_error("`at` requires a List or Str and an Int index")),
+            },
+            MetaBuiltin::RemoveAt => match (&values[0], &values[1]) {
+                (MetaValue::List(items), MetaValue::Int(index)) => {
+                    let len = items.len();
+                    let len_i = i64::try_from(len).unwrap_or(i64::MAX);
+                    if *index < 0 || *index >= len_i {
+                        return Err(MetaError::IndexOutOfBounds {
+                            index: *index,
+                            len,
+                            stack: self.stack.clone(),
+                        });
+                    }
+                    let position = usize::try_from(*index).unwrap_or(0);
+                    let mut remaining = items.clone();
+                    remaining.remove(position);
+                    let value = MetaValue::List(remaining);
+                    let predicted = value.cell_count();
+                    if self.memory_cells.saturating_add(predicted) > self.limits.memory_cells {
+                        return Err(self.limit_error(MetaLimit::MemoryCells));
+                    }
+                    Ok(value)
+                }
+                (MetaValue::Str(text), MetaValue::Int(index)) => {
+                    let len = text.chars().count();
+                    let len_i = i64::try_from(len).unwrap_or(i64::MAX);
+                    if *index < 0 || *index >= len_i {
+                        return Err(MetaError::IndexOutOfBounds {
+                            index: *index,
+                            len,
+                            stack: self.stack.clone(),
+                        });
+                    }
+                    let position = usize::try_from(*index).unwrap_or(0);
+                    let value = MetaValue::Str(
+                        text.chars()
+                            .enumerate()
+                            .filter(|(at, _)| *at != position)
+                            .map(|(_, ch)| ch)
+                            .collect(),
+                    );
+                    let predicted = value.cell_count();
+                    if self.memory_cells.saturating_add(predicted) > self.limits.memory_cells {
+                        return Err(self.limit_error(MetaLimit::MemoryCells));
+                    }
+                    Ok(value)
+                }
+                _ => Err(self.type_error("`remove_at` requires a List or Str and an Int index")),
             },
             MetaBuiltin::ToStr => match &values[0] {
                 MetaValue::Int(value) => Ok(MetaValue::Str(value.to_string())),
@@ -9142,6 +9227,165 @@ mod tests {
     }
 
     #[test]
+    fn meta_at_and_remove_at_builtins() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let int_list =
+            |values: &[i64]| MetaExpr::List(values.iter().map(|v| MetaExpr::Int(*v)).collect());
+        let int_values =
+            |values: &[i64]| MetaValue::List(values.iter().map(|v| MetaValue::Int(*v)).collect());
+        assert_eq!(
+            call(
+                MetaBuiltin::At,
+                vec![int_list(&[4, 5, 6]), MetaExpr::Int(0)]
+            )
+            .expect("at list"),
+            MetaValue::Int(4)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::At,
+                vec![int_list(&[4, 5, 6]), MetaExpr::Int(2)]
+            )
+            .expect("at list"),
+            MetaValue::Int(6)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::At,
+                vec![MetaExpr::Str("caf\u{e9}".to_string()), MetaExpr::Int(3)]
+            )
+            .expect("at unicode text"),
+            MetaValue::Str("\u{e9}".to_string())
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::At,
+                vec![MetaExpr::Str("abc".to_string()), MetaExpr::Int(0)]
+            )
+            .expect("at text"),
+            MetaValue::Str("a".to_string())
+        );
+        for builtin in [MetaBuiltin::At, MetaBuiltin::RemoveAt] {
+            for (args, index, len) in [
+                (vec![int_list(&[1, 2]), MetaExpr::Int(-1)], -1, 2usize),
+                (vec![int_list(&[1, 2]), MetaExpr::Int(2)], 2, 2usize),
+                (
+                    vec![MetaExpr::Str("caf\u{e9}".to_string()), MetaExpr::Int(4)],
+                    4,
+                    4usize,
+                ),
+            ] {
+                let error = call(builtin, args).unwrap_err();
+                assert!(
+                    matches!(
+                        error,
+                        MetaError::IndexOutOfBounds {
+                            index: got_index,
+                            len: got_len,
+                            ..
+                        } if got_index == index && got_len == len
+                    ),
+                    "{} bounds",
+                    builtin.as_str()
+                );
+            }
+            for args in [
+                vec![MetaExpr::Int(1), MetaExpr::Int(0)],
+                vec![int_list(&[1]), MetaExpr::Str("0".to_string())],
+            ] {
+                let error = call(builtin, args).unwrap_err();
+                assert!(matches!(error, MetaError::TypeMismatch { .. }));
+                assert!(error.render().contains(builtin.as_str()));
+            }
+            for args in [
+                vec![int_list(&[1])],
+                vec![int_list(&[1]), MetaExpr::Int(0), MetaExpr::Int(1)],
+            ] {
+                let error = call(builtin, args).unwrap_err();
+                assert!(matches!(
+                    error,
+                    MetaError::ArityMismatch {
+                        builtin: name,
+                        expected: 2,
+                        ..
+                    } if name == builtin.as_str()
+                ));
+            }
+        }
+        assert_eq!(
+            call(
+                MetaBuiltin::RemoveAt,
+                vec![int_list(&[1, 2, 3]), MetaExpr::Int(0)]
+            )
+            .expect("remove first"),
+            int_values(&[2, 3])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::RemoveAt,
+                vec![int_list(&[1, 2, 3]), MetaExpr::Int(2)]
+            )
+            .expect("remove last"),
+            int_values(&[1, 2])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::RemoveAt,
+                vec![int_list(&[7]), MetaExpr::Int(0)]
+            )
+            .expect("remove only"),
+            int_values(&[])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::RemoveAt,
+                vec![MetaExpr::Str("abc".to_string()), MetaExpr::Int(1)]
+            )
+            .expect("remove text"),
+            MetaValue::Str("ac".to_string())
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::RemoveAt,
+                vec![MetaExpr::Str("caf\u{e9}".to_string()), MetaExpr::Int(3)]
+            )
+            .expect("remove unicode text"),
+            MetaValue::Str("caf".to_string())
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::RemoveAt,
+                vec![MetaExpr::Str("x".to_string()), MetaExpr::Int(0)]
+            )
+            .expect("remove only char"),
+            MetaValue::Str(String::new())
+        );
+        for (builtin, args) in [
+            (
+                MetaBuiltin::RemoveAt,
+                vec![int_list(&[1]), MetaExpr::Int(0)],
+            ),
+            (
+                MetaBuiltin::RemoveAt,
+                vec![MetaExpr::Str("a".to_string()), MetaExpr::Int(0)],
+            ),
+        ] {
+            let error = evaluate_meta(
+                &MetaExpr::Builtin { builtin, args },
+                MetaLimits {
+                    memory_cells: 2,
+                    ..MetaLimits::default()
+                },
+            )
+            .unwrap_err();
+            assert!(matches!(error, MetaError::Limit { .. }));
+            assert!(error.render().contains("memory_cells"));
+        }
+    }
+
+    #[test]
     fn meta_range_and_reverse_builtins() {
         let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
             evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
@@ -10698,6 +10942,14 @@ mod tests {
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::Lines,
                 args: vec![MetaExpr::Str("a\nb".to_string())],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::At,
+                args: vec![MetaExpr::List(vec![MetaExpr::Int(1)]), MetaExpr::Int(0)],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::RemoveAt,
+                args: vec![MetaExpr::List(vec![MetaExpr::Int(1)]), MetaExpr::Int(0)],
             },
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::First,

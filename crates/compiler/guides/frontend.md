@@ -181,7 +181,11 @@
   `lines` (Str to ordered line list splitting on newline with trailing CR
   stripped and no final empty line after a trailing newline, with predicted
   memory-cell checking), and `sort_desc` (List of Int, Bool, or Str values to
-  a new descending list with predicted memory-cell checking).
+  a new descending list with predicted memory-cell checking), `at` (List or
+  Str plus Int index to element or one-char Str with out-of-range
+  `IndexOutOfBounds`), and `remove_at` (List or Str plus Int index to value
+  without that element/character with out-of-range `IndexOutOfBounds` and
+  predicted memory-cell checking).
   Check
   arity before
   evaluating

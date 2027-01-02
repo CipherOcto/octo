@@ -822,6 +822,13 @@ explicit `E0001` diagnostic and keeps user type names program-global
   numeric, `false`-before-`true`, or UTF-8 byte ordering, checking predicted
   `memory_cells` and reporting deterministic `TypeMismatch` diagnostics with
   eval stacks for non-list or mixed-kind operands.
+- Pure meta positional access builtins (D549): `at` takes a `List` or `Str`
+  and an `Int` index and returns the element or one-character `Str` at that
+  position, reporting `IndexOutOfBounds` for negative or greater-than-or-equal
+  indices, and `remove_at` returns a new `List` or `Str` without the element or
+  character at that same checked position while checking predicted
+  `memory_cells`; invalid operand kinds report deterministic `TypeMismatch`
+  diagnostics with eval stacks.
 - A repository-only `octo-dev meta-eval <file> <expression>
   [--private] [--cached]` command (D500, D544) decodes one canonical
   `octo-meta-expr-v1` expression, evaluates it against the file's reflection

@@ -3440,6 +3440,11 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    D527 extends `replace` to `List` operands with structural from/to
    replacement.
    D528 extends `minimum` and `maximum` to homogeneous `Bool` and `Str` lists.
+   D529 expands deterministic fuzzing from twenty-three to twenty-four
+   families by adding the `lists` generator covering `List[Int]` literals,
+   empty lists, length/indexing/loops, `mut ref` element writes, nested list
+   rows, max-index scans, end swaps, row sums, list cloning, and `List[Str]`
+   loops across levels 0–3.
    Quote/splice host expansion and compiler pipeline cache wiring remain
    pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree

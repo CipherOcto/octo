@@ -604,7 +604,10 @@ operands, ratio classification, bounded loop accumulation, and compound
 assignments, and D526 adds `trim_start`/`trim_end` pure meta builtins, and
 D527 extends `replace` pure meta builtin to `List` operands, and D528
 extends `minimum`/`maximum` pure meta builtins to `Bool` and `Str` lists,
-with no language or semantic change.
+and D529 expands deterministic differential fuzzing from twenty-three to
+twenty-four families with a `lists` generator covering list literals, empty
+lists, element writes, nested rows, max-index scans, swaps, row sums, clones,
+and `List[Str]` loops, with no language or semantic change.
 
 The canonical pipeline is:
 
@@ -618,7 +621,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D528 suite):
+Measured on the current host (2027-01-01, current D529 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -3666,12 +3669,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   passed through `apply_constant_list_write`. Parameter-backed nested list
   element conflict shapes remain conservative `unknown`.
 - **Differential-fuzz families
-  (D405/D450/D451/D457/D464/D468/D471/D474/D478/D485/D487/D489/D491/D492/D506/D518/D525):**
-  `FuzzFamily::ALL` now has twenty-three deterministic families (`scalar`,
+  (D405/D450/D451/D457/D464/D468/D471/D474/D478/D485/D487/D489/D491/D492/D506/D518/D525/D529):**
+  `FuzzFamily::ALL` now has twenty-four deterministic families (`scalar`,
   `structs`, `enums`, `generics`, `contracts`, `traits`, `patterns`,
   `aggregates`, `parallel`, `nested`, `strings`, `tuples`, `vectors`, `loops`,
   `operators`, `refs`, `recursion`, `booleans`, `constants`, `bindings`,
-  `comparisons`, `mixed`, `arithmetic`);
+  `comparisons`, `mixed`, `arithmetic`, `lists`);
   keep
   generators valid for
   every level and seed, keep `octo-fuzz-v1` token parsing and the expanded
@@ -3724,7 +3727,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   operands; the `arithmetic` generator (D525) covers integer
   division/remainder tuples, mixed-precedence arithmetic, signed expressions
   with negative operands, ratio classification, bounded loop accumulation,
-  and compound `+=`/`*=` assignments with small nonzero divisors.
+  and compound `+=`/`*=` assignments with small nonzero divisors; the
+  `lists` generator (D529) covers `List[Int]` literals, empty lists,
+  length/indexing/loops, `mut ref` element writes, fallbacks on empty lists,
+  nested list rows with clones, max-index scans over positive and negative
+  values, end swaps, row sums, list clones, and `List[Str]` loops with small
+  operands.
 - **Nested enum-shaped `Str`/`Option[Str]` side pitfalls (D452):** keep
   `OptionStrResult`/`OptionStrResultOption` class arms before generic
   enum-shaped `EnumOption`/`EnumResult` arms in `abi.rs`, `machine_ir.rs`,
@@ -3966,9 +3974,14 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D528 is the latest recorded slice (extended `minimum`/`maximum` pure meta
-builtins to homogeneous `List[Bool]` and `List[Str]` operands using `sort`
-ordering), following D527 (extended `replace` pure meta builtin to `List`
+D529 is the latest recorded slice (expanded deterministic differential
+fuzzing from twenty-three to twenty-four families with a `lists` generator
+covering list literals, empty lists, length/indexing/loops, `mut ref` element
+writes, nested list rows, max-index scans, end swaps, row sums, list clones,
+and `List[Str]` loops), following D528 (extended `minimum`/`maximum` pure
+meta builtins to homogeneous `List[Bool]` and `List[Str]` operands using
+`sort` ordering), following D527 (extended `replace` pure meta builtin to
+`List`
 operands replacing structurally equal elements with a replacement value after
 predicted memory-cell checking), following D526 (`trim_start`/`trim_end` pure
 meta builtins stripping leading-only or trailing-only Unicode whitespace

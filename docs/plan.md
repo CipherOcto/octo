@@ -1400,7 +1400,11 @@ semantics, tests, and measurements.
      bounded loop accumulation, and compound assignments, and D526 adds
      `trim_start` and `trim_end` pure meta builtins, and D527 extends
      `replace` pure meta builtin to `List` operands, and D528 extends
-     `minimum`/`maximum` pure meta builtins to `Bool` and `Str` lists.
+     `minimum`/`maximum` pure meta builtins to `Bool` and `Str` lists, and
+     D529 expands deterministic differential fuzzing from twenty-three to
+     twenty-four families with a `lists` generator covering list literals,
+     empty lists, element writes, nested rows, max-index scans, swaps, row
+     sums, clones, and `List[Str]` loops.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

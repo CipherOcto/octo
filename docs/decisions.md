@@ -23805,3 +23805,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 700 passing; `meta::tests::meta_minimum_and_maximum_list_builtins` now covers Int, Str, and Bool lists plus mixed/unsupported-element type errors, empty lists, non-list operands, and arity errors.
 - **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` pure meta builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D529 — Lists differential fuzz family — 2027-01-01 — accepted
+
+- **Decision:**
+  - Expand deterministic differential fuzzing from twenty-three to twenty-four families by adding the `lists` generator (salt `0x1157_1157_c0de_1157`), covering `List[Int]` literals, empty lists, length/indexing/loops, `mut ref` element writes, empty-list fallbacks, nested list rows with clones, max-index scans over positive and negative values, end swaps, row sums, list cloning, and `List[Str]` loops across levels 0–3.
+  - Keep `octo-fuzz-v1` replay tokens, family ordering/name/salt synchronization, the unknown-family error list, level-scoped source growth, and deterministic compilation across seeds.
+  - No new language feature, source syntax, compiler pipeline change, runtime/backend/ABI/interface change, or public CLI flag is added.
+- **Implementation:** `crates/devtool/src/lib.rs` adds the `Lists` variant, `ALL` entry, name/salt arms, error list entry, dispatch arm, `generate_lists_family` generator, and `FuzzCase::parse` assertion; `crates/devtool/tests/devtool.rs` adds the `octo-fuzz-v1:59:0:lists:3` replay token to the differential-fuzz family coverage test.
+- **Tests:** compiler unit tests 700 passing unchanged; `octo-dev` library tests pass including deterministic level growth and compile coverage across all twenty-four families/seeds, devtool integration tests pass with the new replay token, and `octo-dev differential-fuzz --replay octo-fuzz-v1:59:0:lists:3` matches across engines.
+- **Non-goals kept:** no new language feature, no source syntax, no resolver/reflection/derive/quote/splice change, no compiler pipeline change, no runtime/backend/ABI/interface change, no public CLI flag, and no copied reference-repository code.
+- **Canonical docs:** `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/devtool/guides/tooling.md` differential-fuzz paragraph, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

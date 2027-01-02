@@ -1891,10 +1891,11 @@ enum FuzzFamily {
     Comparisons,
     Mixed,
     Arithmetic,
+    Lists,
 }
 
 impl FuzzFamily {
-    const ALL: [FuzzFamily; 23] = [
+    const ALL: [FuzzFamily; 24] = [
         FuzzFamily::Scalar,
         FuzzFamily::Structs,
         FuzzFamily::Enums,
@@ -1918,6 +1919,7 @@ impl FuzzFamily {
         FuzzFamily::Comparisons,
         FuzzFamily::Mixed,
         FuzzFamily::Arithmetic,
+        FuzzFamily::Lists,
     ];
 
     fn name(self) -> &'static str {
@@ -1945,6 +1947,7 @@ impl FuzzFamily {
             FuzzFamily::Comparisons => "comparisons",
             FuzzFamily::Mixed => "mixed",
             FuzzFamily::Arithmetic => "arithmetic",
+            FuzzFamily::Lists => "lists",
         }
     }
 
@@ -1977,6 +1980,7 @@ impl FuzzFamily {
             FuzzFamily::Comparisons => 0x0bad_f00d_cafe_beef,
             FuzzFamily::Mixed => 0x0c0f_fee0_dead_1111,
             FuzzFamily::Arithmetic => 0xa11c_e5a1_7b0d_c0de,
+            FuzzFamily::Lists => 0x1157_1157_c0de_1157,
         }
     }
 }
@@ -2019,7 +2023,7 @@ impl FuzzCase {
             .map_err(|_| format!("invalid fuzz replay index `{}` in `{token}`", parts[2]))?;
         let family = FuzzFamily::parse(parts[3]).ok_or_else(|| {
             format!(
-                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel, nested, strings, tuples, vectors, loops, operators, refs, recursion, booleans, constants, bindings, comparisons, mixed, arithmetic)",
+                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel, nested, strings, tuples, vectors, loops, operators, refs, recursion, booleans, constants, bindings, comparisons, mixed, arithmetic, lists)",
                 parts[3]
             )
         })?;
@@ -2374,6 +2378,7 @@ fn generate_case_source(case: &FuzzCase) -> String {
         FuzzFamily::Comparisons => generate_comparisons_family(&mut rng, case.level),
         FuzzFamily::Mixed => generate_mixed_family(&mut rng, case.level),
         FuzzFamily::Arithmetic => generate_arithmetic_family(&mut rng, case.level),
+        FuzzFamily::Lists => generate_lists_family(&mut rng, case.level),
     }
 }
 
@@ -3199,6 +3204,55 @@ fn generate_arithmetic_family(rng: &mut FuzzRng, level: u32) -> String {
         let _ = writeln!(
             out,
             "    print(accumulate(a, d, b))\n    print(accumulate(0 - a, d, b))\n    total = a\n    total += b\n    total *= c\n    print(total)"
+        );
+    }
+    out
+}
+
+fn generate_lists_family(rng: &mut FuzzRng, level: u32) -> String {
+    let x = rng.below(9) + 1;
+    let y = rng.below(9) + 1;
+    let z = rng.below(5) + 1;
+    let w = rng.below(4) + 1;
+    let mut out = String::new();
+    out.push_str(
+        "def sum_list(xs: ref List[Int]) -> Int:\n    total = 0\n    for i in 0..len(xs):\n        total = total + xs[i]\n    return total\n\ndef list_len(xs: ref List[Int]) -> Int:\n    return len(xs)\n",
+    );
+    if level >= 1 {
+        out.push_str(
+            "\ndef set_at(xs: mut ref List[Int], i: Int, v: Int) -> None:\n    xs[i] = v\n\ndef first_or(xs: ref List[Int], fallback: Int) -> Int:\n    if len(xs) == 0:\n        return fallback\n    return xs[0]\n",
+        );
+    }
+    if level >= 2 {
+        out.push_str(
+            "\ndef nested_total(rows: ref List[List[Int]]) -> Int:\n    total = 0\n    for i in 0..len(rows):\n        inner: List[Int] = rows[i].clone()\n        total = total + sum_list(inner)\n        print(total)\n    return total\n\ndef max_index(xs: ref List[Int]) -> Int:\n    if len(xs) == 0:\n        return -1\n    best = 0\n    for i in 1..len(xs):\n        if xs[i] > xs[best]:\n            best = i\n    return best\n",
+        );
+    }
+    if level >= 3 {
+        out.push_str(
+            "\ndef swap_ends(xs: mut ref List[Int]) -> None:\n    if len(xs) > 1:\n        xs[0], xs[len(xs) - 1] = xs[len(xs) - 1], xs[0]\n\ndef sum_rows(rows: ref List[List[Int]]) -> Int:\n    total = 0\n    for i in 0..len(rows):\n        inner: List[Int] = rows[i].clone()\n        for j in 0..len(inner):\n            total = total + inner[j]\n    return total\n",
+        );
+    }
+    let _ = writeln!(
+        out,
+        "def main():\n    x: Int = {x}\n    y: Int = {y}\n    z: Int = {z}\n    w: Int = {w}\n    xs: List[Int] = [x, y, x + y]\n    print(list_len(xs))\n    print(sum_list(xs))\n    print(xs[0])\n    print(xs[2])\n    ys: List[Int] = []\n    print(list_len(ys))\n    print(sum_list(ys))"
+    );
+    if level >= 1 {
+        let _ = writeln!(
+            out,
+            "    set_at(xs, 1, z)\n    print(xs[1])\n    print(sum_list(xs))\n    print(first_or(xs, w))\n    print(first_or(ys, w))"
+        );
+    }
+    if level >= 2 {
+        let _ = writeln!(
+            out,
+            "    empty_row: List[Int] = []\n    rows: List[List[Int]] = [[x, y], [z, w], empty_row]\n    print(nested_total(rows))\n    print(max_index(xs))\n    print(max_index(ys))\n    negs: List[Int] = [0 - x, 0 - y, z]\n    print(max_index(negs))\n    print(sum_list(negs))"
+        );
+    }
+    if level >= 3 {
+        let _ = writeln!(
+            out,
+            "    swap_ends(xs)\n    print(xs[0])\n    print(xs[len(xs) - 1])\n    print(sum_list(xs))\n    print(sum_rows(rows))\n    copy: List[Int] = xs.clone()\n    set_at(copy, 0, w)\n    print(sum_list(copy))\n    print(sum_list(xs))\n    srow: List[Str] = [\"a\" + \"b\", \"c\" + \"d\"]\n    for i in 0..len(srow):\n        print(len(srow[i].clone()))"
         );
     }
     out
@@ -5108,6 +5162,7 @@ mod tests {
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:comparisons:3").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:mixed:3").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:arithmetic:3").is_ok());
+        assert!(FuzzCase::parse("octo-fuzz-v1:1:0:lists:3").is_ok());
         let error = FuzzCase::parse("octo-fuzz-v1:1:0:nope:2").unwrap_err();
         assert!(error.contains("traits, patterns"), "{error}");
     }

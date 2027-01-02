@@ -1890,10 +1890,11 @@ enum FuzzFamily {
     Bindings,
     Comparisons,
     Mixed,
+    Arithmetic,
 }
 
 impl FuzzFamily {
-    const ALL: [FuzzFamily; 22] = [
+    const ALL: [FuzzFamily; 23] = [
         FuzzFamily::Scalar,
         FuzzFamily::Structs,
         FuzzFamily::Enums,
@@ -1916,6 +1917,7 @@ impl FuzzFamily {
         FuzzFamily::Bindings,
         FuzzFamily::Comparisons,
         FuzzFamily::Mixed,
+        FuzzFamily::Arithmetic,
     ];
 
     fn name(self) -> &'static str {
@@ -1942,6 +1944,7 @@ impl FuzzFamily {
             FuzzFamily::Bindings => "bindings",
             FuzzFamily::Comparisons => "comparisons",
             FuzzFamily::Mixed => "mixed",
+            FuzzFamily::Arithmetic => "arithmetic",
         }
     }
 
@@ -1973,6 +1976,7 @@ impl FuzzFamily {
             FuzzFamily::Bindings => 0x5a5a_a5a5_5a5a_a5a5,
             FuzzFamily::Comparisons => 0x0bad_f00d_cafe_beef,
             FuzzFamily::Mixed => 0x0c0f_fee0_dead_1111,
+            FuzzFamily::Arithmetic => 0xa11c_e5a1_7b0d_c0de,
         }
     }
 }
@@ -2015,7 +2019,7 @@ impl FuzzCase {
             .map_err(|_| format!("invalid fuzz replay index `{}` in `{token}`", parts[2]))?;
         let family = FuzzFamily::parse(parts[3]).ok_or_else(|| {
             format!(
-                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel, nested, strings, tuples, vectors, loops, operators, refs, recursion, booleans, constants, bindings, comparisons, mixed)",
+                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel, nested, strings, tuples, vectors, loops, operators, refs, recursion, booleans, constants, bindings, comparisons, mixed, arithmetic)",
                 parts[3]
             )
         })?;
@@ -2369,6 +2373,7 @@ fn generate_case_source(case: &FuzzCase) -> String {
         FuzzFamily::Bindings => generate_bindings_family(&mut rng, case.level),
         FuzzFamily::Comparisons => generate_comparisons_family(&mut rng, case.level),
         FuzzFamily::Mixed => generate_mixed_family(&mut rng, case.level),
+        FuzzFamily::Arithmetic => generate_arithmetic_family(&mut rng, case.level),
     }
 }
 
@@ -3145,6 +3150,55 @@ fn generate_mixed_family(rng: &mut FuzzRng, level: u32) -> String {
         let _ = writeln!(
             out,
             "    rows: List[Pair] = [Pair(x, y), Pair(y, x)]\n    print(pair_rows_total(rows))\n    shapes: List[Shape] = [Shape.Box(w, x), Shape.Line(w), Shape.Dot]\n    print(shape_rows_total(shapes))"
+        );
+    }
+    out
+}
+
+fn generate_arithmetic_family(rng: &mut FuzzRng, level: u32) -> String {
+    let a = rng.below(20) + 1;
+    let b = rng.below(9) + 1;
+    let c = rng.below(7) + 1;
+    let d = rng.below(5) + 1;
+    let mut out = String::new();
+    out.push_str(
+        "def div_mod(a: Int, b: Int) -> (Int, Int):\n    requires b != 0\n    return (a / b, a % b)\n\ndef mixed_expr(a: Int, b: Int, c: Int) -> Int:\n    return a * b + c * (a - b) - a / (b + c)\n",
+    );
+    if level >= 1 {
+        out.push_str(
+            "\ndef signed_expr(a: Int, b: Int) -> Int:\n    requires b != 0\n    neg = -a\n    return neg * b + (neg / b) - (neg % b) + a % b\n",
+        );
+    }
+    if level >= 2 {
+        out.push_str(
+            "\ndef classify_ratio(a: Int, b: Int) -> Int:\n    requires b != 0\n    q = a / b\n    r = a % b\n    if q > 3:\n        return q - r\n    elif q < 0 - 3:\n        return q + r\n    else:\n        return q * r\n",
+        );
+    }
+    if level >= 3 {
+        out.push_str(
+            "\ndef accumulate(start: Int, steps: Int, divisor: Int) -> Int:\n    requires steps >= 0\n    requires divisor > 0\n    total = start\n    i = 0\n    while i < steps:\n        total = total + (i * start) % divisor\n        total = total - (i + 1) / divisor\n        i = i + 1\n    return total\n",
+        );
+    }
+    let _ = writeln!(
+        out,
+        "def main():\n    a: Int = {a}\n    b: Int = {b}\n    c: Int = {c}\n    d: Int = {d}\n    q = div_mod(a, b)\n    print(q.0)\n    print(q.1)\n    print(mixed_expr(a, b, c))\n    print(mixed_expr(0 - a, b, c))"
+    );
+    if level >= 1 {
+        let _ = writeln!(
+            out,
+            "    print(signed_expr(a, b))\n    print(signed_expr(0 - a, b))"
+        );
+    }
+    if level >= 2 {
+        let _ = writeln!(
+            out,
+            "    print(classify_ratio(a, b))\n    print(classify_ratio(0 - a, b))\n    print(classify_ratio(a * b, c))"
+        );
+    }
+    if level >= 3 {
+        let _ = writeln!(
+            out,
+            "    print(accumulate(a, d, b))\n    print(accumulate(0 - a, d, b))\n    total = a\n    total += b\n    total *= c\n    print(total)"
         );
     }
     out
@@ -5053,6 +5107,7 @@ mod tests {
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:bindings:3").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:comparisons:3").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:mixed:3").is_ok());
+        assert!(FuzzCase::parse("octo-fuzz-v1:1:0:arithmetic:3").is_ok());
         let error = FuzzCase::parse("octo-fuzz-v1:1:0:nope:2").unwrap_err();
         assert!(error.contains("traits, patterns"), "{error}");
     }

@@ -597,7 +597,11 @@ while keeping resolver `E0001` rejection, and D521 adds
 `method_attribute_names`/`method_attribute_args` meta declaration-metadata
 queries, and D522 adds `last_index_of` pure meta builtin, and D523 adds
 `count` pure meta builtin, and D524 adds `minimum`/`maximum` pure meta
-builtins, with no language or semantic change.
+builtins, and D525 expands deterministic differential fuzzing from
+twenty-two to twenty-three families with an `arithmetic` generator covering
+integer division/remainder tuples, mixed-precedence arithmetic, signed
+operands, ratio classification, bounded loop accumulation, and compound
+assignments, with no language or semantic change.
 
 The canonical pipeline is:
 
@@ -611,7 +615,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D524 suite):
+Measured on the current host (2027-01-01, current D525 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -3656,12 +3660,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   passed through `apply_constant_list_write`. Parameter-backed nested list
   element conflict shapes remain conservative `unknown`.
 - **Differential-fuzz families
-  (D405/D450/D451/D457/D464/D468/D471/D474/D478/D485/D487/D489/D491/D492/D506/D518):**
-  `FuzzFamily::ALL` now has twenty-two deterministic families (`scalar`,
+  (D405/D450/D451/D457/D464/D468/D471/D474/D478/D485/D487/D489/D491/D492/D506/D518/D525):**
+  `FuzzFamily::ALL` now has twenty-three deterministic families (`scalar`,
   `structs`, `enums`, `generics`, `contracts`, `traits`, `patterns`,
   `aggregates`, `parallel`, `nested`, `strings`, `tuples`, `vectors`, `loops`,
   `operators`, `refs`, `recursion`, `booleans`, `constants`, `bindings`,
-  `comparisons`, `mixed`);
+  `comparisons`, `mixed`, `arithmetic`);
   keep
   generators valid for
   every level and seed, keep `octo-fuzz-v1` token parsing and the expanded
@@ -3711,7 +3715,10 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   `ref` methods and `mut ref` mutation, `List[Int]` loops, user enum
   patterns, `Option[Int]` patterns, vectors in structs, tuple returns,
   `Result[Int, Str]` patterns, and lists of structs/enums with small
-  operands.
+  operands; the `arithmetic` generator (D525) covers integer
+  division/remainder tuples, mixed-precedence arithmetic, signed expressions
+  with negative operands, ratio classification, bounded loop accumulation,
+  and compound `+=`/`*=` assignments with small nonzero divisors.
 - **Nested enum-shaped `Str`/`Option[Str]` side pitfalls (D452):** keep
   `OptionStrResult`/`OptionStrResultOption` class arms before generic
   enum-shaped `EnumOption`/`EnumResult` arms in `abi.rs`, `machine_ir.rs`,
@@ -3953,12 +3960,16 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D524 is the latest recorded slice (`minimum`/`maximum` pure meta builtins
-returning the minimum or maximum Int of a `List[Int]` operand, reporting
-`IndexOutOfBounds` on empty lists and deterministic `TypeMismatch`
-diagnostics), following D523 (`count` pure meta builtin returning the number
-of non-overlapping `Str` substring matches or structurally equal `List`
-elements), following D522 (`last_index_of` pure meta builtin returning
+D525 is the latest recorded slice (expanded deterministic differential
+fuzzing from twenty-two to twenty-three families with an `arithmetic`
+generator covering integer division/remainder tuples, mixed-precedence
+arithmetic, signed operands, ratio classification, bounded loop
+accumulation, and compound assignments), following D524 (`minimum`/`maximum`
+pure meta builtins returning the minimum or maximum Int of a `List[Int]`
+operand, reporting `IndexOutOfBounds` on empty lists and deterministic
+`TypeMismatch` diagnostics), following D523 (`count` pure meta builtin
+returning the number of non-overlapping `Str` substring matches or
+structurally equal `List` elements), following D522 (`last_index_of` pure meta builtin returning
 the last matching `Str` byte offset or `List` element index, or `-1` when
 absent, with empty needles returning byte length), following D521
 (`method_attribute_names`/`method_attribute_args` meta declaration-metadata

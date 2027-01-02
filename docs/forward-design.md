@@ -3431,6 +3431,11 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    D522 adds `last_index_of` pure meta builtin.
    D523 adds `count` pure meta builtin.
    D524 adds `minimum` and `maximum` pure meta builtins.
+   D525 expands deterministic fuzzing from twenty-two to twenty-three
+   families by adding the `arithmetic` generator covering integer
+   division/remainder tuples, mixed-precedence arithmetic, signed expressions
+   with negative operands, ratio classification, bounded loop accumulation,
+   and compound assignments across levels 0–3.
    Quote/splice host expansion and compiler pipeline cache wiring remain
    pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree

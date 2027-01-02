@@ -1393,7 +1393,11 @@ semantics, tests, and measurements.
      `method_attribute_names` and `method_attribute_args` meta
      declaration-metadata queries, and D522 adds `last_index_of` pure meta
      builtin, and D523 adds `count` pure meta builtin, and D524 adds
-     `minimum` and `maximum` pure meta builtins.
+     `minimum` and `maximum` pure meta builtins, and D525 expands deterministic
+     differential fuzzing from twenty-two to twenty-three families with an
+     `arithmetic` generator covering division/remainder tuples,
+     mixed-precedence arithmetic, signed operands, ratio classification,
+     bounded loop accumulation, and compound assignments.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

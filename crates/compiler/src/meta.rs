@@ -2485,6 +2485,8 @@ pub enum MetaBuiltin {
     Slice,
     Concat,
     Sort,
+    Sum,
+    Product,
 }
 
 impl MetaBuiltin {
@@ -2514,6 +2516,8 @@ impl MetaBuiltin {
             MetaBuiltin::Slice => "slice",
             MetaBuiltin::Concat => "concat",
             MetaBuiltin::Sort => "sort",
+            MetaBuiltin::Sum => "sum",
+            MetaBuiltin::Product => "product",
         }
     }
 
@@ -2529,7 +2533,9 @@ impl MetaBuiltin {
             | MetaBuiltin::Chars
             | MetaBuiltin::ParseInt
             | MetaBuiltin::Reverse
-            | MetaBuiltin::Sort => 1,
+            | MetaBuiltin::Sort
+            | MetaBuiltin::Sum
+            | MetaBuiltin::Product => 1,
             MetaBuiltin::Min
             | MetaBuiltin::Max
             | MetaBuiltin::Contains
@@ -2860,6 +2866,8 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "slice" => Ok(MetaBuiltin::Slice),
         "concat" => Ok(MetaBuiltin::Concat),
         "sort" => Ok(MetaBuiltin::Sort),
+        "sum" => Ok(MetaBuiltin::Sum),
+        "product" => Ok(MetaBuiltin::Product),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
     }
 }
@@ -3923,6 +3931,33 @@ impl<'a> MetaEvaluator<'a> {
                 }
                 Ok(MetaValue::List(sorted))
             }
+            MetaBuiltin::Sum | MetaBuiltin::Product => {
+                let name = builtin.as_str();
+                let MetaValue::List(items) = &values[0] else {
+                    return Err(self.type_error(format!("`{name}` requires a List operand")));
+                };
+                let mut acc: i64 = if matches!(builtin, MetaBuiltin::Sum) {
+                    0
+                } else {
+                    1
+                };
+                for item in items {
+                    let MetaValue::Int(value) = item else {
+                        return Err(
+                            self.type_error(format!("`{name}` requires a List of Int values"))
+                        );
+                    };
+                    acc = if matches!(builtin, MetaBuiltin::Sum) {
+                        acc.checked_add(*value)
+                    } else {
+                        acc.checked_mul(*value)
+                    }
+                    .ok_or_else(|| MetaError::ArithmeticOverflow {
+                        stack: self.stack.clone(),
+                    })?;
+                }
+                Ok(MetaValue::Int(acc))
+            }
         }
     }
 
@@ -4963,6 +4998,84 @@ mod tests {
         .unwrap_err();
         assert!(matches!(error, MetaError::Limit { .. }));
         assert!(error.render().contains("memory_cells"));
+    }
+
+    #[test]
+    fn meta_sum_and_product_builtins() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let int_list =
+            |values: &[i64]| MetaExpr::List(values.iter().map(|v| MetaExpr::Int(*v)).collect());
+        assert_eq!(
+            call(MetaBuiltin::Sum, vec![int_list(&[1, 2, 3])]).expect("sum"),
+            MetaValue::Int(6)
+        );
+        assert_eq!(
+            call(MetaBuiltin::Sum, vec![int_list(&[])]).expect("sum empty"),
+            MetaValue::Int(0)
+        );
+        assert_eq!(
+            call(MetaBuiltin::Sum, vec![int_list(&[-5, 2, -1])]).expect("sum negative"),
+            MetaValue::Int(-4)
+        );
+        assert_eq!(
+            call(MetaBuiltin::Product, vec![int_list(&[2, 3, 4])]).expect("product"),
+            MetaValue::Int(24)
+        );
+        assert_eq!(
+            call(MetaBuiltin::Product, vec![int_list(&[])]).expect("product empty"),
+            MetaValue::Int(1)
+        );
+        assert_eq!(
+            call(MetaBuiltin::Product, vec![int_list(&[0, 5])]).expect("product zero"),
+            MetaValue::Int(0)
+        );
+        assert_eq!(
+            call(MetaBuiltin::Product, vec![int_list(&[-2, -3])]).expect("product negative"),
+            MetaValue::Int(6)
+        );
+        for (builtin, values) in [
+            (MetaBuiltin::Sum, vec![i64::MAX, 1]),
+            (MetaBuiltin::Product, vec![i64::MAX, 2]),
+        ] {
+            let error = call(builtin, vec![int_list(&values)]).unwrap_err();
+            assert!(matches!(error, MetaError::ArithmeticOverflow { .. }));
+            assert!(error.render().contains("overflow"));
+        }
+        let error = call(
+            MetaBuiltin::Sum,
+            vec![MetaExpr::List(vec![
+                MetaExpr::Int(1),
+                MetaExpr::Str("a".to_string()),
+            ])],
+        )
+        .unwrap_err();
+        assert!(matches!(error, MetaError::TypeMismatch { .. }));
+        assert!(error.render().contains("sum"));
+        let error = call(
+            MetaBuiltin::Product,
+            vec![MetaExpr::List(vec![MetaExpr::Bool(true)])],
+        )
+        .unwrap_err();
+        assert!(matches!(error, MetaError::TypeMismatch { .. }));
+        assert!(error.render().contains("product"));
+        for builtin in [MetaBuiltin::Sum, MetaBuiltin::Product] {
+            let error = call(builtin, vec![MetaExpr::Int(1)]).unwrap_err();
+            assert!(matches!(error, MetaError::TypeMismatch { .. }));
+            assert!(error.render().contains(builtin.as_str()));
+            for args in [vec![], vec![int_list(&[1]), int_list(&[2])]] {
+                let error = call(builtin, args).unwrap_err();
+                assert!(matches!(
+                    error,
+                    MetaError::ArityMismatch {
+                        builtin: name,
+                        expected: 1,
+                        ..
+                    } if name == builtin.as_str()
+                ));
+            }
+        }
     }
 
     #[test]
@@ -6770,6 +6883,14 @@ mod tests {
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::Sort,
                 args: vec![MetaExpr::List(vec![MetaExpr::Int(2), MetaExpr::Int(1)])],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::Sum,
+                args: vec![MetaExpr::List(vec![MetaExpr::Int(1), MetaExpr::Int(2)])],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::Product,
+                args: vec![MetaExpr::List(vec![MetaExpr::Int(2), MetaExpr::Int(3)])],
             },
             MetaExpr::Syntax(Box::new(syntax.clone())),
             MetaExpr::Splice {

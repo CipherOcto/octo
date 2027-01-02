@@ -668,6 +668,12 @@ explicit `E0001` diagnostic and keeps user type names program-global
   negative count or an empty list yields `[]`), checking predicted
   `memory_cells` and list-size overflow before allocation, with deterministic
   `ArityMismatch`/`TypeMismatch`/`Limit` diagnostics.
+- Pure meta Int list fold builtins (D509): `sum` and `product` fold a
+  `List` of `Int` values with checked 64-bit addition or multiplication
+  (empty lists yield `0` and `1`), reporting deterministic
+  `ArithmeticOverflow` on overflow and `TypeMismatch` for non-`Int`
+  elements or non-list operands, keeping arity-before-arguments checking
+  and deterministic diagnostics with eval stacks.
   A repository-only `octo-dev meta-eval <file> <expression>
   [--private]` command (D500) decodes one canonical `octo-meta-expr-v1`
   expression, evaluates it against the file's reflection schema with the

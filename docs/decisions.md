@@ -23585,3 +23585,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 684 passing (`meta_repeat_accepts_list_operands` covers repeated Int/tuple lists, single and zero/negative counts, empty lists, type errors, and predicted memory-limit rejection while the existing test keeps Str repetition coverage).
 - **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` pure meta builtins paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D509 — Meta Int list fold builtins — 2027-01-01 — accepted
+
+- **Decision:**
+  - Extend `MetaBuiltin` with `Sum` (`sum`, arity 1) and `Product` (`product`, arity 1), keeping the closed builtin set and arity-before-arguments checking unchanged.
+  - Both fold a `List` of `Int` values with checked 64-bit addition or multiplication (empty lists yield `0` and `1`), reporting deterministic `ArithmeticOverflow` on overflow and `TypeMismatch` for non-`Int` elements or non-list operands.
+  - Extend the canonical `octo-meta-expr-v1` builtin decoder with both spellings; no source syntax or pipeline hooks are added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds the `MetaBuiltin` variants, spelling/arity/decode entries, evaluation arm, a new evaluator unit test, and canonical expression round-trip entries.
+- **Tests:** compiler unit tests 685 passing (`meta_sum_and_product_builtins` covers positive/negative/zero/empty sums and products, checked overflow diagnostics, type/arity errors, and canonical expression round-trip decoding for both builtins).
+- **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` pure meta builtins paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

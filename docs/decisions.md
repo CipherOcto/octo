@@ -23541,3 +23541,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 681 passing (`meta_slice_and_concat_builtins` covers middle/full/empty slices, invalid negative/reversed/over-length bounds, element concatenation, predicted memory-limit rejection, type/arity errors, and canonical expression round-trip decoding for both builtins).
 - **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` pure meta builtins paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D505 — Meta list membership and search for `contains`/`index_of` — 2027-01-01 — accepted
+
+- **Decision:**
+  - Extend `contains` and `index_of` so a `List` first operand tests membership of the second operand by structural `MetaValue` equality, returning `true`/`false` and the first matching index or `-1`.
+  - Keep the existing `Str` substring search (byte offsets, empty needle behavior) and arity-before-arguments checking unchanged; other operand combinations remain deterministic `TypeMismatch` errors.
+  - No canonical codec or new builtin spelling changes; no source syntax or pipeline hooks are added.
+- **Implementation:** `crates/compiler/src/meta.rs` extends the `MetaBuiltin::Contains`/`IndexOf` evaluation arms and adds a new evaluator unit test.
+- **Tests:** compiler unit tests 682 passing (`meta_contains_and_index_of_accept_list_operands` covers Int/Str/tuple/Bool list membership, first-index and missing `-1` results, empty lists, type/arity errors, and unchanged string search behavior in the existing test).
+- **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` pure meta builtins paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

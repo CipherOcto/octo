@@ -3400,6 +3400,7 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    `variant_attribute_names`/`variant_attribute_args` member attribute queries.
    D503 adds `range` and `reverse` pure meta builtins.
    D504 adds `slice` and `concat` pure meta builtins.
+   D505 extends `contains` and `index_of` builtins to `List` operands.
    Quote/splice host expansion and compiler pipeline cache wiring remain
    pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree

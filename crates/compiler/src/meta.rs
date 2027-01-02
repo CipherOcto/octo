@@ -3641,12 +3641,18 @@ impl<'a> MetaEvaluator<'a> {
                 MetaValue::Str(value) => Ok(MetaValue::Str(value.clone())),
                 _ => Err(self.type_error("`to_str` requires Int, Bool, or Str")),
             },
-            MetaBuiltin::Contains => match (&values[0], &values[1]) {
-                (MetaValue::Str(haystack), MetaValue::Str(needle)) => {
-                    Ok(MetaValue::Bool(haystack.contains(needle.as_str())))
+            MetaBuiltin::Contains => {
+                match (&values[0], &values[1]) {
+                    (MetaValue::Str(haystack), MetaValue::Str(needle)) => {
+                        Ok(MetaValue::Bool(haystack.contains(needle.as_str())))
+                    }
+                    (MetaValue::List(items), needle) => {
+                        Ok(MetaValue::Bool(items.iter().any(|item| item == needle)))
+                    }
+                    _ => Err(self
+                        .type_error("`contains` requires two Str operands or a List and a value")),
                 }
-                _ => Err(self.type_error("`contains` requires two Str operands")),
-            },
+            }
             MetaBuiltin::StartsWith => match (&values[0], &values[1]) {
                 (MetaValue::Str(text), MetaValue::Str(prefix)) => {
                     Ok(MetaValue::Bool(text.starts_with(prefix.as_str())))
@@ -3659,14 +3665,24 @@ impl<'a> MetaEvaluator<'a> {
                 }
                 _ => Err(self.type_error("`ends_with` requires two Str operands")),
             },
-            MetaBuiltin::IndexOf => match (&values[0], &values[1]) {
-                (MetaValue::Str(text), MetaValue::Str(needle)) => Ok(MetaValue::Int(
-                    text.find(needle.as_str())
-                        .map(|offset| i64::try_from(offset).unwrap_or(i64::MAX))
-                        .unwrap_or(-1),
-                )),
-                _ => Err(self.type_error("`index_of` requires two Str operands")),
-            },
+            MetaBuiltin::IndexOf => {
+                match (&values[0], &values[1]) {
+                    (MetaValue::Str(text), MetaValue::Str(needle)) => Ok(MetaValue::Int(
+                        text.find(needle.as_str())
+                            .map(|offset| i64::try_from(offset).unwrap_or(i64::MAX))
+                            .unwrap_or(-1),
+                    )),
+                    (MetaValue::List(items), needle) => Ok(MetaValue::Int(
+                        items
+                            .iter()
+                            .position(|item| item == needle)
+                            .map(|index| i64::try_from(index).unwrap_or(i64::MAX))
+                            .unwrap_or(-1),
+                    )),
+                    _ => Err(self
+                        .type_error("`index_of` requires two Str operands or a List and a value")),
+                }
+            }
             MetaBuiltin::Replace => match (&values[0], &values[1], &values[2]) {
                 (MetaValue::Str(text), MetaValue::Str(from), MetaValue::Str(to)) => {
                     if from.is_empty() {
@@ -4874,6 +4890,152 @@ mod tests {
         .unwrap_err();
         assert!(matches!(error, MetaError::Limit { .. }));
         assert!(error.render().contains("memory_cells"));
+    }
+
+    #[test]
+    fn meta_contains_and_index_of_accept_list_operands() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let list =
+            |values: &[i64]| MetaExpr::List(values.iter().map(|v| MetaExpr::Int(*v)).collect());
+        assert_eq!(
+            call(
+                MetaBuiltin::Contains,
+                vec![list(&[1, 2, 3]), MetaExpr::Int(2)]
+            )
+            .expect("list contains"),
+            MetaValue::Bool(true)
+        );
+        assert_eq!(
+            call(MetaBuiltin::Contains, vec![list(&[1, 2]), MetaExpr::Int(9)])
+                .expect("list misses"),
+            MetaValue::Bool(false)
+        );
+        assert_eq!(
+            call(MetaBuiltin::Contains, vec![list(&[]), MetaExpr::Int(1)])
+                .expect("empty list contains"),
+            MetaValue::Bool(false)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Contains,
+                vec![
+                    MetaExpr::List(vec![
+                        MetaExpr::Str("a".to_string()),
+                        MetaExpr::Str("b".to_string()),
+                    ]),
+                    MetaExpr::Str("b".to_string()),
+                ]
+            )
+            .expect("string list contains"),
+            MetaValue::Bool(true)
+        );
+        let tuple = MetaExpr::Tuple(vec![MetaExpr::Int(1), MetaExpr::Bool(true)]);
+        assert_eq!(
+            call(
+                MetaBuiltin::Contains,
+                vec![
+                    MetaExpr::List(vec![tuple.clone(), MetaExpr::Tuple(vec![MetaExpr::Int(2)])]),
+                    tuple,
+                ]
+            )
+            .expect("tuple list contains"),
+            MetaValue::Bool(true)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Contains,
+                vec![
+                    MetaExpr::List(vec![MetaExpr::Bool(true)]),
+                    MetaExpr::Bool(false),
+                ]
+            )
+            .expect("bool list misses"),
+            MetaValue::Bool(false)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::IndexOf,
+                vec![list(&[5, 6, 7]), MetaExpr::Int(6)]
+            )
+            .expect("list index finds"),
+            MetaValue::Int(1)
+        );
+        assert_eq!(
+            call(MetaBuiltin::IndexOf, vec![list(&[5]), MetaExpr::Int(9)])
+                .expect("list index misses"),
+            MetaValue::Int(-1)
+        );
+        assert_eq!(
+            call(MetaBuiltin::IndexOf, vec![list(&[]), MetaExpr::Int(1)])
+                .expect("empty list index"),
+            MetaValue::Int(-1)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::IndexOf,
+                vec![
+                    MetaExpr::List(vec![
+                        MetaExpr::Str("a".to_string()),
+                        MetaExpr::Str("b".to_string()),
+                        MetaExpr::Str("a".to_string()),
+                    ]),
+                    MetaExpr::Str("a".to_string()),
+                ]
+            )
+            .expect("list index first"),
+            MetaValue::Int(0)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::IndexOf,
+                vec![
+                    MetaExpr::List(vec![MetaExpr::Bool(false), MetaExpr::Bool(true)]),
+                    MetaExpr::Bool(true),
+                ]
+            )
+            .expect("bool list index"),
+            MetaValue::Int(1)
+        );
+        let error = call(
+            MetaBuiltin::Contains,
+            vec![MetaExpr::Int(1), MetaExpr::Int(1)],
+        )
+        .unwrap_err();
+        assert!(matches!(error, MetaError::TypeMismatch { .. }));
+        assert!(error.render().contains("contains"));
+        let error = call(
+            MetaBuiltin::IndexOf,
+            vec![MetaExpr::Int(1), MetaExpr::Int(1)],
+        )
+        .unwrap_err();
+        assert!(matches!(error, MetaError::TypeMismatch { .. }));
+        assert!(error.render().contains("index_of"));
+        let error = call(MetaBuiltin::Contains, vec![list(&[1])]).unwrap_err();
+        assert!(matches!(
+            error,
+            MetaError::ArityMismatch {
+                builtin,
+                expected: 2,
+                actual: 1,
+                ..
+            } if builtin == "contains"
+        ));
+        let error = call(
+            MetaBuiltin::IndexOf,
+            vec![list(&[1]), MetaExpr::Int(1), MetaExpr::Int(2)],
+        )
+        .unwrap_err();
+        assert!(matches!(
+            error,
+            MetaError::ArityMismatch {
+                builtin,
+                expected: 2,
+                actual: 3,
+                ..
+            } if builtin == "index_of"
+        ));
     }
 
     #[test]

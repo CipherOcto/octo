@@ -650,8 +650,13 @@ explicit `E0001` diagnostic and keeps user type names program-global
   `List` elements in `[start, end)` for `Int` bounds with
   `0 <= start <= end <= len` (violations report deterministic
   `IndexOutOfBounds`); `concat` concatenates two `List` operands after
-  predicted `memory_cells` accounting. Both keep arity-before-arguments
+  `memory_cells` accounting. Both keep arity-before-arguments
   checking and deterministic diagnostics with eval stacks.
+- Pure meta list search builtin extension (D505): `contains` also reports
+  whether a `List` operand contains an element structurally equal to the
+  second operand, and `index_of` also returns the first matching `List` element
+  index (or `-1`); `Str` substring/byte-offset behavior and
+  arity-before-arguments checking stay unchanged.
   A repository-only `octo-dev meta-eval <file> <expression>
   [--private]` command (D500) decodes one canonical `octo-meta-expr-v1`
   expression, evaluates it against the file's reflection schema with the

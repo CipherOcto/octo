@@ -120,7 +120,10 @@
   predicted memory cells), `reverse` (Str scalar reversal or List element
   reversal), `slice` (List plus two Int bounds to the `[start, end)` sublist;
   invalid bounds are `IndexOutOfBounds`), and `concat` (two Lists to their
-  concatenation after predicted memory-cell checking). Check arity before
+  concatenation after predicted memory-cell checking); `contains` and
+  `index_of` also accept a `List` plus any value using structural equality
+  (`true`/`false`, first index or `-1`) while keeping the Str behavior. Check
+  arity before
   evaluating
   arguments; keep error variants/eval stacks deterministic and extend the
   builtin set only with a recorded C2.2 decision. Repository-only

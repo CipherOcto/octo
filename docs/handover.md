@@ -571,8 +571,9 @@ expression inspection command, and D501 adds `line`/`col`/`source`
 declaration-position metadata queries, and D502 adds `field_attribute_names`/
 `field_attribute_args`/`variant_attribute_names`/`variant_attribute_args`
 member attribute metadata queries, D503 adds `range` and `reverse` pure meta
-builtins, and D504 adds `slice` and `concat` pure meta builtins, with no
-language or semantic change.
+builtins, D504 adds `slice` and `concat` pure meta builtins, and D505 extends
+`contains`/`index_of` pure meta builtins to `List` operands, with no language
+or semantic change.
 
 The canonical pipeline is:
 
@@ -586,7 +587,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D504 suite):
+Measured on the current host (2027-01-01, current D505 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -606,7 +607,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 681 |
+| compiler unit tests | 682 |
 | UI cases | 205 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -783,7 +784,8 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   memory-cell checking) and `reverse` (Str scalar or List element reversal)
   builtins, and D504 adds `slice` (List plus two Int bounds; invalid bounds
   report `IndexOutOfBounds`) and `concat` (two Lists with predicted memory-cell
-  checking) builtins. Keep the closed
+  checking) builtins, and D505 extends `contains`/`index_of` to `List` operands
+  using structural equality (first index or `-1`). Keep the closed
   `MetaDeclField` set and capability behavior stable when adding syntax values
   or quote/splice.
 - **Meta evaluator budgets are deterministic (D460):** `evaluate_meta`
@@ -3888,9 +3890,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D504 is the latest recorded slice (`slice`/`concat` pure meta builtins with
-half-open list bounds, `IndexOutOfBounds` diagnostics, predicted `memory_cells`
-guarding, and deterministic diagnostics), following D503 (`range`/`reverse`
+D505 is the latest recorded slice (`contains`/`index_of` pure meta builtin
+extensions accepting `List` operands with structural equality, first matching
+index or `-1`, and unchanged Str behavior), following D504 (`slice`/`concat`
+pure meta builtins with half-open list bounds, `IndexOutOfBounds` diagnostics,
+predicted `memory_cells` guarding, and deterministic diagnostics), following
+D503 (`range`/`reverse`
 pure meta builtins with exclusive integer ranges, predicted `memory_cells`
 guarding, string/list reversal, and deterministic diagnostics), following D502 (per-member
 `field_attribute_names`/`field_attribute_args`/`variant_attribute_names`/

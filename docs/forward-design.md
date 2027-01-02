@@ -3392,6 +3392,7 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    D497 adds `method_type_params`/`method_param_names`/`method_param_types`/
    `method_rets` declaration-metadata queries.
    D498 adds `repeat` and `is_empty` pure meta builtins.
+   D499 adds `chars` and `parse_int` pure meta builtins.
    Quote/splice host expansion and compiler pipeline cache wiring remain
    pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree

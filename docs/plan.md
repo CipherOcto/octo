@@ -1362,7 +1362,8 @@ semantics, tests, and measurements.
      and D496 adds `attribute_args`/`variant_field_types` declaration-metadata
      queries, D497 adds `method_type_params`/`method_param_names`/
      `method_param_types`/`method_rets` declaration-metadata queries, and
-     D498 adds `repeat` and `is_empty` pure meta builtins.
+     D498 adds `repeat` and `is_empty` pure meta builtins, and D499 adds
+     `chars` and `parse_int` pure meta builtins.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

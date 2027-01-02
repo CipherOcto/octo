@@ -108,10 +108,12 @@
   single element), `join` (List[Str] plus Str separator; empty list `""`),
   `trim` (Unicode whitespace trim), `to_lower`/`to_upper` (Unicode case
   mapping), `repeat` (Str plus non-negative Int count; zero/negative yields
-  `""`; prechecks predicted memory cells), and `is_empty` (Str/List/Tuple/
-  Record emptiness). Check arity before evaluating arguments; keep error
-  variants/eval stacks deterministic and extend the builtin set only with a
-  recorded C2.2 decision.
+  `""`; prechecks predicted memory cells), `is_empty` (Str/List/Tuple/
+  Record emptiness), `chars` (Str to ordered single-character Str list), and
+  `parse_int` (signed decimal Str to Int; malformed spellings are type errors,
+  out-of-range values are `ArithmeticOverflow`). Check arity before evaluating
+  arguments; keep error variants/eval stacks deterministic and extend the
+  builtin set only with a recorded C2.2 decision.
 - **Meta syntax hygiene is deterministic (D463):** `MetaSyntax` carries
   `MetaSyntaxKind`, `MetaSyntaxProvenance` (`DefinitionSite`/`CallSite`/
   `Expansion(n)`), `MetaSyntaxBinder` origins, and spans; `MetaHygiene`

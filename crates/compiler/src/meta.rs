@@ -2464,6 +2464,8 @@ pub enum MetaBuiltin {
     ToUpper,
     Repeat,
     IsEmpty,
+    Chars,
+    ParseInt,
 }
 
 impl MetaBuiltin {
@@ -2486,6 +2488,8 @@ impl MetaBuiltin {
             MetaBuiltin::ToUpper => "to_upper",
             MetaBuiltin::Repeat => "repeat",
             MetaBuiltin::IsEmpty => "is_empty",
+            MetaBuiltin::Chars => "chars",
+            MetaBuiltin::ParseInt => "parse_int",
         }
     }
 
@@ -2497,7 +2501,9 @@ impl MetaBuiltin {
             | MetaBuiltin::Trim
             | MetaBuiltin::ToLower
             | MetaBuiltin::ToUpper
-            | MetaBuiltin::IsEmpty => 1,
+            | MetaBuiltin::IsEmpty
+            | MetaBuiltin::Chars
+            | MetaBuiltin::ParseInt => 1,
             MetaBuiltin::Min
             | MetaBuiltin::Max
             | MetaBuiltin::Contains
@@ -2812,6 +2818,8 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "to_upper" => Ok(MetaBuiltin::ToUpper),
         "repeat" => Ok(MetaBuiltin::Repeat),
         "is_empty" => Ok(MetaBuiltin::IsEmpty),
+        "chars" => Ok(MetaBuiltin::Chars),
+        "parse_int" => Ok(MetaBuiltin::ParseInt),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
     }
 }
@@ -3699,6 +3707,34 @@ impl<'a> MetaEvaluator<'a> {
                 }
                 MetaValue::Record(fields) => Ok(MetaValue::Bool(fields.is_empty())),
                 _ => Err(self.type_error("`is_empty` requires Str, List, Tuple, or Record")),
+            },
+            MetaBuiltin::Chars => match &values[0] {
+                MetaValue::Str(text) => Ok(MetaValue::List(
+                    text.chars()
+                        .map(|ch| MetaValue::Str(ch.to_string()))
+                        .collect(),
+                )),
+                _ => Err(self.type_error("`chars` requires a Str operand")),
+            },
+            MetaBuiltin::ParseInt => match &values[0] {
+                MetaValue::Str(text) => {
+                    let bytes = text.as_bytes();
+                    let digits = match bytes.first() {
+                        Some(b'+') | Some(b'-') => &bytes[1..],
+                        _ => bytes,
+                    };
+                    if digits.is_empty() || !digits.iter().all(|byte| byte.is_ascii_digit()) {
+                        return Err(
+                            self.type_error("`parse_int` requires a signed decimal Int spelling")
+                        );
+                    }
+                    text.parse::<i64>().map(MetaValue::Int).map_err(|_| {
+                        MetaError::ArithmeticOverflow {
+                            stack: self.stack.clone(),
+                        }
+                    })
+                }
+                _ => Err(self.type_error("`parse_int` requires a Str operand")),
             },
         }
     }
@@ -4661,6 +4697,75 @@ mod tests {
         .unwrap_err();
         assert!(matches!(error, MetaError::Limit { .. }));
         assert!(error.render().contains("memory_cells"));
+    }
+
+    #[test]
+    fn meta_chars_and_parse_int_builtins() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let text = |value: &str| MetaExpr::Str(value.to_string());
+        assert_eq!(
+            call(MetaBuiltin::Chars, vec![text("")]).expect("empty chars"),
+            MetaValue::List(Vec::new())
+        );
+        assert_eq!(
+            call(MetaBuiltin::Chars, vec![text("ab")]).expect("ascii chars"),
+            MetaValue::List(vec![
+                MetaValue::Str("a".to_string()),
+                MetaValue::Str("b".to_string()),
+            ])
+        );
+        assert_eq!(
+            call(MetaBuiltin::Chars, vec![text("caf\u{e9}")]).expect("utf8 chars"),
+            MetaValue::List(vec![
+                MetaValue::Str("c".to_string()),
+                MetaValue::Str("a".to_string()),
+                MetaValue::Str("f".to_string()),
+                MetaValue::Str("\u{e9}".to_string()),
+            ])
+        );
+        for (input, expected) in [
+            ("42", 42),
+            ("-7", -7),
+            ("+13", 13),
+            ("0", 0),
+            ("9223372036854775807", i64::MAX),
+            ("-9223372036854775808", i64::MIN),
+        ] {
+            assert_eq!(
+                call(MetaBuiltin::ParseInt, vec![text(input)]).expect("parse decimal"),
+                MetaValue::Int(expected)
+            );
+        }
+        for input in ["", "-", "+", " 1", "1 ", "1_0", "abc", "1.5"] {
+            let error = call(MetaBuiltin::ParseInt, vec![text(input)]).unwrap_err();
+            assert!(
+                matches!(error, MetaError::TypeMismatch { .. }),
+                "expected type error for {input:?}"
+            );
+            assert!(error.render().contains("parse_int"));
+        }
+        let error = call(MetaBuiltin::ParseInt, vec![text("9223372036854775808")]).unwrap_err();
+        assert!(matches!(error, MetaError::ArithmeticOverflow { .. }));
+        let error = call(MetaBuiltin::ParseInt, vec![MetaExpr::Int(1)]).unwrap_err();
+        assert!(matches!(error, MetaError::TypeMismatch { .. }));
+        assert!(error.render().contains("parse_int"));
+        let error = call(MetaBuiltin::Chars, vec![MetaExpr::Int(1)]).unwrap_err();
+        assert!(matches!(error, MetaError::TypeMismatch { .. }));
+        assert!(error.render().contains("chars"));
+        for builtin in [MetaBuiltin::Chars, MetaBuiltin::ParseInt] {
+            let error = call(builtin, vec![text("a"), text("b")]).unwrap_err();
+            assert!(matches!(
+                error,
+                MetaError::ArityMismatch {
+                    builtin: name,
+                    expected: 1,
+                    actual: 2,
+                    ..
+                } if name == builtin.as_str()
+            ));
+        }
     }
 
     #[test]
@@ -5771,6 +5876,14 @@ mod tests {
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::IsEmpty,
                 args: vec![MetaExpr::List(Vec::new())],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::Chars,
+                args: vec![MetaExpr::Str("ab".to_string())],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::ParseInt,
+                args: vec![MetaExpr::Str("-42".to_string())],
             },
             MetaExpr::Syntax(Box::new(syntax.clone())),
             MetaExpr::Splice {

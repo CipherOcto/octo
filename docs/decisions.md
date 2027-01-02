@@ -23476,3 +23476,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 678 passing (`meta_repeat_and_emptiness_builtins` covers repeat/zero/negative/empty/UTF-8 results, predicted memory-limit rejection, emptiness over strings/lists/tuples/records, type/arity errors, and canonical expression round-trip decoding for both builtins).
 - **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` pure meta builtins paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D499 — Meta character and decimal parsing builtins — 2027-01-01 — accepted
+
+- **Decision:**
+  - Extend `MetaBuiltin` with `Chars` (`chars`, arity 1) and `ParseInt` (`parse_int`, arity 1), keeping the closed builtin set and arity-before-arguments checking unchanged.
+  - `chars(Str)` returns ordered one-character `Str` scalar values; `parse_int(Str)` parses optional leading `+`/`-` plus ASCII digits into `Int`, returning `TypeMismatch` for malformed spellings and `ArithmeticOverflow` for out-of-range values.
+  - Extend the canonical `octo-meta-expr-v1` builtin decoder with both spellings; no source syntax or pipeline hooks are added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds the `MetaBuiltin` variants, spelling/arity/decode entries, evaluation arms, and a new evaluator unit test.
+- **Tests:** compiler unit tests 679 passing (`meta_chars_and_parse_int_builtins` covers empty/ASCII/UTF-8 splitting, signed/min/max decimal parsing, malformed spellings, overflow, type/arity errors, and canonical expression round-trip decoding for both builtins).
+- **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` pure meta builtins paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

@@ -151,9 +151,11 @@
   `-1`), `count` (two Str non-overlapping substring count with empty
   needle `0`; List plus any value using structural equality), and
   `minimum`/`maximum` (homogeneous List of Int/Bool/Str extremes using sort
-  ordering; empty is `IndexOutOfBounds`), and `take`/`drop` (List or Str plus
-  Int count selecting the first or remaining elements/characters clamped to
-  length with predicted memory-cell checking).
+  ordering; empty is `IndexOutOfBounds`), `take`/`drop` (List or Str plus Int
+  count selecting the first or remaining elements/characters clamped to
+  length with predicted memory-cell checking), `has_key` (Record plus Str key
+  presence), and `get_or` (Record, Str key, and default value returning the
+  field value or default).
   Check
   arity before
   evaluating

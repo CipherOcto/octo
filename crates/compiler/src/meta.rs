@@ -2511,6 +2511,8 @@ pub enum MetaBuiltin {
     Last,
     Take,
     Drop,
+    HasKey,
+    GetOr,
 }
 
 impl MetaBuiltin {
@@ -2559,6 +2561,8 @@ impl MetaBuiltin {
             MetaBuiltin::Last => "last",
             MetaBuiltin::Take => "take",
             MetaBuiltin::Drop => "drop",
+            MetaBuiltin::HasKey => "has_key",
+            MetaBuiltin::GetOr => "get_or",
         }
     }
 
@@ -2603,8 +2607,11 @@ impl MetaBuiltin {
             | MetaBuiltin::Concat
             | MetaBuiltin::Zip
             | MetaBuiltin::Take
-            | MetaBuiltin::Drop => 2,
-            MetaBuiltin::Replace | MetaBuiltin::Slice | MetaBuiltin::Clamp => 3,
+            | MetaBuiltin::Drop
+            | MetaBuiltin::HasKey => 2,
+            MetaBuiltin::Replace | MetaBuiltin::Slice | MetaBuiltin::Clamp | MetaBuiltin::GetOr => {
+                3
+            }
         }
     }
 }
@@ -2944,6 +2951,8 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "last" => Ok(MetaBuiltin::Last),
         "take" => Ok(MetaBuiltin::Take),
         "drop" => Ok(MetaBuiltin::Drop),
+        "has_key" => Ok(MetaBuiltin::HasKey),
+        "get_or" => Ok(MetaBuiltin::GetOr),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
     }
 }
@@ -4377,6 +4386,26 @@ impl<'a> MetaEvaluator<'a> {
                     _ => Err(self.type_error(format!(
                         "`{name}` requires a List or Str and an Int operand"
                     ))),
+                }
+            }
+            MetaBuiltin::HasKey => match (&values[0], &values[1]) {
+                (MetaValue::Record(fields), MetaValue::Str(key)) => {
+                    Ok(MetaValue::Bool(fields.iter().any(|(name, _)| name == key)))
+                }
+                _ => Err(self.type_error("`has_key` requires a Record and a Str operand")),
+            },
+            MetaBuiltin::GetOr => {
+                match (&values[0], &values[1], &values[2]) {
+                    (MetaValue::Record(fields), MetaValue::Str(key), default) => {
+                        let value = fields
+                            .iter()
+                            .find(|(name, _)| name == key)
+                            .map(|(_, value)| value.clone())
+                            .unwrap_or_else(|| default.clone());
+                        Ok(value)
+                    }
+                    _ => Err(self
+                        .type_error("`get_or` requires a Record, a Str key, and a default value")),
                 }
             }
         }
@@ -6676,6 +6705,119 @@ mod tests {
     }
 
     #[test]
+    fn meta_record_key_access_builtins() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let record = MetaExpr::Record(vec![
+            ("a".to_string(), MetaExpr::Int(1)),
+            ("b".to_string(), MetaExpr::Str("x".to_string())),
+        ]);
+        assert_eq!(
+            call(
+                MetaBuiltin::HasKey,
+                vec![record.clone(), MetaExpr::Str("a".to_string())]
+            )
+            .expect("has_key present"),
+            MetaValue::Bool(true)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::HasKey,
+                vec![record.clone(), MetaExpr::Str("z".to_string())]
+            )
+            .expect("has_key absent"),
+            MetaValue::Bool(false)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::GetOr,
+                vec![
+                    record.clone(),
+                    MetaExpr::Str("b".to_string()),
+                    MetaExpr::Int(0)
+                ]
+            )
+            .expect("get_or present"),
+            MetaValue::Str("x".to_string())
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::GetOr,
+                vec![
+                    record.clone(),
+                    MetaExpr::Str("z".to_string()),
+                    MetaExpr::Int(7)
+                ]
+            )
+            .expect("get_or absent"),
+            MetaValue::Int(7)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::GetOr,
+                vec![
+                    record.clone(),
+                    MetaExpr::Str("z".to_string()),
+                    MetaExpr::List(vec![MetaExpr::Int(2)])
+                ]
+            )
+            .expect("get_or list default"),
+            MetaValue::List(vec![MetaValue::Int(2)])
+        );
+        for args in [
+            vec![MetaExpr::Int(1), MetaExpr::Str("a".to_string())],
+            vec![record.clone(), MetaExpr::Int(1)],
+        ] {
+            let error = call(MetaBuiltin::HasKey, args).unwrap_err();
+            assert!(matches!(error, MetaError::TypeMismatch { .. }));
+            assert!(error.render().contains("has_key"));
+        }
+        for args in [
+            vec![
+                MetaExpr::Int(1),
+                MetaExpr::Str("a".to_string()),
+                MetaExpr::Int(0),
+            ],
+            vec![record.clone(), MetaExpr::Bool(true), MetaExpr::Int(0)],
+        ] {
+            let error = call(MetaBuiltin::GetOr, args).unwrap_err();
+            assert!(matches!(error, MetaError::TypeMismatch { .. }));
+            assert!(error.render().contains("get_or"));
+        }
+        for args in [
+            vec![],
+            vec![record.clone()],
+            vec![
+                record.clone(),
+                MetaExpr::Str("a".to_string()),
+                MetaExpr::Int(1),
+            ],
+        ] {
+            let error = call(MetaBuiltin::HasKey, args).unwrap_err();
+            assert!(matches!(
+                error,
+                MetaError::ArityMismatch {
+                    builtin,
+                    expected: 2,
+                    ..
+                } if builtin == "has_key"
+            ));
+        }
+        for args in [vec![], vec![record.clone(), MetaExpr::Str("a".to_string())]] {
+            let error = call(MetaBuiltin::GetOr, args).unwrap_err();
+            assert!(matches!(
+                error,
+                MetaError::ArityMismatch {
+                    builtin,
+                    expected: 3,
+                    ..
+                } if builtin == "get_or"
+            ));
+        }
+    }
+
+    #[test]
     fn meta_record_keys_and_values_builtins() {
         let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
             evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
@@ -8806,6 +8948,21 @@ mod tests {
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::Drop,
                 args: vec![MetaExpr::List(vec![MetaExpr::Int(1)]), MetaExpr::Int(1)],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::HasKey,
+                args: vec![
+                    MetaExpr::Record(vec![("a".to_string(), MetaExpr::Int(1))]),
+                    MetaExpr::Str("a".to_string()),
+                ],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::GetOr,
+                args: vec![
+                    MetaExpr::Record(vec![("a".to_string(), MetaExpr::Int(1))]),
+                    MetaExpr::Str("b".to_string()),
+                    MetaExpr::Int(0),
+                ],
             },
             MetaExpr::Syntax(Box::new(syntax.clone())),
             MetaExpr::Splice {

@@ -741,6 +741,11 @@ explicit `E0001` diagnostic and keeps user type names program-global
   length (non-positive count yields the whole value); results check predicted
   `memory_cells` before allocation and non-List/non-Str or non-`Int` count
   operands report deterministic `TypeMismatch` with eval stacks.
+- Pure meta record key access builtins (D532): `has_key` reports whether a
+  `Record` operand contains a field named by a `Str` key, and `get_or`
+  returns the value of the named field or a supplied default value when the
+  key is absent; non-record or non-`Str` key operands report deterministic
+  `TypeMismatch` with eval stacks, keeping arity-before-arguments checking.
   A repository-only `octo-dev meta-eval <file> <expression>
   [--private]` command (D500) decodes one canonical `octo-meta-expr-v1`
   expression, evaluates it against the file's reflection schema with the

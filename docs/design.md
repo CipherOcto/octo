@@ -708,6 +708,12 @@ explicit `E0001` diagnostic and keeps user type names program-global
   concatenates two `Str` operands after predicting result `memory_cells`
   accounting; mixed List/Str operand combinations report deterministic
   `TypeMismatch`.
+- Pure meta endpoint access builtins (D516): `first` and `last` return the
+  first or last element of a `List` operand (or character of a `Str`
+  operand); empty operands report deterministic `IndexOutOfBounds`
+  (index 0, length 0) and non-list/non-string operands report deterministic
+  `TypeMismatch`, keeping arity-before-arguments checking and deterministic
+  diagnostics with eval stacks.
   A repository-only `octo-dev meta-eval <file> <expression>
   [--private]` command (D500) decodes one canonical `octo-meta-expr-v1`
   expression, evaluates it against the file's reflection schema with the

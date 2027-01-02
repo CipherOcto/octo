@@ -23662,3 +23662,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 691 passing (`meta_string_slice_and_concat_builtins` covers ASCII/UTF-8/empty substrings, invalid bounds, concatenation and UTF-8 pairs, type/arity errors, and predicted memory-limit rejection).
 - **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` pure meta builtins paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D516 — Meta endpoint access builtins — 2027-01-01 — accepted
+
+- **Decision:**
+  - Extend `MetaBuiltin` with `First` (`first`, arity 1) and `Last` (`last`, arity 1), keeping the closed builtin set and arity-before-arguments checking unchanged.
+  - `first`/`last` return the first or last element of a `List` operand or character of a `Str` operand; empty operands report deterministic `IndexOutOfBounds` (index 0, length 0) and non-list/non-string operands report deterministic `TypeMismatch`.
+  - Extend the canonical `octo-meta-expr-v1` builtin decoder with both spellings; no source syntax or pipeline hooks are added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds the `MetaBuiltin` variants, spelling/arity/decode entries, evaluation arm, a new evaluator unit test, and canonical expression round-trip entries.
+- **Tests:** compiler unit tests 692 passing (`meta_first_and_last_builtins` covers multi-element/single-element Int lists, string lists, ASCII/UTF-8 strings, empty-list/empty-string `IndexOutOfBounds`, non-operand type errors, and arity errors).
+- **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` pure meta builtins paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

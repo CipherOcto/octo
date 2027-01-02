@@ -3415,6 +3415,7 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    D513 adds `zip` pure meta builtin.
    D514 adds `clamp` and `sign` pure meta builtins.
    D515 extends `slice` and `concat` to `Str` operands.
+   D516 adds `first` and `last` pure meta builtins.
    Quote/splice host expansion and compiler pipeline cache wiring remain
    pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree

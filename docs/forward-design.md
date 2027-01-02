@@ -3487,6 +3487,7 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    D557 adds `ord` and `chr` pure meta builtins.
    D558 adds the `parse_bool` pure meta builtin.
    D560 adds `is_lower` and `is_upper` pure meta builtins.
+   D561 fixes guarded tuple-arm lowering to extract bindings only after its pattern tests pass.
    Quote/splice host expansion and compiler pipeline cache wiring remain
    pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree

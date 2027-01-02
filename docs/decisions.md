@@ -24156,3 +24156,13 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 725 passing; dedicated test `meta_is_lower_and_is_upper_builtins` covers ASCII and non-ASCII case, empty strings, mixed case/digits, non-Str operands, and `ArityMismatch` diagnostics.
 - **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public octo CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` case-predicate builtin section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, builtin history, and immediate next slice, `crates/compiler/guides/frontend.md` builtin list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D561 — Gate guarded tuple-arm binding extraction behind pattern tests — 2027-01-02 — accepted
+
+- **Decision:**
+  - In guarded tuple-match lowering, run the arm's pattern tests before cloning the scrutinee and extracting the guard's pattern bindings; when a guard fails, fall through to the next arm without reading payload fields from a mismatched variant.
+  - Keep the cloned-scrutinee guard semantics so false guards never consume affine values, and keep non-Bool guard and exhaustiveness diagnostics unchanged.
+- **Implementation:** `crates/compiler/src/resolve.rs` now nests the cloned-scrutinee guard block inside an `If` on the pattern tests for guarded tuple arms with refutable patterns, instead of emitting the clone/extraction prep statements before the combined test-and-guard condition.
+- **Tests:** added `guarded_tuple_arm_extracts_bindings_after_pattern_tests` (compiler unit tests 726) asserting the clone stays inside the conditional test branch and no unconditional clone appears; verified the failing `match_enum_in_tuple` scenario locally under Debian bookworm glibc 2.36 (previously `double free or corruption`, now prints the full expected output and exits 0) and with the full local workspace test suite.
+- **Non-goals kept:** no syntax, type, pattern-matrix diagnostic, enum-match, ABI, runtime, or CLI change.
+- **Canonical docs:** `docs/design.md` match-guard paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, builtin/test history, and immediate next slice, `crates/compiler/guides/frontend.md` match-guards note, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

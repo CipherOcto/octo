@@ -417,6 +417,8 @@
   pattern bindings, evaluate via a cloned scrutinee so failed guards fall
   through without consuming affine values, exclude guarded arms from arm
   reachability coverage/exhaustiveness, and reject non-Bool guards (`E0004`);
+  D561 gates guarded tuple-arm binding extraction behind the pattern tests so
+  failed variant tests never read or drop payload fields from another variant;
   D384 adds enum/Option/Result match guards through cloned field locals and
   scoped `If` chains, and regular-function tuple parameter patterns
   `(a, b): (T1, T2)` through hidden parameter locals plus body-prologue

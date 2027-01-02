@@ -337,7 +337,10 @@ explicit `E0001` diagnostic and keeps user type names program-global
   arm's pattern bindings, evaluate through a cloned scrutinee so a false guard
   falls through without consuming affine values, and exclude guarded arms
   from reachability coverage and exhaustiveness; non-Bool guards are `E0004`.
-  D384 supports enum/Option/Result match guards too: each variant lowers once
+  D561 gates guarded tuple-arm binding extraction behind the arm's pattern
+  tests so a failed variant test never reads payload fields from another
+  variant or later drops undef affine bindings. D384 supports
+  enum/Option/Result match guards too: each variant lowers once
   into hidden field locals, guarded arms clone the fields into scoped guard
   locals and chain `If`/`Block` lowering so a false guard keeps the original
   fields for the next arm of that variant, and guarded arms are excluded from

@@ -6145,18 +6145,6 @@ impl<'a> FnCtx<'a> {
             let is_last = index + 1 == total;
             let tests = arm.condition;
             if let Some(guard_parts) = arm.guard {
-                let cond = match tests {
-                    Some(tests) => hir::Expr {
-                        kind: hir::ExprKind::Binary {
-                            op: BinOp::And,
-                            lhs: Box::new(tests),
-                            rhs: Box::new(guard_parts.cond),
-                        },
-                        ty: Ty::Bool,
-                        span,
-                    },
-                    None => guard_parts.cond,
-                };
                 let clone = hir::Expr {
                     kind: hir::ExprKind::Clone {
                         expr: Box::new(hidden_expr.clone()),
@@ -6169,19 +6157,45 @@ impl<'a> FnCtx<'a> {
                     expr: clone,
                     span,
                 };
-                let else_body = if chain.is_empty() { None } else { Some(chain) };
                 let mut guarded_body = vec![assign_src];
                 guarded_body.extend(guard_parts.prep);
-                guarded_body.push(hir::Stmt::If {
-                    cond,
-                    then_body: arm.then_body,
-                    else_body,
-                });
-                let guarded = hir::Stmt::Block {
-                    locals: guard_parts.locals,
-                    body: guarded_body,
-                };
-                chain = vec![guarded];
+                if let Some(tests) = tests {
+                    // Extract guard bindings only after the pattern tests pass:
+                    // otherwise a guarded arm whose variant tests fail would
+                    // read payload fields from another variant and later drop
+                    // undef owned values.
+                    let else_body = if chain.is_empty() {
+                        None
+                    } else {
+                        Some(chain.clone())
+                    };
+                    guarded_body.push(hir::Stmt::If {
+                        cond: guard_parts.cond,
+                        then_body: arm.then_body,
+                        else_body: if chain.is_empty() { None } else { Some(chain) },
+                    });
+                    let guarded = hir::Stmt::Block {
+                        locals: guard_parts.locals,
+                        body: guarded_body,
+                    };
+                    chain = vec![hir::Stmt::If {
+                        cond: tests,
+                        then_body: vec![guarded],
+                        else_body,
+                    }];
+                } else {
+                    let else_body = if chain.is_empty() { None } else { Some(chain) };
+                    guarded_body.push(hir::Stmt::If {
+                        cond: guard_parts.cond,
+                        then_body: arm.then_body,
+                        else_body,
+                    });
+                    let guarded = hir::Stmt::Block {
+                        locals: guard_parts.locals,
+                        body: guarded_body,
+                    };
+                    chain = vec![guarded];
+                }
             } else if is_last || tests.is_none() {
                 chain = arm.then_body;
             } else {
@@ -20621,6 +20635,57 @@ def main():
                 "missing {code:?} containing `{message}` in {diags:?}"
             );
         }
+    }
+
+    #[test]
+    fn guarded_tuple_arm_extracts_bindings_after_pattern_tests() {
+        let source = r#"def pick(p: (Option[Str], Int)) -> Str:
+    match p:
+        case (Some(s), _) if s == "a":
+            return s + "!"
+        case (Some(s), _):
+            return s + "?"
+        case (None, _):
+            return "none"
+
+def main():
+    print(pick((None, 1)))
+"#;
+        let hir = resolve_str(source).expect("guarded tuple match resolves");
+        let pick = hir
+            .functions
+            .iter()
+            .find(|function| function.name == "pick")
+            .unwrap();
+        fn has_clone(stmts: &[hir::Stmt]) -> bool {
+            stmts.iter().any(|stmt| match stmt {
+                hir::Stmt::Assign { expr, .. } => {
+                    matches!(expr.kind, hir::ExprKind::Clone { .. })
+                }
+                hir::Stmt::Block { body, .. } => has_clone(body),
+                hir::Stmt::If {
+                    then_body,
+                    else_body,
+                    ..
+                } => has_clone(then_body) || else_body.as_ref().is_some_and(|body| has_clone(body)),
+                hir::Stmt::Match { arms, .. } => arms.iter().any(|arm| has_clone(&arm.body)),
+                _ => false,
+            })
+        }
+        fn unconditional_clone(stmts: &[hir::Stmt]) -> bool {
+            stmts.iter().any(|stmt| match stmt {
+                hir::Stmt::Assign { expr, .. } => {
+                    matches!(expr.kind, hir::ExprKind::Clone { .. })
+                }
+                hir::Stmt::Block { body, .. } => unconditional_clone(body),
+                _ => false,
+            })
+        }
+        assert!(has_clone(&pick.body), "guard still clones the scrutinee");
+        assert!(
+            !unconditional_clone(&pick.body),
+            "guarded arm must extract bindings only inside its pattern-test branch"
+        );
     }
 
     #[test]

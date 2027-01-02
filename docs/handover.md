@@ -641,8 +641,10 @@ nested struct fields, method return values, and list-backed method
 aggregation, and D557 adds `ord`/`chr` pure meta builtins, and D558 adds
 the `parse_bool` pure meta builtin, and D559 makes the multi-module
 rust-crate archive assertion select the generated package archive instead of
-whatever `.a` member directory iteration finds first, and D560 adds
-`is_lower`/`is_upper` pure meta builtins,
+whatever `.a` member directory iteration finds first, D560 adds
+`is_lower`/`is_upper` pure meta builtins, and D561 gates guarded tuple-arm
+binding extraction behind the arm's pattern tests so failed variant tests
+never read or later drop undef affine payload bindings,
 with no language or semantic change.
 
 The canonical pipeline is:
@@ -657,7 +659,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-02, current D560 suite):
+Measured on the current host (2027-01-02, current D561 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -677,7 +679,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 725 |
+| compiler unit tests | 726 |
 | UI cases | 205 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -887,7 +889,8 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   adds `parse_bool` (exact `true`/`false` Str to Bool), and D559 makes the
   multi-module rust-crate cache test locate its package archive by name, and
   D560 adds `is_lower` and `is_upper` (non-empty Str whose characters are all
-  Unicode lowercase or uppercase), and
+  Unicode lowercase or uppercase), and D561 fixes guarded tuple-arm lowering
+  to extract pattern bindings only after the arm's pattern tests succeed, and
   D503 adds `range` (two Ints to an exclusive ordered Int list after predicted
   memory-cell checking) and `reverse` (Str scalar or List element reversal)
   builtins, and D504 adds `slice` (List plus two Int bounds; invalid bounds
@@ -4073,9 +4076,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D560 is the latest recorded slice (added `is_lower`/`is_upper` pure meta
-builtins reporting whether a non-empty Str has only Unicode lowercase or
-uppercase characters), following D559 (made the multi-module rust-crate cache
+D561 is the latest recorded slice (fixed guarded tuple-match lowering so
+pattern-binding extraction runs only after the arm's pattern tests pass,
+preventing failed variant tests from reading payload fields from another
+variant and later dropping undef affine values on glibc 2.36+), following
+D560 (added `is_lower`/`is_upper` pure meta builtins reporting whether a
+non-empty Str has only Unicode lowercase or uppercase characters), following
+D559 (made the multi-module rust-crate cache
 test select the generated package archive by deterministic name instead of
 the first `.a` entry in the crate `lib/` directory, removing a
 filesystem-order flake seen on remote CI), following D558 (added the

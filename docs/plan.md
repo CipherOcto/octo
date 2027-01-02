@@ -1370,7 +1370,11 @@ semantics, tests, and measurements.
      `variant_attribute_args` member attribute metadata queries, D503 adds
      `range` and `reverse` pure meta builtins, D504 adds `slice` and `concat`
      pure meta builtins, and D505 extends `contains`/`index_of` pure meta
-     builtins to `List` operands.
+     builtins to `List` operands, and D506 expands deterministic differential
+     fuzzing from twenty to twenty-one families with a `comparisons` generator
+     covering Int relational predicates, Bool/Str equality, custom
+     operator-struct `op_eq`/`op_lt`, tuple equality and Int-tuple ordering,
+     nested Int-tuple ordering, and vector lane-wise comparison masks.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

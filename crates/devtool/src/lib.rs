@@ -1840,10 +1840,11 @@ enum FuzzFamily {
     Booleans,
     Constants,
     Bindings,
+    Comparisons,
 }
 
 impl FuzzFamily {
-    const ALL: [FuzzFamily; 20] = [
+    const ALL: [FuzzFamily; 21] = [
         FuzzFamily::Scalar,
         FuzzFamily::Structs,
         FuzzFamily::Enums,
@@ -1864,6 +1865,7 @@ impl FuzzFamily {
         FuzzFamily::Booleans,
         FuzzFamily::Constants,
         FuzzFamily::Bindings,
+        FuzzFamily::Comparisons,
     ];
 
     fn name(self) -> &'static str {
@@ -1888,6 +1890,7 @@ impl FuzzFamily {
             FuzzFamily::Booleans => "booleans",
             FuzzFamily::Constants => "constants",
             FuzzFamily::Bindings => "bindings",
+            FuzzFamily::Comparisons => "comparisons",
         }
     }
 
@@ -1917,6 +1920,7 @@ impl FuzzFamily {
             FuzzFamily::Booleans => 0x2468_ace0_1357_9bdf,
             FuzzFamily::Constants => 0x0f0f_f0f0_1234_5678,
             FuzzFamily::Bindings => 0x5a5a_a5a5_5a5a_a5a5,
+            FuzzFamily::Comparisons => 0x0bad_f00d_cafe_beef,
         }
     }
 }
@@ -1959,7 +1963,7 @@ impl FuzzCase {
             .map_err(|_| format!("invalid fuzz replay index `{}` in `{token}`", parts[2]))?;
         let family = FuzzFamily::parse(parts[3]).ok_or_else(|| {
             format!(
-                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel, nested, strings, tuples, vectors, loops, operators, refs, recursion, booleans, constants, bindings)",
+                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel, nested, strings, tuples, vectors, loops, operators, refs, recursion, booleans, constants, bindings, comparisons)",
                 parts[3]
             )
         })?;
@@ -2311,6 +2315,7 @@ fn generate_case_source(case: &FuzzCase) -> String {
         FuzzFamily::Booleans => generate_booleans_family(&mut rng, case.level),
         FuzzFamily::Constants => generate_constants_family(&mut rng, case.level),
         FuzzFamily::Bindings => generate_bindings_family(&mut rng, case.level),
+        FuzzFamily::Comparisons => generate_comparisons_family(&mut rng, case.level),
     }
 }
 
@@ -3083,6 +3088,54 @@ fn generate_bindings_family(rng: &mut FuzzRng, level: u32) -> String {
     }
     if level >= 3 {
         let _ = writeln!(out, "    print(affine_let(x, y))");
+    }
+    out
+}
+
+fn generate_comparisons_family(rng: &mut FuzzRng, level: u32) -> String {
+    let x = rng.below(5) + 1;
+    let y = rng.below(5) + 1;
+    let flag = if rng.below(2) == 0 { "True" } else { "False" };
+    let mut out = String::new();
+    out.push_str(
+        "def rel_mask(a: Int, b: Int) -> Int:\n    mask = 0\n    if a == b:\n        mask = mask + 1\n    if a != b:\n        mask = mask + 2\n    if a < b:\n        mask = mask + 4\n    if a <= b:\n        mask = mask + 8\n    if a > b:\n        mask = mask + 16\n    if a >= b:\n        mask = mask + 32\n    return mask\n\ndef same_bool(a: Bool, b: Bool) -> Bool:\n    return a == b\n\ndef diff_bool(a: Bool, b: Bool) -> Bool:\n    return a != b\n\ndef same_str(a: Str, b: Str) -> Bool:\n    return a == b\n",
+    );
+    if level >= 1 {
+        out.push_str(
+            "\nstruct Key:\n    a: Int\n    b: Bool\n\ndef Key.op_eq(self: ref Key, other: ref Key) -> Bool:\n    return self.a == other.a and self.b == other.b\n\ndef Key.op_lt(self: ref Key, other: ref Key) -> Bool:\n    return self.a < other.a\n\ndef key_score(k: Key, other: Key) -> Int:\n    if k == other:\n        return 1\n    if k < other:\n        return 2\n    if k != other:\n        return 3\n    return 0\n",
+        );
+    }
+    if level >= 2 {
+        out.push_str(
+            "\ndef tuple_rel(a: (Int, Int), b: (Int, Int)) -> Int:\n    if a == b:\n        return 1\n    if a < b:\n        return 2\n    if a <= b:\n        return 3\n    if a > b:\n        return 4\n    if a >= b:\n        return 5\n    return 0\n\ndef mixed_eq(a: (Int, Bool), b: (Int, Bool)) -> Bool:\n    return a == b\n",
+        );
+    }
+    if level >= 3 {
+        out.push_str(
+            "\ndef nested_rel(a: ((Int, Int), Int), b: ((Int, Int), Int)) -> Int:\n    if a == b:\n        return 1\n    if a < b:\n        return 2\n    if a > b:\n        return 3\n    return 0\n\ndef lane_mask(a: Vector[Int, 4], b: Vector[Int, 4]) -> Vector[Bool, 4]:\n    return a < b\n\ndef mask_bits(m: Vector[Bool, 4]) -> Int:\n    n = 0\n    if m[0]:\n        n = n + 1\n    if m[1]:\n        n = n + 2\n    if m[2]:\n        n = n + 4\n    if m[3]:\n        n = n + 8\n    return n\n",
+        );
+    }
+    let _ = writeln!(
+        out,
+        "def main():\n    x: Int = {x}\n    y: Int = {y}\n    flag: Bool = {flag}\n    print(rel_mask(x, y))\n    print(rel_mask(y, x))\n    print(rel_mask(x, x))\n    print(x < y)\n    print(x >= y)\n    print(x != y)\n    print(same_bool(flag, not flag))\n    print(diff_bool(flag, flag))\n    print(flag == True)\n    print(same_str(\"ab\", \"ab\"))\n    print(same_str(\"ab\", \"bc\"))"
+    );
+    if level >= 1 {
+        let _ = writeln!(
+            out,
+            "    k1 = Key(x, flag)\n    k2 = Key(y, not flag)\n    k3 = Key(x, flag)\n    print(key_score(k1, k3))\n    print(key_score(k1, k2))\n    print(k1 == k3)\n    print(k1 != k2)\n    print(k1 < k2)"
+        );
+    }
+    if level >= 2 {
+        let _ = writeln!(
+            out,
+            "    t1: (Int, Int) = (x, y)\n    t2: (Int, Int) = (y, x)\n    print(tuple_rel(t1, t2))\n    print(tuple_rel(t1, t1))\n    print(tuple_rel(t2, t1))\n    m1: (Int, Bool) = (x, flag)\n    m2: (Int, Bool) = (x, not flag)\n    print(mixed_eq(m1, m1))\n    print(mixed_eq(m1, m2))"
+        );
+    }
+    if level >= 3 {
+        let _ = writeln!(
+            out,
+            "    n1: ((Int, Int), Int) = ((x, y), x)\n    n2: ((Int, Int), Int) = ((x, y), y)\n    print(nested_rel(n1, n2))\n    print(nested_rel(n1, n1))\n    print(nested_rel(n2, n1))\n    va: Vector[Int, 4] = [x, y, x + 1, y + 1]\n    vb: Vector[Int, 4] = [y, x, y + 1, x + 1]\n    lt_mask: Vector[Bool, 4] = va < vb\n    eq_mask: Vector[Bool, 4] = va == vb\n    print(mask_bits(lane_mask(va, vb)))\n    print(mask_bits(lt_mask))\n    print(mask_bits(eq_mask))"
+        );
     }
     out
 }
@@ -4896,6 +4949,7 @@ mod tests {
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:booleans:3").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:constants:3").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:bindings:3").is_ok());
+        assert!(FuzzCase::parse("octo-fuzz-v1:1:0:comparisons:3").is_ok());
         let error = FuzzCase::parse("octo-fuzz-v1:1:0:nope:2").unwrap_err();
         assert!(error.contains("traits, patterns"), "{error}");
     }

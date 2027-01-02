@@ -572,8 +572,12 @@ declaration-position metadata queries, and D502 adds `field_attribute_names`/
 `field_attribute_args`/`variant_attribute_names`/`variant_attribute_args`
 member attribute metadata queries, D503 adds `range` and `reverse` pure meta
 builtins, D504 adds `slice` and `concat` pure meta builtins, and D505 extends
-`contains`/`index_of` pure meta builtins to `List` operands, with no language
-or semantic change.
+`contains`/`index_of` pure meta builtins to `List` operands, and D506 expands
+deterministic differential fuzzing from twenty to twenty-one families with a
+`comparisons` generator covering Int relational predicates, Bool/Str
+equality, custom operator-struct `op_eq`/`op_lt`, tuple equality and
+Int-tuple ordering, nested Int-tuple ordering, and vector lane-wise
+comparison masks, with no language or semantic change.
 
 The canonical pipeline is:
 
@@ -587,7 +591,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D505 suite):
+Measured on the current host (2027-01-01, current D506 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -3602,11 +3606,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   passed through `apply_constant_list_write`. Parameter-backed nested list
   element conflict shapes remain conservative `unknown`.
 - **Differential-fuzz families
-  (D405/D450/D451/D457/D464/D468/D471/D474/D478/D485/D487/D489/D491/D492):**
-  `FuzzFamily::ALL` now has twenty deterministic families (`scalar`,
+  (D405/D450/D451/D457/D464/D468/D471/D474/D478/D485/D487/D489/D491/D492/D506):**
+  `FuzzFamily::ALL` now has twenty-one deterministic families (`scalar`,
   `structs`, `enums`, `generics`, `contracts`, `traits`, `patterns`,
   `aggregates`, `parallel`, `nested`, `strings`, `tuples`, `vectors`, `loops`,
-  `operators`, `refs`, `recursion`, `booleans`, `constants`, `bindings`);
+  `operators`, `refs`, `recursion`, `booleans`, `constants`, `bindings`,
+  `comparisons`);
   keep
   generators valid for
   every level and seed, keep `octo-fuzz-v1` token parsing and the expanded
@@ -3648,7 +3653,11 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   const-valued list rows, and `elif` chains over constants; the `bindings`
   generator (D492) covers explicit typed and untyped `let` bindings, tuple
   and nested-tuple destructuring, local helper bindings, and affine
-  string/list bindings with explicit `.clone()`.
+  string/list bindings with explicit `.clone()`; the `comparisons` generator
+  (D506) covers Int relational predicates, Bool/Str equality, custom
+  operator-struct `op_eq`/`op_lt` scoring, tuple equality and Int-tuple
+  ordering, nested Int-tuple ordering, and vector lane-wise comparison masks
+  with small operands.
 - **Nested enum-shaped `Str`/`Option[Str]` side pitfalls (D452):** keep
   `OptionStrResult`/`OptionStrResultOption` class arms before generic
   enum-shaped `EnumOption`/`EnumResult` arms in `abi.rs`, `machine_ir.rs`,
@@ -3890,9 +3899,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D505 is the latest recorded slice (`contains`/`index_of` pure meta builtin
-extensions accepting `List` operands with structural equality, first matching
-index or `-1`, and unchanged Str behavior), following D504 (`slice`/`concat`
+D506 is the latest recorded slice (a `comparisons` differential fuzz family
+covering Int relational predicates, Bool/Str equality, custom
+operator-struct `op_eq`/`op_lt`, tuple equality and Int-tuple ordering,
+nested Int-tuple ordering, and vector lane-wise comparison masks), following
+D505 (`contains`/`index_of` pure meta builtin extensions accepting `List`
+operands with structural equality, first matching index or `-1`, and
+unchanged Str behavior), following D504 (`slice`/`concat`
 pure meta builtins with half-open list bounds, `IndexOutOfBounds` diagnostics,
 predicted `memory_cells` guarding, and deterministic diagnostics), following
 D503 (`range`/`reverse`

@@ -23552,3 +23552,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 682 passing (`meta_contains_and_index_of_accept_list_operands` covers Int/Str/tuple/Bool list membership, first-index and missing `-1` results, empty lists, type/arity errors, and unchanged string search behavior in the existing test).
 - **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` pure meta builtins paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D506 — Comparisons differential fuzz family — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add a twenty-first deterministic differential fuzz family `comparisons` with its own zero-fuzz salt and level 0–3 source generator.
+  - Level 0 covers Int relational predicates across all six operators via an `Int` bitmask, plus `Bool` and `Str` equality/inequality helpers; level 1 adds a custom `Key` struct with `op_eq`/`op_lt` and a value-receiver scoring helper; level 2 adds Int-tuple ordering, tuple equality, and mixed `(Int, Bool)` equality; level 3 adds nested `((Int, Int), Int)` ordering and lane-wise `Vector[Int, 4]` comparison masks consumed through `mask_bits`.
+  - Keep the closed `FuzzFamily` set, replay-token parsing, unknown-family error list, and level minimization semantics unchanged; no language, runtime, backend, or CLI change.
+- **Implementation:** `crates/devtool/src/lib.rs` adds the `Comparisons` variant, `ALL` entry, name/salt arms, error list entry, dispatch arm, `generate_comparisons_family` generator, and a `FuzzCase::parse` assertion; `crates/devtool/tests/devtool.rs` adds the `octo-fuzz-v1:59:0:comparisons:3` replay token to the differential-fuzz family coverage test.
+- **Tests:** `octo-dev` library tests pass (including `fuzz_families_generate_compiling_programs_across_seeds` across all twenty-one families), devtool integration tests pass with the new replay token, and `octo-dev differential-fuzz --replay octo-fuzz-v1:59:0:comparisons:3` matches across engines.
+- **Non-goals kept:** no new language feature, no source syntax, no compiler pipeline change, no runtime/backend/ABI/interface change, no public CLI flag, and no copied reference-repository code.
+- **Canonical docs:** `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/devtool/guides/tooling.md` differential-fuzz paragraph, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

@@ -3711,7 +3711,23 @@ impl<'a> MetaEvaluator<'a> {
                     };
                     Ok(MetaValue::Int(value))
                 }
-                _ => Err(self.type_error("`min` and `max` require two Int operands")),
+                (MetaValue::Bool(left), MetaValue::Bool(right)) => {
+                    let value = if matches!(builtin, MetaBuiltin::Min) {
+                        *left.min(right)
+                    } else {
+                        *left.max(right)
+                    };
+                    Ok(MetaValue::Bool(value))
+                }
+                (MetaValue::Str(left), MetaValue::Str(right)) => {
+                    let value = if matches!(builtin, MetaBuiltin::Min) {
+                        left.min(right)
+                    } else {
+                        left.max(right)
+                    };
+                    Ok(MetaValue::Str(value.clone()))
+                }
+                _ => Err(self.type_error("`min` and `max` require two Int, Bool, or Str operands")),
             },
             MetaBuiltin::ToStr => match &values[0] {
                 MetaValue::Int(value) => Ok(MetaValue::Str(value.to_string())),
@@ -9338,6 +9354,57 @@ mod tests {
         )
         .unwrap();
         assert_eq!(max, MetaValue::Int(4));
+        let min_str = evaluate_meta(
+            &MetaExpr::Builtin {
+                builtin: MetaBuiltin::Min,
+                args: vec![
+                    MetaExpr::Str("beta".to_string()),
+                    MetaExpr::Str("alpha".to_string()),
+                ],
+            },
+            MetaLimits::default(),
+        )
+        .unwrap();
+        assert_eq!(min_str, MetaValue::Str("alpha".to_string()));
+        let max_str = evaluate_meta(
+            &MetaExpr::Builtin {
+                builtin: MetaBuiltin::Max,
+                args: vec![
+                    MetaExpr::Str("beta".to_string()),
+                    MetaExpr::Str("alpha".to_string()),
+                ],
+            },
+            MetaLimits::default(),
+        )
+        .unwrap();
+        assert_eq!(max_str, MetaValue::Str("beta".to_string()));
+        let min_bool = evaluate_meta(
+            &MetaExpr::Builtin {
+                builtin: MetaBuiltin::Min,
+                args: vec![MetaExpr::Bool(true), MetaExpr::Bool(false)],
+            },
+            MetaLimits::default(),
+        )
+        .unwrap();
+        assert_eq!(min_bool, MetaValue::Bool(false));
+        let max_bool = evaluate_meta(
+            &MetaExpr::Builtin {
+                builtin: MetaBuiltin::Max,
+                args: vec![MetaExpr::Bool(false), MetaExpr::Bool(true)],
+            },
+            MetaLimits::default(),
+        )
+        .unwrap();
+        assert_eq!(max_bool, MetaValue::Bool(true));
+        let mixed = evaluate_meta(
+            &MetaExpr::Builtin {
+                builtin: MetaBuiltin::Min,
+                args: vec![MetaExpr::Str("a".to_string()), MetaExpr::Int(1)],
+            },
+            MetaLimits::default(),
+        )
+        .unwrap_err();
+        assert!(matches!(mixed, MetaError::TypeMismatch { .. }));
 
         let arity = evaluate_meta(
             &MetaExpr::Builtin {

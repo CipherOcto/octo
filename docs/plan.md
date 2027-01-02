@@ -1404,7 +1404,8 @@ semantics, tests, and measurements.
      D529 expands deterministic differential fuzzing from twenty-three to
      twenty-four families with a `lists` generator covering list literals,
      empty lists, element writes, nested rows, max-index scans, swaps, row
-     sums, clones, and `List[Str]` loops.
+     sums, clones, and `List[Str]` loops, and D530 extends `min`/`max` pure
+     meta builtins to `Bool` and `Str` operands.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

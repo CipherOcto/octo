@@ -106,7 +106,8 @@
   enabled and return `MissingContext` when no schema is supplied.
 - **Meta builtins are closed and arity-checked (D462):** `MetaExpr::Builtin`
   supports `len` (Str byte length; List/Tuple/Record count), `abs` (checked
-  Int), `min`/`max` (two Ints), `to_str` (Int decimal, Bool `true`/`false`,
+  Int), `min`/`max` (two Ints, Bools false before true, or Strs in UTF-8 byte
+  order), `to_str` (Int decimal, Bool `true`/`false`,
   Str pass-through), `contains` (two Str byte substring search), and
   `starts_with`/`ends_with` (two Str byte prefix/suffix matching),
   `index_of` (two Str first byte offset or `-1`; empty needle `0`), and

@@ -607,7 +607,8 @@ extends `minimum`/`maximum` pure meta builtins to `Bool` and `Str` lists,
 and D529 expands deterministic differential fuzzing from twenty-three to
 twenty-four families with a `lists` generator covering list literals, empty
 lists, element writes, nested rows, max-index scans, swaps, row sums, clones,
-and `List[Str]` loops, with no language or semantic change.
+and `List[Str]` loops, and D530 extends `min`/`max` pure meta builtins to
+`Bool` and `Str` operands, with no language or semantic change.
 
 The canonical pipeline is:
 
@@ -621,7 +622,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D529 suite):
+Measured on the current host (2027-01-01, current D530 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -788,7 +789,8 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   `1 + binders + spans` nodes) stable when adding quote/splice.
 - **Meta builtins are closed and arity-checked (D462):** `MetaExpr::Builtin`
   supports `len` (Str byte length; List/Tuple/Record element count), `abs`
-  (checked `Int`), `min`/`max` (two `Int`s), `to_str` (Int decimal, Bool
+  (checked `Int`), `min`/`max` (two `Int`s, `Bool`s false before true, or
+  `Str`s in UTF-8 byte order), `to_str` (Int decimal, Bool
   `true`/`false`, Str pass-through), `contains` (two Str byte substring
   search), `repeat` (Str or List plus Int count; zero/negative yields
   `""`/`[]`; predicted memory cells and List size overflow checked before
@@ -3974,7 +3976,9 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D529 is the latest recorded slice (expanded deterministic differential
+D530 is the latest recorded slice (extended `min`/`max` pure meta builtins
+to `Bool` (false before true) and `Str` (UTF-8 byte order) operands alongside
+existing `Int` behavior), following D529 (expanded deterministic differential
 fuzzing from twenty-three to twenty-four families with a `lists` generator
 covering list literals, empty lists, length/indexing/loops, `mut ref` element
 writes, nested list rows, max-index scans, end swaps, row sums, list clones,

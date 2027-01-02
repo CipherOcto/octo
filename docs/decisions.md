@@ -23816,3 +23816,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 700 passing unchanged; `octo-dev` library tests pass including deterministic level growth and compile coverage across all twenty-four families/seeds, devtool integration tests pass with the new replay token, and `octo-dev differential-fuzz --replay octo-fuzz-v1:59:0:lists:3` matches across engines.
 - **Non-goals kept:** no new language feature, no source syntax, no resolver/reflection/derive/quote/splice change, no compiler pipeline change, no runtime/backend/ABI/interface change, no public CLI flag, and no copied reference-repository code.
 - **Canonical docs:** `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/devtool/guides/tooling.md` differential-fuzz paragraph, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D530 — Meta `min`/`max` Bool and Str extension — 2027-01-01 — accepted
+
+- **Decision:**
+  - Extend the pure meta `min` and `max` builtins from two `Int` operands to also accept two `Bool` operands (`false` before `true`) and two `Str` operands (UTF-8 byte order), matching `sort` and `minimum`/`maximum` ordering.
+  - Keep arity-before-arguments checking, `Int` checked behavior unchanged, and deterministic `TypeMismatch` diagnostics naming the builtin with eval stacks for mixed or unsupported operand kinds.
+  - No source syntax, resolver/reflection change, codec spelling, evaluator budget, compiler pipeline hook, or public CLI flag is added.
+- **Implementation:** `crates/compiler/src/meta.rs` extends the shared `MetaBuiltin::Min`/`MetaBuiltin::Max` evaluation arm with `Bool` and `Str` matches and updates the deterministic error message; the existing evaluator unit test gains `Str`, `Bool`, and mixed-kind assertions.
+- **Tests:** compiler unit tests 700 passing; `meta::tests::meta_builtins_apply_arity_types_and_checked_arithmetic` now covers `Str` and `Bool` `min`/`max` results plus mixed-kind type errors alongside the existing Int, arity, and overflow checks.
+- **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` pure meta builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

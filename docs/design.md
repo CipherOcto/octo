@@ -622,7 +622,8 @@ explicit `E0001` diagnostic and keeps user type names program-global
 - Pure meta builtins (D462): `MetaExpr::Builtin` calls a closed builtin set
   with deterministic arity checking before argument evaluation: `len` over
   `Str` (byte length), `List`, `Tuple`, or `Record`; `abs` over `Int` with
-  checked overflow; and `min`/`max` over two `Int` operands. Arity, type, and
+  checked overflow; and `min`/`max` over two `Int`, `Bool` (`false` before
+  `true`), or `Str` (UTF-8 byte order) operands. Arity, type, and
   overflow failures use deterministic `MetaError` variants with eval stacks;
   no source-visible meta syntax or compiler pipeline hook is added.
 - Pure meta string builtins (D476): `to_str` converts an `Int` (decimal) or

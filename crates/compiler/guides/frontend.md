@@ -173,7 +173,9 @@
   fill producing left/right padded text with repeated fill and predicted
   memory-cell checking), `bytes` (Str to ordered UTF-8 byte-value Int list
   with predicted memory-cell checking), and `from_bytes` (Int byte list in
-  0..=255 to validated UTF-8 Str with predicted memory-cell checking).
+  0..=255 to validated UTF-8 Str with predicted memory-cell checking),
+  `compare` (two same-kind Int/Bool/Str operands to -1/0/1 ordering), and
+  `between` (value plus same-kind inclusive lower/upper bounds to Bool).
   Check
   arity before
   evaluating

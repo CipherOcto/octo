@@ -2562,6 +2562,8 @@ pub enum MetaBuiltin {
     PadEnd,
     Bytes,
     FromBytes,
+    Compare,
+    Between,
 }
 
 impl MetaBuiltin {
@@ -2626,6 +2628,8 @@ impl MetaBuiltin {
             MetaBuiltin::PadEnd => "pad_end",
             MetaBuiltin::Bytes => "bytes",
             MetaBuiltin::FromBytes => "from_bytes",
+            MetaBuiltin::Compare => "compare",
+            MetaBuiltin::Between => "between",
         }
     }
 
@@ -2683,14 +2687,24 @@ impl MetaBuiltin {
             | MetaBuiltin::HasKey
             | MetaBuiltin::Chunks
             | MetaBuiltin::Windows
-            | MetaBuiltin::FindAll => 2,
+            | MetaBuiltin::FindAll
+            | MetaBuiltin::Compare => 2,
             MetaBuiltin::Replace
             | MetaBuiltin::Slice
             | MetaBuiltin::Clamp
             | MetaBuiltin::GetOr
             | MetaBuiltin::PadStart
-            | MetaBuiltin::PadEnd => 3,
+            | MetaBuiltin::PadEnd
+            | MetaBuiltin::Between => 3,
         }
+    }
+}
+
+fn ordering_sign(ordering: std::cmp::Ordering) -> i64 {
+    match ordering {
+        std::cmp::Ordering::Less => -1,
+        std::cmp::Ordering::Equal => 0,
+        std::cmp::Ordering::Greater => 1,
     }
 }
 
@@ -3051,6 +3065,8 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "pad_end" => Ok(MetaBuiltin::PadEnd),
         "bytes" => Ok(MetaBuiltin::Bytes),
         "from_bytes" => Ok(MetaBuiltin::FromBytes),
+        "compare" => Ok(MetaBuiltin::Compare),
+        "between" => Ok(MetaBuiltin::Between),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
     }
 }
@@ -3843,6 +3859,33 @@ impl<'a> MetaEvaluator<'a> {
                     Ok(MetaValue::Str(value.clone()))
                 }
                 _ => Err(self.type_error("`min` and `max` require two Int, Bool, or Str operands")),
+            },
+            MetaBuiltin::Compare => match (&values[0], &values[1]) {
+                (MetaValue::Int(left), MetaValue::Int(right)) => {
+                    Ok(MetaValue::Int(ordering_sign(left.cmp(right))))
+                }
+                (MetaValue::Bool(left), MetaValue::Bool(right)) => {
+                    Ok(MetaValue::Int(ordering_sign(left.cmp(right))))
+                }
+                (MetaValue::Str(left), MetaValue::Str(right)) => {
+                    Ok(MetaValue::Int(ordering_sign(left.cmp(right))))
+                }
+                _ => Err(self
+                    .type_error("`compare` requires two Int, Bool, or Str operands of one kind")),
+            },
+            MetaBuiltin::Between => match (&values[0], &values[1], &values[2]) {
+                (MetaValue::Int(value), MetaValue::Int(low), MetaValue::Int(high)) => {
+                    Ok(MetaValue::Bool(low <= value && value <= high))
+                }
+                (MetaValue::Bool(value), MetaValue::Bool(low), MetaValue::Bool(high)) => {
+                    Ok(MetaValue::Bool(low <= value && value <= high))
+                }
+                (MetaValue::Str(value), MetaValue::Str(low), MetaValue::Str(high)) => {
+                    Ok(MetaValue::Bool(low <= value && value <= high))
+                }
+                _ => Err(self.type_error(
+                    "`between` requires a value and bounds of one Int, Bool, or Str kind",
+                )),
             },
             MetaBuiltin::ToStr => match &values[0] {
                 MetaValue::Int(value) => Ok(MetaValue::Str(value.to_string())),
@@ -7724,6 +7767,116 @@ mod tests {
     }
 
     #[test]
+    fn meta_compare_and_between_builtins() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let text = |value: &str| MetaExpr::Str(value.to_string());
+        for (args, expected) in [
+            ((MetaExpr::Int(1), MetaExpr::Int(2)), -1),
+            ((MetaExpr::Int(2), MetaExpr::Int(2)), 0),
+            ((MetaExpr::Int(3), MetaExpr::Int(2)), 1),
+            ((MetaExpr::Bool(false), MetaExpr::Bool(true)), -1),
+            ((MetaExpr::Bool(true), MetaExpr::Bool(false)), 1),
+            ((MetaExpr::Bool(true), MetaExpr::Bool(true)), 0),
+            ((text("a"), text("b")), -1),
+            ((text("b"), text("b")), 0),
+            ((text("z"), text("caf\u{e9}")), 1),
+        ] {
+            assert_eq!(
+                call(MetaBuiltin::Compare, vec![args.0, args.1]).expect("compare result"),
+                MetaValue::Int(expected)
+            );
+        }
+        for (args, expected) in [
+            ((MetaExpr::Int(3), MetaExpr::Int(1), MetaExpr::Int(5)), true),
+            (
+                (MetaExpr::Int(0), MetaExpr::Int(1), MetaExpr::Int(5)),
+                false,
+            ),
+            (
+                (MetaExpr::Int(5), MetaExpr::Int(5), MetaExpr::Int(1)),
+                false,
+            ),
+            (
+                (
+                    MetaExpr::Bool(false),
+                    MetaExpr::Bool(false),
+                    MetaExpr::Bool(true),
+                ),
+                true,
+            ),
+            (
+                (
+                    MetaExpr::Bool(true),
+                    MetaExpr::Bool(false),
+                    MetaExpr::Bool(true),
+                ),
+                true,
+            ),
+            ((text("b"), text("a"), text("c")), true),
+            ((text("c"), text("b"), text("a")), false),
+        ] {
+            assert_eq!(
+                call(MetaBuiltin::Between, vec![args.0, args.1, args.2]).expect("between result"),
+                MetaValue::Bool(expected)
+            );
+        }
+        for (builtin, args) in [
+            (
+                MetaBuiltin::Compare,
+                vec![MetaExpr::Int(1), MetaExpr::Bool(true)],
+            ),
+            (MetaBuiltin::Compare, vec![text("a"), MetaExpr::Int(1)]),
+            (
+                MetaBuiltin::Between,
+                vec![MetaExpr::Int(1), MetaExpr::Bool(false), MetaExpr::Int(2)],
+            ),
+            (
+                MetaBuiltin::Between,
+                vec![MetaExpr::Int(1), MetaExpr::Int(0), text("2")],
+            ),
+        ] {
+            let error = call(builtin, args).unwrap_err();
+            assert!(matches!(error, MetaError::TypeMismatch { .. }));
+            assert!(error.render().contains(builtin.as_str()));
+        }
+        for (builtin, expected, args) in [
+            (MetaBuiltin::Compare, 2usize, vec![MetaExpr::Int(1)]),
+            (
+                MetaBuiltin::Compare,
+                2usize,
+                vec![MetaExpr::Int(1), MetaExpr::Int(2), MetaExpr::Int(3)],
+            ),
+            (
+                MetaBuiltin::Between,
+                3usize,
+                vec![MetaExpr::Int(1), MetaExpr::Int(2)],
+            ),
+            (
+                MetaBuiltin::Between,
+                3usize,
+                vec![
+                    MetaExpr::Int(1),
+                    MetaExpr::Int(0),
+                    MetaExpr::Int(2),
+                    MetaExpr::Int(3),
+                ],
+            ),
+        ] {
+            let error = call(builtin, args).unwrap_err();
+            assert!(matches!(
+                error,
+                MetaError::ArityMismatch {
+                    builtin: name,
+                    expected: want,
+                    ..
+                } if name == builtin.as_str() && want == expected
+            ));
+        }
+    }
+
+    #[test]
     fn meta_is_digit_and_is_alpha_builtins() {
         let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
             evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
@@ -10188,6 +10341,14 @@ mod tests {
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::FromBytes,
                 args: vec![MetaExpr::List(vec![MetaExpr::Int(65), MetaExpr::Int(66)])],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::Compare,
+                args: vec![MetaExpr::Int(1), MetaExpr::Int(2)],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::Between,
+                args: vec![MetaExpr::Int(1), MetaExpr::Int(0), MetaExpr::Int(2)],
             },
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::First,

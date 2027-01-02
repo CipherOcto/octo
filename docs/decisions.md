@@ -23981,3 +23981,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 712 passing; extended devtool integration test `meta_eval_command_evaluates_canonical_expressions` covers first cached miss, second cached hit, `OCTO_CACHE=0` disabled status, unchanged uncached output, and usage errors.
 - **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public octo CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` meta-eval command and cached evaluation sections, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, meta-eval pitfalls, and immediate next slice, `crates/devtool/guides/tooling.md` devtool command bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D545 — Pure meta `compare` and `between` builtins — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add `compare(a, b)` returning `-1`/`0`/`1` for two same-kind `Int`, `Bool`, or `Str` operands using numeric order, `false`-before-`true`, and UTF-8 byte order respectively, matching the existing `min`/`max`/`minimum`/`maximum` ordering.
+  - Add `between(value, low, high)` returning whether `low <= value <= high` for three operands of one same kind (`Int`, `Bool`, or `Str`), with mixed kinds reporting deterministic `TypeMismatch` diagnostics and arity checked before argument evaluation.
+  - No source syntax, resolver/reflection change, evaluator budget change, compiler pipeline hook, or language CLI change is added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds `MetaBuiltin::Compare`/`Between`, names, arities, canonical decoding, an ordering-sign helper, evaluator arms, canonical round-trip expression entries, and helper test coverage; `crates/devtool/tests/devtool.rs` updates the compiler unit-test count.
+- **Tests:** compiler unit tests 713 passing; dedicated test `meta_compare_and_between_builtins` covers Int/Bool/Str ordering and bounds, mixed-kind `TypeMismatch` diagnostics with rendered builtin names, and wrong-arity `ArityMismatch` diagnostics.
+- **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public octo CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` ordering-builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, builtin history, and immediate next slice, `crates/compiler/guides/frontend.md` builtin list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

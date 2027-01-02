@@ -622,7 +622,8 @@ and D538 adds the `find_all` pure meta builtin, and D539 adds
 builtin, and D541 adds the `from_bytes` pure meta builtin, and D542 adds
 member-position meta declaration-metadata queries, and D543 adds
 `is_space`/`is_alnum` pure meta builtins, and D544 adds `octo-dev meta-eval
---cached` shared-cache evaluation status output,
+--cached` shared-cache evaluation status output, and D545 adds
+`compare`/`between` pure meta builtins,
 with no language or semantic change.
 
 The canonical pipeline is:
@@ -637,7 +638,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D544 suite):
+Measured on the current host (2027-01-01, current D545 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -657,7 +658,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 712 |
+| compiler unit tests | 713 |
 | UI cases | 205 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -839,7 +840,9 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   `field_lines`/`field_cols`/`variant_lines`/`variant_cols`/`method_lines`/
   `method_cols` source-position `List[Int]` queries, and D543 adds
   `is_space`/`is_alnum` (non-empty Str containing only Unicode whitespace or
-  ASCII alphanumeric characters), and
+  ASCII alphanumeric characters), and D545 adds `compare` (two same-kind
+  Int/Bool/Str operands to -1/0/1 ordering) and `between` (value plus
+  same-kind inclusive bounds to Bool), and
   D503 adds `range` (two Ints to an exclusive ordered Int list after predicted
   memory-cell checking) and `reverse` (Str scalar or List element reversal)
   builtins, and D504 adds `slice` (List plus two Int bounds; invalid bounds
@@ -4019,9 +4022,11 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D544 is the latest recorded slice (added `octo-dev meta-eval --cached`
-shared-cache evaluation with deterministic `cache:` hit/miss/disabled status
-output), following D543 (added `is_space`/`is_alnum` pure meta builtins
+D545 is the latest recorded slice (added `compare`/`between` pure meta
+builtins ordering same-kind Int/Bool/Str operands and testing inclusive
+bounds), following D544 (added `octo-dev meta-eval --cached` shared-cache
+evaluation with deterministic `cache:` hit/miss/disabled status output),
+following D543 (added `is_space`/`is_alnum` pure meta builtins
 reporting whether a non-empty Str contains only Unicode whitespace or ASCII
 alphanumeric characters), following D542 (added `field_lines`/
 `field_cols`/`variant_lines`/`variant_cols`/`method_lines`/`method_cols`

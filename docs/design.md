@@ -803,7 +803,13 @@ explicit `E0001` diagnostic and keeps user type names program-global
   characters, and `is_alnum` reports whether a `Str` operand is non-empty and
   consists only of ASCII alphanumeric characters; non-`Str` operands report
   deterministic `TypeMismatch` diagnostics with eval stacks.
-  A repository-only `octo-dev meta-eval <file> <expression>
+- Pure meta ordering builtins (D545): `compare` takes two `Int`, `Bool`, or
+  `Str` operands of one kind and returns `-1`/`0`/`1` using numeric,
+  `false`-before-`true`, or UTF-8 byte ordering, and `between` takes a value,
+  an inclusive lower bound, and an inclusive upper bound of one kind and
+  reports whether the value lies within the bounds; mixed kinds report
+  deterministic `TypeMismatch` diagnostics with eval stacks.
+- A repository-only `octo-dev meta-eval <file> <expression>
   [--private] [--cached]` command (D500, D544) decodes one canonical
   `octo-meta-expr-v1` expression, evaluates it against the file's reflection
   schema with the default deterministic budgets, and prints deterministic

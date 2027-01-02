@@ -1420,7 +1420,8 @@ semantics, tests, and measurements.
      `variant_lines`/`variant_cols`/`method_lines`/`method_cols` member-position
      meta declaration-metadata queries, and D543 adds `is_space`/`is_alnum`
      pure meta builtins, and D544 adds `octo-dev meta-eval --cached`
-     shared-cache evaluation with status output.
+     shared-cache evaluation with status output, and D545 adds
+     `compare`/`between` pure meta builtins.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

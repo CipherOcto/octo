@@ -2406,6 +2406,10 @@ pub enum MetaDeclField {
     ImplTarget,
     AttributeArgs,
     VariantFieldTypes,
+    MethodTypeParams,
+    MethodParamNames,
+    MethodParamTypes,
+    MethodRets,
 }
 
 impl MetaDeclField {
@@ -2432,6 +2436,10 @@ impl MetaDeclField {
             MetaDeclField::ImplTarget => "impl_target",
             MetaDeclField::AttributeArgs => "attribute_args",
             MetaDeclField::VariantFieldTypes => "variant_field_types",
+            MetaDeclField::MethodTypeParams => "method_type_params",
+            MetaDeclField::MethodParamNames => "method_param_names",
+            MetaDeclField::MethodParamTypes => "method_param_types",
+            MetaDeclField::MethodRets => "method_rets",
         }
     }
 }
@@ -2769,6 +2777,10 @@ fn decode_meta_decl_field(text: &str) -> Result<MetaDeclField, MetaExprDecodeErr
         "impl_target" => Ok(MetaDeclField::ImplTarget),
         "attribute_args" => Ok(MetaDeclField::AttributeArgs),
         "variant_field_types" => Ok(MetaDeclField::VariantFieldTypes),
+        "method_type_params" => Ok(MetaDeclField::MethodTypeParams),
+        "method_param_names" => Ok(MetaDeclField::MethodParamNames),
+        "method_param_types" => Ok(MetaDeclField::MethodParamTypes),
+        "method_rets" => Ok(MetaDeclField::MethodRets),
         other => Err(expr_structure(format!(
             "unknown declaration field `{other}`"
         ))),
@@ -3684,7 +3696,11 @@ impl<'a> MetaEvaluator<'a> {
                 | MetaDeclField::FieldTypes
                 | MetaDeclField::ParamTypes
                 | MetaDeclField::AttributeArgs
-                | MetaDeclField::VariantFieldTypes,
+                | MetaDeclField::VariantFieldTypes
+                | MetaDeclField::MethodTypeParams
+                | MetaDeclField::MethodParamNames
+                | MetaDeclField::MethodParamTypes
+                | MetaDeclField::MethodRets,
             ) => MetaValue::List(Vec::new()),
             (
                 None,
@@ -3795,6 +3811,54 @@ impl<'a> MetaEvaluator<'a> {
                                 .collect(),
                         )
                     })
+                    .collect(),
+            ),
+            (Some(decl), MetaDeclField::MethodTypeParams) => MetaValue::List(
+                decl.methods
+                    .iter()
+                    .map(|method| {
+                        MetaValue::List(
+                            method
+                                .type_params
+                                .iter()
+                                .map(|param| MetaValue::Str(param.clone()))
+                                .collect(),
+                        )
+                    })
+                    .collect(),
+            ),
+            (Some(decl), MetaDeclField::MethodParamNames) => MetaValue::List(
+                decl.methods
+                    .iter()
+                    .map(|method| {
+                        MetaValue::List(
+                            method
+                                .params
+                                .iter()
+                                .map(|(name, _)| MetaValue::Str(name.clone()))
+                                .collect(),
+                        )
+                    })
+                    .collect(),
+            ),
+            (Some(decl), MetaDeclField::MethodParamTypes) => MetaValue::List(
+                decl.methods
+                    .iter()
+                    .map(|method| {
+                        MetaValue::List(
+                            method
+                                .params
+                                .iter()
+                                .map(|(_, ty)| MetaValue::Str(ty.clone()))
+                                .collect(),
+                        )
+                    })
+                    .collect(),
+            ),
+            (Some(decl), MetaDeclField::MethodRets) => MetaValue::List(
+                decl.methods
+                    .iter()
+                    .map(|method| MetaValue::Str(method.ret.clone().unwrap_or_default()))
                     .collect(),
             ),
         };
@@ -5475,6 +5539,26 @@ mod tests {
                 kind: Some(DeclKind::Enum),
                 field: MetaDeclField::VariantFieldTypes,
             },
+            MetaExpr::Decl {
+                name: "Named".to_string(),
+                kind: Some(DeclKind::Trait),
+                field: MetaDeclField::MethodTypeParams,
+            },
+            MetaExpr::Decl {
+                name: "Named".to_string(),
+                kind: Some(DeclKind::Trait),
+                field: MetaDeclField::MethodParamNames,
+            },
+            MetaExpr::Decl {
+                name: "Named".to_string(),
+                kind: Some(DeclKind::Trait),
+                field: MetaDeclField::MethodParamTypes,
+            },
+            MetaExpr::Decl {
+                name: "Named".to_string(),
+                kind: Some(DeclKind::Trait),
+                field: MetaDeclField::MethodRets,
+            },
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::Len,
                 args: vec![MetaExpr::List(Vec::new())],
@@ -6468,6 +6552,14 @@ mod tests {
             ])
         );
         assert_eq!(
+            eval(
+                "Shape",
+                Some(DeclKind::Enum),
+                MetaDeclField::MethodParamNames
+            ),
+            MetaValue::List(Vec::new())
+        );
+        assert_eq!(
             eval("Shape", Some(DeclKind::Enum), MetaDeclField::MethodNames),
             MetaValue::List(Vec::new())
         );
@@ -6478,6 +6570,38 @@ mod tests {
         assert_eq!(
             eval("Named", Some(DeclKind::Trait), MetaDeclField::MethodNames),
             MetaValue::List(vec![MetaValue::Str("name".to_string())])
+        );
+        assert_eq!(
+            eval(
+                "Named",
+                Some(DeclKind::Trait),
+                MetaDeclField::MethodTypeParams
+            ),
+            MetaValue::List(vec![MetaValue::List(Vec::new())])
+        );
+        assert_eq!(
+            eval(
+                "Named",
+                Some(DeclKind::Trait),
+                MetaDeclField::MethodParamNames
+            ),
+            MetaValue::List(vec![MetaValue::List(vec![MetaValue::Str(
+                "self".to_string()
+            )])])
+        );
+        assert_eq!(
+            eval(
+                "Named",
+                Some(DeclKind::Trait),
+                MetaDeclField::MethodParamTypes
+            ),
+            MetaValue::List(vec![MetaValue::List(vec![MetaValue::Str(
+                "ref Self".to_string()
+            )])])
+        );
+        assert_eq!(
+            eval("Named", Some(DeclKind::Trait), MetaDeclField::MethodRets),
+            MetaValue::List(vec![MetaValue::Str("Int".to_string())])
         );
         assert_eq!(
             eval(
@@ -6579,6 +6703,22 @@ mod tests {
         );
         assert_eq!(
             eval("Nope", None, MetaDeclField::VariantFieldTypes),
+            MetaValue::List(Vec::new())
+        );
+        assert_eq!(
+            eval("Nope", None, MetaDeclField::MethodTypeParams),
+            MetaValue::List(Vec::new())
+        );
+        assert_eq!(
+            eval("Nope", None, MetaDeclField::MethodParamNames),
+            MetaValue::List(Vec::new())
+        );
+        assert_eq!(
+            eval("Nope", None, MetaDeclField::MethodParamTypes),
+            MetaValue::List(Vec::new())
+        );
+        assert_eq!(
+            eval("Nope", None, MetaDeclField::MethodRets),
             MetaValue::List(Vec::new())
         );
 

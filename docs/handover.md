@@ -562,8 +562,10 @@ queries, and D494 adds `type_params`/`param_names`/`ret` meta
 declaration-metadata queries, D495 adds
 `ty`/`field_types`/`param_types`/`impl_trait`/`impl_target` meta
 declaration-metadata queries, and D496 adds
-`attribute_args`/`variant_field_types` meta declaration-metadata queries, with
-no language or semantic change.
+`attribute_args`/`variant_field_types` meta declaration-metadata queries, and
+D497 adds `method_type_params`/`method_param_names`/`method_param_types`/
+`method_rets` meta declaration-metadata queries, with no language or semantic
+change.
 
 The canonical pipeline is:
 
@@ -577,7 +579,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D496 suite):
+Measured on the current host (2027-01-01, current D497 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -758,7 +760,9 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   adds ordered `field_types`/`param_types` list queries plus
   `ty`/`impl_trait`/`impl_target` (`Str`, empty when absent), and D496 adds
   ordered `attribute_args`/`variant_field_types` nested `List[List[Str]]`
-  queries. Keep the closed
+  queries, and D497 adds ordered per-method `method_type_params`/
+  `method_param_names`/`method_param_types` nested `List[List[Str]]` and
+  `method_rets` `List[Str]` queries. Keep the closed
   `MetaDeclField` set and capability behavior stable when adding syntax values
   or quote/splice.
 - **Meta evaluator budgets are deterministic (D460):** `evaluate_meta`
@@ -3859,8 +3863,11 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D496 is the latest recorded slice (`attribute_args`/`variant_field_types`
-meta declaration-metadata queries with ordered `List[List[Str]]` results and
+D497 is the latest recorded slice (`method_type_params`/`method_param_names`/
+`method_param_types`/`method_rets` meta declaration-metadata queries with
+ordered per-method `List[List[Str]]`/`List[Str]` results and absent-declaration
+empty lists), following D496 (`attribute_args`/`variant_field_types` meta
+declaration-metadata queries with ordered `List[List[Str]]` results and
 absent-declaration empty lists), following D495 (`ty`/`field_types`/
 `param_types`/`impl_trait`/`impl_target` meta declaration-metadata queries
 with absent-declaration defaults), following D494 (`type_params`/

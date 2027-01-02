@@ -23454,3 +23454,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 677 passing (`meta_declaration_queries_respect_schema_and_visibility_capability` now covers quoted attribute arguments, empty attribute-argument lists, enum variant field-type spellings, absent-declaration defaults, and canonical expression round-trip decoding for both new fields).
 - **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` meta-declaration-metadata paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D497 — Meta declaration method-signature queries — 2027-01-01 — accepted
+
+- **Decision:**
+  - Extend `MetaDeclField` with `MethodTypeParams` (`method_type_params`), `MethodParamNames` (`method_param_names`), `MethodParamTypes` (`method_param_types`), and `MethodRets` (`method_rets`), keeping the closed metadata-field set and capability gating unchanged.
+  - Return ordered per-method nested `List[List[Str]]` values for method type parameters, parameter names, and parameter type spellings, and ordered `List[Str]` return spellings (empty string for a method without a return type); absent declarations return empty lists.
+  - Extend the canonical `octo-meta-expr-v1` declaration-field decoder with all four spellings; no source syntax or pipeline hooks are added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds the `MetaDeclField` variants, spelling/decode entries, evaluation arms, and extended unit-test coverage.
+- **Tests:** compiler unit tests 677 passing (`meta_declaration_queries_respect_schema_and_visibility_capability` now covers trait method parameter names/types/return spellings, empty method signature lists, absent-declaration defaults, and canonical expression round-trip decoding for all four new fields).
+- **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` meta-declaration-metadata paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

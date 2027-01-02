@@ -603,8 +603,10 @@ explicit `E0001` diagnostic and keeps user type names program-global
   `List[Str]` values with empty lists for absent declarations or empty sets,
   and `type_params`/`param_names`/`field_types`/`param_types` return ordered
   `List[Str]`, `attribute_args`/`variant_field_types` return ordered
-  `List[List[Str]]`, and `ret`/`ty`/`impl_trait`/`impl_target` return `Str`
-  (empty when absent). Private declarations are
+  `List[List[Str]]`, `method_type_params`/`method_param_names`/
+  `method_param_types` return ordered `List[List[Str]]` and `method_rets`
+  returns ordered `List[Str]`, and `ret`/`ty`/`impl_trait`/`impl_target`
+  return `Str` (empty when absent). Private declarations are
   treated as absent unless the private-declarations capability is enabled, and
   querying without a schema context is a deterministic `MetaError`. No source
   syntax, resolver acceptance, or compiler pipeline hook is added.

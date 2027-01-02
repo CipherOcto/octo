@@ -1892,10 +1892,11 @@ enum FuzzFamily {
     Mixed,
     Arithmetic,
     Lists,
+    Ownership,
 }
 
 impl FuzzFamily {
-    const ALL: [FuzzFamily; 24] = [
+    const ALL: [FuzzFamily; 25] = [
         FuzzFamily::Scalar,
         FuzzFamily::Structs,
         FuzzFamily::Enums,
@@ -1920,6 +1921,7 @@ impl FuzzFamily {
         FuzzFamily::Mixed,
         FuzzFamily::Arithmetic,
         FuzzFamily::Lists,
+        FuzzFamily::Ownership,
     ];
 
     fn name(self) -> &'static str {
@@ -1948,6 +1950,7 @@ impl FuzzFamily {
             FuzzFamily::Mixed => "mixed",
             FuzzFamily::Arithmetic => "arithmetic",
             FuzzFamily::Lists => "lists",
+            FuzzFamily::Ownership => "ownership",
         }
     }
 
@@ -1981,6 +1984,7 @@ impl FuzzFamily {
             FuzzFamily::Mixed => 0x0c0f_fee0_dead_1111,
             FuzzFamily::Arithmetic => 0xa11c_e5a1_7b0d_c0de,
             FuzzFamily::Lists => 0x1157_1157_c0de_1157,
+            FuzzFamily::Ownership => 0x0b0e_0011_7a11_0001,
         }
     }
 }
@@ -2023,7 +2027,7 @@ impl FuzzCase {
             .map_err(|_| format!("invalid fuzz replay index `{}` in `{token}`", parts[2]))?;
         let family = FuzzFamily::parse(parts[3]).ok_or_else(|| {
             format!(
-                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel, nested, strings, tuples, vectors, loops, operators, refs, recursion, booleans, constants, bindings, comparisons, mixed, arithmetic, lists)",
+                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel, nested, strings, tuples, vectors, loops, operators, refs, recursion, booleans, constants, bindings, comparisons, mixed, arithmetic, lists, ownership)",
                 parts[3]
             )
         })?;
@@ -2379,6 +2383,7 @@ fn generate_case_source(case: &FuzzCase) -> String {
         FuzzFamily::Mixed => generate_mixed_family(&mut rng, case.level),
         FuzzFamily::Arithmetic => generate_arithmetic_family(&mut rng, case.level),
         FuzzFamily::Lists => generate_lists_family(&mut rng, case.level),
+        FuzzFamily::Ownership => generate_ownership_family(&mut rng, case.level),
     }
 }
 
@@ -3253,6 +3258,57 @@ fn generate_lists_family(rng: &mut FuzzRng, level: u32) -> String {
         let _ = writeln!(
             out,
             "    swap_ends(xs)\n    print(xs[0])\n    print(xs[len(xs) - 1])\n    print(sum_list(xs))\n    print(sum_rows(rows))\n    copy: List[Int] = xs.clone()\n    set_at(copy, 0, w)\n    print(sum_list(copy))\n    print(sum_list(xs))\n    srow: List[Str] = [\"a\" + \"b\", \"c\" + \"d\"]\n    for i in 0..len(srow):\n        print(len(srow[i].clone()))"
+        );
+    }
+    out
+}
+
+fn generate_ownership_family(rng: &mut FuzzRng, level: u32) -> String {
+    let x = rng.below(9) + 1;
+    let y = rng.below(9) + 1;
+    let z = rng.below(5) + 1;
+    let words = ["alpha", "beta", "gamma", "delta"];
+    let word = words[rng.below(4) as usize];
+    let other = words[rng.below(4) as usize];
+    let mut out = String::new();
+    out.push_str(
+        "def consume_list(xs: List[Int]) -> Int:\n    total = 0\n    for i in 0..len(xs):\n        total = total + xs[i]\n    return total\n\ndef consume_str(s: Str) -> Int:\n    return len(s)\n\ndef clone_total(xs: List[Int]) -> Int:\n    a = xs.clone()\n    b = xs.clone()\n    return consume_list(a) + consume_list(b) + len(xs)\n",
+    );
+    if level >= 1 {
+        out.push_str(
+            "\ndef move_back(xs: List[Int]) -> List[Int]:\n    moved = xs\n    return moved\n\ndef str_roundtrip(s: Str) -> Str:\n    return s + \"!\"\n\ndef total_after_clone(xs: List[Int]) -> Int:\n    saved = xs.clone()\n    moved = consume_list(xs)\n    return moved + consume_list(saved)\n",
+        );
+    }
+    if level >= 2 {
+        out.push_str(
+            "\nstruct Bag:\n    items: List[Int]\n    label: Str\n\ndef bag_total(b: ref Bag) -> Int:\n    return len(b.items) + len(b.label)\n\ndef consume_bag(b: Bag) -> Int:\n    return len(b.items) + len(b.label)\n\ndef replace_items(xs: List[Int], v: Int) -> Int:\n    ys: List[Int] = [v, v + 1]\n    xs = ys\n    return consume_list(xs)\n",
+        );
+    }
+    if level >= 3 {
+        out.push_str(
+            "\ndef nested_clone_all(rows: List[List[Int]]) -> Int:\n    total = 0\n    for i in 0..len(rows):\n        inner: List[Int] = rows[i].clone()\n        total = total + consume_list(inner.clone()) + len(inner)\n    return total\n\ndef pair_total(p: (List[Int], Str)) -> Int:\n    xs = p.0.clone()\n    label = p.1.clone()\n    return consume_list(xs) + len(label)\n\ndef branch_move(flag: Bool, x: Int) -> Int:\n    xs: List[Int] = [x, x + 1]\n    total = 0\n    if flag:\n        total = consume_list(xs)\n    else:\n        total = len(xs) + x\n    return total\n",
+        );
+    }
+    let _ = writeln!(
+        out,
+        "def main():\n    x: Int = {x}\n    y: Int = {y}\n    z: Int = {z}\n    xs: List[Int] = [x, y, x + y]\n    print(consume_list(xs))\n    s = \"{word}\" + \"{other}\"\n    print(consume_str(s))\n    print(x + y)"
+    );
+    if level >= 1 {
+        let _ = writeln!(
+            out,
+            "    more: List[Int] = [x, y]\n    returned: List[Int] = move_back(more)\n    print(len(returned))\n    print(consume_list(returned))\n    print(consume_str(str_roundtrip(\"hi\" + \"!\")))\n    print(total_after_clone([x, y, x + y]))"
+        );
+    }
+    if level >= 2 {
+        let _ = writeln!(
+            out,
+            "    bag = Bag([x, y], \"{word}\" + \"{other}\")\n    print(bag_total(bag))\n    print(consume_bag(bag))\n    print(replace_items([x, y], z))\n    print(clone_total([x, y, z]))"
+        );
+    }
+    if level >= 3 {
+        let _ = writeln!(
+            out,
+            "    rows: List[List[Int]] = [[x, y], [z, x + z]]\n    print(nested_clone_all(rows))\n    pair: (List[Int], Str) = ([x, y], \"{word}\" + \"!\")\n    print(pair_total(pair))\n    print(branch_move(True, x))\n    print(branch_move(False, y))"
         );
     }
     out
@@ -5163,6 +5219,7 @@ mod tests {
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:mixed:3").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:arithmetic:3").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:lists:3").is_ok());
+        assert!(FuzzCase::parse("octo-fuzz-v1:1:0:ownership:3").is_ok());
         let error = FuzzCase::parse("octo-fuzz-v1:1:0:nope:2").unwrap_err();
         assert!(error.contains("traits, patterns"), "{error}");
     }

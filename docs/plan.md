@@ -1409,7 +1409,10 @@ semantics, tests, and measurements.
      pure meta builtins, and D532 adds `has_key`/`get_or` pure meta builtins,
      and D533 adds `minimum_index`/`maximum_index` pure meta builtins, and
      D534 adds the `split_whitespace` pure meta builtin, and D535 adds
-     `is_digit`/`is_alpha` pure meta builtins.
+     `is_digit`/`is_alpha` pure meta builtins, and D536 expands deterministic
+     differential fuzzing from twenty-four to twenty-five families with an
+     `ownership` generator covering owned affine moves, clones, returns,
+     affine parameters, reassignment, and branch-scoped moves.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

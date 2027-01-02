@@ -612,8 +612,11 @@ and `List[Str]` loops, and D530 extends `min`/`max` pure meta builtins to
 and D532 adds `has_key`/`get_or` pure meta builtins, and D533 adds
 `minimum_index`/`maximum_index` pure meta builtins, and D534 adds the
 `split_whitespace` pure meta builtin, and D535 adds `is_digit`/`is_alpha`
-pure meta builtins,
-with no language or semantic change.
+pure meta builtins, and D536 expands deterministic differential fuzzing from
+twenty-four to twenty-five families with an `ownership` generator covering
+owned affine moves, explicit clones, move returns, affine
+struct/tuple parameters, reassignment drops, nested list clones, and
+branch-scoped moves, with no language or semantic change.
 
 The canonical pipeline is:
 
@@ -627,7 +630,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D535 suite):
+Measured on the current host (2027-01-01, current D536 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -3685,12 +3688,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   passed through `apply_constant_list_write`. Parameter-backed nested list
   element conflict shapes remain conservative `unknown`.
 - **Differential-fuzz families
-  (D405/D450/D451/D457/D464/D468/D471/D474/D478/D485/D487/D489/D491/D492/D506/D518/D525/D529):**
-  `FuzzFamily::ALL` now has twenty-four deterministic families (`scalar`,
+  (D405/D450/D451/D457/D464/D468/D471/D474/D478/D485/D487/D489/D491/D492/D506/D518/D525/D529/D536):**
+  `FuzzFamily::ALL` now has twenty-five deterministic families (`scalar`,
   `structs`, `enums`, `generics`, `contracts`, `traits`, `patterns`,
   `aggregates`, `parallel`, `nested`, `strings`, `tuples`, `vectors`, `loops`,
   `operators`, `refs`, `recursion`, `booleans`, `constants`, `bindings`,
-  `comparisons`, `mixed`, `arithmetic`, `lists`);
+  `comparisons`, `mixed`, `arithmetic`, `lists`, `ownership`);
   keep
   generators valid for
   every level and seed, keep `octo-fuzz-v1` token parsing and the expanded
@@ -3748,7 +3751,10 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   length/indexing/loops, `mut ref` element writes, fallbacks on empty lists,
   nested list rows with clones, max-index scans over positive and negative
   values, end swaps, row sums, list clones, and `List[Str]` loops with small
-  operands.
+  operands; the `ownership` generator (D536) covers owned affine `List`/`Str`
+  consumption, explicit `.clone()` before moves, move returns, affine
+  struct/tuple parameters, reassignment drops, nested list clones, and
+  branch-scoped moves with small operands.
 - **Nested enum-shaped `Str`/`Option[Str]` side pitfalls (D452):** keep
   `OptionStrResult`/`OptionStrResultOption` class arms before generic
   enum-shaped `EnumOption`/`EnumResult` arms in `abi.rs`, `machine_ir.rs`,
@@ -3990,7 +3996,11 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D535 is the latest recorded slice (added `is_digit`/`is_alpha` pure meta
+D536 is the latest recorded slice (expanded deterministic differential fuzzing
+from twenty-four to twenty-five families with an `ownership` generator
+covering owned affine moves, explicit clones, move returns, affine
+struct/tuple parameters, reassignment drops, nested list clones, and
+branch-scoped moves), following D535 (added `is_digit`/`is_alpha` pure meta
 builtins reporting whether a non-empty Str contains only ASCII digits or
 ASCII letters), following D534 (added the `split_whitespace` pure meta builtin
 splitting a Str on Unicode whitespace runs into ordered non-empty words with

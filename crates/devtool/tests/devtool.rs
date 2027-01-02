@@ -1104,6 +1104,7 @@ fn differential_fuzz_covers_traits_and_patterns_families() {
         "octo-fuzz-v1:59:0:mixed:3",
         "octo-fuzz-v1:59:0:arithmetic:3",
         "octo-fuzz-v1:59:0:lists:3",
+        "octo-fuzz-v1:59:0:ownership:3",
     ] {
         let first = dev()
             .args(["differential-fuzz", "--replay", token])

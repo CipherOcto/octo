@@ -3451,6 +3451,11 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    D533 adds `minimum_index` and `maximum_index` pure meta builtins.
    D534 adds the `split_whitespace` pure meta builtin.
    D535 adds `is_digit` and `is_alpha` pure meta builtins.
+   D536 expands deterministic fuzzing from twenty-four to twenty-five
+   families by adding the `ownership` generator covering owned affine
+   `List`/`Str` consumption, explicit `.clone()` before moves, move returns,
+   affine struct/tuple parameters, reassignment drops, nested list clones, and
+   branch-scoped moves across levels 0–3.
    Quote/splice host expansion and compiler pipeline cache wiring remain
    pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree

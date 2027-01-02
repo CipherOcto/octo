@@ -23882,3 +23882,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 705 passing with new `meta_is_digit_and_is_alpha_builtins` covering digit/alpha positives, mixed, empty, whitespace, punctuation, Unicode letters, type errors, and arity errors; devtool count assertion updated.
 - **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` pure meta builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D536 — Ownership differential fuzz family — 2027-01-01 — accepted
+
+- **Decision:**
+  - Expand deterministic differential fuzzing from twenty-four to twenty-five families by adding the `ownership` generator (salt `0x0b0e_0011_7a11_0001`) covering owned affine `List`/`Str` parameter consumption, explicit `.clone()` before moves, move-return helpers, affine struct and tuple parameters, list reassignment drops, nested list clones, and branch-scoped moves across levels 0–3 with deterministic small operands.
+  - Keep `octo-fuzz-v1` replay-token parsing, the expanded family error list, level-based growth, and seed determinism in sync, with replay token `octo-fuzz-v1:59:0:ownership:3` added to the differential-fuzz integration coverage.
+  - No language semantics, backend, ABI, interface, or CLI help change is added.
+- **Implementation:** `crates/devtool/src/lib.rs` adds `FuzzFamily::Ownership`, family naming/salt/dispatch, `FuzzFamily::ALL` count 25, parser assertions, and the new `generate_ownership_family` generator; `crates/devtool/tests/devtool.rs` adds the replay token.
+- **Tests:** devtool unit and integration tests pass including the new family parser assertion and three-engine replay coverage for `octo-fuzz-v1:59:0:ownership:3`; all earlier family replay tokens remain covered.
+- **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/forward-design.md` §14 C10.3 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, differential-fuzz family list and generator note, and immediate next slice, `crates/devtool/guides/tooling.md` family list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

@@ -23563,3 +23563,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** `octo-dev` library tests pass (including `fuzz_families_generate_compiling_programs_across_seeds` across all twenty-one families), devtool integration tests pass with the new replay token, and `octo-dev differential-fuzz --replay octo-fuzz-v1:59:0:comparisons:3` matches across engines.
 - **Non-goals kept:** no new language feature, no source syntax, no compiler pipeline change, no runtime/backend/ABI/interface change, no public CLI flag, and no copied reference-repository code.
 - **Canonical docs:** `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/devtool/guides/tooling.md` differential-fuzz paragraph, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D507 — Meta sort builtin — 2027-01-01 — accepted
+
+- **Decision:**
+  - Extend `MetaBuiltin` with `Sort` (`sort`, arity 1), keeping the closed builtin set and arity-before-arguments checking unchanged.
+  - `sort(List)` returns a new ascending list for homogeneous `Int` (numeric), `Bool` (`false` before `true`), or `Str` (UTF-8 byte order) elements after predicted `memory_cells` accounting; an empty list sorts to itself; mixed element types and non-list operands report deterministic `TypeMismatch`.
+  - Extend the canonical `octo-meta-expr-v1` builtin decoder with the `sort` spelling; no source syntax or pipeline hooks are added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds the `MetaBuiltin` variant, spelling/arity/decode entries, evaluation arm, a new evaluator unit test, and a canonical expression round-trip entry.
+- **Tests:** compiler unit tests 683 passing (`meta_sort_builtin` covers Int/duplicate/negative/empty/single/Bool/Str sorts, mixed/non-list/non-primitive type errors, arity errors, and predicted memory-limit rejection).
+- **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` pure meta builtins paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

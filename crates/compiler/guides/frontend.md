@@ -122,7 +122,10 @@
   invalid bounds are `IndexOutOfBounds`), and `concat` (two Lists to their
   concatenation after predicted memory-cell checking); `contains` and
   `index_of` also accept a `List` plus any value using structural equality
-  (`true`/`false`, first index or `-1`) while keeping the Str behavior. Check
+  (`true`/`false`, first index or `-1`) while keeping the Str behavior, and
+  `sort` (List of Int, Bool, or Str to a new ascending list: Int numeric,
+  Bool false before true, Str UTF-8 byte order; empty list unchanged;
+  prechecks predicted memory cells). Check
   arity before
   evaluating
   arguments; keep error variants/eval stacks deterministic and extend the

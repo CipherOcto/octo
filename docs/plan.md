@@ -1374,7 +1374,8 @@ semantics, tests, and measurements.
      fuzzing from twenty to twenty-one families with a `comparisons` generator
      covering Int relational predicates, Bool/Str equality, custom
      operator-struct `op_eq`/`op_lt`, tuple equality and Int-tuple ordering,
-     nested Int-tuple ordering, and vector lane-wise comparison masks.
+     nested Int-tuple ordering, and vector lane-wise comparison masks, and D507
+     adds `sort` pure meta builtin.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

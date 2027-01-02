@@ -657,6 +657,12 @@ explicit `E0001` diagnostic and keeps user type names program-global
   second operand, and `index_of` also returns the first matching `List` element
   index (or `-1`); `Str` substring/byte-offset behavior and
   arity-before-arguments checking stay unchanged.
+- Pure meta list sorting builtin (D507): `sort` returns a new ascending
+  `List` for homogeneous `Int`, `Bool` (`false` before `true`), or `Str`
+  (UTF-8 byte order) operands after predicting result `memory_cells`
+  accounting; an empty list sorts to itself, and mixed or non-primitive
+  element types report deterministic `TypeMismatch`. Arity-before-arguments
+  checking and deterministic diagnostics with eval stacks stay unchanged.
   A repository-only `octo-dev meta-eval <file> <expression>
   [--private]` command (D500) decodes one canonical `octo-meta-expr-v1`
   expression, evaluates it against the file's reflection schema with the

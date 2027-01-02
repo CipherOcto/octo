@@ -2421,6 +2421,8 @@ pub enum MetaBuiltin {
     Contains,
     StartsWith,
     EndsWith,
+    IndexOf,
+    Replace,
 }
 
 impl MetaBuiltin {
@@ -2434,6 +2436,8 @@ impl MetaBuiltin {
             MetaBuiltin::Contains => "contains",
             MetaBuiltin::StartsWith => "starts_with",
             MetaBuiltin::EndsWith => "ends_with",
+            MetaBuiltin::IndexOf => "index_of",
+            MetaBuiltin::Replace => "replace",
         }
     }
 
@@ -2444,7 +2448,9 @@ impl MetaBuiltin {
             | MetaBuiltin::Max
             | MetaBuiltin::Contains
             | MetaBuiltin::StartsWith
-            | MetaBuiltin::EndsWith => 2,
+            | MetaBuiltin::EndsWith
+            | MetaBuiltin::IndexOf => 2,
+            MetaBuiltin::Replace => 3,
         }
     }
 }
@@ -2723,6 +2729,8 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "contains" => Ok(MetaBuiltin::Contains),
         "starts_with" => Ok(MetaBuiltin::StartsWith),
         "ends_with" => Ok(MetaBuiltin::EndsWith),
+        "index_of" => Ok(MetaBuiltin::IndexOf),
+        "replace" => Ok(MetaBuiltin::Replace),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
     }
 }
@@ -3526,6 +3534,24 @@ impl<'a> MetaEvaluator<'a> {
                 }
                 _ => Err(self.type_error("`ends_with` requires two Str operands")),
             },
+            MetaBuiltin::IndexOf => match (&values[0], &values[1]) {
+                (MetaValue::Str(text), MetaValue::Str(needle)) => Ok(MetaValue::Int(
+                    text.find(needle.as_str())
+                        .map(|offset| i64::try_from(offset).unwrap_or(i64::MAX))
+                        .unwrap_or(-1),
+                )),
+                _ => Err(self.type_error("`index_of` requires two Str operands")),
+            },
+            MetaBuiltin::Replace => match (&values[0], &values[1], &values[2]) {
+                (MetaValue::Str(text), MetaValue::Str(from), MetaValue::Str(to)) => {
+                    if from.is_empty() {
+                        Ok(MetaValue::Str(text.clone()))
+                    } else {
+                        Ok(MetaValue::Str(text.replace(from.as_str(), to.as_str())))
+                    }
+                }
+                _ => Err(self.type_error("`replace` requires three Str operands")),
+            },
         }
     }
 
@@ -3979,6 +4005,106 @@ mod tests {
             )
             .unwrap_err(),
             MetaError::TypeMismatch { .. }
+        ));
+    }
+
+    #[test]
+    fn meta_string_transform_builtins_index_and_replace_deterministically() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let text = |value: &str| MetaExpr::Str(value.to_string());
+        assert_eq!(
+            call(MetaBuiltin::IndexOf, vec![text("abracadabra"), text("cad")])
+                .expect("substring index"),
+            MetaValue::Int(4)
+        );
+        assert_eq!(
+            call(MetaBuiltin::IndexOf, vec![text("abracadabra"), text("zzz")])
+                .expect("missing substring"),
+            MetaValue::Int(-1)
+        );
+        assert_eq!(
+            call(MetaBuiltin::IndexOf, vec![text("abracadabra"), text("")]).expect("empty needle"),
+            MetaValue::Int(0)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::IndexOf,
+                vec![text("caf\u{e9}"), text("\u{e9}")]
+            )
+            .expect("utf8 byte offset"),
+            MetaValue::Int(3)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Replace,
+                vec![text("a-b-a"), text("a"), text("xy")]
+            )
+            .expect("replace all"),
+            MetaValue::Str("xy-b-xy".to_string())
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Replace,
+                vec![text("aaa"), text("aa"), text("b")]
+            )
+            .expect("non-overlapping replace"),
+            MetaValue::Str("ba".to_string())
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Replace,
+                vec![text("harness"), text("zzz"), text("x")]
+            )
+            .expect("absent replace"),
+            MetaValue::Str("harness".to_string())
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Replace,
+                vec![text("harness"), text(""), text("x")]
+            )
+            .expect("empty needle replace"),
+            MetaValue::Str("harness".to_string())
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Replace,
+                vec![text("caf\u{e9}!"), text("\u{e9}"), text("e")]
+            )
+            .expect("utf8 replace"),
+            MetaValue::Str("cafe!".to_string())
+        );
+        let error = call(MetaBuiltin::IndexOf, vec![text("a"), MetaExpr::Int(1)]).unwrap_err();
+        assert!(matches!(error, MetaError::TypeMismatch { .. }));
+        assert!(error.render().contains("index_of"));
+        let error = call(MetaBuiltin::IndexOf, vec![text("a")]).unwrap_err();
+        assert!(matches!(
+            error,
+            MetaError::ArityMismatch {
+                builtin,
+                expected: 2,
+                actual: 1,
+                ..
+            } if builtin == "index_of"
+        ));
+        let error = call(
+            MetaBuiltin::Replace,
+            vec![text("a"), text("b"), MetaExpr::Bool(true)],
+        )
+        .unwrap_err();
+        assert!(matches!(error, MetaError::TypeMismatch { .. }));
+        assert!(error.render().contains("replace"));
+        let error = call(MetaBuiltin::Replace, vec![text("a"), text("b")]).unwrap_err();
+        assert!(matches!(
+            error,
+            MetaError::ArityMismatch {
+                builtin,
+                expected: 3,
+                actual: 2,
+                ..
+            } if builtin == "replace"
         ));
     }
 
@@ -4952,6 +5078,21 @@ mod tests {
                 args: vec![
                     MetaExpr::Str("harness".to_string()),
                     MetaExpr::Str("ness".to_string()),
+                ],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::IndexOf,
+                args: vec![
+                    MetaExpr::Str("harness".to_string()),
+                    MetaExpr::Str("ness".to_string()),
+                ],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::Replace,
+                args: vec![
+                    MetaExpr::Str("harness".to_string()),
+                    MetaExpr::Str("ness".to_string()),
+                    MetaExpr::Str("x".to_string()),
                 ],
             },
             MetaExpr::Syntax(Box::new(syntax.clone())),

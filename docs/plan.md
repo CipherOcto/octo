@@ -1337,7 +1337,8 @@ semantics, tests, and measurements.
      predicate builtins, and D485 expands deterministic differential fuzzing
      from fifteen to sixteen families with a `refs` generator covering
      `ref`/`mut ref` functions/methods, counter swaps, and list element
-     writes/swaps.
+     writes/swaps, and D486 adds `index_of`/`replace` meta string transform
+     builtins.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

@@ -756,6 +756,14 @@ explicit `E0001` diagnostic and keeps user type names program-global
   `Bool`, keeping arity checked before arguments and deterministic
   `ArityMismatch`/`TypeMismatch` diagnostics; the `octo-meta-expr-v1`
   decoder accepts both builtin spellings.
+- Meta string transform builtins (D486): `index_of` returns the byte offset
+  of the first occurrence of a `Str` needle in a `Str` haystack or `-1` when
+  absent (empty needle returns `0`), and `replace` performs non-overlapping
+  left-to-right replacement of every occurrence of a non-empty `Str` pattern
+  with a `Str` replacement (empty pattern returns the input unchanged),
+  keeping arity checked before arguments and deterministic
+  `ArityMismatch`/`TypeMismatch` diagnostics; the `octo-meta-expr-v1`
+  decoder accepts both builtin spellings.
 - Structured data-parallel map (D115): builtin
   `parallel_map(worker, count) -> List[Int]`, where `parallel_map` is a
   reserved top-level name and the first argument must be an unqualified

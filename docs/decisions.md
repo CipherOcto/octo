@@ -23327,3 +23327,15 @@ Solution implemented in the driver/compiler:
 - **Tests:** devtool integration suite green (new `octo-fuzz-v1:59:0:refs:3` replay across engines plus existing fifteen families), compiler unit tests unchanged at 674, and the workspace/Clang matrix gates green.
 - **Non-goals kept:** no new language syntax, proof/optimizer change, backend/ABI change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/forward-design.md` §14 C10.3 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, fuzz-family pitfall, and immediate next slice, `crates/devtool/guides/tooling.md` family list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D486 — Meta string transform builtins — 2027-01-01 — accepted
+
+- **Decision:**
+  - Extend `MetaBuiltin` with `IndexOf` (`index_of`, arity 2) and `Replace` (`replace`, arity 3), keeping arity checked before argument evaluation and deterministic `ArityMismatch`/`TypeMismatch` diagnostics with eval stacks.
+  - Define `index_of` over two `Str` operands as the byte offset of the first occurrence of the needle or `-1` when absent (empty needle returns `0`), returning `Int`.
+  - Define `replace` over three `Str` operands as non-overlapping left-to-right replacement of every occurrence of a non-empty pattern with the replacement (empty pattern returns the input unchanged), returning `Str`.
+  - Extend canonical `octo-meta-expr-v1` builtin decoding with both spellings; results participate in existing memory/output budgets and no source syntax or pipeline hooks are added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds the builtin variants, arity/type evaluation, canonical expression decode entries, and unit tests; `crates/devtool/tests/devtool.rs` updates the compiler unit-test count.
+- **Tests:** compiler unit tests 675 passing (new `meta_string_transform_builtins_index_and_replace_deterministically` covers found/missing/empty/UTF-8 byte offsets, replace-all/non-overlapping/absent/empty-pattern/UTF-8 replacement, and arity/type rejections and rendering, with canonical expression round-trip coverage extended to both builtins).
+- **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` meta-string-transform-builtins paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

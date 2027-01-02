@@ -23739,3 +23739,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 696 passing with new `meta_last_index_of_builtin` covering repeated Str and UTF-8 byte offsets, missing/empty needles, repeated Int/Str/Bool list elements, misses, empty lists, type errors, and arity errors; devtool count assertion updated.
 - **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` pure meta builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D523 — Meta `count` builtin — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add the closed pure meta builtin `count` with arity 2: two `Str` operands return the number of non-overlapping substring matches (an empty needle returns `0`), and a `List` plus any value returns the number of structurally equal elements.
+  - Keep arity-before-arguments checking, deterministic `TypeMismatch`/`ArityMismatch` diagnostics with eval stacks, and canonical `octo-meta-expr-v1` encoding/decoding in sync through `MetaBuiltin::as_str` and `decode_meta_builtin`.
+  - No source syntax, evaluator budget, or compiler pipeline change is added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds the `MetaBuiltin::Count` variant, name/decode/arity arms, the `eval_builtin` Str non-overlapping match and List structural count arm, a canonical round-trip entry, and a dedicated evaluator unit test.
+- **Tests:** compiler unit tests 697 passing with new `meta_count_builtin` covering non-overlapping Str matches, empty/missing needles, UTF-8 matches, repeated Int/Str/Bool list elements, empty/missing lists, type errors, and arity errors; devtool count assertion updated.
+- **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` pure meta builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

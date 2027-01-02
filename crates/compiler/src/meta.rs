@@ -2474,6 +2474,7 @@ pub enum MetaBuiltin {
     Max,
     ToStr,
     Contains,
+    Count,
     StartsWith,
     EndsWith,
     IndexOf,
@@ -2515,6 +2516,7 @@ impl MetaBuiltin {
             MetaBuiltin::Max => "max",
             MetaBuiltin::ToStr => "to_str",
             MetaBuiltin::Contains => "contains",
+            MetaBuiltin::Count => "count",
             MetaBuiltin::StartsWith => "starts_with",
             MetaBuiltin::EndsWith => "ends_with",
             MetaBuiltin::IndexOf => "index_of",
@@ -2573,6 +2575,7 @@ impl MetaBuiltin {
             MetaBuiltin::Min
             | MetaBuiltin::Max
             | MetaBuiltin::Contains
+            | MetaBuiltin::Count
             | MetaBuiltin::StartsWith
             | MetaBuiltin::EndsWith
             | MetaBuiltin::IndexOf
@@ -2886,6 +2889,7 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "max" => Ok(MetaBuiltin::Max),
         "to_str" => Ok(MetaBuiltin::ToStr),
         "contains" => Ok(MetaBuiltin::Contains),
+        "count" => Ok(MetaBuiltin::Count),
         "starts_with" => Ok(MetaBuiltin::StartsWith),
         "ends_with" => Ok(MetaBuiltin::EndsWith),
         "index_of" => Ok(MetaBuiltin::IndexOf),
@@ -3713,6 +3717,23 @@ impl<'a> MetaEvaluator<'a> {
                         .type_error("`contains` requires two Str operands or a List and a value")),
                 }
             }
+            MetaBuiltin::Count => match (&values[0], &values[1]) {
+                (MetaValue::Str(text), MetaValue::Str(needle)) => {
+                    let count = if needle.is_empty() {
+                        0
+                    } else {
+                        text.matches(needle.as_str()).count()
+                    };
+                    Ok(MetaValue::Int(i64::try_from(count).unwrap_or(i64::MAX)))
+                }
+                (MetaValue::List(items), needle) => {
+                    let count = items.iter().filter(|item| *item == needle).count();
+                    Ok(MetaValue::Int(i64::try_from(count).unwrap_or(i64::MAX)))
+                }
+                _ => {
+                    Err(self.type_error("`count` requires two Str operands or a List and a value"))
+                }
+            },
             MetaBuiltin::StartsWith => match (&values[0], &values[1]) {
                 (MetaValue::Str(text), MetaValue::Str(prefix)) => {
                     Ok(MetaValue::Bool(text.starts_with(prefix.as_str())))
@@ -5488,6 +5509,101 @@ mod tests {
         .unwrap_err();
         assert!(matches!(error, MetaError::Limit { .. }));
         assert!(error.render().contains("memory_cells"));
+    }
+
+    #[test]
+    fn meta_count_builtin() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let text = |value: &str| MetaExpr::Str(value.to_string());
+        let list = |items: Vec<MetaExpr>| MetaExpr::List(items);
+        assert_eq!(
+            call(MetaBuiltin::Count, vec![text("banana"), text("an")])
+                .expect("overlapping-looking matches count non-overlapping"),
+            MetaValue::Int(2)
+        );
+        assert_eq!(
+            call(MetaBuiltin::Count, vec![text("aaaa"), text("aa")])
+                .expect("non-overlapping matches"),
+            MetaValue::Int(2)
+        );
+        assert_eq!(
+            call(MetaBuiltin::Count, vec![text("abc"), text("zzz")]).expect("no matches"),
+            MetaValue::Int(0)
+        );
+        assert_eq!(
+            call(MetaBuiltin::Count, vec![text("abc"), text("")]).expect("empty needle"),
+            MetaValue::Int(0)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Count,
+                vec![text("caf\u{e9}\u{e9}"), text("\u{e9}")]
+            )
+            .expect("utf8 matches"),
+            MetaValue::Int(2)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Count,
+                vec![
+                    list(vec![
+                        MetaExpr::Int(5),
+                        MetaExpr::Int(6),
+                        MetaExpr::Int(5),
+                        MetaExpr::Int(5),
+                    ]),
+                    MetaExpr::Int(5),
+                ]
+            )
+            .expect("list count"),
+            MetaValue::Int(3)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Count,
+                vec![list(vec![MetaExpr::Int(5)]), MetaExpr::Int(9)]
+            )
+            .expect("list miss"),
+            MetaValue::Int(0)
+        );
+        assert_eq!(
+            call(MetaBuiltin::Count, vec![list(Vec::new()), MetaExpr::Int(1)]).expect("empty list"),
+            MetaValue::Int(0)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Count,
+                vec![list(vec![text("a"), text("b"), text("a")]), text("a")]
+            )
+            .expect("string list count"),
+            MetaValue::Int(2)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Count,
+                vec![
+                    list(vec![MetaExpr::Bool(true), MetaExpr::Bool(false)]),
+                    MetaExpr::Bool(true),
+                ]
+            )
+            .expect("bool list count"),
+            MetaValue::Int(1)
+        );
+        let error = call(MetaBuiltin::Count, vec![MetaExpr::Int(1), MetaExpr::Int(1)]).unwrap_err();
+        assert!(matches!(error, MetaError::TypeMismatch { .. }));
+        assert!(error.render().contains("count"));
+        let error = call(MetaBuiltin::Count, vec![text("a")]).unwrap_err();
+        assert!(matches!(
+            error,
+            MetaError::ArityMismatch {
+                builtin,
+                expected: 2,
+                actual: 1,
+                ..
+            } if builtin == "count"
+        ));
     }
 
     #[test]
@@ -7893,6 +8009,13 @@ mod tests {
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::Len,
                 args: vec![MetaExpr::List(Vec::new())],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::Count,
+                args: vec![
+                    MetaExpr::Str("banana".to_string()),
+                    MetaExpr::Str("an".to_string()),
+                ],
             },
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::StartsWith,

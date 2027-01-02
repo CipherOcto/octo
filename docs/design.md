@@ -665,6 +665,11 @@ explicit `E0001` diagnostic and keeps user type names program-global
   absent), with an empty `Str` needle returning the byte length; `List`
   elements compare by structural equality and arity/type diagnostics keep
   deterministic eval stacks.
+- Pure meta occurrence counting builtin (D523): `count` returns the number of
+  non-overlapping `Str` substring matches (empty needle returns `0`) or the
+  number of `List` elements structurally equal to the second operand; arity
+  is checked before arguments and type diagnostics keep deterministic eval
+  stacks.
 - Pure meta list sorting builtin (D507): `sort` returns a new ascending
   `List` for homogeneous `Int`, `Bool` (`false` before `true`), or `Str`
   (UTF-8 byte order) operands after predicting result `memory_cells`

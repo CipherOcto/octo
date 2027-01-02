@@ -145,7 +145,8 @@
   or last List element or Str character; empty is `IndexOutOfBounds`), and
   `last_index_of` (two Str last byte offset or `-1` with empty needle byte
   length; List plus any value using structural equality, last index or
-  `-1`). Check
+  `-1`), and `count` (two Str non-overlapping substring count with empty
+  needle `0`; List plus any value using structural equality). Check
   arity before
   evaluating
   arguments; keep error variants/eval stacks deterministic and extend the

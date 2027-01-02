@@ -983,12 +983,8 @@ fn multi_module_rust_crate_uses_cached_module_objects() {
     assert_eq!(cache_count(&cache, "lib-"), 1);
     assert_eq!(cache_count(&cache, "lobj-"), 2);
     assert_eq!(cache_count(&cache, "iface-"), 2);
-    let archive = fs::read_dir(crate_dir.join("lib"))
-        .expect("read crate lib dir")
-        .filter_map(|entry| entry.ok())
-        .map(|entry| entry.path())
-        .find(|path| path.extension().is_some_and(|ext| ext == "a"))
-        .expect("generated crate archive missing");
+    let archive = crate_dir.join("lib/libocto_app.a");
+    assert!(archive.is_file(), "generated crate archive missing");
     let list = Command::new("ar")
         .arg("t")
         .arg(&archive)

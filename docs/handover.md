@@ -639,7 +639,9 @@ expands deterministic differential fuzzing from twenty-six to twenty-seven
 families with a `methods` generator covering ref/mut-ref struct methods,
 nested struct fields, method return values, and list-backed method
 aggregation, and D557 adds `ord`/`chr` pure meta builtins, and D558 adds
-the `parse_bool` pure meta builtin,
+the `parse_bool` pure meta builtin, and D559 makes the multi-module
+rust-crate archive assertion select the generated package archive instead of
+whatever `.a` member directory iteration finds first,
 with no language or semantic change.
 
 The canonical pipeline is:
@@ -654,7 +656,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D558 suite):
+Measured on the current host (2027-01-02, current D559 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -881,7 +883,8 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   adjacent elements with predicted memory-cell checking), and D557 adds `ord`
   (single-character Str to Unicode scalar Int) and `chr` (valid Unicode scalar
   Int to one-character Str with predicted memory-cell checking), and D558
-  adds `parse_bool` (exact `true`/`false` Str to Bool), and
+  adds `parse_bool` (exact `true`/`false` Str to Bool), and D559 makes the
+  multi-module rust-crate cache test locate its package archive by name, and
   D503 adds `range` (two Ints to an exclusive ordered Int list after predicted
   memory-cell checking) and `reverse` (Str scalar or List element reversal)
   builtins, and D504 adds `slice` (List plus two Int bounds; invalid bounds
@@ -4067,14 +4070,17 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D558 is the latest recorded slice (added the `parse_bool` pure meta builtin
-parsing exact `true`/`false` Str spellings into Bool), following D557 (added
-`ord`/`chr` pure meta builtins converting single-character Str values and
-valid Unicode scalar Ints), following D556 (expanded deterministic
-differential fuzzing from twenty-six to twenty-seven families with a
-`methods` generator covering ref/mut-ref struct methods, nested struct fields,
-method return values, and list-backed
-method aggregation), following D555 (added the
+D559 is the latest recorded slice (made the multi-module rust-crate cache
+test select the generated package archive by deterministic name instead of
+the first `.a` entry in the crate `lib/` directory, removing a
+filesystem-order flake seen on remote CI), following D558 (added the
+`parse_bool` pure meta builtin parsing exact `true`/`false` Str spellings
+into Bool), following D557 (added `ord`/`chr` pure meta builtins converting
+single-character Str values and valid Unicode scalar Ints), following D556
+(expanded deterministic differential fuzzing from twenty-six to twenty-seven
+families with a `methods` generator covering ref/mut-ref struct methods,
+nested struct fields, method return values, and list-backed method
+aggregation), following D555 (added the
 `intersperse` pure meta builtin inserting a separator value between List
 elements with predicted memory-cell checking), following D554 (added the
 `transpose` pure meta builtin converting equal-length List rows into column

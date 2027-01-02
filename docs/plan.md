@@ -1436,7 +1436,9 @@ semantics, tests, and measurements.
      twenty-seven families with a `methods` generator covering ref/mut-ref
      struct methods, nested struct fields, method return values, and
      list-backed method aggregation, and D557 adds `ord`/`chr` pure meta
-     builtins, and D558 adds the `parse_bool` pure meta builtin.
+     builtins, and D558 adds the `parse_bool` pure meta builtin, and D559
+     makes the multi-module rust-crate cache test select the generated
+     package archive by name.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

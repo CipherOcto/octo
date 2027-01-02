@@ -24135,3 +24135,13 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 724 passing; dedicated test `meta_parse_bool_builtin` covers both valid spellings, case/whitespace/numeric/mixed invalid spellings, non-Str operands, and `ArityMismatch` diagnostics.
 - **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public octo CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` boolean-parsing builtin section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, builtin history, and immediate next slice, `crates/compiler/guides/frontend.md` builtin list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D559 — Deterministic rust-crate archive selection in cache test — 2027-01-02 — accepted
+
+- **Decision:**
+  - Fix the `multi_module_rust_crate_uses_cached_module_objects` integration test to open `lib/libocto_app.a` by name instead of selecting the first `.a` file returned by `read_dir` over the crate `lib/` directory.
+  - The build itself is unchanged: `--rust-crate` still writes the package archive and `libocto_runtime_host.a` side by side, and both are intentionally present.
+- **Implementation:** `crates/cli/tests/cache.rs` replaces the directory-order-dependent archive lookup with the deterministic package archive path and an explicit existence assertion.
+- **Tests:** `cargo test -q -p octo-cli --test cache multi_module_rust_crate_uses_cached_module_objects` passes locally; the same test failed on all three remote CI legs only because `read_dir` returned `libocto_runtime_host.a` first there.
+- **Non-goals kept:** no compiler, CLI, ABI, runtime, or generated-crate layout change, and no new public CLI flag.
+- **Canonical docs:** `docs/plan.md` history, `docs/handover.md` current state, builtin/test history, and immediate next slice, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

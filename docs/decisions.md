@@ -23607,3 +23607,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 686 passing (`meta_dedup_builtin` covers duplicate/empty/unique Int lists, string tuples and nested-list elements, type errors, and arity errors).
 - **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` pure meta builtins paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D511 — Meta record access builtins — 2027-01-01 — accepted
+
+- **Decision:**
+  - Extend `MetaBuiltin` with `Keys` (`keys`, arity 1) and `Values` (`values`, arity 1), keeping the closed builtin set and arity-before-arguments checking unchanged.
+  - `keys(Record)` returns the ordered field names as a `List` of `Str`; `values(Record)` returns the field values in the same field order as a `List`; non-record operands report deterministic `TypeMismatch`.
+  - Extend the canonical `octo-meta-expr-v1` builtin decoder with both spellings; no source syntax or pipeline hooks are added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds the `MetaBuiltin` variants, spelling/arity/decode entries, evaluation arm, a new evaluator unit test, and canonical expression round-trip entries.
+- **Tests:** compiler unit tests 687 passing (`meta_record_keys_and_values_builtins` covers multi-field Int/Bool/Str records, empty records, nested records, non-record type errors, and arity errors).
+- **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` pure meta builtins paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

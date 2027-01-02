@@ -2488,6 +2488,8 @@ pub enum MetaBuiltin {
     Sum,
     Product,
     Dedup,
+    Keys,
+    Values,
 }
 
 impl MetaBuiltin {
@@ -2520,6 +2522,8 @@ impl MetaBuiltin {
             MetaBuiltin::Sum => "sum",
             MetaBuiltin::Product => "product",
             MetaBuiltin::Dedup => "dedup",
+            MetaBuiltin::Keys => "keys",
+            MetaBuiltin::Values => "values",
         }
     }
 
@@ -2538,7 +2542,9 @@ impl MetaBuiltin {
             | MetaBuiltin::Sort
             | MetaBuiltin::Sum
             | MetaBuiltin::Product
-            | MetaBuiltin::Dedup => 1,
+            | MetaBuiltin::Dedup
+            | MetaBuiltin::Keys
+            | MetaBuiltin::Values => 1,
             MetaBuiltin::Min
             | MetaBuiltin::Max
             | MetaBuiltin::Contains
@@ -2872,6 +2878,8 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "sum" => Ok(MetaBuiltin::Sum),
         "product" => Ok(MetaBuiltin::Product),
         "dedup" => Ok(MetaBuiltin::Dedup),
+        "keys" => Ok(MetaBuiltin::Keys),
+        "values" => Ok(MetaBuiltin::Values),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
     }
 }
@@ -3974,6 +3982,21 @@ impl<'a> MetaEvaluator<'a> {
                 }
                 _ => Err(self.type_error("`dedup` requires a List operand")),
             },
+            MetaBuiltin::Keys => match &values[0] {
+                MetaValue::Record(fields) => Ok(MetaValue::List(
+                    fields
+                        .iter()
+                        .map(|(name, _)| MetaValue::Str(name.clone()))
+                        .collect(),
+                )),
+                _ => Err(self.type_error("`keys` requires a Record operand")),
+            },
+            MetaBuiltin::Values => match &values[0] {
+                MetaValue::Record(fields) => Ok(MetaValue::List(
+                    fields.iter().map(|(_, value)| value.clone()).collect(),
+                )),
+                _ => Err(self.type_error("`values` requires a Record operand")),
+            },
         }
     }
 
@@ -5014,6 +5037,73 @@ mod tests {
         .unwrap_err();
         assert!(matches!(error, MetaError::Limit { .. }));
         assert!(error.render().contains("memory_cells"));
+    }
+
+    #[test]
+    fn meta_record_keys_and_values_builtins() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let record = MetaExpr::Record(vec![
+            ("a".to_string(), MetaExpr::Int(1)),
+            ("b".to_string(), MetaExpr::Bool(true)),
+            ("c".to_string(), MetaExpr::Str("x".to_string())),
+        ]);
+        assert_eq!(
+            call(MetaBuiltin::Keys, vec![record.clone()]).expect("record keys"),
+            MetaValue::List(vec![
+                MetaValue::Str("a".to_string()),
+                MetaValue::Str("b".to_string()),
+                MetaValue::Str("c".to_string()),
+            ])
+        );
+        assert_eq!(
+            call(MetaBuiltin::Values, vec![record]).expect("record values"),
+            MetaValue::List(vec![
+                MetaValue::Int(1),
+                MetaValue::Bool(true),
+                MetaValue::Str("x".to_string()),
+            ])
+        );
+        let empty: MetaExpr = MetaExpr::Record(Vec::new());
+        assert_eq!(
+            call(MetaBuiltin::Keys, vec![empty.clone()]).expect("empty keys"),
+            MetaValue::List(Vec::new())
+        );
+        assert_eq!(
+            call(MetaBuiltin::Values, vec![empty]).expect("empty values"),
+            MetaValue::List(Vec::new())
+        );
+        let nested = MetaExpr::Record(vec![
+            (
+                "inner".to_string(),
+                MetaExpr::Record(vec![("x".to_string(), MetaExpr::Int(4))]),
+            ),
+            ("flag".to_string(), MetaExpr::Bool(false)),
+        ]);
+        assert_eq!(
+            call(MetaBuiltin::Values, vec![nested]).expect("nested values"),
+            MetaValue::List(vec![
+                MetaValue::Record(vec![("x".to_string(), MetaValue::Int(4))]),
+                MetaValue::Bool(false),
+            ])
+        );
+        for builtin in [MetaBuiltin::Keys, MetaBuiltin::Values] {
+            let error = call(builtin, vec![MetaExpr::List(Vec::new())]).unwrap_err();
+            assert!(matches!(error, MetaError::TypeMismatch { .. }));
+            assert!(error.render().contains(builtin.as_str()));
+            for args in [vec![], vec![MetaExpr::Tuple(Vec::new()), MetaExpr::Int(1)]] {
+                let error = call(builtin, args).unwrap_err();
+                assert!(matches!(
+                    error,
+                    MetaError::ArityMismatch {
+                        builtin: name,
+                        expected: 1,
+                        ..
+                    } if name == builtin.as_str()
+                ));
+            }
+        }
     }
 
     #[test]
@@ -6993,6 +7083,14 @@ mod tests {
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::Dedup,
                 args: vec![MetaExpr::List(vec![MetaExpr::Int(1), MetaExpr::Int(1)])],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::Keys,
+                args: vec![MetaExpr::Record(vec![("a".to_string(), MetaExpr::Int(1))])],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::Values,
+                args: vec![MetaExpr::Record(vec![("a".to_string(), MetaExpr::Int(1))])],
             },
             MetaExpr::Syntax(Box::new(syntax.clone())),
             MetaExpr::Splice {

@@ -3410,6 +3410,7 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    D508 extends `repeat` to `List` operands.
    D509 adds `sum` and `product` pure meta builtins.
    D510 adds `dedup` pure meta builtin.
+   D511 adds `keys` and `values` pure meta builtins.
    Quote/splice host expansion and compiler pipeline cache wiring remain
    pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree

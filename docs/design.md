@@ -679,6 +679,11 @@ explicit `E0001` diagnostic and keeps user type names program-global
   non-list operands report deterministic `TypeMismatch`, keeping
   arity-before-arguments checking and deterministic diagnostics with eval
   stacks.
+- Pure meta record access builtins (D511): `keys` returns the ordered field
+  names of a `Record` as a `List` of `Str`, and `values` returns the field
+  values in the same field order as a `List`; non-record operands report
+  deterministic `TypeMismatch`, keeping arity-before-arguments checking and
+  deterministic diagnostics with eval stacks.
   A repository-only `octo-dev meta-eval <file> <expression>
   [--private]` command (D500) decodes one canonical `octo-meta-expr-v1`
   expression, evaluates it against the file's reflection schema with the

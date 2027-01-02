@@ -128,7 +128,9 @@
   Bool false before true, Str UTF-8 byte order; empty list unchanged;
   prechecks predicted memory cells), `sum`/`product` (List of Int to checked
   Int addition/multiplication fold; empty list yields `0`/`1`), `dedup`
-  (List preserving first occurrence of structurally equal elements). Check
+  (List preserving first occurrence of structurally equal elements),
+  `keys`/`values` (Record to ordered field-name `List[Str]` or field-value
+  `List`; non-record is a type error). Check
   arity before
   evaluating
   arguments; keep error variants/eval stacks deterministic and extend the

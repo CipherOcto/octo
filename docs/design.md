@@ -621,6 +621,12 @@ explicit `E0001` diagnostic and keeps user type names program-global
   performs byte substring search over two `Str` operands. Both keep
   arity-before-arguments checking and deterministic `ArityMismatch`/
   `TypeMismatch` diagnostics with eval stacks.
+- Pure meta repeat and emptiness builtins (D498): `repeat` concatenates a
+  `Str` operand a non-negative `Int` number of times (zero or negative count
+  yields the empty string) after checking predicted `memory_cells` accounting;
+  `is_empty` reports whether a `Str`, `List`, `Tuple`, or `Record` operand is
+  empty. Both keep arity-before-arguments checking and deterministic
+  `ArityMismatch`/`TypeMismatch`/`Limit` diagnostics with eval stacks.
 - Typed meta syntax values (D463): `MetaSyntax { kind, provenance, binders,
   spans }` carries closed `MetaSyntaxKind` values (`Decl`/`Field`/`Variant`/
   `Method`/`Expr`/`Type`), `MetaSyntaxProvenance` distinguishing definition

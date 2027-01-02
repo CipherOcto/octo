@@ -23465,3 +23465,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 677 passing (`meta_declaration_queries_respect_schema_and_visibility_capability` now covers trait method parameter names/types/return spellings, empty method signature lists, absent-declaration defaults, and canonical expression round-trip decoding for all four new fields).
 - **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` meta-declaration-metadata paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D498 — Meta string repeat and emptiness builtins — 2027-01-01 — accepted
+
+- **Decision:**
+  - Extend `MetaBuiltin` with `Repeat` (`repeat`, arity 2) and `IsEmpty` (`is_empty`, arity 1), keeping the closed builtin set and arity-before-arguments checking unchanged.
+  - `repeat(Str, Int)` returns the text repeated a non-negative count of times and the empty string for zero or negative counts, predicting result `memory_cells` and rejecting predicted exceedance before allocation; `is_empty` reports emptiness for `Str`, `List`, `Tuple`, or `Record` operands.
+  - Extend the canonical `octo-meta-expr-v1` builtin decoder with both spellings; no source syntax or pipeline hooks are added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds the `MetaBuiltin` variants, spelling/arity/decode entries, evaluation arms, and a new evaluator unit test.
+- **Tests:** compiler unit tests 678 passing (`meta_repeat_and_emptiness_builtins` covers repeat/zero/negative/empty/UTF-8 results, predicted memory-limit rejection, emptiness over strings/lists/tuples/records, type/arity errors, and canonical expression round-trip decoding for both builtins).
+- **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` pure meta builtins paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

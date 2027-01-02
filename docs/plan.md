@@ -1360,8 +1360,9 @@ semantics, tests, and measurements.
      `ret` declaration-metadata queries, and D495 adds `ty`/`field_types`/
      `param_types`/`impl_trait`/`impl_target` declaration-metadata queries,
      and D496 adds `attribute_args`/`variant_field_types` declaration-metadata
-     queries, and D497 adds `method_type_params`/`method_param_names`/
-     `method_param_types`/`method_rets` declaration-metadata queries.
+     queries, D497 adds `method_type_params`/`method_param_names`/
+     `method_param_types`/`method_rets` declaration-metadata queries, and
+     D498 adds `repeat` and `is_empty` pure meta builtins.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

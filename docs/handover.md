@@ -564,8 +564,8 @@ declaration-metadata queries, D495 adds
 declaration-metadata queries, and D496 adds
 `attribute_args`/`variant_field_types` meta declaration-metadata queries, and
 D497 adds `method_type_params`/`method_param_names`/`method_param_types`/
-`method_rets` meta declaration-metadata queries, with no language or semantic
-change.
+`method_rets` meta declaration-metadata queries, and D498 adds `repeat` and
+`is_empty` pure meta builtins, with no language or semantic change.
 
 The canonical pipeline is:
 
@@ -579,7 +579,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D497 suite):
+Measured on the current host (2027-01-01, current D498 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -599,7 +599,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 677 |
+| compiler unit tests | 678 |
 | UI cases | 205 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -745,10 +745,12 @@ are recorded in `docs/benchmarks.md`; matrix details are in
 - **Meta builtins are closed and arity-checked (D462):** `MetaExpr::Builtin`
   supports `len` (Str byte length; List/Tuple/Record element count), `abs`
   (checked `Int`), `min`/`max` (two `Int`s), `to_str` (Int decimal, Bool
-  `true`/`false`, Str pass-through), and `contains` (two Str byte substring
-  search). Check arity before evaluating arguments and keep
-  `ArityMismatch`/type/overflow errors deterministic with eval stacks; add
-  builtins only under a recorded C2.2 decision.
+  `true`/`false`, Str pass-through), `contains` (two Str byte substring
+  search), `repeat` (Str plus non-negative Int count; zero/negative yields
+  `""`; predicted memory cells checked before allocation), and `is_empty`
+  (Str/List/Tuple/Record emptiness). Check arity before evaluating arguments
+  and keep `ArityMismatch`/type/overflow errors deterministic with eval stacks;
+  add builtins only under a recorded C2.2 decision.
 - **Meta metadata queries are capability-gated (D461):** `MetaExpr::Decl`
   queries `ReflectionSchema` through `MetaContext`; private declarations are
   visible only with `MetaCapabilities { private_declarations: true }`, missing
@@ -3863,10 +3865,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D497 is the latest recorded slice (`method_type_params`/`method_param_names`/
-`method_param_types`/`method_rets` meta declaration-metadata queries with
-ordered per-method `List[List[Str]]`/`List[Str]` results and absent-declaration
-empty lists), following D496 (`attribute_args`/`variant_field_types` meta
+D498 is the latest recorded slice (`repeat`/`is_empty` pure meta builtins
+with arity-before-arguments checking, predicted `memory_cells` guarding for
+string repetition, and deterministic diagnostics), following D497
+(`method_type_params`/`method_param_names`/`method_param_types`/`method_rets`
+meta declaration-metadata queries with ordered per-method
+`List[List[Str]]`/`List[Str]` results and absent-declaration empty lists),
+following D496 (`attribute_args`/`variant_field_types` meta
 declaration-metadata queries with ordered `List[List[Str]]` results and
 absent-declaration empty lists), following D495 (`ty`/`field_types`/
 `param_types`/`impl_trait`/`impl_target` meta declaration-metadata queries

@@ -2462,6 +2462,8 @@ pub enum MetaBuiltin {
     Trim,
     ToLower,
     ToUpper,
+    Repeat,
+    IsEmpty,
 }
 
 impl MetaBuiltin {
@@ -2482,6 +2484,8 @@ impl MetaBuiltin {
             MetaBuiltin::Trim => "trim",
             MetaBuiltin::ToLower => "to_lower",
             MetaBuiltin::ToUpper => "to_upper",
+            MetaBuiltin::Repeat => "repeat",
+            MetaBuiltin::IsEmpty => "is_empty",
         }
     }
 
@@ -2492,7 +2496,8 @@ impl MetaBuiltin {
             | MetaBuiltin::ToStr
             | MetaBuiltin::Trim
             | MetaBuiltin::ToLower
-            | MetaBuiltin::ToUpper => 1,
+            | MetaBuiltin::ToUpper
+            | MetaBuiltin::IsEmpty => 1,
             MetaBuiltin::Min
             | MetaBuiltin::Max
             | MetaBuiltin::Contains
@@ -2500,7 +2505,8 @@ impl MetaBuiltin {
             | MetaBuiltin::EndsWith
             | MetaBuiltin::IndexOf
             | MetaBuiltin::Split
-            | MetaBuiltin::Join => 2,
+            | MetaBuiltin::Join
+            | MetaBuiltin::Repeat => 2,
             MetaBuiltin::Replace => 3,
         }
     }
@@ -2804,6 +2810,8 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "trim" => Ok(MetaBuiltin::Trim),
         "to_lower" => Ok(MetaBuiltin::ToLower),
         "to_upper" => Ok(MetaBuiltin::ToUpper),
+        "repeat" => Ok(MetaBuiltin::Repeat),
+        "is_empty" => Ok(MetaBuiltin::IsEmpty),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
     }
 }
@@ -3664,6 +3672,34 @@ impl<'a> MetaEvaluator<'a> {
                 MetaValue::Str(text) => Ok(MetaValue::Str(text.to_uppercase())),
                 _ => Err(self.type_error("`to_upper` requires a Str operand")),
             },
+            MetaBuiltin::Repeat => match (&values[0], &values[1]) {
+                (MetaValue::Str(text), MetaValue::Int(count)) => {
+                    if *count <= 0 {
+                        return Ok(MetaValue::Str(String::new()));
+                    }
+                    let count = u64::try_from(*count).unwrap_or(u64::MAX);
+                    let chars = text.chars().count() as u64;
+                    let predicted = 1u64.saturating_add(chars.saturating_mul(count));
+                    if self.memory_cells.saturating_add(predicted) > self.limits.memory_cells {
+                        return Err(self.limit_error(MetaLimit::MemoryCells));
+                    }
+                    let count = usize::try_from(count)
+                        .map_err(|_| self.limit_error(MetaLimit::MemoryCells))?;
+                    if text.len().checked_mul(count).is_none() {
+                        return Err(self.limit_error(MetaLimit::MemoryCells));
+                    }
+                    Ok(MetaValue::Str(text.repeat(count)))
+                }
+                _ => Err(self.type_error("`repeat` requires a Str and an Int operand")),
+            },
+            MetaBuiltin::IsEmpty => match &values[0] {
+                MetaValue::Str(text) => Ok(MetaValue::Bool(text.is_empty())),
+                MetaValue::List(items) | MetaValue::Tuple(items) => {
+                    Ok(MetaValue::Bool(items.is_empty()))
+                }
+                MetaValue::Record(fields) => Ok(MetaValue::Bool(fields.is_empty())),
+                _ => Err(self.type_error("`is_empty` requires Str, List, Tuple, or Record")),
+            },
         }
     }
 
@@ -4518,6 +4554,113 @@ mod tests {
                 } if name == builtin.as_str()
             ));
         }
+    }
+
+    #[test]
+    fn meta_repeat_and_emptiness_builtins() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let text = |value: &str| MetaExpr::Str(value.to_string());
+        assert_eq!(
+            call(MetaBuiltin::Repeat, vec![text("ab"), MetaExpr::Int(3)]).expect("repeat"),
+            MetaValue::Str("ababab".to_string())
+        );
+        assert_eq!(
+            call(MetaBuiltin::Repeat, vec![text("x"), MetaExpr::Int(0)]).expect("zero count"),
+            MetaValue::Str(String::new())
+        );
+        assert_eq!(
+            call(MetaBuiltin::Repeat, vec![text("x"), MetaExpr::Int(-2)]).expect("negative count"),
+            MetaValue::Str(String::new())
+        );
+        assert_eq!(
+            call(MetaBuiltin::Repeat, vec![text(""), MetaExpr::Int(5)]).expect("empty text"),
+            MetaValue::Str(String::new())
+        );
+        assert_eq!(
+            call(MetaBuiltin::Repeat, vec![text("\u{e9}"), MetaExpr::Int(2)]).expect("utf8 repeat"),
+            MetaValue::Str("\u{e9}\u{e9}".to_string())
+        );
+        assert_eq!(
+            call(MetaBuiltin::IsEmpty, vec![text("")]).expect("empty str"),
+            MetaValue::Bool(true)
+        );
+        assert_eq!(
+            call(MetaBuiltin::IsEmpty, vec![text("a")]).expect("nonempty str"),
+            MetaValue::Bool(false)
+        );
+        assert_eq!(
+            call(MetaBuiltin::IsEmpty, vec![MetaExpr::List(Vec::new())]).expect("empty list"),
+            MetaValue::Bool(true)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::IsEmpty,
+                vec![MetaExpr::List(vec![MetaExpr::Int(1)])]
+            )
+            .expect("nonempty list"),
+            MetaValue::Bool(false)
+        );
+        assert_eq!(
+            call(MetaBuiltin::IsEmpty, vec![MetaExpr::Tuple(Vec::new())]).expect("empty tuple"),
+            MetaValue::Bool(true)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::IsEmpty,
+                vec![MetaExpr::Record(vec![("a".to_string(), MetaExpr::Int(1))])]
+            )
+            .expect("nonempty record"),
+            MetaValue::Bool(false)
+        );
+        let error = call(
+            MetaBuiltin::Repeat,
+            vec![MetaExpr::Int(1), MetaExpr::Int(2)],
+        )
+        .unwrap_err();
+        assert!(matches!(error, MetaError::TypeMismatch { .. }));
+        assert!(error.render().contains("repeat"));
+        let error = call(MetaBuiltin::Repeat, vec![text("a"), text("b")]).unwrap_err();
+        assert!(matches!(error, MetaError::TypeMismatch { .. }));
+        assert!(error.render().contains("repeat"));
+        let error = call(MetaBuiltin::Repeat, vec![text("a")]).unwrap_err();
+        assert!(matches!(
+            error,
+            MetaError::ArityMismatch {
+                builtin,
+                expected: 2,
+                actual: 1,
+                ..
+            } if builtin == "repeat"
+        ));
+        let error = call(MetaBuiltin::IsEmpty, vec![MetaExpr::Int(1)]).unwrap_err();
+        assert!(matches!(error, MetaError::TypeMismatch { .. }));
+        assert!(error.render().contains("is_empty"));
+        let error = call(MetaBuiltin::IsEmpty, vec![text("a"), text("b")]).unwrap_err();
+        assert!(matches!(
+            error,
+            MetaError::ArityMismatch {
+                builtin,
+                expected: 1,
+                actual: 2,
+                ..
+            } if builtin == "is_empty"
+        ));
+        let limits = MetaLimits {
+            memory_cells: 30,
+            ..MetaLimits::default()
+        };
+        let error = evaluate_meta(
+            &MetaExpr::Builtin {
+                builtin: MetaBuiltin::Repeat,
+                args: vec![text("abc"), MetaExpr::Int(20)],
+            },
+            limits,
+        )
+        .unwrap_err();
+        assert!(matches!(error, MetaError::Limit { .. }));
+        assert!(error.render().contains("memory_cells"));
     }
 
     #[test]
@@ -5620,6 +5763,14 @@ mod tests {
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::ToUpper,
                 args: vec![MetaExpr::Str("a".to_string())],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::Repeat,
+                args: vec![MetaExpr::Str("ab".to_string()), MetaExpr::Int(2)],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::IsEmpty,
+                args: vec![MetaExpr::List(Vec::new())],
             },
             MetaExpr::Syntax(Box::new(syntax.clone())),
             MetaExpr::Splice {

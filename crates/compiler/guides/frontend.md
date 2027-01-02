@@ -106,10 +106,12 @@
   `replace` (three Str non-overlapping replacement; empty pattern
   pass-through), `split` (two Str fields preserving empties; empty separator
   single element), `join` (List[Str] plus Str separator; empty list `""`),
-  `trim` (Unicode whitespace trim), and `to_lower`/`to_upper` (Unicode case
-  mapping). Check arity before evaluating arguments; keep error variants/eval
-  stacks deterministic and extend the builtin set only with a recorded C2.2
-  decision.
+  `trim` (Unicode whitespace trim), `to_lower`/`to_upper` (Unicode case
+  mapping), `repeat` (Str plus non-negative Int count; zero/negative yields
+  `""`; prechecks predicted memory cells), and `is_empty` (Str/List/Tuple/
+  Record emptiness). Check arity before evaluating arguments; keep error
+  variants/eval stacks deterministic and extend the builtin set only with a
+  recorded C2.2 decision.
 - **Meta syntax hygiene is deterministic (D463):** `MetaSyntax` carries
   `MetaSyntaxKind`, `MetaSyntaxProvenance` (`DefinitionSite`/`CallSite`/
   `Expansion(n)`), `MetaSyntaxBinder` origins, and spans; `MetaHygiene`

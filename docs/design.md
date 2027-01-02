@@ -769,6 +769,12 @@ explicit `E0001` diagnostic and keeps user type names program-global
   the length); empty lists yield `[]`, results check predicted `memory_cells`,
   and non-list operands, non-`Int` sizes, or non-positive sizes report
   deterministic `TypeMismatch` diagnostics with eval stacks.
+- Pure meta all-occurrences builtin (D538): `find_all` returns the ordered
+  `List[Int]` of non-overlapping `Str` byte offsets matching a second `Str`
+  needle (empty needle yields `[]`) or of structurally equal `List` element
+  indices for a List plus value operand; results check predicted
+  `memory_cells`, arity is checked before arguments, and invalid operand kinds
+  report deterministic `TypeMismatch` diagnostics with eval stacks.
   A repository-only `octo-dev meta-eval <file> <expression>
   [--private]` command (D500) decodes one canonical `octo-meta-expr-v1`
   expression, evaluates it against the file's reflection schema with the

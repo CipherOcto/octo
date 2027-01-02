@@ -1413,7 +1413,8 @@ semantics, tests, and measurements.
      differential fuzzing from twenty-four to twenty-five families with an
      `ownership` generator covering owned affine moves, clones, returns,
      affine parameters, reassignment, and branch-scoped moves, and D537 adds
-     `chunks`/`windows` pure meta builtins.
+     `chunks`/`windows` pure meta builtins, and D538 adds the `find_all`
+     pure meta builtin.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

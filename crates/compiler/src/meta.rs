@@ -2520,6 +2520,7 @@ pub enum MetaBuiltin {
     IsAlpha,
     Chunks,
     Windows,
+    FindAll,
 }
 
 impl MetaBuiltin {
@@ -2577,6 +2578,7 @@ impl MetaBuiltin {
             MetaBuiltin::IsAlpha => "is_alpha",
             MetaBuiltin::Chunks => "chunks",
             MetaBuiltin::Windows => "windows",
+            MetaBuiltin::FindAll => "find_all",
         }
     }
 
@@ -2629,7 +2631,8 @@ impl MetaBuiltin {
             | MetaBuiltin::Drop
             | MetaBuiltin::HasKey
             | MetaBuiltin::Chunks
-            | MetaBuiltin::Windows => 2,
+            | MetaBuiltin::Windows
+            | MetaBuiltin::FindAll => 2,
             MetaBuiltin::Replace | MetaBuiltin::Slice | MetaBuiltin::Clamp | MetaBuiltin::GetOr => {
                 3
             }
@@ -2981,6 +2984,7 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "is_alpha" => Ok(MetaBuiltin::IsAlpha),
         "chunks" => Ok(MetaBuiltin::Chunks),
         "windows" => Ok(MetaBuiltin::Windows),
+        "find_all" => Ok(MetaBuiltin::FindAll),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
     }
 }
@@ -4414,6 +4418,45 @@ impl<'a> MetaEvaluator<'a> {
                         Ok(MetaValue::Str(ch.to_string()))
                     }
                     _ => Err(self.type_error(format!("`{name}` requires a List or Str operand"))),
+                }
+            }
+            MetaBuiltin::FindAll => {
+                match (&values[0], &values[1]) {
+                    (MetaValue::Str(text), MetaValue::Str(needle)) => {
+                        let indices: Vec<i64> = if needle.is_empty() {
+                            Vec::new()
+                        } else {
+                            text.match_indices(needle.as_str())
+                                .map(|(offset, _)| i64::try_from(offset).unwrap_or(i64::MAX))
+                                .collect()
+                        };
+                        let predicted =
+                            1u64.saturating_add(u64::try_from(indices.len()).unwrap_or(u64::MAX));
+                        if self.memory_cells.saturating_add(predicted) > self.limits.memory_cells {
+                            return Err(self.limit_error(MetaLimit::MemoryCells));
+                        }
+                        Ok(MetaValue::List(
+                            indices.into_iter().map(MetaValue::Int).collect(),
+                        ))
+                    }
+                    (MetaValue::List(items), needle) => {
+                        let mut indices = Vec::new();
+                        for (index, item) in items.iter().enumerate() {
+                            if item == needle {
+                                indices.push(i64::try_from(index).unwrap_or(i64::MAX));
+                            }
+                        }
+                        let predicted =
+                            1u64.saturating_add(u64::try_from(indices.len()).unwrap_or(u64::MAX));
+                        if self.memory_cells.saturating_add(predicted) > self.limits.memory_cells {
+                            return Err(self.limit_error(MetaLimit::MemoryCells));
+                        }
+                        Ok(MetaValue::List(
+                            indices.into_iter().map(MetaValue::Int).collect(),
+                        ))
+                    }
+                    _ => Err(self
+                        .type_error("`find_all` requires two Str operands or a List and a value")),
                 }
             }
             MetaBuiltin::Chunks | MetaBuiltin::Windows => {
@@ -6923,6 +6966,140 @@ mod tests {
                     int_list(&[1, 2, 3]),
                     int_list(&[4, 5, 6]),
                 ])],
+            },
+            limits,
+        )
+        .unwrap_err();
+        assert!(matches!(error, MetaError::Limit { .. }));
+        assert!(error.render().contains("memory_cells"));
+    }
+
+    #[test]
+    fn meta_find_all_builtin() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let int_list =
+            |values: &[i64]| MetaExpr::List(values.iter().map(|v| MetaExpr::Int(*v)).collect());
+        let indices =
+            |values: &[i64]| MetaValue::List(values.iter().map(|v| MetaValue::Int(*v)).collect());
+        assert_eq!(
+            call(
+                MetaBuiltin::FindAll,
+                vec![
+                    MetaExpr::Str("abababa".to_string()),
+                    MetaExpr::Str("aba".to_string()),
+                ]
+            )
+            .expect("find_all non-overlapping"),
+            indices(&[0, 4])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::FindAll,
+                vec![
+                    MetaExpr::Str("caf\u{e9} caf\u{e9}".to_string()),
+                    MetaExpr::Str("\u{e9}".to_string()),
+                ]
+            )
+            .expect("find_all unicode"),
+            indices(&[3, 9])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::FindAll,
+                vec![
+                    MetaExpr::Str("abc".to_string()),
+                    MetaExpr::Str(String::new()),
+                ]
+            )
+            .expect("find_all empty needle"),
+            indices(&[])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::FindAll,
+                vec![
+                    MetaExpr::Str("abc".to_string()),
+                    MetaExpr::Str("z".to_string()),
+                ]
+            )
+            .expect("find_all absent"),
+            indices(&[])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::FindAll,
+                vec![int_list(&[1, 2, 1, 3, 1]), MetaExpr::Int(1)]
+            )
+            .expect("find_all list"),
+            indices(&[0, 2, 4])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::FindAll,
+                vec![
+                    MetaExpr::List(vec![
+                        MetaExpr::Str("a".to_string()),
+                        MetaExpr::Str("b".to_string()),
+                        MetaExpr::Str("a".to_string()),
+                    ]),
+                    MetaExpr::Str("a".to_string()),
+                ]
+            )
+            .expect("find_all string list"),
+            indices(&[0, 2])
+        );
+        assert_eq!(
+            call(MetaBuiltin::FindAll, vec![int_list(&[]), MetaExpr::Int(1)])
+                .expect("find_all empty list"),
+            indices(&[])
+        );
+        for args in [
+            vec![MetaExpr::Int(1), MetaExpr::Int(1)],
+            vec![MetaExpr::Str("a".to_string()), MetaExpr::Int(1)],
+        ] {
+            let error = call(MetaBuiltin::FindAll, args).unwrap_err();
+            assert!(matches!(error, MetaError::TypeMismatch { .. }));
+            assert!(error.render().contains("find_all"));
+        }
+        for args in [
+            vec![],
+            vec![MetaExpr::Str("a".to_string())],
+            vec![
+                MetaExpr::Str("a".to_string()),
+                MetaExpr::Str("a".to_string()),
+                MetaExpr::Int(1),
+            ],
+        ] {
+            let error = call(MetaBuiltin::FindAll, args).unwrap_err();
+            assert!(matches!(
+                error,
+                MetaError::ArityMismatch {
+                    builtin,
+                    expected: 2,
+                    ..
+                } if builtin == "find_all"
+            ));
+        }
+        let limits = MetaLimits {
+            memory_cells: 5,
+            ..MetaLimits::default()
+        };
+        let error = evaluate_meta(
+            &MetaExpr::Builtin {
+                builtin: MetaBuiltin::FindAll,
+                args: vec![
+                    MetaExpr::List(vec![
+                        MetaExpr::Int(1),
+                        MetaExpr::Int(1),
+                        MetaExpr::Int(1),
+                        MetaExpr::Int(1),
+                        MetaExpr::Int(1),
+                        MetaExpr::Int(1),
+                    ]),
+                    MetaExpr::Int(1),
+                ],
             },
             limits,
         )
@@ -9447,6 +9624,13 @@ mod tests {
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::Windows,
                 args: vec![MetaExpr::List(vec![MetaExpr::Int(1)]), MetaExpr::Int(1)],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::FindAll,
+                args: vec![
+                    MetaExpr::Str("aba".to_string()),
+                    MetaExpr::Str("a".to_string()),
+                ],
             },
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::First,

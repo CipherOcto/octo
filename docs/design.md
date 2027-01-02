@@ -689,6 +689,12 @@ explicit `E0001` diagnostic and keeps user type names program-global
   result `memory_cells` accounting; non-list elements or non-list operands
   report deterministic `TypeMismatch`, keeping arity-before-arguments
   checking and deterministic diagnostics with eval stacks.
+- Pure meta list pairing builtin (D513): `zip` pairs two equal-length
+  `List` operands into a `List` of two-element `Tuple` values in order
+  after predicting result `memory_cells` accounting; unequal lengths and
+  non-list operands report deterministic `TypeMismatch`, keeping
+  arity-before-arguments checking and deterministic diagnostics with eval
+  stacks.
   A repository-only `octo-dev meta-eval <file> <expression>
   [--private]` command (D500) decodes one canonical `octo-meta-expr-v1`
   expression, evaluates it against the file's reflection schema with the

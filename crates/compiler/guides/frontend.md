@@ -132,6 +132,8 @@
   `keys`/`values` (Record to ordered field-name `List[Str]` or field-value
   `List`; non-record is a type error), `flatten` (List of List to one
   concatenated List; non-list elements are type errors; prechecks predicted
+  memory cells), `zip` (two equal-length Lists to a List of two-element
+  Tuples in order; unequal lengths are type errors; prechecks predicted
   memory cells). Check
   arity before
   evaluating

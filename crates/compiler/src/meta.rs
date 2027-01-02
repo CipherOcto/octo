@@ -2491,6 +2491,7 @@ pub enum MetaBuiltin {
     Keys,
     Values,
     Flatten,
+    Zip,
 }
 
 impl MetaBuiltin {
@@ -2526,6 +2527,7 @@ impl MetaBuiltin {
             MetaBuiltin::Keys => "keys",
             MetaBuiltin::Values => "values",
             MetaBuiltin::Flatten => "flatten",
+            MetaBuiltin::Zip => "zip",
         }
     }
 
@@ -2558,7 +2560,8 @@ impl MetaBuiltin {
             | MetaBuiltin::Join
             | MetaBuiltin::Repeat
             | MetaBuiltin::Range
-            | MetaBuiltin::Concat => 2,
+            | MetaBuiltin::Concat
+            | MetaBuiltin::Zip => 2,
             MetaBuiltin::Replace | MetaBuiltin::Slice => 3,
         }
     }
@@ -2884,6 +2887,7 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "keys" => Ok(MetaBuiltin::Keys),
         "values" => Ok(MetaBuiltin::Values),
         "flatten" => Ok(MetaBuiltin::Flatten),
+        "zip" => Ok(MetaBuiltin::Zip),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
     }
 }
@@ -4025,6 +4029,25 @@ impl<'a> MetaEvaluator<'a> {
                 }
                 _ => Err(self.type_error("`flatten` requires a List of List values")),
             },
+            MetaBuiltin::Zip => match (&values[0], &values[1]) {
+                (MetaValue::List(left), MetaValue::List(right)) => {
+                    if left.len() != right.len() {
+                        return Err(self.type_error("`zip` requires two Lists of equal length"));
+                    }
+                    let pairs = u64::try_from(left.len()).unwrap_or(u64::MAX);
+                    let predicted = 1u64.saturating_add(pairs.saturating_mul(3));
+                    if self.memory_cells.saturating_add(predicted) > self.limits.memory_cells {
+                        return Err(self.limit_error(MetaLimit::MemoryCells));
+                    }
+                    Ok(MetaValue::List(
+                        left.iter()
+                            .zip(right.iter())
+                            .map(|(l, r)| MetaValue::Tuple(vec![l.clone(), r.clone()]))
+                            .collect(),
+                    ))
+                }
+                _ => Err(self.type_error("`zip` requires two List operands")),
+            },
         }
     }
 
@@ -5059,6 +5082,87 @@ mod tests {
             &MetaExpr::Builtin {
                 builtin: MetaBuiltin::Repeat,
                 args: vec![text("abc"), MetaExpr::Int(20)],
+            },
+            limits,
+        )
+        .unwrap_err();
+        assert!(matches!(error, MetaError::Limit { .. }));
+        assert!(error.render().contains("memory_cells"));
+    }
+
+    #[test]
+    fn meta_zip_builtin() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let int_list =
+            |values: &[i64]| MetaExpr::List(values.iter().map(|v| MetaExpr::Int(*v)).collect());
+        assert_eq!(
+            call(
+                MetaBuiltin::Zip,
+                vec![int_list(&[1, 2, 3]), int_list(&[4, 5, 6])]
+            )
+            .expect("zip ints"),
+            MetaValue::List(vec![
+                MetaValue::Tuple(vec![MetaValue::Int(1), MetaValue::Int(4)]),
+                MetaValue::Tuple(vec![MetaValue::Int(2), MetaValue::Int(5)]),
+                MetaValue::Tuple(vec![MetaValue::Int(3), MetaValue::Int(6)]),
+            ])
+        );
+        assert_eq!(
+            call(MetaBuiltin::Zip, vec![int_list(&[]), int_list(&[])]).expect("zip empty"),
+            MetaValue::List(Vec::new())
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Zip,
+                vec![
+                    MetaExpr::List(vec![
+                        MetaExpr::Str("a".to_string()),
+                        MetaExpr::Str("b".to_string()),
+                    ]),
+                    int_list(&[1, 2]),
+                ]
+            )
+            .expect("zip strings and ints"),
+            MetaValue::List(vec![
+                MetaValue::Tuple(vec![MetaValue::Str("a".to_string()), MetaValue::Int(1),]),
+                MetaValue::Tuple(vec![MetaValue::Str("b".to_string()), MetaValue::Int(2),]),
+            ])
+        );
+        let error = call(MetaBuiltin::Zip, vec![int_list(&[1, 2]), int_list(&[3])]).unwrap_err();
+        assert!(matches!(error, MetaError::TypeMismatch { .. }));
+        assert!(error.render().contains("zip"));
+        for args in [
+            vec![int_list(&[1]), MetaExpr::Int(2)],
+            vec![MetaExpr::Int(1), int_list(&[2])],
+        ] {
+            let error = call(MetaBuiltin::Zip, args).unwrap_err();
+            assert!(matches!(error, MetaError::TypeMismatch { .. }));
+            assert!(error.render().contains("zip"));
+        }
+        for args in [
+            vec![int_list(&[1])],
+            vec![int_list(&[1]), int_list(&[2]), int_list(&[3])],
+        ] {
+            let error = call(MetaBuiltin::Zip, args).unwrap_err();
+            assert!(matches!(
+                error,
+                MetaError::ArityMismatch {
+                    builtin,
+                    expected: 2,
+                    ..
+                } if builtin == "zip"
+            ));
+        }
+        let limits = MetaLimits {
+            memory_cells: 10,
+            ..MetaLimits::default()
+        };
+        let error = evaluate_meta(
+            &MetaExpr::Builtin {
+                builtin: MetaBuiltin::Zip,
+                args: vec![int_list(&[1, 2, 3, 4]), int_list(&[5, 6, 7, 8])],
             },
             limits,
         )
@@ -7215,6 +7319,13 @@ mod tests {
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::Flatten,
                 args: vec![MetaExpr::List(vec![MetaExpr::List(vec![MetaExpr::Int(1)])])],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::Zip,
+                args: vec![
+                    MetaExpr::List(vec![MetaExpr::Int(1)]),
+                    MetaExpr::List(vec![MetaExpr::Int(2)]),
+                ],
             },
             MetaExpr::Syntax(Box::new(syntax.clone())),
             MetaExpr::Splice {

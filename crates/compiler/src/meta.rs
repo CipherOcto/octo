@@ -2423,6 +2423,8 @@ pub enum MetaBuiltin {
     EndsWith,
     IndexOf,
     Replace,
+    Split,
+    Join,
 }
 
 impl MetaBuiltin {
@@ -2438,6 +2440,8 @@ impl MetaBuiltin {
             MetaBuiltin::EndsWith => "ends_with",
             MetaBuiltin::IndexOf => "index_of",
             MetaBuiltin::Replace => "replace",
+            MetaBuiltin::Split => "split",
+            MetaBuiltin::Join => "join",
         }
     }
 
@@ -2449,7 +2453,9 @@ impl MetaBuiltin {
             | MetaBuiltin::Contains
             | MetaBuiltin::StartsWith
             | MetaBuiltin::EndsWith
-            | MetaBuiltin::IndexOf => 2,
+            | MetaBuiltin::IndexOf
+            | MetaBuiltin::Split
+            | MetaBuiltin::Join => 2,
             MetaBuiltin::Replace => 3,
         }
     }
@@ -2731,6 +2737,8 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "ends_with" => Ok(MetaBuiltin::EndsWith),
         "index_of" => Ok(MetaBuiltin::IndexOf),
         "replace" => Ok(MetaBuiltin::Replace),
+        "split" => Ok(MetaBuiltin::Split),
+        "join" => Ok(MetaBuiltin::Join),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
     }
 }
@@ -3552,6 +3560,33 @@ impl<'a> MetaEvaluator<'a> {
                 }
                 _ => Err(self.type_error("`replace` requires three Str operands")),
             },
+            MetaBuiltin::Split => match (&values[0], &values[1]) {
+                (MetaValue::Str(text), MetaValue::Str(separator)) => {
+                    let parts = if separator.is_empty() {
+                        vec![MetaValue::Str(text.clone())]
+                    } else {
+                        text.split(separator.as_str())
+                            .map(|part| MetaValue::Str(part.to_string()))
+                            .collect()
+                    };
+                    Ok(MetaValue::List(parts))
+                }
+                _ => Err(self.type_error("`split` requires two Str operands")),
+            },
+            MetaBuiltin::Join => match (&values[0], &values[1]) {
+                (MetaValue::List(items), MetaValue::Str(separator)) => {
+                    let mut parts = Vec::with_capacity(items.len());
+                    for item in items {
+                        let MetaValue::Str(part) = item else {
+                            return Err(self
+                                .type_error("`join` requires a List of Str and a Str separator"));
+                        };
+                        parts.push(part.clone());
+                    }
+                    Ok(MetaValue::Str(parts.join(separator.as_str())))
+                }
+                _ => Err(self.type_error("`join` requires a List of Str and a Str separator")),
+            },
         }
     }
 
@@ -4105,6 +4140,96 @@ mod tests {
                 actual: 2,
                 ..
             } if builtin == "replace"
+        ));
+    }
+
+    #[test]
+    fn meta_string_split_and_join_builtins_round_trip() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let text = |value: &str| MetaExpr::Str(value.to_string());
+        let list = |items: &[&str]| {
+            MetaExpr::List(
+                items
+                    .iter()
+                    .map(|item| MetaExpr::Str((*item).to_string()))
+                    .collect(),
+            )
+        };
+        assert_eq!(
+            call(MetaBuiltin::Split, vec![text("a,,b"), text(",")])
+                .expect("split preserves empty fields"),
+            MetaValue::List(vec![
+                MetaValue::Str("a".to_string()),
+                MetaValue::Str(String::new()),
+                MetaValue::Str("b".to_string()),
+            ])
+        );
+        assert_eq!(
+            call(MetaBuiltin::Split, vec![text("harness"), text("")]).expect("empty separator"),
+            MetaValue::List(vec![MetaValue::Str("harness".to_string())])
+        );
+        assert_eq!(
+            call(MetaBuiltin::Split, vec![text(""), text(",")]).expect("empty input"),
+            MetaValue::List(vec![MetaValue::Str(String::new())])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Split,
+                vec![text("caf\u{e9}!\u{e9}"), text("\u{e9}")]
+            )
+            .expect("utf8 split"),
+            MetaValue::List(vec![
+                MetaValue::Str("caf".to_string()),
+                MetaValue::Str("!".to_string()),
+                MetaValue::Str(String::new()),
+            ])
+        );
+        assert_eq!(
+            call(MetaBuiltin::Join, vec![list(&["a", "", "b"]), text(",")]).expect("join"),
+            MetaValue::Str("a,,b".to_string())
+        );
+        assert_eq!(
+            call(MetaBuiltin::Join, vec![list(&[]), text(",")]).expect("empty join"),
+            MetaValue::Str(String::new())
+        );
+        assert_eq!(
+            call(MetaBuiltin::Join, vec![list(&["caf\u{e9}"]), text("-")]).expect("single join"),
+            MetaValue::Str("caf\u{e9}".to_string())
+        );
+        let error = call(MetaBuiltin::Split, vec![text("a")]).unwrap_err();
+        assert!(matches!(
+            error,
+            MetaError::ArityMismatch {
+                builtin,
+                expected: 2,
+                actual: 1,
+                ..
+            } if builtin == "split"
+        ));
+        let error = call(MetaBuiltin::Split, vec![text("a"), MetaExpr::Int(1)]).unwrap_err();
+        assert!(matches!(error, MetaError::TypeMismatch { .. }));
+        assert!(error.render().contains("split"));
+        let error = call(
+            MetaBuiltin::Join,
+            vec![MetaExpr::List(vec![MetaExpr::Int(1)]), text(",")],
+        )
+        .unwrap_err();
+        assert!(matches!(error, MetaError::TypeMismatch { .. }));
+        assert!(error.render().contains("join"));
+        let error = call(MetaBuiltin::Join, vec![text("a"), text(",")]).unwrap_err();
+        assert!(matches!(error, MetaError::TypeMismatch { .. }));
+        assert!(error.render().contains("join"));
+        let error = call(MetaBuiltin::Join, vec![list(&["a"])]).unwrap_err();
+        assert!(matches!(
+            error,
+            MetaError::ArityMismatch {
+                builtin,
+                expected: 2,
+                actual: 1,
+                ..
+            } if builtin == "join"
         ));
     }
 
@@ -5093,6 +5218,23 @@ mod tests {
                     MetaExpr::Str("harness".to_string()),
                     MetaExpr::Str("ness".to_string()),
                     MetaExpr::Str("x".to_string()),
+                ],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::Split,
+                args: vec![
+                    MetaExpr::Str("a,b".to_string()),
+                    MetaExpr::Str(",".to_string()),
+                ],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::Join,
+                args: vec![
+                    MetaExpr::List(vec![
+                        MetaExpr::Str("a".to_string()),
+                        MetaExpr::Str("b".to_string()),
+                    ]),
+                    MetaExpr::Str(",".to_string()),
                 ],
             },
             MetaExpr::Syntax(Box::new(syntax.clone())),

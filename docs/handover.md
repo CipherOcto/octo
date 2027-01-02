@@ -544,7 +544,8 @@ counter swaps, and list element writes/swaps, and D486 adds
 deterministic differential fuzzing from sixteen to seventeen families with a
 `recursion` generator covering self-recursive contract-annotated functions,
 ref-list recursive traversal, accumulator recursion, and alternating-sign
-recursion, with no language or semantic change.
+recursion, and D488 adds `split`/`join` meta string builtins, with no
+language or semantic change.
 
 The canonical pipeline is:
 
@@ -558,7 +559,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D487 suite):
+Measured on the current host (2027-01-01, current D488 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -578,7 +579,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 675 |
+| compiler unit tests | 676 |
 | UI cases | 205 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -707,6 +708,10 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   `replace` takes three `Str` operands with non-overlapping left-to-right
   replacement and empty-pattern pass-through; keep canonical expression
   spellings in sync.
+- **Meta string split/join stay arity-checked (D488):** `split` takes two
+  `Str` operands and preserves empty fields with empty-separator single
+  element pass-through; `join` requires a `List[Str]` and `Str` separator
+  with empty-list `""`; keep canonical expression spellings in sync.
 - **Meta syntax hygiene is deterministic (D463):** `MetaSyntax` carries
   kind/provenance/binders/spans with separate definition-site and call-site
   binder origins; `MetaHygiene` counters are monotonic per instance and fresh
@@ -3812,12 +3817,14 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D487 is the latest recorded slice (deterministic differential fuzzing
-expanded from sixteen to seventeen families with a `recursion` generator
-covering self-recursive contract-annotated functions, ref-list recursive
-traversal, accumulator recursion, and alternating-sign recursion), following
-D486 (`index_of`/`replace` meta string transform builtins with arity/type
-checks and canonical expression decoding), following D485 (deterministic
+D488 is the latest recorded slice (`split`/`join` meta string builtins with
+arity/type checks and canonical expression decoding), following D487
+(deterministic differential fuzzing expanded from sixteen to seventeen
+families with a `recursion` generator covering self-recursive
+contract-annotated functions, ref-list recursive traversal, accumulator
+recursion, and alternating-sign recursion), following D486
+(`index_of`/`replace` meta string transform builtins with arity/type checks
+and canonical expression decoding), following D485 (deterministic
 differential fuzzing expanded from fifteen to sixteen families with a `refs`
 generator covering `ref`/`mut ref` functions and methods, chained mutating
 calls, counter swaps, and list element writes/swaps), following D484

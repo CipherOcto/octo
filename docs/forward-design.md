@@ -3367,6 +3367,7 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    under the shared cache root with digest-keyed entries and miss handling.
    D484 adds `starts_with`/`ends_with` string predicate builtins.
    D486 adds `index_of`/`replace` string transform builtins.
+   D488 adds `split`/`join` string builtins.
    Quote/splice host expansion and compiler pipeline cache wiring remain
    pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree

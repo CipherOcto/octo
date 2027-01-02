@@ -23351,3 +23351,15 @@ Solution implemented in the driver/compiler:
 - **Tests:** devtool integration suite green (new `octo-fuzz-v1:59:0:recursion:3` replay across engines plus existing sixteen families), compiler unit tests unchanged at 675, and the workspace/Clang matrix gates green.
 - **Non-goals kept:** no new language syntax, proof/optimizer change, backend/ABI change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/forward-design.md` §14 C10.3 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, fuzz-family pitfall, and immediate next slice, `crates/devtool/guides/tooling.md` family list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D488 — Meta string split/join builtins — 2027-01-01 — accepted
+
+- **Decision:**
+  - Extend `MetaBuiltin` with `Split` (`split`, arity 2) and `Join` (`join`, arity 2), keeping arity checked before argument evaluation and deterministic `ArityMismatch`/`TypeMismatch` diagnostics with eval stacks.
+  - Define `split` over two `Str` operands as splitting on every non-overlapping occurrence of a non-empty separator into `List[Str]` while preserving empty fields, with an empty separator returning a single-element list containing the input.
+  - Define `join` over a `List[Str]` and a `Str` separator as joining elements into `Str` (empty list returns `""`); non-`List` operands or non-`Str` elements are deterministic type errors.
+  - Extend canonical `octo-meta-expr-v1` builtin decoding with both spellings; results participate in existing memory/output budgets and no source syntax or pipeline hooks are added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds the builtin variants, arity/type evaluation, canonical expression decode entries, and unit tests; `crates/devtool/tests/devtool.rs` updates the compiler unit-test count.
+- **Tests:** compiler unit tests 676 passing (new `meta_string_split_and_join_builtins_round_trip` covers empty-field/empty-separator/empty-input/UTF-8 splits, empty/single/multi joins, and arity/type rejections and rendering, with canonical expression round-trip coverage extended to both builtins).
+- **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` meta-string-split-join-builtins paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

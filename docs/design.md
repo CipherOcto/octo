@@ -764,6 +764,13 @@ explicit `E0001` diagnostic and keeps user type names program-global
   keeping arity checked before arguments and deterministic
   `ArityMismatch`/`TypeMismatch` diagnostics; the `octo-meta-expr-v1`
   decoder accepts both builtin spellings.
+- Meta string split/join builtins (D488): `split` splits a `Str` on every
+  occurrence of a non-empty `Str` separator returning `List[Str]` while
+  preserving empty fields (empty separator returns a single-element list
+  containing the input), and `join` joins a `List[Str]` with a `Str`
+  separator returning `Str` (empty list returns `""`, non-`Str` elements are
+  deterministic type errors); both keep arity checked before arguments and
+  the `octo-meta-expr-v1` decoder accepts both spellings.
 - Structured data-parallel map (D115): builtin
   `parallel_map(worker, count) -> List[Int]`, where `parallel_map` is a
   reserved top-level name and the first argument must be an unqualified

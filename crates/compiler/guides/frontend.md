@@ -98,9 +98,11 @@
   `starts_with`/`ends_with` (two Str byte prefix/suffix matching),
   `index_of` (two Str first byte offset or `-1`; empty needle `0`), and
   `replace` (three Str non-overlapping replacement; empty pattern
-  pass-through). Check arity before evaluating arguments; keep error
-  variants/eval stacks deterministic and extend the builtin set only with a
-  recorded C2.2 decision.
+  pass-through), `split` (two Str fields preserving empties; empty separator
+  single element), and `join` (List[Str] plus Str separator; empty list
+  `""`). Check arity before evaluating arguments; keep error variants/eval
+  stacks deterministic and extend the builtin set only with a recorded C2.2
+  decision.
 - **Meta syntax hygiene is deterministic (D463):** `MetaSyntax` carries
   `MetaSyntaxKind`, `MetaSyntaxProvenance` (`DefinitionSite`/`CallSite`/
   `Expansion(n)`), `MetaSyntaxBinder` origins, and spans; `MetaHygiene`

@@ -1341,7 +1341,8 @@ semantics, tests, and measurements.
      builtins, and D487 expands deterministic differential fuzzing from
      sixteen to seventeen families with a `recursion` generator covering
      self-recursive contract-annotated functions, ref-list recursive
-     traversal, accumulator recursion, and alternating-sign recursion.
+     traversal, accumulator recursion, and alternating-sign recursion, and
+     D488 adds `split`/`join` meta string builtins.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

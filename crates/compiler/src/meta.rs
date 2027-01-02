@@ -2573,6 +2573,8 @@ pub enum MetaBuiltin {
     IsSortedDesc,
     RotateLeft,
     RotateRight,
+    StripPrefix,
+    StripSuffix,
 }
 
 impl MetaBuiltin {
@@ -2648,6 +2650,8 @@ impl MetaBuiltin {
             MetaBuiltin::IsSortedDesc => "is_sorted_desc",
             MetaBuiltin::RotateLeft => "rotate_left",
             MetaBuiltin::RotateRight => "rotate_right",
+            MetaBuiltin::StripPrefix => "strip_prefix",
+            MetaBuiltin::StripSuffix => "strip_suffix",
         }
     }
 
@@ -2715,7 +2719,9 @@ impl MetaBuiltin {
             | MetaBuiltin::At
             | MetaBuiltin::RemoveAt
             | MetaBuiltin::RotateLeft
-            | MetaBuiltin::RotateRight => 2,
+            | MetaBuiltin::RotateRight
+            | MetaBuiltin::StripPrefix
+            | MetaBuiltin::StripSuffix => 2,
             MetaBuiltin::Replace
             | MetaBuiltin::Slice
             | MetaBuiltin::Clamp
@@ -3101,6 +3107,8 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "remove_at" => Ok(MetaBuiltin::RemoveAt),
         "rotate_left" => Ok(MetaBuiltin::RotateLeft),
         "rotate_right" => Ok(MetaBuiltin::RotateRight),
+        "strip_prefix" => Ok(MetaBuiltin::StripPrefix),
+        "strip_suffix" => Ok(MetaBuiltin::StripSuffix),
         "is_sorted" => Ok(MetaBuiltin::IsSorted),
         "is_sorted_desc" => Ok(MetaBuiltin::IsSortedDesc),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
@@ -4141,6 +4149,23 @@ impl<'a> MetaEvaluator<'a> {
                 rotated.extend_from_slice(&items[split..]);
                 rotated.extend_from_slice(&items[..split]);
                 Ok(MetaValue::List(rotated))
+            }
+            MetaBuiltin::StripPrefix | MetaBuiltin::StripSuffix => {
+                let name = builtin.as_str();
+                let (MetaValue::Str(text), MetaValue::Str(affix)) = (&values[0], &values[1]) else {
+                    return Err(self.type_error(format!("`{name}` requires two Str operands")));
+                };
+                let stripped = if matches!(builtin, MetaBuiltin::StripPrefix) {
+                    text.strip_prefix(affix.as_str())
+                } else {
+                    text.strip_suffix(affix.as_str())
+                };
+                let value = MetaValue::Str(stripped.unwrap_or(text).to_string());
+                let predicted = value.cell_count();
+                if self.memory_cells.saturating_add(predicted) > self.limits.memory_cells {
+                    return Err(self.limit_error(MetaLimit::MemoryCells));
+                }
+                Ok(value)
             }
             MetaBuiltin::ToStr => match &values[0] {
                 MetaValue::Int(value) => Ok(MetaValue::Str(value.to_string())),
@@ -9656,6 +9681,70 @@ mod tests {
     }
 
     #[test]
+    fn meta_strip_prefix_and_suffix_builtins() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let text = |value: &str| MetaExpr::Str(value.to_string());
+        let out = |value: &str| MetaValue::Str(value.to_string());
+        for (builtin, source, affix, expected) in [
+            (MetaBuiltin::StripPrefix, "foobar", "foo", "bar"),
+            (MetaBuiltin::StripPrefix, "foobar", "bar", "foobar"),
+            (MetaBuiltin::StripPrefix, "abc", "", "abc"),
+            (MetaBuiltin::StripPrefix, "", "x", ""),
+            (MetaBuiltin::StripPrefix, "caf\u{e9}", "caf", "\u{e9}"),
+            (MetaBuiltin::StripSuffix, "foobar", "bar", "foo"),
+            (MetaBuiltin::StripSuffix, "foobar", "foo", "foobar"),
+            (MetaBuiltin::StripSuffix, "abc", "", "abc"),
+            (MetaBuiltin::StripSuffix, "", "x", ""),
+            (MetaBuiltin::StripSuffix, "caf\u{e9}", "\u{e9}", "caf"),
+        ] {
+            assert_eq!(
+                call(builtin, vec![text(source), text(affix)]).expect("strip result"),
+                out(expected),
+                "{} {source:?} {affix:?}",
+                builtin.as_str()
+            );
+        }
+        for builtin in [MetaBuiltin::StripPrefix, MetaBuiltin::StripSuffix] {
+            for args in [
+                vec![MetaExpr::Int(1), text("a")],
+                vec![text("a"), MetaExpr::Bool(true)],
+            ] {
+                let error = call(builtin, args).unwrap_err();
+                assert!(matches!(error, MetaError::TypeMismatch { .. }));
+                assert!(error.render().contains(builtin.as_str()));
+            }
+            for args in [vec![text("a")], vec![text("a"), text("b"), text("c")]] {
+                let error = call(builtin, args).unwrap_err();
+                assert!(matches!(
+                    error,
+                    MetaError::ArityMismatch {
+                        builtin: name,
+                        expected: 2,
+                        ..
+                    } if name == builtin.as_str()
+                ));
+            }
+        }
+        for builtin in [MetaBuiltin::StripPrefix, MetaBuiltin::StripSuffix] {
+            let error = evaluate_meta(
+                &MetaExpr::Builtin {
+                    builtin,
+                    args: vec![text("abcd"), text("a")],
+                },
+                MetaLimits {
+                    memory_cells: 10,
+                    ..MetaLimits::default()
+                },
+            )
+            .unwrap_err();
+            assert!(matches!(error, MetaError::Limit { .. }));
+            assert!(error.render().contains("memory_cells"));
+        }
+    }
+
+    #[test]
     fn meta_range_and_reverse_builtins() {
         let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
             evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
@@ -11241,6 +11330,20 @@ mod tests {
                 args: vec![
                     MetaExpr::List(vec![MetaExpr::Int(1), MetaExpr::Int(2)]),
                     MetaExpr::Int(1),
+                ],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::StripPrefix,
+                args: vec![
+                    MetaExpr::Str("abc".to_string()),
+                    MetaExpr::Str("a".to_string()),
+                ],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::StripSuffix,
+                args: vec![
+                    MetaExpr::Str("abc".to_string()),
+                    MetaExpr::Str("c".to_string()),
                 ],
             },
             MetaExpr::Builtin {

@@ -841,6 +841,12 @@ explicit `E0001` diagnostic and keeps user type names program-global
   opposite direction; empty lists stay empty), checking predicted
   `memory_cells` and reporting deterministic `TypeMismatch` diagnostics with
   eval stacks for invalid operand kinds.
+- Pure meta string affix stripping builtins (D552): `strip_prefix` and
+  `strip_suffix` take two `Str` operands and return the first text with the
+  matching leading or trailing affix removed, or unchanged when the affix does
+  not match (empty affixes match and leave the text unchanged), checking
+  predicted `memory_cells` and reporting deterministic `TypeMismatch`
+  diagnostics with eval stacks for invalid operand kinds.
 - A repository-only `octo-dev meta-eval <file> <expression>
   [--private] [--cached]` command (D500, D544) decodes one canonical
   `octo-meta-expr-v1` expression, evaluates it against the file's reflection

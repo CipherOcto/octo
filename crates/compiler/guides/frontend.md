@@ -188,7 +188,9 @@
   predicted memory-cell checking), `is_sorted` (homogeneous Int/Bool/Str list
   non-decreasing-order Bool), `is_sorted_desc` (non-increasing-order Bool),
   `rotate_left`/`rotate_right` (List plus Int count rotated left/right by the
-  count modulo length with predicted memory-cell checking).
+  count modulo length with predicted memory-cell checking), and
+  `strip_prefix`/`strip_suffix` (two Str operands removing a matching leading
+  or trailing affix with predicted memory-cell checking).
   Check
   arity before
   evaluating

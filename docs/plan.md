@@ -1428,7 +1428,8 @@ semantics, tests, and measurements.
      `split_at`/`lines` pure meta builtins, and D548 adds the `sort_desc`
      pure meta builtin, and D549 adds `at`/`remove_at` pure meta builtins,
      and D550 adds `is_sorted`/`is_sorted_desc` pure meta builtins, and
-     D551 adds `rotate_left`/`rotate_right` pure meta builtins.
+     D551 adds `rotate_left`/`rotate_right` pure meta builtins, and D552
+     adds `strip_prefix`/`strip_suffix` pure meta builtins.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

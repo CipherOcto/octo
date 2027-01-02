@@ -23937,3 +23937,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 709 passing with new `meta_bytes_builtin` covering ASCII bytes, UTF-8 bytes, empty strings, type errors, arity errors, and memory-cell limit rejection; devtool count assertion updated.
 - **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` pure meta builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D541 — Meta `from_bytes` builtin — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add the pure meta `from_bytes` builtin taking a `List[Int]` of byte values in `0..=255` and producing the corresponding validated UTF-8 `Str`; empty lists yield the empty string.
+  - Validate element kinds, byte ranges, and UTF-8 well-formedness before returning, predict result `memory_cells` (`1 + result characters`) before construction, keep arity 1 checked before arguments, and report deterministic `TypeMismatch` diagnostics naming the builtin with eval stacks for invalid operands or bytes.
+  - Add canonical `octo-meta-expr-v1` round-trip coverage; no source syntax, resolver/reflection change, evaluator budget change, compiler pipeline hook, or public CLI flag is added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds `MetaBuiltin::FromBytes`, its name, arity, decoding, evaluation arm with byte validation, UTF-8 decoding, and memory-cell prediction, round-trip entry, and a dedicated evaluator unit test.
+- **Tests:** compiler unit tests 710 passing with new `meta_from_bytes_builtin` covering ASCII bytes, UTF-8 bytes, empty lists, out-of-range and non-Int elements, invalid UTF-8, non-list operands, arity errors, and memory-cell limit rejection; devtool count assertion updated.
+- **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` pure meta builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

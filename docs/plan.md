@@ -1415,7 +1415,8 @@ semantics, tests, and measurements.
      affine parameters, reassignment, and branch-scoped moves, and D537 adds
      `chunks`/`windows` pure meta builtins, and D538 adds the `find_all`
      pure meta builtin, and D539 adds `pad_start`/`pad_end` pure meta
-     builtins, and D540 adds the `bytes` pure meta builtin.
+     builtins, and D540 adds the `bytes` pure meta builtin, and D541 adds the
+     `from_bytes` pure meta builtin.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

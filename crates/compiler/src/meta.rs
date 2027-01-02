@@ -2524,6 +2524,7 @@ pub enum MetaBuiltin {
     PadStart,
     PadEnd,
     Bytes,
+    FromBytes,
 }
 
 impl MetaBuiltin {
@@ -2585,6 +2586,7 @@ impl MetaBuiltin {
             MetaBuiltin::PadStart => "pad_start",
             MetaBuiltin::PadEnd => "pad_end",
             MetaBuiltin::Bytes => "bytes",
+            MetaBuiltin::FromBytes => "from_bytes",
         }
     }
 
@@ -2618,6 +2620,7 @@ impl MetaBuiltin {
             | MetaBuiltin::IsDigit
             | MetaBuiltin::IsAlpha
             | MetaBuiltin::Bytes
+            | MetaBuiltin::FromBytes
             | MetaBuiltin::First
             | MetaBuiltin::Last => 1,
             MetaBuiltin::Min
@@ -2998,6 +3001,7 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "pad_start" => Ok(MetaBuiltin::PadStart),
         "pad_end" => Ok(MetaBuiltin::PadEnd),
         "bytes" => Ok(MetaBuiltin::Bytes),
+        "from_bytes" => Ok(MetaBuiltin::FromBytes),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
     }
 }
@@ -4433,6 +4437,37 @@ impl<'a> MetaEvaluator<'a> {
                     _ => Err(self.type_error(format!("`{name}` requires a List or Str operand"))),
                 }
             }
+            MetaBuiltin::FromBytes => match &values[0] {
+                MetaValue::List(items) => {
+                    let mut bytes = Vec::with_capacity(items.len());
+                    for item in items {
+                        let MetaValue::Int(value) = item else {
+                            return Err(self.type_error(
+                                "`from_bytes` requires a List of Int byte values in 0..=255",
+                            ));
+                        };
+                        let Ok(byte) = u8::try_from(*value) else {
+                            return Err(self.type_error(
+                                "`from_bytes` requires a List of Int byte values in 0..=255",
+                            ));
+                        };
+                        bytes.push(byte);
+                    }
+                    let Ok(text) = std::str::from_utf8(&bytes) else {
+                        return Err(self.type_error("`from_bytes` requires valid UTF-8 bytes"));
+                    };
+                    let predicted = 1u64
+                        .saturating_add(u64::try_from(text.chars().count()).unwrap_or(u64::MAX));
+                    if self.memory_cells.saturating_add(predicted) > self.limits.memory_cells {
+                        return Err(self.limit_error(MetaLimit::MemoryCells));
+                    }
+                    Ok(MetaValue::Str(text.to_string()))
+                }
+                _ => {
+                    Err(self
+                        .type_error("`from_bytes` requires a List of Int byte values in 0..=255"))
+                }
+            },
             MetaBuiltin::Bytes => match &values[0] {
                 MetaValue::Str(text) => {
                     let predicted =
@@ -7029,6 +7064,69 @@ mod tests {
                     int_list(&[1, 2, 3]),
                     int_list(&[4, 5, 6]),
                 ])],
+            },
+            limits,
+        )
+        .unwrap_err();
+        assert!(matches!(error, MetaError::Limit { .. }));
+        assert!(error.render().contains("memory_cells"));
+    }
+
+    #[test]
+    fn meta_from_bytes_builtin() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let byte_list =
+            |values: &[i64]| MetaExpr::List(values.iter().map(|v| MetaExpr::Int(*v)).collect());
+        assert_eq!(
+            call(MetaBuiltin::FromBytes, vec![byte_list(&[65, 66])]).expect("ascii bytes"),
+            MetaValue::Str("AB".to_string())
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::FromBytes,
+                vec![byte_list(&[99, 97, 102, 195, 169])]
+            )
+            .expect("utf8 bytes"),
+            MetaValue::Str("caf\u{e9}".to_string())
+        );
+        assert_eq!(
+            call(MetaBuiltin::FromBytes, vec![byte_list(&[])]).expect("empty bytes"),
+            MetaValue::Str(String::new())
+        );
+        for bad in [
+            byte_list(&[256]),
+            byte_list(&[-1]),
+            byte_list(&[195]),
+            byte_list(&[65, -3]),
+            MetaExpr::List(vec![MetaExpr::Str("a".to_string())]),
+            MetaExpr::Int(1),
+            MetaExpr::Str("AB".to_string()),
+        ] {
+            let error = call(MetaBuiltin::FromBytes, vec![bad]).unwrap_err();
+            assert!(matches!(error, MetaError::TypeMismatch { .. }));
+            assert!(error.render().contains("from_bytes"));
+        }
+        for args in [vec![], vec![byte_list(&[65]), byte_list(&[66])]] {
+            let error = call(MetaBuiltin::FromBytes, args).unwrap_err();
+            assert!(matches!(
+                error,
+                MetaError::ArityMismatch {
+                    builtin,
+                    expected: 1,
+                    ..
+                } if builtin == "from_bytes"
+            ));
+        }
+        let limits = MetaLimits {
+            memory_cells: 3,
+            ..MetaLimits::default()
+        };
+        let error = evaluate_meta(
+            &MetaExpr::Builtin {
+                builtin: MetaBuiltin::FromBytes,
+                args: vec![byte_list(&[97, 98, 99, 100, 101, 102])],
             },
             limits,
         )
@@ -9895,6 +9993,10 @@ mod tests {
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::Bytes,
                 args: vec![MetaExpr::Str("AB".to_string())],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::FromBytes,
+                args: vec![MetaExpr::List(vec![MetaExpr::Int(65), MetaExpr::Int(66)])],
             },
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::First,

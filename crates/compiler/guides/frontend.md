@@ -166,8 +166,9 @@
   offsets or List plus value structurally equal indices with predicted
   memory-cell checking), and `pad_start`/`pad_end` (Str, Int width, and Str
   fill producing left/right padded text with repeated fill and predicted
-  memory-cell checking), and `bytes` (Str to ordered UTF-8 byte-value Int list
-  with predicted memory-cell checking).
+  memory-cell checking), `bytes` (Str to ordered UTF-8 byte-value Int list
+  with predicted memory-cell checking), and `from_bytes` (Int byte list in
+  0..=255 to validated UTF-8 Str with predicted memory-cell checking).
   Check
   arity before
   evaluating

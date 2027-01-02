@@ -3460,6 +3460,7 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    D538 adds the `find_all` pure meta builtin.
    D539 adds `pad_start` and `pad_end` pure meta builtins.
    D540 adds the `bytes` pure meta builtin.
+   D541 adds the `from_bytes` pure meta builtin.
    Quote/splice host expansion and compiler pipeline cache wiring remain
    pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree

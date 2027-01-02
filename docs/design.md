@@ -786,6 +786,12 @@ explicit `E0001` diagnostic and keeps user type names program-global
   of UTF-8 byte values (0–255) of a `Str` operand after checking predicted
   `memory_cells`; non-`Str` operands report deterministic `TypeMismatch`
   diagnostics with eval stacks.
+- Pure meta byte decoding builtin (D541): `from_bytes` decodes a `List[Int]` of
+  byte values in `0..=255` as UTF-8 into a `Str` operand after validating
+  both byte ranges and UTF-8 well-formedness and checking predicted
+  `memory_cells`; non-list operands, out-of-range or non-`Int` elements, and
+  invalid UTF-8 report deterministic `TypeMismatch` diagnostics with eval
+  stacks.
   A repository-only `octo-dev meta-eval <file> <expression>
   [--private]` command (D500) decodes one canonical `octo-meta-expr-v1`
   expression, evaluates it against the file's reflection schema with the

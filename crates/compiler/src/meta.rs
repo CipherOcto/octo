@@ -2515,6 +2515,7 @@ pub enum MetaBuiltin {
     GetOr,
     MinimumIndex,
     MaximumIndex,
+    SplitWhitespace,
 }
 
 impl MetaBuiltin {
@@ -2567,6 +2568,7 @@ impl MetaBuiltin {
             MetaBuiltin::GetOr => "get_or",
             MetaBuiltin::MinimumIndex => "minimum_index",
             MetaBuiltin::MaximumIndex => "maximum_index",
+            MetaBuiltin::SplitWhitespace => "split_whitespace",
         }
     }
 
@@ -2596,6 +2598,7 @@ impl MetaBuiltin {
             | MetaBuiltin::Maximum
             | MetaBuiltin::MinimumIndex
             | MetaBuiltin::MaximumIndex
+            | MetaBuiltin::SplitWhitespace
             | MetaBuiltin::First
             | MetaBuiltin::Last => 1,
             MetaBuiltin::Min
@@ -2961,6 +2964,7 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "get_or" => Ok(MetaBuiltin::GetOr),
         "minimum_index" => Ok(MetaBuiltin::MinimumIndex),
         "maximum_index" => Ok(MetaBuiltin::MaximumIndex),
+        "split_whitespace" => Ok(MetaBuiltin::SplitWhitespace),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
     }
 }
@@ -3874,6 +3878,28 @@ impl<'a> MetaEvaluator<'a> {
                 _ => Err(self.type_error(
                     "`replace` requires three Str operands or a List with from and to values",
                 )),
+            },
+            MetaBuiltin::SplitWhitespace => match &values[0] {
+                MetaValue::Str(text) => {
+                    let words: Vec<&str> = text.split_whitespace().collect();
+                    let predicted = 1u64
+                        .saturating_add(u64::try_from(words.len()).unwrap_or(u64::MAX))
+                        .saturating_add(words.iter().fold(0u64, |total, word| {
+                            total.saturating_add(
+                                u64::try_from(word.chars().count()).unwrap_or(u64::MAX),
+                            )
+                        }));
+                    if self.memory_cells.saturating_add(predicted) > self.limits.memory_cells {
+                        return Err(self.limit_error(MetaLimit::MemoryCells));
+                    }
+                    Ok(MetaValue::List(
+                        words
+                            .iter()
+                            .map(|word| MetaValue::Str((*word).to_string()))
+                            .collect(),
+                    ))
+                }
+                _ => Err(self.type_error("`split_whitespace` requires a Str operand")),
             },
             MetaBuiltin::Split => match (&values[0], &values[1]) {
                 (MetaValue::Str(text), MetaValue::Str(separator)) => {
@@ -6818,6 +6844,97 @@ mod tests {
     }
 
     #[test]
+    fn meta_split_whitespace_builtin() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let words = |values: &[&str]| {
+            MetaValue::List(
+                values
+                    .iter()
+                    .map(|value| MetaValue::Str((*value).to_string()))
+                    .collect(),
+            )
+        };
+        assert_eq!(
+            call(
+                MetaBuiltin::SplitWhitespace,
+                vec![MetaExpr::Str("  alpha\tbeta\n gamma  ".to_string())]
+            )
+            .expect("split whitespace"),
+            words(&["alpha", "beta", "gamma"])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::SplitWhitespace,
+                vec![MetaExpr::Str("single".to_string())]
+            )
+            .expect("single word"),
+            words(&["single"])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::SplitWhitespace,
+                vec![MetaExpr::Str("   \t\n ".to_string())]
+            )
+            .expect("whitespace only"),
+            words(&[])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::SplitWhitespace,
+                vec![MetaExpr::Str(String::new())]
+            )
+            .expect("empty string"),
+            words(&[])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::SplitWhitespace,
+                vec![MetaExpr::Str("caf\u{e9} th\u{e9}".to_string())]
+            )
+            .expect("unicode words"),
+            words(&["caf\u{e9}", "th\u{e9}"])
+        );
+        for bad in [MetaExpr::Int(1), MetaExpr::List(vec![])] {
+            let error = call(MetaBuiltin::SplitWhitespace, vec![bad]).unwrap_err();
+            assert!(matches!(error, MetaError::TypeMismatch { .. }));
+            assert!(error.render().contains("split_whitespace"));
+        }
+        for args in [
+            vec![],
+            vec![
+                MetaExpr::Str("a".to_string()),
+                MetaExpr::Str(" ".to_string()),
+            ],
+        ] {
+            let error = call(MetaBuiltin::SplitWhitespace, args).unwrap_err();
+            assert!(matches!(
+                error,
+                MetaError::ArityMismatch {
+                    builtin,
+                    expected: 1,
+                    ..
+                } if builtin == "split_whitespace"
+            ));
+        }
+        let limits = MetaLimits {
+            memory_cells: 3,
+            ..MetaLimits::default()
+        };
+        let error = evaluate_meta(
+            &MetaExpr::Builtin {
+                builtin: MetaBuiltin::SplitWhitespace,
+                args: vec![MetaExpr::Str("alpha beta".to_string())],
+            },
+            limits,
+        )
+        .unwrap_err();
+        assert!(matches!(error, MetaError::Limit { .. }));
+        assert!(error.render().contains("memory_cells"));
+    }
+
+    #[test]
     fn meta_record_key_access_builtins() {
         let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
             evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
@@ -9053,6 +9170,10 @@ mod tests {
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::MaximumIndex,
                 args: vec![MetaExpr::List(vec![MetaExpr::Int(3), MetaExpr::Int(-1)])],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::SplitWhitespace,
+                args: vec![MetaExpr::Str("a b".to_string())],
             },
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::First,

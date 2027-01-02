@@ -752,6 +752,11 @@ explicit `E0001` diagnostic and keeps user type names program-global
   `List[Str]` (UTF-8 byte order) operand; empty lists report
   `IndexOutOfBounds` and non-list, mixed, or non-primitive operands report
   deterministic `TypeMismatch` diagnostics with eval stacks.
+- Pure meta whitespace splitting builtin (D534): `split_whitespace` splits a
+  `Str` operand on Unicode whitespace runs into an ordered `List[Str]`,
+  dropping empty segments so empty or whitespace-only input yields `[]`;
+  results check predicted `memory_cells`, and non-`Str` operands report
+  deterministic `TypeMismatch` with eval stacks.
   A repository-only `octo-dev meta-eval <file> <expression>
   [--private]` command (D500) decodes one canonical `octo-meta-expr-v1`
   expression, evaluates it against the file's reflection schema with the

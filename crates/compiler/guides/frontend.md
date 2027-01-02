@@ -155,9 +155,10 @@
   count selecting the first or remaining elements/characters clamped to
   length with predicted memory-cell checking), `has_key` (Record plus Str key
   presence), `get_or` (Record, Str key, and default value returning the
-  field value or default), and `minimum_index`/`maximum_index` (first index of
+  field value or default), `minimum_index`/`maximum_index` (first index of
   the homogeneous List of Int/Bool/Str extreme using sort ordering; empty is
-  `IndexOutOfBounds`).
+  `IndexOutOfBounds`), and `split_whitespace` (Str to ordered non-empty words
+  split on Unicode whitespace with predicted memory-cell checking).
   Check
   arity before
   evaluating

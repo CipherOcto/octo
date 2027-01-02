@@ -23860,3 +23860,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 703 passing with new `meta_minimum_and_maximum_index_builtins` covering Int, Bool, and Str lists, ties taking the first index, empty lists, type errors, and arity errors; devtool count assertion updated.
 - **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` pure meta builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D534 — Meta `split_whitespace` builtin — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add the pure meta `split_whitespace` builtin taking one `Str` operand and returning an ordered `List[Str]` of non-empty words split on Unicode whitespace runs, ignoring leading, trailing, and repeated whitespace.
+  - Predict result `memory_cells` (`1 + words + total word characters`) before allocation and report deterministic `TypeMismatch` with eval stacks for non-`Str` operands, keeping arity 1 checked before arguments.
+  - Add canonical `octo-meta-expr-v1` round-trip coverage; no source syntax, resolver/reflection change, evaluator budget change, compiler pipeline hook, or public CLI flag is added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds `MetaBuiltin::SplitWhitespace`, its name, arity, decoding, evaluation arm with memory-cell prediction, round-trip entry, and a dedicated evaluator unit test.
+- **Tests:** compiler unit tests 704 passing with new `meta_split_whitespace_builtin` covering mixed whitespace, single-word, whitespace-only, empty, and Unicode words plus type, arity, and memory-cell limit errors; devtool count assertion updated.
+- **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` pure meta builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

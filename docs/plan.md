@@ -1407,7 +1407,8 @@ semantics, tests, and measurements.
      sums, clones, and `List[Str]` loops, and D530 extends `min`/`max` pure
      meta builtins to `Bool` and `Str` operands, and D531 adds `take`/`drop`
      pure meta builtins, and D532 adds `has_key`/`get_or` pure meta builtins,
-     and D533 adds `minimum_index`/`maximum_index` pure meta builtins.
+     and D533 adds `minimum_index`/`maximum_index` pure meta builtins, and
+     D534 adds the `split_whitespace` pure meta builtin.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

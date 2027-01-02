@@ -23596,3 +23596,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 685 passing (`meta_sum_and_product_builtins` covers positive/negative/zero/empty sums and products, checked overflow diagnostics, type/arity errors, and canonical expression round-trip decoding for both builtins).
 - **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` pure meta builtins paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D510 — Meta list deduplication builtin — 2027-01-01 — accepted
+
+- **Decision:**
+  - Extend `MetaBuiltin` with `Dedup` (`dedup`, arity 1), keeping the closed builtin set and arity-before-arguments checking unchanged.
+  - `dedup(List)` returns a new `List` keeping the first occurrence of each structurally equal element in order; non-list operands report deterministic `TypeMismatch`.
+  - Extend the canonical `octo-meta-expr-v1` builtin decoder with the `dedup` spelling; no source syntax or pipeline hooks are added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds the `MetaBuiltin` variant, spelling/arity/decode entries, evaluation arm, a new evaluator unit test, and a canonical expression round-trip entry.
+- **Tests:** compiler unit tests 686 passing (`meta_dedup_builtin` covers duplicate/empty/unique Int lists, string tuples and nested-list elements, type errors, and arity errors).
+- **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` pure meta builtins paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

@@ -2487,6 +2487,7 @@ pub enum MetaBuiltin {
     Sort,
     Sum,
     Product,
+    Dedup,
 }
 
 impl MetaBuiltin {
@@ -2518,6 +2519,7 @@ impl MetaBuiltin {
             MetaBuiltin::Sort => "sort",
             MetaBuiltin::Sum => "sum",
             MetaBuiltin::Product => "product",
+            MetaBuiltin::Dedup => "dedup",
         }
     }
 
@@ -2535,7 +2537,8 @@ impl MetaBuiltin {
             | MetaBuiltin::Reverse
             | MetaBuiltin::Sort
             | MetaBuiltin::Sum
-            | MetaBuiltin::Product => 1,
+            | MetaBuiltin::Product
+            | MetaBuiltin::Dedup => 1,
             MetaBuiltin::Min
             | MetaBuiltin::Max
             | MetaBuiltin::Contains
@@ -2868,6 +2871,7 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "sort" => Ok(MetaBuiltin::Sort),
         "sum" => Ok(MetaBuiltin::Sum),
         "product" => Ok(MetaBuiltin::Product),
+        "dedup" => Ok(MetaBuiltin::Dedup),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
     }
 }
@@ -3958,6 +3962,18 @@ impl<'a> MetaEvaluator<'a> {
                 }
                 Ok(MetaValue::Int(acc))
             }
+            MetaBuiltin::Dedup => match &values[0] {
+                MetaValue::List(items) => {
+                    let mut unique: Vec<MetaValue> = Vec::new();
+                    for item in items {
+                        if !unique.iter().any(|seen| seen == item) {
+                            unique.push(item.clone());
+                        }
+                    }
+                    Ok(MetaValue::List(unique))
+                }
+                _ => Err(self.type_error("`dedup` requires a List operand")),
+            },
         }
     }
 
@@ -4998,6 +5014,88 @@ mod tests {
         .unwrap_err();
         assert!(matches!(error, MetaError::Limit { .. }));
         assert!(error.render().contains("memory_cells"));
+    }
+
+    #[test]
+    fn meta_dedup_builtin() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let int_list =
+            |values: &[i64]| MetaExpr::List(values.iter().map(|v| MetaExpr::Int(*v)).collect());
+        let int_values =
+            |values: &[i64]| MetaValue::List(values.iter().map(|v| MetaValue::Int(*v)).collect());
+        assert_eq!(
+            call(MetaBuiltin::Dedup, vec![int_list(&[1, 2, 1, 3, 2])]).expect("dedup ints"),
+            int_values(&[1, 2, 3])
+        );
+        assert_eq!(
+            call(MetaBuiltin::Dedup, vec![int_list(&[])]).expect("dedup empty"),
+            int_values(&[])
+        );
+        assert_eq!(
+            call(MetaBuiltin::Dedup, vec![int_list(&[4, 5, 6])]).expect("dedup unique"),
+            int_values(&[4, 5, 6])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Dedup,
+                vec![MetaExpr::List(vec![
+                    MetaExpr::Str("b".to_string()),
+                    MetaExpr::Str("a".to_string()),
+                    MetaExpr::Str("b".to_string()),
+                ])]
+            )
+            .expect("dedup strings"),
+            MetaValue::List(vec![
+                MetaValue::Str("b".to_string()),
+                MetaValue::Str("a".to_string()),
+            ])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Dedup,
+                vec![MetaExpr::List(vec![
+                    MetaExpr::Tuple(vec![MetaExpr::Int(1), MetaExpr::Bool(true)]),
+                    MetaExpr::Tuple(vec![MetaExpr::Int(1), MetaExpr::Bool(true)]),
+                    MetaExpr::Tuple(vec![MetaExpr::Int(2), MetaExpr::Bool(false)]),
+                ])]
+            )
+            .expect("dedup tuples"),
+            MetaValue::List(vec![
+                MetaValue::Tuple(vec![MetaValue::Int(1), MetaValue::Bool(true)]),
+                MetaValue::Tuple(vec![MetaValue::Int(2), MetaValue::Bool(false)]),
+            ])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Dedup,
+                vec![MetaExpr::List(vec![
+                    MetaExpr::List(vec![MetaExpr::Int(1)]),
+                    MetaExpr::List(vec![MetaExpr::Int(1)]),
+                    MetaExpr::List(vec![MetaExpr::Int(2)]),
+                ])]
+            )
+            .expect("dedup nested lists"),
+            MetaValue::List(vec![
+                MetaValue::List(vec![MetaValue::Int(1)]),
+                MetaValue::List(vec![MetaValue::Int(2)]),
+            ])
+        );
+        let error = call(MetaBuiltin::Dedup, vec![MetaExpr::Int(1)]).unwrap_err();
+        assert!(matches!(error, MetaError::TypeMismatch { .. }));
+        assert!(error.render().contains("dedup"));
+        for args in [vec![], vec![int_list(&[1]), int_list(&[2])]] {
+            let error = call(MetaBuiltin::Dedup, args).unwrap_err();
+            assert!(matches!(
+                error,
+                MetaError::ArityMismatch {
+                    builtin,
+                    expected: 1,
+                    ..
+                } if builtin == "dedup"
+            ));
+        }
     }
 
     #[test]
@@ -6891,6 +6989,10 @@ mod tests {
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::Product,
                 args: vec![MetaExpr::List(vec![MetaExpr::Int(2), MetaExpr::Int(3)])],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::Dedup,
+                args: vec![MetaExpr::List(vec![MetaExpr::Int(1), MetaExpr::Int(1)])],
             },
             MetaExpr::Syntax(Box::new(syntax.clone())),
             MetaExpr::Splice {

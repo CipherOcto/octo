@@ -1376,7 +1376,8 @@ semantics, tests, and measurements.
      operator-struct `op_eq`/`op_lt`, tuple equality and Int-tuple ordering,
      nested Int-tuple ordering, and vector lane-wise comparison masks, and D507
      adds `sort` pure meta builtin, and D508 extends `repeat` to `List`
-     operands, and D509 adds `sum` and `product` pure meta builtins.
+     operands, and D509 adds `sum` and `product` pure meta builtins, and D510
+     adds `dedup` pure meta builtin.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

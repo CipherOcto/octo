@@ -127,7 +127,8 @@
   `sort` (List of Int, Bool, or Str to a new ascending list: Int numeric,
   Bool false before true, Str UTF-8 byte order; empty list unchanged;
   prechecks predicted memory cells), `sum`/`product` (List of Int to checked
-  Int addition/multiplication fold; empty list yields `0`/`1`). Check
+  Int addition/multiplication fold; empty list yields `0`/`1`), `dedup`
+  (List preserving first occurrence of structurally equal elements). Check
   arity before
   evaluating
   arguments; keep error variants/eval stacks deterministic and extend the

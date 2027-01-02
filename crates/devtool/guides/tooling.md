@@ -33,9 +33,11 @@
   `show <file> <name>` prints one declaration's detail, `reflect <file>`
   prints the canonical `octo-reflect-v1` declaration-metadata schema dump with
   its deterministic digest without following imports (D459), `meta-eval <file>
-  <expr> [--private]` evaluates one canonical `octo-meta-expr-v1` expression
-  against that schema with default deterministic budgets and prints
-  `schema:`/`module:`/`private:`/`value:` lines (D500), `meta-manifest
+  <expr> [--private] [--cached]` evaluates one canonical `octo-meta-expr-v1`
+  expression against that schema with default deterministic budgets and prints
+  `schema:`/`module:`/`private:`/`value:` lines (D500), with `--cached`
+  adding a `cache:` hit/miss/disabled line through the shared cache root
+  (D544), `meta-manifest
   <file> <position:expr>...` builds and validates the canonical
   `octo-meta-manifest-v1` manifest from ordered `decl`/`field`/`variant`/
   `method` splice requests with default budgets and prints `manifest:`/

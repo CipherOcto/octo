@@ -1419,7 +1419,8 @@ semantics, tests, and measurements.
      `from_bytes` pure meta builtin, and D542 adds `field_lines`/`field_cols`/
      `variant_lines`/`variant_cols`/`method_lines`/`method_cols` member-position
      meta declaration-metadata queries, and D543 adds `is_space`/`is_alnum`
-     pure meta builtins.
+     pure meta builtins, and D544 adds `octo-dev meta-eval --cached`
+     shared-cache evaluation with status output.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

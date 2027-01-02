@@ -1652,6 +1652,29 @@ pub fn evaluate_cached_meta_with_context(
     evaluate_cached_meta_with_context_in(&root, expr, context, limits)
 }
 
+/// Evaluate a pure meta expression through the shared cache root while
+/// reporting whether caching was disabled (`None`), hit (`Some(true)`), or
+/// missed and stored (`Some(false)`) (D544).
+pub fn evaluate_cached_meta_with_context_status(
+    expr: &MetaExpr,
+    context: &MetaContext<'_>,
+    limits: MetaLimits,
+) -> Result<(MetaValue, Option<bool>), MetaCachedEvalError> {
+    let Some(root) = crate::driver::cache_root().map_err(MetaCachedEvalError::Cache)? else {
+        let value = evaluate_meta_with_context(expr, context, limits)?;
+        return Ok((value, None));
+    };
+    if let Some(value) = load_meta_evaluation_from(&root, expr, context, limits)
+        .map_err(MetaCachedEvalError::Cache)?
+    {
+        return Ok((value, Some(true)));
+    }
+    let value = evaluate_meta_with_context(expr, context, limits)?;
+    store_meta_evaluation_in(&root, expr, context, limits, &value)
+        .map_err(MetaCachedEvalError::Cache)?;
+    Ok((value, Some(false)))
+}
+
 /// Evaluate a pure meta expression with default context through the shared
 /// cache root (D480).
 pub fn evaluate_cached_meta(

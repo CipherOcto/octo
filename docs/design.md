@@ -804,11 +804,12 @@ explicit `E0001` diagnostic and keeps user type names program-global
   consists only of ASCII alphanumeric characters; non-`Str` operands report
   deterministic `TypeMismatch` diagnostics with eval stacks.
   A repository-only `octo-dev meta-eval <file> <expression>
-  [--private]` command (D500) decodes one canonical `octo-meta-expr-v1`
-  expression, evaluates it against the file's reflection schema with the
-  default deterministic budgets, and prints deterministic `schema:`,
-  `module:`, `private:`, and canonical `value:` lines without source syntax
-  or compiler pipeline hooks.
+  [--private] [--cached]` command (D500, D544) decodes one canonical
+  `octo-meta-expr-v1` expression, evaluates it against the file's reflection
+  schema with the default deterministic budgets, and prints deterministic
+  `schema:`, `module:`, `private:`, and canonical `value:` lines without
+  source syntax or compiler pipeline hooks; `--cached` adds a `cache:`
+  line reporting `hit`/`miss`/`disabled` through the shared evaluation cache.
 - Repository-only `octo-dev meta-manifest <file> <position:expr>...`
   (D517) decodes ordered canonical `octo-meta-expr-v1` splice requests
   (`decl`/`field`/`variant`/`method` positions), builds and validates the
@@ -934,7 +935,10 @@ explicit `E0001` diagnostic and keeps user type names program-global
   followed by fresh evaluation and storage. Evaluation failures are never
   cached, explicit-root `evaluate_cached_meta_with_context_in` and
   store/load helpers are exposed for tests, and caching-disabled shared-root
-  calls evaluate uncached.
+  calls evaluate uncached. `evaluate_cached_meta_with_context_status` (D544)
+  reports `None`/`Some(true)`/`Some(false)` for disabled/hit/miss evaluation
+  so the repository-only `octo-dev meta-eval --cached` command can print a
+  deterministic `cache:` status line.
 - Cached meta manifest builds (D481): `build_cached_meta_expansion_manifest`
   and explicit-root `build_cached_meta_expansion_manifest_in` key
   `octo-meta-manifest-build-v1` entries at

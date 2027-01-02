@@ -491,6 +491,56 @@ fn meta_eval_command_evaluates_canonical_expressions() {
     let again = run(&["meta-eval", "tests/ui/ir_const/input.octo", &builtin_text]);
     assert_eq!(output.stdout, again.stdout);
 
+    let cache_dir =
+        std::env::temp_dir().join(format!("octo_dev_meta_eval_cache_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&cache_dir);
+    let cached_run = |args: &[&str]| {
+        dev()
+            .env_remove("OCTO_CACHE")
+            .env("OCTO_CACHE_DIR", &cache_dir)
+            .args(args)
+            .output()
+            .expect("meta-eval cached starts")
+    };
+    let cached_args = [
+        "meta-eval",
+        "--cached",
+        "tests/ui/ir_const/input.octo",
+        &builtin_text,
+    ];
+    let first = cached_run(&cached_args);
+    assert_success_no_stderr(&first, "meta-eval cached miss");
+    assert_eq!(
+        String::from_utf8_lossy(&first.stdout),
+        format!(
+            "schema: octo-reflect-v1\nmodule: <implicit>\nprivate: false\ncache: miss\nvalue: {}\n",
+            MetaValue::Int(0).encode_canonical()
+        )
+    );
+    let second = cached_run(&cached_args);
+    assert_success_no_stderr(&second, "meta-eval cached hit");
+    assert_eq!(
+        String::from_utf8_lossy(&second.stdout),
+        format!(
+            "schema: octo-reflect-v1\nmodule: <implicit>\nprivate: false\ncache: hit\nvalue: {}\n",
+            MetaValue::Int(0).encode_canonical()
+        )
+    );
+    let disabled = dev()
+        .env("OCTO_CACHE", "0")
+        .args(&cached_args)
+        .output()
+        .expect("meta-eval cached disabled starts");
+    assert_success_no_stderr(&disabled, "meta-eval cached disabled");
+    assert_eq!(
+        String::from_utf8_lossy(&disabled.stdout),
+        format!(
+            "schema: octo-reflect-v1\nmodule: <implicit>\nprivate: false\ncache: disabled\nvalue: {}\n",
+            MetaValue::Int(0).encode_canonical()
+        )
+    );
+    let _ = fs::remove_dir_all(&cache_dir);
+
     let malformed = run(&["meta-eval", "tests/ui/ir_const/input.octo", "bogus"]);
     assert_eq!(malformed.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&malformed.stderr).starts_with("error: "));

@@ -621,7 +621,8 @@ and D538 adds the `find_all` pure meta builtin, and D539 adds
 `pad_start`/`pad_end` pure meta builtins, and D540 adds the `bytes` pure meta
 builtin, and D541 adds the `from_bytes` pure meta builtin, and D542 adds
 member-position meta declaration-metadata queries, and D543 adds
-`is_space`/`is_alnum` pure meta builtins,
+`is_space`/`is_alnum` pure meta builtins, and D544 adds `octo-dev meta-eval
+--cached` shared-cache evaluation status output,
 with no language or semantic change.
 
 The canonical pipeline is:
@@ -636,7 +637,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D543 suite):
+Measured on the current host (2027-01-01, current D544 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -901,10 +902,12 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   or contract clauses. Declarations are ordered by source span. Keep
   `octo-dev reflect` output deterministic and update the digest snapshot when
   the schema version changes deliberately. `octo-dev meta-eval <file> <expr>
-  [--private]` decodes one canonical `octo-meta-expr-v1` expression, evaluates
-  it against that schema with default `MetaLimits`, and prints deterministic
-  `schema:`/`module:`/`private:`/`value:` lines (D500); decode and evaluation
-  failures exit 1 with rendered diagnostics and usage errors exit 2.
+  [--private] [--cached]` decodes one canonical `octo-meta-expr-v1` expression,
+  evaluates it against that schema with default `MetaLimits`, and prints
+  deterministic `schema:`/`module:`/`private:`/`value:` lines (D500), with
+  `--cached` adding a deterministic `cache:` hit/miss/disabled status line
+  through the shared cache root (D544); decode and evaluation failures exit 1
+  with rendered diagnostics and usage errors exit 2.
   `octo-dev meta-manifest <file> <position:expr>...` decodes ordered
   canonical splice requests (`decl`/`field`/`variant`/`method`), builds and
   validates the canonical `octo-meta-manifest-v1` manifest against the file's
@@ -4016,9 +4019,11 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D543 is the latest recorded slice (added `is_space`/`is_alnum` pure meta
-builtins reporting whether a non-empty Str contains only Unicode whitespace
-or ASCII alphanumeric characters), following D542 (added `field_lines`/
+D544 is the latest recorded slice (added `octo-dev meta-eval --cached`
+shared-cache evaluation with deterministic `cache:` hit/miss/disabled status
+output), following D543 (added `is_space`/`is_alnum` pure meta builtins
+reporting whether a non-empty Str contains only Unicode whitespace or ASCII
+alphanumeric characters), following D542 (added `field_lines`/
 `field_cols`/`variant_lines`/`variant_cols`/`method_lines`/`method_cols`
 member-position meta declaration-metadata queries), following D541 (added the
 `from_bytes`

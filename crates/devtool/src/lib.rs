@@ -643,12 +643,13 @@ pub fn reflect_file(root: &Path, target: &str) -> Result<String, String> {
 }
 
 /// Deterministic pure meta evaluation for one source file and canonical
-/// expression (D500).
+/// expression (D500), optionally through the keyed evaluation cache (D544).
 pub fn meta_eval_file(
     root: &Path,
     target: &str,
     expression: &str,
     private_declarations: bool,
+    cached: bool,
 ) -> Result<String, String> {
     let (_, program) = read_parse_target(root, target)?;
     let module = program.module.as_ref().map(|decl| decl.name.as_str());
@@ -660,15 +661,37 @@ pub fn meta_eval_file(
             private_declarations,
         },
     };
-    let value = meta::evaluate_meta_with_context(&expr, &context, meta::MetaLimits::default())
+    if cached {
+        let (value, status) = meta::evaluate_cached_meta_with_context_status(
+            &expr,
+            &context,
+            meta::MetaLimits::default(),
+        )
         .map_err(|error| error.render())?;
-    Ok(format!(
-        "schema: {}\nmodule: {}\nprivate: {}\nvalue: {}\n",
-        meta::REFLECTION_SCHEMA_VERSION,
-        module.unwrap_or("<implicit>"),
-        private_declarations,
-        value.encode_canonical(),
-    ))
+        let cache = match status {
+            Some(true) => "hit",
+            Some(false) => "miss",
+            None => "disabled",
+        };
+        Ok(format!(
+            "schema: {}\nmodule: {}\nprivate: {}\ncache: {}\nvalue: {}\n",
+            meta::REFLECTION_SCHEMA_VERSION,
+            module.unwrap_or("<implicit>"),
+            private_declarations,
+            cache,
+            value.encode_canonical(),
+        ))
+    } else {
+        let value = meta::evaluate_meta_with_context(&expr, &context, meta::MetaLimits::default())
+            .map_err(|error| error.render())?;
+        Ok(format!(
+            "schema: {}\nmodule: {}\nprivate: {}\nvalue: {}\n",
+            meta::REFLECTION_SCHEMA_VERSION,
+            module.unwrap_or("<implicit>"),
+            private_declarations,
+            value.encode_canonical(),
+        ))
+    }
 }
 
 /// Deterministic expansion-manifest dump for one source file and ordered

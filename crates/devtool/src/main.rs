@@ -22,7 +22,7 @@ Usage:
   octo-dev map <file>            Print a deterministic module map (imports and declarations)
   octo-dev show <file> <name>    Print deterministic details for one top-level declaration
   octo-dev reflect <file>        Print the canonical C2.1 reflection schema dump for a source file
-  octo-dev meta-eval <file> <expr> [--private]  Evaluate a canonical octo-meta-expr-v1 expression against the file's reflection schema
+  octo-dev meta-eval <file> <expr> [--private] [--cached]  Evaluate a canonical octo-meta-expr-v1 expression against the file's reflection schema
   octo-dev meta-manifest <file> <position:expr>...  Build and dump the canonical expansion manifest from ordered splice requests
   octo-dev deps <file>           Print transitive imports in dependency order
   octo-dev callers <file> <name>  Print single-file syntactic call sites of a declaration
@@ -201,10 +201,12 @@ fn cmd_reflect(args: &[String]) -> ExitCode {
 
 fn cmd_meta_eval(args: &[String]) -> ExitCode {
     let mut private_declarations = false;
+    let mut cached = false;
     let mut positional = Vec::new();
     for arg in args {
         match arg.as_str() {
             "--private" => private_declarations = true,
+            "--cached" => cached = true,
             other if other.starts_with('-') => {
                 eprintln!("error: unknown `meta-eval` option `{other}`");
                 return ExitCode::from(2);
@@ -223,7 +225,13 @@ fn cmd_meta_eval(args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    match meta_eval_file(&root, positional[0], positional[1], private_declarations) {
+    match meta_eval_file(
+        &root,
+        positional[0],
+        positional[1],
+        private_declarations,
+        cached,
+    ) {
         Ok(report) => {
             print!("{report}");
             ExitCode::SUCCESS

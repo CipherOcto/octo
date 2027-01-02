@@ -23970,3 +23970,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 712 passing with new `meta_is_space_and_is_alnum_builtins` covering whitespace/Unicode-space, alphanumeric positives, empty, punctuation, Unicode-letter, type, and arity cases; devtool count assertion updated.
 - **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` pure meta builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D544 — Cached `octo-dev meta-eval --cached` — 2027-01-01 — accepted
+
+- **Decision:**
+  - Extend the repository-only `octo-dev meta-eval` command with `--cached`, evaluating through the shared `octo-meta-eval-v1` cache root and adding a deterministic `cache: hit|miss|disabled` line while keeping the existing `schema:`/`module:`/`private:`/`value:` lines unchanged without the flag.
+  - Add `meta::evaluate_cached_meta_with_context_status` returning `(MetaValue, Option<bool>)` so disabled/hit/miss status is observable without changing existing cached evaluation APIs.
+  - No source syntax, resolver/reflection change, evaluator budget change, compiler pipeline hook, or language CLI change is added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds the status-reporting cached evaluation function; `crates/devtool/src/lib.rs` adds the `cached` parameter and `cache:` output line to `meta_eval_file`; `crates/devtool/src/main.rs` parses `--cached` and updates help text.
+- **Tests:** compiler unit tests 712 passing; extended devtool integration test `meta_eval_command_evaluates_canonical_expressions` covers first cached miss, second cached hit, `OCTO_CACHE=0` disabled status, unchanged uncached output, and usage errors.
+- **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public octo CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` meta-eval command and cached evaluation sections, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, meta-eval pitfalls, and immediate next slice, `crates/devtool/guides/tooling.md` devtool command bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

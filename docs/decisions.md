@@ -24080,3 +24080,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 720 passing; dedicated test `meta_enumerate_builtin` covers Int/String element enumeration, empty lists, `TypeMismatch` and `ArityMismatch` diagnostics, and predicted `memory_cells` limits.
 - **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public octo CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` enumeration builtin section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, builtin history, and immediate next slice, `crates/compiler/guides/frontend.md` builtin list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D554 — Pure meta `transpose` builtin — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add `transpose(matrix)` taking a `List` of equal-length `List` rows and returning a new `List` of `List` columns, where an empty outer list or empty rows yield `[]`.
+  - Check predicted `memory_cells` and report deterministic `TypeMismatch` diagnostics with eval stacks for non-list operands, non-list rows, or ragged rows, with arity checked before arguments.
+  - No source syntax, resolver/reflection change, evaluator budget change, compiler pipeline hook, or language CLI change is added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds `MetaBuiltin::Transpose`, name, arity, canonical decoding, an evaluator arm with row validation and predicted memory-cell check, canonical round-trip expression entry, and a dedicated test; `crates/devtool/tests/devtool.rs` updates the compiler unit-test count.
+- **Tests:** compiler unit tests 721 passing; dedicated test `meta_transpose_builtin` covers matrices, single rows, empty inputs, Str elements, ragged/non-list `TypeMismatch` and `ArityMismatch` diagnostics, and predicted `memory_cells` limits.
+- **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public octo CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` transpose builtin section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, builtin history, and immediate next slice, `crates/compiler/guides/frontend.md` builtin list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

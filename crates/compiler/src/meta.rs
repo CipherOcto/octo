@@ -2576,6 +2576,7 @@ pub enum MetaBuiltin {
     StripPrefix,
     StripSuffix,
     Enumerate,
+    Transpose,
 }
 
 impl MetaBuiltin {
@@ -2654,6 +2655,7 @@ impl MetaBuiltin {
             MetaBuiltin::StripPrefix => "strip_prefix",
             MetaBuiltin::StripSuffix => "strip_suffix",
             MetaBuiltin::Enumerate => "enumerate",
+            MetaBuiltin::Transpose => "transpose",
         }
     }
 
@@ -2696,7 +2698,8 @@ impl MetaBuiltin {
             | MetaBuiltin::Lines
             | MetaBuiltin::IsSorted
             | MetaBuiltin::IsSortedDesc
-            | MetaBuiltin::Enumerate => 1,
+            | MetaBuiltin::Enumerate
+            | MetaBuiltin::Transpose => 1,
             MetaBuiltin::Min
             | MetaBuiltin::Max
             | MetaBuiltin::Contains
@@ -3113,6 +3116,7 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "strip_prefix" => Ok(MetaBuiltin::StripPrefix),
         "strip_suffix" => Ok(MetaBuiltin::StripSuffix),
         "enumerate" => Ok(MetaBuiltin::Enumerate),
+        "transpose" => Ok(MetaBuiltin::Transpose),
         "is_sorted" => Ok(MetaBuiltin::IsSorted),
         "is_sorted_desc" => Ok(MetaBuiltin::IsSortedDesc),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
@@ -4189,6 +4193,46 @@ impl<'a> MetaEvaluator<'a> {
                     Ok(MetaValue::List(pairs))
                 }
                 _ => Err(self.type_error("`enumerate` requires a List operand")),
+            },
+            MetaBuiltin::Transpose => match &values[0] {
+                MetaValue::List(rows) => {
+                    let mut width: Option<usize> = None;
+                    for row in rows {
+                        let MetaValue::List(items) = row else {
+                            return Err(self
+                                .type_error("`transpose` requires a List of equal-length Lists"));
+                        };
+                        match width {
+                            None => width = Some(items.len()),
+                            Some(want) if want != items.len() => {
+                                return Err(self.type_error(
+                                    "`transpose` requires a List of equal-length Lists",
+                                ));
+                            }
+                            Some(_) => {}
+                        }
+                    }
+                    let columns = width.unwrap_or(0);
+                    let mut predicted = 1u64;
+                    let mut result = Vec::with_capacity(columns);
+                    for column in 0..columns {
+                        let mut out_row = Vec::with_capacity(rows.len());
+                        for row in rows {
+                            let MetaValue::List(items) = row else {
+                                unreachable!("row kinds validated");
+                            };
+                            out_row.push(items[column].clone());
+                        }
+                        let value = MetaValue::List(out_row);
+                        predicted = predicted.saturating_add(value.cell_count());
+                        result.push(value);
+                    }
+                    if self.memory_cells.saturating_add(predicted) > self.limits.memory_cells {
+                        return Err(self.limit_error(MetaLimit::MemoryCells));
+                    }
+                    Ok(MetaValue::List(result))
+                }
+                _ => Err(self.type_error("`transpose` requires a List of equal-length Lists")),
             },
             MetaBuiltin::ToStr => match &values[0] {
                 MetaValue::Int(value) => Ok(MetaValue::Str(value.to_string())),
@@ -9831,6 +9875,107 @@ mod tests {
     }
 
     #[test]
+    fn meta_transpose_builtin() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let matrix = |rows: &[&[i64]]| {
+            MetaExpr::List(
+                rows.iter()
+                    .map(|row| MetaExpr::List(row.iter().map(|v| MetaExpr::Int(*v)).collect()))
+                    .collect(),
+            )
+        };
+        let out = |rows: &[&[i64]]| {
+            MetaValue::List(
+                rows.iter()
+                    .map(|row| MetaValue::List(row.iter().map(|v| MetaValue::Int(*v)).collect()))
+                    .collect(),
+            )
+        };
+        assert_eq!(
+            call(
+                MetaBuiltin::Transpose,
+                vec![matrix(&[&[1, 2, 3], &[4, 5, 6]])]
+            )
+            .expect("transpose matrix"),
+            out(&[&[1, 4], &[2, 5], &[3, 6]])
+        );
+        assert_eq!(
+            call(MetaBuiltin::Transpose, vec![matrix(&[&[1, 2]])]).expect("transpose row"),
+            out(&[&[1], &[2]])
+        );
+        assert_eq!(
+            call(MetaBuiltin::Transpose, vec![matrix(&[&[], &[]])]).expect("transpose empty rows"),
+            out(&[])
+        );
+        assert_eq!(
+            call(MetaBuiltin::Transpose, vec![matrix(&[])]).expect("transpose empty"),
+            out(&[])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Transpose,
+                vec![MetaExpr::List(vec![
+                    MetaExpr::List(vec![
+                        MetaExpr::Str("a".to_string()),
+                        MetaExpr::Str("b".to_string())
+                    ]),
+                    MetaExpr::List(vec![
+                        MetaExpr::Str("c".to_string()),
+                        MetaExpr::Str("d".to_string())
+                    ]),
+                ])]
+            )
+            .expect("transpose strings"),
+            MetaValue::List(vec![
+                MetaValue::List(vec![
+                    MetaValue::Str("a".to_string()),
+                    MetaValue::Str("c".to_string())
+                ]),
+                MetaValue::List(vec![
+                    MetaValue::Str("b".to_string()),
+                    MetaValue::Str("d".to_string())
+                ]),
+            ])
+        );
+        for bad in [
+            MetaExpr::Int(1),
+            MetaExpr::List(vec![MetaExpr::Int(1), MetaExpr::Int(2)]),
+            matrix(&[&[1, 2], &[3]]),
+            matrix(&[&[1], &[2, 3]]),
+        ] {
+            let error = call(MetaBuiltin::Transpose, vec![bad]).unwrap_err();
+            assert!(matches!(error, MetaError::TypeMismatch { .. }));
+            assert!(error.render().contains("transpose"));
+        }
+        for args in [vec![], vec![matrix(&[&[1]]), matrix(&[&[2]])]] {
+            let error = call(MetaBuiltin::Transpose, args).unwrap_err();
+            assert!(matches!(
+                error,
+                MetaError::ArityMismatch {
+                    builtin,
+                    expected: 1,
+                    ..
+                } if builtin == "transpose"
+            ));
+        }
+        let error = evaluate_meta(
+            &MetaExpr::Builtin {
+                builtin: MetaBuiltin::Transpose,
+                args: vec![matrix(&[&[1, 2], &[3, 4]])],
+            },
+            MetaLimits {
+                memory_cells: 13,
+                ..MetaLimits::default()
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(error, MetaError::Limit { .. }));
+        assert!(error.render().contains("memory_cells"));
+    }
+
+    #[test]
     fn meta_range_and_reverse_builtins() {
         let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
             evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
@@ -11435,6 +11580,13 @@ mod tests {
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::Enumerate,
                 args: vec![MetaExpr::List(vec![MetaExpr::Int(1), MetaExpr::Int(2)])],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::Transpose,
+                args: vec![MetaExpr::List(vec![MetaExpr::List(vec![
+                    MetaExpr::Int(1),
+                    MetaExpr::Int(2),
+                ])])],
             },
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::First,

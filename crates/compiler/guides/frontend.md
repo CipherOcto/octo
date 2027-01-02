@@ -192,7 +192,8 @@
   `strip_prefix`/`strip_suffix` (two Str operands removing a matching leading
   or trailing affix with predicted memory-cell checking), and `enumerate`
   (List to ordered index-element Tuple list with predicted memory-cell
-  checking).
+  checking), and `transpose` (List of equal-length Lists to column Lists with
+  predicted memory-cell checking).
   Check
   arity before
   evaluating

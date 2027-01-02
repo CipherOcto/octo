@@ -852,6 +852,11 @@ explicit `E0001` diagnostic and keeps user type names program-global
   `Int` index with its element in order, checking predicted `memory_cells` and
   reporting deterministic `TypeMismatch` diagnostics with eval stacks for
   non-list operands.
+- Pure meta matrix transpose builtin (D554): `transpose` takes a `List` of
+  equal-length `List` rows and returns a new `List` of `List` columns, where
+  an empty outer list or empty rows yield `[]`, checking predicted
+  `memory_cells` and reporting deterministic `TypeMismatch` diagnostics with
+  eval stacks for non-list operands, non-list rows, or ragged rows.
 - A repository-only `octo-dev meta-eval <file> <expression>
   [--private] [--cached]` command (D500, D544) decodes one canonical
   `octo-meta-expr-v1` expression, evaluates it against the file's reflection

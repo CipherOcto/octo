@@ -597,8 +597,11 @@ explicit `E0001` diagnostic and keeps user type names program-global
   accepts a `MetaContext` carrying an optional `ReflectionSchema` and
   `MetaCapabilities { private_declarations }`. `MetaExpr::Decl { name, kind,
   field }` queries the closed metadata fields `exists`, `kind`, `visible`,
-  `field_count`, `variant_count`, `method_count`, `attribute_count`, and
-  `attribute_names`, filtered by optional `DeclKind`. Private declarations are
+  `field_count`, `variant_count`, `method_count`, `attribute_count`,
+  `attribute_names`, `field_names`, `variant_names`, and `method_names`,
+  filtered by optional `DeclKind`; the `*_names` queries return ordered
+  `List[Str]` values with empty lists for absent declarations or empty sets.
+  Private declarations are
   treated as absent unless the private-declarations capability is enabled, and
   querying without a schema context is a deterministic `MetaError`. No source
   syntax, resolver acceptance, or compiler pipeline hook is added.

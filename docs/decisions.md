@@ -23410,3 +23410,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** devtool integration suite green (new `octo-fuzz-v1:59:0:bindings:3` replay across engines plus existing nineteen families), compiler unit tests unchanged at 677, and the workspace/Clang matrix gates green.
 - **Non-goals kept:** no new language syntax, proof/optimizer change, backend/ABI change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/forward-design.md` §14 C10.3 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, fuzz-family pitfall, and immediate next slice, `crates/devtool/guides/tooling.md` family list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D493 — Meta declaration name queries — 2027-01-01 — accepted
+
+- **Decision:**
+  - Extend `MetaDeclField` with `FieldNames` (`field_names`), `VariantNames` (`variant_names`), and `MethodNames` (`method_names`), keeping the closed metadata-field set and capability gating unchanged.
+  - Return ordered `List[Str]` name lists for present declarations, and empty lists for absent/private-without-capability declarations or empty sets, matching `attribute_names` behavior.
+  - Extend the canonical `octo-meta-expr-v1` declaration-field decoder with all three spellings; no source syntax or pipeline hooks are added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds the `MetaDeclField` variants, spelling/decode entries, evaluation arms, and extended unit-test coverage.
+- **Tests:** compiler unit tests 677 passing (`meta_declaration_queries_respect_schema_and_visibility_capability` now covers struct field names, enum variant names, trait method names, empty sets, absent/public/private behavior, and canonical expression round-trip decoding for all three new fields).
+- **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` meta-declaration-metadata paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

@@ -2393,6 +2393,9 @@ pub enum MetaDeclField {
     MethodCount,
     AttributeCount,
     AttributeNames,
+    FieldNames,
+    VariantNames,
+    MethodNames,
 }
 
 impl MetaDeclField {
@@ -2406,6 +2409,9 @@ impl MetaDeclField {
             MetaDeclField::MethodCount => "method_count",
             MetaDeclField::AttributeCount => "attribute_count",
             MetaDeclField::AttributeNames => "attribute_names",
+            MetaDeclField::FieldNames => "field_names",
+            MetaDeclField::VariantNames => "variant_names",
+            MetaDeclField::MethodNames => "method_names",
         }
     }
 }
@@ -2730,6 +2736,9 @@ fn decode_meta_decl_field(text: &str) -> Result<MetaDeclField, MetaExprDecodeErr
         "method_count" => Ok(MetaDeclField::MethodCount),
         "attribute_count" => Ok(MetaDeclField::AttributeCount),
         "attribute_names" => Ok(MetaDeclField::AttributeNames),
+        "field_names" => Ok(MetaDeclField::FieldNames),
+        "variant_names" => Ok(MetaDeclField::VariantNames),
+        "method_names" => Ok(MetaDeclField::MethodNames),
         other => Err(expr_structure(format!(
             "unknown declaration field `{other}`"
         ))),
@@ -3634,7 +3643,13 @@ impl<'a> MetaEvaluator<'a> {
             .filter(|decl| decl.visible || self.context.capabilities.private_declarations);
         let value = match (declaration, field) {
             (None, MetaDeclField::Exists) => MetaValue::Bool(false),
-            (None, MetaDeclField::AttributeNames) => MetaValue::List(Vec::new()),
+            (
+                None,
+                MetaDeclField::AttributeNames
+                | MetaDeclField::FieldNames
+                | MetaDeclField::VariantNames
+                | MetaDeclField::MethodNames,
+            ) => MetaValue::List(Vec::new()),
             (None, MetaDeclField::Kind) => MetaValue::Str(String::new()),
             (None, MetaDeclField::Visible) => MetaValue::Bool(false),
             (None, _) => MetaValue::Int(0),
@@ -3657,6 +3672,24 @@ impl<'a> MetaEvaluator<'a> {
                 decl.attributes
                     .iter()
                     .map(|attribute| MetaValue::Str(attribute.name.clone()))
+                    .collect(),
+            ),
+            (Some(decl), MetaDeclField::FieldNames) => MetaValue::List(
+                decl.fields
+                    .iter()
+                    .map(|field| MetaValue::Str(field.name.clone()))
+                    .collect(),
+            ),
+            (Some(decl), MetaDeclField::VariantNames) => MetaValue::List(
+                decl.variants
+                    .iter()
+                    .map(|variant| MetaValue::Str(variant.name.clone()))
+                    .collect(),
+            ),
+            (Some(decl), MetaDeclField::MethodNames) => MetaValue::List(
+                decl.methods
+                    .iter()
+                    .map(|method| MetaValue::Str(method.name.clone()))
                     .collect(),
             ),
         };
@@ -5272,6 +5305,21 @@ mod tests {
                 kind: None,
                 field: MetaDeclField::Exists,
             },
+            MetaExpr::Decl {
+                name: "Point".to_string(),
+                kind: Some(DeclKind::Struct),
+                field: MetaDeclField::FieldNames,
+            },
+            MetaExpr::Decl {
+                name: "Shape".to_string(),
+                kind: Some(DeclKind::Enum),
+                field: MetaDeclField::VariantNames,
+            },
+            MetaExpr::Decl {
+                name: "Named".to_string(),
+                kind: Some(DeclKind::Trait),
+                field: MetaDeclField::MethodNames,
+            },
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::Len,
                 args: vec![MetaExpr::List(Vec::new())],
@@ -6164,6 +6212,21 @@ mod tests {
             MetaValue::Int(2)
         );
         assert_eq!(
+            eval("Point", Some(DeclKind::Struct), MetaDeclField::FieldNames),
+            MetaValue::List(vec![
+                MetaValue::Str("x".to_string()),
+                MetaValue::Str("y".to_string()),
+            ])
+        );
+        assert_eq!(
+            eval("Point", Some(DeclKind::Struct), MetaDeclField::VariantNames),
+            MetaValue::List(Vec::new())
+        );
+        assert_eq!(
+            eval("Point", None, MetaDeclField::MethodNames),
+            MetaValue::List(Vec::new())
+        );
+        assert_eq!(
             eval("Point", None, MetaDeclField::AttributeCount),
             MetaValue::Int(1)
         );
@@ -6180,8 +6243,23 @@ mod tests {
             MetaValue::Int(2)
         );
         assert_eq!(
+            eval("Shape", Some(DeclKind::Enum), MetaDeclField::VariantNames),
+            MetaValue::List(vec![
+                MetaValue::Str("Dot".to_string()),
+                MetaValue::Str("Line".to_string()),
+            ])
+        );
+        assert_eq!(
+            eval("Shape", Some(DeclKind::Enum), MetaDeclField::MethodNames),
+            MetaValue::List(Vec::new())
+        );
+        assert_eq!(
             eval("Named", Some(DeclKind::Trait), MetaDeclField::MethodCount),
             MetaValue::Int(1)
+        );
+        assert_eq!(
+            eval("Named", Some(DeclKind::Trait), MetaDeclField::MethodNames),
+            MetaValue::List(vec![MetaValue::Str("name".to_string())])
         );
         assert_eq!(
             eval("Secret", None, MetaDeclField::Exists),
@@ -6192,12 +6270,20 @@ mod tests {
             MetaValue::Int(0)
         );
         assert_eq!(
+            eval("Secret", None, MetaDeclField::FieldNames),
+            MetaValue::List(Vec::new())
+        );
+        assert_eq!(
             eval("Secret", None, MetaDeclField::AttributeNames),
             MetaValue::List(Vec::new())
         );
         assert_eq!(
             eval("Nope", None, MetaDeclField::Exists),
             MetaValue::Bool(false)
+        );
+        assert_eq!(
+            eval("Nope", None, MetaDeclField::FieldNames),
+            MetaValue::List(Vec::new())
         );
 
         let private_context = MetaContext {
@@ -6225,6 +6311,10 @@ mod tests {
         assert_eq!(
             private_eval("Secret", MetaDeclField::FieldCount),
             MetaValue::Int(1)
+        );
+        assert_eq!(
+            private_eval("Secret", MetaDeclField::FieldNames),
+            MetaValue::List(vec![MetaValue::Str("value".to_string())])
         );
         assert_eq!(
             private_eval("Secret", MetaDeclField::AttributeNames),

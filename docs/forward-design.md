@@ -3382,6 +3382,8 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    adding the `bindings` generator covering explicit typed and untyped `let`
    bindings, tuple and nested-tuple destructuring, local helper bindings, and
    affine string/list bindings across levels 0–3.
+   D493 adds `field_names`/`variant_names`/`method_names` declaration-metadata
+   queries.
    Quote/splice host expansion and compiler pipeline cache wiring remain
    pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree

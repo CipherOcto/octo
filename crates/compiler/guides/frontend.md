@@ -195,9 +195,9 @@
   checking), and `transpose` (List of equal-length Lists to column Lists with
   predicted memory-cell checking), `intersperse` (List plus separator
   value inserted between adjacent elements with predicted memory-cell
-  checking), `ord` (single-character Str to Unicode scalar Int), and `chr`
+  checking), `ord` (single-character Str to Unicode scalar Int), `chr`
   (valid Unicode scalar Int to one-character Str with predicted memory-cell
-  checking).
+  checking), and `parse_bool` (exact `true`/`false` Str to Bool).
   Check
   arity before
   evaluating

@@ -2526,6 +2526,7 @@ pub enum MetaBuiltin {
     IsEmpty,
     Chars,
     ParseInt,
+    ParseBool,
     Range,
     Reverse,
     Slice,
@@ -2608,6 +2609,7 @@ impl MetaBuiltin {
             MetaBuiltin::IsEmpty => "is_empty",
             MetaBuiltin::Chars => "chars",
             MetaBuiltin::ParseInt => "parse_int",
+            MetaBuiltin::ParseBool => "parse_bool",
             MetaBuiltin::Range => "range",
             MetaBuiltin::Reverse => "reverse",
             MetaBuiltin::Slice => "slice",
@@ -2678,6 +2680,7 @@ impl MetaBuiltin {
             | MetaBuiltin::IsEmpty
             | MetaBuiltin::Chars
             | MetaBuiltin::ParseInt
+            | MetaBuiltin::ParseBool
             | MetaBuiltin::Reverse
             | MetaBuiltin::Sort
             | MetaBuiltin::SortDesc
@@ -3077,6 +3080,7 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "is_empty" => Ok(MetaBuiltin::IsEmpty),
         "chars" => Ok(MetaBuiltin::Chars),
         "parse_int" => Ok(MetaBuiltin::ParseInt),
+        "parse_bool" => Ok(MetaBuiltin::ParseBool),
         "range" => Ok(MetaBuiltin::Range),
         "reverse" => Ok(MetaBuiltin::Reverse),
         "slice" => Ok(MetaBuiltin::Slice),
@@ -4603,6 +4607,14 @@ impl<'a> MetaEvaluator<'a> {
                     })
                 }
                 _ => Err(self.type_error("`parse_int` requires a Str operand")),
+            },
+            MetaBuiltin::ParseBool => match &values[0] {
+                MetaValue::Str(text) => match text.as_str() {
+                    "true" => Ok(MetaValue::Bool(true)),
+                    "false" => Ok(MetaValue::Bool(false)),
+                    _ => Err(self.type_error("`parse_bool` requires `true` or `false`")),
+                },
+                _ => Err(self.type_error("`parse_bool` requires a Str operand")),
             },
             MetaBuiltin::Range => match (&values[0], &values[1]) {
                 (MetaValue::Int(start), MetaValue::Int(end)) => {
@@ -10219,6 +10231,46 @@ mod tests {
     }
 
     #[test]
+    fn meta_parse_bool_builtin() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let text = |value: &str| MetaExpr::Str(value.to_string());
+        assert_eq!(
+            call(MetaBuiltin::ParseBool, vec![text("true")]).expect("parse true"),
+            MetaValue::Bool(true)
+        );
+        assert_eq!(
+            call(MetaBuiltin::ParseBool, vec![text("false")]).expect("parse false"),
+            MetaValue::Bool(false)
+        );
+        for input in ["", "True", "FALSE", " true", "1", "falsey", "yes"] {
+            let error = call(MetaBuiltin::ParseBool, vec![text(input)]).unwrap_err();
+            assert!(
+                matches!(error, MetaError::TypeMismatch { .. }),
+                "expected type error for {input:?}"
+            );
+            assert!(error.render().contains("parse_bool"));
+        }
+        for bad in [MetaExpr::Int(1), MetaExpr::Bool(true), text("t")] {
+            let error = call(MetaBuiltin::ParseBool, vec![bad]).unwrap_err();
+            assert!(matches!(error, MetaError::TypeMismatch { .. }));
+            assert!(error.render().contains("parse_bool"));
+        }
+        for args in [vec![], vec![text("true"), text("false")]] {
+            let error = call(MetaBuiltin::ParseBool, args).unwrap_err();
+            assert!(matches!(
+                error,
+                MetaError::ArityMismatch {
+                    builtin,
+                    expected: 1,
+                    ..
+                } if builtin == "parse_bool"
+            ));
+        }
+    }
+
+    #[test]
     fn meta_range_and_reverse_builtins() {
         let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
             evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
@@ -11614,6 +11666,10 @@ mod tests {
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::ParseInt,
                 args: vec![MetaExpr::Str("-42".to_string())],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::ParseBool,
+                args: vec![MetaExpr::Str("true".to_string())],
             },
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::Range,

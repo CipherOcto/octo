@@ -24124,3 +24124,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 723 passing; dedicated test `meta_ord_and_chr_builtins` covers ASCII/BMP/astral round-trips, NUL, invalid Str arity/kinds, negative/out-of-range/surrogate `chr` values, `ArityMismatch` diagnostics, and predicted `memory_cells` limits.
 - **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public octo CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` scalar-conversion builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, builtin history, and immediate next slice, `crates/compiler/guides/frontend.md` builtin list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D558 — Pure meta `parse_bool` builtin — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add `parse_bool(text)` accepting exactly the `Str` spellings `true` and `false` and returning the matching `Bool` value, rejecting all other spellings and non-`Str` operands with deterministic `TypeMismatch` diagnostics with eval stacks.
+  - Keep arity-before-arguments checking; no predicted allocation accounting is needed for scalar results.
+  - No source syntax, resolver/reflection change, evaluator budget change, compiler pipeline hook, or language CLI change is added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds `MetaBuiltin::ParseBool`, name, arity, canonical decoding, an evaluator arm, canonical round-trip expression entry, and a dedicated test; `crates/devtool/tests/devtool.rs` updates the compiler unit-test count.
+- **Tests:** compiler unit tests 724 passing; dedicated test `meta_parse_bool_builtin` covers both valid spellings, case/whitespace/numeric/mixed invalid spellings, non-Str operands, and `ArityMismatch` diagnostics.
+- **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public octo CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` boolean-parsing builtin section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, builtin history, and immediate next slice, `crates/compiler/guides/frontend.md` builtin list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

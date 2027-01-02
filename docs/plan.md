@@ -1436,7 +1436,7 @@ semantics, tests, and measurements.
      twenty-seven families with a `methods` generator covering ref/mut-ref
      struct methods, nested struct fields, method return values, and
      list-backed method aggregation, and D557 adds `ord`/`chr` pure meta
-     builtins.
+     builtins, and D558 adds the `parse_bool` pure meta builtin.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

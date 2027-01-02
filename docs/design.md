@@ -870,6 +870,11 @@ explicit `E0001` diagnostic and keeps user type names program-global
   one-character `Str` after checking predicted `memory_cells`; invalid operand
   kinds and malformed character arity/values report deterministic
   `TypeMismatch` diagnostics with eval stacks.
+- Pure meta boolean parsing builtin (D558): `parse_bool` accepts exactly the
+  `Str` spellings `true` and `false` and returns the matching `Bool` value,
+  keeping arity-before-arguments checking and reporting deterministic
+  `TypeMismatch` diagnostics with eval stacks for other spellings or non-`Str`
+  operands.
 - A repository-only `octo-dev meta-eval <file> <expression>
   [--private] [--cached]` command (D500, D544) decodes one canonical
   `octo-meta-expr-v1` expression, evaluates it against the file's reflection

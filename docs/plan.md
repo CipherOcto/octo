@@ -1367,7 +1367,8 @@ semantics, tests, and measurements.
      `octo-dev meta-eval` canonical expression inspection command, D501 adds
      `line`/`col`/`source` declaration-position metadata queries, and D502 adds
      `field_attribute_names`/`field_attribute_args`/`variant_attribute_names`/
-     `variant_attribute_args` member attribute metadata queries.
+     `variant_attribute_args` member attribute metadata queries, and D503 adds
+     `range` and `reverse` pure meta builtins.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

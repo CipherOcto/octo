@@ -570,7 +570,8 @@ builtins, and D500 adds the repository-only `octo-dev meta-eval` canonical
 expression inspection command, and D501 adds `line`/`col`/`source`
 declaration-position metadata queries, and D502 adds `field_attribute_names`/
 `field_attribute_args`/`variant_attribute_names`/`variant_attribute_args`
-member attribute metadata queries, with no language or semantic change.
+member attribute metadata queries, and D503 adds `range` and `reverse` pure
+meta builtins, with no language or semantic change.
 
 The canonical pipeline is:
 
@@ -584,7 +585,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D502 suite):
+Measured on the current host (2027-01-01, current D503 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -604,7 +605,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 679 |
+| compiler unit tests | 680 |
 | UI cases | 205 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -776,7 +777,10 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   (`Int` 1-based source position and source-table index, 0 when absent)
   declaration-position queries, and D502 adds ordered per-member
   `field_attribute_names`/`field_attribute_args`/
-  `variant_attribute_names`/`variant_attribute_args` attribute queries. Keep the closed
+  `variant_attribute_names`/`variant_attribute_args` attribute queries, and
+  D503 adds `range` (two Ints to an exclusive ordered Int list after predicted
+  memory-cell checking) and `reverse` (Str scalar or List element reversal)
+  builtins. Keep the closed
   `MetaDeclField` set and capability behavior stable when adding syntax values
   or quote/splice.
 - **Meta evaluator budgets are deterministic (D460):** `evaluate_meta`
@@ -3881,11 +3885,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D502 is the latest recorded slice (per-member `field_attribute_names`/
-`field_attribute_args`/`variant_attribute_names`/`variant_attribute_args` meta
-attribute queries returning ordered nested `List[List[Str]]`/
-`List[List[List[Str]]]` results with absent-declaration empty lists),
-following D501 (`line`/`col`/`source` meta
+D503 is the latest recorded slice (`range`/`reverse` pure meta builtins with
+exclusive integer ranges, predicted `memory_cells` guarding, string/list
+reversal, and deterministic diagnostics), following D502 (per-member
+`field_attribute_names`/`field_attribute_args`/`variant_attribute_names`/
+`variant_attribute_args` meta attribute queries returning ordered nested
+`List[List[Str]]`/`List[List[List[Str]]]` results with absent-declaration
+empty lists), following D501 (`line`/`col`/`source` meta
 declaration-position queries returning `Int` source positions with 0 defaults
 for absent declarations), following D500 (repository-only `octo-dev meta-eval
 <file> <expr> [--private]` canonical `octo-meta-expr-v1` evaluation command

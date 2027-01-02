@@ -115,7 +115,10 @@
   `""`; prechecks predicted memory cells), `is_empty` (Str/List/Tuple/
   Record emptiness), `chars` (Str to ordered single-character Str list), and
   `parse_int` (signed decimal Str to Int; malformed spellings are type errors,
-  out-of-range values are `ArithmeticOverflow`). Check arity before evaluating
+  out-of-range values are `ArithmeticOverflow`), `range` (two Ints to an
+  exclusive ordered Int list; non-positive span yields `[]`; prechecks
+  predicted memory cells), and `reverse` (Str scalar reversal or List element
+  reversal). Check arity before evaluating
   arguments; keep error variants/eval stacks deterministic and extend the
   builtin set only with a recorded C2.2 decision. Repository-only
   `octo-dev meta-eval <file> <expr> [--private]` evaluates a canonical

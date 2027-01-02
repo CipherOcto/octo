@@ -639,7 +639,14 @@ explicit `E0001` diagnostic and keeps user type names program-global
   digits only), reporting deterministic `TypeMismatch` for malformed spellings
   and `ArithmeticOverflow` for out-of-range values. Both keep
   arity-before-arguments checking and deterministic diagnostics with eval
-  stacks. A repository-only `octo-dev meta-eval <file> <expression>
+  stacks.
+- Pure meta range and reverse builtins (D503): `range` builds the ordered
+  `Int` list from a start value up to an exclusive end value (empty when the
+  end is not greater than the start) after predicting result `memory_cells`
+  accounting; `reverse` reverses a `Str` by scalar values or a `List` by
+  element order. Both keep arity-before-arguments checking and deterministic
+  `ArityMismatch`/`TypeMismatch`/`Limit` diagnostics with eval stacks.
+  A repository-only `octo-dev meta-eval <file> <expression>
   [--private]` command (D500) decodes one canonical `octo-meta-expr-v1`
   expression, evaluates it against the file's reflection schema with the
   default deterministic budgets, and prints deterministic `schema:`,

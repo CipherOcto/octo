@@ -2480,6 +2480,8 @@ pub enum MetaBuiltin {
     IsEmpty,
     Chars,
     ParseInt,
+    Range,
+    Reverse,
 }
 
 impl MetaBuiltin {
@@ -2504,6 +2506,8 @@ impl MetaBuiltin {
             MetaBuiltin::IsEmpty => "is_empty",
             MetaBuiltin::Chars => "chars",
             MetaBuiltin::ParseInt => "parse_int",
+            MetaBuiltin::Range => "range",
+            MetaBuiltin::Reverse => "reverse",
         }
     }
 
@@ -2517,7 +2521,8 @@ impl MetaBuiltin {
             | MetaBuiltin::ToUpper
             | MetaBuiltin::IsEmpty
             | MetaBuiltin::Chars
-            | MetaBuiltin::ParseInt => 1,
+            | MetaBuiltin::ParseInt
+            | MetaBuiltin::Reverse => 1,
             MetaBuiltin::Min
             | MetaBuiltin::Max
             | MetaBuiltin::Contains
@@ -2526,7 +2531,8 @@ impl MetaBuiltin {
             | MetaBuiltin::IndexOf
             | MetaBuiltin::Split
             | MetaBuiltin::Join
-            | MetaBuiltin::Repeat => 2,
+            | MetaBuiltin::Repeat
+            | MetaBuiltin::Range => 2,
             MetaBuiltin::Replace => 3,
         }
     }
@@ -2841,6 +2847,8 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "is_empty" => Ok(MetaBuiltin::IsEmpty),
         "chars" => Ok(MetaBuiltin::Chars),
         "parse_int" => Ok(MetaBuiltin::ParseInt),
+        "range" => Ok(MetaBuiltin::Range),
+        "reverse" => Ok(MetaBuiltin::Reverse),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
     }
 }
@@ -3756,6 +3764,29 @@ impl<'a> MetaEvaluator<'a> {
                     })
                 }
                 _ => Err(self.type_error("`parse_int` requires a Str operand")),
+            },
+            MetaBuiltin::Range => match (&values[0], &values[1]) {
+                (MetaValue::Int(start), MetaValue::Int(end)) => {
+                    let count = i128::from(*end) - i128::from(*start);
+                    if count <= 0 {
+                        return Ok(MetaValue::List(Vec::new()));
+                    }
+                    let predicted = 1u64.saturating_add(u64::try_from(count).unwrap_or(u64::MAX));
+                    if self.memory_cells.saturating_add(predicted) > self.limits.memory_cells {
+                        return Err(self.limit_error(MetaLimit::MemoryCells));
+                    }
+                    Ok(MetaValue::List(
+                        (*start..*end).map(MetaValue::Int).collect(),
+                    ))
+                }
+                _ => Err(self.type_error("`range` requires two Int operands")),
+            },
+            MetaBuiltin::Reverse => match &values[0] {
+                MetaValue::Str(text) => Ok(MetaValue::Str(text.chars().rev().collect())),
+                MetaValue::List(items) => {
+                    Ok(MetaValue::List(items.iter().rev().cloned().collect()))
+                }
+                _ => Err(self.type_error("`reverse` requires a Str or List operand")),
             },
         }
     }
@@ -4791,6 +4822,112 @@ mod tests {
             &MetaExpr::Builtin {
                 builtin: MetaBuiltin::Repeat,
                 args: vec![text("abc"), MetaExpr::Int(20)],
+            },
+            limits,
+        )
+        .unwrap_err();
+        assert!(matches!(error, MetaError::Limit { .. }));
+        assert!(error.render().contains("memory_cells"));
+    }
+
+    #[test]
+    fn meta_range_and_reverse_builtins() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let text = |value: &str| MetaExpr::Str(value.to_string());
+        assert_eq!(
+            call(MetaBuiltin::Range, vec![MetaExpr::Int(0), MetaExpr::Int(3)]).expect("range"),
+            MetaValue::List(vec![
+                MetaValue::Int(0),
+                MetaValue::Int(1),
+                MetaValue::Int(2),
+            ])
+        );
+        assert_eq!(
+            call(MetaBuiltin::Range, vec![MetaExpr::Int(3), MetaExpr::Int(3)])
+                .expect("empty range"),
+            MetaValue::List(Vec::new())
+        );
+        assert_eq!(
+            call(MetaBuiltin::Range, vec![MetaExpr::Int(3), MetaExpr::Int(0)])
+                .expect("reversed bounds"),
+            MetaValue::List(Vec::new())
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Range,
+                vec![MetaExpr::Int(-2), MetaExpr::Int(2)]
+            )
+            .expect("negative start"),
+            MetaValue::List(vec![
+                MetaValue::Int(-2),
+                MetaValue::Int(-1),
+                MetaValue::Int(0),
+                MetaValue::Int(1),
+            ])
+        );
+        assert_eq!(
+            call(MetaBuiltin::Reverse, vec![text("abc")]).expect("reverse ascii"),
+            MetaValue::Str("cba".to_string())
+        );
+        assert_eq!(
+            call(MetaBuiltin::Reverse, vec![text("caf\u{e9}")]).expect("reverse utf8"),
+            MetaValue::Str("\u{e9}fac".to_string())
+        );
+        assert_eq!(
+            call(MetaBuiltin::Reverse, vec![text("")]).expect("reverse empty"),
+            MetaValue::Str(String::new())
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Reverse,
+                vec![MetaExpr::List(vec![
+                    MetaExpr::Int(1),
+                    MetaExpr::Int(2),
+                    MetaExpr::Int(3),
+                ])]
+            )
+            .expect("reverse list"),
+            MetaValue::List(vec![
+                MetaValue::Int(3),
+                MetaValue::Int(2),
+                MetaValue::Int(1),
+            ])
+        );
+        assert_eq!(
+            call(MetaBuiltin::Reverse, vec![MetaExpr::List(Vec::new())])
+                .expect("reverse empty list"),
+            MetaValue::List(Vec::new())
+        );
+        let error = call(MetaBuiltin::Range, vec![text("a"), MetaExpr::Int(1)]).unwrap_err();
+        assert!(matches!(error, MetaError::TypeMismatch { .. }));
+        assert!(error.render().contains("range"));
+        let error = call(MetaBuiltin::Reverse, vec![MetaExpr::Int(1)]).unwrap_err();
+        assert!(matches!(error, MetaError::TypeMismatch { .. }));
+        assert!(error.render().contains("reverse"));
+        for (builtin, args) in [
+            (MetaBuiltin::Range, vec![MetaExpr::Int(1)]),
+            (
+                MetaBuiltin::Reverse,
+                vec![MetaExpr::Str("a".to_string()), MetaExpr::Int(1)],
+            ),
+        ] {
+            let error = call(builtin, args).unwrap_err();
+            assert!(
+                matches!(error, MetaError::ArityMismatch { .. }),
+                "expected arity error for {}",
+                builtin.as_str()
+            );
+        }
+        let limits = MetaLimits {
+            memory_cells: 10,
+            ..MetaLimits::default()
+        };
+        let error = evaluate_meta(
+            &MetaExpr::Builtin {
+                builtin: MetaBuiltin::Range,
+                args: vec![MetaExpr::Int(0), MetaExpr::Int(100)],
             },
             limits,
         )
@@ -6019,6 +6156,14 @@ mod tests {
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::ParseInt,
                 args: vec![MetaExpr::Str("-42".to_string())],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::Range,
+                args: vec![MetaExpr::Int(0), MetaExpr::Int(3)],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::Reverse,
+                args: vec![MetaExpr::List(vec![MetaExpr::Int(1), MetaExpr::Int(2)])],
             },
             MetaExpr::Syntax(Box::new(syntax.clone())),
             MetaExpr::Splice {

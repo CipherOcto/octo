@@ -23519,3 +23519,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 679 passing (`meta_declaration_queries_respect_schema_and_visibility_capability` now covers struct field attribute names/arguments, enum variant attribute names/arguments, empty member-attributeless results, absent-declaration defaults, and canonical expression round-trip decoding for all four new fields).
 - **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` meta-declaration-metadata paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D503 — Meta range and reverse builtins — 2027-01-01 — accepted
+
+- **Decision:**
+  - Extend `MetaBuiltin` with `Range` (`range`, arity 2) and `Reverse` (`reverse`, arity 1), keeping the closed builtin set and arity-before-arguments checking unchanged.
+  - `range(Int, Int)` returns the ordered `Int` list from start up to the exclusive end and `[]` when the end is not greater than the start, predicting result `memory_cells` and rejecting predicted exceedance before allocation; `reverse` reverses a `Str` by scalar values or a `List` by element order.
+  - Extend the canonical `octo-meta-expr-v1` builtin decoder with both spellings; no source syntax or pipeline hooks are added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds the `MetaBuiltin` variants, spelling/arity/decode entries, evaluation arms, and a new evaluator unit test.
+- **Tests:** compiler unit tests 680 passing (`meta_range_and_reverse_builtins` covers ascending/empty/descending/negative ranges, predicted memory-limit rejection, ASCII/UTF-8/empty string reversal, list reversal, type/arity errors, and canonical expression round-trip decoding for both builtins).
+- **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` pure meta builtins paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

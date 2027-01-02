@@ -3398,6 +3398,7 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    D501 adds `line`/`col`/`source` declaration-position metadata queries.
    D502 adds `field_attribute_names`/`field_attribute_args`/
    `variant_attribute_names`/`variant_attribute_args` member attribute queries.
+   D503 adds `range` and `reverse` pure meta builtins.
    Quote/splice host expansion and compiler pipeline cache wiring remain
    pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree

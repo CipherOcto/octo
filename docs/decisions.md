@@ -23530,3 +23530,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 680 passing (`meta_range_and_reverse_builtins` covers ascending/empty/descending/negative ranges, predicted memory-limit rejection, ASCII/UTF-8/empty string reversal, list reversal, type/arity errors, and canonical expression round-trip decoding for both builtins).
 - **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` pure meta builtins paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D504 — Meta list slicing and concatenation builtins — 2027-01-01 — accepted
+
+- **Decision:**
+  - Extend `MetaBuiltin` with `Slice` (`slice`, arity 3) and `Concat` (`concat`, arity 2), keeping the closed builtin set and arity-before-arguments checking unchanged.
+  - `slice(List, Int, Int)` returns the `[start, end)` sublist when `0 <= start <= end <= len` and reports deterministic `IndexOutOfBounds` otherwise; `concat(List, List)` returns the concatenation after predicted `memory_cells` accounting.
+  - Extend the canonical `octo-meta-expr-v1` builtin decoder with both spellings; no source syntax or pipeline hooks are added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds the `MetaBuiltin` variants, spelling/arity/decode entries, evaluation arms, and a new evaluator unit test.
+- **Tests:** compiler unit tests 681 passing (`meta_slice_and_concat_builtins` covers middle/full/empty slices, invalid negative/reversed/over-length bounds, element concatenation, predicted memory-limit rejection, type/arity errors, and canonical expression round-trip decoding for both builtins).
+- **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` pure meta builtins paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

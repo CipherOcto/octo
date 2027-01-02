@@ -646,6 +646,12 @@ explicit `E0001` diagnostic and keeps user type names program-global
   accounting; `reverse` reverses a `Str` by scalar values or a `List` by
   element order. Both keep arity-before-arguments checking and deterministic
   `ArityMismatch`/`TypeMismatch`/`Limit` diagnostics with eval stacks.
+- Pure meta list slicing and concatenation builtins (D504): `slice` returns the
+  `List` elements in `[start, end)` for `Int` bounds with
+  `0 <= start <= end <= len` (violations report deterministic
+  `IndexOutOfBounds`); `concat` concatenates two `List` operands after
+  predicted `memory_cells` accounting. Both keep arity-before-arguments
+  checking and deterministic diagnostics with eval stacks.
   A repository-only `octo-dev meta-eval <file> <expression>
   [--private]` command (D500) decodes one canonical `octo-meta-expr-v1`
   expression, evaluates it against the file's reflection schema with the

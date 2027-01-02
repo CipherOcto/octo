@@ -117,8 +117,11 @@
   `parse_int` (signed decimal Str to Int; malformed spellings are type errors,
   out-of-range values are `ArithmeticOverflow`), `range` (two Ints to an
   exclusive ordered Int list; non-positive span yields `[]`; prechecks
-  predicted memory cells), and `reverse` (Str scalar reversal or List element
-  reversal). Check arity before evaluating
+  predicted memory cells), `reverse` (Str scalar reversal or List element
+  reversal), `slice` (List plus two Int bounds to the `[start, end)` sublist;
+  invalid bounds are `IndexOutOfBounds`), and `concat` (two Lists to their
+  concatenation after predicted memory-cell checking). Check arity before
+  evaluating
   arguments; keep error variants/eval stacks deterministic and extend the
   builtin set only with a recorded C2.2 decision. Repository-only
   `octo-dev meta-eval <file> <expr> [--private]` evaluates a canonical

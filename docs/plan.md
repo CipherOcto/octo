@@ -1375,7 +1375,8 @@ semantics, tests, and measurements.
      covering Int relational predicates, Bool/Str equality, custom
      operator-struct `op_eq`/`op_lt`, tuple equality and Int-tuple ordering,
      nested Int-tuple ordering, and vector lane-wise comparison masks, and D507
-     adds `sort` pure meta builtin.
+     adds `sort` pure meta builtin, and D508 extends `repeat` to `List`
+     operands.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

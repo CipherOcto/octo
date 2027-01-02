@@ -3754,7 +3754,29 @@ impl<'a> MetaEvaluator<'a> {
                     }
                     Ok(MetaValue::Str(text.repeat(count)))
                 }
-                _ => Err(self.type_error("`repeat` requires a Str and an Int operand")),
+                (MetaValue::List(items), MetaValue::Int(count)) => {
+                    if items.is_empty() || *count <= 0 {
+                        return Ok(MetaValue::List(Vec::new()));
+                    }
+                    let count = u64::try_from(*count).unwrap_or(u64::MAX);
+                    let len = u64::try_from(items.len()).unwrap_or(u64::MAX);
+                    let predicted = 1u64.saturating_add(len.saturating_mul(count));
+                    if self.memory_cells.saturating_add(predicted) > self.limits.memory_cells {
+                        return Err(self.limit_error(MetaLimit::MemoryCells));
+                    }
+                    let count = usize::try_from(count)
+                        .map_err(|_| self.limit_error(MetaLimit::MemoryCells))?;
+                    let total = items
+                        .len()
+                        .checked_mul(count)
+                        .ok_or_else(|| self.limit_error(MetaLimit::MemoryCells))?;
+                    let mut repeated = Vec::with_capacity(total);
+                    for _ in 0..count {
+                        repeated.extend(items.iter().cloned());
+                    }
+                    Ok(MetaValue::List(repeated))
+                }
+                _ => Err(self.type_error("`repeat` requires a Str or List and an Int operand")),
             },
             MetaBuiltin::IsEmpty => match &values[0] {
                 MetaValue::Str(text) => Ok(MetaValue::Bool(text.is_empty())),
@@ -4935,6 +4957,87 @@ mod tests {
             &MetaExpr::Builtin {
                 builtin: MetaBuiltin::Repeat,
                 args: vec![text("abc"), MetaExpr::Int(20)],
+            },
+            limits,
+        )
+        .unwrap_err();
+        assert!(matches!(error, MetaError::Limit { .. }));
+        assert!(error.render().contains("memory_cells"));
+    }
+
+    #[test]
+    fn meta_repeat_accepts_list_operands() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let list =
+            |values: &[i64]| MetaExpr::List(values.iter().map(|v| MetaExpr::Int(*v)).collect());
+        let value_list =
+            |values: &[i64]| MetaValue::List(values.iter().map(|v| MetaValue::Int(*v)).collect());
+        assert_eq!(
+            call(MetaBuiltin::Repeat, vec![list(&[1, 2]), MetaExpr::Int(3)]).expect("repeat list"),
+            value_list(&[1, 2, 1, 2, 1, 2])
+        );
+        assert_eq!(
+            call(MetaBuiltin::Repeat, vec![list(&[1, 2]), MetaExpr::Int(1)]).expect("repeat once"),
+            value_list(&[1, 2])
+        );
+        for count in [0, -3] {
+            assert_eq!(
+                call(
+                    MetaBuiltin::Repeat,
+                    vec![list(&[1, 2]), MetaExpr::Int(count)]
+                )
+                .expect("empty repeat count"),
+                value_list(&[])
+            );
+        }
+        assert_eq!(
+            call(MetaBuiltin::Repeat, vec![list(&[]), MetaExpr::Int(5)]).expect("repeat empty"),
+            value_list(&[])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Repeat,
+                vec![
+                    MetaExpr::List(vec![MetaExpr::Tuple(vec![
+                        MetaExpr::Int(1),
+                        MetaExpr::Bool(true),
+                    ])]),
+                    MetaExpr::Int(2),
+                ]
+            )
+            .expect("repeat tuple list"),
+            MetaValue::List(vec![
+                MetaValue::Tuple(vec![MetaValue::Int(1), MetaValue::Bool(true)]),
+                MetaValue::Tuple(vec![MetaValue::Int(1), MetaValue::Bool(true)]),
+            ])
+        );
+        let error = call(
+            MetaBuiltin::Repeat,
+            vec![
+                MetaExpr::List(vec![MetaExpr::Int(1)]),
+                MetaExpr::Str("2".to_string()),
+            ],
+        )
+        .unwrap_err();
+        assert!(matches!(error, MetaError::TypeMismatch { .. }));
+        assert!(error.render().contains("repeat"));
+        let error = call(
+            MetaBuiltin::Repeat,
+            vec![MetaExpr::Tuple(vec![MetaExpr::Int(1)]), MetaExpr::Int(2)],
+        )
+        .unwrap_err();
+        assert!(matches!(error, MetaError::TypeMismatch { .. }));
+        assert!(error.render().contains("repeat"));
+        let limits = MetaLimits {
+            memory_cells: 10,
+            ..MetaLimits::default()
+        };
+        let error = evaluate_meta(
+            &MetaExpr::Builtin {
+                builtin: MetaBuiltin::Repeat,
+                args: vec![list(&[1, 2, 3]), MetaExpr::Int(4)],
             },
             limits,
         )

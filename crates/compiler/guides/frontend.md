@@ -111,8 +111,9 @@
   pass-through), `split` (two Str fields preserving empties; empty separator
   single element), `join` (List[Str] plus Str separator; empty list `""`),
   `trim` (Unicode whitespace trim), `to_lower`/`to_upper` (Unicode case
-  mapping), `repeat` (Str plus non-negative Int count; zero/negative yields
-  `""`; prechecks predicted memory cells), `is_empty` (Str/List/Tuple/
+  mapping), `repeat` (Str or List plus Int count; zero/negative count yields
+  `""`/`[]`; prechecks predicted memory cells and List size overflow),
+  `is_empty` (Str/List/Tuple/
   Record emptiness), `chars` (Str to ordered single-character Str list), and
   `parse_int` (signed decimal Str to Int; malformed spellings are type errors,
   out-of-range values are `ArithmeticOverflow`), `range` (two Ints to an

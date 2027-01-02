@@ -23574,3 +23574,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 683 passing (`meta_sort_builtin` covers Int/duplicate/negative/empty/single/Bool/Str sorts, mixed/non-list/non-primitive type errors, arity errors, and predicted memory-limit rejection).
 - **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` pure meta builtins paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D508 — Meta list repetition for `repeat` — 2027-01-01 — accepted
+
+- **Decision:**
+  - Extend `repeat` so a `List` first operand repeats its elements a positive `Int` number of times, returning `[]` for zero/negative counts or an empty list; keep the existing `Str` repetition behavior and arity-before-arguments checking unchanged.
+  - Check predicted `memory_cells` and list-size multiplication overflow before allocation; other operand combinations remain deterministic `TypeMismatch` errors.
+  - No canonical codec or new builtin spelling changes; no source syntax or pipeline hooks are added.
+- **Implementation:** `crates/compiler/src/meta.rs` extends the `MetaBuiltin::Repeat` evaluation arm and adds a new evaluator unit test.
+- **Tests:** compiler unit tests 684 passing (`meta_repeat_accepts_list_operands` covers repeated Int/tuple lists, single and zero/negative counts, empty lists, type errors, and predicted memory-limit rejection while the existing test keeps Str repetition coverage).
+- **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` pure meta builtins paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

@@ -663,6 +663,11 @@ explicit `E0001` diagnostic and keeps user type names program-global
   accounting; an empty list sorts to itself, and mixed or non-primitive
   element types report deterministic `TypeMismatch`. Arity-before-arguments
   checking and deterministic diagnostics with eval stacks stay unchanged.
+- Pure meta list repetition extension (D508): `repeat` also repeats a
+  `List` operand's elements a positive `Int` number of times (zero or
+  negative count or an empty list yields `[]`), checking predicted
+  `memory_cells` and list-size overflow before allocation, with deterministic
+  `ArityMismatch`/`TypeMismatch`/`Limit` diagnostics.
   A repository-only `octo-dev meta-eval <file> <expression>
   [--private]` command (D500) decodes one canonical `octo-meta-expr-v1`
   expression, evaluates it against the file's reflection schema with the

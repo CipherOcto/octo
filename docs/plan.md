@@ -1431,7 +1431,7 @@ semantics, tests, and measurements.
      D551 adds `rotate_left`/`rotate_right` pure meta builtins, and D552
      adds `strip_prefix`/`strip_suffix` pure meta builtins, and D553 adds
      the `enumerate` pure meta builtin, and D554 adds the `transpose` pure
-     meta builtin.
+     meta builtin, and D555 adds the `intersperse` pure meta builtin.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

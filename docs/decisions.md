@@ -24091,3 +24091,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 721 passing; dedicated test `meta_transpose_builtin` covers matrices, single rows, empty inputs, Str elements, ragged/non-list `TypeMismatch` and `ArityMismatch` diagnostics, and predicted `memory_cells` limits.
 - **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public octo CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` transpose builtin section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, builtin history, and immediate next slice, `crates/compiler/guides/frontend.md` builtin list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D555 — Pure meta `intersperse` builtin — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add `intersperse(list, separator)` taking a `List` and any separator value and returning a new `List` with the separator inserted between adjacent elements; empty and single-element lists are returned as new copies without a separator.
+  - Check predicted `memory_cells`, keep arity-before-arguments checking, and report deterministic `TypeMismatch` diagnostics with eval stacks for non-list operands.
+  - No source syntax, resolver/reflection change, evaluator budget change, compiler pipeline hook, or language CLI change is added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds `MetaBuiltin::Intersperse`, name, arity, canonical decoding, an evaluator arm with separator insertion and predicted memory-cell check, canonical round-trip expression entry, and a dedicated test; `crates/devtool/tests/devtool.rs` updates the compiler unit-test count.
+- **Tests:** compiler unit tests 722 passing; dedicated test `meta_intersperse_builtin` covers Int/Bool/Str separators, empty/single lists, `TypeMismatch` and `ArityMismatch` diagnostics, and predicted `memory_cells` limits.
+- **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public octo CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` intersperse builtin section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, builtin history, and immediate next slice, `crates/compiler/guides/frontend.md` builtin list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

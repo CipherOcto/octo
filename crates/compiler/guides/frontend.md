@@ -193,7 +193,9 @@
   or trailing affix with predicted memory-cell checking), and `enumerate`
   (List to ordered index-element Tuple list with predicted memory-cell
   checking), and `transpose` (List of equal-length Lists to column Lists with
-  predicted memory-cell checking).
+  predicted memory-cell checking), and `intersperse` (List plus separator
+  value inserted between adjacent elements with predicted memory-cell
+  checking).
   Check
   arity before
   evaluating

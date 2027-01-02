@@ -2577,6 +2577,7 @@ pub enum MetaBuiltin {
     StripSuffix,
     Enumerate,
     Transpose,
+    Intersperse,
 }
 
 impl MetaBuiltin {
@@ -2656,6 +2657,7 @@ impl MetaBuiltin {
             MetaBuiltin::StripSuffix => "strip_suffix",
             MetaBuiltin::Enumerate => "enumerate",
             MetaBuiltin::Transpose => "transpose",
+            MetaBuiltin::Intersperse => "intersperse",
         }
     }
 
@@ -2727,7 +2729,8 @@ impl MetaBuiltin {
             | MetaBuiltin::RotateLeft
             | MetaBuiltin::RotateRight
             | MetaBuiltin::StripPrefix
-            | MetaBuiltin::StripSuffix => 2,
+            | MetaBuiltin::StripSuffix
+            | MetaBuiltin::Intersperse => 2,
             MetaBuiltin::Replace
             | MetaBuiltin::Slice
             | MetaBuiltin::Clamp
@@ -3117,6 +3120,7 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "strip_suffix" => Ok(MetaBuiltin::StripSuffix),
         "enumerate" => Ok(MetaBuiltin::Enumerate),
         "transpose" => Ok(MetaBuiltin::Transpose),
+        "intersperse" => Ok(MetaBuiltin::Intersperse),
         "is_sorted" => Ok(MetaBuiltin::IsSorted),
         "is_sorted_desc" => Ok(MetaBuiltin::IsSortedDesc),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
@@ -4233,6 +4237,25 @@ impl<'a> MetaEvaluator<'a> {
                     Ok(MetaValue::List(result))
                 }
                 _ => Err(self.type_error("`transpose` requires a List of equal-length Lists")),
+            },
+            MetaBuiltin::Intersperse => match (&values[0], &values[1]) {
+                (MetaValue::List(items), separator) => {
+                    let mut result = Vec::with_capacity(items.len().saturating_mul(2));
+                    let mut predicted = 1u64;
+                    for (index, item) in items.iter().enumerate() {
+                        if index > 0 {
+                            result.push(separator.clone());
+                            predicted = predicted.saturating_add(separator.cell_count());
+                        }
+                        result.push(item.clone());
+                        predicted = predicted.saturating_add(item.cell_count());
+                    }
+                    if self.memory_cells.saturating_add(predicted) > self.limits.memory_cells {
+                        return Err(self.limit_error(MetaLimit::MemoryCells));
+                    }
+                    Ok(MetaValue::List(result))
+                }
+                _ => Err(self.type_error("`intersperse` requires a List and any value")),
             },
             MetaBuiltin::ToStr => match &values[0] {
                 MetaValue::Int(value) => Ok(MetaValue::Str(value.to_string())),
@@ -9976,6 +9999,109 @@ mod tests {
     }
 
     #[test]
+    fn meta_intersperse_builtin() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let int_list =
+            |values: &[i64]| MetaExpr::List(values.iter().map(|v| MetaExpr::Int(*v)).collect());
+        let int_values =
+            |values: &[i64]| MetaValue::List(values.iter().map(|v| MetaValue::Int(*v)).collect());
+        assert_eq!(
+            call(
+                MetaBuiltin::Intersperse,
+                vec![int_list(&[1, 2, 3]), MetaExpr::Int(0)]
+            )
+            .expect("intersperse ints"),
+            int_values(&[1, 0, 2, 0, 3])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Intersperse,
+                vec![int_list(&[]), MetaExpr::Int(0)]
+            )
+            .expect("intersperse empty"),
+            int_values(&[])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Intersperse,
+                vec![int_list(&[7]), MetaExpr::Int(0)]
+            )
+            .expect("intersperse single"),
+            int_values(&[7])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Intersperse,
+                vec![
+                    MetaExpr::List(vec![MetaExpr::Bool(true), MetaExpr::Bool(false),]),
+                    MetaExpr::Bool(false)
+                ]
+            )
+            .expect("intersperse bools"),
+            MetaValue::List(vec![
+                MetaValue::Bool(true),
+                MetaValue::Bool(false),
+                MetaValue::Bool(false),
+            ])
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::Intersperse,
+                vec![
+                    MetaExpr::List(vec![
+                        MetaExpr::Str("a".to_string()),
+                        MetaExpr::Str("b".to_string()),
+                    ]),
+                    MetaExpr::Str("-".to_string())
+                ]
+            )
+            .expect("intersperse strings"),
+            MetaValue::List(vec![
+                MetaValue::Str("a".to_string()),
+                MetaValue::Str("-".to_string()),
+                MetaValue::Str("b".to_string()),
+            ])
+        );
+        for args in [
+            vec![MetaExpr::Int(1), MetaExpr::Int(0)],
+            vec![MetaExpr::Str("ab".to_string()), MetaExpr::Int(0)],
+        ] {
+            let error = call(MetaBuiltin::Intersperse, args).unwrap_err();
+            assert!(matches!(error, MetaError::TypeMismatch { .. }));
+            assert!(error.render().contains("intersperse"));
+        }
+        for args in [
+            vec![int_list(&[1])],
+            vec![int_list(&[1]), MetaExpr::Int(0), MetaExpr::Int(1)],
+        ] {
+            let error = call(MetaBuiltin::Intersperse, args).unwrap_err();
+            assert!(matches!(
+                error,
+                MetaError::ArityMismatch {
+                    builtin,
+                    expected: 2,
+                    ..
+                } if builtin == "intersperse"
+            ));
+        }
+        let error = evaluate_meta(
+            &MetaExpr::Builtin {
+                builtin: MetaBuiltin::Intersperse,
+                args: vec![int_list(&[1, 2]), MetaExpr::Int(0)],
+            },
+            MetaLimits {
+                memory_cells: 7,
+                ..MetaLimits::default()
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(error, MetaError::Limit { .. }));
+        assert!(error.render().contains("memory_cells"));
+    }
+
+    #[test]
     fn meta_range_and_reverse_builtins() {
         let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
             evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
@@ -11587,6 +11713,13 @@ mod tests {
                     MetaExpr::Int(1),
                     MetaExpr::Int(2),
                 ])])],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::Intersperse,
+                args: vec![
+                    MetaExpr::List(vec![MetaExpr::Int(1), MetaExpr::Int(2)]),
+                    MetaExpr::Int(0),
+                ],
             },
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::First,

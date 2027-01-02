@@ -857,6 +857,12 @@ explicit `E0001` diagnostic and keeps user type names program-global
   an empty outer list or empty rows yield `[]`, checking predicted
   `memory_cells` and reporting deterministic `TypeMismatch` diagnostics with
   eval stacks for non-list operands, non-list rows, or ragged rows.
+- Pure meta list interspersion builtin (D555): `intersperse` takes a `List`
+  and any separator value and returns a new `List` with the separator inserted
+  between adjacent elements (empty and single-element lists are returned as new
+  copies without a separator), checking predicted `memory_cells` and reporting
+  deterministic `TypeMismatch` diagnostics with eval stacks for non-list
+  operands.
 - A repository-only `octo-dev meta-eval <file> <expression>
   [--private] [--cached]` command (D500, D544) decodes one canonical
   `octo-meta-expr-v1` expression, evaluates it against the file's reflection

@@ -4591,6 +4591,10 @@ stabilizes.
    deterministic fuzzing from fifteen to sixteen families by adding the
    `refs` generator covering `ref`/`mut ref` function and method parameters,
    chained mutating calls, counter swaps, and list element writes/swaps
+   across levels 0–3. D487 expands deterministic fuzzing from sixteen to
+   seventeen families by adding the `recursion` generator covering
+   self-recursive contract-annotated functions over `Int` and
+   `ref List[Int]`, accumulator recursion, and alternating-sign recursion
    across levels 0–3.
 4. **C10.4 benchmark and gate discipline.** Keep baseline harness timings in
    `docs/benchmarks.md`; add measured comparisons before any optimizer/profile

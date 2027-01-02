@@ -1807,10 +1807,11 @@ enum FuzzFamily {
     Loops,
     Operators,
     Refs,
+    Recursion,
 }
 
 impl FuzzFamily {
-    const ALL: [FuzzFamily; 16] = [
+    const ALL: [FuzzFamily; 17] = [
         FuzzFamily::Scalar,
         FuzzFamily::Structs,
         FuzzFamily::Enums,
@@ -1827,6 +1828,7 @@ impl FuzzFamily {
         FuzzFamily::Loops,
         FuzzFamily::Operators,
         FuzzFamily::Refs,
+        FuzzFamily::Recursion,
     ];
 
     fn name(self) -> &'static str {
@@ -1847,6 +1849,7 @@ impl FuzzFamily {
             FuzzFamily::Loops => "loops",
             FuzzFamily::Operators => "operators",
             FuzzFamily::Refs => "refs",
+            FuzzFamily::Recursion => "recursion",
         }
     }
 
@@ -1872,6 +1875,7 @@ impl FuzzFamily {
             FuzzFamily::Loops => 0xeeee_eeee_eeee_eeee,
             FuzzFamily::Operators => 0xffff_ffff_ffff_ffff,
             FuzzFamily::Refs => 0xabcd_abcd_abcd_abcd,
+            FuzzFamily::Recursion => 0x1234_5678_9abc_def0,
         }
     }
 }
@@ -1914,7 +1918,7 @@ impl FuzzCase {
             .map_err(|_| format!("invalid fuzz replay index `{}` in `{token}`", parts[2]))?;
         let family = FuzzFamily::parse(parts[3]).ok_or_else(|| {
             format!(
-                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel, nested, strings, tuples, vectors, loops, operators, refs)",
+                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel, nested, strings, tuples, vectors, loops, operators, refs, recursion)",
                 parts[3]
             )
         })?;
@@ -2262,6 +2266,7 @@ fn generate_case_source(case: &FuzzCase) -> String {
         FuzzFamily::Loops => generate_loops_family(&mut rng, case.level),
         FuzzFamily::Operators => generate_operator_family(&mut rng, case.level),
         FuzzFamily::Refs => generate_refs_family(&mut rng, case.level),
+        FuzzFamily::Recursion => generate_recursion_family(&mut rng, case.level),
     }
 }
 
@@ -2845,6 +2850,52 @@ fn generate_refs_family(rng: &mut FuzzRng, level: u32) -> String {
         let _ = writeln!(
             out,
             "    xs: List[Int] = [x, y, a, b]\n    set_slot(xs, 1, x + b)\n    swap_slots(xs, 0, 2)\n    print(xs[0])\n    print(xs[1])\n    print(xs[2])\n    print(sum_slots(xs))"
+        );
+    }
+    out
+}
+
+fn generate_recursion_family(rng: &mut FuzzRng, level: u32) -> String {
+    let x = rng.below(6) + 1;
+    let y = rng.below(4) + 2;
+    let a = rng.below(9) + 1;
+    let b = rng.below(9) + 1;
+    let mut out = String::new();
+    out.push_str(
+        "def sum_to(n: Int) -> Int:\n    requires n >= 0\n    if n == 0:\n        return 0\n    return n + sum_to(n - 1)\n\ndef fib(n: Int) -> Int:\n    requires n >= 0\n    if n < 2:\n        return n\n    return fib(n - 1) + fib(n - 2)\n",
+    );
+    if level >= 1 {
+        out.push_str(
+            "\ndef gcd(a: Int, b: Int) -> Int:\n    requires a >= 0 and b >= 0\n    if b == 0:\n        return a\n    return gcd(b, a % b)\n\ndef power(base: Int, exp: Int) -> Int:\n    requires exp >= 0\n    if exp == 0:\n        return 1\n    return base * power(base, exp - 1)\n",
+        );
+    }
+    if level >= 2 {
+        out.push_str(
+            "\ndef sum_from(xs: ref List[Int], i: Int) -> Int:\n    requires i >= 0\n    if i >= len(xs):\n        return 0\n    return xs[i] + sum_from(xs, i + 1)\n\ndef count_down(n: Int, acc: Int) -> Int:\n    requires n >= 0 and acc >= 0\n    if n == 0:\n        return acc\n    return count_down(n - 1, acc + n)\n",
+        );
+    }
+    if level >= 3 {
+        out.push_str(
+            "\ndef alternating(n: Int, sign: Int) -> Int:\n    requires n >= 0\n    if n == 0:\n        return 0\n    return sign * n + alternating(n - 1, 0 - sign)\n\ndef total_len(xs: ref List[Int], i: Int) -> Int:\n    requires i >= 0\n    if i >= len(xs):\n        return 0\n    return 1 + total_len(xs, i + 1)\n",
+        );
+    }
+    let _ = writeln!(
+        out,
+        "def main():\n    x: Int = {x}\n    y: Int = {y}\n    a: Int = {a}\n    b: Int = {b}\n    print(sum_to(x))\n    print(fib(y))"
+    );
+    if level >= 1 {
+        let _ = writeln!(out, "    print(gcd(a, b))\n    print(power(2, y - 1))");
+    }
+    if level >= 2 {
+        let _ = writeln!(
+            out,
+            "    xs: List[Int] = [x, y, a, b]\n    print(sum_from(xs, 0))\n    print(count_down(b, 0))"
+        );
+    }
+    if level >= 3 {
+        let _ = writeln!(
+            out,
+            "    print(alternating(b, 1))\n    print(total_len(xs, 1))"
         );
     }
     out
@@ -4655,6 +4706,7 @@ mod tests {
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:loops:3").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:operators:3").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:refs:3").is_ok());
+        assert!(FuzzCase::parse("octo-fuzz-v1:1:0:recursion:3").is_ok());
         let error = FuzzCase::parse("octo-fuzz-v1:1:0:nope:2").unwrap_err();
         assert!(error.contains("traits, patterns"), "{error}");
     }

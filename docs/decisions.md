@@ -23339,3 +23339,15 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 675 passing (new `meta_string_transform_builtins_index_and_replace_deterministically` covers found/missing/empty/UTF-8 byte offsets, replace-all/non-overlapping/absent/empty-pattern/UTF-8 replacement, and arity/type rejections and rendering, with canonical expression round-trip coverage extended to both builtins).
 - **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` meta-string-transform-builtins paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D487 — Recursion differential fuzz family — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add a seventeenth deterministic differential-fuzz family `recursion` (salt `0x1234_5678_9abc_def0`) across levels 0–3.
+  - Cover self-recursive contract-annotated functions (`sum_to`, `fib`, `gcd`, `power`), ref-list recursive traversal (`sum_from`, `total_len`), accumulator recursion (`count_down`), and alternating-sign recursion (`alternating`) with small literal operands.
+  - Keep recursive `List`-backed enum types out of the generator because owned-backend lowering currently overflows its stack on them; keep `octo-fuzz-v1` replay tokens (`octo-fuzz-v1:59:0:recursion:3`), level-scoped source growth, the unknown-family error list, and the `differential`/`differential-fuzz` replay suites in sync.
+  - No language, pipeline, backend, ABI, or CLI behavior change.
+- **Implementation:** `crates/devtool/src/lib.rs` adds `FuzzFamily::Recursion`, its salt/name/dispatch/error-list entries, and `generate_recursion_family`; `crates/devtool/tests/devtool.rs` adds the replay token.
+- **Tests:** devtool integration suite green (new `octo-fuzz-v1:59:0:recursion:3` replay across engines plus existing sixteen families), compiler unit tests unchanged at 675, and the workspace/Clang matrix gates green.
+- **Non-goals kept:** no new language syntax, proof/optimizer change, backend/ABI change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/forward-design.md` §14 C10.3 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, fuzz-family pitfall, and immediate next slice, `crates/devtool/guides/tooling.md` family list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

@@ -540,8 +540,11 @@ and D484 adds `starts_with`/`ends_with` meta string predicate builtins, and
 D485 expands deterministic differential fuzzing from fifteen to sixteen
 families with a `refs` generator covering `ref`/`mut ref` functions/methods,
 counter swaps, and list element writes/swaps, and D486 adds
-`index_of`/`replace` meta string transform builtins, with no language or
-semantic change.
+`index_of`/`replace` meta string transform builtins, and D487 expands
+deterministic differential fuzzing from sixteen to seventeen families with a
+`recursion` generator covering self-recursive contract-annotated functions,
+ref-list recursive traversal, accumulator recursion, and alternating-sign
+recursion, with no language or semantic change.
 
 The canonical pipeline is:
 
@@ -555,7 +558,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D486 suite):
+Measured on the current host (2027-01-01, current D487 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -3533,11 +3536,11 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   passed through `apply_constant_list_write`. Parameter-backed nested list
   element conflict shapes remain conservative `unknown`.
 - **Differential-fuzz families
-  (D405/D450/D451/D457/D464/D468/D471/D474/D478/D485):**
-  `FuzzFamily::ALL` now has sixteen deterministic families (`scalar`,
+  (D405/D450/D451/D457/D464/D468/D471/D474/D478/D485/D487):**
+  `FuzzFamily::ALL` now has seventeen deterministic families (`scalar`,
   `structs`, `enums`, `generics`, `contracts`, `traits`, `patterns`,
   `aggregates`, `parallel`, `nested`, `strings`, `tuples`, `vectors`, `loops`,
-  `operators`, `refs`);
+  `operators`, `refs`, `recursion`);
   keep
   generators valid for
   every level and seed, keep `octo-fuzz-v1` token parsing and the expanded
@@ -3562,7 +3565,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   operators, and a second `Offset` owner struct with small operands; the
   `refs` generator (D485) covers `ref`/`mut ref` functions and methods,
   chained mutating calls, counter swaps, and list element writes/swaps with
-  small operands.
+  small operands; the `recursion` generator (D487) covers self-recursive
+  contract-annotated functions (`sum_to`, `fib`, `gcd`, `power`), ref-list
+  recursive traversal (`sum_from`, `total_len`), accumulator recursion
+  (`count_down`), and alternating-sign recursion (`alternating`) with small
+  operands; recursive `List`-backed enum types are kept out of fuzz families
+  because owned lowering currently overflows its stack on them.
 - **Nested enum-shaped `Str`/`Option[Str]` side pitfalls (D452):** keep
   `OptionStrResult`/`OptionStrResultOption` class arms before generic
   enum-shaped `EnumOption`/`EnumResult` arms in `abi.rs`, `machine_ir.rs`,
@@ -3804,14 +3812,17 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D486 is the latest recorded slice (`index_of`/`replace` meta string
-transform builtins with arity/type checks and canonical expression decoding),
-following D485 (deterministic differential fuzzing expanded from fifteen to
-sixteen families with a `refs` generator covering `ref`/`mut ref` functions
-and methods, chained mutating calls, counter swaps, and list element
-writes/swaps), following D484 (`starts_with`/`ends_with` meta string
-predicate builtins with arity/type checks and canonical expression decoding),
-following D483 (file-backed
+D487 is the latest recorded slice (deterministic differential fuzzing
+expanded from sixteen to seventeen families with a `recursion` generator
+covering self-recursive contract-annotated functions, ref-list recursive
+traversal, accumulator recursion, and alternating-sign recursion), following
+D486 (`index_of`/`replace` meta string transform builtins with arity/type
+checks and canonical expression decoding), following D485 (deterministic
+differential fuzzing expanded from fifteen to sixteen families with a `refs`
+generator covering `ref`/`mut ref` functions and methods, chained mutating
+calls, counter swaps, and list element writes/swaps), following D484
+(`starts_with`/`ends_with` meta string predicate builtins with arity/type
+checks and canonical expression decoding), following D483 (file-backed
 canonical reflection schema caching under the
 shared cache root with digest-keyed
 `reflection-schemas/<digest>.octo-reflect` entries and miss handling),

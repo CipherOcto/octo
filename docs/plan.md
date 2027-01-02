@@ -1338,7 +1338,10 @@ semantics, tests, and measurements.
      from fifteen to sixteen families with a `refs` generator covering
      `ref`/`mut ref` functions/methods, counter swaps, and list element
      writes/swaps, and D486 adds `index_of`/`replace` meta string transform
-     builtins.
+     builtins, and D487 expands deterministic differential fuzzing from
+     sixteen to seventeen families with a `recursion` generator covering
+     self-recursive contract-annotated functions, ref-list recursive
+     traversal, accumulator recursion, and alternating-sign recursion.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

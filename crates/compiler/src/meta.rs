@@ -2425,6 +2425,9 @@ pub enum MetaBuiltin {
     Replace,
     Split,
     Join,
+    Trim,
+    ToLower,
+    ToUpper,
 }
 
 impl MetaBuiltin {
@@ -2442,12 +2445,20 @@ impl MetaBuiltin {
             MetaBuiltin::Replace => "replace",
             MetaBuiltin::Split => "split",
             MetaBuiltin::Join => "join",
+            MetaBuiltin::Trim => "trim",
+            MetaBuiltin::ToLower => "to_lower",
+            MetaBuiltin::ToUpper => "to_upper",
         }
     }
 
     pub fn arity(self) -> usize {
         match self {
-            MetaBuiltin::Len | MetaBuiltin::Abs | MetaBuiltin::ToStr => 1,
+            MetaBuiltin::Len
+            | MetaBuiltin::Abs
+            | MetaBuiltin::ToStr
+            | MetaBuiltin::Trim
+            | MetaBuiltin::ToLower
+            | MetaBuiltin::ToUpper => 1,
             MetaBuiltin::Min
             | MetaBuiltin::Max
             | MetaBuiltin::Contains
@@ -2739,6 +2750,9 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "replace" => Ok(MetaBuiltin::Replace),
         "split" => Ok(MetaBuiltin::Split),
         "join" => Ok(MetaBuiltin::Join),
+        "trim" => Ok(MetaBuiltin::Trim),
+        "to_lower" => Ok(MetaBuiltin::ToLower),
+        "to_upper" => Ok(MetaBuiltin::ToUpper),
         other => Err(expr_structure(format!("unknown builtin `{other}`"))),
     }
 }
@@ -3587,6 +3601,18 @@ impl<'a> MetaEvaluator<'a> {
                 }
                 _ => Err(self.type_error("`join` requires a List of Str and a Str separator")),
             },
+            MetaBuiltin::Trim => match &values[0] {
+                MetaValue::Str(text) => Ok(MetaValue::Str(text.trim().to_string())),
+                _ => Err(self.type_error("`trim` requires a Str operand")),
+            },
+            MetaBuiltin::ToLower => match &values[0] {
+                MetaValue::Str(text) => Ok(MetaValue::Str(text.to_lowercase())),
+                _ => Err(self.type_error("`to_lower` requires a Str operand")),
+            },
+            MetaBuiltin::ToUpper => match &values[0] {
+                MetaValue::Str(text) => Ok(MetaValue::Str(text.to_uppercase())),
+                _ => Err(self.type_error("`to_upper` requires a Str operand")),
+            },
         }
     }
 
@@ -4231,6 +4257,65 @@ mod tests {
                 ..
             } if builtin == "join"
         ));
+    }
+
+    #[test]
+    fn meta_string_normalization_builtins_trim_and_case() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let text = |value: &str| MetaExpr::Str(value.to_string());
+        assert_eq!(
+            call(MetaBuiltin::Trim, vec![text("  harness\t\n")]).expect("trim whitespace"),
+            MetaValue::Str("harness".to_string())
+        );
+        assert_eq!(
+            call(MetaBuiltin::Trim, vec![text("no-space")]).expect("trim unchanged"),
+            MetaValue::Str("no-space".to_string())
+        );
+        assert_eq!(
+            call(MetaBuiltin::Trim, vec![text("   ")]).expect("trim all whitespace"),
+            MetaValue::Str(String::new())
+        );
+        assert_eq!(
+            call(MetaBuiltin::Trim, vec![text("\u{e9} x \u{e9}")]).expect("internal preserved"),
+            MetaValue::Str("\u{e9} x \u{e9}".to_string())
+        );
+        assert_eq!(
+            call(MetaBuiltin::ToLower, vec![text("HaRness")]).expect("lower ascii"),
+            MetaValue::Str("harness".to_string())
+        );
+        assert_eq!(
+            call(MetaBuiltin::ToLower, vec![text("CAF\u{c9}")]).expect("lower utf8"),
+            MetaValue::Str("caf\u{e9}".to_string())
+        );
+        assert_eq!(
+            call(MetaBuiltin::ToUpper, vec![text("harness")]).expect("upper ascii"),
+            MetaValue::Str("HARNESS".to_string())
+        );
+        assert_eq!(
+            call(MetaBuiltin::ToUpper, vec![text("caf\u{e9}")]).expect("upper utf8"),
+            MetaValue::Str("CAF\u{c9}".to_string())
+        );
+        for builtin in [
+            MetaBuiltin::Trim,
+            MetaBuiltin::ToLower,
+            MetaBuiltin::ToUpper,
+        ] {
+            let error = call(builtin, vec![MetaExpr::Int(1)]).unwrap_err();
+            assert!(matches!(error, MetaError::TypeMismatch { .. }));
+            assert!(error.render().contains(builtin.as_str()));
+            let error = call(builtin, vec![text("a"), text("b")]).unwrap_err();
+            assert!(matches!(
+                error,
+                MetaError::ArityMismatch {
+                    builtin: name,
+                    expected: 1,
+                    actual: 2,
+                    ..
+                } if name == builtin.as_str()
+            ));
+        }
     }
 
     #[test]
@@ -5236,6 +5321,18 @@ mod tests {
                     ]),
                     MetaExpr::Str(",".to_string()),
                 ],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::Trim,
+                args: vec![MetaExpr::Str(" a ".to_string())],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::ToLower,
+                args: vec![MetaExpr::Str("A".to_string())],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::ToUpper,
+                args: vec![MetaExpr::Str("a".to_string())],
             },
             MetaExpr::Syntax(Box::new(syntax.clone())),
             MetaExpr::Splice {

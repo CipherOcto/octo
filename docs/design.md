@@ -771,6 +771,12 @@ explicit `E0001` diagnostic and keeps user type names program-global
   separator returning `Str` (empty list returns `""`, non-`Str` elements are
   deterministic type errors); both keep arity checked before arguments and
   the `octo-meta-expr-v1` decoder accepts both spellings.
+- Meta string normalization builtins (D490): `trim` strips leading and
+  trailing Unicode whitespace from a `Str` operand, `to_lower` applies
+  Unicode lowercase mapping, and `to_upper` applies Unicode uppercase
+  mapping, all arity-one returning `Str` with arity checked before arguments
+  and deterministic `ArityMismatch`/`TypeMismatch` diagnostics; the
+  `octo-meta-expr-v1` decoder accepts all three spellings.
 - Structured data-parallel map (D115): builtin
   `parallel_map(worker, count) -> List[Int]`, where `parallel_map` is a
   reserved top-level name and the first argument must be an unqualified

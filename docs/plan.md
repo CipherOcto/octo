@@ -1346,7 +1346,8 @@ semantics, tests, and measurements.
      deterministic differential fuzzing from seventeen to eighteen families
      with a `booleans` generator covering boolean operators, short-circuit
      side effects, comparison chains, `if`/`elif`/`else` classification, and
-     compound-condition loops.
+     compound-condition loops, and D490 adds `trim`/`to_lower`/`to_upper`
+     meta string normalization builtins.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

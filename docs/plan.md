@@ -1391,7 +1391,8 @@ semantics, tests, and measurements.
      meta builtins to `List` operands, and D520 extends attribute syntax to
      trait method signatures and impl methods, and D521 adds
      `method_attribute_names` and `method_attribute_args` meta
-     declaration-metadata queries.
+     declaration-metadata queries, and D522 adds `last_index_of` pure meta
+     builtin.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

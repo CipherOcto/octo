@@ -2477,6 +2477,7 @@ pub enum MetaBuiltin {
     StartsWith,
     EndsWith,
     IndexOf,
+    LastIndexOf,
     Replace,
     Split,
     Join,
@@ -2517,6 +2518,7 @@ impl MetaBuiltin {
             MetaBuiltin::StartsWith => "starts_with",
             MetaBuiltin::EndsWith => "ends_with",
             MetaBuiltin::IndexOf => "index_of",
+            MetaBuiltin::LastIndexOf => "last_index_of",
             MetaBuiltin::Replace => "replace",
             MetaBuiltin::Split => "split",
             MetaBuiltin::Join => "join",
@@ -2574,6 +2576,7 @@ impl MetaBuiltin {
             | MetaBuiltin::StartsWith
             | MetaBuiltin::EndsWith
             | MetaBuiltin::IndexOf
+            | MetaBuiltin::LastIndexOf
             | MetaBuiltin::Split
             | MetaBuiltin::Join
             | MetaBuiltin::Repeat
@@ -2886,6 +2889,7 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "starts_with" => Ok(MetaBuiltin::StartsWith),
         "ends_with" => Ok(MetaBuiltin::EndsWith),
         "index_of" => Ok(MetaBuiltin::IndexOf),
+        "last_index_of" => Ok(MetaBuiltin::LastIndexOf),
         "replace" => Ok(MetaBuiltin::Replace),
         "split" => Ok(MetaBuiltin::Split),
         "join" => Ok(MetaBuiltin::Join),
@@ -3746,6 +3750,22 @@ impl<'a> MetaEvaluator<'a> {
                         .type_error("`index_of` requires two Str operands or a List and a value")),
                 }
             }
+            MetaBuiltin::LastIndexOf => match (&values[0], &values[1]) {
+                (MetaValue::Str(text), MetaValue::Str(needle)) => Ok(MetaValue::Int(
+                    text.rfind(needle.as_str())
+                        .map(|offset| i64::try_from(offset).unwrap_or(i64::MAX))
+                        .unwrap_or(-1),
+                )),
+                (MetaValue::List(items), needle) => Ok(MetaValue::Int(
+                    items
+                        .iter()
+                        .rposition(|item| item == needle)
+                        .map(|index| i64::try_from(index).unwrap_or(i64::MAX))
+                        .unwrap_or(-1),
+                )),
+                _ => Err(self
+                    .type_error("`last_index_of` requires two Str operands or a List and a value")),
+            },
             MetaBuiltin::Replace => match (&values[0], &values[1], &values[2]) {
                 (MetaValue::Str(text), MetaValue::Str(from), MetaValue::Str(to)) => {
                     if from.is_empty() {
@@ -5468,6 +5488,116 @@ mod tests {
         .unwrap_err();
         assert!(matches!(error, MetaError::Limit { .. }));
         assert!(error.render().contains("memory_cells"));
+    }
+
+    #[test]
+    fn meta_last_index_of_builtin() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let text = |value: &str| MetaExpr::Str(value.to_string());
+        let list = |items: Vec<MetaExpr>| MetaExpr::List(items);
+        assert_eq!(
+            call(
+                MetaBuiltin::LastIndexOf,
+                vec![text("abracadabra"), text("bra")]
+            )
+            .expect("last substring index"),
+            MetaValue::Int(8)
+        );
+        assert_eq!(
+            call(MetaBuiltin::LastIndexOf, vec![text("abc"), text("zzz")])
+                .expect("missing substring"),
+            MetaValue::Int(-1)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::LastIndexOf,
+                vec![text("abracadabra"), text("")]
+            )
+            .expect("empty needle"),
+            MetaValue::Int(11)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::LastIndexOf,
+                vec![text("caf\u{e9}"), text("\u{e9}")]
+            )
+            .expect("utf8 byte offset"),
+            MetaValue::Int(3)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::LastIndexOf,
+                vec![
+                    list(vec![
+                        MetaExpr::Int(5),
+                        MetaExpr::Int(6),
+                        MetaExpr::Int(7),
+                        MetaExpr::Int(6),
+                    ]),
+                    MetaExpr::Int(6),
+                ]
+            )
+            .expect("last list index"),
+            MetaValue::Int(3)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::LastIndexOf,
+                vec![list(vec![MetaExpr::Int(5)]), MetaExpr::Int(9)]
+            )
+            .expect("list miss"),
+            MetaValue::Int(-1)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::LastIndexOf,
+                vec![list(Vec::new()), MetaExpr::Int(1)]
+            )
+            .expect("empty list"),
+            MetaValue::Int(-1)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::LastIndexOf,
+                vec![list(vec![text("a"), text("b"), text("a")]), text("a"),]
+            )
+            .expect("string list last"),
+            MetaValue::Int(2)
+        );
+        assert_eq!(
+            call(
+                MetaBuiltin::LastIndexOf,
+                vec![
+                    list(vec![
+                        MetaExpr::Bool(false),
+                        MetaExpr::Bool(true),
+                        MetaExpr::Bool(true),
+                    ]),
+                    MetaExpr::Bool(true),
+                ]
+            )
+            .expect("bool list last"),
+            MetaValue::Int(2)
+        );
+        let error = call(
+            MetaBuiltin::LastIndexOf,
+            vec![MetaExpr::Int(1), MetaExpr::Int(1)],
+        )
+        .unwrap_err();
+        assert!(matches!(error, MetaError::TypeMismatch { .. }));
+        assert!(error.render().contains("last_index_of"));
+        let error = call(MetaBuiltin::LastIndexOf, vec![text("a")]).unwrap_err();
+        assert!(matches!(
+            error,
+            MetaError::ArityMismatch {
+                builtin,
+                expected: 2,
+                actual: 1,
+                ..
+            } if builtin == "last_index_of"
+        ));
     }
 
     #[test]
@@ -7783,6 +7913,13 @@ mod tests {
                 args: vec![
                     MetaExpr::Str("harness".to_string()),
                     MetaExpr::Str("ness".to_string()),
+                ],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::LastIndexOf,
+                args: vec![
+                    MetaExpr::Str("harness".to_string()),
+                    MetaExpr::Str("ss".to_string()),
                 ],
             },
             MetaExpr::Builtin {

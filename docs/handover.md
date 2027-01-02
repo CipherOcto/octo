@@ -595,7 +595,8 @@ extends `starts_with`/`ends_with` pure meta builtins to `List` operands, and
 D520 extends attribute syntax to trait method signatures and impl methods
 while keeping resolver `E0001` rejection, and D521 adds
 `method_attribute_names`/`method_attribute_args` meta declaration-metadata
-queries, with no language or semantic change.
+queries, and D522 adds `last_index_of` pure meta builtin, with no language
+or semantic change.
 
 The canonical pipeline is:
 
@@ -609,7 +610,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D521 suite):
+Measured on the current host (2027-01-01, current D522 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -629,7 +630,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 695 |
+| compiler unit tests | 696 |
 | UI cases | 205 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -826,9 +827,10 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   substrings and `concat` to `Str` pairs, and D516 adds `first`/`last`
   (first/last List element or Str character; empty reports
   `IndexOutOfBounds`), and D519 extends `starts_with`/`ends_with` to `List`
-  structural prefix/suffix matching. Keep the closed
-  `MetaDeclField` set and capability behavior stable when adding syntax values
-  or quote/splice.
+  structural prefix/suffix matching, and D522 adds `last_index_of` (last Str
+  byte offset or List element index; `-1` when absent; empty needle byte
+  length). Keep the closed `MetaDeclField` set and capability behavior stable
+  when adding syntax values or quote/splice.
 - **Meta evaluator budgets are deterministic (D460):** `evaluate_meta`
   interprets `MetaExpr` over `MetaValue` with checked 64-bit arithmetic and
   short-circuit `and`/`or`; `steps`, `memory_cells`, `output_nodes`, and
@@ -3947,10 +3949,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D521 is the latest recorded slice (`method_attribute_names`/
-`method_attribute_args` meta declaration-metadata queries returning ordered
-per-method attribute names and canonical argument spellings for traits and
-impls), following D520 (trait method signature and impl method attribute
+D522 is the latest recorded slice (`last_index_of` pure meta builtin
+returning the last matching `Str` byte offset or `List` element index, or
+`-1` when absent, with empty needles returning byte length), following D521
+(`method_attribute_names`/`method_attribute_args` meta declaration-metadata
+queries returning ordered per-method attribute names and canonical argument
+spellings for traits and impls), following D520 (trait method signature and
+impl method attribute
 syntax parsed, formatted, outlined/shown, reflected in declaration metadata,
 and rejected with `E0001` at resolve time), following D519
 (`starts_with`/`ends_with` pure meta builtin extensions to `List` operands

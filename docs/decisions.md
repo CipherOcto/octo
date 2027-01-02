@@ -23728,3 +23728,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 695 passing; `meta::tests::meta_declaration_queries_respect_schema_and_visibility_capability` now covers trait and impl method attributes (including args), empty lists for methodless and absent declarations, and the canonical round-trip expression list includes both new fields.
 - **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` meta declaration-metadata paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` metadata-query bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D522 — Meta `last_index_of` builtin — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add the closed pure meta builtin `last_index_of` with arity 2: two `Str` operands return the last byte offset of the needle or `-1` (empty needle returns the byte length), and a `List` plus any value returns the last structurally equal element index or `-1`.
+  - Keep arity-before-arguments checking, deterministic `TypeMismatch`/`ArityMismatch` diagnostics with eval stacks, and canonical `octo-meta-expr-v1` encoding/decoding in sync through `MetaBuiltin::as_str` and `decode_meta_builtin`.
+  - No source syntax, evaluator budget, or compiler pipeline change is added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds the `MetaBuiltin::LastIndexOf` variant, name/decode/arity arms, the `eval_builtin` reverse Str/List search arm, a canonical round-trip entry, and a dedicated evaluator unit test.
+- **Tests:** compiler unit tests 696 passing with new `meta_last_index_of_builtin` covering repeated Str and UTF-8 byte offsets, missing/empty needles, repeated Int/Str/Bool list elements, misses, empty lists, type errors, and arity errors; devtool count assertion updated.
+- **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` pure meta builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

@@ -141,8 +141,11 @@
   memory cells), `zip` (two equal-length Lists to a List of two-element
   Tuples in order; unequal lengths are type errors; prechecks predicted
   memory cells), `clamp` (Int bounded to `[lo, hi]` with `lo <= hi`), and
-  `sign` (-1/0/1 for negative/zero/positive Int), and `first`/`last` (first
-  or last List element or Str character; empty is `IndexOutOfBounds`). Check
+  `sign` (-1/0/1 for negative/zero/positive Int), `first`/`last` (first
+  or last List element or Str character; empty is `IndexOutOfBounds`), and
+  `last_index_of` (two Str last byte offset or `-1` with empty needle byte
+  length; List plus any value using structural equality, last index or
+  `-1`). Check
   arity before
   evaluating
   arguments; keep error variants/eval stacks deterministic and extend the

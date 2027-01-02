@@ -660,6 +660,11 @@ explicit `E0001` diagnostic and keeps user type names program-global
   second operand, and `index_of` also returns the first matching `List` element
   index (or `-1`); `Str` substring/byte-offset behavior and
   arity-before-arguments checking stay unchanged.
+- Pure meta reverse search builtin (D522): `last_index_of` returns the last
+  matching `List` element index or the last `Str` byte offset (or `-1` when
+  absent), with an empty `Str` needle returning the byte length; `List`
+  elements compare by structural equality and arity/type diagnostics keep
+  deterministic eval stacks.
 - Pure meta list sorting builtin (D507): `sort` returns a new ascending
   `List` for homogeneous `Int`, `Bool` (`false` before `true`), or `Str`
   (UTF-8 byte order) operands after predicting result `memory_cells`

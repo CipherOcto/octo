@@ -633,7 +633,12 @@ explicit `E0001` diagnostic and keeps user type names program-global
   digits only), reporting deterministic `TypeMismatch` for malformed spellings
   and `ArithmeticOverflow` for out-of-range values. Both keep
   arity-before-arguments checking and deterministic diagnostics with eval
-  stacks.
+  stacks. A repository-only `octo-dev meta-eval <file> <expression>
+  [--private]` command (D500) decodes one canonical `octo-meta-expr-v1`
+  expression, evaluates it against the file's reflection schema with the
+  default deterministic budgets, and prints deterministic `schema:`,
+  `module:`, `private:`, and canonical `value:` lines without source syntax
+  or compiler pipeline hooks.
 - Typed meta syntax values (D463): `MetaSyntax { kind, provenance, binders,
   spans }` carries closed `MetaSyntaxKind` values (`Decl`/`Field`/`Variant`/
   `Method`/`Expr`/`Type`), `MetaSyntaxProvenance` distinguishing definition

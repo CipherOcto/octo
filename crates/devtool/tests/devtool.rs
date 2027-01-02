@@ -427,6 +427,91 @@ order=base,mid,top,app
 }
 
 #[test]
+fn meta_eval_command_evaluates_canonical_expressions() {
+    use octo_compiler::meta::{MetaBuiltin, MetaDeclField, MetaExpr, MetaValue};
+
+    let run = |args: &[&str]| dev().args(args).output().expect("meta-eval starts");
+    let builtin = MetaExpr::Builtin {
+        builtin: MetaBuiltin::Len,
+        args: vec![MetaExpr::List(Vec::new())],
+    };
+    let builtin_text = builtin.encode_canonical();
+    let output = run(&["meta-eval", "tests/ui/ir_const/input.octo", &builtin_text]);
+    assert_success_no_stderr(&output, "meta-eval");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!(
+            "schema: octo-reflect-v1\nmodule: <implicit>\nprivate: false\nvalue: {}\n",
+            MetaValue::Int(0).encode_canonical()
+        )
+    );
+
+    let query = MetaExpr::Decl {
+        name: "main".to_string(),
+        kind: None,
+        field: MetaDeclField::Exists,
+    };
+    let query_text = query.encode_canonical();
+    let public = run(&["meta-eval", "tests/ui/ir_const/input.octo", &query_text]);
+    assert_success_no_stderr(&public, "meta-eval public");
+    assert_eq!(
+        String::from_utf8_lossy(&public.stdout),
+        format!(
+            "schema: octo-reflect-v1\nmodule: <implicit>\nprivate: false\nvalue: {}\n",
+            MetaValue::Bool(false).encode_canonical()
+        )
+    );
+    let private = run(&[
+        "meta-eval",
+        "--private",
+        "tests/ui/ir_const/input.octo",
+        &query_text,
+    ]);
+    assert_success_no_stderr(&private, "meta-eval private");
+    assert_eq!(
+        String::from_utf8_lossy(&private.stdout),
+        format!(
+            "schema: octo-reflect-v1\nmodule: <implicit>\nprivate: true\nvalue: {}\n",
+            MetaValue::Bool(true).encode_canonical()
+        )
+    );
+
+    let again = run(&["meta-eval", "tests/ui/ir_const/input.octo", &builtin_text]);
+    assert_eq!(output.stdout, again.stdout);
+
+    let malformed = run(&["meta-eval", "tests/ui/ir_const/input.octo", "bogus"]);
+    assert_eq!(malformed.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&malformed.stderr).starts_with("error: "));
+
+    let type_error = MetaExpr::Builtin {
+        builtin: MetaBuiltin::Abs,
+        args: vec![MetaExpr::Str("x".to_string())],
+    };
+    let failed = run(&[
+        "meta-eval",
+        "tests/ui/ir_const/input.octo",
+        &type_error.encode_canonical(),
+    ]);
+    assert_eq!(failed.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(stderr.contains("meta evaluation type error"));
+    assert!(stderr.contains("abs"));
+
+    let missing = run(&["meta-eval", "tests/missing/input.octo", &builtin_text]);
+    assert_eq!(missing.status.code(), Some(1));
+
+    for args in [
+        vec!["meta-eval"],
+        vec!["meta-eval", "tests/ui/ir_const/input.octo"],
+        vec!["meta-eval", "a", "b", "c"],
+        vec!["meta-eval", "--unknown", "a", "b"],
+    ] {
+        let output = dev().args(&args).output().expect("dev starts");
+        assert_eq!(output.status.code(), Some(2), "args {args:?}");
+    }
+}
+
+#[test]
 fn callers_and_reaching_tests_are_deterministic_queries() {
     let callers = dev()
         .args(["callers", "tests/run/place_assign/input.octo", "reset"])

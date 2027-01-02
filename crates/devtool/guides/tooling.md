@@ -32,7 +32,10 @@
   prints a deterministic single-file module map without following imports,
   `show <file> <name>` prints one declaration's detail, `reflect <file>`
   prints the canonical `octo-reflect-v1` declaration-metadata schema dump with
-  its deterministic digest without following imports (D459), and `deps <file>`
+  its deterministic digest without following imports (D459), `meta-eval <file>
+  <expr> [--private]` evaluates one canonical `octo-meta-expr-v1` expression
+  against that schema with default deterministic budgets and prints
+  `schema:`/`module:`/`private:`/`value:` lines (D500), and `deps <file>`
   prints transitive imports in dependency order with repository-relative paths
   and fails on import cycles (D387); `callers <file> <name>` prints sorted
   single-file syntactic call sites for exact callable names, `Type.method`

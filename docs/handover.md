@@ -565,8 +565,9 @@ declaration-metadata queries, and D496 adds
 `attribute_args`/`variant_field_types` meta declaration-metadata queries, and
 D497 adds `method_type_params`/`method_param_names`/`method_param_types`/
 `method_rets` meta declaration-metadata queries, and D498 adds `repeat` and
-`is_empty` pure meta builtins, and D499 adds `chars` and `parse_int` pure
-meta builtins, with no language or semantic change.
+`is_empty` pure meta builtins, D499 adds `chars` and `parse_int` pure meta
+builtins, and D500 adds the repository-only `octo-dev meta-eval` canonical
+expression inspection command, with no language or semantic change.
 
 The canonical pipeline is:
 
@@ -580,7 +581,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D499 suite):
+Measured on the current host (2027-01-01, current D500 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -784,7 +785,11 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   and declared attributes, never function/test bodies, constant expressions,
   or contract clauses. Declarations are ordered by source span. Keep
   `octo-dev reflect` output deterministic and update the digest snapshot when
-  the schema version changes deliberately.
+  the schema version changes deliberately. `octo-dev meta-eval <file> <expr>
+  [--private]` decodes one canonical `octo-meta-expr-v1` expression, evaluates
+  it against that schema with default `MetaLimits`, and prints deterministic
+  `schema:`/`module:`/`private:`/`value:` lines (D500); decode and evaluation
+  failures exit 1 with rendered diagnostics and usage errors exit 2.
 - **Attributes are syntax-only until C2 (D458):** `@name`/`@name(args)` on
   top-level declarations, struct fields, or enum variants must be parsed by
   the lexer/parser, formatted, outlined/shown, and rejected with `E0001` by
@@ -3869,10 +3874,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D499 is the latest recorded slice (`chars`/`parse_int` pure meta builtins
-with ordered single-character splitting, signed decimal parsing, deterministic
-type/overflow diagnostics, and arity-before-arguments checking), following
-D498 (`repeat`/`is_empty` pure meta builtins with arity-before-arguments
+D500 is the latest recorded slice (repository-only `octo-dev meta-eval <file>
+<expr> [--private]` canonical `octo-meta-expr-v1` evaluation command with
+schema-context evaluation, deterministic `schema:`/`module:`/`private:`/
+`value:` output, and exit-1/exit-2 diagnostics), following D499
+(`chars`/`parse_int` pure meta builtins with ordered single-character
+splitting, signed decimal parsing, deterministic type/overflow diagnostics,
+and arity-before-arguments checking), following D498 (`repeat`/`is_empty` pure meta builtins with arity-before-arguments
 checking, predicted `memory_cells` guarding for string repetition, and
 deterministic diagnostics), following D497
 (`method_type_params`/`method_param_names`/`method_param_types`/`method_rets`

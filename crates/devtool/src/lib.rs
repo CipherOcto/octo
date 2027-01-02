@@ -641,6 +641,35 @@ pub fn reflect_file(root: &Path, target: &str) -> Result<String, String> {
     ))
 }
 
+/// Deterministic pure meta evaluation for one source file and canonical
+/// expression (D500).
+pub fn meta_eval_file(
+    root: &Path,
+    target: &str,
+    expression: &str,
+    private_declarations: bool,
+) -> Result<String, String> {
+    let (_, program) = read_parse_target(root, target)?;
+    let module = program.module.as_ref().map(|decl| decl.name.as_str());
+    let schema = meta::reflect_program(&program, module);
+    let expr = meta::MetaExpr::decode_canonical(expression).map_err(|error| error.render())?;
+    let context = meta::MetaContext {
+        schema: Some(&schema),
+        capabilities: meta::MetaCapabilities {
+            private_declarations,
+        },
+    };
+    let value = meta::evaluate_meta_with_context(&expr, &context, meta::MetaLimits::default())
+        .map_err(|error| error.render())?;
+    Ok(format!(
+        "schema: {}\nmodule: {}\nprivate: {}\nvalue: {}\n",
+        meta::REFLECTION_SCHEMA_VERSION,
+        module.unwrap_or("<implicit>"),
+        private_declarations,
+        value.encode_canonical(),
+    ))
+}
+
 fn normalize_import_path(path: &Path) -> PathBuf {
     use std::path::Component;
     let mut out = PathBuf::new();

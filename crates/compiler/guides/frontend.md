@@ -113,7 +113,10 @@
   `parse_int` (signed decimal Str to Int; malformed spellings are type errors,
   out-of-range values are `ArithmeticOverflow`). Check arity before evaluating
   arguments; keep error variants/eval stacks deterministic and extend the
-  builtin set only with a recorded C2.2 decision.
+  builtin set only with a recorded C2.2 decision. Repository-only
+  `octo-dev meta-eval <file> <expr> [--private]` evaluates a canonical
+  `octo-meta-expr-v1` expression against the file's reflection schema with
+  default limits and deterministic output (D500).
 - **Meta syntax hygiene is deterministic (D463):** `MetaSyntax` carries
   `MetaSyntaxKind`, `MetaSyntaxProvenance` (`DefinitionSite`/`CallSite`/
   `Expansion(n)`), `MetaSyntaxBinder` origins, and spans; `MetaHygiene`

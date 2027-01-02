@@ -23487,3 +23487,13 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 679 passing (`meta_chars_and_parse_int_builtins` covers empty/ASCII/UTF-8 splitting, signed/min/max decimal parsing, malformed spellings, overflow, type/arity errors, and canonical expression round-trip decoding for both builtins).
 - **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` pure meta builtins paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D500 — Repository-only `octo-dev meta-eval` canonical expression inspection — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add repository-only `octo-dev meta-eval <file> <expr> [--private]`: parse one source file into its `octo-reflect-v1` schema, decode the canonical `octo-meta-expr-v1` expression, and evaluate it with `MetaLimits::default()` and `MetaContext` (private declarations only with `--private`).
+  - Print deterministic `schema:`, `module:`, `private:`, and canonical `value:` lines and exit 0; decode/evaluation/parse failures exit 1 with rendered diagnostics and usage errors exit 2. No public `octo` CLI flag, source syntax, or compiler pipeline hook is added.
+- **Implementation:** `crates/devtool/src/lib.rs` gains `meta_eval_file`, and `crates/devtool/src/main.rs` wires the command, help line, option parsing, and diagnostics.
+- **Tests:** new devtool integration test `meta_eval_command_evaluates_canonical_expressions` covers builtin evaluation, public versus `--private` declaration queries, deterministic repeat runs, malformed-expression and evaluation-error exit 1 diagnostics, missing-file exit 1, and usage exit 2; `octo-dev --test devtool` passes 19 tests.
+- **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` meta builtins paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `crates/devtool/guides/tooling.md` command summary, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

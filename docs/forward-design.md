@@ -3393,6 +3393,8 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    `method_rets` declaration-metadata queries.
    D498 adds `repeat` and `is_empty` pure meta builtins.
    D499 adds `chars` and `parse_int` pure meta builtins.
+   D500 adds the repository-only `octo-dev meta-eval` canonical expression
+   inspection command.
    Quote/splice host expansion and compiler pipeline cache wiring remain
    pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree

@@ -3430,6 +3430,7 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    declaration-metadata queries.
    D522 adds `last_index_of` pure meta builtin.
    D523 adds `count` pure meta builtin.
+   D524 adds `minimum` and `maximum` pure meta builtins.
    Quote/splice host expansion and compiler pipeline cache wiring remain
    pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree

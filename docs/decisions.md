@@ -23750,3 +23750,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 697 passing with new `meta_count_builtin` covering non-overlapping Str matches, empty/missing needles, UTF-8 matches, repeated Int/Str/Bool list elements, empty/missing lists, type errors, and arity errors; devtool count assertion updated.
 - **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` pure meta builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D524 — Meta `minimum` and `maximum` list builtins — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add the closed pure meta builtins `minimum` and `maximum` with arity 1 over a `List[Int]` operand, returning the minimum or maximum `Int` value.
+  - Empty lists report deterministic `IndexOutOfBounds { index: 0, len: 0 }`; non-list or non-Int element operands report `TypeMismatch` diagnostics naming the builtin with eval stacks, with arity checked before arguments.
+  - Keep canonical `octo-meta-expr-v1` encoding/decoding in sync through `MetaBuiltin::as_str` and `decode_meta_builtin`; no source syntax, evaluator budget, or compiler pipeline change is added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds the `MetaBuiltin::Minimum`/`MetaBuiltin::Maximum` variants, name/decode/arity arms, the shared `eval_builtin` Int-list extremum arm, canonical round-trip entries, and a dedicated evaluator unit test.
+- **Tests:** compiler unit tests 698 passing with new `meta_minimum_and_maximum_list_builtins` covering unsorted/negative lists, single elements, empty lists, non-Int elements, non-list operands, and arity errors; devtool count assertion updated.
+- **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` pure meta builtins section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

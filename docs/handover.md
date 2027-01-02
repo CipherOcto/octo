@@ -596,7 +596,8 @@ D520 extends attribute syntax to trait method signatures and impl methods
 while keeping resolver `E0001` rejection, and D521 adds
 `method_attribute_names`/`method_attribute_args` meta declaration-metadata
 queries, and D522 adds `last_index_of` pure meta builtin, and D523 adds
-`count` pure meta builtin, with no language or semantic change.
+`count` pure meta builtin, and D524 adds `minimum`/`maximum` pure meta
+builtins, with no language or semantic change.
 
 The canonical pipeline is:
 
@@ -610,7 +611,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D523 suite):
+Measured on the current host (2027-01-01, current D524 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -630,7 +631,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 697 |
+| compiler unit tests | 698 |
 | UI cases | 205 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -830,9 +831,10 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   structural prefix/suffix matching, and D522 adds `last_index_of` (last Str
   byte offset or List element index; `-1` when absent; empty needle byte
   length), and D523 adds `count` (non-overlapping Str substring count with
-  empty needle `0`; structurally equal List element count). Keep the closed
-  `MetaDeclField` set and capability behavior stable when adding syntax values
-  or quote/splice.
+  empty needle `0`; structurally equal List element count), and D524 adds
+  `minimum`/`maximum` (List of Int extremes; empty reports
+  `IndexOutOfBounds`). Keep the closed `MetaDeclField` set and capability
+  behavior stable when adding syntax values or quote/splice.
 - **Meta evaluator budgets are deterministic (D460):** `evaluate_meta`
   interprets `MetaExpr` over `MetaValue` with checked 64-bit arithmetic and
   short-circuit `and`/`or`; `steps`, `memory_cells`, `output_nodes`, and
@@ -3951,9 +3953,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D523 is the latest recorded slice (`count` pure meta builtin returning the
-number of non-overlapping `Str` substring matches or structurally equal
-`List` elements), following D522 (`last_index_of` pure meta builtin returning
+D524 is the latest recorded slice (`minimum`/`maximum` pure meta builtins
+returning the minimum or maximum Int of a `List[Int]` operand, reporting
+`IndexOutOfBounds` on empty lists and deterministic `TypeMismatch`
+diagnostics), following D523 (`count` pure meta builtin returning the number
+of non-overlapping `Str` substring matches or structurally equal `List`
+elements), following D522 (`last_index_of` pure meta builtin returning
 the last matching `Str` byte offset or `List` element index, or `-1` when
 absent, with empty needles returning byte length), following D521
 (`method_attribute_names`/`method_attribute_args` meta declaration-metadata

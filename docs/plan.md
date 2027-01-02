@@ -1392,7 +1392,8 @@ semantics, tests, and measurements.
      trait method signatures and impl methods, and D521 adds
      `method_attribute_names` and `method_attribute_args` meta
      declaration-metadata queries, and D522 adds `last_index_of` pure meta
-     builtin, and D523 adds `count` pure meta builtin.
+     builtin, and D523 adds `count` pure meta builtin, and D524 adds
+     `minimum` and `maximum` pure meta builtins.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

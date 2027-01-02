@@ -924,6 +924,7 @@ fn differential_fuzz_covers_traits_and_patterns_families() {
         "octo-fuzz-v1:59:0:operators:3",
         "octo-fuzz-v1:59:0:refs:3",
         "octo-fuzz-v1:59:0:recursion:3",
+        "octo-fuzz-v1:59:0:booleans:3",
     ] {
         let first = dev()
             .args(["differential-fuzz", "--replay", token])

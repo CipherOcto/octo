@@ -1342,7 +1342,11 @@ semantics, tests, and measurements.
      sixteen to seventeen families with a `recursion` generator covering
      self-recursive contract-annotated functions, ref-list recursive
      traversal, accumulator recursion, and alternating-sign recursion, and
-     D488 adds `split`/`join` meta string builtins.
+     D488 adds `split`/`join` meta string builtins, and D489 expands
+     deterministic differential fuzzing from seventeen to eighteen families
+     with a `booleans` generator covering boolean operators, short-circuit
+     side effects, comparison chains, `if`/`elif`/`else` classification, and
+     compound-condition loops.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module

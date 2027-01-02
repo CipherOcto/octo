@@ -23363,3 +23363,15 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 676 passing (new `meta_string_split_and_join_builtins_round_trip` covers empty-field/empty-separator/empty-input/UTF-8 splits, empty/single/multi joins, and arity/type rejections and rendering, with canonical expression round-trip coverage extended to both builtins).
 - **Non-goals kept:** no source syntax, resolver acceptance of attributes, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` meta-string-split-join-builtins paragraph, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` working invariant, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D489 — Booleans differential fuzz family — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add an eighteenth deterministic differential-fuzz family `booleans` (salt `0x2468_ace0_1357_9bdf`) across levels 0–3.
+  - Cover `and`/`or`/`not`/equality truth tables, short-circuit side effects tracked through a `mut ref` counter struct, implication/xor/same helpers, `if`/`elif`/`else` sign classification with parity checks, nested boolean flags, and compound-condition `while` loops with small literal operands.
+  - Keep `octo-fuzz-v1` replay tokens (`octo-fuzz-v1:59:0:booleans:3`), level-scoped source growth, the unknown-family error list, and the `differential`/`differential-fuzz` replay suites in sync.
+  - No language, pipeline, backend, ABI, or CLI behavior change.
+- **Implementation:** `crates/devtool/src/lib.rs` adds `FuzzFamily::Booleans`, its salt/name/dispatch/error-list entries, and `generate_booleans_family`; `crates/devtool/tests/devtool.rs` adds the replay token.
+- **Tests:** devtool integration suite green (new `octo-fuzz-v1:59:0:booleans:3` replay across engines plus existing seventeen families), compiler unit tests unchanged at 676, and the workspace/Clang matrix gates green.
+- **Non-goals kept:** no new language syntax, proof/optimizer change, backend/ABI change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/forward-design.md` §14 C10.3 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, fuzz-family pitfall, and immediate next slice, `crates/devtool/guides/tooling.md` family list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

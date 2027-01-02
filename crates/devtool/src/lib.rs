@@ -1808,10 +1808,11 @@ enum FuzzFamily {
     Operators,
     Refs,
     Recursion,
+    Booleans,
 }
 
 impl FuzzFamily {
-    const ALL: [FuzzFamily; 17] = [
+    const ALL: [FuzzFamily; 18] = [
         FuzzFamily::Scalar,
         FuzzFamily::Structs,
         FuzzFamily::Enums,
@@ -1829,6 +1830,7 @@ impl FuzzFamily {
         FuzzFamily::Operators,
         FuzzFamily::Refs,
         FuzzFamily::Recursion,
+        FuzzFamily::Booleans,
     ];
 
     fn name(self) -> &'static str {
@@ -1850,6 +1852,7 @@ impl FuzzFamily {
             FuzzFamily::Operators => "operators",
             FuzzFamily::Refs => "refs",
             FuzzFamily::Recursion => "recursion",
+            FuzzFamily::Booleans => "booleans",
         }
     }
 
@@ -1876,6 +1879,7 @@ impl FuzzFamily {
             FuzzFamily::Operators => 0xffff_ffff_ffff_ffff,
             FuzzFamily::Refs => 0xabcd_abcd_abcd_abcd,
             FuzzFamily::Recursion => 0x1234_5678_9abc_def0,
+            FuzzFamily::Booleans => 0x2468_ace0_1357_9bdf,
         }
     }
 }
@@ -1918,7 +1922,7 @@ impl FuzzCase {
             .map_err(|_| format!("invalid fuzz replay index `{}` in `{token}`", parts[2]))?;
         let family = FuzzFamily::parse(parts[3]).ok_or_else(|| {
             format!(
-                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel, nested, strings, tuples, vectors, loops, operators, refs, recursion)",
+                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel, nested, strings, tuples, vectors, loops, operators, refs, recursion, booleans)",
                 parts[3]
             )
         })?;
@@ -2267,6 +2271,7 @@ fn generate_case_source(case: &FuzzCase) -> String {
         FuzzFamily::Operators => generate_operator_family(&mut rng, case.level),
         FuzzFamily::Refs => generate_refs_family(&mut rng, case.level),
         FuzzFamily::Recursion => generate_recursion_family(&mut rng, case.level),
+        FuzzFamily::Booleans => generate_booleans_family(&mut rng, case.level),
     }
 }
 
@@ -2896,6 +2901,56 @@ fn generate_recursion_family(rng: &mut FuzzRng, level: u32) -> String {
         let _ = writeln!(
             out,
             "    print(alternating(b, 1))\n    print(total_len(xs, 1))"
+        );
+    }
+    out
+}
+
+fn generate_booleans_family(rng: &mut FuzzRng, level: u32) -> String {
+    let x = rng.below(9) + 1;
+    let y = rng.below(9) + 1;
+    let z = rng.below(9) + 1;
+    let left = if rng.below(2) == 0 { "True" } else { "False" };
+    let right = if rng.below(2) == 0 { "True" } else { "False" };
+    let mut out = String::new();
+    out.push_str(
+        "struct Counter:\n    value: Int\n\ndef bump(c: mut ref Counter, result: Bool) -> Bool:\n    c.value = c.value + 1\n    return result\n\ndef combine(a: Bool, b: Bool) -> Bool:\n    return a and b\n\ndef either(a: Bool, b: Bool) -> Bool:\n    return a or b\n\ndef negate(a: Bool) -> Bool:\n    return not a\n",
+    );
+    if level >= 1 {
+        out.push_str(
+            "\ndef implies(a: Bool, b: Bool) -> Bool:\n    return (not a) or b\n\ndef xor(a: Bool, b: Bool) -> Bool:\n    return a != b\n\ndef same(a: Bool, b: Bool) -> Bool:\n    return a == b\n",
+        );
+    }
+    if level >= 2 {
+        out.push_str(
+            "\ndef sign_class(x: Int) -> Int:\n    if x < 0:\n        return -1\n    elif x == 0:\n        return 0\n    else:\n        return 1\n\ndef is_even(x: Int) -> Bool:\n    return x % 2 == 0\n\ndef check_all(x: Int, y: Int, c: mut ref Counter) -> Bool:\n    return bump(c, x < y) and (is_even(x) or bump(c, y > 0))\n",
+        );
+    }
+    if level >= 3 {
+        out.push_str(
+            "\ndef count_up(limit: Int, c: mut ref Counter) -> Int:\n    total = 0\n    while total < limit and c.value < 50:\n        total = total + 1\n        c.value = c.value + 1\n    return total\n\ndef nested_flag(x: Int, y: Int, a: Bool, b: Bool) -> Bool:\n    if a and x < y:\n        return not b\n    elif b or x == y:\n        return True\n    else:\n        return False\n",
+        );
+    }
+    let _ = writeln!(
+        out,
+        "def main():\n    x: Int = {x}\n    y: Int = {y}\n    z: Int = {z}\n    left: Bool = {left}\n    right: Bool = {right}\n    print(combine(left, right))\n    print(either(left, right))\n    print(negate(left))\n    print(left == right)\n    print(left != right)\n    c = Counter(0)\n    done = bump(c, False) and bump(c, True)\n    print(done)\n    print(c.value)\n    skipped = bump(c, True) or bump(c, False)\n    print(skipped)\n    print(c.value)"
+    );
+    if level >= 1 {
+        let _ = writeln!(
+            out,
+            "    print(implies(left, right))\n    print(implies(right, left))\n    print(xor(left, right))\n    print(same(left, left))"
+        );
+    }
+    if level >= 2 {
+        let _ = writeln!(
+            out,
+            "    print(sign_class(0 - x))\n    print(sign_class(0))\n    print(sign_class(x))\n    print(is_even(x))\n    print(is_even(x + y))\n    print(check_all(x, y, c))\n    print(c.value)"
+        );
+    }
+    if level >= 3 {
+        let _ = writeln!(
+            out,
+            "    print(count_up(x, c))\n    print(c.value)\n    print(nested_flag(x, y, left, right))\n    print(nested_flag(y, x, right, left))\n    print(nested_flag(z, z, left, right))"
         );
     }
     out
@@ -4707,6 +4762,7 @@ mod tests {
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:operators:3").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:refs:3").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:recursion:3").is_ok());
+        assert!(FuzzCase::parse("octo-fuzz-v1:1:0:booleans:3").is_ok());
         let error = FuzzCase::parse("octo-fuzz-v1:1:0:nope:2").unwrap_err();
         assert!(error.contains("traits, patterns"), "{error}");
     }

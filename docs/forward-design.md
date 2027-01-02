@@ -3480,6 +3480,10 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    D553 adds the `enumerate` pure meta builtin.
    D554 adds the `transpose` pure meta builtin.
    D555 adds the `intersperse` pure meta builtin.
+   D556 expands deterministic fuzzing from twenty-six to twenty-seven
+   families by adding the `methods` generator covering ref/mut-ref struct
+   methods, nested struct fields, method return values, and list-backed
+   method aggregation across levels 0–3.
    Quote/splice host expansion and compiler pipeline cache wiring remain
    pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree

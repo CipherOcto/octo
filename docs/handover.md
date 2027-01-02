@@ -634,7 +634,11 @@ D548 adds the `sort_desc` pure meta builtin, and D549 adds
 `rotate_left`/`rotate_right` pure meta builtins, and D552 adds
 `strip_prefix`/`strip_suffix` pure meta builtins, and D553 adds the
 `enumerate` pure meta builtin, and D554 adds the `transpose` pure meta
-builtin, and D555 adds the `intersperse` pure meta builtin,
+builtin, and D555 adds the `intersperse` pure meta builtin, and D556
+expands deterministic differential fuzzing from twenty-six to twenty-seven
+families with a `methods` generator covering ref/mut-ref struct methods,
+nested struct fields, method return values, and list-backed method
+aggregation,
 with no language or semantic change.
 
 The canonical pipeline is:
@@ -649,7 +653,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D555 suite):
+Measured on the current host (2027-01-01, current D556 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -3745,12 +3749,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   passed through `apply_constant_list_write`. Parameter-backed nested list
   element conflict shapes remain conservative `unknown`.
 - **Differential-fuzz families
-  (D405/D450/D451/D457/D464/D468/D471/D474/D478/D485/D487/D489/D491/D492/D506/D518/D525/D529/D536/D546):**
-  `FuzzFamily::ALL` now has twenty-six deterministic families (`scalar`,
+  (D405/D450/D451/D457/D464/D468/D471/D474/D478/D485/D487/D489/D491/D492/D506/D518/D525/D529/D536/D546/D556):**
+  `FuzzFamily::ALL` now has twenty-seven deterministic families (`scalar`,
   `structs`, `enums`, `generics`, `contracts`, `traits`, `patterns`,
   `aggregates`, `parallel`, `nested`, `strings`, `tuples`, `vectors`, `loops`,
   `operators`, `refs`, `recursion`, `booleans`, `constants`, `bindings`,
-  `comparisons`, `mixed`, `arithmetic`, `lists`, `ownership`, `control`);
+  `comparisons`, `mixed`, `arithmetic`, `lists`, `ownership`, `control`,
+  `methods`);
   keep
   generators valid for
   every level and seed, keep `octo-fuzz-v1` token parsing and the expanded
@@ -3777,8 +3782,10 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   chained mutating calls, counter swaps, and list element writes/swaps with
   small operands; the `control` generator (D546) covers nested conditionals,
   early returns, while-loop guards with break/continue, method-level branch
-  decisions, and counted predicate loops with small operands; the `recursion`
-  generator (D487) covers self-recursive
+  decisions, and counted predicate loops with small operands; the `methods`
+  generator (D556) covers ref/mut-ref struct methods, nested struct fields,
+  method return values, and list-backed method aggregation with small operands;
+  the `recursion` generator (D487) covers self-recursive
   contract-annotated functions (`sum_to`, `fib`, `gcd`, `power`), ref-list
   recursive traversal (`sum_from`, `total_len`), accumulator recursion
   (`count_down`), and alternating-sign recursion (`alternating`) with small
@@ -4056,14 +4063,18 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D555 is the latest recorded slice (added the `intersperse` pure meta builtin
-inserting a separator value between List elements with predicted memory-cell
-checking), following D554 (added the `transpose` pure meta builtin converting
-equal-length List rows into column Lists with predicted memory-cell checking),
-following D553 (added the `enumerate` pure meta builtin producing ordered
-index-element Tuple lists with predicted memory-cell checking), following D552
-(added `strip_prefix`/`strip_suffix` pure meta builtins removing matching Str
-affixes with predicted memory-cell checking), following D551 (added
+D556 is the latest recorded slice (expanded deterministic differential
+fuzzing from twenty-six to twenty-seven families with a `methods` generator
+covering ref/mut-ref struct methods, nested struct fields, method return
+values, and list-backed method aggregation), following D555 (added the
+`intersperse` pure meta builtin inserting a separator value between List
+elements with predicted memory-cell checking), following D554 (added the
+`transpose` pure meta builtin converting equal-length List rows into column
+Lists with predicted memory-cell checking), following D553 (added the
+`enumerate` pure meta builtin producing ordered index-element Tuple lists with
+predicted memory-cell checking), following D552 (added
+`strip_prefix`/`strip_suffix` pure meta builtins removing matching Str affixes
+with predicted memory-cell checking), following D551 (added
 `rotate_left`/`rotate_right` pure meta builtins rotating Lists by a count
 modulo length with predicted memory-cell checking), following D550 (added
 `is_sorted`/`is_sorted_desc` pure meta builtins reporting non-decreasing and

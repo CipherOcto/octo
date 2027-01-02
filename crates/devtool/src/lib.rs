@@ -1917,10 +1917,11 @@ enum FuzzFamily {
     Lists,
     Ownership,
     Control,
+    Methods,
 }
 
 impl FuzzFamily {
-    const ALL: [FuzzFamily; 26] = [
+    const ALL: [FuzzFamily; 27] = [
         FuzzFamily::Scalar,
         FuzzFamily::Structs,
         FuzzFamily::Enums,
@@ -1947,6 +1948,7 @@ impl FuzzFamily {
         FuzzFamily::Lists,
         FuzzFamily::Ownership,
         FuzzFamily::Control,
+        FuzzFamily::Methods,
     ];
 
     fn name(self) -> &'static str {
@@ -1977,6 +1979,7 @@ impl FuzzFamily {
             FuzzFamily::Lists => "lists",
             FuzzFamily::Ownership => "ownership",
             FuzzFamily::Control => "control",
+            FuzzFamily::Methods => "methods",
         }
     }
 
@@ -2012,6 +2015,7 @@ impl FuzzFamily {
             FuzzFamily::Lists => 0x1157_1157_c0de_1157,
             FuzzFamily::Ownership => 0x0b0e_0011_7a11_0001,
             FuzzFamily::Control => 0x0c0a_7201_c0de_0001,
+            FuzzFamily::Methods => 0x0e7b_0d51_c0de_0001,
         }
     }
 }
@@ -2054,7 +2058,7 @@ impl FuzzCase {
             .map_err(|_| format!("invalid fuzz replay index `{}` in `{token}`", parts[2]))?;
         let family = FuzzFamily::parse(parts[3]).ok_or_else(|| {
             format!(
-                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel, nested, strings, tuples, vectors, loops, operators, refs, recursion, booleans, constants, bindings, comparisons, mixed, arithmetic, lists, ownership, control)",
+                "unknown fuzz family `{}` in `{token}` (expected one of scalar, structs, enums, generics, contracts, traits, patterns, aggregates, parallel, nested, strings, tuples, vectors, loops, operators, refs, recursion, booleans, constants, bindings, comparisons, mixed, arithmetic, lists, ownership, control, methods)",
                 parts[3]
             )
         })?;
@@ -2412,6 +2416,7 @@ fn generate_case_source(case: &FuzzCase) -> String {
         FuzzFamily::Lists => generate_lists_family(&mut rng, case.level),
         FuzzFamily::Ownership => generate_ownership_family(&mut rng, case.level),
         FuzzFamily::Control => generate_control_family(&mut rng, case.level),
+        FuzzFamily::Methods => generate_methods_family(&mut rng, case.level),
     }
 }
 
@@ -3385,6 +3390,54 @@ fn generate_control_family(rng: &mut FuzzRng, level: u32) -> String {
         let _ = writeln!(
             out,
             "    gate = Gate(True, x + y)\n    print(gate.decide(z))\n    closed = Gate(False, y)\n    print(closed.decide(x))\n    print(branch_return(x, y, z))\n    print(branch_return(x, x, z))\n    print(branch_return(x, y, x))\n    print(branch_return(y, z, y))\n    print(branch_return(x, y, x + y))\n    print(count_hits(xs, y))\n    print(count_hits(xs, x + y + 10))"
+        );
+    }
+    out
+}
+
+fn generate_methods_family(rng: &mut FuzzRng, level: u32) -> String {
+    let x = rng.below(9) + 1;
+    let y = rng.below(9) + 1;
+    let z = rng.below(5) + 1;
+    let mut out = String::new();
+    out.push_str(
+        "struct Point:\n    x: Int\n    y: Int\n\ndef Point.sum(self: ref Point) -> Int:\n    return self.x + self.y\n\ndef Point.scaled(self: ref Point, k: Int) -> Point:\n    return Point(self.x * k, self.y * k)\n\ndef Point.pair(self: ref Point) -> (Int, Int):\n    return (self.x, self.y)\n\ndef make_point(x: Int, y: Int) -> Point:\n    return Point(x, y)\n",
+    );
+    if level >= 1 {
+        out.push_str(
+            "\ndef Point.shift(self: mut ref Point, dx: Int, dy: Int) -> None:\n    self.x = self.x + dx\n    self.y = self.y + dy\n\ndef Point.total_with(self: ref Point, other: ref Point) -> Int:\n    return self.x + self.y + other.x + other.y\n",
+        );
+    }
+    if level >= 2 {
+        out.push_str(
+            "\nstruct Rect:\n    origin: Point\n    width: Int\n    height: Int\n\ndef Rect.area(self: ref Rect) -> Int:\n    return self.width * self.height\n\ndef Rect.origin_sum(self: ref Rect) -> Int:\n    return self.origin.x + self.origin.y\n\ndef Rect.grow(self: mut ref Rect, by: Int) -> None:\n    self.width = self.width + by\n    self.height = self.height + by\n\ndef Rect.contains(self: ref Rect, p: ref Point) -> Bool:\n    return p.x >= self.origin.x and p.x <= self.origin.x + self.width and p.y >= self.origin.y and p.y <= self.origin.y + self.height\n",
+        );
+    }
+    if level >= 3 {
+        out.push_str(
+            "\nstruct Bag:\n    items: List[Int]\n    label: Str\n\ndef Bag.total(self: ref Bag) -> Int:\n    total = 0\n    for i in 0..len(self.items):\n        total = total + self.items[i]\n    return total\n\ndef Bag.relabel(self: mut ref Bag, label: Str) -> None:\n    self.label = label\n\ndef Point.scale_in_place(self: mut ref Point, k: Int) -> None:\n    self.x = self.x * k\n    self.y = self.y * k\n",
+        );
+    }
+    let _ = writeln!(
+        out,
+        "def main():\n    x: Int = {x}\n    y: Int = {y}\n    z: Int = {z}\n    p = make_point(x, y)\n    print(p.sum())\n    pair: (Int, Int) = p.pair()\n    print(pair.0)\n    print(pair.1)"
+    );
+    if level >= 1 {
+        let _ = writeln!(
+            out,
+            "    p.shift(z, x)\n    print(p.sum())\n    q = make_point(y, z)\n    print(p.total_with(q))\n    sp: Point = p.scaled(2)\n    print(sp.sum())"
+        );
+    }
+    if level >= 2 {
+        let _ = writeln!(
+            out,
+            "    r = Rect(make_point(x, y), z, x + 1)\n    print(r.area())\n    print(r.origin_sum())\n    r.grow(1)\n    print(r.area())\n    print(r.contains(p))\n    print(r.contains(q))"
+        );
+    }
+    if level >= 3 {
+        let _ = writeln!(
+            out,
+            "    bag = Bag([x, y, z], \"a\" + \"b\")\n    print(bag.total())\n    bag.relabel(\"c\" + \"d\")\n    print(bag.label.clone())\n    p.scale_in_place(z)\n    print(p.sum())\n    moved = p.scaled(z)\n    print(moved.sum())\n    tmp = Rect(moved, y, z)\n    print(tmp.area())"
         );
     }
     out
@@ -5297,6 +5350,7 @@ mod tests {
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:lists:3").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:ownership:3").is_ok());
         assert!(FuzzCase::parse("octo-fuzz-v1:1:0:control:3").is_ok());
+        assert!(FuzzCase::parse("octo-fuzz-v1:1:0:methods:3").is_ok());
         let error = FuzzCase::parse("octo-fuzz-v1:1:0:nope:2").unwrap_err();
         assert!(error.contains("traits, patterns"), "{error}");
     }

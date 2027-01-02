@@ -24102,3 +24102,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 722 passing; dedicated test `meta_intersperse_builtin` covers Int/Bool/Str separators, empty/single lists, `TypeMismatch` and `ArityMismatch` diagnostics, and predicted `memory_cells` limits.
 - **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public octo CLI flag, or copied reference-repository code.
 - **Canonical docs:** `docs/design.md` intersperse builtin section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, builtin history, and immediate next slice, `crates/compiler/guides/frontend.md` builtin list, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D556 — Differential-fuzz `methods` family — 2027-01-01 — accepted
+
+- **Decision:**
+  - Expand deterministic differential fuzzing from twenty-six to twenty-seven families by adding the `methods` generator (salt `0x0e7b_0d51_c0de_0001`), covering `ref`/`mut ref` struct methods, methods returning structs and tuples, methods taking `ref` parameters, nested struct field methods, list-backed method aggregation, and `mut ref` field updates across levels 0–3 with deterministic small operands.
+  - Keep the `octo-fuzz-v1` token format unchanged and add `methods` to the parsed family set, family error list, generator dispatch, and replay coverage.
+  - No compiler language, ownership, backend, ABI, or CLI flag change is added.
+- **Implementation:** `crates/devtool/src/lib.rs` adds the `Methods` family, name, salt, error-list entry, dispatch, generator `generate_methods_family`, and parse test token; `crates/devtool/tests/devtool.rs` adds `octo-fuzz-v1:59:0:methods:3` to the replay family list.
+- **Tests:** compiler unit tests 722 passing; devtool library parse test accepts `methods`; devtool integration `differential_fuzz_covers_traits_and_patterns_families` replays `octo-fuzz-v1:59:0:methods:3` deterministically; replay validated across levels 0–3.
+- **Non-goals kept:** no compiler language/ABI change, no new fuzz families beyond `methods`, no token format/version change, no CLI flag change, no copied reference-repository code.
+- **Canonical docs:** `docs/forward-design.md` §14 C10.3 note, `docs/plan.md` history, `docs/handover.md` current state, fuzz-family list/rationale, measured-suite line, and immediate next slice, `crates/devtool/guides/tooling.md` differential-fuzz bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

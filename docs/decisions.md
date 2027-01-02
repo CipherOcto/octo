@@ -23772,3 +23772,14 @@ Solution implemented in the driver/compiler:
 - **Tests:** compiler unit tests 698 passing unchanged; `octo-dev` library tests pass including deterministic level growth and compile coverage across all twenty-three families/seeds, devtool integration tests pass with the new replay token, and `octo-dev differential-fuzz --replay octo-fuzz-v1:59:0:arithmetic:3` matches across engines.
 - **Non-goals kept:** no new language feature, no source syntax, no resolver/reflection/derive/quote/splice change, no compiler pipeline change, no runtime/backend/ABI/interface change, no public CLI flag, and no copied reference-repository code.
 - **Canonical docs:** `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/devtool/guides/tooling.md` differential-fuzz paragraph, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.
+
+## D526 — Meta `trim_start` and `trim_end` builtins — 2027-01-01 — accepted
+
+- **Decision:**
+  - Add the closed pure meta builtins `trim_start` and `trim_end` with arity 1: over one `Str` operand they strip leading-only or trailing-only Unicode whitespace respectively, leaving other whitespace and contents untouched.
+  - Keep arity-before-arguments checking, deterministic `ArityMismatch`/`TypeMismatch` diagnostics with eval stacks, and canonical `octo-meta-expr-v1` encoding/decoding in sync through `MetaBuiltin::as_str` and `decode_meta_builtin`.
+  - No source syntax, evaluator budget, or compiler pipeline change is added.
+- **Implementation:** `crates/compiler/src/meta.rs` adds the `MetaBuiltin::TrimStart`/`MetaBuiltin::TrimEnd` variants, name/decode/arity arms, the shared `eval_builtin` leading/trailing trim arm, canonical round-trip entries, and a dedicated evaluator unit test.
+- **Tests:** compiler unit tests 699 passing with new `meta_trim_start_and_trim_end_builtins` covering whitespace trimming on both ends, unchanged inputs, all-whitespace strings, Unicode whitespace, type errors, and arity errors; devtool count assertion updated.
+- **Non-goals kept:** no source syntax, resolver/reflection change, derive expansion, quote/splice host insertion, compiler pipeline wiring, runtime/backend/ABI/interface change, public CLI flag, or copied reference-repository code.
+- **Canonical docs:** `docs/design.md` pure meta string normalization section, `docs/forward-design.md` §14 C2.2 note, `docs/plan.md` history, `docs/handover.md` current state, measured-suite line, pitfalls, and immediate next slice, `crates/compiler/guides/frontend.md` builtin bullet, `docs/ci-matrix.md` workspace marker, and `README.md` decision range.

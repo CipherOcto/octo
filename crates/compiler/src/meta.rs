@@ -2483,6 +2483,8 @@ pub enum MetaBuiltin {
     Split,
     Join,
     Trim,
+    TrimStart,
+    TrimEnd,
     ToLower,
     ToUpper,
     Repeat,
@@ -2527,6 +2529,8 @@ impl MetaBuiltin {
             MetaBuiltin::Split => "split",
             MetaBuiltin::Join => "join",
             MetaBuiltin::Trim => "trim",
+            MetaBuiltin::TrimStart => "trim_start",
+            MetaBuiltin::TrimEnd => "trim_end",
             MetaBuiltin::ToLower => "to_lower",
             MetaBuiltin::ToUpper => "to_upper",
             MetaBuiltin::Repeat => "repeat",
@@ -2560,6 +2564,8 @@ impl MetaBuiltin {
             | MetaBuiltin::Abs
             | MetaBuiltin::ToStr
             | MetaBuiltin::Trim
+            | MetaBuiltin::TrimStart
+            | MetaBuiltin::TrimEnd
             | MetaBuiltin::ToLower
             | MetaBuiltin::ToUpper
             | MetaBuiltin::IsEmpty
@@ -2904,6 +2910,8 @@ fn decode_meta_builtin(text: &str) -> Result<MetaBuiltin, MetaExprDecodeError> {
         "split" => Ok(MetaBuiltin::Split),
         "join" => Ok(MetaBuiltin::Join),
         "trim" => Ok(MetaBuiltin::Trim),
+        "trim_start" => Ok(MetaBuiltin::TrimStart),
+        "trim_end" => Ok(MetaBuiltin::TrimEnd),
         "to_lower" => Ok(MetaBuiltin::ToLower),
         "to_upper" => Ok(MetaBuiltin::ToUpper),
         "repeat" => Ok(MetaBuiltin::Repeat),
@@ -3836,6 +3844,19 @@ impl<'a> MetaEvaluator<'a> {
                 MetaValue::Str(text) => Ok(MetaValue::Str(text.trim().to_string())),
                 _ => Err(self.type_error("`trim` requires a Str operand")),
             },
+            MetaBuiltin::TrimStart | MetaBuiltin::TrimEnd => {
+                let name = builtin.as_str();
+                match &values[0] {
+                    MetaValue::Str(text) => Ok(MetaValue::Str(
+                        if matches!(builtin, MetaBuiltin::TrimStart) {
+                            text.trim_start().to_string()
+                        } else {
+                            text.trim_end().to_string()
+                        },
+                    )),
+                    _ => Err(self.type_error(format!("`{name}` requires a Str operand"))),
+                }
+            }
             MetaBuiltin::ToLower => match &values[0] {
                 MetaValue::Str(text) => Ok(MetaValue::Str(text.to_lowercase())),
                 _ => Err(self.type_error("`to_lower` requires a Str operand")),
@@ -5271,6 +5292,62 @@ mod tests {
                 ..
             } if builtin == "join"
         ));
+    }
+
+    #[test]
+    fn meta_trim_start_and_trim_end_builtins() {
+        let call = |builtin: MetaBuiltin, args: Vec<MetaExpr>| {
+            evaluate_meta(&MetaExpr::Builtin { builtin, args }, MetaLimits::default())
+        };
+        let text = |value: &str| MetaExpr::Str(value.to_string());
+        assert_eq!(
+            call(MetaBuiltin::TrimStart, vec![text("  harness\t\n")])
+                .expect("trim start whitespace"),
+            MetaValue::Str("harness\t\n".to_string())
+        );
+        assert_eq!(
+            call(MetaBuiltin::TrimEnd, vec![text("  harness\t\n")]).expect("trim end whitespace"),
+            MetaValue::Str("  harness".to_string())
+        );
+        assert_eq!(
+            call(MetaBuiltin::TrimStart, vec![text("no-space")]).expect("trim start unchanged"),
+            MetaValue::Str("no-space".to_string())
+        );
+        assert_eq!(
+            call(MetaBuiltin::TrimEnd, vec![text("no-space")]).expect("trim end unchanged"),
+            MetaValue::Str("no-space".to_string())
+        );
+        assert_eq!(
+            call(MetaBuiltin::TrimStart, vec![text("   ")]).expect("trim start all whitespace"),
+            MetaValue::Str(String::new())
+        );
+        assert_eq!(
+            call(MetaBuiltin::TrimEnd, vec![text("   ")]).expect("trim end all whitespace"),
+            MetaValue::Str(String::new())
+        );
+        assert_eq!(
+            call(MetaBuiltin::TrimStart, vec![text("\u{a0}x y")]).expect("trim start unicode"),
+            MetaValue::Str("x y".to_string())
+        );
+        assert_eq!(
+            call(MetaBuiltin::TrimEnd, vec![text("x y\u{a0}")]).expect("trim end unicode"),
+            MetaValue::Str("x y".to_string())
+        );
+        for builtin in [MetaBuiltin::TrimStart, MetaBuiltin::TrimEnd] {
+            let error = call(builtin, vec![MetaExpr::Int(1)]).unwrap_err();
+            assert!(matches!(error, MetaError::TypeMismatch { .. }));
+            assert!(error.render().contains(builtin.as_str()));
+            let error = call(builtin, vec![text("a"), text("b")]).unwrap_err();
+            assert!(matches!(
+                error,
+                MetaError::ArityMismatch {
+                    builtin: name,
+                    expected: 1,
+                    actual: 2,
+                    ..
+                } if name == builtin.as_str()
+            ));
+        }
     }
 
     #[test]
@@ -8166,6 +8243,14 @@ mod tests {
             },
             MetaExpr::Builtin {
                 builtin: MetaBuiltin::Trim,
+                args: vec![MetaExpr::Str(" a ".to_string())],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::TrimStart,
+                args: vec![MetaExpr::Str(" a ".to_string())],
+            },
+            MetaExpr::Builtin {
+                builtin: MetaBuiltin::TrimEnd,
                 args: vec![MetaExpr::Str(" a ".to_string())],
             },
             MetaExpr::Builtin {

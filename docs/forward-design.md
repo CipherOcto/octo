@@ -3436,6 +3436,7 @@ must show call-site and quoted-origin spans before C2.3 measurement work.
    division/remainder tuples, mixed-precedence arithmetic, signed expressions
    with negative operands, ratio classification, bounded loop accumulation,
    and compound assignments across levels 0–3.
+   D526 adds `trim_start` and `trim_end` pure meta builtins.
    Quote/splice host expansion and compiler pipeline cache wiring remain
    pending.
 3. **C2.3 delimited syntax blocks + measurement:** add bounded token-tree

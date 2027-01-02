@@ -113,7 +113,8 @@
   `replace` (three Str non-overlapping replacement; empty pattern
   pass-through), `split` (two Str fields preserving empties; empty separator
   single element), `join` (List[Str] plus Str separator; empty list `""`),
-  `trim` (Unicode whitespace trim), `to_lower`/`to_upper` (Unicode case
+  `trim`/`trim_start`/`trim_end` (Unicode whitespace trim variants),
+  `to_lower`/`to_upper` (Unicode case
   mapping), `repeat` (Str or List plus Int count; zero/negative count yields
   `""`/`[]`; prechecks predicted memory cells and List size overflow),
   `is_empty` (Str/List/Tuple/

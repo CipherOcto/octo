@@ -601,7 +601,8 @@ builtins, and D525 expands deterministic differential fuzzing from
 twenty-two to twenty-three families with an `arithmetic` generator covering
 integer division/remainder tuples, mixed-precedence arithmetic, signed
 operands, ratio classification, bounded loop accumulation, and compound
-assignments, with no language or semantic change.
+assignments, and D526 adds `trim_start`/`trim_end` pure meta builtins, with
+no language or semantic change.
 
 The canonical pipeline is:
 
@@ -615,7 +616,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2027-01-01, current D525 suite):
+Measured on the current host (2027-01-01, current D526 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -635,7 +636,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 698 |
+| compiler unit tests | 699 |
 | UI cases | 205 |
 | run cases | 81 |
 | oracle cases | 80 |
@@ -768,10 +769,11 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   `Str` operands and preserves empty fields with empty-separator single
   element pass-through; `join` requires a `List[Str]` and `Str` separator
   with empty-list `""`; keep canonical expression spellings in sync.
-- **Meta string normalization stays arity-checked (D490):** `trim` strips
-  leading/trailing Unicode whitespace and `to_lower`/`to_upper` apply
-  Unicode case mapping over one `Str` operand; arity is checked before
-  arguments and canonical expression spellings stay in sync.
+- **Meta string normalization stays arity-checked (D490, D526):**
+  `trim`/`trim_start`/`trim_end` strip leading/trailing, leading-only, or
+  trailing-only Unicode whitespace and `to_lower`/`to_upper` apply Unicode
+  case mapping over one `Str` operand; arity is checked before arguments and
+  canonical expression spellings stay in sync.
 - **Meta syntax hygiene is deterministic (D463):** `MetaSyntax` carries
   kind/provenance/binders/spans with separate definition-site and call-site
   binder origins; `MetaHygiene` counters are monotonic per instance and fresh
@@ -3960,11 +3962,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D525 is the latest recorded slice (expanded deterministic differential
-fuzzing from twenty-two to twenty-three families with an `arithmetic`
-generator covering integer division/remainder tuples, mixed-precedence
-arithmetic, signed operands, ratio classification, bounded loop
-accumulation, and compound assignments), following D524 (`minimum`/`maximum`
+D526 is the latest recorded slice (`trim_start`/`trim_end` pure meta
+builtins stripping leading-only or trailing-only Unicode whitespace from Str
+operands), following D525 (expanded deterministic differential fuzzing from
+twenty-two to twenty-three families with an `arithmetic` generator covering
+integer division/remainder tuples, mixed-precedence arithmetic, signed
+operands, ratio classification, bounded loop accumulation, and compound
+assignments), following D524 (`minimum`/`maximum`
 pure meta builtins returning the minimum or maximum Int of a `List[Int]`
 operand, reporting `IndexOutOfBounds` on empty lists and deterministic
 `TypeMismatch` diagnostics), following D523 (`count` pure meta builtin

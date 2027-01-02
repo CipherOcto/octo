@@ -1397,7 +1397,8 @@ semantics, tests, and measurements.
      differential fuzzing from twenty-two to twenty-three families with an
      `arithmetic` generator covering division/remainder tuples,
      mixed-precedence arithmetic, signed operands, ratio classification,
-     bounded loop accumulation, and compound assignments.
+     bounded loop accumulation, and compound assignments, and D526 adds
+     `trim_start` and `trim_end` pure meta builtins.
      The complete
      remaining owned-backend completeness inventory (structural capacity,
      ABI/Rust-profile expansion, profiles, wasm/target boundaries, per-module
